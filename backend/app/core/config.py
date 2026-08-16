@@ -1,0 +1,321 @@
+"""Configuration applicative — contrat `ARCHITECTURE.md` §3.2.
+
+Toutes les variables viennent de l'environnement (NFR-02) ; aucune n'est commitee. Les valeurs
+par defaut ne couvrent que ce qui n'est pas un secret : une URL publique, un code d'application,
+un timeout. **Tout secret vaut la chaine vide par defaut**, c'est-a-dire « absent » — jamais une
+valeur utilisable, pour qu'un oubli de configuration echoue bruyamment plutot que de produire une
+application fonctionnelle mais forgeable.
+
+La garde `check_startup_configuration()` est appelee dans le `lifespan`, AVANT que l'application
+serve la moindre requete : une API qui repond « healthy » avec des sessions forgeables est le
+pire mode de panne.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Any, Final, Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Environnement = Literal["dev", "staging", "prod"]
+ModeAuth = Literal["etic_members", "mock"]
+NiveauLog = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+# URL de base de donnees de developpement : volontairement **sans identifiants** (authentification
+# locale peer/trust). Elle sert de commodite en dev et figure dans la liste des marqueurs de
+# depot ci-dessous, donc un deploiement staging/prod qui l'oublierait refuse de demarrer.
+DATABASE_URL_DEV: Final[str] = "postgresql+psycopg://localhost:5432/eticdocs"
+
+# Valeurs « placeholder » que `.env.example` est autorise a contenir. Un secret laisse a l'une de
+# ces valeurs est traite comme absent (NFR-02).
+#
+# /!\ CONTRAT AVEC `.env.example` : toute valeur d'exemple ecrite dans ce fichier DOIT etre
+# reconnue ici — soit litteralement dans cet ensemble, soit par `_PREFIXES_PLACEHOLDER`, soit par
+# `_MOTIF_PLACEHOLDER_INTERNE`. Sans quoi la garde de demarrage ne la detectera pas et un
+# deploiement partira avec un secret d'exemple. `.env.example` applique la convention `CHANGEME_`,
+# couverte par le motif interne ci-dessous.
+PLACEHOLDERS_SECRETS: Final[frozenset[str]] = frozenset(
+    {
+        "",
+        "change-me",
+        "changeme",
+        "change_me",
+        "a-changer",
+        "a_changer",
+        "to-change",
+        "todo",
+        "placeholder",
+        "secret",
+        "xxx",
+        "xxxxx",
+        "your-secret-here",
+        "votre-secret",
+        "dummy",
+        "test",
+        DATABASE_URL_DEV,
+    }
+)
+
+_PREFIXES_PLACEHOLDER: Final[tuple[str, ...]] = ("change", "remplacer", "replace-", "<", "...")
+
+# Marqueurs cherches **n'importe ou** dans la valeur, et pas seulement en tete. Indispensable
+# pour les valeurs composites : `.env.example` fournit
+# `DATABASE_URL=postgresql+psycopg://eticdocs_app:CHANGEME_APP_DB_PASSWORD@postgres:5432/eticdocs`,
+# ou le placeholder est enfoui au milieu d'une URL parfaitement bien formee. Les motifs sont
+# suffisamment specifiques (`changeme`, `a-changer`...) pour qu'un secret aleatoire reel ne les
+# declenche pas.
+_MOTIF_PLACEHOLDER_INTERNE: Final[re.Pattern[str]] = re.compile(
+    r"changeme|change[-_]me|a[-_]changer|remplacer|votre[-_]|your[-_](secret|key|token)|<[^>]+>",
+    re.IGNORECASE,
+)
+
+
+def _est_placeholder(valeur: str) -> bool:
+    """Vrai si la valeur est vide, un marqueur connu, ou contient un marqueur du depot."""
+    normalisee = valeur.strip().lower()
+    if normalisee in PLACEHOLDERS_SECRETS:
+        return True
+    if _MOTIF_PLACEHOLDER_INTERNE.search(valeur):
+        return True
+    return normalisee.startswith(_PREFIXES_PLACEHOLDER)
+
+
+class Settings(BaseSettings):
+    """Variables d'environnement d'ETIC Docs (`ARCHITECTURE.md` §3.2, `.env.example`)."""
+
+    model_config = SettingsConfigDict(
+        # `.env.example` documente un `.env` **a la racine du depot**, alors que le backend
+        # s'execute depuis `backend/`. Les deux emplacements sont donc lus, le plus proche
+        # l'emportant ; un fichier absent est ignore sans erreur. En conteneur, la configuration
+        # vient de l'environnement injecte par docker-compose et aucun de ces fichiers n'existe.
+        env_file=("../.env", ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        # Les variables inconnues sont ignorees : le conteneur partage l'environnement du VPS,
+        # et une variable d'un autre service ne doit pas empecher ETIC Docs de demarrer.
+        extra="ignore",
+    )
+
+    # --- Application ---------------------------------------------------------------------
+    APP_ENV: Environnement = "dev"
+    LOG_LEVEL: NiveauLog = "INFO"
+
+    # --- Base de donnees -----------------------------------------------------------------
+    # Les tests surchargent cette valeur par une URL SQLite en memoire (ARCHITECTURE.md §11).
+    DATABASE_URL: str = DATABASE_URL_DEV
+
+    # --- Session admin (AUTH-01) ----------------------------------------------------------
+    SESSION_SECRET: str = ""
+
+    # --- URLs publiques ------------------------------------------------------------------
+    ADMIN_BASE_URL: str = "https://docs.etic-insa.com"
+    # CSV et non `list[str]` : pydantic-settings tente un `json.loads` sur tout champ complexe
+    # lu depuis l'environnement et leverait avant meme d'atteindre un validateur. Le parsing est
+    # expose par la propriete `origines_cors`.
+    CORS_ORIGINS: str = "http://localhost:5173"
+
+    # --- ETIC Members (SSO + annuaire) ----------------------------------------------------
+    ETIC_MEMBERS_API: str = "https://auth.etic-insa.com"
+    ETIC_MEMBERS_AUTHORIZE_URL: str = "https://admin.etic-insa.com/authorize"
+    ETIC_APP_CODE: str = "eticdocs"
+    # Secret d'application serveur-a-serveur : ne quitte jamais le backend (AUTH-01).
+    ETIC_APP_SECRET: str = ""
+
+    # --- HubSpot -------------------------------------------------------------------------
+    # Secret client de l'app privee : verification de la signature v3 (AUTH-03, NFR-01).
+    HUBSPOT_APP_SECRET: str = ""
+    HUBSPOT_PRIVATE_APP_TOKEN: str = ""
+    HUBSPOT_API_BASE: str = "https://api.hubapi.com"
+
+    # --- Google Drive --------------------------------------------------------------------
+    # JSON complet du compte de service (INT-05), passe en une seule variable.
+    GOOGLE_SERVICE_ACCOUNT_JSON: str = ""
+    GOOGLE_SHARED_DRIVE_ID: str = ""
+
+    # --- Appels externes (NFR-07) ---------------------------------------------------------
+    EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
+    EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
+
+    # --- Mode d'authentification -----------------------------------------------------------
+    # `mock` est reserve aux tests et refuse en prod par la garde de demarrage (NFR-01).
+    AUTH_MODE: ModeAuth = "etic_members"
+
+    @field_validator("LOG_LEVEL", mode="before")
+    @classmethod
+    def _normaliser_niveau_log(cls, valeur: Any) -> Any:
+        """Accepte `info`, `Info`, `INFO` : une casse inattendue ne bloque pas un deploiement."""
+        return valeur.upper() if isinstance(valeur, str) else valeur
+
+    @field_validator("APP_ENV", "AUTH_MODE", mode="before")
+    @classmethod
+    def _normaliser_minuscules(cls, valeur: Any) -> Any:
+        return valeur.strip().lower() if isinstance(valeur, str) else valeur
+
+    @field_validator("ADMIN_BASE_URL", "ETIC_MEMBERS_API", "HUBSPOT_API_BASE", mode="before")
+    @classmethod
+    def _sans_slash_final(cls, valeur: Any) -> Any:
+        """Normalise les bases d'URL : `f"{base}/chemin"` ne doit jamais produire `//chemin`."""
+        return valeur.rstrip("/") if isinstance(valeur, str) else valeur
+
+    # --- Proprietes derivees ----------------------------------------------------------------
+
+    @property
+    def origines_cors(self) -> list[str]:
+        """Origines autorisees du front admin, parsees depuis le CSV `CORS_ORIGINS`."""
+        return [
+            origine.strip().rstrip("/")
+            for origine in self.CORS_ORIGINS.split(",")
+            if origine.strip()
+        ]
+
+    @property
+    def est_production(self) -> bool:
+        return self.APP_ENV == "prod"
+
+    @property
+    def est_dev(self) -> bool:
+        return self.APP_ENV == "dev"
+
+    @property
+    def cookie_https_uniquement(self) -> bool:
+        """`https_only` du cookie de session : actif partout sauf en dev (pas de TLS en local)."""
+        return not self.est_dev
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Instance unique de configuration.
+
+    Mise en cache : le cout n'est pas la lecture de l'environnement mais la garantie qu'un meme
+    processus voit une configuration stable. Les tests appellent `get_settings.cache_clear()`
+    apres avoir modifie l'environnement (`ARCHITECTURE.md` §11).
+    """
+    return Settings()
+
+
+# --------------------------------------------------------------------------------------------
+# Garde de demarrage (NFR-01, NFR-02)
+# --------------------------------------------------------------------------------------------
+
+# Secrets exiges des le demarrage, quel que soit l'environnement : sans eux le cookie de session
+# est forgeable, ce qui n'est acceptable dans aucun environnement servant de vraies sessions.
+_SECRETS_TOUJOURS_REQUIS: Final[tuple[str, ...]] = ("SESSION_SECRET",)
+
+# Secrets exiges hors `dev` uniquement. Compromis assume : exiger un vrai jeton HubSpot ou un
+# compte de service Google pour lancer l'application en local rendrait le developpement
+# impossible sans identifiants de production. En dev, ces integrations echouent explicitement au
+# premier appel (NFR-06) plutot qu'au demarrage.
+_SECRETS_REQUIS_HORS_DEV: Final[tuple[str, ...]] = (
+    "DATABASE_URL",
+    "ETIC_APP_SECRET",
+    "HUBSPOT_APP_SECRET",
+    "HUBSPOT_PRIVATE_APP_TOKEN",
+    "GOOGLE_SERVICE_ACCOUNT_JSON",
+    "GOOGLE_SHARED_DRIVE_ID",
+)
+
+# Longueur minimale du secret de session hors dev. 32 caracteres correspondent a
+# `python -c "import secrets; print(secrets.token_urlsafe(32))"`, la commande documentee.
+_LONGUEUR_MIN_SESSION_SECRET: Final[int] = 32
+
+_MOTIF_ORIGINE_LOCALE: Final[re.Pattern[str]] = re.compile(
+    r"^https?://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?$", re.IGNORECASE
+)
+
+
+def check_startup_configuration(settings: Settings) -> None:
+    """Leve `RuntimeError` si un secret requis est absent ou reste au placeholder du depot.
+
+    Appelee dans le lifespan AVANT que l'app serve la moindre requete (NFR-02).
+    Une API qui repond « healthy » avec des sessions forgeables est le pire mode de panne.
+
+    Verifie aussi (NFR-01) qu'aucun mode de contournement d'authentification n'est actif en
+    production : `AUTH_MODE=mock` avec `APP_ENV=prod` est refuse categoriquement.
+
+    Tous les problemes sont collectes puis signales **en une seule fois** : corriger un
+    deploiement variable par variable, redemarrage apres redemarrage, est une perte de temps
+    evitable.
+    """
+    problemes: list[str] = []
+
+    # 1. Aucun mode de contournement en production (NFR-01).
+    if settings.est_production and settings.AUTH_MODE != "etic_members":
+        problemes.append(
+            f"AUTH_MODE={settings.AUTH_MODE!r} est interdit avec APP_ENV=prod : le mode 'mock' "
+            "contourne l'authentification ETIC Members et est reserve aux tests (NFR-01). "
+            "Definir AUTH_MODE=etic_members."
+        )
+
+    # 2. Secrets requis.
+    requis: list[str] = []
+    if settings.AUTH_MODE != "mock":
+        # Compromis assume : en mode `mock` (suite de tests, ARCHITECTURE.md §11) il n'existe
+        # aucune session ETIC Members reelle a proteger, et `create_app()` signe alors le cookie
+        # avec un secret aleatoire par processus. Exiger SESSION_SECRET n'ajouterait aucune
+        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse en prod.
+        requis.extend(_SECRETS_TOUJOURS_REQUIS)
+    if not settings.est_dev:
+        requis.extend(_SECRETS_REQUIS_HORS_DEV)
+
+    for nom in requis:
+        valeur = str(getattr(settings, nom, "") or "")
+        if _est_placeholder(valeur):
+            detail = "absente" if not valeur.strip() else "laissee a une valeur d'exemple"
+            problemes.append(
+                f"{nom} : variable {detail}. Renseigner une valeur reelle "
+                "(voir .env.example) — l'application ne demarre pas sans elle (NFR-02)."
+            )
+
+    # 3. Base de donnees : SQLite est le moteur de la suite de tests (ARCHITECTURE.md §11), pas
+    # un moteur de deploiement. Servir du trafic reel sur un fichier — ou pire, sur `:memory:` —
+    # produirait une application parfaitement fonctionnelle qui perd tout au redemarrage.
+    if not settings.est_dev and settings.DATABASE_URL.startswith("sqlite"):
+        problemes.append(
+            f"DATABASE_URL : moteur SQLite ({settings.DATABASE_URL!r}) interdit hors dev. "
+            "ETIC Docs s'appuie sur PostgreSQL (JSONB, index GIN) — voir DATABASE.md."
+        )
+
+    # 4. Robustesse du secret de session hors dev : un secret court est signable par force brute.
+    if (
+        not settings.est_dev
+        and settings.SESSION_SECRET
+        and not _est_placeholder(settings.SESSION_SECRET)
+        and len(settings.SESSION_SECRET) < _LONGUEUR_MIN_SESSION_SECRET
+    ):
+        problemes.append(
+            f"SESSION_SECRET : {len(settings.SESSION_SECRET)} caracteres, minimum "
+            f"{_LONGUEUR_MIN_SESSION_SECRET} hors dev. Generer avec "
+            '`python -c "import secrets; print(secrets.token_urlsafe(32))"`.'
+        )
+
+    # 5. Surface CORS en production : une origine locale ou en clair signee avec
+    # `allow_credentials=True` ouvrirait la session admin a n'importe quelle page locale.
+    if settings.est_production:
+        origines = settings.origines_cors
+        if not origines:
+            problemes.append(
+                "CORS_ORIGINS : aucune origine declaree en production ; le front admin ne "
+                "pourra pas appeler l'API. Declarer au minimum l'origine de ADMIN_BASE_URL."
+            )
+        for origine in origines:
+            if _MOTIF_ORIGINE_LOCALE.match(origine) or origine.startswith("http://"):
+                problemes.append(
+                    f"CORS_ORIGINS : origine {origine!r} interdite en production "
+                    "(origine locale ou non chiffree) — les cookies de session sont envoyes "
+                    "avec les requetes cross-origin autorisees."
+                )
+        if not settings.ADMIN_BASE_URL.startswith("https://"):
+            problemes.append(
+                f"ADMIN_BASE_URL : {settings.ADMIN_BASE_URL!r} doit etre en HTTPS en production "
+                "(liens profonds de la carte HubSpot, HUB-05)."
+            )
+
+    if problemes:
+        details = "\n".join(f"  - {probleme}" for probleme in problemes)
+        raise RuntimeError(
+            "Configuration de demarrage invalide — ETIC Docs refuse de demarrer "
+            f"(APP_ENV={settings.APP_ENV}) :\n{details}"
+        )

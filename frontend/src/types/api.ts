@@ -1,0 +1,84 @@
+/**
+ * Façade de types métier (ARCHITECTURE.md §8).
+ *
+ * Ce module ne DÉCLARE rien : il ré-exporte les schémas du contrat d'API sous
+ * des noms métier lisibles. Tout le reste du front importe d'ici et jamais du
+ * fichier généré, ce qui permet de renommer un schéma côté backend sans
+ * toucher aux pages.
+ *
+ * La source est `./openapi.gen`, produit par `npm run gen:api` depuis
+ * `create_app().openapi()` et COMMITÉ. La CI régénère puis exige
+ * `git diff --exit-code` suivi de `tsc -b` : un champ Pydantic renommé devient
+ * une erreur de compilation ici, pas un `undefined` au runtime.
+ *
+ * ⚠️ Ne jamais réintroduire de type « écrit à la main » dans ce fichier : une
+ * forme recopiée à côté du contrat cesse d'être vérifiée le jour où le contrat
+ * bouge, ce qui est exactement le défaut que §8 supprime. Un champ manquant
+ * côté API se corrige côté API.
+ */
+import type { components, operations } from "./openapi.gen";
+
+type S = components["schemas"];
+
+/** Paramètres de requête d'une opération, sans le `| undefined` du contrat. */
+type Query<O extends keyof operations> = NonNullable<operations[O]["parameters"]["query"]>;
+
+/* -- Transverse ----------------------------------------------------------- */
+
+/** `{ error: { code, message, details } }` — enveloppe unique (ARCHITECTURE.md §3.3). */
+export type ErreurEnveloppe = S["ErrorEnvelope"];
+export type OkResponse = S["OkResponse"];
+
+/**
+ * `Paginated[T] = { items, total, limit, offset }`.
+ *
+ * L'enveloppe est dérivée d'une instanciation réelle du contrat plutôt que
+ * recopiée : renommer `total` côté backend casse la compilation ici.
+ */
+export type Paginated<T> = Omit<S["Paginated_EtudeOut_"], "items"> & { items: T[] };
+
+/* -- Authentification ----------------------------------------------------- */
+
+export type Me = S["MeOut"];
+/** `GET /api/v1/auth/login` : le chemin de retour s'appelle `suivant`, pas `retour`. */
+export type ParamsLogin = Query<"login_api_v1_auth_login_get">;
+
+/* -- Études --------------------------------------------------------------- */
+
+export type Etude = S["EtudeOut"];
+export type EtudeJson = S["EtudeJsonOut"];
+/** Schéma normatif versionné du JSON d'étude (MET-07). */
+export type EtudeJsonPayload = S["EtudeJsonV1"];
+export type EtudeJsonEcriture = S["EtudeJsonIn"];
+/** Fraîcheur de la dernière écriture (MET-08, MET-10) — porte `sync_at`/`sync_source`. */
+export type Fraicheur = S["FraicheurOut"];
+export type SyncSource = Fraicheur["sync_source"];
+/** Livrables et éléments à fournir par le client : deux types DISTINCTS au
+ *  contrat (sémantiques opposées), une seule forme d'affichage. */
+export type ElementEtude = S["Livrable"] | S["ElementClient"];
+export type ContexteEtude = S["ContexteEtude"];
+export type ParamsEtudes = Query<"lister_etudes_api_v1_etudes_get">;
+
+/* -- Documents ------------------------------------------------------------ */
+
+export type Document = S["DocumentOut"];
+export type StatutDocument = Document["statut"];
+export type DocumentStatutEcriture = S["DocumentStatutIn"];
+export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
+
+/* -- Référentiel ---------------------------------------------------------- */
+
+export type TypeDocument = S["TypeDocumentOut"];
+export type FamilleDocument = TypeDocument["famille"];
+export type RoleDestinataire = TypeDocument["role_destinataire"];
+export type TypeDocumentCreation = S["TypeDocumentCreationIn"];
+export type TypeDocumentMaj = S["TypeDocumentMajIn"];
+export type Balise = S["BaliseOut"];
+export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get">;
+
+/* -- Paramètres et audit -------------------------------------------------- */
+
+export type Parametre = S["ParametreOut"];
+export type ParametreEcriture = S["ParametreMajIn"];
+export type EvenementAudit = S["EvenementAuditOut"];
+export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;

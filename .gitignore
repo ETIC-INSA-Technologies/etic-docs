@@ -1,0 +1,159 @@
+# =============================================================================
+# ETIC Docs — .gitignore
+# =============================================================================
+# NFR-02 : aucun secret ne doit pouvoir être commité. Les motifs de la
+# section « Secrets » sont volontairement larges et placés en premier ; ils ne
+# sont annulés par aucune exception `!` plus bas, à l'exception explicite de
+# `.env.example`, qui ne contient que des placeholders `CHANGEME_`.
+# =============================================================================
+
+# --- Secrets et configuration locale -----------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+.envrc
+.direnv/
+
+# Identifiants Google (compte de service, OAuth client) — INT-05
+*service-account*.json
+*service_account*.json
+client_secret*.json
+credentials*.json
+gcp-*.json
+google-credentials*.json
+*.p12
+token.json
+
+# Clés et certificats, quelle qu'en soit l'origine
+*.pem
+*.key
+!**/*.public.key
+*.crt
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+secrets/
+.secrets/
+
+# Sauvegardes de base et dumps (données personnelles — NFR-05)
+backups/
+*.dump
+*.sql.gz
+*.sql.bz2
+*.backup
+
+
+# --- Python / backend ---------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+.python-version
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+pip-wheel-metadata/
+
+# Outils de test et de qualité
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.hypothesis/
+nosetests.xml
+*.cover
+junit*.xml
+
+# Bases locales de développement / tests
+*.db
+*.sqlite
+*.sqlite3
+
+
+# --- Node / frontend / carte HubSpot ------------------------------------------
+node_modules/
+.npm/
+.yarn/
+.pnp.*
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Artefacts de build
+dist/
+dist-ssr/
+build/
+.vite/
+.turbo/
+.cache/
+*.local
+stats.html
+
+# Vitest / couverture front
+coverage/
+.vitest/
+
+# HubSpot CLI (projet développeur) — contient des identifiants de portail
+.hs-cache/
+hubspot.config.yml
+hubspot.config.yaml
+.hscli/
+# `local.json` du développement local des UI Extensions : contient la
+# configuration de proxy et sert de support au CLIENT_SECRET injecté.
+**/local.json
+
+
+# --- Docker / exploitation ----------------------------------------------------
+# Surcharges locales de la stack : elles portent souvent des secrets ou des
+# chemins propres à une machine.
+docker-compose.override.yml
+docker-compose.override.yaml
+docker-compose.*.local.yml
+
+
+# --- Éditeurs et systèmes -----------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Divers -------------------------------------------------------------------
+*.log
+logs/
+tmp/
+.tmp/

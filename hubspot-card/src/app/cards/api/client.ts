@@ -1,0 +1,183 @@
+/**
+ * SEUL point d'acces reseau de la carte.
+ *
+ * AUTH-03 / NFR-01 : tous les appels passent par `hubspot.fetch()`. HubSpot relaie la requete
+ * depuis ses serveurs, y appose la signature v3 (`X-HubSpot-Signature-v3`,
+ * `X-HubSpot-Request-Timestamp`) et l'identite de l'utilisateur (`userId`, `userEmail`,
+ * `portalId`, `appId` en parametres de requete) ; le backend verifie la signature AVANT tout
+ * traitement metier. La carte ne detient donc **aucune cle d'API, aucun jeton, aucun secret**,
+ * et aucun autre canal reseau n'est utilise (pas de `fetch` global, pas de XHR).
+ *
+ * Consequence a ne pas perdre de vue : l'identite transmise au backend est celle que HubSpot
+ * signe, pas celle que la carte declare. Rien de ce qui est lu dans `context` cote carte ne doit
+ * servir a une decision d'autorisation — le serveur fait autorite (ARCHITECTURE.md §5.1).
+ */
+
+import { hubspot } from '@hubspot/ui-extensions';
+
+import { BASE_API_CARTE } from '../config.ts';
+import {
+  CODE_REPONSE_ILLISIBLE,
+  type ContexteCarte,
+  type DocumentCarte,
+  type EnveloppeErreur,
+  type Paginated,
+  type ResultatResynchronisation,
+} from './types.ts';
+
+/**
+ * Erreur normalisee de l'API. `code` est le code metier stable du backend
+ * (ARCHITECTURE.md §3.3) : c'est sur lui, jamais sur le message, que la carte branche son
+ * comportement (AUTH-05, MET-14, MET-15, NFR-06).
+ */
+export class ErreurApi extends Error {
+  readonly statut: number;
+  readonly code: string;
+  readonly details: Record<string, unknown> | null;
+
+  constructor(
+    statut: number,
+    code: string,
+    message: string,
+    details: Record<string, unknown> | null,
+  ) {
+    super(message);
+    this.name = 'ErreurApi';
+    this.statut = statut;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** Timeout par requete. `hubspot.fetch` plafonne a 120 000 ms ; le defaut du SDK est 15 000 ms. */
+const TIMEOUT_MS = 15_000;
+
+type Methode = 'GET' | 'POST';
+
+interface OptionsAppel {
+  methode?: Methode;
+  corps?: Record<string, unknown>;
+  parametres?: Record<string, string | number | null | undefined>;
+}
+
+function construireUrl(
+  chemin: string,
+  parametres?: OptionsAppel['parametres'],
+): string {
+  const url = `${BASE_API_CARTE}${chemin}`;
+  if (!parametres) {
+    return url;
+  }
+  const paires = Object.entries(parametres)
+    .filter(
+      ([, valeur]) => valeur !== null && valeur !== undefined && valeur !== '',
+    )
+    .map(
+      ([cle, valeur]) =>
+        `${encodeURIComponent(cle)}=${encodeURIComponent(String(valeur))}`,
+    );
+  return paires.length > 0 ? `${url}?${paires.join('&')}` : url;
+}
+
+/**
+ * Extrait l'enveloppe d'erreur du backend. Une reponse illisible (HTML d'un reverse proxy,
+ * corps vide, 502 du proxy HubSpot) ne doit jamais faire planter la carte : on retombe sur un
+ * code local explicite plutot que de propager une erreur brute (NFR-06).
+ */
+async function lireErreur(reponse: Response): Promise<ErreurApi> {
+  let enveloppe: EnveloppeErreur | null = null;
+  try {
+    enveloppe = (await reponse.json()) as EnveloppeErreur;
+  } catch {
+    enveloppe = null;
+  }
+  const erreur = enveloppe?.error;
+  return new ErreurApi(
+    reponse.status,
+    erreur?.code ?? CODE_REPONSE_ILLISIBLE,
+    erreur?.message ?? 'Le service ETIC Docs n’a pas pu être contacté.',
+    erreur?.details ?? null,
+  );
+}
+
+async function appeler<T>(
+  chemin: string,
+  options: OptionsAppel = {},
+): Promise<T> {
+  const { methode = 'GET', corps, parametres } = options;
+
+  let reponse: Response;
+  try {
+    reponse = await hubspot.fetch(construireUrl(chemin, parametres), {
+      method: methode,
+      timeout: TIMEOUT_MS,
+      ...(corps ? { body: corps } : {}),
+    });
+  } catch (cause) {
+    // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
+    // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
+    throw new ErreurApi(
+      0,
+      CODE_REPONSE_ILLISIBLE,
+      cause instanceof Error
+        ? cause.message
+        : 'Le service ETIC Docs est injoignable.',
+      null,
+    );
+  }
+
+  if (!reponse.ok) {
+    throw await lireErreur(reponse);
+  }
+
+  try {
+    return (await reponse.json()) as T;
+  } catch {
+    throw new ErreurApi(
+      reponse.status,
+      CODE_REPONSE_ILLISIBLE,
+      'Réponse illisible du service ETIC Docs.',
+      null,
+    );
+  }
+}
+
+/**
+ * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06).
+ * Une transaction sans etude renvoie `200 { etude: null }` — un etat vide, pas une erreur.
+ */
+export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/contexte', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/** Documents references pour l'etude (HUB-01, HUB-02). */
+export async function chargerDocuments(
+  hubspotDealId: string,
+): Promise<DocumentCarte[]> {
+  const page = await appeler<Paginated<DocumentCarte>>('/documents', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+  return page.items ?? [];
+}
+
+/** Resynchronisation du JSON d'etude depuis HubSpot (HUB-04, MET-09). Action d'ecriture. */
+export function resynchroniser(
+  hubspotDealId: string,
+): Promise<ResultatResynchronisation> {
+  return appeler<ResultatResynchronisation>('/resynchroniser', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Finalise le liage de compte apres la popup SSO (AUTH-05).
+ *
+ * L'identite HubSpot exploitee par le backend est celle portee par la signature de la requete :
+ * la carte n'envoie aucun identifiant d'utilisateur, qui serait modifiable cote navigateur.
+ */
+export function confirmerLiaison(): Promise<unknown> {
+  return appeler<unknown>('/liaison', { methode: 'POST', corps: {} });
+}

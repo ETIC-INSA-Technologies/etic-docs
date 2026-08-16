@@ -1,0 +1,423 @@
+# INTEGRATIONS.md — Contrats des services externes d'ETIC Docs
+
+> **Document vivant.** Il décrit **comment ETIC Docs parle aux services externes** : ce qui est
+> demandé, pourquoi, et ce qui reste à confirmer. Un changement de contrat externe met ce document
+> à jour **dans le même commit** que le code (`ARCHITECTURE.md` §13).
+
+| Sujet | Source de vérité |
+|---|---|
+| Décisions et exigences d'intégration (INT-01 à INT-07, AUTH-03 à AUTH-07) | `CAHIER_DES_CHARGES.md` §4, §6 |
+| Modules, signatures, politique de retries | `ARCHITECTURE.md` §5, §6 |
+| Variables d'environnement et secrets | `.env.example` |
+| SSO ETIC Members | `Docs/ETIC Members/AUTHENTICATION.md` — **non dupliqué ici** |
+| Annuaire ETIC Members | `Docs/ETIC Members/DIRECTORY_API.md` — **non dupliqué ici** |
+
+**Règle de rédaction de ce document.** Rien n'y est supposé (`CAHIER_DES_CHARGES.md` §1.1). Ce qui
+n'est pas vérifié porte la mention **« À CONFIRMER »**, avec la raison et le moment où la
+confirmation doit avoir lieu. Les éléments repris d'une documentation éditeur portent l'URL et la
+date de consultation, parce qu'ils peuvent changer sans nous prévenir.
+
+---
+
+## 0. Ce qui vaut pour toutes les intégrations
+
+- **Un seul endroit parle HTTP vers l'extérieur** : `backend/app/integrations/`. Un service
+  externe ne s'appelle jamais depuis un routeur ni depuis un service métier
+  (`ARCHITECTURE.md` §2.1, §6).
+- **Aucun appel sans timeout** (NFR-07) : `EXTERNAL_TIMEOUT_SECONDS`, défaut `10`.
+- **Retries bornés** (NFR-07) : `EXTERNAL_MAX_RETRIES`, défaut `2` tentatives supplémentaires,
+  backoff exponentiel avec jitter, respect de `Retry-After`. On retente sur **timeout, erreur
+  réseau, 429 et 5xx** ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
+  cela ne fait qu'aggraver un éventuel rate limit.
+- **Dégradation lisible** (NFR-06) : toute défaillance externe devient une `IntegrationError`
+  portant le nom du service, traduite au bord en `AppError("external_service_unavailable", 502)`.
+  L'admin et la carte affichent un état dégradé explicite ; **aucune écriture partielle** n'est
+  laissée derrière.
+- **Aucun secret dans les logs** (NFR-08) : ni jeton, ni secret d'application, ni clé de service.
+  Les erreurs d'intégration sont journalisées avec `service="…"` et le `correlation_id`.
+- **Aucun secret côté navigateur** : ni `ETIC_APP_SECRET`, ni `HUBSPOT_PRIVATE_APP_TOKEN`, ni
+  `GOOGLE_SERVICE_ACCOUNT_JSON`. Le front admin et la carte HubSpot ne parlent qu'à l'API ETIC Docs.
+
+---
+
+## 1. HubSpot
+
+### 1.1 Dispositif
+
+| Élément | Décision | Référence |
+|---|---|---|
+| Type d'intégration | **Projet développeur HubSpot** contenant une **app privée** | `CAHIER_DES_CHARGES.md` §6.1 |
+| Interface | **UI Extension React** sur la fiche **Transaction** (`hubspot-card/`) | §6.1, §7 |
+| Emplacement souhaité | Barre latérale droite | §6.1 |
+| Plan de repli | CRM card classique ou onglet en colonne centrale, **sans impact sur le backend** | §6.1, risque 14.1 |
+| Appels carte → backend | **`hubspot.fetch()`** uniquement — requêtes signées, signature vérifiée côté backend | AUTH-03 |
+| Appels backend → HubSpot | App privée, `Authorization: Bearer <HUBSPOT_PRIVATE_APP_TOKEN>` sur `HUBSPOT_API_BASE` | INT-01 |
+| Composants d'interface | **Uniquement** ceux du SDK `@hubspot/ui-extensions` — pas de CSS maison | CHA-02 |
+
+> **À CONFIRMER — en début de projet (risque 14.1).** L'abonnement d'ETIC est **HubSpot Pro**. La
+> disponibilité des UI Extensions React **et** de l'emplacement barre latérale droite sur ce plan
+> n'est pas vérifiée. À valider avant tout développement de la carte. Le plan de repli est déjà
+> décidé et n'a **aucun impact sur le backend** : ni les routes `/api/v1/carte/*`, ni la
+> vérification de signature ne changent.
+
+### 1.2 Scopes demandés — lecture seule, moindre privilège (INT-02, NFR-03)
+
+Le Lot 1 ne **lit** que le CRM. Aucun scope d'écriture n'est demandé : ETIC Docs ne modifie jamais
+une transaction, un contact ni une entreprise, et ne génère aucune facture (§6.5).
+
+| Scope | Pourquoi il est nécessaire au Lot 1 |
+|---|---|
+| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` (dont les 4 premiers caractères donnent le **numéro d'étude**, MET-13/14), montant, dates, propriétés utilisées par le JSON d'étude. C'est aussi l'objet sur la fiche duquel la carte s'affiche. |
+| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. |
+| `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
+
+Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième par erreur :
+
+- Il n'existe **pas** de scope `crm.associations.read` : les libellés d'association sont servis en
+  ligne par l'API v4 et couverts par les scopes de lecture des objets concernés.
+- L'app privée de la carte déclare en outre `oauth`, requis par la plateforme des projets
+  développeur HubSpot — ce n'est pas un accès aux données CRM.
+
+**Scopes délibérément NON demandés** — la liste des refus vaut la liste des demandes :
+
+| Scope écarté | Raison |
+|---|---|
+| Tout scope `*.write` | ETIC Docs ne modifie rien dans HubSpot (§6.1, §6.5). |
+| `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin identifié ; minimisation RGPD (NFR-05). |
+| `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 2** (§7.3). À demander à ce moment-là, pas avant. |
+| `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé par le Lot 1 ; l'identité des membres vient d'ETIC Members. |
+| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. Ils ne servent qu'à la **resynchronisation** (MET-09), qui est **stubbée au Lot 1** tant que §15.5 — la répartition champ par champ — n'est pas tranchée. À CONFIRMER et à demander **au moment de l'implémenter**, pas avant : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
+
+*Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope qui ne
+soit utilisé par le Lot 1.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
+
+### 1.3 Vérification de la signature v3 (AUTH-03, NFR-01)
+
+Toute requête arrivant sur `/api/v1/carte/*` est rejetée en **401** si sa signature est absente ou
+invalide, **avant tout traitement métier**. Il n'existe **aucun interrupteur** de désactivation :
+`AUTH_MODE=mock` ne touche pas à cette vérification (`ARCHITECTURE.md` §3.2).
+
+Éléments repris de la documentation HubSpot
+([validating-requests](https://developers.hubspot.com/docs/guides/apps/authentication/validating-requests),
+consultée le **2026-08-15**) :
+
+| Élément | Valeur documentée |
+|---|---|
+| En-tête de signature | `X-HubSpot-Signature-v3` |
+| En-tête d'horodatage | `X-HubSpot-Request-Timestamp` |
+| Chaîne signée | `requestMethod + requestUri + requestBody + timestamp` (concaténation UTF-8) |
+| Algorithme | `base64(HMAC-SHA256(client_secret, chaîne))` |
+| Fenêtre de rejeu | rejeter si l'horodatage a plus de **5 minutes** (300 000 ms) |
+
+Implémentation : `backend/app/auth/hubspot_signature.py::verifier_signature_v3`
+(`ARCHITECTURE.md` §5.2), comparaison en **temps constant** (`hmac.compare_digest`).
+
+**Deux pièges d'exploitation, à traiter explicitement :**
+
+1. **`requestUri` derrière le reverse proxy.** HubSpot signe l'URL **publique** qu'il a appelée
+   (schéma, hôte, chemin **et chaîne de requête**). Le backend, lui, voit l'URL réécrite par le
+   reverse proxy du VPS. La reconstruction doit s'appuyer sur les en-têtes `X-Forwarded-Proto` /
+   `X-Forwarded-Host` posés par ce proxy — et donc sur la garantie que ce proxy les **écrase** au
+   lieu de recopier ceux du client. **À CONFIRMER** avec l'exploitant du VPS lors de la mise en
+   place du routage (README.md § « Déploiement »).
+2. **Corps brut.** La signature porte sur les **octets reçus**, pas sur un JSON re-sérialisé. Le
+   corps doit être lu tel quel avant tout parsing.
+
+En **développement local** de la carte, la documentation HubSpot indique que les requêtes proxifiées
+« ne sont pas signées et ne comportent pas les métadonnées en paramètres de requête » par défaut, et
+qu'on peut injecter la variable `CLIENT_SECRET` au lancement de `hs project dev`
+([fetching-data](https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data),
+consultée le 2026-08-15). **Conséquence pour nous** : le développement local de la carte ne doit pas
+conduire à ajouter un mode « signature optionnelle » côté backend. Le contournement légitime est
+l'injection du secret côté HubSpot, pas l'affaiblissement du serveur.
+
+### 1.4 ⚠ POINT À CONFIRMER EN DÉBUT DE PROJET — identité de l'utilisateur HubSpot
+
+**C'est le point à trancher en premier** : sans lui, ni AUTH-04 (rapprochement par email) ni AUTH-06
+(droits du compte lié) ne peuvent être implémentés correctement, et une erreur ici est une faille
+d'usurpation d'identité, pas un bug d'affichage.
+
+**Ce que nous devons établir, par un test réel sur le portail HubSpot d'ETIC :**
+
+1. **Où** se trouvent exactement `hubspot_user_id` et `portalId` dans une requête émise par
+   `hubspot.fetch()` — en-tête, paramètre de requête, ou corps.
+2. **Si cette source est couverte par la signature v3.** La règle est absolue : l'identité n'est
+   lue **que** d'une source couverte par la signature et non modifiable par le navigateur. Une
+   valeur que l'extension peut choisir elle-même n'est pas une identité, c'est une suggestion.
+3. **La forme exacte** des valeurs (type, casse), sachant que la base ne fait **aucune hypothèse de
+   format** sur les identifiants externes (`DATABASE.md` §2).
+
+**Ce que la documentation éditeur indique aujourd'hui** — repris ici comme **piste à vérifier**, pas
+comme acquis : la page
+[fetching-data](https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data)
+(consultée le **2026-08-15**) énonce que « HubSpot ajoute automatiquement les paramètres de requête
+suivants à chaque requête pour fournir des métadonnées : `userId`, `portalId`, `userEmail`,
+`appId` ». Si cela se confirme sur notre portail, ces paramètres sont dans la **chaîne de requête**,
+donc dans `requestUri`, donc **couverts par la signature** (§1.3) — à la condition que la
+vérification utilise l'URI complète réellement signée, chaîne de requête comprise (piège n° 1
+ci-dessus). Cette lecture reste **à confirmer par un test réel** : la documentation d'une plateforme
+évolue, et la version de plateforme du portail d'ETIC n'est pas vérifiée.
+
+**Ce qui est déjà en place pour que la confirmation coûte peu** : un **point d'extraction unique**,
+`backend/app/auth/hubspot_signature.py::extraire_identite_hubspot`, marqué
+`TODO(Lot 1 — AUTH-03)` (`ARCHITECTURE.md` §5.2). Toute la confirmation se règle dans cette
+fonction, en un seul endroit.
+
+**Ce qui est interdit en attendant** : aucun repli permissif. Pas de lecture d'un en-tête
+« probable », pas de valeur par défaut, pas de mode dégradé qui laisserait passer une requête sans
+identité résolue. Tant que le point n'est pas tranché, la fonction échoue explicitement.
+
+> **Lié — à trancher aussi** : `CAHIER_DES_CHARGES.md` §15.4, comportement de la carte pour un
+> utilisateur HubSpot **sans** compte ETIC Members (liage refusé ou échoué). Le socle lève
+> `account_link_required` (401) et la carte propose la popup SSO (AUTH-05) ; la suite dépend de
+> l'arbitrage §15.4.
+
+### 1.5 Lecture du CRM (INT-01)
+
+`backend/app/integrations/hubspot.py` expose `HubSpotClient` (`ARCHITECTURE.md` §6) : transaction,
+contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
+
+- Les libellés d'association sont la source des rôles métier (MET-03). La base ne stocke **jamais**
+  les noms internes HubSpot (`signataire_decideur`, …) : elle stocke des clés de rôle métier
+  (`client`, `intervenant`, `signataire`, `payeur`), la traduction se fait dans le module de mapping
+  unique (`DATABASE.md` §2, `services/roles_hubspot.py`).
+- **Rate limits** : HubSpot renvoie `429` avec `Retry-After` ; la politique commune (§0) s'applique.
+  Les seuils dépendent de l'abonnement et ne sont **pas recopiés ici** pour ne pas vieillir dans le
+  document — se reporter à la documentation HubSpot en vigueur.
+- **Convention de nommage des transactions** (risque 14.7) : le numéro d'étude vient des 4 premiers
+  caractères du `dealname` (MET-13). Un nom non conforme produit `invalid_deal_name` (400) et un
+  message invitant à corriger le nom dans HubSpot ; un écart entre le numéro dérivé et le numéro en
+  base produit `study_number_mismatch` (409). **Aucune renumérotation automatique.** Une
+  vérification des transactions existantes est à mener en début de projet (§14.7).
+
+---
+
+## 2. ETIC Members
+
+**Rien du protocole n'est dupliqué ici.** Les contrats font foi :
+
+- SSO, en-têtes d'application, introspection, erreurs → **`Docs/ETIC Members/AUTHENTICATION.md`**
+- Annuaire (endpoints, filtres, champs) → **`Docs/ETIC Members/DIRECTORY_API.md`**
+
+Ce que ce document ajoute, c'est **ce qu'ETIC Docs en fait**.
+
+### 2.1 Authentification de l'application
+
+Chaque appel à `/api/ext/v1` porte les deux en-têtes d'application
+(`AUTHENTICATION.md` §2.2) :
+
+| En-tête | Variable |
+|---|---|
+| `X-Application-Code` | `ETIC_APP_CODE` (valeur : `eticdocs`) |
+| `X-Application-Secret` | `ETIC_APP_SECRET` |
+
+**Invariants non négociables** (`AUTHENTICATION.md` §0, §1, §5) :
+
+- **Serveur à serveur uniquement.** Le secret d'application ne quitte jamais le backend.
+- **Jamais de CORS sur `/api/ext/v1`.** Il n'y en a pas, volontairement, et il ne faut jamais en
+  ajouter. Une tentative d'appel depuis un navigateur est le symptôme d'un secret exposé, pas un
+  problème de configuration à contourner.
+- **Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir** des membres, groupes,
+  permissions ou mandats (`ARCHITECTURE.md`, règle d'or).
+
+### 2.2 SSO de l'admin web (AUTH-01, AUTH-02)
+
+Flux et endpoints : `AUTHENTICATION.md` §3, résumé de l'implémentation dans `ARCHITECTURE.md` §5.1.
+Points d'attention propres à ETIC Docs :
+
+- **`redirect_uri` identique octet pour octet** entre `/authorize`, `POST /sso/token` et l'URL
+  **enregistrée dans l'admin ETIC Members** — ETIC Members la compare caractère par caractère
+  (`AUTHENTICATION.md` §2.1, §5). ETIC Docs la construit en un seul endroit,
+  `app/api/v1/auth.py` :
+
+  ```
+  {ADMIN_BASE_URL}/api/v1/auth/callback
+  ```
+
+  soit, en production : **`https://docs.etic-insa.com/api/v1/auth/callback`**.
+
+  C'est cette chaîne exacte qui doit figurer dans ETIC Members : ni slash final, ni query, ni
+  fragment, HTTPS obligatoire. Une divergence (`www.`, `http://`, `/` en trop) ne se voit pas au
+  `/authorize` — elle sort en `400 invalid_grant` à l'échange du code, traduit en `401` avec
+  `details.action = "relancer_authorize"`. Changer `ADMIN_BASE_URL` impose donc de mettre à jour la
+  déclaration côté ETIC Members **avant** le déploiement (`README.md`, « Actions de configuration à
+  réaliser hors dépôt », ligne 2).
+- **`state` obligatoire**, aléatoire, stocké en session, vérifié au callback (anti-CSRF).
+- **Révocation par introspection à chaque requête**, pas par `exp`. Cache mémoire **30 s maximum**,
+  jamais au-delà de `exp` : ce cache **borne le délai de révocation** d'un membre désactivé.
+- **`{"active": false}`** → purge de la session → `401 unauthenticated`. L'introspection répond
+  toujours `200` et n'est volontairement pas un oracle de validité : ne pas essayer d'en déduire la
+  cause.
+- **Prévoir `permissions: []`** : tout membre actif peut se connecter ; l'identité ne confère aucun
+  droit. Les deux permissions d'ETIC Docs sont `eticdocs.manage` et `eticdocs.read` (AUTH-02), et
+  elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs.
+
+### 2.3 Annuaire (AUTH-07)
+
+`backend/app/integrations/annuaire.py` est le **seul module qui parle à l'annuaire**
+(`ARCHITECTURE.md` §6) — aucune autre couche ne refait ces appels :
+
+| Méthode | Usage | Exigence |
+|---|---|---|
+| `AnnuaireClient.officiers()` | Président, secrétaire général, trésorier de l'année en cours, via `GET /directory/officers` (`DIRECTORY_API.md` §3.1), avec **cache court** (ces données changent une fois par mandat ; les lectures sont rate-limitées et journalisées côté ETIC Members) | AUTH-07 |
+| `AnnuaireClient.chercher_par_hubspot_id()` | Lookup inverse par `hubspot_id`, **essayé en premier** par `auth/liaison.py` : correspondance exacte, aucune donnée de contact lue, donc pas de scope `directory.contact` | AUTH-04 |
+| `AnnuaireClient.chercher_par_email()` | Repli par email, avec ré-vérification d'**égalité stricte** côté satellite (`search=` est textuel) ; une correspondance ambiguë ne lie rien. L'email n'est **jamais persisté** (NFR-05) | AUTH-04 |
+
+**Scopes annuaire à rattacher à l'application** (`DIRECTORY_API.md` §2) :
+
+| Scope | Statut pour ETIC Docs | Justification |
+|---|---|---|
+| `eticmembers.directory.read` | **Requis** | Socle des champs annuaire : `id`, `first_name`, `last_name`, `display_name`, `position`, `pole`, `mandate_year`, **`hubspot_id`**. Sert AUTH-07 (dirigeants) et le rapprochement AUTH-04 par `hubspot_id`. |
+| `eticmembers.directory.contact` | **Uniquement si le rapprochement AUTH-04 par email l'exige** | Ouvre `email` et `phone`. AUTH-04 rapproche un utilisateur HubSpot d'un membre ; si le rapprochement peut se faire par `hubspot_id` (déjà couvert par `directory.read`), ce scope **n'est pas demandé**. Il ne l'est que si l'appariement doit passer par l'email. |
+
+> **À CONFIRMER — en début de projet.** Le champ `hubspot_id` d'ETIC Members est-il **renseigné et
+> fiable** pour les membres concernés ? S'il l'est, AUTH-04 se fait sans jamais lire d'email et le
+> scope `directory.contact` reste non demandé — c'est le meilleur résultat pour la minimisation
+> (NFR-05) comme pour le moindre privilège (NFR-03). Sinon, le scope contact devient nécessaire.
+> Ce point conditionne la demande de scope : **ne pas demander le scope contact « au cas où »**.
+
+Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
+
+- **Demander le minimum de champs** via `fields=` : moins de données transportées, moins de scope
+  requis. Sans `fields`, seuls les champs de `directory.read` sont servis, **même si** l'application
+  détient le scope contact — l'email et le téléphone sont **opt-in explicite**.
+- Un **champ hors scope** répond `403` explicite (jamais d'omission silencieuse), un **champ
+  inconnu** `422`.
+- `GET /directory/officers` ne couvre **que** les trois postes du bureau — ce n'est pas « tout le
+  CA ». Si un besoin « CA complet » apparaît (Lot 2), il passe par `GET /directory/members` filtré,
+  pas par une extrapolation de `officers`.
+- **Mettre en cache** ce qui change rarement (dirigeants, référentiels) ; ces lectures sont
+  rate-limitées et journalisées.
+
+**RGPD (NFR-05)** : l'email utilisé pour le rapprochement AUTH-04 **n'est pas persisté**
+(`DATABASE.md` §10). Seul le couple `hubspot_user_id ↔ membre_id` est stocké dans
+`liaisons_compte`. Les permissions ne sont jamais stockées.
+
+**Indisponibilité (NFR-06)** : ETIC Members injoignable → l'admin refuse l'accès (l'introspection
+est la seule autorité) et la carte affiche un état dégradé explicite. Aucune écriture n'est tentée
+sur la base d'une identité non vérifiée.
+
+---
+
+## 3. Google Drive
+
+### 3.1 Dispositif
+
+| Élément | Décision | Référence |
+|---|---|---|
+| Stockage des fichiers | **Drive partagé Google « ETIC Docs »** (100 To) | §6.3 |
+| Accès | **Compte de service** Google, membre de ce seul Drive partagé | INT-05 |
+| Identifiants | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHARED_DRIVE_ID` — variables d'environnement | NFR-02 |
+| Client | `backend/app/integrations/drive.py` — `DriveClient` | `ARCHITECTURE.md` §6 |
+
+**Arborescence imposée (INT-03)** — le client la crée si elle manque, il ne la devine jamais :
+
+```
+ETIC Docs/                       (racine du Drive partagé)
+├── Etudes/
+│   ├── ETUDE 0421/              ← un dossier par étude, numéro à 4 chiffres
+│   └── ETUDE 0422/
+└── Templates/                   ← templates associés aux types de documents (ADM-03)
+```
+
+`DriveClient.dossier_etude(numero)` crée `ETIC Docs/Etudes/ETUDE <numéro>` si le dossier est absent
+et renvoie son identifiant. Le nom du dossier suit exactement cette forme : `ETUDE`, une espace, le
+numéro à 4 chiffres.
+
+**Répartition des responsabilités (INT-04)** : PostgreSQL porte les **métadonnées et références**
+(identifiant Drive, type, étude, statut) ; le Drive porte les **fichiers**. Le modèle `documents`
+ne comporte **aucune colonne de contenu binaire**, et l'ouverture d'un document passe par son lien
+Drive.
+
+### 3.2 Moindre privilège (INT-05, NFR-03)
+
+La vraie frontière de privilège n'est pas le scope OAuth, c'est **le périmètre d'accès du compte de
+service** : il est membre du **seul** Drive partagé « ETIC Docs » et d'aucune autre ressource
+Google. Aucune délégation à l'échelle du domaine (*domain-wide delegation*) n'est nécessaire ni
+demandée — un compte de service avec délégation pourrait usurper n'importe quel utilisateur du
+domaine, ce qui est sans commune mesure avec le besoin.
+
+| Point | Décision |
+|---|---|
+| Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, et de **lire** `Templates/`. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. |
+| Scope OAuth | **À CONFIRMER** lors de l'implémentation. `https://www.googleapis.com/auth/drive.file` est le plus restrictif mais ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la **lecture des templates déposés par un humain** dans `ETIC Docs/Templates` (ADM-03). Si ce besoin se confirme, le scope large `https://www.googleapis.com/auth/drive` est requis — et c'est alors l'appartenance au seul Drive partagé qui borne le privilège. Le choix se documente ici, avec sa raison. |
+| Autres API Google | Aucune. Le projet Google Cloud n'active que l'API Drive. |
+
+### 3.3 Quotas et résilience (risque 14.3)
+
+- Les quotas de l'API Drive sont **par projet Google Cloud** et se relèvent dans la console
+  (IAM & Admin → Quotas). Ils ne sont **pas recopiés ici** : une valeur recopiée devient fausse
+  sans prévenir. À relever au paramétrage et à surveiller.
+- **Minimiser les appels** : les listages de l'explorateur (ADM-01) et de la carte sont servis
+  **depuis PostgreSQL** (INT-04), jamais en interrogeant le Drive. Le Drive n'est appelé que pour
+  téléverser, créer un dossier ou produire un lien.
+- **Retries** : la politique commune (§0) s'applique ; Google renvoie `403` avec des raisons de type
+  quota (`userRateLimitExceeded`, `rateLimitExceeded`) qui, contrairement à un 403 de permission,
+  **doivent** être retentées avec backoff. Le client distingue les deux — un 403 de permission
+  retenté trois fois reste un 403 de permission.
+- **Appels sur Drive partagé** : les requêtes Drive doivent porter les paramètres de prise en charge
+  des Drives partagés (`supportsAllDrives`, `includeItemsFromAllDrives`) ; sans eux, l'API se
+  comporte comme si le contenu n'existait pas — panne silencieuse et déroutante.
+
+---
+
+## 4. Signature électronique — LiveConsent
+
+**Hors périmètre du Lot 1** (§6.4). Il n'existe **aucun code LiveConsent** dans ce dépôt, aucune
+variable d'environnement, aucun secret, aucun appel réseau.
+
+Ce que le socle pose (INT-06) :
+
+| Élément | Rôle |
+|---|---|
+| `backend/app/integrations/signature/base.py` | `FournisseurSignature` — Protocol **neutre**, indépendant du prestataire — et `StatutSignature` |
+| `backend/app/integrations/signature/factice.py` | Implémentation **factice et testée**, qui prouve que l'abstraction tient |
+| `services/statuts_document.py` | Machine à états `brouillon` → `envoye` → `signe` (DATA-03), valeurs stockées en ASCII sans accent |
+
+**Pourquoi cette prudence** : les capacités de l'API LiveConsent ne sont pas validées à ce stade
+(risque 14.6). Le choix du prestataire, voire le modèle d'intégration, peut être remis en cause au
+Lot 2. Une abstraction neutre rend ce changement local ; un couplage prématuré le rendrait
+structurel.
+
+Quand le Lot 2 commencera, ce document accueillera la section LiveConsent : endpoints, scopes,
+webhooks de retour de statut, et la façon dont un statut externe met à jour `documents.statut`.
+
+---
+
+## 5. Pennylane
+
+**Non intégré, et ce n'est pas un oubli** (§6.5). La comptabilité et la **génération des factures**
+sont gérées par Pennylane, qui dispose de sa propre extension HubSpot.
+
+- **ETIC Docs ne génère aucune facture** et **n'appelle pas l'API Pennylane.** Aucun endpoint,
+  aucun écran de génération de facture, aucune variable d'environnement Pennylane.
+- ETIC Docs se limite au **référencement et à la visualisation** des documents de trésorerie
+  (FA / FI / FS) rattachés à une étude, **comme tout autre document** (INT-07) : import manuel
+  (ADM-02), stockage Drive (INT-03), affichage dans l'explorateur (ADM-01) et dans la section
+  « Gestion trésorerie » de la carte (HUB-02), avec son lien Drive.
+
+Le jour où une synchronisation Pennylane serait souhaitée, c'est une **décision de cahier des
+charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md` avant d'arriver ici.
+
+---
+
+## 6. Récapitulatif des points à confirmer
+
+| # | Point | Quand | Où il est consigné |
+|---|---|---|---|
+| 1 | Emplacement exact de `hubspot_user_id` / `portalId` dans une requête `hubspot.fetch()`, et couverture par la signature | **Avant tout code d'identité de carte** | §1.4 — `extraire_identite_hubspot` |
+| 2 | UI Extensions React et emplacement barre latérale sur le plan **HubSpot Pro** | Début de projet (risque 14.1) | §1.1 |
+| 3 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
+| 4 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
+| 5 | Fiabilité du champ `hubspot_id` dans ETIC Members → scope `eticmembers.directory.contact` requis ou non | Début de projet | §2.3 |
+| 6 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
+| 7 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
+| 8 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
+
+---
+
+## Historique du document
+
+| Date | Changement |
+|---|---|
+| 2026-08-15 | Version initiale — Lot 1 : HubSpot (dispositif, scopes, signature v3, point à confirmer sur l'identité), ETIC Members (SSO, annuaire, scopes), Google Drive, abstraction signature, non-intégration Pennylane |

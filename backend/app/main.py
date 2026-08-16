@@ -1,0 +1,277 @@
+"""Fabrique de l'application FastAPI — contrat `ARCHITECTURE.md` §7.
+
+`create_app()` assemble le socle : configuration verifiee au demarrage (NFR-02), logs structures
+(NFR-08), handlers d'erreur uniformes, middlewares de securite, et le routeur `api_v1` qui porte
+tous les endpoints metier. `/health` est monte a la racine (DEP-01).
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Final
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.api.v1 import api_v1
+from app.core.config import Settings, check_startup_configuration, get_settings
+from app.core.errors import (
+    CODE_PAYLOAD_TOO_LARGE,
+    AppError,
+    FiletExceptionsMiddleware,
+    register_exception_handlers,
+    reponse_erreur,
+)
+from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.schemas.common import REPONSES_ERREUR, HealthOut
+
+logger = logging.getLogger(__name__)
+
+# Version du contrat d'API. Ecrite ici et non lue depuis les metadonnees du paquet installe :
+# la suite de tests et l'export OpenAPI tournent depuis l'arbre source, sans installation.
+# A garder alignee avec `[project].version` de `pyproject.toml`.
+VERSION_API: Final[str] = "0.1.0"
+
+NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
+
+# Duree de vie du cookie de session. Volontairement courte au regard d'un SSO classique : elle ne
+# porte **aucune** garantie de revocation — celle-ci passe par l'introspection a chaque requete
+# (`ARCHITECTURE.md` §5.1) — elle borne seulement la duree pendant laquelle un poste laisse ouvert
+# reste connecte.
+DUREE_SESSION_SECONDES: Final[int] = 12 * 60 * 60
+
+# Plafond de taille du corps de requete (413). Dimensionne pour l'import manuel de documents
+# (ADM-02) : les PDF de conventions et de factures d'ETIC restent tres en deca. Un plafond
+# genereux n'est pas un plafond : sans lui, un seul upload peut saturer la RAM du VPS mutualise.
+TAILLE_MAX_CORPS_OCTETS: Final[int] = 25 * 1024 * 1024
+
+_CHEMINS_DOCUMENTATION: Final[tuple[str, ...]] = ("/docs", "/redoc", "/openapi.json")
+
+DESCRIPTION_API: Final[str] = """
+Backend d'**ETIC Docs** — centralisation des documents d'etudes de la Junior-Entreprise ETIC.
+
+- Authentification admin : SSO ETIC Members, session cookie (`AUTH-01`).
+- Requetes de la carte HubSpot : signature v3 verifiee avant tout traitement (`AUTH-03`).
+- Toute erreur suit l'enveloppe `{"error": {"code", "message", "details"}}` ; le code est une
+  chaine machine stable sur laquelle le front branche sa logique.
+""".strip()
+
+
+class LimiteTailleCorpsMiddleware:
+    """Refuse les corps de requete au-dela de `taille_max` (413).
+
+    Deux niveaux :
+
+    1. `Content-Length` annonce trop grand -> refus immediat, sans lire un octet ;
+    2. corps effectivement trop long (`Transfer-Encoding: chunked`, ou en-tete menteur) ->
+       `AppError` levee depuis le `receive` enveloppe. Elle remonte a travers l'ExceptionMiddleware
+       de Starlette (le corps est lu **dans** le endpoint) et ressort dans l'enveloppe standard.
+
+    Limite connue et assumee : si un endpoint ne lit jamais le corps, seul le controle (1)
+    s'applique. C'est sans consequence, puisque rien n'est alors mis en memoire.
+    """
+
+    def __init__(self, app: ASGIApp, taille_max: int = TAILLE_MAX_CORPS_OCTETS) -> None:
+        self.app = app
+        self.taille_max = taille_max
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        annoncee = Headers(scope=scope).get("content-length")
+        if annoncee is not None and annoncee.isdigit() and int(annoncee) > self.taille_max:
+            reponse = reponse_erreur(
+                CODE_PAYLOAD_TOO_LARGE,
+                self._message(),
+                413,
+                {"taille_max_octets": self.taille_max},
+            )
+            await reponse(scope, receive, send)
+            return
+
+        recu = 0
+
+        async def receive_limite() -> Message:
+            nonlocal recu
+            message = await receive()
+            if message["type"] == "http.request":
+                recu += len(message.get("body", b""))
+                if recu > self.taille_max:
+                    raise AppError(
+                        CODE_PAYLOAD_TOO_LARGE,
+                        self._message(),
+                        413,
+                        {"taille_max_octets": self.taille_max},
+                    )
+            return message
+
+        await self.app(scope, receive_limite, send)
+
+    def _message(self) -> str:
+        return (
+            f"Le corps de la requete depasse la taille maximale autorisee "
+            f"({self.taille_max // (1024 * 1024)} Mo)."
+        )
+
+
+class EntetesSecuriteMiddleware:
+    """Ajoute les en-tetes de securite a chaque reponse (`ARCHITECTURE.md` §7)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # `/docs` et `/redoc` chargent Swagger UI depuis un CDN : une CSP `default-src 'none'`
+        # y afficherait une page blanche. Ces routes n'existent pas en production (§7), donc
+        # l'exception ne reduit la surface d'aucun environnement expose.
+        avec_csp = scope.get("path", "") not in _CHEMINS_DOCUMENTATION
+
+        async def send_avec_entetes(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                entetes = MutableHeaders(scope=message)
+                entetes.setdefault("X-Content-Type-Options", "nosniff")
+                entetes.setdefault("X-Frame-Options", "DENY")
+                entetes.setdefault("Referrer-Policy", "no-referrer")
+                if avec_csp:
+                    # API JSON : elle ne doit charger, embarquer ni etre embarquee dans rien.
+                    entetes.setdefault(
+                        "Content-Security-Policy",
+                        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                    )
+            await send(message)
+
+        await self.app(scope, receive, send_avec_entetes)
+
+
+def _secret_session(settings: Settings) -> str:
+    """Cle de signature du cookie de session.
+
+    Si `SESSION_SECRET` est vide, on genere un secret **aleatoire par processus** au lieu de
+    signer avec une chaine vide : les sessions ne survivent pas a un redemarrage, mais elles ne
+    sont pas forgeables. Ce cas ne concerne que les tests (`AUTH_MODE=mock`) et l'export OpenAPI :
+    `check_startup_configuration` interdit de servir du trafic reel sans secret (NFR-02).
+    """
+    return settings.SESSION_SECRET or secrets.token_urlsafe(32)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Cycle de vie : la configuration est validee AVANT de servir la moindre requete."""
+    settings = get_settings()
+    configure_logging(settings.LOG_LEVEL)
+
+    # Aucune ressource n'est ouverte avant ce controle : une application qui repond « healthy »
+    # avec des sessions forgeables ou sans secret HubSpot est le pire mode de panne (NFR-02).
+    check_startup_configuration(settings)
+
+    logger.info(
+        "demarrage",
+        extra={
+            "app_env": settings.APP_ENV,
+            "auth_mode": settings.AUTH_MODE,
+            "version": VERSION_API,
+            "docs_actives": not settings.est_production,
+        },
+    )
+    try:
+        yield
+    finally:
+        logger.info("arret")
+
+
+def create_app() -> FastAPI:
+    """Construit l'application ETIC Docs.
+
+    Utilisable sans environnement configure (export OpenAPI, `ARCHITECTURE.md` §8) : la
+    verification des secrets a lieu dans le `lifespan`, pas ici.
+    """
+    settings = get_settings()
+    configure_logging(settings.LOG_LEVEL)
+
+    # `/docs`, `/redoc` et `/openapi.json` sont desactives en production (§7). Le contrat d'API
+    # reste disponible hors ligne via `scripts/export_openapi.py`.
+    docs_actives = not settings.est_production
+
+    app = FastAPI(
+        title="ETIC Docs — API",
+        description=DESCRIPTION_API,
+        version=VERSION_API,
+        lifespan=lifespan,
+        docs_url="/docs" if docs_actives else None,
+        redoc_url="/redoc" if docs_actives else None,
+        openapi_url="/openapi.json" if docs_actives else None,
+        # Explicite : `/api/v1/etudes/` est redirige vers `/api/v1/etudes`. Les routeurs
+        # declarent donc leurs chemins **sans** slash final, uniformement.
+        redirect_slashes=True,
+    )
+
+    register_exception_handlers(app)
+
+    # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
+    # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :
+    #   en-tetes de securite > CORS > session > correlation > limite de taille > filet > routeur.
+    #
+    # La limite de taille est la plus interne des cinq de §7 a dessein : la reponse 413 traverse
+    # ainsi CORS et recoit ses en-tetes, sans quoi le navigateur afficherait une erreur reseau
+    # opaque au lieu du message de l'API (NFR-06).
+    #
+    # `FiletExceptionsMiddleware` est ajoute avant tous les autres, donc plus profond qu'eux : il
+    # garantit qu'une reponse 500 remonte a travers CORS, correlation et en-tetes de securite
+    # (voir sa docstring). Il ne modifie pas l'ordre relatif impose par §7.
+    app.add_middleware(FiletExceptionsMiddleware)
+    app.add_middleware(LimiteTailleCorpsMiddleware, taille_max=TAILLE_MAX_CORPS_OCTETS)
+    app.add_middleware(CorrelationIdMiddleware)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=_secret_session(settings),
+        session_cookie=NOM_COOKIE_SESSION,
+        max_age=DUREE_SESSION_SECONDES,
+        same_site="lax",
+        # `lax` et non `strict` : le retour du SSO ETIC Members est une navigation cross-site
+        # (redirection depuis admin.etic-insa.com) et `strict` n'enverrait pas le cookie,
+        # perdant le `state` anti-CSRF stocke en session (AUTH-01).
+        https_only=settings.cookie_https_uniquement,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        # Liste explicite, jamais `*` : le cookie de session part avec les requetes autorisees.
+        allow_origins=settings.origines_cors,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+        max_age=600,
+    )
+    app.add_middleware(EntetesSecuriteMiddleware)
+
+    @app.get(
+        "/health",
+        tags=["sante"],
+        summary="Sonde de vivacite",
+        response_model=HealthOut,
+    )
+    def health() -> HealthOut:
+        """Repond tant que le processus est vivant (DEP-01).
+
+        Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
+        Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
+        L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
+        """
+        return HealthOut(status="ok", env=settings.APP_ENV, version=VERSION_API)
+
+    # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe.
+    app.include_router(api_v1, responses=REPONSES_ERREUR)
+
+    return app

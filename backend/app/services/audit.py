@@ -1,0 +1,341 @@
+"""Journal d'audit des actions sensibles — NFR-04 (`ARCHITECTURE.md` §10, `DATABASE.md` §4.7).
+
+Trois invariants portés ici :
+
+1. **Append-only.** Ce module n'expose aucune fonction de modification ni de suppression, et
+   l'API n'expose aucun endpoint d'écriture sur le journal. La garantie est doublée au
+   niveau des droits PostgreSQL (`eticdocs_app` : `INSERT`/`SELECT` seulement,
+   `DATABASE.md` §9) — l'absence d'endpoint est une politique, les droits sont une barrière.
+
+2. **`flush` sans `commit`.** L'entrée rejoint la transaction de l'appelant, ouverte par
+   `core/db.py::get_db` et validée en fin de requête. Une mutation annulée (exception,
+   rollback) annule donc aussi son entrée d'audit : un journal qui affirmerait un import
+   qui n'a pas eu lieu serait pire que pas de journal du tout. Corollaire : le `flush`
+   remonte immédiatement une violation de contrainte, à l'endroit du code qui l'a causée.
+
+3. **Rien de secret n'entre dans `details`.** `rediger()` masque récursivement les clés
+   sensibles avant écriture. C'est un filet de sécurité, pas une dispense : on ne passe pas
+   un jeton à `enregistrer()` en comptant dessus.
+
+Séquence obligatoire de toute mutation sensible (`ARCHITECTURE.md` §2.1) :
+**(1) contrôle de permission → (2) travail en transaction → (3) `audit.enregistrer`.**
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final
+
+from sqlalchemy import Select, func, select
+from sqlalchemy.orm import Session
+from starlette.requests import Request
+
+from app.core.constants import ACTEUR_TYPES
+from app.core.errors import invalid_request
+from app.core.logging import get_correlation_id
+from app.models import EvenementAudit
+
+if TYPE_CHECKING:
+    # Import différé volontaire : `auth/liaison.py` journalise le liage de compte et importe
+    # donc ce module, tandis que `auth/deps.py` importe `auth/liaison.py`. Importer
+    # `Principal` au runtime fermerait le cycle
+    # `auth.deps -> auth.liaison -> services.audit -> auth.deps`.
+    # `Principal` n'est utilisé ici que comme **annotation**, et `from __future__ import
+    # annotations` en tête de module fait que ces annotations ne sont jamais évaluées à
+    # l'exécution — aucune fonction de ce module n'est un handler FastAPI.
+    from app.auth.deps import Principal
+
+# --- Vocabulaire d'actions stable (`DATABASE.md` §4.7) ---------------------------------
+# Ces chaînes sont un contrat : elles sont écrites en base, relues par l'écran d'audit et
+# filtrables par l'API. On n'en renomme aucune sans migration de données.
+
+ACTION_DOCUMENT_IMPORT: Final[str] = "document.import"
+ACTION_DOCUMENT_STATUT: Final[str] = "document.statut"
+ACTION_JSON_EDITION: Final[str] = "json.edition"
+ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
+ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
+ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
+
+#: Extension du vocabulaire (`DATABASE.md` §4.7 se termine par « … » : la liste est ouverte).
+#: NFR-04 n'exige pas d'auditer les paramètres, mais un paramètre applicatif modifié change
+#: le comportement du système : ne pas savoir qui l'a changé serait un angle mort.
+ACTION_PARAMETRE_MODIFICATION: Final[str] = "parametre.modification"
+
+ACTIONS_CONNUES: Final[tuple[str, ...]] = (
+    ACTION_DOCUMENT_IMPORT,
+    ACTION_DOCUMENT_STATUT,
+    ACTION_JSON_EDITION,
+    ACTION_JSON_RESYNCHRONISATION,
+    ACTION_TYPE_MODIFICATION,
+    ACTION_COMPTE_LIAGE,
+    ACTION_PARAMETRE_MODIFICATION,
+)
+
+#: Types de cible usuels (`DATABASE.md` §4.7). Liste ouverte, non contraignante.
+CIBLE_ETUDE: Final[str] = "etude"
+CIBLE_DOCUMENT: Final[str] = "document"
+CIBLE_TYPE_DOCUMENT: Final[str] = "type_document"
+CIBLE_LIAISON_COMPTE: Final[str] = "liaison_compte"
+CIBLE_PARAMETRE: Final[str] = "parametre"
+
+ACTEUR_MEMBRE: Final[str] = "membre"
+ACTEUR_SYSTEME: Final[str] = "systeme"
+
+#: `domaine.action`, minuscules : forme du vocabulaire de `DATABASE.md` §4.7. Contrôlée pour
+#: qu'une coquille (« Document.Import ») ne crée pas une action fantôme invisible des filtres.
+_MOTIF_ACTION: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+
+
+# --- Rédaction des valeurs sensibles ----------------------------------------------------
+
+#: Fragments de clé déclenchant le masquage. Alignés sur `core/logging.py` (mêmes familles
+#: de secrets), avec les variantes françaises du vocabulaire du projet.
+CLES_SENSIBLES: Final[tuple[str, ...]] = (
+    "secret",
+    "token",
+    "jeton",
+    "password",
+    "mot_de_passe",
+    "authorization",
+    "cookie",
+    "signature",
+    "credential",
+    "api_key",
+    "apikey",
+    "cle_api",
+)
+
+VALEUR_REDIGEE: Final[str] = "[REDIGE]"
+
+#: Bornes de `details` : le journal doit rester lisible et la table légère. Une valeur
+#: tronquée est signalée par le suffixe « … » plutôt que silencieusement coupée.
+_PROFONDEUR_MAX: Final[int] = 6
+_LONGUEUR_MAX_TEXTE: Final[int] = 2000
+_ELEMENTS_MAX_LISTE: Final[int] = 100
+
+
+def _cle_sensible(cle: str) -> bool:
+    cle_normalisee = cle.lower()
+    return any(fragment in cle_normalisee for fragment in CLES_SENSIBLES)
+
+
+def rediger(valeur: Any, *, _profondeur: int = 0) -> Any:
+    """Copie `valeur` en masquant les secrets et en bornant sa taille.
+
+    Le masquage porte sur le **nom des clés** : une valeur secrète rangée sous une clé
+    anodine passe au travers, d'où la règle « on ne passe pas de secret à `enregistrer` ».
+    """
+    if _profondeur >= _PROFONDEUR_MAX:
+        return "[TRONQUE]"
+
+    if isinstance(valeur, dict):
+        return {
+            str(cle): (
+                VALEUR_REDIGEE
+                if _cle_sensible(str(cle))
+                else rediger(sous_valeur, _profondeur=_profondeur + 1)
+            )
+            for cle, sous_valeur in valeur.items()
+        }
+
+    if isinstance(valeur, (list, tuple, set)):
+        elements = list(valeur)[:_ELEMENTS_MAX_LISTE]
+        rendu = [rediger(element, _profondeur=_profondeur + 1) for element in elements]
+        if len(valeur) > _ELEMENTS_MAX_LISTE:
+            rendu.append(f"[+{len(valeur) - _ELEMENTS_MAX_LISTE} éléments]")
+        return rendu
+
+    if isinstance(valeur, str) and len(valeur) > _LONGUEUR_MAX_TEXTE:
+        return valeur[:_LONGUEUR_MAX_TEXTE] + "…"
+
+    if isinstance(valeur, (bool, int, float)) or valeur is None:
+        return valeur
+
+    if isinstance(valeur, (datetime,)):
+        return valeur.isoformat()
+
+    if isinstance(valeur, str):
+        return valeur
+
+    # Type inattendu (modèle SQLAlchemy, Decimal, UUID…) : `str()` plutôt qu'un échec —
+    # une entrée d'audit ne doit jamais faire tomber la mutation qu'elle documente.
+    return rediger(str(valeur), _profondeur=_profondeur + 1)
+
+
+def _correlation_id(request: Request | None) -> str | None:
+    """Identifiant de corrélation de la requête courante (NFR-08).
+
+    Le `ContextVar` de `core/logging.py` est la source normale ; `request.state` sert de
+    source explicite lorsque l'appel a lieu hors du contexte posé par le middleware
+    (tâche de fond réhydratant une requête, test).
+    """
+    if request is not None:
+        depuis_state = getattr(request.state, "correlation_id", None)
+        if depuis_state:
+            return str(depuis_state)
+    return get_correlation_id()
+
+
+# --- Écriture ---------------------------------------------------------------------------
+
+
+def enregistrer(
+    db: Session,
+    *,
+    acteur_type: str,
+    acteur_id: str | None,
+    action: str,
+    cible_type: str,
+    cible_id: str,
+    details: dict[str, Any] | None = None,
+    request: Request | None = None,
+) -> None:
+    """Écrit une entrée d'audit dans la transaction en cours (NFR-04).
+
+    `flush` **sans** `commit` : l'entrée vit et meurt avec la transaction de l'appelant.
+    Ne retourne rien — une entrée d'audit n'est pas une ressource métier manipulable.
+    """
+    if acteur_type not in ACTEUR_TYPES:
+        raise invalid_request(
+            f"Type d'acteur d'audit invalide : « {acteur_type} ».",
+            acteur_type=acteur_type,
+            acteur_types_attendus=list(ACTEUR_TYPES),
+        )
+    if not _MOTIF_ACTION.match(action or ""):
+        raise invalid_request(
+            f"Action d'audit invalide : « {action} » — forme attendue « domaine.action ».",
+            action=action,
+            actions_connues=list(ACTIONS_CONNUES),
+        )
+    if not cible_type or not cible_id:
+        raise invalid_request(
+            "Une entrée d'audit doit désigner sa cible (type et identifiant).",
+            cible_type=cible_type,
+            cible_id=cible_id,
+        )
+
+    evenement = EvenementAudit(
+        horodatage=datetime.now(UTC),
+        acteur_type=acteur_type,
+        # L'acteur système n'a pas d'identifiant : `NULL`, pas une chaîne vide.
+        acteur_id=str(acteur_id) if acteur_id else None,
+        action=action,
+        cible_type=str(cible_type),
+        cible_id=str(cible_id),
+        details=rediger(details) if details else None,
+        correlation_id=_correlation_id(request),
+    )
+    db.add(evenement)
+    db.flush()
+
+
+def enregistrer_membre(
+    db: Session,
+    principal: Principal,
+    *,
+    action: str,
+    cible_type: str,
+    cible_id: str,
+    details: dict[str, Any] | None = None,
+    request: Request | None = None,
+) -> None:
+    """Variante ergonomique pour une action déclenchée par un membre identifié.
+
+    Le `membre_id` d'ETIC Members est le seul identifiant d'acteur conservé (NFR-05) :
+    ni nom, ni email — l'identité se résout à la demande auprès d'ETIC Members.
+    """
+    enregistrer(
+        db,
+        acteur_type=ACTEUR_MEMBRE,
+        acteur_id=principal.membre_id,
+        action=action,
+        cible_type=cible_type,
+        cible_id=cible_id,
+        details=details,
+        request=request,
+    )
+
+
+def enregistrer_systeme(
+    db: Session,
+    *,
+    action: str,
+    cible_type: str,
+    cible_id: str,
+    details: dict[str, Any] | None = None,
+    request: Request | None = None,
+) -> None:
+    """Action non imputable à un membre (tâche planifiée, réaction à un webhook)."""
+    enregistrer(
+        db,
+        acteur_type=ACTEUR_SYSTEME,
+        acteur_id=None,
+        action=action,
+        cible_type=cible_type,
+        cible_id=cible_id,
+        details=details,
+        request=request,
+    )
+
+
+# --- Lecture (NFR-04 : consultable par un `manage`, jamais modifiable) ------------------
+
+
+def _filtrer(
+    requete: Select[Any],
+    *,
+    action: str | None,
+    cible_type: str | None,
+    cible_id: str | None,
+    acteur_id: str | None,
+    correlation_id: str | None,
+) -> Select[Any]:
+    if action:
+        requete = requete.where(EvenementAudit.action == action)
+    if cible_type:
+        requete = requete.where(EvenementAudit.cible_type == cible_type)
+    if cible_id:
+        requete = requete.where(EvenementAudit.cible_id == cible_id)
+    if acteur_id:
+        requete = requete.where(EvenementAudit.acteur_id == acteur_id)
+    if correlation_id:
+        requete = requete.where(EvenementAudit.correlation_id == correlation_id)
+    return requete
+
+
+def lister(
+    db: Session,
+    *,
+    action: str | None = None,
+    cible_type: str | None = None,
+    cible_id: str | None = None,
+    acteur_id: str | None = None,
+    correlation_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[Sequence[EvenementAudit], int]:
+    """Journal filtré, du plus récent au plus ancien, et total avant pagination.
+
+    Les filtres `cible_type`/`cible_id` s'appuient sur `ix_evenements_audit_cible`,
+    `correlation_id` sur `ix_evenements_audit_correlation_id` (`DATABASE.md` §5) : suivre
+    une requête de bout en bout (NFR-08) est un simple filtre.
+    """
+    filtres = {
+        "action": action,
+        "cible_type": cible_type,
+        "cible_id": cible_id,
+        "acteur_id": acteur_id,
+        "correlation_id": correlation_id,
+    }
+    total = db.scalar(_filtrer(select(func.count()).select_from(EvenementAudit), **filtres))
+    requete = _filtrer(select(EvenementAudit), **filtres)
+    # `id` en second critère : deux entrées peuvent partager l'horodatage à la microseconde
+    # près dans une même transaction, et une pagination instable ferait sauter des lignes.
+    requete = (
+        requete.order_by(EvenementAudit.horodatage.desc(), EvenementAudit.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return db.execute(requete).scalars().all(), int(total or 0)

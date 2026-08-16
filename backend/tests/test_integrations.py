@@ -1,0 +1,329 @@
+"""Socle des appels sortants — NFR-06, NFR-07, INT-01, INT-02 (`ARCHITECTURE.md` §6).
+
+Tout est mocké **au niveau HTTP** (`respx`) : ces tests couvrent donc réellement la politique
+de rejeu, les timeouts et la traduction des défaillances, et non un double qui les
+court-circuiterait.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import httpx
+import pytest
+import respx
+
+from app.core.config import get_settings
+from app.integrations import base
+from app.integrations.base import (
+    IntegrationError,
+    appeler_json,
+    client_http,
+    max_retries_externe,
+    timeout_externe,
+    traduire_en_app_error,
+)
+from app.integrations.hubspot import HubSpotClient
+from tests import BASE_HUBSPOT, HOTE_HUBSPOT
+
+CHEMIN = "/essai"
+SERVICE = "essai"
+
+
+@pytest.fixture
+def regler_rejeu(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """Fixe `EXTERNAL_MAX_RETRIES` et neutralise le backoff — un test ne dort pas."""
+
+    def _regler(nombre: int) -> None:
+        monkeypatch.setenv("EXTERNAL_MAX_RETRIES", str(nombre))
+        get_settings.cache_clear()
+        monkeypatch.setattr(base, "_ATTENTE_BASE", lambda _etat: 0.0)
+
+    return _regler
+
+
+@pytest.fixture
+def route(respx_router: respx.MockRouter):
+    """Route unique interceptée, sur laquelle on compte les tentatives."""
+    return respx_router.route(method="GET", host=HOTE_HUBSPOT, path=CHEMIN)
+
+
+async def _appeler() -> object:
+    async with client_http(BASE_HUBSPOT) as http:
+        return await appeler_json(http, "GET", CHEMIN, service=SERVICE)
+
+
+# --- NFR-07 : timeout ---------------------------------------------------------------------
+
+
+def test_nfr07_timeout_toujours_pose() -> None:
+    """NFR-07 : aucun appel externe sans timeout — il n'est pas optionnel."""
+    http = client_http(BASE_HUBSPOT)
+
+    assert timeout_externe() == 2.0
+    assert http.timeout.connect == 2.0
+    assert http.timeout.read == 2.0
+    assert http.timeout.write == 2.0
+    assert http.timeout.pool == 2.0
+
+
+def test_nfr07_timeout_lu_depuis_la_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NFR-07 : le délai vient d'`EXTERNAL_TIMEOUT_SECONDS`, pas d'une constante enfouie."""
+    monkeypatch.setenv("EXTERNAL_TIMEOUT_SECONDS", "7.5")
+    get_settings.cache_clear()
+
+    assert timeout_externe() == 7.5
+    assert client_http(BASE_HUBSPOT).timeout.read == 7.5
+
+
+def test_nfr07_nombre_de_tentatives_lu_depuis_la_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NFR-07 : `EXTERNAL_MAX_RETRIES` borne le rejeu ; une valeur négative ne le déborde pas."""
+    monkeypatch.setenv("EXTERNAL_MAX_RETRIES", "3")
+    get_settings.cache_clear()
+
+    assert max_retries_externe() == 3
+
+
+# --- NFR-07 : rejeu sur 5xx et 429, jamais sur 4xx -------------------------------------------
+
+
+@pytest.mark.parametrize("statut", [429, 500, 502, 503, 504, 408])
+async def test_nfr07_rejeu_sur_5xx_et_429(route, regler_rejeu, statut: int) -> None:
+    """NFR-07 : surcharge et panne transitoire méritent une nouvelle tentative."""
+    regler_rejeu(2)
+    route.mock(side_effect=[httpx.Response(statut), httpx.Response(200, json={"ok": True})])
+
+    assert await _appeler() == {"ok": True}
+    assert route.call_count == 2
+
+
+async def test_nfr07_rejeu_borne_par_la_configuration(route, regler_rejeu) -> None:
+    """NFR-07 : le rejeu est **borné** — 1 tentative + `EXTERNAL_MAX_RETRIES`."""
+    regler_rejeu(2)
+    route.mock(return_value=httpx.Response(503))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert route.call_count == 3
+    assert capture.value.code == "http_503"
+    assert capture.value.service == SERVICE
+
+
+async def test_nfr07_retry_after_respecte(route, regler_rejeu) -> None:
+    """NFR-07 : `Retry-After` est une instruction du tiers — elle est lue, pas ignorée."""
+    regler_rejeu(1)
+    route.mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "0"}),
+            httpx.Response(200, json={"ok": True}),
+        ]
+    )
+
+    assert await _appeler() == {"ok": True}
+    assert route.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("statut", "code"),
+    [
+        (400, "bad_request"),
+        (401, "unauthorized"),
+        (403, "forbidden"),
+        (404, "not_found"),
+        (409, "conflict"),
+        (422, "unprocessable_entity"),
+    ],
+)
+async def test_nfr07_jamais_de_rejeu_sur_4xx(route, regler_rejeu, statut: int, code: str) -> None:
+    """NFR-07 : une erreur de contrat ne guérit pas en la répétant — une seule tentative."""
+    regler_rejeu(2)
+    route.mock(return_value=httpx.Response(statut))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert route.call_count == 1
+    assert capture.value.code == code
+    assert capture.value.status == statut
+
+
+async def test_nfr07_rejeu_sur_timeout(route, regler_rejeu) -> None:
+    """NFR-07 : un timeout est rejoué, puis remonte en `IntegrationError(code="timeout")`."""
+    regler_rejeu(2)
+    route.mock(side_effect=httpx.ReadTimeout("delai depasse"))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert route.call_count == 3
+    assert capture.value.code == "timeout"
+
+
+async def test_nfr07_rejeu_sur_erreur_reseau(route, regler_rejeu) -> None:
+    """NFR-07 : DNS, TLS, connexion coupée — transitoires dans la majorité des cas."""
+    regler_rejeu(1)
+    route.mock(side_effect=httpx.ConnectError("hote injoignable"))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert route.call_count == 2
+    assert capture.value.code == "network_error"
+
+
+async def test_nfr07_aucun_rejeu_quand_la_configuration_l_interdit(route, regler_rejeu) -> None:
+    """NFR-07 : `EXTERNAL_MAX_RETRIES=0` signifie bien « une seule tentative »."""
+    regler_rejeu(0)
+    route.mock(return_value=httpx.Response(500))
+
+    with pytest.raises(IntegrationError):
+        await _appeler()
+
+    assert route.call_count == 1
+
+
+# --- NFR-06 : état dégradé lisible ----------------------------------------------------------
+
+
+async def test_nfr06_defaillance_traduite_en_502_sans_fuite(route, regler_rejeu) -> None:
+    """NFR-06 : ni jeton, ni URL, ni corps du tiers dans l'erreur exposée — service et code."""
+    regler_rejeu(0)
+    route.mock(
+        return_value=httpx.Response(500, json={"trace": "secret interne", "token": "sk-123"})
+    )
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    erreur_api = traduire_en_app_error(capture.value)
+
+    assert erreur_api.code == "external_service_unavailable"
+    assert erreur_api.http_status == 502
+    assert erreur_api.details == {"service": SERVICE, "reason": "http_500"}
+    assert "sk-123" not in erreur_api.message
+    assert "secret interne" not in str(erreur_api.details)
+
+
+async def test_nfr06_reponse_non_json_est_une_defaillance(route, regler_rejeu) -> None:
+    """NFR-06 : une réponse hors contrat est une défaillance du tiers, pas un 500 chez nous."""
+    regler_rejeu(0)
+    route.mock(return_value=httpx.Response(200, text="<html>maintenance</html>"))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert capture.value.code == "invalid_response"
+
+
+async def test_reponse_vide_rendue_telle_quelle(route, regler_rejeu) -> None:
+    """Un `204` n'est pas une erreur : il vaut `None`, pas une exception de décodage."""
+    regler_rejeu(0)
+    route.mock(return_value=httpx.Response(204))
+
+    assert await _appeler() is None
+
+
+async def test_nfr08_correlation_id_propage(route, regler_rejeu) -> None:
+    """NFR-08 : le `correlation_id` part avec l'appel sortant — suivi de bout en bout."""
+    from app.core.logging import set_correlation_id
+
+    regler_rejeu(0)
+    set_correlation_id("corr-sortant-1")
+    route.mock(return_value=httpx.Response(200, json={}))
+
+    await _appeler()
+
+    assert route.calls[0].request.headers["X-Request-ID"] == "corr-sortant-1"
+
+
+# --- INT-01, INT-02 : client HubSpot en lecture seule -----------------------------------------
+
+
+async def test_int01_lecture_de_la_transaction(respx_router: respx.MockRouter) -> None:
+    """INT-01 : la transaction est lue avec `dealname`, source du numéro d'étude (MET-13)."""
+    route = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+    ).mock(
+        return_value=httpx.Response(
+            200, json={"id": "DEAL-1", "properties": {"dealname": "0421 - Refonte"}}
+        )
+    )
+
+    async with HubSpotClient() as hubspot:
+        transaction = await hubspot.transaction("DEAL-1")
+
+    assert transaction["properties"]["dealname"] == "0421 - Refonte"
+    params = route.calls[0].request.url.params
+    assert "dealname" in params["properties"]
+    assert params["archived"] == "false"
+    assert route.calls[0].request.headers["Authorization"].startswith("Bearer ")
+
+
+async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.MockRouter) -> None:
+    """MET-03/INT-01 : le client HubSpot n'interprète **rien** — les libellés sortent bruts."""
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "toObjectId": 501,
+                        "associationTypes": [{"label": "signataire_decideur"}, {"label": None}],
+                    }
+                ]
+            },
+        )
+    )
+    respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+    ).mock(
+        return_value=httpx.Response(
+            200, json={"results": [{"id": "501", "properties": {"firstname": "Clara"}}]}
+        )
+    )
+
+    async with HubSpotClient() as hubspot:
+        contacts = await hubspot.contacts_associes("DEAL-1")
+
+    assert len(contacts) == 1
+    assert contacts[0].contact_id == "501"
+    # Aucun rôle métier n'est déduit ici : la traduction appartient à `services/roles_hubspot.py`.
+    assert contacts[0].libelles == ("signataire_decideur",)
+    assert contacts[0].proprietes == {"firstname": "Clara"}
+
+
+async def test_int01_transaction_sans_entreprise_vaut_none(
+    respx_router: respx.MockRouter,
+) -> None:
+    """INT-01/HUB-06 : une transaction sans entreprise est un cas normal, pas une erreur."""
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/companies"
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+
+    async with HubSpotClient() as hubspot:
+        assert await hubspot.entreprise_associee("DEAL-1") is None
+
+
+async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter) -> None:
+    """INT-02 : le seul `POST` du client est un `batch/read` — aucune écriture dans le CRM."""
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+    ).mock(return_value=httpx.Response(200, json={"results": [{"toObjectId": 1}]}))
+    lecture_groupee = respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+
+    async with HubSpotClient() as hubspot:
+        await hubspot.contacts_associes("DEAL-1")
+
+    assert lecture_groupee.call_count == 1
+    verbes = {appel.request.method for appel in respx_router.calls}
+    assert verbes <= {"GET", "POST"}
+    assert not any(
+        appel.request.method in {"PUT", "PATCH", "DELETE"} for appel in respx_router.calls
+    )

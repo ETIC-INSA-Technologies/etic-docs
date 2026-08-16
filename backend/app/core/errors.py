@@ -1,0 +1,358 @@
+"""Enveloppe d'erreur unique et handlers d'exception — contrat `ARCHITECTURE.md` §3.3.
+
+Toute reponse d'erreur de l'API a exactement cette forme :
+
+```json
+{ "error": { "code": "forbidden", "message": "Permission insuffisante.",
+             "details": { "required_permission": "eticdocs.manage" } } }
+```
+
+Le front branche sa logique sur `error.code` : un code renomme doit casser la compilation du
+front (types derives de l'OpenAPI, `ARCHITECTURE.md` §8), pas produire un `undefined` au runtime.
+D'ou les constantes `CODE_*` ci-dessous — aucune chaine litterale de code d'erreur ailleurs.
+
+**Jamais** de trace, de secret, de jeton ni d'interne SQL dans une reponse.
+
+Note de couche : ce module construit l'enveloppe a la main plutot que d'importer
+`app.schemas.common` — `core` ne depend pas de `schemas`. Les deux representations doivent rester
+alignees ; `schemas/common.py::ErrorEnvelope` porte le meme avertissement.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Final
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
+
+# --------------------------------------------------------------------------------------------
+# Codes metier stables (anglais, machine) — tableau `ARCHITECTURE.md` §3.3
+# --------------------------------------------------------------------------------------------
+
+# Socle
+CODE_UNAUTHENTICATED: Final[str] = "unauthenticated"
+CODE_FORBIDDEN: Final[str] = "forbidden"
+CODE_NOT_FOUND: Final[str] = "not_found"
+CODE_CONFLICT: Final[str] = "conflict"
+CODE_VALIDATION_ERROR: Final[str] = "validation_error"
+CODE_INTERNAL_ERROR: Final[str] = "internal_error"
+# Code du helper `invalid_request()` (400) : requete syntaxiquement recevable mais inexploitable.
+CODE_INVALID_REQUEST: Final[str] = "invalid_request"
+# 413 — leve par la limite de taille du corps (`main.py`).
+CODE_PAYLOAD_TOO_LARGE: Final[str] = "payload_too_large"
+# 429 — reserve a un futur limiteur de debit ; declare ici pour que le front n'invente pas le sien.
+CODE_RATE_LIMITED: Final[str] = "rate_limited"
+
+# Metier
+CODE_NOT_IMPLEMENTED: Final[str] = "not_implemented"  # 501 — stub §1.1
+CODE_INVALID_DEAL_NAME: Final[str] = "invalid_deal_name"  # 400 — MET-14
+CODE_STUDY_NUMBER_MISMATCH: Final[str] = "study_number_mismatch"  # 409 — MET-15
+CODE_JSON_SCHEMA_INVALID: Final[str] = "json_schema_invalid"  # 422 — MET-07
+CODE_INVALID_STATUS_TRANSITION: Final[str] = "invalid_status_transition"  # 409 — DATA-03
+CODE_ACCOUNT_LINK_REQUIRED: Final[str] = "account_link_required"  # 401 — AUTH-05
+CODE_EXTERNAL_SERVICE_UNAVAILABLE: Final[str] = "external_service_unavailable"  # 502 — NFR-06
+
+
+# --------------------------------------------------------------------------------------------
+# Exception applicative
+# --------------------------------------------------------------------------------------------
+
+
+class AppError(Exception):
+    """Erreur metier destinee a l'appelant HTTP.
+
+    `code` est une chaine machine stable (anglais), `message` est destine a l'utilisateur (en
+    francais), `details` porte le contexte structure que le front peut exploiter — jamais de
+    donnee sensible : le contenu de `details` part tel quel dans la reponse.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        http_status: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.http_status = http_status
+        self.details: dict[str, Any] = details or {}
+
+    def __repr__(self) -> str:  # pragma: no cover - confort de debogage
+        return f"AppError(code={self.code!r}, http_status={self.http_status})"
+
+
+# --------------------------------------------------------------------------------------------
+# Helpers de construction (`ARCHITECTURE.md` §3.3)
+# --------------------------------------------------------------------------------------------
+
+
+def unauthenticated(message: str = "Authentification requise.", **details: Any) -> AppError:
+    """401 — aucune session valide (AUTH-01) ou signature HubSpot invalide (AUTH-03)."""
+    return AppError(CODE_UNAUTHENTICATED, message, 401, details)
+
+
+def forbidden(message: str = "Permission insuffisante.", **details: Any) -> AppError:
+    """403 — identite connue, droit manquant (AUTH-02).
+
+    L'appelant passe `required_permission=...` pour que le front sache quoi afficher.
+    """
+    return AppError(CODE_FORBIDDEN, message, 403, details)
+
+
+def not_found(message: str = "Ressource introuvable.", **details: Any) -> AppError:
+    """404 — la ressource n'existe pas, ou n'est pas visible de l'appelant."""
+    return AppError(CODE_NOT_FOUND, message, 404, details)
+
+
+def conflict(
+    message: str = "Conflit avec l'etat actuel de la ressource.", **details: Any
+) -> AppError:
+    """409 — violation d'unicite ou de coherence (MET-01, MET-15, DATA-03)."""
+    return AppError(CODE_CONFLICT, message, 409, details)
+
+
+def invalid_request(message: str = "Requete invalide.", **details: Any) -> AppError:
+    """400 — requete recevable mais inexploitable (parametres incoherents entre eux)."""
+    return AppError(CODE_INVALID_REQUEST, message, 400, details)
+
+
+def not_implemented(
+    message: str = "Fonctionnalite non disponible dans ce lot.", **details: Any
+) -> AppError:
+    """501 — endpoint stub (`ARCHITECTURE.md` §1.1).
+
+    Un stub repond 501, jamais 200 avec une donnee inventee : un stub ne ment pas sur son etat.
+    """
+    return AppError(CODE_NOT_IMPLEMENTED, message, 501, details)
+
+
+def external_service_unavailable(
+    message: str = "Un service externe est momentanement indisponible.", **details: Any
+) -> AppError:
+    """502 — traduction au bord d'une `IntegrationError` (NFR-06, `ARCHITECTURE.md` §6).
+
+    `details["service"]` porte le nom du service externe pour que l'interface affiche un etat
+    degrade lisible (« HubSpot est indisponible ») plutot qu'une erreur generique.
+    """
+    return AppError(CODE_EXTERNAL_SERVICE_UNAVAILABLE, message, 502, details)
+
+
+# --------------------------------------------------------------------------------------------
+# Construction de la reponse
+# --------------------------------------------------------------------------------------------
+
+
+def enveloppe_erreur(
+    code: str, message: str, details: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Corps JSON canonique d'une erreur. `details` est toujours present, eventuellement vide."""
+    return {"error": {"code": code, "message": message, "details": details or {}}}
+
+
+def reponse_erreur(
+    code: str,
+    message: str,
+    http_status: int,
+    details: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    """Reponse d'erreur prete a emettre.
+
+    Publique car les middlewares ASGI purs (limite de taille du corps) sont **en dehors** de la
+    pile de handlers d'exception de Starlette : ils doivent produire l'enveloppe eux-memes,
+    et surement pas la reecrire a la main.
+    """
+    return JSONResponse(
+        status_code=http_status,
+        content=enveloppe_erreur(code, message, details),
+        headers=headers,
+    )
+
+
+# Correspondance statut HTTP -> code metier, pour les `HTTPException` levees par Starlette et
+# FastAPI eux-memes (404 de routage, 405, 401 de securite...) : elles doivent sortir dans la meme
+# enveloppe que le reste, sinon le front a deux formats a gerer.
+_CODES_PAR_STATUT: Final[dict[int, str]] = {
+    400: CODE_INVALID_REQUEST,
+    401: CODE_UNAUTHENTICATED,
+    403: CODE_FORBIDDEN,
+    404: CODE_NOT_FOUND,
+    409: CODE_CONFLICT,
+    413: CODE_PAYLOAD_TOO_LARGE,
+    422: CODE_VALIDATION_ERROR,
+    429: CODE_RATE_LIMITED,
+    501: CODE_NOT_IMPLEMENTED,
+    502: CODE_EXTERNAL_SERVICE_UNAVAILABLE,
+}
+
+_MESSAGE_INTERNE: Final[str] = (
+    "Une erreur interne est survenue. L'incident a ete journalise ; reessayez ulterieurement."
+)
+
+
+def _assainir_erreurs_validation(erreurs: list[Any]) -> list[dict[str, Any]]:
+    """Ne conserve que `loc`, `type` et `msg` des erreurs Pydantic.
+
+    Les cles `input` et `ctx` sont **jetees** : elles contiennent la valeur saisie, qui peut
+    porter des donnees personnelles (email d'un contact HubSpot) ou un secret (jeton colle dans
+    le mauvais champ). Renvoyer au client ce qu'il a envoye n'apporte rien et le journaliser
+    encore moins (NFR-05, NFR-08).
+    """
+    assainies: list[dict[str, Any]] = []
+    for erreur in erreurs:
+        if not isinstance(erreur, dict):  # pragma: no cover - defensif
+            continue
+        assainies.append(
+            {
+                # `loc` peut contenir des entiers (index de liste) : JSON-compatible tel quel.
+                "loc": list(erreur.get("loc", ())),
+                "type": str(erreur.get("type", "unknown")),
+                "msg": str(erreur.get("msg", "")),
+            }
+        )
+    return assainies
+
+
+# Marqueur pose dans le `scope` ASGI quand l'incident a deja ete journalise par le filet interne,
+# afin que le handler `Exception` de Starlette ne redouble pas la trace.
+CLE_SCOPE_EXCEPTION_JOURNALISEE: Final[str] = "eticdocs.exception_journalisee"
+
+
+def _journaliser_exception_non_geree(scope: Scope, exc: BaseException) -> None:
+    """Ecrit la trace **cote serveur** — jamais dans la reponse (`ARCHITECTURE.md` §3.3)."""
+    logger.error(
+        "unhandled_exception",
+        exc_info=exc,
+        extra={
+            "path": scope.get("path", ""),
+            "method": scope.get("method", ""),
+            "exception_type": type(exc).__name__,
+        },
+    )
+
+
+class FiletExceptionsMiddleware:
+    """Convertit toute exception non geree en 500 standard, **depuis l'interieur** de la pile.
+
+    Pourquoi ce filet en plus du handler `Exception` : Starlette installe son
+    `ServerErrorMiddleware` tout en dehors de la pile utilisateur. Une reponse 500 produite
+    la-bas ne traverse ni CORS, ni le middleware de correlation, ni les en-tetes de securite. Le
+    navigateur du front admin voit alors une erreur reseau opaque au lieu du message de l'API
+    (l'etat degrade lisible exige par NFR-06), et l'incident est journalise sans son
+    `correlation_id` (NFR-08) — precisement le log qu'on veut pouvoir retrouver.
+
+    L'exception est **relayee** apres emission de la reponse : le serveur et `TestClient`
+    continuent de la voir, seule la trace n'est pas ecrite deux fois (marqueur de scope).
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        reponse_demarree = False
+
+        async def send_marque(message: Message) -> None:
+            nonlocal reponse_demarree
+            if message["type"] == "http.response.start":
+                reponse_demarree = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_marque)
+        except Exception as exc:
+            _journaliser_exception_non_geree(scope, exc)
+            scope[CLE_SCOPE_EXCEPTION_JOURNALISEE] = True
+            # Si les en-tetes sont deja partis, plus rien ne peut etre emis proprement :
+            # on laisse le serveur couper la connexion plutot que d'ecrire un corps incoherent.
+            if not reponse_demarree:
+                reponse = reponse_erreur(CODE_INTERNAL_ERROR, _MESSAGE_INTERNE, 500)
+                await reponse(scope, receive, send)
+            raise
+
+
+# --------------------------------------------------------------------------------------------
+# Installation des handlers
+# --------------------------------------------------------------------------------------------
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Installe les quatre handlers de `ARCHITECTURE.md` §3.3 sur l'application."""
+
+    @app.exception_handler(AppError)
+    async def _handler_app_error(request: Request, exc: AppError) -> JSONResponse:
+        # Les erreurs serveur (5xx) sont anormales meme quand elles sont « attendues » :
+        # un service externe indisponible doit se voir dans les journaux (NFR-06).
+        niveau = logging.ERROR if exc.http_status >= 500 else logging.INFO
+        logger.log(
+            niveau,
+            "app_error",
+            extra={
+                "code": exc.code,
+                "http_status": exc.http_status,
+                "path": request.url.path,
+                "method": request.method,
+            },
+        )
+        return reponse_erreur(exc.code, exc.message, exc.http_status, exc.details)
+
+    @app.exception_handler(RequestValidationError)
+    async def _handler_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        details = {"errors": _assainir_erreurs_validation(exc.errors())}
+        logger.info(
+            "validation_error",
+            extra={
+                "path": request.url.path,
+                "method": request.method,
+                # Uniquement les emplacements fautifs, jamais les valeurs.
+                "champs": [".".join(str(part) for part in e["loc"]) for e in details["errors"]],
+            },
+        )
+        return reponse_erreur(
+            CODE_VALIDATION_ERROR,
+            "Les donnees envoyees sont invalides.",
+            422,
+            details,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _handler_http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _CODES_PAR_STATUT.get(exc.status_code, CODE_INTERNAL_ERROR)
+        # `detail` n'est repris que s'il s'agit d'une chaine : les details structures de
+        # bibliotheques tierces peuvent contenir des internes qu'on ne veut pas exposer.
+        message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requete refusee."
+        if exc.status_code >= 500:
+            message = _MESSAGE_INTERNE
+            logger.error(
+                "http_exception_5xx",
+                extra={"http_status": exc.status_code, "path": request.url.path},
+            )
+        return reponse_erreur(
+            code,
+            message,
+            exc.status_code,
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(Exception)
+    async def _handler_filet(request: Request, exc: Exception) -> JSONResponse:
+        # Dernier recours : attrape ce qui echappe meme aux middlewares (une exception levee
+        # par `SessionMiddleware` lui-meme, par exemple). Le cas courant est deja traite plus tot
+        # par `FiletExceptionsMiddleware`, d'ou le marqueur qui evite une trace en double.
+        #
+        # La reponse reste un `internal_error` nu : exposer le type ou le message d'une exception
+        # non prevue revient a publier des internes (SQL, chemins, noms de colonnes).
+        if not request.scope.get(CLE_SCOPE_EXCEPTION_JOURNALISEE):
+            _journaliser_exception_non_geree(request.scope, exc)
+        return reponse_erreur(CODE_INTERNAL_ERROR, _MESSAGE_INTERNE, 500)

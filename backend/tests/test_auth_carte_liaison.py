@@ -1,0 +1,408 @@
+"""Liaison de compte HubSpot ↔ ETIC Members — AUTH-04, AUTH-05, AUTH-06, NFR-05, NFR-06.
+
+L'annuaire ETIC Members est mocké **au niveau HTTP** (`respx`) et non en remplaçant une
+méthode d'`AnnuaireClient` : c'est ce qui fait que ces tests couvrent réellement la couche
+d'intégration (en-têtes d'application, `fields=`, filtres) et survivent à un refactoring
+interne.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+import respx
+from sqlalchemy.orm import Session
+
+from app.auth.liaison import resoudre_liaison
+from app.core.errors import AppError
+from app.integrations.annuaire import AnnuaireClient
+from app.models import LiaisonCompte
+from tests import HOTE_ETIC_MEMBERS
+from tests.aides import base_contient, chemin_avec_params, erreur, evenements_audit
+
+CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
+CHEMIN_LIAISON = "/api/v1/carte/liaison"
+CHEMIN_MEMBRES = "/api/ext/v1/directory/members"
+
+EMAIL_MEMBRE = "clara.dupont@etic-insa.com"
+MEMBRE_ID = "membre-etic-42"
+
+
+def _page(items: list[dict[str, Any]]) -> httpx.Response:
+    return httpx.Response(200, json={"items": items, "total": len(items), "limit": 10, "offset": 0})
+
+
+@pytest.fixture
+def annuaire_route(respx_router: respx.MockRouter):
+    """Route `GET /directory/members` de l'annuaire, pilotée par les paramètres reçus."""
+
+    def _installer(
+        *,
+        par_hubspot_id: list[dict[str, Any]] | None = None,
+        par_email: list[dict[str, Any]] | None = None,
+        statut: int | None = None,
+    ):
+        def _repondre(requete: httpx.Request) -> httpx.Response:
+            if statut is not None:
+                return httpx.Response(statut)
+            if requete.url.params.get("hubspot_id"):
+                return _page(par_hubspot_id or [])
+            if requete.url.params.get("search"):
+                return _page(par_email or [])
+            return _page([])
+
+        return respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_MEMBRES).mock(
+            side_effect=_repondre
+        )
+
+    return _installer
+
+
+def _requete_carte(client, entetes_carte, deal_id: str, *, user_id: str, email: str | None = None):
+    chemin = chemin_avec_params(
+        CHEMIN_CONTEXTE,
+        hubspot_deal_id=deal_id,
+        hubspot_user_id=user_id,
+        hubspot_user_email=email,
+    )
+    return client.get(chemin, headers=entetes_carte(chemin))
+
+
+# --- AUTH-04 : rapprochement automatique à la première requête -----------------------------
+
+
+def test_auth04_liaison_creee_des_la_premiere_requete(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04 : e-mail concordant → liaison créée **sans aucune interaction** utilisateur."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etude"]["numero"] == "0421"
+
+    db.expire_all()
+    liaison = db.query(LiaisonCompte).one()
+    assert liaison.hubspot_user_id == "HS-42"
+    assert liaison.membre_id == MEMBRE_ID
+    assert liaison.methode == "rapprochement_email"
+    assert liaison.derniere_utilisation_at is not None
+    # `hubspot_id` d'abord (sans scope contact), puis l'e-mail (NFR-03, NFR-05).
+    assert route.call_count == 2
+
+
+def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04 : une correspondance par `hubspot_id` évite l'appel e-mail — et son scope."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    route = annuaire_route(
+        par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}],
+        par_email=[{"id": "membre-qui-ne-doit-pas-etre-choisi", "email": EMAIL_MEMBRE}],
+    )
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert route.call_count == 1
+    db.expire_all()
+    assert db.query(LiaisonCompte).one().membre_id == MEMBRE_ID
+    assert route.calls[0].request.url.params["fields"] == "id,first_name,last_name,hubspot_id"
+
+
+def test_auth04_requetes_suivantes_sans_nouvel_appel_annuaire(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04/AUTH-05 : une fois liée, la requête suivante est attribuée sans annuaire."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+
+    premiere = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+    appels_apres_liage = route.call_count
+
+    seconde = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+    troisieme = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+
+    assert (premiere.status_code, seconde.status_code, troisieme.status_code) == (200, 200, 200)
+    assert route.call_count == appels_apres_liage
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 1
+
+
+def test_auth04_liaison_journalisee_une_seule_fois(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04/NFR-04 : le liage produit **une** entrée `compte.liage`, la réutilisation zéro."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+
+    _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+    _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+
+    entrees = list(evenements_audit(db, action="compte.liage"))
+    assert len(entrees) == 1
+    entree = entrees[0]
+    assert entree.acteur_type == "membre"
+    assert entree.acteur_id == MEMBRE_ID
+    assert entree.cible_type == "liaison_compte"
+    assert entree.details["methode"] == "rapprochement_email"
+    assert entree.details["critere"] == "email"
+
+
+def test_nfr05_aucun_email_persiste(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """NFR-05 : l'e-mail de rapprochement ne survit ni en base, ni dans l'audit, ni en réponse."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 200
+    assert EMAIL_MEMBRE not in reponse.text
+    assert not base_contient(EMAIL_MEMBRE), "l'e-mail de rapprochement est persisté en base"
+
+    entree = evenements_audit(db, action="compte.liage")[0]
+    assert EMAIL_MEMBRE not in json.dumps(entree.details, ensure_ascii=False)
+    assert not hasattr(db.query(LiaisonCompte).one(), "email")
+
+
+def test_auth04_correspondance_non_stricte_refusee(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04 : la recherche annuaire est textuelle — l'égalité stricte est revérifiée ici."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(par_email=[{"id": "autre-membre", "email": "clara.dupont@autre-domaine.test"}])
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["code"] == "account_link_required"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+
+
+def test_auth04_correspondance_ambigue_refusee(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-04 : deux membres pour un même e-mail → aucun liage, plutôt qu'un liage au hasard."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(
+        par_email=[
+            {"id": "membre-a", "email": EMAIL_MEMBRE},
+            {"id": "membre-b", "email": EMAIL_MEMBRE},
+        ]
+    )
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["code"] == "account_link_required"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+
+
+def test_auth05_sans_correspondance_la_carte_est_invitee_au_liage(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """AUTH-05 : aucun rapprochement possible → `account_link_required` (401), popup SSO."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route()
+
+    reponse = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-INCONNU")
+
+    assert reponse.status_code == 401
+    corps = erreur(reponse)
+    assert corps["code"] == "account_link_required"
+    assert corps["details"]["hubspot_user_id"] == "HS-INCONNU"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+
+
+def test_auth04_membre_deja_lie_n_est_pas_vole(
+    client, entetes_carte, annuaire_route, make_liaison, make_etude, db: Session
+) -> None:
+    """AUTH-04 : un membre ETIC Members n'est lié qu'à un seul utilisateur HubSpot."""
+    make_liaison(hubspot_user_id="HS-PREMIER", membre_id=MEMBRE_ID)
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-SECOND", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["code"] == "account_link_required"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 1
+
+
+# --- AUTH-05 : liage explicite après la popup SSO ------------------------------------------
+
+
+def test_auth05_liage_par_sso_depuis_la_session(
+    client, entetes_carte, entetes_manage, make_etude, db: Session
+) -> None:
+    """AUTH-05 : la popup SSO identifie le membre ; l'identité HubSpot vient du signé."""
+    make_etude(hubspot_deal_id="DEAL-0421")
+    chemin = chemin_avec_params(CHEMIN_LIAISON)
+    corps = json.dumps({"hubspot_user_id": "HS-SSO"}).encode()
+
+    reponse = client.post(
+        chemin,
+        content=corps,
+        headers={
+            **entetes_carte(chemin, methode="POST", corps=corps),
+            **entetes_manage,
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    liaison = db.query(LiaisonCompte).one()
+    assert liaison.hubspot_user_id == "HS-SSO"
+    assert liaison.membre_id == "membre-gestionnaire"
+    assert liaison.methode == "sso"
+    assert len(list(evenements_audit(db, action="compte.liage"))) == 1
+
+
+def test_auth05_liage_par_sso_exige_la_signature(client, entetes_manage) -> None:
+    """AUTH-05/AUTH-03 : l'identité HubSpot n'est jamais lue d'un corps non signé."""
+    reponse = client.post(
+        CHEMIN_LIAISON,
+        json={"hubspot_user_id": "HS-USURPE"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "signature_absente"
+
+
+# --- NFR-06 : annuaire indisponible ---------------------------------------------------------
+
+
+def test_nfr06_annuaire_indisponible_etat_degrade_sans_ecriture(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """NFR-06 : « service indisponible » ≠ « compte inconnu » — 502 explicite, aucune écriture."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(statut=503)
+
+    reponse = _requete_carte(
+        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
+    )
+
+    assert reponse.status_code == 502, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "external_service_unavailable"
+    assert corps["details"]["service"] == "annuaire"
+
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+    assert list(evenements_audit(db)) == []
+
+
+def test_nfr06_annuaire_mal_configure_ne_se_confond_pas_avec_un_inconnu(
+    client, entetes_carte, annuaire_route, make_etude, db: Session
+) -> None:
+    """NFR-06 : un scope annuaire manquant (403) remonte en 502, pas en `account_link_required`."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    annuaire_route(statut=403)
+
+    reponse = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+
+    assert reponse.status_code == 502
+    assert erreur(reponse)["code"] == "external_service_unavailable"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
+
+
+# --- Service : `resoudre_liaison(..., annuaire=...)` ----------------------------------------
+
+
+async def test_auth04_resoudre_liaison_accepte_un_annuaire_injecte(
+    respx_router: respx.MockRouter, db: Session
+) -> None:
+    """AUTH-04 : le service accepte un `AnnuaireClient` fourni — mocké au niveau HTTP."""
+    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_MEMBRES).mock(
+        side_effect=lambda requete: _page(
+            [{"id": MEMBRE_ID, "hubspot_id": "HS-42"}]
+            if requete.url.params.get("hubspot_id")
+            else []
+        )
+    )
+
+    async with AnnuaireClient() as annuaire:
+        liaison = await resoudre_liaison(db, hubspot_user_id="HS-42", annuaire=annuaire)
+
+    assert liaison.membre_id == MEMBRE_ID
+    assert liaison.methode == "rapprochement_email"
+
+
+async def test_auth04_resoudre_liaison_sans_correspondance_leve_401(
+    respx_router: respx.MockRouter, db: Session
+) -> None:
+    """AUTH-04/AUTH-05 : sans correspondance, le service lève `account_link_required`."""
+    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_MEMBRES).mock(
+        return_value=_page([])
+    )
+
+    async with AnnuaireClient() as annuaire:
+        with pytest.raises(AppError) as capture:
+            await resoudre_liaison(db, hubspot_user_id="HS-INCONNU", annuaire=annuaire)
+
+    assert capture.value.code == "account_link_required"
+    assert capture.value.http_status == 401
+
+
+async def test_auth07_officiers_lus_avec_les_entetes_d_application(
+    respx_router: respx.MockRouter,
+) -> None:
+    """AUTH-07 : les dirigeants sont lus avec les deux en-têtes d'application, champs minimaux."""
+    route = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/directory/officers"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "president": {"id": "m-1", "display_name": "A"},
+                "secretary_general": None,
+                "treasurer": {"id": "m-3", "display_name": "C"},
+                "mandate_year": "2026",
+            },
+        )
+    )
+
+    async with AnnuaireClient() as annuaire:
+        officiers = await annuaire.officiers()
+        # Cache court : le second appel ne repart pas sur le réseau.
+        await annuaire.officiers()
+
+    assert officiers.president == {"id": "m-1", "display_name": "A"}
+    assert officiers.secretary_general is None
+    assert route.call_count == 1
+    entetes = route.calls[0].request.headers
+    assert entetes["X-Application-Code"] == "eticdocs"
+    assert entetes["X-Application-Secret"]

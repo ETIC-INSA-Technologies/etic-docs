@@ -1,0 +1,139 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "etic-docs-backend"
+version = "0.1.0"
+description = "ETIC Docs — backend FastAPI (gestion des documents d'etudes)"
+# Ni `readme` ni `license` : le README vit a la racine du depot, hors de la racine de build
+# hatchling (backend/), et une valeur SPDX arbitraire ferait echouer les builds recents.
+requires-python = ">=3.12"
+
+# Bornes hautes majeures volontaires : le backend n'a pas de lockfile (pip-audit tourne sur
+# l'arbre resolu, cf. ARCHITECTURE.md §11), donc c'est ici que se joue la reproductibilite.
+# Borne basse = version reellement publiee au moment de la redaction ; borne haute = prochaine
+# majeure, qui exige une relecture manuelle plutot qu'une mise a jour silencieuse en CI.
+dependencies = [
+  "fastapi>=0.141,<1.0",
+  "uvicorn[standard]>=0.38,<1.0",
+  "pydantic>=2.13,<3",
+  "pydantic-settings>=2.15,<3",
+  "sqlalchemy>=2.0.43,<3",
+  "alembic>=1.19,<2",
+  # [binary] : wheels libpq embarquees -> aucun compilateur ni libpq-dev dans l'image Docker.
+  "psycopg[binary]>=3.3,<4",
+  "httpx>=0.28,<0.29",
+  "tenacity>=9.1,<10",
+  # Signature du cookie de session Starlette (SessionMiddleware) — dependance implicite de
+  # Starlette, declaree explicitement parce que c'est nous qui l'utilisons (AUTH-01).
+  "itsdangerous>=2.2,<3",
+  # Parsing multipart : import de documents (ADM-02).
+  "python-multipart>=0.0.20,<0.1",
+  "google-api-python-client>=2.198,<3",
+  "google-auth>=2.56,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.4,<10",
+  "pytest-asyncio>=1.0,<2",
+  "pytest-xdist>=3.8,<4",
+  # Mock du transport httpx : aucun test ne sort sur le reseau (ARCHITECTURE.md §11).
+  "respx>=0.22,<1",
+  "ruff>=0.14,<1",
+  "pip-audit>=2.9,<3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+# --------------------------------------------------------------------------------------
+# Ruff — lint ET format, ligne a 100 (ARCHITECTURE.md §3.1)
+# --------------------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["."]
+extend-exclude = [".venv", "venv", "__pycache__"]
+
+[tool.ruff.lint]
+select = [
+  "E",     # pycodestyle
+  "W",     # pycodestyle warnings
+  "F",     # pyflakes
+  "I",     # isort
+  "N",     # pep8-naming
+  "UP",    # pyupgrade
+  "B",     # flake8-bugbear
+  "C4",    # flake8-comprehensions
+  "SIM",   # flake8-simplify
+  "PIE",   # flake8-pie
+  "PT",    # flake8-pytest-style
+  "T20",   # flake8-print — un backend journalise, il n'imprime pas (NFR-08)
+  "ASYNC", # flake8-async — appels bloquants dans du code async
+  "RUF",   # regles specifiques ruff
+]
+ignore = [
+  # Le code et les commentaires sont en francais (ARCHITECTURE.md §3.1) : RUF001/002/003
+  # signalent chaque caractere « ambigu » (apostrophe typographique, guillemets, espace
+  # insecable) et noierait les vraies alertes sous des centaines de faux positifs.
+  "RUF001",
+  "RUF002",
+  "RUF003",
+  # Les modeles Pydantic declarent des attributs de classe mutables (model_config, defauts) ;
+  # ClassVar y est deja gere par Pydantic lui-meme.
+  "RUF012",
+  # B008 est neutralise plus finement via extend-immutable-calls ci-dessous, mais les
+  # dependances FastAPI custom (require_permission(...)) restent des appels en valeur par
+  # defaut : c'est la forme canonique du framework, pas un bug.
+  "B008",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Formes canoniques FastAPI : Depends(...) & co. en valeur par defaut ne sont pas des pieges.
+extend-immutable-calls = [
+  "fastapi.Depends",
+  "fastapi.Query",
+  "fastapi.Path",
+  "fastapi.Body",
+  "fastapi.Header",
+  "fastapi.Cookie",
+  "fastapi.Form",
+  "fastapi.File",
+  "fastapi.Security",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Les scripts d'outillage ecrivent sur stdout : c'est leur contrat (export OpenAPI, seed).
+"scripts/*" = ["T20"]
+"seeds/*" = ["T20"]
+# Les revisions Alembic commencent par un chiffre (0001_initial.py) : nom de module « invalide »
+# pour pep8-naming, mais impose par la convention de numerotation lisible (ARCHITECTURE.md §4).
+"alembic/versions/*" = ["N999", "E501"]
+"alembic/env.py" = ["E402"]
+"tests/*" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = true
+
+# --------------------------------------------------------------------------------------
+# pytest — SQLite en memoire, aucun Postgres requis (ARCHITECTURE.md §11)
+# --------------------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+# Permet `pytest` depuis backend/ sans installation prealable du paquet.
+pythonpath = ["."]
+# Les clients d'integration sont asynchrones : « auto » evite un decorateur par test.
+asyncio_mode = "auto"
+addopts = "-q --strict-markers"
+markers = [
+  "integration: test necessitant un service externe reel (exclu de la CI)",
+]

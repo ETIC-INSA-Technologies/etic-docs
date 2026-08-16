@@ -1,0 +1,36 @@
+"""Contrat public du journal d'audit (NFR-04) — **lecture seule**.
+
+Aucun schéma d'entrée n'est défini ici, et c'est délibéré : le journal n'est pas modifiable
+via l'API (`ARCHITECTURE.md` §10). L'absence de modèle d'écriture rend la règle visible
+dans le contrat lui-même, en plus de l'absence d'endpoint et de la restriction
+`INSERT`/`SELECT` des droits PostgreSQL (`DATABASE.md` §9).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+ActeurType = Literal["membre", "systeme"]
+
+
+class EvenementAuditOut(BaseModel):
+    """Une entrée du journal (`DATABASE.md` §4.7)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    horodatage: datetime
+    acteur_type: ActeurType
+    #: `membre_id` ETIC Members ; `null` pour une action système. Aucun nom ni email n'est
+    #: conservé (NFR-05) : l'identité se résout à la demande auprès d'ETIC Members.
+    acteur_id: str | None = None
+    action: str
+    cible_type: str
+    cible_id: str
+    #: Contexte complémentaire, valeurs sensibles déjà rédigées à l'écriture.
+    details: dict[str, Any] | None = None
+    #: Identifiant de corrélation de la requête d'origine (NFR-08).
+    correlation_id: str | None = None

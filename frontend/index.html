@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>ETIC Docs — Administration</title>
+    <!--
+      Configuration à l'exécution (ARCHITECTURE.md §8, §12).
+      `env.js` est réécrit par l'entrypoint nginx au démarrage du conteneur : la MÊME
+      image sert dev / staging / prod. Chargé en script classique AVANT le bundle,
+      donc `window.__ENV__` est disponible dès le premier import de `src/env.ts`.
+    -->
+    <script src="/env.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

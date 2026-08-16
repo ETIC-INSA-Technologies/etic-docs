@@ -1,0 +1,250 @@
+"""Session admin et garde de permission — AUTH-01, AUTH-02.
+
+Deux invariants : sans session, rien ; avec une session sans droit, un `403` qui **dit
+lequel** manque. Le serveur fait autorité, toujours — les gardes d'interface sont
+cosmétiques (`ARCHITECTURE.md` §5.1).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from starlette.testclient import TestClient
+
+from app.auth.deps import Principal
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from tests.aides import erreur
+
+#: Toutes les routes protégées du Lot 1 (`ARCHITECTURE.md` §7), hors carte HubSpot qui a sa
+#: propre garde (AUTH-03). `{etude}` et `{document}` sont substitués par le test.
+ROUTES_LECTURE: list[tuple[str, str, dict[str, Any]]] = [
+    ("GET", "/api/v1/etudes", {}),
+    ("GET", "/api/v1/etudes/{etude}", {}),
+    ("GET", "/api/v1/etudes/{etude}/json", {}),
+    ("GET", "/api/v1/etudes/{etude}/contexte", {}),
+    ("GET", "/api/v1/documents", {}),
+    ("GET", "/api/v1/types-document", {}),
+    ("GET", "/api/v1/parametres", {}),
+]
+
+ROUTES_GESTION: list[tuple[str, str, dict[str, Any]]] = [
+    ("POST", "/api/v1/etudes", {"json": {"hubspot_deal_id": "DEAL-NEW"}}),
+    ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}}}),
+    ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
+    ("GET", "/api/v1/etudes/export", {}),
+    ("PATCH", "/api/v1/documents/{document}/statut", {"json": {"statut": "envoye"}}),
+    (
+        "POST",
+        "/api/v1/types-document",
+        {
+            "json": {
+                "code": "XX",
+                "libelle": "Type X",
+                "famille": "contractuel",
+                "role_destinataire": "signataire",
+            }
+        },
+    ),
+    ("PATCH", "/api/v1/types-document/1", {"json": {"actif": False}}),
+    ("PUT", "/api/v1/types-document/1/balises", {"json": {"balises": []}}),
+    ("PUT", "/api/v1/parametres/taux.frais_gestion", {"json": {"valeur": 0.05}}),
+    ("GET", "/api/v1/audit", {}),
+]
+
+
+@pytest.fixture
+def contexte_routes(make_document) -> dict[str, int]:
+    """Une étude et un document réels : un 403 doit précéder tout 404, jamais l'inverse."""
+    document = make_document()
+    return {"etude": document.etude_id, "document": document.id}
+
+
+def _appeler(
+    client: TestClient,
+    methode: str,
+    gabarit: str,
+    options: dict[str, Any],
+    contexte: dict[str, int],
+    entetes: dict[str, str] | None,
+) -> Any:
+    chemin = gabarit.format(**contexte)
+    return client.request(methode, chemin, headers=entetes or {}, **options)
+
+
+# --- AUTH-01 : sans session, rien ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("methode", "gabarit", "options"),
+    ROUTES_LECTURE + ROUTES_GESTION,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE + ROUTES_GESTION],
+)
+def test_auth01_401_sans_session(
+    client, contexte_routes, methode: str, gabarit: str, options: dict[str, Any]
+) -> None:
+    """AUTH-01 : aucune session → `401 unauthenticated`, sur toutes les routes gardées."""
+    reponse = _appeler(client, methode, gabarit, options, contexte_routes, None)
+
+    assert reponse.status_code == 401, f"{methode} {gabarit} : {reponse.text}"
+    assert erreur(reponse)["code"] == "unauthenticated"
+
+
+def test_auth01_me_expose_la_session_courante(client, entetes_manage) -> None:
+    """AUTH-01 : `/auth/me` sert l'identité et les droits — jamais le jeton ETIC Members."""
+    reponse = client.get("/api/v1/auth/me", headers=entetes_manage)
+
+    assert reponse.status_code == 200
+    charge = reponse.json()
+    assert charge["membre_id"] == "membre-gestionnaire"
+    assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ]
+    assert charge["origine"] == "admin"
+    assert "token" not in reponse.text
+    assert "jeton" not in reponse.text
+
+
+def test_auth01_me_401_sans_session(client) -> None:
+    """AUTH-01 : `/auth/me` n'a pas de mode anonyme."""
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_auth01_logout_reussit_meme_sans_session(client) -> None:
+    """AUTH-01 : se déconnecter d'une session déjà expirée réussit — pas de 401 inutile."""
+    reponse = client.post("/api/v1/auth/logout")
+
+    assert reponse.status_code == 200
+    assert reponse.json() == {"ok": True}
+
+
+def test_auth01_login_redirige_vers_etic_members(client) -> None:
+    """AUTH-01 : `/auth/login` → 302 vers `/authorize` avec un `state` anti-CSRF."""
+    reponse = client.get("/api/v1/auth/login", follow_redirects=False)
+
+    assert reponse.status_code == 302
+    destination = reponse.headers["location"]
+    assert destination.startswith("https://admin.members.test/authorize?")
+    assert "state=" in destination
+    assert "app=eticdocs" in destination
+    # Le secret d'application ne quitte jamais le backend (AUTH-01).
+    assert "secret" not in destination.lower()
+
+
+def test_auth01_login_refuse_une_redirection_ouverte(client) -> None:
+    """AUTH-01 : `?suivant=` n'accepte qu'un chemin relatif — pas un tremplin de phishing."""
+    reponse = client.get(
+        "/api/v1/auth/login", params={"suivant": "https://evil.test/vol"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 302
+    assert "evil.test" not in reponse.headers["location"]
+
+
+def test_auth01_callback_refuse_un_state_absent(client) -> None:
+    """AUTH-01 : le `state` est vérifié **avant** l'échange — aucun code n'est soumis sans lui."""
+    reponse = client.get(
+        "/api/v1/auth/callback", params={"code": "code-vole"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "state_mismatch"
+
+
+# --- AUTH-02 : la garde unique ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("methode", "gabarit", "options"),
+    ROUTES_GESTION,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_GESTION],
+)
+def test_auth02_read_refuse_sur_toute_ecriture(
+    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+) -> None:
+    """AUTH-02 : un `read` reçoit `403` et le 403 **dit** quelle permission manque."""
+    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+
+    assert reponse.status_code == 403, f"{methode} {gabarit} : {reponse.text}"
+    corps = erreur(reponse)
+    assert corps["code"] == "forbidden"
+    assert corps["details"]["required_permission"] == PERMISSION_MANAGE
+
+
+def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entetes_read) -> None:
+    """AUTH-02 : l'import de document (multipart) est gardé comme le reste (ADM-02)."""
+    reponse = client.post(
+        "/api/v1/documents",
+        headers=entetes_read,
+        files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
+        data={"etude_id": contexte_routes["etude"], "type_document_id": 1},
+    )
+
+    assert reponse.status_code == 403, reponse.text
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
+
+
+@pytest.mark.parametrize(
+    ("methode", "gabarit", "options"),
+    ROUTES_LECTURE,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE],
+)
+def test_auth02_read_autorise_sur_les_lectures(
+    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+) -> None:
+    """AUTH-02 : un `read` accède aux consultations — ni 401 ni 403."""
+    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+
+    assert reponse.status_code not in (401, 403), f"{methode} {gabarit} : {reponse.text}"
+
+
+def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, entetes_manage):
+    """AUTH-02 : un `manage` passe la garde et l'écriture aboutit."""
+    reponse = client.patch(
+        f"/api/v1/documents/{contexte_routes['document']}/statut",
+        json={"statut": "envoye"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["statut"] == "envoye"
+
+
+def test_auth02_permissions_vides_sont_un_etat_normal(client, entetes, contexte_routes) -> None:
+    """AUTH-02 : « membre actif sans droit » se connecte et lit `403`, jamais `401`."""
+    sans_droit = Principal(
+        membre_id="membre-sans-droit",
+        email=None,
+        permissions=frozenset(),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+    assert client.get("/api/v1/auth/me", headers=entetes(sans_droit)).status_code == 200
+    reponse = client.get("/api/v1/etudes", headers=entetes(sans_droit))
+
+    assert reponse.status_code == 403
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
+
+
+def test_auth02_superadmin_couvre_les_permissions_non_developpees(client, entetes) -> None:
+    """AUTH-02 : le drapeau superadmin est un filet, jamais un wildcard stocké."""
+    superadmin = Principal(
+        membre_id="membre-superadmin",
+        email=None,
+        permissions=frozenset(),
+        is_superadmin=True,
+        origine="admin",
+    )
+
+    assert client.get("/api/v1/audit", headers=entetes(superadmin)).status_code == 200
+
+
+def test_auth02_le_serveur_fait_autorite_malgre_les_entetes(client, entetes_read) -> None:
+    """AUTH-02 : déclarer une permission côté client ne suffit pas — elle doit être servie.
+
+    Ici le mode `mock` *est* la source déclarative ; le test vérifie l'autre moitié de la
+    règle : une permission absente de la liste n'est jamais devinée à partir d'une autre.
+    """
+    reponse = client.get("/api/v1/audit", headers=entetes_read)
+
+    assert reponse.status_code == 403
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE

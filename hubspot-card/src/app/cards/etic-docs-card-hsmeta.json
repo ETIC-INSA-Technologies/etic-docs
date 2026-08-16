@@ -1,0 +1,11 @@
+{
+  "uid": "etic_docs_carte_transaction",
+  "type": "card",
+  "config": {
+    "name": "ETIC Docs",
+    "description": "Documents d'etude, documents de tresorerie et intervenants de l'etude rattachee a cette transaction.",
+    "entrypoint": "/app/cards/EticDocsCard.tsx",
+    "location": "crm.record.sidebar",
+    "objectTypes": ["DEALS"]
+  }
+}

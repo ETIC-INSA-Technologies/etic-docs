@@ -1,0 +1,428 @@
+"""JSON d'étude — validation, recalcul, versionnement (MET-06, MET-07, MET-11, ADM-05).
+
+Les tests passent par l'API (`PUT /api/v1/etudes/{id}/json`) chaque fois que c'est possible :
+c'est la surface que le front consomme, et c'est elle qui doit rejeter, recalculer et
+journaliser. Le schéma est sollicité directement là où l'API ne permet pas d'atteindre le
+cas (relecture d'une version, payload non-objet).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+from starlette.testclient import TestClient
+
+from app.core.errors import AppError
+from app.models import EtudeJson
+from app.schemas.etude_json import (
+    SCHEMA_VERSION_COURANTE,
+    payload_normalise,
+    valider_payload,
+    version_du_payload,
+)
+from tests.aides import erreur, evenements_audit
+
+
+def _mettre(
+    client: TestClient, entetes: dict[str, str], etude_id: int, payload: dict[str, Any]
+) -> Any:
+    return client.put(f"/api/v1/etudes/{etude_id}/json", json={"payload": payload}, headers=entetes)
+
+
+def _ligne(db: Session, etude_id: int) -> EtudeJson:
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude_id).one()
+    return ligne
+
+
+# --- MET-06 : champs calculés recalculés, valeurs fournies ignorées ----------------------
+
+
+def test_met06_champs_calcules_recalcules(client, entetes_manage, make_etude, db) -> None:
+    """MET-06 : `prix_phase`, `prix_total` et `nb_jeh_total` sont recalculés, pas repris."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 10,
+                    "prix_jeh": 100.0,
+                    "prix_phase": 999999.0,
+                },
+                {
+                    "numero": 2,
+                    "titre": "Réalisation",
+                    "nb_jeh": 5,
+                    "prix_jeh": 120.0,
+                    "prix_phase": 0.01,
+                },
+            ],
+            "totaux": {"prix_total": 1.0, "nb_jeh_total": 3},
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    payload = reponse.json()["payload"]
+    assert [phase["prix_phase"] for phase in payload["phases"]] == [1000.0, 600.0]
+    assert payload["totaux"]["prix_total"] == 1600.0
+    assert payload["totaux"]["nb_jeh_total"] == 15
+
+    persiste = _ligne(db, etude.id).payload
+    assert persiste["totaux"] == {"prix_total": 1600.0, "nb_jeh_total": 15}
+
+
+def test_met06_valeur_negative_fournie_pour_un_champ_calcule_devrait_etre_ignoree(
+    client, entetes_manage, make_etude
+) -> None:
+    """MET-06 : une valeur *négative* sur un champ calculé devrait être ignorée, pas rejetée."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 10,
+                    "prix_jeh": 100.0,
+                    "prix_phase": -1.0,
+                }
+            ],
+            "totaux": {"prix_total": -1.0, "nb_jeh_total": -1},
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["payload"]["totaux"]["prix_total"] == 1000.0
+
+
+def test_met06_recalcul_impossible_a_contourner_en_construisant_le_modele() -> None:
+    """MET-06 : le recalcul vit dans un `model_validator` — aucun chemin ne l'évite."""
+    modele = valider_payload(
+        {
+            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "phases": [{"numero": 1, "titre": "P", "nb_jeh": 2, "prix_jeh": 50.0}],
+            "totaux": {"prix_total": 7.0, "nb_jeh_total": 99},
+        }
+    )
+
+    assert modele.phases[0].prix_phase == 100.0
+    assert modele.totaux.prix_total == 100.0
+    assert modele.totaux.nb_jeh_total == 2
+
+
+def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-13 : l'éditeur JSON n'est pas une seconde voie d'attribution du numéro."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {"etude": {"numero": "9999", "hubspot_deal_id": "DEAL-PIRATE"}},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["payload"]["etude"] == {
+        "numero": "0421",
+        "hubspot_deal_id": "DEAL-0421",
+    }
+    assert _ligne(db, etude.id).payload["etude"]["numero"] == "0421"
+
+
+def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
+    client, entetes_manage, make_etude
+) -> None:
+    """MET-08 : une provenance déclarée par le client ne prouverait rien — le serveur la pose."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {"sync": {"updated_at": "2000-01-01T00:00:00+00:00", "source": "hubspot"}},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert charge["payload"]["sync"]["source"] == "admin"
+    assert charge["fraicheur"]["sync_source"] == "admin"
+    assert charge["fraicheur"]["perimee"] is False
+
+
+# --- MET-07 : rejet explicite d'un JSON invalide ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cas", "payload"),
+    [
+        ("cle-inconnue", {"cle_inventee": 1}),
+        ("date-format-local", {"dates": {"signature": "01/09/2026"}}),
+        ("date-avec-heure", {"dates": {"signature": "2026-09-01T10:00:00"}}),
+        ("fin-avant-signature", {"dates": {"signature": "2026-09-01", "fin_etude": "2026-08-01"}}),
+        ("phase-sans-titre", {"phases": [{"numero": 1, "nb_jeh": 1}]}),
+        ("phase-numero-zero", {"phases": [{"numero": 0, "titre": "P", "nb_jeh": 1}]}),
+        ("nb-jeh-negatif", {"phases": [{"numero": 1, "titre": "P", "nb_jeh": -1}]}),
+        (
+            "prix-jeh-negatif",
+            {"phases": [{"numero": 1, "titre": "P", "nb_jeh": 1, "prix_jeh": -5}]},
+        ),
+        ("taux-hors-bornes", {"taux": {"frais_gestion": 1.5}}),
+        ("livrable-sans-nom", {"livrables": [{"fonctionnalites": "x"}]}),
+        ("cle-inconnue-imbriquee", {"synthese": {"description": "d", "autre": 1}}),
+    ],
+)
+def test_met07_json_invalide_rejete_explicitement(
+    client, entetes_manage, make_etude, db, cas: str, payload: dict[str, Any]
+) -> None:
+    """MET-07 : rejet explicite `json_schema_invalid` (422), champs fautifs signalés."""
+    etude = make_etude()
+
+    reponse = _mettre(client, entetes_manage, etude.id, payload)
+
+    assert reponse.status_code == 422, f"{cas} : {reponse.text}"
+    corps = erreur(reponse)
+    assert corps["code"] == "json_schema_invalid"
+    assert corps["details"]["erreurs"], f"{cas} : aucun champ fautif signalé"
+    assert all({"champ", "type", "message"} <= set(e) for e in corps["details"]["erreurs"])
+
+
+def test_met07_rejet_avant_toute_ecriture(client, entetes_manage, make_etude, db) -> None:
+    """MET-07/NFR-04 : un rejet ne laisse ni ligne JSON ni entrée d'audit."""
+    etude = make_etude()
+
+    assert _mettre(client, entetes_manage, etude.id, {"cle_inventee": 1}).status_code == 422
+
+    db.expire_all()
+    assert db.query(EtudeJson).count() == 0
+    assert list(evenements_audit(db)) == []
+
+
+def test_met07_details_sans_valeur_saisie(client, entetes_manage, make_etude) -> None:
+    """MET-07/NFR-05 : les détails d'erreur portent `loc`/`type`/`msg`, jamais la valeur reçue."""
+    etude = make_etude()
+    secret = "jeton-colle-dans-le-mauvais-champ-42"
+
+    reponse = _mettre(client, entetes_manage, etude.id, {"cle_inventee": secret})
+
+    assert reponse.status_code == 422
+    assert secret not in reponse.text
+
+
+def test_met07_payload_non_objet_rejete() -> None:
+    """MET-07 : un JSON d'étude qui n'est pas un objet est refusé, pas coercé."""
+    with pytest.raises(AppError) as capture:
+        valider_payload(["pas", "un", "objet"])
+
+    assert capture.value.code == "json_schema_invalid"
+
+
+def test_met07_version_de_schema_inconnue_rejetee() -> None:
+    """MET-07 : une version non relisible est signalée, jamais devinée."""
+    with pytest.raises(AppError) as capture:
+        valider_payload({"schema_version": 99}, version=99)
+
+    exc = capture.value
+    assert exc.code == "json_schema_invalid"
+    assert exc.details["versions_supportees"] == [SCHEMA_VERSION_COURANTE]
+
+
+# --- MET-11 : pas de personne anonyme ----------------------------------------------------
+
+
+@pytest.mark.parametrize("bloc", ["intervenants", "clients"])
+def test_met11_personne_sans_hubspot_contact_id_rejetee(
+    client, entetes_manage, make_etude, bloc: str
+) -> None:
+    """MET-11 : `hubspot_contact_id` est obligatoire sur chaque personne."""
+    etude = make_etude()
+
+    reponse = _mettre(client, entetes_manage, etude.id, {"personnes": {bloc: [{}]}})
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "json_schema_invalid"
+    assert any("hubspot_contact_id" in e["champ"] for e in corps["details"]["erreurs"])
+
+
+@pytest.mark.parametrize("bloc", ["intervenants", "clients"])
+def test_met11_hubspot_contact_id_vide_rejete(client, entetes_manage, make_etude, bloc) -> None:
+    """MET-11 : une chaîne vide n'est pas un identifiant — c'est une personne anonyme."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client, entetes_manage, etude.id, {"personnes": {bloc: [{"hubspot_contact_id": "  "}]}}
+    )
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "json_schema_invalid"
+
+
+def test_met11_aucune_autre_donnee_personnelle_acceptee(client, entetes_manage, make_etude) -> None:
+    """MET-11/NFR-05 : ETIC Docs ne réplique pas les fiches CRM — `extra="forbid"` le tient."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {"personnes": {"clients": [{"hubspot_contact_id": "C-1", "email": "client@exemple.test"}]}},
+    )
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "json_schema_invalid"
+
+
+def test_met11_personne_valide_acceptee(client, entetes_manage, make_etude, db) -> None:
+    """MET-11 : une personne correctement identifiée passe et n'emporte rien d'autre."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {"personnes": {"intervenants": [{"hubspot_contact_id": "C-42"}]}},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _ligne(db, etude.id).payload["personnes"]["intervenants"] == [
+        {"hubspot_contact_id": "C-42"}
+    ]
+
+
+# --- MET-07 : versionnement ---------------------------------------------------------------
+
+
+def test_met07_schema_version_present_dans_chaque_payload_persiste(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-07 : chaque document persisté porte sa version, dans le payload **et** en colonne."""
+    etude = make_etude()
+
+    reponse = _mettre(client, entetes_manage, etude.id, {})
+
+    assert reponse.status_code == 200, reponse.text
+    ligne = _ligne(db, etude.id)
+    assert ligne.schema_version == SCHEMA_VERSION_COURANTE
+    assert ligne.payload["schema_version"] == SCHEMA_VERSION_COURANTE
+    assert reponse.json()["schema_version"] == SCHEMA_VERSION_COURANTE
+
+
+def test_met07_version_declaree_par_le_client_ignoree(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-07 : la version d'écriture est celle du serveur ; le client ne la choisit pas."""
+    etude = make_etude()
+
+    reponse = _mettre(client, entetes_manage, etude.id, {"schema_version": 1})
+
+    assert reponse.status_code == 200, reponse.text
+    assert _ligne(db, etude.id).payload["schema_version"] == SCHEMA_VERSION_COURANTE
+
+
+def test_met07_version_du_payload_par_defaut() -> None:
+    """MET-07 : un payload sans `schema_version` est relu avec la version courante."""
+    assert version_du_payload({}) == SCHEMA_VERSION_COURANTE
+    assert version_du_payload({"schema_version": 1}) == 1
+    # `True` est un `int` en Python : ne pas le confondre avec la version 1.
+    assert version_du_payload({"schema_version": True}) == SCHEMA_VERSION_COURANTE
+
+
+def test_met07_dates_persistees_en_iso_lexicographique(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-07 : les dates sortent en `AAAA-MM-JJ` — les index d'expression en dépendent."""
+    etude = make_etude()
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {"dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"}},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _ligne(db, etude.id).payload["dates"] == {
+        "signature": "2026-09-01",
+        "fin_etude": "2026-12-31",
+    }
+
+
+def test_met07_payload_normalise_est_json_pur() -> None:
+    """MET-07 : `payload_normalise` produit du JSON, pas des objets Python."""
+    modele = valider_payload(
+        {
+            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "dates": {"signature": "2026-09-01"},
+        }
+    )
+
+    normalise = payload_normalise(modele)
+
+    assert normalise["dates"]["signature"] == "2026-09-01"
+    assert isinstance(normalise["sync"]["updated_at"], str)
+
+
+# --- ADM-05 : lecture ----------------------------------------------------------------------
+
+
+def test_adm05_lecture_du_json(client, entetes_manage, entetes_read, make_etude) -> None:
+    """ADM-05 : le JSON écrit est relu tel quel, avec sa fraîcheur (MET-08)."""
+    etude = make_etude()
+    _mettre(client, entetes_manage, etude.id, {"synthese": {"description": "Refonte"}})
+
+    reponse = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert charge["payload"]["synthese"]["description"] == "Refonte"
+    assert charge["fraicheur"]["age_secondes"] >= 0
+    assert charge["fraicheur"]["perimee"] is False
+
+
+def test_adm05_etude_sans_json_et_etude_inexistante_sont_distinctes(
+    client, entetes_read, make_etude
+) -> None:
+    """ADM-05 : deux 404 différents — l'utilisateur ne doit pas chercher au mauvais endroit."""
+    etude = make_etude()
+
+    sans_json = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
+    inexistante = client.get("/api/v1/etudes/999999/json", headers=entetes_read)
+
+    assert sans_json.status_code == 404
+    assert inexistante.status_code == 404
+    assert erreur(sans_json)["details"] == {"etude_id": etude.id}
+    assert erreur(inexistante)["details"] == {"etude_id": 999999}
+    assert erreur(sans_json)["message"] != erreur(inexistante)["message"]
+
+
+def test_met12_export_porte_la_version_de_chaque_etude(client, entetes_manage, make_etude) -> None:
+    """MET-12 : l'export sert les JSON valides, chacun avec **sa** version de schéma."""
+    premiere = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    seconde = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    _mettre(client, entetes_manage, premiere.id, {})
+    _mettre(client, entetes_manage, seconde.id, {})
+
+    reponse = client.get("/api/v1/etudes/export", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert charge["nombre"] == 2
+    assert charge["ignorees"] == []
+    assert {e["numero"] for e in charge["etudes"]} == {"0421", "0422"}
+    assert {e["schema_version"] for e in charge["etudes"]} == {SCHEMA_VERSION_COURANTE}

@@ -1,0 +1,346 @@
+# =============================================================================
+# ETIC Docs — stack de déploiement (DEP-01)
+# =============================================================================
+# Services : api · frontend (toujours), postgres · backup (profil `dev` seulement).
+#
+# DEUX MODES, UN SEUL POINT DE BASCULE : `DATABASE_URL`
+#
+#   • PRODUCTION (VPS) — la base `eticdocs` vit sur l'INSTANCE POSTGRESQL EXISTANTE
+#     du VPS, mutualisée avec ETIC Members (CAHIER_DES_CHARGES.md §10.1,
+#     ARCHITECTURE.md §12). Mutualiser l'instance, c'est mutualiser les sauvegardes.
+#         docker compose up -d --build
+#     Les services `postgres` et `backup` ne démarrent pas : ils portent le profil
+#     `dev`, qui n'est pas activé. Seules `DATABASE_URL` / `DATABASE_URL_OWNER`
+#     pointent ailleurs — aucun fichier d'override, aucune ligne commentée.
+#
+#   • DÉVELOPPEMENT / RECETTE — stack autonome, base dans un conteneur :
+#         docker compose --profile dev up -d --build
+#     et `DATABASE_URL*` pointent sur l'hôte `postgres` (valeurs de `.env.example`).
+#
+# Aucun service ne déclare de `depends_on` vers `postgres` : une dépendance rigide
+# vers un service désactivé par profil ferait échouer la validation Compose en
+# production. L'ordre de démarrage est assuré autrement — l'entrypoint de l'image
+# `api` attend que la base accepte les connexions avant de migrer.
+#
+# CE QUE CETTE STACK N'EMBARQUE PAS, VOLONTAIREMENT
+#   • Pas de reverse proxy. TLS, routage et certificats sont assurés par le
+#     reverse proxy DÉJÀ EN PLACE sur le VPS ; l'admin est servie en HTTPS sur
+#     https://docs.etic-insa.com derrière lui (CAHIER_DES_CHARGES.md §10.2,
+#     ARCHITECTURE.md §12). Les ports des services sont publiés sur la boucle
+#     locale (127.0.0.1) pour que ce proxy les atteigne, et sur rien d'autre.
+#   • Pas de dispositif de sauvegarde parallèle. Le service `backup` dépose un
+#     dump VÉRIFIÉ dans un répertoire de l'hôte ; la conservation longue durée
+#     et l'externalisation restent celles du VPS (§10.1).
+#
+# VPS MUTUALISÉ AVEC ETIC MEMBERS (risque 14.5)
+#   Chaque service déclare des limites de CPU et de mémoire : un emballement
+#   d'ETIC Docs ne doit pas traverser vers ETIC Members. `docker compose up`
+#   applique `deploy.resources.limits` hors mode Swarm.
+#
+# Variables : voir `.env.example` (copier en `.env` avant tout `docker compose`).
+# =============================================================================
+
+name: eticdocs
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL — RÉSERVÉ AU DÉVELOPPEMENT LOCAL ET À LA RECETTE
+  # ---------------------------------------------------------------------------
+  # En production, la base `eticdocs` vit sur l'instance PostgreSQL EXISTANTE du
+  # VPS, mutualisée avec ETIC Members (CAHIER_DES_CHARGES.md §10.1,
+  # ARCHITECTURE.md §12) : ce conteneur n'y démarre pas, et il ne doit surtout
+  # pas y démarrer — deux instances PostgreSQL sur le même VPS, c'est un second
+  # dispositif de sauvegarde à maintenir et une base « fantôme » qu'on croit
+  # sauvegardée.
+  #
+  # Le profil `dev` est ce qui l'empêche : `docker compose up` ne démarre pas un
+  # service dont aucun profil n'est activé. `docker compose --profile dev up`
+  # le démarre. Voir l'en-tête du fichier pour les deux commandes.
+  postgres:
+    profiles: ["dev"]
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-eticdocs}
+      POSTGRES_USER: ${POSTGRES_USER:-eticdocs_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD est requis - voir .env.example}
+      # UTF-8 imposé par DATABASE.md §1. Collation C : tri déterministe et
+      # indépendant de la version d'ICU/glibc de l'image — un changement de
+      # collation invaliderait les index sur colonnes texte existants.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      # Le script d'initialisation ci-dessous crée le rôle applicatif.
+      ETICDOCS_APP_DB_USER: ${ETICDOCS_APP_DB_USER:-eticdocs_app}
+      ETICDOCS_APP_DB_PASSWORD: ${ETICDOCS_APP_DB_PASSWORD:?ETICDOCS_APP_DB_PASSWORD est requis - voir .env.example}
+    # Aucun `ports:` — la base n'est joignable que depuis le réseau `data`,
+    # qui est `internal`. Elle n'est publiée ni sur l'hôte ni sur l'internet.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    configs:
+      - source: init_roles
+        # Les scripts de /docker-entrypoint-initdb.d ne sont joués qu'à la
+        # PREMIÈRE initialisation du volume, jamais sur une base existante.
+        target: /docker-entrypoint-initdb.d/10-roles.sh
+        mode: "0555"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"${POSTGRES_USER:-eticdocs_owner}\" -d \"${POSTGRES_DB:-eticdocs}\" -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # Postgres utilise /dev/shm pour les tris parallèles ; la valeur par défaut
+    # de Docker (64 Mo) provoque des « No space left on device » trompeurs.
+    shm_size: 256mb
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
+        reservations:
+          memory: 256m
+    logging: &journal
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ---------------------------------------------------------------------------
+  # API FastAPI
+  # ---------------------------------------------------------------------------
+  # L'image est construite par `backend/Dockerfile`. Son entrypoint
+  # (`backend/docker-entrypoint.py`) joue, au démarrage du conteneur et AVANT de
+  # servir la moindre requête (ARCHITECTURE.md §12) :
+  #   1. attente de la base   — elle peut démarrer en même temps, ou vivre sur
+  #                             l'instance du VPS ; d'où l'absence de
+  #                             `depends_on` rigide vers `postgres`
+  #   2. `alembic upgrade head` — avec DATABASE_URL_OWNER (DATABASE.md §9), sous
+  #                             verrou consultatif : plusieurs répliques ne
+  #                             migrent jamais en concurrence
+  #   3. le seed idempotent   — create-only, il n'écrase jamais une modification
+  #                             d'administrateur
+  #   4. le serveur ASGI sur 0.0.0.0:8000, par `exec`
+  # Un échec de l'étape 2 ou 3 empêche le démarrage : l'API ne sert jamais sur un
+  # schéma incertain.
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: eticdocs-api:local
+    restart: unless-stopped
+    # Toute la configuration applicative vient de `.env` : la liste des
+    # variables vit dans `.env.example`, en un seul endroit (ARCHITECTURE.md
+    # §3.2). Ne pas la redupliquer ici.
+    env_file:
+      - path: .env
+        required: true
+    ports:
+      # Boucle locale uniquement : le reverse proxy du VPS route
+      # docs.etic-insa.com/api/* et /health vers ce port.
+      - "127.0.0.1:${API_HTTP_PORT:-8001}:8000"
+    healthcheck:
+      # `python` est garanti présent dans une image applicative Python ;
+      # ni curl ni wget ne le sont. `/health` est défini par ARCHITECTURE.md §7.
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # Laisse le temps aux migrations et au seed de se jouer avant de
+      # déclarer le conteneur malsain.
+      start_period: 90s
+    security_opt:
+      - no-new-privileges:true
+    networks: [data, edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1g
+        reservations:
+          memory: 256m
+    logging: *journal
+
+  # ---------------------------------------------------------------------------
+  # Front admin (SPA React servie par nginx)
+  # ---------------------------------------------------------------------------
+  # L'image est construite par `frontend/Dockerfile` (hors périmètre de ce
+  # fichier). Son entrypoint écrit `window.__ENV__` à partir des variables
+  # ci-dessous : la MÊME image sert dev, recette et production
+  # (ARCHITECTURE.md §12).
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: eticdocs-frontend:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_started
+    environment:
+      # ⚠ à confirmer : noms exacts des variables lues par l'entrypoint de
+      # `frontend/Dockerfile`. À aligner dans le même commit si elles diffèrent.
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL-}
+      ADMIN_BASE_URL: ${ADMIN_BASE_URL:?ADMIN_BASE_URL est requis - voir .env.example}
+    ports:
+      - "127.0.0.1:${FRONTEND_HTTP_PORT:-8081}:80"
+    healthcheck:
+      # ⚠ suppose une image nginx basée sur Alpine (busybox wget). À aligner
+      # avec `frontend/Dockerfile` : une image nginx Debian n'a ni wget ni curl.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    networks: [edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192m
+        reservations:
+          memory: 32m
+    logging: *journal
+
+  # ---------------------------------------------------------------------------
+  # Sauvegarde du conteneur `postgres` — MÊME PROFIL `dev` QUE LUI
+  # ---------------------------------------------------------------------------
+  # Ce service sauvegarde la base du CONTENEUR (`PGHOST: postgres`) : il n'a
+  # aucun sens sans lui, d'où le même profil. En production, la base `eticdocs`
+  # vit sur l'instance du VPS et c'est le dispositif de sauvegarde du VPS qui la
+  # couvre — pas de dispositif parallèle à maintenir (§10.1). Le démarrer là-bas
+  # créerait exactement le doublon que le cahier refuse.
+  #
+  # La leçon reprise d'ETIC Members : la fraîcheur n'est pas la validité — un
+  # dump tronqué qui respecte la rétention détruit un vrai dump. Donc : dump dans
+  # un fichier temporaire, vérification (`pg_restore --list`), renommage
+  # atomique, et élagage local UNIQUEMENT après une vérification réussie.
+  #
+  # `docker compose run --rm --entrypoint sh backup …` (procédure de
+  # restauration, README.md) active le profil `dev` de lui-même : les commandes
+  # documentées restent valables telles quelles.
+  backup:
+    profiles: ["dev"]
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-eticdocs}
+      # Le dump utilise le rôle propriétaire : `eticdocs_app` n'a pas les
+      # droits de lecture sur l'intégralité du schéma (DATABASE.md §9).
+      PGUSER: ${POSTGRES_USER:-eticdocs_owner}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD est requis - voir .env.example}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/dumps
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        echo "[backup] demarrage - intervalle $${BACKUP_INTERVAL_SECONDS}s, retention locale $${BACKUP_KEEP_DAYS}j"
+        while true; do
+          horodatage="$$(date -u +%Y%m%dT%H%M%SZ)"
+          partiel="/dumps/.eticdocs-$${horodatage}.dump.part"
+          final="/dumps/eticdocs-$${horodatage}.dump"
+          if pg_dump --format=custom --compress=6 --file="$${partiel}"; then
+            if pg_restore --list "$${partiel}" > /dev/null 2>&1; then
+              mv "$${partiel}" "$${final}"
+              echo "[backup] ok $${final}"
+              # Elagage local seulement apres un dump verifie.
+              find /dumps -maxdepth 1 -type f -name 'eticdocs-*.dump' -mtime "+$${BACKUP_KEEP_DAYS}" -delete
+            else
+              echo "[backup] ECHEC verification du dump - fichier rejete" >&2
+              rm -f "$${partiel}"
+            fi
+          else
+            echo "[backup] ECHEC pg_dump" >&2
+            rm -f "$${partiel}"
+          fi
+          sleep "$${BACKUP_INTERVAL_SECONDS}"
+        done
+    security_opt:
+      - no-new-privileges:true
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+    logging: *journal
+
+
+# =============================================================================
+# Réseaux
+# =============================================================================
+networks:
+  # `data` est interne : aucune route vers l'extérieur. PostgreSQL n'y est
+  # joignable que par `api` et `backup`.
+  data:
+    internal: true
+  # `edge` porte les ports publiés (boucle locale) et l'accès sortant de l'API
+  # vers HubSpot, Google Drive et ETIC Members.
+  edge: {}
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  pgdata:
+    name: eticdocs_pgdata
+
+# =============================================================================
+# Configs — script d'initialisation du conteneur PostgreSQL
+# =============================================================================
+configs:
+  # Crée le rôle applicatif `eticdocs_app` et pose les droits par défaut de
+  # DATABASE.md §9. Joué UNE SEULE FOIS, à l'initialisation du volume.
+  #
+  # ⚠ Ce script ne peut pas restreindre `evenements_audit` : la table n'existe
+  #   pas encore (les migrations Alembic tournent après). La restriction
+  #   « INSERT et SELECT uniquement » sur `evenements_audit` doit être posée
+  #   par la migration qui crée la table (périmètre backend, DATABASE.md §9) :
+  #     REVOKE UPDATE, DELETE, TRUNCATE ON evenements_audit FROM eticdocs_app;
+  #   À vérifier en recette : une tentative d'UPDATE avec le rôle applicatif
+  #   doit échouer côté base, pas seulement côté API.
+  init_roles:
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+
+      psql -v ON_ERROR_STOP=1 \
+           --username "$POSTGRES_USER" \
+           --dbname "$POSTGRES_DB" \
+           --set app_user="$ETICDOCS_APP_DB_USER" \
+           --set app_password="$ETICDOCS_APP_DB_PASSWORD" <<'SQL'
+      -- Role applicatif : execution de l'application uniquement, aucun DDL.
+      SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'app_user', :'app_password')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+
+      SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_user') \gexec
+      SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'app_user') \gexec
+
+      -- Le role applicatif ne cree jamais d'objet : c'est le proprietaire qui
+      -- migre. On lui retire donc explicitement CREATE sur le schema public.
+      SELECT format('REVOKE CREATE ON SCHEMA public FROM %I', :'app_user') \gexec
+
+      -- Droits par defaut sur les objets a venir, crees par le proprietaire.
+      SELECT format(
+        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public '
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
+        current_user, :'app_user') \gexec
+      SELECT format(
+        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public '
+        'GRANT USAGE, SELECT ON SEQUENCES TO %I',
+        current_user, :'app_user') \gexec
+      SQL
+
+      echo "[init] role applicatif ${ETICDOCS_APP_DB_USER} pret"

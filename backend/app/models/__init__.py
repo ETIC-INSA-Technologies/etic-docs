@@ -1,0 +1,44 @@
+"""Modèles SQLAlchemy 2 d'ETIC Docs — persistance uniquement (ARCHITECTURE.md §2.1).
+
+`DATABASE.md` fait foi sur chaque colonne, contrainte et index. Un modèle par fichier,
+tous ré-exportés ici : **l'autogénération Alembic en dépend** (`alembic/env.py` importe ce
+paquet pour peupler `target_metadata` ; un modèle non importé serait vu comme une table à
+supprimer).
+"""
+
+from app.models.balise import Balise
+from app.models.base import (
+    NAMING_CONVENTION,
+    Base,
+    CreatedAtMixin,
+    JSONBType,
+    TimestampMixin,
+    bigint_pk,
+    check_in,
+)
+from app.models.document import Document
+from app.models.etude import Etude
+from app.models.etude_json import EtudeJson
+from app.models.evenement_audit import EvenementAudit
+from app.models.liaison_compte import METHODES_LIAISON, LiaisonCompte
+from app.models.parametre import Parametre
+from app.models.type_document import TypeDocument
+
+__all__ = [
+    "METHODES_LIAISON",
+    "NAMING_CONVENTION",
+    "Balise",
+    "Base",
+    "CreatedAtMixin",
+    "Document",
+    "Etude",
+    "EtudeJson",
+    "EvenementAudit",
+    "JSONBType",
+    "LiaisonCompte",
+    "Parametre",
+    "TimestampMixin",
+    "TypeDocument",
+    "bigint_pk",
+    "check_in",
+]

@@ -1,0 +1,45 @@
+# Contexte de build : `backend/`.
+# Regle : tout ce qui n'est pas necessaire a l'execution de l'API reste dehors — image plus
+# legere, mais surtout aucun risque d'embarquer un `.env` local dans une couche d'image.
+
+# Secrets et configuration locale — jamais dans une image (NFR-02).
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*-service-account*.json
+
+# Environnements et caches Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Tests : ils ne servent pas a l'execution et embarquent des fixtures inutiles en production.
+tests/
+
+# Bases locales de developpement
+*.sqlite3
+*.db
+
+# Outillage et metadonnees
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+*.md
+Dockerfile
+.dockerignore

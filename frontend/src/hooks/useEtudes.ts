@@ -1,0 +1,65 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ApiError } from "../api/client";
+import {
+  enregistrerEtudeJson,
+  getEtude,
+  getEtudeJson,
+  listerEtudes,
+  resynchroniserEtude,
+  type FiltresEtudes,
+} from "../api/etudes";
+import type { Etude, EtudeJson, Paginated } from "../types/api";
+
+export const clesEtudes = {
+  liste: (filtres: FiltresEtudes) => ["etudes", "liste", filtres] as const,
+  detail: (id: string) => ["etudes", "detail", id] as const,
+  json: (id: string) => ["etudes", "json", id] as const,
+};
+
+export function useEtudes(filtres: FiltresEtudes) {
+  return useQuery<Paginated<Etude>, ApiError>({
+    queryKey: clesEtudes.liste(filtres),
+    queryFn: ({ signal }) => listerEtudes(filtres, signal),
+  });
+}
+
+export function useEtude(id: string) {
+  return useQuery<Etude, ApiError>({
+    queryKey: clesEtudes.detail(id),
+    queryFn: ({ signal }) => getEtude(id, signal),
+    enabled: id !== "",
+  });
+}
+
+export function useEtudeJson(id: string) {
+  return useQuery<EtudeJson, ApiError>({
+    queryKey: clesEtudes.json(id),
+    queryFn: ({ signal }) => getEtudeJson(id, signal),
+    enabled: id !== "",
+  });
+}
+
+/** ADM-05 — édition contrôlée. Le serveur valide (MET-07) et recalcule (MET-06) :
+ *  on réinjecte SA réponse dans le cache plutôt que l'objet envoyé, sinon
+ *  l'écran afficherait des champs calculés obsolètes. */
+export function useEnregistrerEtudeJson(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation<EtudeJson, ApiError, Record<string, unknown>>({
+    mutationFn: (payload) => enregistrerEtudeJson(id, payload),
+    onSuccess: (json) => {
+      queryClient.setQueryData(clesEtudes.json(id), json);
+    },
+  });
+}
+
+/** MET-09 — stub backend au Lot 1 : renvoie 501 `not_implemented` (§15.5). */
+export function useResynchroniserEtude(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation<EtudeJson, ApiError, void>({
+    mutationFn: () => resynchroniserEtude(id),
+    onSuccess: (json) => {
+      queryClient.setQueryData(clesEtudes.json(id), json);
+      void queryClient.invalidateQueries({ queryKey: clesEtudes.detail(id) });
+    },
+  });
+}

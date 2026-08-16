@@ -1,0 +1,64 @@
+# Image de l'API ETIC Docs.
+#
+# Contexte de build attendu : `backend/` (cf. `docker-compose.yml`, service `api`).
+#
+# MIGRATIONS : un seul endroit, l'ENTRYPOINT de cette image (`docker-entrypoint.py`).
+# Il joue `alembic upgrade head` puis le seed idempotent (`python -m seeds.seed`), et n'exec le
+# CMD qu'en cas de succes. Le choix et ses raisons sont argumentes en tete de ce script ; en
+# resume : l'image est autoportante (elle migre aussi hors compose), l'API ne sert jamais sur un
+# schema en retard, et un echec de migration empeche le demarrage au lieu de le degrader.
+# Le risque « plusieurs repliques migrent en concurrence » est traite par un verrou consultatif
+# PostgreSQL pris par l'entrypoint ; un shell de maintenance se lance sans migrer en
+# court-circuitant l'entrypoint : `docker compose run --rm --entrypoint sh api`.
+
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+# Utilisateur non-root cree avant toute copie : les fichiers arrivent directement avec le bon
+# proprietaire, sans `chown -R` recursif (une couche d'image dupliquee pour rien).
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin eticdocs
+
+WORKDIR /srv/eticdocs
+
+# Aucun compilateur, aucun `libpq-dev` : `psycopg[binary]` embarque ses propres wheels. Moins de
+# paquets systeme, c'est moins de CVE a suivre (job `pip-audit` de la CI, ARCHITECTURE.md §11).
+
+# Etape 1 — dependances. Isolee du reste du code pour que le cache Docker survive a toute
+# modification applicative : seul un changement de `pyproject.toml` ou du paquet `app`
+# reinstalle l'arbre de dependances.
+COPY --chown=eticdocs:eticdocs pyproject.toml ./
+COPY --chown=eticdocs:eticdocs app ./app
+RUN pip install --no-cache-dir .
+
+# Etape 2 — reste du backend (alembic/, seeds/, scripts/, tests exclus par .dockerignore).
+COPY --chown=eticdocs:eticdocs . .
+
+USER eticdocs
+
+EXPOSE 8000
+
+# Sonde interne : `/health` ne touche ni la base ni les services externes (DEP-01), donc elle
+# mesure bien la vivacite du processus et pas celle de Postgres.
+# `start-period` genereux : l'entrypoint attend la base, migre et seede AVANT que le serveur
+# n'ecoute. Une periode courte declarerait le conteneur malsain pendant une migration longue.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD python -c "import urllib.request as u, sys; \
+sys.exit(0 if u.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+
+# ENTRYPOINT : migre, seede, puis `exec` le CMD ci-dessous (qui devient PID 1).
+ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
+
+# `--factory` : `create_app()` lit la configuration a l'appel, ce qui laisse le lifespan (et donc
+# `check_startup_configuration`) decider si le processus a le droit de servir.
+# `--proxy-headers` : TLS et routage sont assures par le reverse proxy du VPS (DEP-01) ; sans
+# cela, l'application se croirait en HTTP et genererait des URLs de redirection SSO erronees.
+# `--forwarded-allow-ips=*` : le conteneur n'est joignable que depuis le reseau interne du
+# compose, ou seul le proxy l'atteint — aucun client ne peut donc falsifier ces en-tetes.
+CMD ["uvicorn", "app.main:create_app", "--factory", \
+     "--host", "0.0.0.0", "--port", "8000", \
+     "--proxy-headers", "--forwarded-allow-ips", "*"]

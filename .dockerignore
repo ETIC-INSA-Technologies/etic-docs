@@ -1,0 +1,74 @@
+# =============================================================================
+# ETIC Docs — .dockerignore racine
+# =============================================================================
+# Portée : ce fichier s'applique aux constructions dont le CONTEXTE est la
+# racine du dépôt. Les services `api` et `frontend` de `docker-compose.yml`
+# utilisent respectivement les contextes `./backend` et `./frontend` ; ces
+# contextes ont (ou auront) leur propre `.dockerignore`, écrit avec leur
+# Dockerfile. Ce fichier-ci reste le garde-fou de dernier recours : il empêche
+# qu'un `docker build .` lancé à la racine embarque un secret dans une image.
+# =============================================================================
+
+# --- Secrets : ne doivent JAMAIS entrer dans un contexte de build (NFR-02) ---
+.env
+.env.*
+!.env.example
+*.env
+secrets/
+.secrets/
+*service-account*.json
+*service_account*.json
+client_secret*.json
+credentials*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# --- Historique et outillage git --------------------------------------------
+.git
+.gitignore
+.github
+
+# --- Données locales ---------------------------------------------------------
+backups/
+*.dump
+*.sql.gz
+*.db
+*.sqlite
+*.sqlite3
+
+# --- Artefacts Python --------------------------------------------------------
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/htmlcov/
+**/.coverage
+**/*.egg-info/
+
+# --- Artefacts Node ----------------------------------------------------------
+**/node_modules/
+**/dist/
+**/build/
+**/.vite/
+**/coverage/
+**/npm-debug.log*
+
+# --- Docker et documentation -------------------------------------------------
+# La documentation ne sert à aucune image ; l'exclure garde les contextes légers.
+docker-compose.yml
+docker-compose.override.yml
+Dockerfile
+*.md
+Docs/
+
+# --- Éditeurs et systèmes ----------------------------------------------------
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*~

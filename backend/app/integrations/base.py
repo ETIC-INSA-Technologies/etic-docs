@@ -1,0 +1,336 @@
+"""Socle des appels sortants — le SEUL endroit du projet qui construit un client HTTP.
+
+`ARCHITECTURE.md` §6. Trois garanties, toutes issues d'exigences du cahier :
+
+- **NFR-07** — aucun appel externe sans timeout. Le timeout n'est pas un paramètre optionnel de
+  `client_http` : il est toujours posé depuis `EXTERNAL_TIMEOUT_SECONDS`. Un appel sans timeout
+  bloque un worker jusqu'à épuisement du pool, et la panne d'un tiers devient la nôtre.
+- **NFR-06** — toute défaillance devient une `IntegrationError` **portant le nom du service**,
+  traduite au bord en `AppError("external_service_unavailable", …, 502)`. L'état dégradé est
+  lisible, aucune écriture partielle n'est passée sous silence.
+- **NFR-08** — journalisation structurée portant `service=` et le `correlation_id` de la requête.
+  **Jamais** de jeton, de secret ni de corps de réponse dans les logs : un corps d'erreur peut
+  contenir des données personnelles (NFR-05) et un en-tête d'authentification, un secret.
+
+Politique de retries (`tenacity`) : on rejoue ce qui a une chance d'aboutir — timeout, erreur
+réseau, `429`, `5xx` — avec backoff exponentiel + jitter (le jitter évite que N workers rejouent
+en cœur sur un tiers déjà à genoux) et respect de `Retry-After`. On ne rejoue **jamais** un `4xx`
+métier : une erreur de contrat ne guérit pas en la répétant, et rejouer une écriture refusée peut
+être destructeur.
+"""
+
+from __future__ import annotations
+
+import email.utils
+import logging
+from datetime import UTC, datetime
+from typing import Any, Final
+
+import httpx
+from tenacity import (
+    AsyncRetrying,
+    RetryCallState,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.logging import get_correlation_id
+
+logger = logging.getLogger(__name__)
+
+#: Valeurs de repli si `Settings` n'expose pas encore la variable (`ARCHITECTURE.md` §3.2).
+TIMEOUT_DEFAUT_SECONDES: Final[float] = 10.0
+MAX_RETRIES_DEFAUT: Final[int] = 2
+
+#: Plafond appliqué à un `Retry-After` : un tiers ne doit pas pouvoir immobiliser un worker.
+PLAFOND_RETRY_AFTER_SECONDES: Final[float] = 60.0
+
+#: Noms de service utilisés dans les logs et dans `IntegrationError.service` (NFR-08).
+SERVICE_HUBSPOT: Final[str] = "hubspot"
+SERVICE_DRIVE: Final[str] = "drive"
+SERVICE_ANNUAIRE: Final[str] = "annuaire"
+
+_USER_AGENT: Final[str] = "ETIC-Docs/1.0 (+https://docs.etic-insa.com)"
+
+#: Statuts qui méritent une nouvelle tentative : surcharge, panne transitoire, redémarrage.
+_STATUTS_REESSAYABLES: Final[frozenset[int]] = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+#: Code d'erreur métier stable exposé par les couches supérieures (`ARCHITECTURE.md` §3.3).
+CODE_SERVICE_INDISPONIBLE: Final[str] = "external_service_unavailable"
+
+
+class IntegrationError(Exception):
+    """Échec d'un appel à un service externe, **identifié par son service** (NFR-08).
+
+    `code` est un code machine stable (`timeout`, `network_error`, `http_500`, `forbidden`…) ;
+    `message` est destiné aux logs et à la traduction en message utilisateur français.
+    """
+
+    def __init__(
+        self,
+        service: str,
+        code: str,
+        message: str,
+        status: int | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(f"{service}: {code} — {message}")
+        self.service = service
+        self.code = code
+        self.message = message
+        self.status = status
+        self.details = details or {}
+
+
+def traduire_en_app_error(exc: IntegrationError) -> AppError:
+    """Traduit une défaillance d'intégration en erreur d'API `502` (NFR-06).
+
+    À appeler **au bord** (routeur ou gestionnaire d'exception), jamais au fond d'un service : le
+    détail exposé se limite au nom du service et au code machine — ni jeton, ni URL signée, ni
+    corps de réponse du tiers.
+    """
+    return AppError(
+        CODE_SERVICE_INDISPONIBLE,
+        "Le service externe est momentanément indisponible. Réessayez dans quelques instants.",
+        502,
+        {"service": exc.service, "reason": exc.code},
+    )
+
+
+def parametre_configuration(nom: str, defaut: Any) -> Any:
+    """Lit un paramètre de `Settings` en tolérant les deux conventions de nommage.
+
+    `ARCHITECTURE.md` §3.2 fixe le nom des **variables d'environnement** (majuscules) mais pas la
+    casse des attributs de `Settings`. On accepte les deux pour ne pas coupler ce module à un
+    détail de style de `core/config.py`.
+    """
+    settings = get_settings()
+    for candidat in (nom, nom.lower()):
+        valeur = getattr(settings, candidat, None)
+        if valeur is not None:
+            return valeur
+    return defaut
+
+
+def timeout_externe() -> float:
+    """Timeout (secondes) de tout appel sortant — `EXTERNAL_TIMEOUT_SECONDS` (NFR-07)."""
+    return float(parametre_configuration("EXTERNAL_TIMEOUT_SECONDS", TIMEOUT_DEFAUT_SECONDES))
+
+
+def max_retries_externe() -> int:
+    """Nombre de tentatives **supplémentaires** — `EXTERNAL_MAX_RETRIES` (NFR-07)."""
+    return max(0, int(parametre_configuration("EXTERNAL_MAX_RETRIES", MAX_RETRIES_DEFAUT)))
+
+
+def client_http(
+    base_url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> httpx.AsyncClient:
+    """Construit le client HTTP sortant — **timeout toujours posé** (NFR-07).
+
+    `timeout` n'existe que pour les tests et les appels notoirement lents ; il n'a pas de valeur
+    « désactivé ». Le client renvoyé doit être fermé par l'appelant (`async with` ou `aclose()`).
+    """
+    delai = timeout_externe() if timeout is None else float(timeout)
+    entetes = {"User-Agent": _USER_AGENT, "Accept": "application/json"}
+    entetes.update(headers or {})
+    return httpx.AsyncClient(
+        base_url=base_url,
+        headers=entetes,
+        timeout=httpx.Timeout(delai),
+        follow_redirects=False,
+    )
+
+
+class _ErreurReessayable(Exception):  # noqa: N818 — nommage métier en français (ARCHITECTURE.md §3.1)
+    """Enveloppe interne : porte l'`IntegrationError` finale et l'éventuel `Retry-After`."""
+
+    def __init__(self, cause: IntegrationError, retry_after: float | None = None) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.retry_after = retry_after
+
+
+_ATTENTE_BASE = wait_exponential_jitter(initial=0.5, max=8.0, jitter=0.5)
+
+
+def _attente(retry_state: RetryCallState) -> float:
+    """Backoff exponentiel + jitter, sauf si le tiers a dit combien de temps attendre.
+
+    Un `Retry-After` est une instruction explicite du service : la respecter évite de creuser sa
+    surcharge (et, côté annuaire ETIC Members, de se faire rate-limiter davantage — `§4`).
+    """
+    exc = retry_state.outcome.exception() if retry_state.outcome else None
+    if isinstance(exc, _ErreurReessayable) and exc.retry_after is not None:
+        return min(exc.retry_after, PLAFOND_RETRY_AFTER_SECONDES)
+    return _ATTENTE_BASE(retry_state)
+
+
+def _retry_after_secondes(reponse: httpx.Response) -> float | None:
+    """Interprète `Retry-After` dans ses deux formes normalisées (delta-seconds ou HTTP-date)."""
+    brut = reponse.headers.get("Retry-After")
+    if not brut:
+        return None
+    brut = brut.strip()
+    try:
+        return max(0.0, float(brut))
+    except ValueError:
+        pass
+    try:
+        echeance = email.utils.parsedate_to_datetime(brut)
+    except (TypeError, ValueError):
+        return None
+    if echeance is None:
+        return None
+    if echeance.tzinfo is None:
+        echeance = echeance.replace(tzinfo=UTC)
+    return max(0.0, (echeance - datetime.now(UTC)).total_seconds())
+
+
+def _code_erreur_client(status: int) -> str:
+    """Code machine stable pour un `4xx` : lisible dans les logs et testable."""
+    return {
+        400: "bad_request",
+        401: "unauthorized",
+        403: "forbidden",
+        404: "not_found",
+        409: "conflict",
+        413: "payload_too_large",
+        422: "unprocessable_entity",
+    }.get(status, f"http_{status}")
+
+
+def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> None:
+    """Log structuré (NFR-08) : jamais de jeton, de secret ni de corps de réponse."""
+    logger.log(
+        niveau,
+        evenement,
+        extra={"service": service, "correlation_id": get_correlation_id(), **champs},
+    )
+
+
+async def _appel_unique(
+    client: httpx.AsyncClient,
+    methode: str,
+    chemin: str,
+    *,
+    service: str,
+    **kw: Any,
+) -> Any:
+    """Une tentative : exécute, classe le résultat, décode le JSON."""
+    try:
+        reponse = await client.request(methode, chemin, **kw)
+    except httpx.TimeoutException as exc:
+        raise _ErreurReessayable(
+            IntegrationError(service, "timeout", f"Délai dépassé sur {methode} {chemin}.")
+        ) from exc
+    except httpx.HTTPError as exc:
+        # Erreur réseau / TLS / DNS : transitoire dans la majorité des cas, on rejoue.
+        raise _ErreurReessayable(
+            IntegrationError(
+                service,
+                "network_error",
+                f"Erreur réseau sur {methode} {chemin}: {type(exc).__name__}.",
+            )
+        ) from exc
+
+    status = reponse.status_code
+    if status in _STATUTS_REESSAYABLES or status >= 500:
+        raise _ErreurReessayable(
+            IntegrationError(
+                service,
+                f"http_{status}",
+                f"Réponse {status} sur {methode} {chemin}.",
+                status,
+            ),
+            retry_after=_retry_after_secondes(reponse),
+        )
+    if status >= 400:
+        # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
+        # ne peut pas la corriger et masquerait le vrai défaut.
+        _journaliser(
+            logging.WARNING,
+            "integration.erreur_client",
+            service,
+            methode=methode,
+            chemin=chemin,
+            status=status,
+        )
+        raise IntegrationError(
+            service,
+            _code_erreur_client(status),
+            f"Réponse {status} sur {methode} {chemin}.",
+            status,
+        )
+
+    if status == 204 or not reponse.content:
+        return None
+    try:
+        return reponse.json()
+    except ValueError as exc:
+        raise IntegrationError(
+            service,
+            "invalid_response",
+            f"Réponse non-JSON sur {methode} {chemin}.",
+            status,
+        ) from exc
+
+
+async def appeler_json(
+    client: httpx.AsyncClient,
+    methode: str,
+    chemin: str,
+    *,
+    service: str,
+    **kw: Any,
+) -> Any:
+    """Appel JSON sortant avec retries bornés — point de passage unique (NFR-06, NFR-07).
+
+    Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
+    supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté). Ne rejoue **jamais**
+    un `4xx` métier. Toute défaillance sort en `IntegrationError(service=…)`.
+    """
+    correlation_id = get_correlation_id()
+    if correlation_id:
+        # Corrélation de bout en bout côté ETIC Members (NFR-08) ; inoffensif ailleurs.
+        entetes = dict(kw.pop("headers", None) or {})
+        entetes.setdefault("X-Request-ID", str(correlation_id))
+        kw["headers"] = entetes
+
+    tentatives = 1 + max_retries_externe()
+    try:
+        async for tentative in AsyncRetrying(
+            stop=stop_after_attempt(tentatives),
+            wait=_attente,
+            retry=retry_if_exception_type(_ErreurReessayable),
+            before_sleep=lambda etat: _journaliser(
+                logging.WARNING,
+                "integration.nouvelle_tentative",
+                service,
+                methode=methode,
+                chemin=chemin,
+                tentative=etat.attempt_number,
+                max_tentatives=tentatives,
+            ),
+            reraise=True,
+        ):
+            with tentative:
+                return await _appel_unique(client, methode, chemin, service=service, **kw)
+    except _ErreurReessayable as exc:
+        _journaliser(
+            logging.ERROR,
+            "integration.echec",
+            service,
+            methode=methode,
+            chemin=chemin,
+            code=exc.cause.code,
+            status=exc.cause.status,
+            tentatives=tentatives,
+        )
+        raise exc.cause from exc
+    raise AssertionError("appeler_json : sortie de boucle inatteignable")  # pragma: no cover

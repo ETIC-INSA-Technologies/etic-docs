@@ -1,0 +1,25 @@
+{
+  "uid": "etic_docs_app",
+  "type": "app",
+  "config": {
+    "name": "ETIC Docs",
+    "description": "Acces aux documents d'etude ETIC Docs depuis la fiche Transaction : documents contractuels, documents de tresorerie et intervenants (cahier des charges §7).",
+    "distribution": "private",
+    "auth": {
+      "type": "static",
+      "requiredScopes": [
+        "oauth",
+        "crm.objects.deals.read",
+        "crm.objects.contacts.read",
+        "crm.objects.companies.read"
+      ],
+      "optionalScopes": [],
+      "conditionallyRequiredScopes": []
+    },
+    "permittedUrls": {
+      "fetch": ["https://docs.etic-insa.com/api/v1/carte/"],
+      "iframe": ["https://docs.etic-insa.com/api/v1/auth/", "https://admin.etic-insa.com/"],
+      "img": []
+    }
+  }
+}

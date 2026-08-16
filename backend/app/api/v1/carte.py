@@ -1,0 +1,155 @@
+"""Carte HubSpot sur la fiche Transaction — HUB-01 à HUB-06 (cahier §7).
+
+Toutes les routes de ce module sont gardées par `get_principal_carte`, qui **vérifie la
+signature HubSpot v3 avant tout traitement métier** (AUTH-03, NFR-01), puis résout la liaison
+de compte (AUTH-04/05) et les droits du compte ETIC Members lié (AUTH-06).
+
+Règle propre à cette surface : **une transaction sans étude n'est pas une erreur** (HUB-06).
+Les routes de consultation renvoient un état vide explicite (`etude: null` + `message`), pas
+un 404 — la carte affiche une invitation, jamais un écran rouge sur une transaction qui n'a
+simplement pas encore d'étude.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy.orm import Session
+
+from app.auth.deps import Principal, get_principal, get_principal_carte
+from app.core.constants import PERMISSION_MANAGE
+from app.core.db import get_db
+from app.core.errors import forbidden, not_found
+from app.models import Document, EtudeJson
+from app.schemas.carte import (
+    CarteContexteOut,
+    CarteDocumentsOut,
+    CarteLiaisonIn,
+    CarteResynchronisationIn,
+)
+from app.schemas.common import OkResponse
+from app.schemas.document import DocumentOut
+from app.schemas.etude import EtudeJsonOut, EtudeOut
+from app.services import documents, etudes, etudes_json, liaisons_compte
+
+router = APIRouter(prefix="/carte", tags=["carte"])
+
+Carte = Annotated[Principal, Depends(get_principal_carte)]
+Db = Annotated[Session, Depends(get_db)]
+DealId = Annotated[str, Query(min_length=1, max_length=128, description="Transaction HubSpot.")]
+
+MESSAGE_SANS_ETUDE = (
+    "Aucune étude ETIC Docs n'est associée à cette transaction. "
+    "Vérifiez que le nom de la transaction commence par le numéro d'étude à 4 chiffres."
+)
+MESSAGE_SANS_DOCUMENT = "Aucun document n'est encore référencé pour cette étude."
+
+
+def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
+    return EtudeJsonOut(
+        etude_id=ligne.etude_id,
+        schema_version=ligne.schema_version,
+        payload=etudes_json.modele_valide(ligne),
+        fraicheur=etudes_json.fraicheur(ligne),
+        updated_at=ligne.updated_at,
+    )
+
+
+def _document_out(document: Document) -> DocumentOut:
+    sortie = DocumentOut.model_validate(document)
+    sortie.lien_drive = documents.lien_drive(document.drive_file_id)
+    type_document = getattr(document, "type_document", None)
+    sortie.type_code = type_document.code if type_document is not None else None
+    etude = getattr(document, "etude", None)
+    sortie.etude_numero = etude.numero if etude is not None else None
+    return sortie
+
+
+@router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
+async def contexte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteContexteOut:
+    """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur."""
+    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    if etude is None:
+        return CarteContexteOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
+
+    ligne = etudes_json.chercher(db, etude.id)
+    return CarteContexteOut(
+        hubspot_deal_id=hubspot_deal_id,
+        etude=EtudeOut.model_validate(etude),
+        json_etude=None if ligne is None else _json_out(ligne),
+        lien_admin=etudes.lien_admin(etude.id),
+        message=None if ligne is not None else "Cette étude n'a pas encore de JSON d'étude.",
+    )
+
+
+@router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
+async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteDocumentsOut:
+    """Répartition par famille : la carte n'applique aucune règle métier de classement."""
+    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    if etude is None:
+        return CarteDocumentsOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
+
+    lignes, total = documents.lister(db, etude_id=etude.id, limit=200)
+    sortie = CarteDocumentsOut(
+        hubspot_deal_id=hubspot_deal_id,
+        etude_id=etude.id,
+        total=total,
+        message=MESSAGE_SANS_DOCUMENT if total == 0 else None,
+    )
+    for ligne in lignes:
+        type_document = getattr(ligne, "type_document", None)
+        famille = None if type_document is None else type_document.famille
+        rendu = _document_out(ligne)
+        if famille == "contractuel":
+            sortie.contractuels.append(rendu)
+        elif famille == "tresorerie":
+            sortie.tresorerie.append(rendu)
+        else:
+            sortie.autres.append(rendu)
+    return sortie
+
+
+@router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, stub §15.5)")
+async def resynchroniser(
+    db: Db, principal: Carte, request: Request, donnees: CarteResynchronisationIn
+) -> EtudeJsonOut:
+    """TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
+    voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON à moitié synchronisé.
+
+    La permission est contrôlée ici et non par `require_permission` : la garde de ce routeur
+    est `get_principal_carte` (qui porte la vérification de signature), et empiler une
+    seconde résolution de principal ferait vérifier la signature deux fois. Le contrôle
+    reste **côté serveur** et le 403 porte `required_permission` (AUTH-06).
+    """
+    if not principal.a_permission(PERMISSION_MANAGE):
+        raise forbidden("Permission insuffisante.", required_permission=PERMISSION_MANAGE)
+
+    etude = etudes.chercher_par_deal(db, donnees.hubspot_deal_id)
+    if etude is None:
+        # `not_found`, surtout pas `forbidden` : le front branche sa logique sur `error.code`
+        # (ARCHITECTURE.md §3.3, §8). Emprunter le code d'un refus de permission ferait
+        # afficher « Permission insuffisante » sur une transaction simplement non rattachée,
+        # et rendrait AUTH-02 et HUB-06 indiscernables côté carte.
+        raise not_found(MESSAGE_SANS_ETUDE, hubspot_deal_id=donnees.hubspot_deal_id)
+
+    ligne = etudes_json.resynchroniser(db, etude_id=etude.id, principal=principal, request=request)
+    return _json_out(ligne)
+
+
+@router.post("/liaison", summary="Lie le compte HubSpot au membre après la popup SSO (AUTH-05)")
+async def liaison(
+    db: Db,
+    request: Request,
+    donnees: CarteLiaisonIn,
+    principal_session: Annotated[Principal, Depends(get_principal)],
+) -> OkResponse:
+    """Finalise le liage de compte (AUTH-05).
+
+    **Pas gardé par `get_principal_carte`** : cette garde lève `account_link_required` quand
+    la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. Le
+    membre est donc identifié par la session ouverte par la popup SSO, et l'identité HubSpot
+    est lue dans la requête *signée* par le service — jamais dans le corps (AUTH-03).
+    """
+    await liaisons_compte.lier_apres_sso(db, request=request, principal_session=principal_session)
+    return OkResponse()

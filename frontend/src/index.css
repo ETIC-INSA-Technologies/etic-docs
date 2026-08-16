@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+ * Thème ETIC Docs — CHA-01 (CAHIER_DES_CHARGES.md §12) : thème CLAIR, moderne,
+ * sobre. Aucune bibliothèque de composants : les composants maison de
+ * `src/components/` s'appuient uniquement sur ces jetons.
+ *
+ * POINT UNIQUE DE DÉFINITION DE LA COULEUR D'ACCENT : la ligne `--color-accent`
+ * ci-dessous est la SEULE occurrence de l'orange HubSpot dans tout le dépôt
+ * front. C'est un critère d'acceptation (CHA-01, ARCHITECTURE.md §8) : toute
+ * nuance dérivée (survol, fond doux) s'obtient par un utilitaire Tailwind
+ * (`brightness`, `/10`…), JAMAIS par une seconde valeur hexadécimale.
+ * ------------------------------------------------------------------------- */
+@theme {
+  --color-accent: #ff7a59;
+
+  /* Neutres du thème clair */
+  --color-canvas: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-line: #e3e6eb;
+  --color-ink: #101828;
+  --color-muted: #667085;
+
+  /* États — sobres, jamais criards */
+  --color-danger: #b42318;
+  --color-warn: #b54708;
+  --color-ok: #067647;
+  --color-info: #175cd3;
+
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    margin: 0;
+  }
+
+  /* Anneau de focus visible et homogène : accessibilité au clavier. */
+  :focus-visible {
+    @apply outline-accent outline-2 outline-offset-2;
+  }
+
+  a {
+    @apply text-info underline-offset-2 hover:underline;
+  }
+}

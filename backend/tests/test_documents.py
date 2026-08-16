@@ -1,0 +1,214 @@
+"""Explorateur de documents et cycle de vie — ADM-01, DATA-03, INT-04.
+
+ADM-01 exige des filtres **combinables** ; le test le prouve en croisant les trois, pas en
+les vérifiant un par un. DATA-03 est repris ici au niveau de l'API : la machine à états n'a
+d'intérêt que si le endpoint la respecte.
+"""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy.orm import Session
+
+from tests.aides import erreur, evenements_audit
+
+
+@pytest.fixture
+def catalogue(make_etude, make_type_document, make_document) -> dict[str, object]:
+    """Deux études, deux types, quatre documents — de quoi croiser tous les filtres."""
+    etude_a = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    etude_b = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    convention = make_type_document(
+        code="CE", famille="contractuel", role_destinataire="signataire"
+    )
+    facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
+
+    return {
+        "etude_a": etude_a,
+        "etude_b": etude_b,
+        "ce": convention,
+        "fa": facture,
+        "a_ce_brouillon": make_document(etude=etude_a, type_document=convention),
+        "a_ce_envoye": make_document(etude=etude_a, type_document=convention, statut="envoye"),
+        "a_fa_brouillon": make_document(etude=etude_a, type_document=facture),
+        "b_ce_brouillon": make_document(etude=etude_b, type_document=convention),
+    }
+
+
+def _ids(reponse) -> set[int]:
+    return {item["id"] for item in reponse.json()["items"]}
+
+
+# --- ADM-01 : filtres combinables -----------------------------------------------------------
+
+
+def test_adm01_sans_filtre_tout_est_liste(client, entetes_read, catalogue) -> None:
+    """ADM-01 : l'explorateur sert tout par défaut, avec le total avant pagination."""
+    reponse = client.get("/api/v1/documents", headers=entetes_read)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["total"] == 4
+    assert len(reponse.json()["items"]) == 4
+
+
+@pytest.mark.parametrize(
+    ("filtres", "attendus"),
+    [
+        ({"etude": "{etude_a}"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
+        ({"etude_numero": "0421"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
+        ({"etude_numero": "0422"}, {"b_ce_brouillon"}),
+        ({"type": "CE"}, {"a_ce_brouillon", "a_ce_envoye", "b_ce_brouillon"}),
+        ({"type": "FA"}, {"a_fa_brouillon"}),
+        ({"statut": "brouillon"}, {"a_ce_brouillon", "a_fa_brouillon", "b_ce_brouillon"}),
+        ({"statut": "envoye"}, {"a_ce_envoye"}),
+        ({"etude_numero": "0421", "type": "CE"}, {"a_ce_brouillon", "a_ce_envoye"}),
+        ({"etude_numero": "0421", "statut": "brouillon"}, {"a_ce_brouillon", "a_fa_brouillon"}),
+        ({"type": "CE", "statut": "brouillon"}, {"a_ce_brouillon", "b_ce_brouillon"}),
+        ({"etude": "{etude_a}", "type": "CE", "statut": "brouillon"}, {"a_ce_brouillon"}),
+        ({"etude_numero": "0421", "type": "CE", "statut": "signe"}, set()),
+        ({"etude": "{etude_b}", "etude_numero": "0421"}, set()),
+    ],
+    ids=[
+        "etude",
+        "etude_numero",
+        "etude_numero-autre",
+        "type-CE",
+        "type-FA",
+        "statut-brouillon",
+        "statut-envoye",
+        "etude+type",
+        "etude+statut",
+        "type+statut",
+        "etude+type+statut",
+        "combinaison-vide",
+        "cles-contradictoires",
+    ],
+)
+def test_adm01_filtres_combinables(
+    client, entetes_read, catalogue, filtres: dict[str, str], attendus: set[str]
+) -> None:
+    """ADM-01 : `etude` / `etude_numero` / `type` / `statut` se cumulent et s'intersectent."""
+    params = {
+        cle: valeur.format(
+            etude_a=catalogue["etude_a"].id,  # type: ignore[attr-defined]
+            etude_b=catalogue["etude_b"].id,  # type: ignore[attr-defined]
+        )
+        for cle, valeur in filtres.items()
+    }
+
+    reponse = client.get("/api/v1/documents", params=params, headers=entetes_read)
+
+    assert reponse.status_code == 200, reponse.text
+    assert _ids(reponse) == {catalogue[cle].id for cle in attendus}  # type: ignore[attr-defined]
+    assert reponse.json()["total"] == len(attendus)
+
+
+def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_read, catalogue) -> None:
+    """ADM-01 : chaque ligne porte le code du type et le numéro d'étude, pas des clés techniques."""
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+
+    assert reponse.status_code == 200
+    document = reponse.json()["items"][0]
+    assert document["type_code"] == "FA"
+    assert document["etude_numero"] == "0421"
+
+
+def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(client, entetes_read, catalogue) -> None:
+    """INT-04 : la base ne sert que des métadonnées ; le lien Drive est déduit de l'identifiant."""
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+
+    document = reponse.json()["items"][0]
+    assert document["lien_drive"].startswith("https://drive.google.com/open?id=")
+    assert document["drive_file_id"] in document["lien_drive"]
+    assert "contenu" not in document
+
+
+def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_read, catalogue):
+    """ADM-01 : une faute de frappe dans un filtre doit se voir, pas produire un vide trompeur."""
+    reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_read)
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "validation_error"
+
+
+def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_read, catalogue) -> None:
+    """ADM-01/MET-13 : `etude_numero` est un numéro à 4 chiffres, pas un texte libre."""
+    reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_read)
+
+    assert reponse.status_code == 422
+
+
+def test_adm01_pagination(client, entetes_read, catalogue) -> None:
+    """ADM-01 : `total` est le total **avant** découpage — seul chiffre non déductible."""
+    reponse = client.get(
+        "/api/v1/documents", params={"limit": 2, "offset": 1}, headers=entetes_read
+    )
+
+    charge = reponse.json()
+    assert charge["total"] == 4
+    assert len(charge["items"]) == 2
+    assert (charge["limit"], charge["offset"]) == (2, 1)
+
+
+# --- DATA-03 au niveau de l'API ---------------------------------------------------------------
+
+
+def test_data03_transition_valide_par_l_api(client, entetes_manage, catalogue, db: Session) -> None:
+    """DATA-03 : `brouillon → envoye` est appliqué et persisté."""
+    document = catalogue["a_ce_brouillon"]
+
+    reponse = client.patch(
+        f"/api/v1/documents/{document.id}/statut",  # type: ignore[attr-defined]
+        json={"statut": "envoye"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["statut"] == "envoye"
+    db.expire_all()
+    assert db.get(type(document), document.id).statut == "envoye"  # type: ignore[attr-defined]
+
+
+def test_data03_transition_refusee_par_l_api(client, entetes_manage, catalogue, db) -> None:
+    """DATA-03 : retour arrière refusé — 409 `invalid_status_transition`, rien n'est écrit."""
+    document = catalogue["a_ce_envoye"]
+
+    reponse = client.patch(
+        f"/api/v1/documents/{document.id}/statut",  # type: ignore[attr-defined]
+        json={"statut": "brouillon"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "invalid_status_transition"
+    assert corps["details"]["statut_actuel"] == "envoye"
+    assert corps["details"]["transitions_possibles"] == ["signe"]
+
+    db.expire_all()
+    assert db.get(type(document), document.id).statut == "envoye"  # type: ignore[attr-defined]
+    assert list(evenements_audit(db)) == []
+
+
+def test_data03_statut_hors_contrat_refuse_par_le_schema(client, entetes_manage, catalogue):
+    """DATA-03 : `statut` est un `Literal` du contrat public — pas un texte libre."""
+    document = catalogue["a_ce_brouillon"]
+
+    reponse = client.patch(
+        f"/api/v1/documents/{document.id}/statut",  # type: ignore[attr-defined]
+        json={"statut": "archive"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "validation_error"
+
+
+def test_document_inexistant_donne_404(client, entetes_manage) -> None:
+    """Un identifiant inconnu produit un 404 explicite, pas un 500."""
+    reponse = client.patch(
+        "/api/v1/documents/999999/statut", json={"statut": "envoye"}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 404
+    assert erreur(reponse)["code"] == "not_found"

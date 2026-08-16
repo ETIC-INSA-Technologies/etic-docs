@@ -1,0 +1,97 @@
+"""Contrat public du référentiel des types de documents et de leurs balises (ADM-03).
+
+`role_destinataire` est une **clé de rôle métier** (`client`, `intervenant`, `signataire`,
+`payeur`) — jamais un nom interne HubSpot. La traduction vers les libellés d'association
+HubSpot appartient exclusivement à `services/roles_hubspot.py` (MET-03, `DATABASE.md` §2).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+FamilleDocument = Literal["contractuel", "tresorerie", "autre"]
+RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
+
+
+class BaliseOut(BaseModel):
+    """Définition d'une balise de template (Lot 1 : définition seule, §8.3)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    type_document_id: int
+    cle: str
+    description: str | None = None
+    ordre: int
+    created_at: datetime
+
+
+class BaliseIn(BaseModel):
+    """Balise soumise par l'admin. La sémantique d'exécution relève du Lot 2 (§8.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cle: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    ordre: int = Field(default=0, ge=0)
+
+
+class BalisesRemplacementIn(BaseModel):
+    """Remplacement intégral de la liste des balises d'un type (ADM-03).
+
+    Remplacement plutôt que CRUD unitaire : l'admin édite une liste, et un remplacement
+    atomique évite les états intermédiaires incohérents entre deux appels.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    balises: list[BaliseIn] = Field(default_factory=list)
+
+
+class TypeDocumentOut(BaseModel):
+    """Type de document du référentiel configurable (MET-04, MET-05)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    libelle: str
+    famille: FamilleDocument
+    role_destinataire: RoleMetier
+    template_drive_file_id: str | None = None
+    actif: bool
+    created_at: datetime
+    updated_at: datetime
+    balises: list[BaliseOut] = Field(default_factory=list)
+
+
+class TypeDocumentCreationIn(BaseModel):
+    """Création d'un type de document (ADM-03)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=20)
+    libelle: str = Field(min_length=1, max_length=200)
+    famille: FamilleDocument
+    role_destinataire: RoleMetier
+    template_drive_file_id: str | None = Field(default=None, max_length=128)
+
+
+class TypeDocumentMajIn(BaseModel):
+    """Modification partielle d'un type de document (ADM-03).
+
+    `code` est absent : le changer romprait les références des documents déjà classés.
+    `actif=False` est la **désactivation logique** — jamais de suppression d'un type
+    référencé (`DATABASE.md` §4.3).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    libelle: str | None = Field(default=None, min_length=1, max_length=200)
+    famille: FamilleDocument | None = None
+    role_destinataire: RoleMetier | None = None
+    template_drive_file_id: str | None = Field(default=None, max_length=128)
+    actif: bool | None = None

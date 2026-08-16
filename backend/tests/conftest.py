@@ -1,0 +1,369 @@
+"""Socle de la suite de tests — `ARCHITECTURE.md` §11.
+
+L'environnement (SQLite mémoire, `AUTH_MODE=mock`, hôtes externes en `.test`) est posé par
+`tests/__init__.py`, **avant** tout import de `app.*` — voir la docstring de ce fichier.
+
+Ce module fournit :
+
+- l'application FastAPI construite **une fois par session** — compiler les schémas Pydantic
+  de chaque route coûte plusieurs secondes, et rien dans l'app n'est mutable entre deux
+  tests ;
+- l'isolation entre tests : tables vidées et **états globaux purgés** (cache de settings,
+  cache d'introspection SSO, cache des dirigeants, fournisseur de signature factice) ;
+- des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`) :
+  un test lisible ne construit pas ses lignes à la main ;
+- les identités (`principal_read`, `principal_manage`) et leurs en-têtes, plus
+  `entetes_carte` qui signe une requête de la carte HubSpot ;
+- `respx_router`, filet garantissant qu'**aucun test ne sort sur le réseau**.
+"""
+
+from __future__ import annotations
+
+import itertools
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+import respx
+from fastapi import FastAPI
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
+from starlette.testclient import TestClient
+
+from app.auth.deps import Principal, entetes_mock
+from app.auth.etic_members import vider_cache_introspection
+from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
+from app.core.config import get_settings
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.db import SessionLocal, engine
+from app.core.logging import set_correlation_id
+from app.integrations.annuaire import vider_cache_officiers
+from app.integrations.signature.factice import FournisseurSignatureFactice
+from app.main import create_app
+from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
+from tests import BASE_TEST, SECRET_HUBSPOT
+from tests.aides import chemin_avec_params, signer_v3
+
+# --------------------------------------------------------------------------------------
+# États globaux (`ARCHITECTURE.md` §11)
+# --------------------------------------------------------------------------------------
+
+#: Instance unique du fournisseur de signature factice (INT-06). Le `Protocol` n'impose pas
+#: de constructeur : un singleton purgé entre deux tests reproduit la façon dont un vrai
+#: fournisseur serait câblé, tout en restant réinitialisable.
+FOURNISSEUR_SIGNATURE = FournisseurSignatureFactice()
+
+
+def _purger_etats_globaux() -> None:
+    """Remet à zéro tout ce qui survit à une requête.
+
+    Sans cette purge, un test qui modifie l'environnement laisserait un `Settings` périmé
+    dans le cache `lru_cache`, et un test d'annuaire laisserait ses dirigeants en cache pour
+    le suivant — deux sources d'échecs qui ne dépendent que de l'ordre de collecte.
+    """
+    get_settings.cache_clear()
+    vider_cache_introspection()
+    vider_cache_officiers()
+    FOURNISSEUR_SIGNATURE.reinitialiser()
+    set_correlation_id(None)
+
+
+def _vider_tables() -> None:
+    """Vide toutes les tables dans l'ordre inverse des dépendances (FK actives sur SQLite)."""
+    with engine.begin() as connexion:
+        for table in reversed(Base.metadata.sorted_tables):
+            connexion.execute(delete(table))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema() -> Iterator[None]:
+    """Crée le schéma une fois par session (`create_all`, pas Alembic : SQLite)."""
+    Base.metadata.create_all(bind=engine)
+    yield
+    Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture(autouse=True)
+def _isolation(_schema: None) -> Iterator[None]:
+    """Base vierge et états globaux propres, avant **et** après chaque test."""
+    _purger_etats_globaux()
+    _vider_tables()
+    yield
+    _purger_etats_globaux()
+    _vider_tables()
+
+
+# --------------------------------------------------------------------------------------
+# Application et client HTTP
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fournisseur_signature() -> FournisseurSignatureFactice:
+    """Fournisseur de signature factice (INT-06), garanti vide en début de test."""
+    return FOURNISSEUR_SIGNATURE
+
+
+@pytest.fixture(scope="session")
+def application() -> FastAPI:
+    """Application construite **une fois par session** (`ARCHITECTURE.md` §11)."""
+    return create_app()
+
+
+@pytest.fixture
+def client(application: FastAPI) -> Iterator[TestClient]:
+    """Client HTTP avec `lifespan` actif.
+
+    Le `with` déclenche le cycle de vie, donc `check_startup_configuration` (NFR-02) : chaque
+    test vérifie au passage que la configuration de la suite est une configuration valide.
+    """
+    with TestClient(application) as testeur:
+        yield testeur
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    """Session de lecture/écriture pour les tests et les fabriques.
+
+    Elle partage la connexion `StaticPool` de l'application (SQLite `:memory:`), donc ce que
+    la requête HTTP valide est immédiatement visible ici — à condition d'expirer la carte
+    d'identité des objets déjà chargés (`aides.evenements_audit` s'en charge).
+    """
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest.fixture(autouse=True)
+def respx_router() -> Iterator[respx.MockRouter]:
+    """Interception de **tout** trafic HTTPX sortant — actif sur **chaque** test.
+
+    `autouse` et `assert_all_mocked=True` (défaut) : un appel externe non déclaré fait
+    échouer le test au lieu de partir sur le réseau. C'est ce qui garantit qu'aucun test ne
+    sort sur Internet (`ARCHITECTURE.md` §11), y compris par un chemin de code inattendu ou
+    introduit plus tard. Les requêtes de `TestClient` passent par un transport ASGI et ne
+    sont pas concernées.
+
+    `assert_all_called=False` : un test peut légitimement déclarer une route défensive qu'il
+    n'emprunte pas.
+    """
+    with respx.mock(assert_all_called=False) as routeur:
+        yield routeur
+
+
+# --------------------------------------------------------------------------------------
+# Identités (AUTH-01, AUTH-02)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def principal_read() -> Principal:
+    """Membre ne détenant que `eticdocs.read` — toute écriture doit lui être refusée."""
+    return Principal(
+        membre_id="membre-lecteur",
+        email=None,
+        permissions=frozenset({PERMISSION_READ}),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+
+@pytest.fixture
+def principal_manage() -> Principal:
+    """Membre détenant `eticdocs.manage` **et** `eticdocs.read`."""
+    return Principal(
+        membre_id="membre-gestionnaire",
+        email=None,
+        permissions=frozenset({PERMISSION_READ, PERMISSION_MANAGE}),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+
+@pytest.fixture
+def entetes() -> Callable[[Principal], dict[str, str]]:
+    """Traduit un `Principal` en en-têtes du mode `mock` : une seule source de vérité."""
+
+    def _entetes(principal: Principal) -> dict[str, str]:
+        return entetes_mock(
+            membre_id=principal.membre_id,
+            email=principal.email,
+            permissions=tuple(sorted(principal.permissions)),
+            is_superadmin=principal.is_superadmin,
+        )
+
+    return _entetes
+
+
+@pytest.fixture
+def entetes_read(
+    entetes: Callable[[Principal], dict[str, str]], principal_read: Principal
+) -> dict[str, str]:
+    return entetes(principal_read)
+
+
+@pytest.fixture
+def entetes_manage(
+    entetes: Callable[[Principal], dict[str, str]], principal_manage: Principal
+) -> dict[str, str]:
+    return entetes(principal_manage)
+
+
+# --------------------------------------------------------------------------------------
+# Carte HubSpot (AUTH-03)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def entetes_carte() -> Callable[..., dict[str, str]]:
+    """Signe une requête de la carte comme HubSpot le ferait (signature v3).
+
+    `chemin` doit être **exactement** la chaîne passée au client : la signature porte sur
+    l'URI émise, query string comprise (`aides.chemin_avec_params` sert à construire les
+    deux depuis la même source).
+    """
+
+    def _entetes_carte(
+        chemin: str,
+        *,
+        methode: str = "GET",
+        corps: bytes = b"",
+        secret: str = SECRET_HUBSPOT,
+        horodatage_ms: int | None = None,
+        signature: str | None = None,
+    ) -> dict[str, str]:
+        horodatage = str(int(time.time() * 1000) if horodatage_ms is None else horodatage_ms)
+        if signature is None:
+            signature = signer_v3(
+                methode=methode,
+                uri=f"{BASE_TEST}{chemin}",
+                corps=corps,
+                horodatage=horodatage,
+                secret=secret,
+            )
+        return {EN_TETE_SIGNATURE_V3: signature, EN_TETE_HORODATAGE: horodatage}
+
+    return _entetes_carte
+
+
+@pytest.fixture
+def chemin_carte() -> Callable[..., str]:
+    """Construit un chemin de la carte avec sa query string encodée une seule fois."""
+    return chemin_avec_params
+
+
+# --------------------------------------------------------------------------------------
+# Fabriques (`ARCHITECTURE.md` §11)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def make_etude(db: Session) -> Callable[..., Etude]:
+    """Crée une étude. Le numéro par défaut est unique et conforme au format 4 chiffres."""
+    compteur = itertools.count(1)
+
+    def _make(*, numero: str | None = None, hubspot_deal_id: str | None = None) -> Etude:
+        rang = next(compteur)
+        numero_effectif = numero if numero is not None else f"{400 + rang:04d}"
+        etude = Etude(
+            numero=numero_effectif,
+            hubspot_deal_id=hubspot_deal_id or f"DEAL-{numero_effectif}",
+        )
+        db.add(etude)
+        db.commit()
+        db.refresh(etude)
+        return etude
+
+    return _make
+
+
+@pytest.fixture
+def make_type_document(db: Session) -> Callable[..., TypeDocument]:
+    """Crée un type de document du référentiel (MET-04, `DATABASE.md` §7)."""
+    compteur = itertools.count(1)
+
+    def _make(
+        *,
+        code: str | None = None,
+        libelle: str | None = None,
+        famille: str = "contractuel",
+        role_destinataire: str = "signataire",
+        actif: bool = True,
+    ) -> TypeDocument:
+        code_effectif = code if code is not None else f"T{next(compteur):02d}"
+        type_document = TypeDocument(
+            code=code_effectif,
+            libelle=libelle or f"Type {code_effectif}",
+            famille=famille,
+            role_destinataire=role_destinataire,
+            actif=actif,
+        )
+        db.add(type_document)
+        db.commit()
+        db.refresh(type_document)
+        return type_document
+
+    return _make
+
+
+@pytest.fixture
+def make_document(
+    db: Session,
+    make_etude: Callable[..., Etude],
+    make_type_document: Callable[..., TypeDocument],
+) -> Callable[..., Document]:
+    """Crée un document. Étude et type par défaut sont créés une fois puis réutilisés."""
+    compteur = itertools.count(1)
+    defauts: dict[str, Any] = {}
+
+    def _make(
+        *,
+        etude: Etude | None = None,
+        type_document: TypeDocument | None = None,
+        statut: str = "brouillon",
+        nom_fichier: str | None = None,
+        drive_file_id: str | None = None,
+    ) -> Document:
+        if etude is None:
+            etude = defauts.setdefault("etude", make_etude())
+        if type_document is None:
+            type_document = defauts.setdefault("type_document", make_type_document())
+        rang = next(compteur)
+        document = Document(
+            etude_id=etude.id,
+            type_document_id=type_document.id,
+            drive_file_id=drive_file_id or f"drive-file-{rang}",
+            nom_fichier=nom_fichier or f"document-{rang}.pdf",
+            statut=statut,
+        )
+        db.add(document)
+        db.commit()
+        db.refresh(document)
+        return document
+
+    return _make
+
+
+@pytest.fixture
+def make_liaison(db: Session) -> Callable[..., LiaisonCompte]:
+    """Crée une liaison `hubspot_user_id ↔ membre` déjà établie (AUTH-05)."""
+
+    def _make(
+        *,
+        hubspot_user_id: str = "HS-USER-1",
+        membre_id: str = "membre-carte",
+        methode: str = "sso",
+    ) -> LiaisonCompte:
+        liaison = LiaisonCompte(
+            hubspot_user_id=hubspot_user_id, membre_id=membre_id, methode=methode
+        )
+        db.add(liaison)
+        db.commit()
+        db.refresh(liaison)
+        return liaison
+
+    return _make
