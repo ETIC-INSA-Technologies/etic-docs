@@ -35,18 +35,19 @@ import { CODE_STUDY_NUMBER_MISMATCH, type DocumentCarte } from './api/types.ts';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
-import type { ProprietesExtension } from './extension.ts';
+import type { EmplacementCarte, ProprietesExtension } from './extension.ts';
 import { useCarte } from './hooks/useCarte.ts';
 import { SectionDocumentsEtude } from './sections/SectionDocumentsEtude.tsx';
 import { SectionIntervenants } from './sections/SectionIntervenants.tsx';
 import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
 
 /**
- * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation : `crm.record.sidebar`
- * et `crm.record.tab` exposent le même `context` et les mêmes `actions` (voir `extension.ts`).
- * Basculer sur le plan de repli ne demande donc aucune modification de ce fichier.
+ * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation. Il porte ici **les
+ * deux** emplacements retenus (`crm.record.sidebar` et `crm.record.tab`, voir `extension.ts`) :
+ * ce fichier compile donc pour l'emplacement souhaité **et** pour le plan de repli, et basculer
+ * de l'un à l'autre ne demande aucune modification de code.
  */
-hubspot.extend<'crm.record.sidebar'>(({ context, actions }) => (
+hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
 ));
 

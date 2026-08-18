@@ -24,6 +24,7 @@ Ce que dit la documentation HubSpot consultée le **15 août 2026** — et qui �
 | Depuis le 14 novembre 2024, « **tous les clients de niveau entreprise** peuvent construire et utiliser des app cards privées, quel que soit leur hub ». Le niveau **Professional n'est mentionné comme éligible dans aucune publication ultérieure** consultée. | Changelog HubSpot « App Cards for Private Apps Now Available Across All Enterprise Tiers » | Le risque n'est **pas** « la barre latérale sera peut-être indisponible » mais **« la construction d'app cards en app privée est peut-être indisponible sur Pro tout court »**. |
 | Les **CRM cards classiques (legacy)** sont **supprimées le 31 octobre 2026**. | Changelog « Deprecating Support for Classic/Legacy CRM Cards » + Spring 2026 Spotlight | **Le plan de repli « CRM card classique » du cahier §6.1 n'est plus viable** : il expire dans moins de trois mois. Seul le repli « onglet en colonne centrale » reste valable. |
 | L'installation et l'usage d'app cards (celles fournies par des applications) sont disponibles « sur tous les produits et plans ». | Base de connaissances « Installer et gérer les app cards » | **À ne pas confondre** : *utiliser* une app card ≠ *construire* une app card privée. C'est la seconde qui nous concerne. |
+| Le dépôt d'exemples officiel pose en prérequis, en tête de son README : « *vous devez disposer d'un compte HubSpot actif avec un accès Sales ou Service Hub **Enterprise*** ». | [HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) — relevé le 18 août 2026 | **Troisième source qui pointe Enterprise, aucune qui mentionne Pro.** Formulation héritée de la bêta publique, donc pas une condition contractuelle actuelle — mais HubSpot n'a rien écrit qui la contredise. Renforce la vérification n°5 : la question au support n'est pas optionnelle. |
 
 ### Procédure de vérification (30 minutes, à faire avant tout développement)
 
@@ -57,15 +58,36 @@ Ce que dit la documentation HubSpot consultée le **15 août 2026** — et qui �
 ```
 
 puis `hs project upload`. **Aucune ligne de code React ne change, et le backend n'est pas
-touché.** Ce n'est pas une promesse : c'est garanti par la structure du code, et la garantie est
-expliquée dans `src/app/cards/extension.ts` — les deux emplacements exposent le même `context`
-(`CrmContext`) et les mêmes `actions` (`CrmHostActions & UiePlatformActions`) ; ils ne diffèrent
-que par les **composants de données CRM** (`CrmPropertyList`, `CrmAssociationTable`, `CrmReport`…),
-réservés à la colonne centrale et que **la carte n'utilise pas** (elle n'emploie que des
-composants standard, comme l'impose CHA-02).
+touché.** Ce n'est pas une promesse : c'est **vérifié par le compilateur**. `extension.ts` type la
+carte sur **l'union des deux emplacements** (`hubspot.extend<EmplacementCarte>` dans
+`EticDocsCard.tsx`), donc le code compile pour les deux — et il cesserait de compiler si une
+version future du SDK faisait diverger les deux contrats sur une action que la carte utilise.
+C'est le procédé de l'exemple officiel `legacy-card-converter`, qui déclare
+`hubspot.extend<'crm.record.sidebar' | 'helpdesk.sidebar'>`.
+
+Les deux emplacements exposent le même `context` (`CrmContext`) et les mêmes `actions`
+(`CrmHostActions & UiePlatformActions`) ; ils ne diffèrent que par les **composants de données
+CRM** (`CrmPropertyList`, `CrmAssociationTable`, `CrmReport`…), réservés à la colonne centrale et
+que **la carte n'utilise pas** (elle n'emploie que des composants standard, comme l'impose
+CHA-02). L'exemple `crm-data-components` montre à quoi ressemblent ces composants : c'est la liste
+de ce qu'il ne faut pas introduire ici.
 
 > **Conséquence à retenir** : introduire un jour un composant `Crm*` dans cette carte
 > casserait le plan de repli **et** la charte CHA-02 d'un même geste.
+
+**Troisième option, si l'emplacement reste incertain : omettre `location`.** La documentation de
+référence des app cards l'indique explicitement — *« lorsque `location` est omis, la carte est
+éligible à toutes les surfaces compatibles avec son type et ses `objectTypes` »*, et ce sont
+ensuite les administrateurs du portail qui choisissent où la poser depuis l'éditeur de page. Cela
+transforme une décision de développement en réglage d'administration, sans nouvel upload. Ce
+n'est **pas** le choix retenu : le cahier (§6.1) désigne un emplacement précis, et une carte
+posable partout est une carte posée n'importe où. À garder en réserve si la vérification de plan
+traîne et qu'il faut livrer.
+
+**Un point rassurant sur l'emplacement lui-même** : `crm.record.sidebar` est bien un emplacement
+courant de la plateforme 2026.03 — les exemples officiels `custom-logger-example` et
+`legacy-card-converter` y déclarent des cartes. L'incertitude du risque 14.1 porte donc sur le
+**plan d'abonnement**, pas sur l'existence ou la maturité de l'emplacement.
 
 ---
 
@@ -106,12 +128,81 @@ la version de plateforme **2026.03** : `hsproject.json` à la racine, dossier `s
 obligatoire, `app-hsmeta.json` au niveau de l'app, cartes dans `src/app/cards/` avec un
 `package.json` par dossier de cartes et un fichier `*-hsmeta.json` par carte.
 
+C'est aussi, à l'identique, la structure des **18 projets** du dépôt d'exemples officiel
+[HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) — voir la
+section « Références officielles HubSpot » plus bas, qui met chaque exigence du cahier en face de
+l'exemple correspondant.
+
 ### Pourquoi `platformVersion: "2026.03"`
 
 Version datée courante, publiée le 30 mars 2026, avec un cycle de support de 18 mois et deux
 versions majeures par an (mars et septembre). La version **2025.1 est en fin de support depuis le
 1er août 2026** (les builds échouent). `2026.09-beta` existe dans le dépôt de composants HubSpot
 mais reste en bêta : elle n'est pas retenue pour un socle de production.
+
+Corroboration : au 18 août 2026, **les 18 projets d'exemples maintenus par HubSpot déclarent tous
+`2026.03`**. Les deux seuls projets en `2025.2` sont rangés dans un dossier d'archive du même nom.
+C'est la meilleure indication disponible de la version que HubSpot considère comme courante.
+
+---
+
+## Références officielles HubSpot
+
+**Avant d'inventer un motif, regardez le dépôt d'exemples officiel :**
+
+> **[github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples)**
+> — 18 projets complets maintenus par HubSpot, sous licence MIT, en `platformVersion 2026.03`.
+
+```bash
+git clone https://github.com/HubSpot/ui-extensions-examples.git
+cd ui-extensions-examples/<exemple>
+hs project install-deps
+hs project dev            # ou : hs project upload
+```
+
+Ces exemples exigent un compte de développement HubSpot et **ne doivent pas être uploadés sur le
+portail de production ETIC** : ce sont des applications privées distinctes, avec leurs propres
+scopes. Utilisez un compte de test de développeur.
+
+### Correspondance exigence ↔ exemple
+
+Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la carte.
+
+| Ce que fait la carte | Exemple à consulter | Ce qu'il apporte |
+|---|---|---|
+| **AUTH-05** — popup SSO de liage (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` | L'usage de référence d'`openIframeModal` : `uri`, `height`, `width`, `title`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe**. À vérifier sur la page de login ETIC Members. |
+| **HUB-01 / HUB-02** — tables de documents (`components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
+| **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
+| **Risque 14.1** — repli d'emplacement | `crm-data-components` | Montre précisément les composants `Crm*` (`CrmAssociationTable`, `CrmStatistics`…) **réservés à la colonne centrale**. Les reconnaître, c'est savoir ce qui casserait le repli. |
+| **Risque 14.1** — repli si les app cards privées sont indisponibles | `legacy-card-converter` | Le convertisseur officiel de CRM cards classiques. Sa lecture confirme le sens de la migration : HubSpot outille la sortie des cartes classiques, pas leur maintien. |
+| **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
+| **AUTH-03** — appels réseau (`api/client.ts`) | `legacy-card-converter/utils/fetchFromTargetUrl.ts` | Le même contrat : `hubspot.fetch(url, { method, timeout })`, `response.ok` testé, corps JSON. Notre client ajoute l'enveloppe d'erreur métier du backend, que l'exemple n'a pas. |
+| **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit à suivre si l'on outille les tests (voir « Écarts assumés »). |
+| **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule des futures actions « créer un document pré-rempli » et « envoyer en signature ». |
+
+### Documentation de référence
+
+| Sujet | URL |
+|---|---|
+| Référence des app cards (`*-hsmeta.json`, emplacements, `objectTypes`) | <https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/extension-points/app-cards/reference> |
+| Configuration de l'app (`app-hsmeta.json`, scopes, `permittedUrls`, `support`) | <https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration> |
+| `hubspot.fetch()` et `permittedUrls` | <https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data> |
+| Composants d'interface du SDK | <https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/ui-components/overview> |
+| Vérification de la signature des requêtes (backend) | <https://developers.hubspot.com/docs/guides/apps/authentication/validating-requests> |
+
+### Écarts assumés par rapport aux exemples
+
+Les exemples sont des démonstrations ; ce projet est un socle de production. Les différences
+ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la raison.
+
+| Point | Exemples HubSpot | Ici | Pourquoi |
+|---|---|---|---|
+| Version du SDK | `"@hubspot/ui-extensions": "latest"` | `"0.15.1"` (épinglé) | `latest` fait dépendre un build reproductible de la date du `npm install`. `0.15.1` **est** la version `latest` au 18 août 2026 : on suit la même version, on ne la subit pas. |
+| `package-lock.json` | ignoré par `.gitignore` | **commité** | Même raison : deux installations doivent produire le même arbre de dépendances. |
+| `tsconfig.json` | absent de la plupart des exemples | présent, `strict` | Une carte non typée qui lit un JSON d'API se casse silencieusement en production. |
+| Extensions dans les imports | `from './components/X'` | `from './components/X.tsx'` | Cohérent avec `moduleResolution: Node16` et avec les déclarations livrées par le SDK lui-même, qui importent en `.ts`. |
+| Tests | `legacy-card-converter` embarque `vitest` | **aucun test** | Écart **non résolu**, pas un choix esthétique : voir la note en fin de document. |
+| Bloc `support` de l'app | 4 champs, tous renseignés | **`supportEmail` seul** | Les trois autres (`documentationUrl`, `supportUrl`, `supportPhone`) sont facultatifs et ETIC n'a rien à y mettre aujourd'hui. Un champ vide ou pointant vers une page inexistante vaut moins que pas de champ. |
 
 ---
 
@@ -130,6 +221,7 @@ mais reste en bêta : elle n'est pas retenue pour un socle de production.
 | **AUTH-05** Popup SSO de liage (`account_link_required`) | `components/EtatLiageRequis.tsx` |
 | **AUTH-06** Masquage cosmétique des actions d'écriture | `hooks/useCarte.ts` (`peutEcrire`) |
 | **NFR-06** État dégradé lisible, jamais d'écran vide | `components/erreurs.tsx` |
+| **NFR-06** Pannes tracées pour le diagnostic (`logger` du SDK) | `api/client.ts`, `hooks/useCarte.ts` |
 | **AUTH-03** Tous les appels via `hubspot.fetch()` | `api/client.ts` — **seul** module réseau |
 | **CHA-02** Uniquement des composants du SDK | toute la carte : aucun CSS, aucune balise HTML |
 
@@ -218,9 +310,14 @@ ce dossier et **ne doit jamais être commité**.
 ### 3. Installer les dépendances de l'extension
 
 ```bash
-cd hubspot-card/src/app/cards
-npm install
+cd hubspot-card
+hs project install-deps
 ```
+
+C'est la commande officielle : elle installe les dépendances de **chaque** composant du projet
+qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'arborescence. Un
+`npm ci` reste possible, mais **uniquement depuis `src/app/cards/`** — il n'y a pas de
+`package.json` à la racine de `hubspot-card/`.
 
 ### 4. Développement local
 
@@ -283,6 +380,20 @@ Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la 
 | 7 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | Risque 14.7, MET-14 — une transaction non conforme est refusée. |
 | 8 | Poser la carte dans les vues de transaction (étape 7 ci-dessus). | La carte n'apparaît pas d'elle-même. |
 | 9 | Vérifier le format du lien de fiche contact généré (`/contacts/{portalId}/record/0-1/{id}`). | HUB-03 — HubSpot a fait évoluer ce format. |
+| 10 | Vérifier que **`responsable.dsi@etic-insa.com`** est bien l'adresse à afficher aux utilisateurs de l'app, et qu'elle est relevée. | C'est le seul contact que voit un administrateur du portail en cas de problème avec la carte. Déclaré dans `app-hsmeta.json` (`config.support.supportEmail`). |
+
+**Contact de support déclaré** — `src/app/app-hsmeta.json` :
+
+```json
+"support": {
+  "supportEmail": "responsable.dsi@etic-insa.com"
+}
+```
+
+Les trois autres champs prévus par HubSpot sont **facultatifs** et volontairement absents :
+`documentationUrl` et `supportUrl` doivent être des URL HTTPS existantes (ETIC n'a pas de page
+publique de support), et `supportPhone` doit commencer par `+`. Ils s'ajoutent au même endroit le
+jour où ces ressources existent.
 
 Les secrets (#3, #4) sont fournis **par variables d'environnement** au backend et ne doivent
 jamais être écrits dans ce dossier : une UI Extension est du code public côté navigateur.
@@ -300,13 +411,26 @@ La carte ne détient **aucune clé d'API** — c'est tout l'intérêt de `hubspo
 | `hs project lint` (CLI 8.13.0, config officielle 2026.03) | ✅ `No linting issues found` |
 | Parsing du projet par `@hubspot/project-parsing-lib` | ✅ app `etic_docs_app` (`APPLICATION`) + carte `etic_docs_carte_transaction` (`CARD`) reconnues, aucun `*-hsmeta.json` ignoré |
 | `hs project validate` / `hs project upload` | ⛔ **impossible hors portail** — nécessitent un compte authentifié |
+| Alignement avec `HubSpot/ui-extensions-examples` (18 projets, revue du 18 août 2026) | ✅ même structure de projet, même `platformVersion`, même `eslint.config.js`, mêmes conventions `*-hsmeta.json` |
+| Casse de `objectTypes` et validité du champ `description` de la carte | ✅ confirmées par la référence officielle des app cards (voir ci-dessous) |
 
 ### Ce qui n'a pas pu être vérifié sans portail
 
 La **validation de schéma** des fichiers `*-hsmeta.json` télécharge ses schémas depuis l'API
 HubSpot et exige un `accountId` : elle est structurellement impossible hors ligne. Restent donc
-à confirmer au premier upload : l'exactitude des noms de scopes, la casse acceptée pour
-`objectTypes` (`"DEALS"`), et le rendu réel de la carte.
+à confirmer au premier upload : l'exactitude des noms de scopes et le rendu réel de la carte.
+
+**Une question de moins.** La casse de `objectTypes` (`"DEALS"`) était listée ici comme incertaine ;
+elle ne l'est plus. La [référence des app cards][ref-cards] est explicite : *« pour les objets
+standard de HubSpot, les valeurs d'`objectType` ne sont pas sensibles à la casse, et le singulier
+comme le pluriel sont acceptés »*. `"DEALS"` — la valeur du tableau officiel — et `"deals"` — celle
+qu'emploient tous les exemples du dépôt — sont donc équivalents. La valeur du projet est conservée
+telle quelle : elle est correcte, et la changer n'apporterait rien.
+
+Le champ `description` de la carte, absent de tous les exemples, est lui aussi confirmé valide par
+la même référence.
+
+[ref-cards]: https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/extension-points/app-cards/reference
 
 ### Note sur l'outillage HubSpot
 
@@ -342,6 +466,27 @@ simultanées par app et par compte (au-delà : 429), délai par défaut 15 s (ma
 `src/app/cards/api/types.ts` est le **miroir côté carte** du contrat ; la source de vérité reste
 l'OpenAPI généré par FastAPI. Tous les champs y sont lus **défensivement** : un champ absent
 dégrade l'affichage, il ne casse jamais le rendu (NFR-06).
+
+## Ce qui manque encore : les tests de la carte
+
+**Il n'y a aucun test dans ce dossier.** C'est le seul écart avec les exemples officiels qui ne
+soit pas un choix : `legacy-card-converter`, le seul exemple d'ampleur comparable, embarque une
+suite `vitest` + `@testing-library/react` couvrant ses composants, ses hooks et ses utilitaires.
+
+Ce que des tests attraperaient ici, et que ni `tsc` ni `eslint` n'attrapent :
+
+- l'aiguillage d'états de `EticDocsCard.tsx` — chargement, liage requis, erreur, étude absente,
+  cas nominal — dont dépendent HUB-06, AUTH-05 et NFR-06 ;
+- la table de traduction des codes d'erreur de `components/erreurs.tsx` : un code backend renommé
+  ne casse rien à la compilation, il fait juste disparaître un message métier (MET-14, MET-15) ;
+- la lecture défensive des réponses de `api/types.ts` : un champ absent doit dégrader l'affichage,
+  jamais casser le rendu — c'est une promesse qu'aucun type ne garantit à l'exécution.
+
+Le gabarit à reprendre est celui de l'exemple : `vitest.config.ts`, `jsdom`, et les fichiers
+`__test__/` à côté du code testé. Rien n'a été mis en place ici faute d'arbitrage sur la place de
+la carte dans la CI (`ARCHITECTURE.md` §11 ne couvre que le backend et le frontend).
+
+---
 
 ## Points ouverts assumés (non tranchés — §15)
 

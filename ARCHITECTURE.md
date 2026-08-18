@@ -74,7 +74,7 @@ etic-docs/
   .gitignore
   docker-compose.yml
   .github/workflows/ci.yml
-  Docs/ETIC Members/         # docs de référence (existant, non modifié)
+  Docs/etic-members/         # docs de référence (existant, non modifié)
   backend/
     pyproject.toml           # deps + ruff + pytest
     Dockerfile
@@ -453,10 +453,19 @@ en **data router** (`createBrowserRouter`).
 
 ## 9. Carte HubSpot (`hubspot-card/`)
 
-Projet développeur HubSpot : `hsproject.json`, app privée (`src/app/app.json`, scopes de **lecture
-seule**, INT-02), UI Extension React sur la fiche **Transaction** — emplacement souhaité barre
-latérale droite, **plan de repli** onglet en colonne centrale **sans impact sur le backend** (§6.1,
-risque 14.1).
+Projet développeur HubSpot : `hsproject.json`, app privée (`src/app/app-hsmeta.json`, scopes de
+**lecture seule**, INT-02), UI Extension React sur la fiche **Transaction** — emplacement souhaité
+barre latérale droite, **plan de repli** onglet en colonne centrale **sans impact sur le backend**
+(§6.1, risque 14.1).
+
+**Référence d'implémentation** : les exemples officiels HubSpot,
+[github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples).
+C'est la source à consulter **avant** d'inventer un motif : structure de projet, `permittedUrls`,
+appels `hubspot.fetch()`, popup iframe, tableaux, journalisation. La correspondance exigence par
+exigence est tenue dans `hubspot-card/README.md`. Les fichiers de configuration s'appellent
+`*-hsmeta.json` (`app-hsmeta.json` pour l'app, un par carte dans `src/app/cards/`) : sur la
+plateforme 2026.03, un fichier dont le nom ne se termine pas par `-hsmeta.json` n'est pas lu comme
+une configuration de composant.
 
 Trois sections (§7.1) : **Documents d'étude**, **Gestion trésorerie**, **Gestion intervenants**,
 plus les actions **« Rafraîchir la synchro »** (HUB-04) et **« Ouvrir l'admin »** (HUB-05, lien

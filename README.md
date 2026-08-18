@@ -192,11 +192,15 @@ changez un schéma backend, régénérez et commitez, sinon la CI est rouge.
 
 ```bash
 cd hubspot-card
-npm ci
-hs project dev         # CLI HubSpot — nécessite un compte développeur configuré
+hs project install-deps   # installe les dépendances de chaque composant (src/app/cards/)
+hs project dev            # CLI HubSpot — nécessite un compte développeur configuré
 ```
 
-Deux points d'attention :
+> Les dépendances de la carte vivent dans `hubspot-card/src/app/cards/package.json`, pas à la
+> racine du projet HubSpot : `hs project install-deps` est la commande officielle qui les installe
+> toutes. `npm ci` ne fonctionne que depuis `src/app/cards/`.
+
+Trois points d'attention :
 
 - **CHA-02** : la carte n'utilise **que** des composants du SDK `@hubspot/ui-extensions`. Pas de CSS
   maison, pas de composant hors SDK.
@@ -204,6 +208,10 @@ Deux points d'attention :
   correcte est d'injecter `CLIENT_SECRET` au lancement de `hs project dev`
   (`INTEGRATIONS.md` §1.3), **jamais** d'ajouter un mode « signature optionnelle » côté backend
   (NFR-01).
+- Avant d'écrire un composant ou un motif d'interface, regarder d'abord les **exemples officiels
+  HubSpot** : [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples).
+  La correspondance entre nos exigences et les exemples du dépôt est tenue dans
+  `hubspot-card/README.md` (« Références officielles HubSpot »).
 
 ---
 

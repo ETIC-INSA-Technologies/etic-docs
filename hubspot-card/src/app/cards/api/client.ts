@@ -13,7 +13,7 @@
  * servir a une decision d'autorisation — le serveur fait autorite (ARCHITECTURE.md §5.1).
  */
 
-import { hubspot } from '@hubspot/ui-extensions';
+import { hubspot, logger } from '@hubspot/ui-extensions';
 
 import { BASE_API_CARTE } from '../config.ts';
 import {
@@ -116,6 +116,16 @@ async function appeler<T>(
   } catch (cause) {
     // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
     // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
+    //
+    // Trace via le `logger` du SDK : l'utilisateur voit un message lisible, l'administrateur
+    // retrouve la cause technique dans la fiche de l'app privee
+    // (app.hubspot.com/private-apps/{portalId}/{appId}). Sans cette trace, une URL absente de
+    // `permittedUrls.fetch` et une panne du backend sont indiscernables cote support.
+    logger.error(
+      `[ETIC Docs] ${methode} ${chemin} injoignable : ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+    );
     throw new ErreurApi(
       0,
       CODE_REPONSE_ILLISIBLE,
@@ -127,12 +137,26 @@ async function appeler<T>(
   }
 
   if (!reponse.ok) {
-    throw await lireErreur(reponse);
+    const erreur = await lireErreur(reponse);
+    // Un 4xx est un refus attendu du backend — droits insuffisants, compte non lie, nom de
+    // transaction non conforme. Le journaliser en `error` noierait les vraies pannes : le
+    // premier affichage de la carte par un nouvel utilisateur produit legitimement un 401
+    // `account_link_required` (AUTH-05). Seul un 5xx est une panne.
+    const message = `[ETIC Docs] ${methode} ${chemin} -> ${erreur.statut} (${erreur.code})`;
+    if (erreur.statut >= 500) {
+      logger.error(message);
+    } else {
+      logger.warn(message);
+    }
+    throw erreur;
   }
 
   try {
     return (await reponse.json()) as T;
   } catch {
+    logger.error(
+      `[ETIC Docs] ${methode} ${chemin} -> corps de reponse illisible (statut ${reponse.status})`,
+    );
     throw new ErreurApi(
       reponse.status,
       CODE_REPONSE_ILLISIBLE,

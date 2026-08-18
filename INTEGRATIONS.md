@@ -49,10 +49,11 @@ date de consultation, parce qu'ils peuvent changer sans nous prévenir.
 | Type d'intégration | **Projet développeur HubSpot** contenant une **app privée** | `CAHIER_DES_CHARGES.md` §6.1 |
 | Interface | **UI Extension React** sur la fiche **Transaction** (`hubspot-card/`) | §6.1, §7 |
 | Emplacement souhaité | Barre latérale droite | §6.1 |
-| Plan de repli | CRM card classique ou onglet en colonne centrale, **sans impact sur le backend** | §6.1, risque 14.1 |
+| Plan de repli | Onglet en colonne centrale (`crm.record.tab`), **sans impact sur le backend**. ⚠ Le repli « CRM card classique » du cahier **n'est plus praticable** : HubSpot supprime les CRM cards classiques le **31 octobre 2026** ([changelog « Deprecating Support for Classic/Legacy CRM Cards »](https://developers.hubspot.com/changelog/deprecating-support-for-classic-crm-cards), consulté le 18 août 2026 ; conséquences détaillées dans `hubspot-card/README.md`) | §6.1, risque 14.1 |
 | Appels carte → backend | **`hubspot.fetch()`** uniquement — requêtes signées, signature vérifiée côté backend | AUTH-03 |
 | Appels backend → HubSpot | App privée, `Authorization: Bearer <HUBSPOT_PRIVATE_APP_TOKEN>` sur `HUBSPOT_API_BASE` | INT-01 |
 | Composants d'interface | **Uniquement** ceux du SDK `@hubspot/ui-extensions` — pas de CSS maison | CHA-02 |
+| Références d'implémentation | Exemples officiels : [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) (consulté le 18 août 2026 — 18 projets, `platformVersion 2026.03`) — correspondance exigence par exigence dans `hubspot-card/README.md` | — |
 
 > **À CONFIRMER — en début de projet (risque 14.1).** L'abonnement d'ETIC est **HubSpot Pro**. La
 > disponibilité des UI Extensions React **et** de l'emplacement barre latérale droite sur ce plan

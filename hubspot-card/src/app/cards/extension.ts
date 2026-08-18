@@ -40,8 +40,15 @@ export type ContexteCarte = CrmContext;
  * `addAlert`, `reloadPage`, `fetchCrmObjectProperties`, `refreshObjectProperties`,
  * `onCrmPropertiesUpdate`, `openIframeModal`, `closeOverlay`, `copyTextToClipboard`,
  * `navigateToPage`.
+ *
+ * Le type est parametre par **l'union des deux emplacements** : si un jour les deux contrats
+ * divergeaient, la compilation echouerait ici au lieu de laisser le plan de repli se casser en
+ * silence. La garantie n'est donc plus un commentaire, elle est verifiee par le compilateur.
+ * C'est le meme procede que l'exemple officiel `legacy-card-converter`, qui declare
+ * `hubspot.extend<'crm.record.sidebar' | 'helpdesk.sidebar'>`
+ * (https://github.com/HubSpot/ui-extensions-examples).
  */
-export type ActionsCarte = ExtensionPointApiActions<'crm.record.sidebar'>;
+export type ActionsCarte = ExtensionPointApiActions<EmplacementCarte>;
 
 export interface ProprietesExtension {
   context: ContexteCarte;

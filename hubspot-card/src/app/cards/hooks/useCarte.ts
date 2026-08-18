@@ -6,6 +6,7 @@
  * et que le repli d'emplacement du risque 14.1 (barre latérale → onglet) ne touche aucun code.
  */
 
+import { logger } from '@hubspot/ui-extensions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -162,12 +163,16 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     void (async () => {
       try {
         await confirmerLiaison();
-      } catch {
+      } catch (cause) {
         // Le liage a échoué ou a été refusé. On ne décide rien ici : le rechargement ci-dessous
         // reproduira l'état réel renvoyé par le backend (`account_link_required` ou contexte
-        // normal).
+        // normal). L'incident est en revanche tracé : un liage qui échoue en boucle doit être
+        // diagnosticable sans reproduire le cas.
         // TODO(Lot 1 — §15.4) : comportement définitif en cas de refus ou d'échec du liage non
         // tranché (carte bloquée vs lecture minimale). Voir CAHIER_DES_CHARGES.md §15.
+        logger.warn(
+          `[ETIC Docs] liage de compte non confirmé : ${normaliser(cause).code}`,
+        );
       }
       recharger();
     })();

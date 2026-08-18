@@ -37,7 +37,7 @@ L'écosystème dans lequel s'insère ETIC Docs :
 
 - **HubSpot** est le CRM de l'association : chaque étude correspond à une **transaction** HubSpot, à laquelle sont associés des contacts (rôles définis en §5.2) et une entreprise. L'abonnement est **HubSpot Pro**.
 - **Pennylane** opère la comptabilité et la **génération des factures**, avec sa propre extension HubSpot.
-- **ETIC Members** (backend FastAPI, admin React, PostgreSQL) est l'application de gestion des membres : elle fournit le **SSO** et une **API annuaire**, dont les contrats sont documentés dans `Docs/ETIC Members/AUTHENTICATION.md` et `Docs/ETIC Members/DIRECTORY_API.md`. ETIC Members est l'unique source de vérité des identités et des droits. L'architecture de l'application ETIC Members est décrite dans `Docs/ETIC Members/ARCIHTECTURE_REFERENCE.md`.
+- **ETIC Members** (backend FastAPI, admin React, PostgreSQL) est l'application de gestion des membres : elle fournit le **SSO** et une **API annuaire**, dont les contrats sont documentés dans `docs/ETIC Members/AUTHENTICATION.md` et `docs/ETIC Members/DIRECTORY_API.md`. ETIC Members est l'unique source de vérité des identités et des droits. L'architecture de l'application ETIC Members est décrite dans `docs/ETIC Members/ARCIHTECTURE_REFERENCE.md`.
 
 ETIC Docs réutilise la stack et le VPS d'ETIC Members (§10) afin que les conventions soient identiques sur les deux projets.
 
@@ -102,9 +102,9 @@ Le présent cahier ne spécifie **ni les interfaces ni les workflows** du Lot 2.
 
 ### 4.2 Authentification de l'admin web
 
-**Décision** : l'admin web (`docs.etic-insa.com`) s'authentifie exclusivement via le **SSO ETIC Members**, conformément à `Docs/ETIC Members/AUTHENTICATION.md`. **ETIC Members reste l'unique source de vérité des identités et des droits.** *Justification : une seule gestion de comptes pour toute l'association ; conventions identiques entre les projets.*
+**Décision** : l'admin web (`docs.etic-insa.com`) s'authentifie exclusivement via le **SSO ETIC Members**, conformément à `docs/ETIC Members/AUTHENTICATION.md`. **ETIC Members reste l'unique source de vérité des identités et des droits.** *Justification : une seule gestion de comptes pour toute l'association ; conventions identiques entre les projets.*
 
-Le cahier ne décrit pas le protocole SSO : le contrat de référence est `Docs/ETIC Members/AUTHENTICATION.md` ; les modalités d'appel sont tenues à jour dans `INTEGRATIONS.md`.
+Le cahier ne décrit pas le protocole SSO : le contrat de référence est `docs/ETIC Members/AUTHENTICATION.md` ; les modalités d'appel sont tenues à jour dans `INTEGRATIONS.md`.
 
 - **AUTH-01** — Aucun contenu ni endpoint métier n'est accessible sans session SSO valide. *CA : un utilisateur non authentifié est redirigé vers le SSO ; tout appel API sans session valide reçoit 401.*
 - **AUTH-02** — Deux droits applicatifs, déclarés et attribués dans ETIC Members : **`eticdocs.manage`** (lecture + toutes actions) et **`eticdocs.read`** (lecture seule). *CA : un utilisateur `read` reçoit 403 sur toute action d'écriture ; un utilisateur `manage` peut exécuter toutes les actions ; un utilisateur sans droit ETIC Docs n'accède à aucune donnée.*
@@ -121,9 +121,9 @@ Le cahier ne décrit pas le protocole SSO : le contrat de référence est `Docs/
 
 ### 4.4 Annuaire ETIC Members
 
-- **AUTH-07** — Le backend interroge l'**API annuaire ETIC Members** (`Docs/ETIC Members/DIRECTORY_API.md`) pour récupérer des informations générales sur l'association, notamment l'identité du **président**, du **secrétaire général** et du **trésorier** en poste. Ces informations sont nécessaires à terme à la génération de documents (Lot 2) ; le Lot 1 pose l'accès et les expose au contexte d'étude agrégé (GEN-01). *CA : un service interne restitue ces trois identités depuis l'annuaire ; l'indisponibilité de l'annuaire est gérée conformément à NFR-06.*
+- **AUTH-07** — Le backend interroge l'**API annuaire ETIC Members** (`docs/ETIC Members/DIRECTORY_API.md`) pour récupérer des informations générales sur l'association, notamment l'identité du **président**, du **secrétaire général** et du **trésorier** en poste. Ces informations sont nécessaires à terme à la génération de documents (Lot 2) ; le Lot 1 pose l'accès et les expose au contexte d'étude agrégé (GEN-01). *CA : un service interne restitue ces trois identités depuis l'annuaire ; l'indisponibilité de l'annuaire est gérée conformément à NFR-06.*
 
-Le cahier n'invente aucun détail de cette API : le contrat de référence est `Docs/ETIC Members/DIRECTORY_API.md`.
+Le cahier n'invente aucun détail de cette API : le contrat de référence est `docs/ETIC Members/DIRECTORY_API.md`.
  
 ## 5. Règles métier
 
@@ -256,7 +256,7 @@ Les contrats détaillés (endpoints, scopes, formats, gestion des erreurs par se
 
 ### 6.2 ETIC Members
 
-**Décision** : ETIC Docs est **client** des contrats ETIC Members — SSO (`Docs/ETIC Members/AUTHENTICATION.md`) et annuaire (`Docs/ETIC Members/DIRECTORY_API.md`) — et n'en duplique aucun détail. *Justification : source de vérité unique, documentation vivante maintenue côté ETIC Members.*
+**Décision** : ETIC Docs est **client** des contrats ETIC Members — SSO (`docs/ETIC Members/AUTHENTICATION.md`) et annuaire (`docs/ETIC Members/DIRECTORY_API.md`) — et n'en duplique aucun détail. *Justification : source de vérité unique, documentation vivante maintenue côté ETIC Members.*
 
 Exigences associées : AUTH-01 et AUTH-02 (SSO), AUTH-07 (annuaire), NFR-06 (indisponibilité).
 
@@ -482,7 +482,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 | Template | Modèle Google Docs/Slides stocké dans `ETIC Docs/Templates` |
 | Drive partagé | Espace Google Drive « ETIC Docs » (100 To) détenu par l'organisation, accessible au compte de service |
 | Compte de service | Identité technique Google utilisée par le backend pour accéder au Drive partagé |
-| ETIC Members | Application de gestion des membres et des droits ; fournit le SSO (`Docs/ETIC Members/AUTHENTICATION.md`) et l'API annuaire (`Docs/ETIC Members/DIRECTORY_API.md`) |
+| ETIC Members | Application de gestion des membres et des droits ; fournit le SSO (`docs/ETIC Members/AUTHENTICATION.md`) et l'API annuaire (`docs/ETIC Members/DIRECTORY_API.md`) |
 | SSO | Authentification unique portée par ETIC Members |
 | JSONB | Type PostgreSQL de stockage JSON binaire, indexable |
 | Socle | Lot 1 : fondations techniques et fonctionnelles d'ETIC Docs |
