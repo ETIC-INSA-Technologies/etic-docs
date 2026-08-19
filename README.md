@@ -524,16 +524,15 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 3 | Créer les permissions `eticdocs.manage` et `eticdocs.read` et les attribuer | Admin ETIC Members | AUTH-02 |
 | 4 | Rattacher le scope `eticmembers.directory.read` (et `…directory.contact` **seulement si** AUTH-04 l'exige) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04 |
 | 5 | Créer le projet développeur et l'**app privée** HubSpot, avec les **scopes de lecture seule** listés dans `INTEGRATIONS.md` §1.2 | Compte développeur HubSpot | `HUBSPOT_PRIVATE_APP_TOKEN`, `HUBSPOT_APP_SECRET` |
-| 6 | **Vérifier** la disponibilité des UI Extensions React et de l'emplacement barre latérale sur le plan **HubSpot Pro** | HubSpot (risque 14.1) | Confirmation ou bascule sur le plan de repli |
-| 7 | **Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
-| 8 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
-| 9 | Créer le projet Google Cloud, activer **l'API Drive seule**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
-| 10 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
-| 11 | Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app` sur l'**instance PostgreSQL existante** du VPS (§10.1), et vérifier sa **version majeure** | VPS | `DATABASE_URL`, `DATABASE_URL_OWNER` |
-| 12 | Pointer `docs.etic-insa.com` (DNS) et configurer le **reverse proxy existant** : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** | VPS / DNS | DEP-01 |
-| 13 | Intégrer la base `eticdocs` (ou le répertoire `BACKUP_DIR`) au **dispositif de sauvegarde existant** du VPS | VPS | DEP-03 |
-| 14 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
-| 15 | Déclarer les **quatre jobs de la CI** comme *required status checks* sur `main` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
+| 6 | **Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
+| 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
+| 8 | Créer le projet Google Cloud, activer **l'API Drive seule**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
+| 9 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
+| 10 | Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app` sur l'**instance PostgreSQL existante** du VPS (§10.1), et vérifier sa **version majeure** | VPS | `DATABASE_URL`, `DATABASE_URL_OWNER` |
+| 11 | Pointer `docs.etic-insa.com` (DNS) et configurer le **reverse proxy existant** : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** | VPS / DNS | DEP-01 |
+| 12 | Intégrer la base `eticdocs` (ou le répertoire `BACKUP_DIR`) au **dispositif de sauvegarde existant** du VPS | VPS | DEP-03 |
+| 13 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
+| 14 | Déclarer les **quatre jobs de la CI** comme *required status checks* sur `main` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
 
 ---
 

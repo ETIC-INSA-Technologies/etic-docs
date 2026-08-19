@@ -247,9 +247,7 @@ Les contrats détaillés (endpoints, scopes, formats, gestion des erreurs par se
 
 ### 6.1 HubSpot
 
-**Décision** : projet développeur HubSpot avec **app privée** + **UI Extension React** affichée sur la fiche **Transaction**, emplacement souhaité : **barre latérale droite**. Les appels de la carte vers le backend passent par **`hubspot.fetch()`** (requêtes signées, vérifiées côté backend — AUTH-03). *Justification : intégration native au poste de travail des membres ; identité fiable sans session dédiée.*
-
-**Point de vigilance** (repris en §14.1) : l'abonnement est **HubSpot Pro** — vérifier **en début de projet** la disponibilité des UI Extensions React et de l'emplacement barre latérale sur ce plan. **Plan de repli** : CRM card classique ou onglet en colonne centrale, **sans impact sur le backend**.
+**Décision** : projet développeur HubSpot avec **app privée** + **UI Extension React** affichée sur la fiche **Transaction**, en **barre latérale droite**. Les appels de la carte vers le backend passent par **`hubspot.fetch()`** (requêtes signées, vérifiées côté backend — AUTH-03). *Justification : intégration native au poste de travail des membres ; identité fiable sans session dédiée.*
 
 - **INT-01** — Le backend lit dans HubSpot les transactions, contacts, entreprises et associations (avec leurs libellés §5.2) nécessaires au JSON d'étude et à la carte. *CA : la resynchronisation (MET-09) alimente correctement le JSON depuis une transaction de test et ses associations.*
 - **INT-02** — Les scopes de l'app privée respectent le **moindre privilège** ; le Lot 1 ne requiert a priori que des scopes de lecture, et toute demande d'écriture doit être justifiée. La liste des scopes est documentée dans `INTEGRATIONS.md`. *CA : revue de la liste des scopes ; aucun scope non utilisé par le Lot 1.*
@@ -438,7 +436,6 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 
 | # | Risque | Impact | Mitigation |
 |---|---|---|---|
-| 14.1 | Plan **HubSpot Pro** : disponibilité des UI Extensions React et de l'emplacement barre latérale à confirmer | La carte ne peut pas être livrée à l'emplacement souhaité | Vérification **en début de projet** ; plan de repli : CRM card classique ou onglet en colonne centrale, **sans impact sur le backend** (§6.1) |
 | 14.2 | **Emails HubSpot ↔ ETIC Members** non concordants pour certains membres | Rapprochement automatique impossible | Liage de compte unique par popup SSO (AUTH-05) ; suivi des comptes non liés |
 | 14.3 | **Quotas API Google** (Drive) | Lenteurs ou erreurs lors des imports et listages | Métadonnées servies depuis PostgreSQL (INT-04), appels Drive minimisés, retries avec backoff (NFR-07) |
 | 14.4 | **Dépendance à la fraîcheur du JSON** d'étude | Actions du Lot 2 (génération, signature) exécutées sur des données périmées | Règle de fraîcheur (MET-10), resynchronisation exposée (MET-09), fraîcheur visible (HUB-04, ADM-05) |

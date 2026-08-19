@@ -454,9 +454,8 @@ en **data router** (`createBrowserRouter`).
 ## 9. Carte HubSpot (`hubspot-card/`)
 
 Projet développeur HubSpot : `hsproject.json`, app privée (`src/app/app-hsmeta.json`, scopes de
-**lecture seule**, INT-02), UI Extension React sur la fiche **Transaction** — emplacement souhaité
-barre latérale droite, **plan de repli** onglet en colonne centrale **sans impact sur le backend**
-(§6.1, risque 14.1).
+**lecture seule**, INT-02), UI Extension React sur la fiche **Transaction**, en **barre latérale
+droite** (§6.1).
 
 **Référence d'implémentation** : les exemples officiels HubSpot,
 [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples).

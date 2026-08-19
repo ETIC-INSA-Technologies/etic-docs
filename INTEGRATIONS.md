@@ -48,18 +48,11 @@ date de consultation, parce qu'ils peuvent changer sans nous prévenir.
 |---|---|---|
 | Type d'intégration | **Projet développeur HubSpot** contenant une **app privée** | `CAHIER_DES_CHARGES.md` §6.1 |
 | Interface | **UI Extension React** sur la fiche **Transaction** (`hubspot-card/`) | §6.1, §7 |
-| Emplacement souhaité | Barre latérale droite | §6.1 |
-| Plan de repli | Onglet en colonne centrale (`crm.record.tab`), **sans impact sur le backend**. ⚠ Le repli « CRM card classique » du cahier **n'est plus praticable** : HubSpot supprime les CRM cards classiques le **31 octobre 2026** ([changelog « Deprecating Support for Classic/Legacy CRM Cards »](https://developers.hubspot.com/changelog/deprecating-support-for-classic-crm-cards), consulté le 18 août 2026 ; conséquences détaillées dans `hubspot-card/README.md`) | §6.1, risque 14.1 |
+| Emplacement | Barre latérale droite de la fiche (`crm.record.sidebar`) | §6.1 |
 | Appels carte → backend | **`hubspot.fetch()`** uniquement — requêtes signées, signature vérifiée côté backend | AUTH-03 |
 | Appels backend → HubSpot | App privée, `Authorization: Bearer <HUBSPOT_PRIVATE_APP_TOKEN>` sur `HUBSPOT_API_BASE` | INT-01 |
 | Composants d'interface | **Uniquement** ceux du SDK `@hubspot/ui-extensions` — pas de CSS maison | CHA-02 |
 | Références d'implémentation | Exemples officiels : [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) (consulté le 18 août 2026 — 18 projets, `platformVersion 2026.03`) — correspondance exigence par exigence dans `hubspot-card/README.md` | — |
-
-> **À CONFIRMER — en début de projet (risque 14.1).** L'abonnement d'ETIC est **HubSpot Pro**. La
-> disponibilité des UI Extensions React **et** de l'emplacement barre latérale droite sur ce plan
-> n'est pas vérifiée. À valider avant tout développement de la carte. Le plan de repli est déjà
-> décidé et n'a **aucun impact sur le backend** : ni les routes `/api/v1/carte/*`, ni la
-> vérification de signature ne changent.
 
 ### 1.2 Scopes demandés — lecture seule, moindre privilège (INT-02, NFR-03)
 
@@ -407,13 +400,12 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 | # | Point | Quand | Où il est consigné |
 |---|---|---|---|
 | 1 | Emplacement exact de `hubspot_user_id` / `portalId` dans une requête `hubspot.fetch()`, et couverture par la signature | **Avant tout code d'identité de carte** | §1.4 — `extraire_identite_hubspot` |
-| 2 | UI Extensions React et emplacement barre latérale sur le plan **HubSpot Pro** | Début de projet (risque 14.1) | §1.1 |
-| 3 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
-| 4 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
-| 5 | Fiabilité du champ `hubspot_id` dans ETIC Members → scope `eticmembers.directory.contact` requis ou non | Début de projet | §2.3 |
-| 6 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
-| 7 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
-| 8 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
+| 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
+| 3 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
+| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → scope `eticmembers.directory.contact` requis ou non | Début de projet | §2.3 |
+| 5 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
+| 6 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
+| 7 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
 
 ---
 

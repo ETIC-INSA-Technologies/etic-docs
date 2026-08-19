@@ -2,8 +2,7 @@
  * État de la carte : chargement du contexte d'étude et des documents, resynchronisation
  * (HUB-04) et liage de compte (AUTH-05).
  *
- * Toute la logique d'état est isolée ici pour que les composants restent purement déclaratifs
- * et que le repli d'emplacement du risque 14.1 (barre latérale → onglet) ne touche aucun code.
+ * Toute la logique d'état est isolée ici pour que les composants restent purement déclaratifs.
  */
 
 import { logger } from '@hubspot/ui-extensions';

@@ -17,9 +17,6 @@
  *   le seul module autorisé à sortir de la carte.
  * - **NFR-06** : chaque état — chargement, vide, dégradé, erreur — a un rendu explicite. Il
  *   n'existe aucun chemin menant à un écran vide ou à une erreur brute.
- * - **Risque 14.1** : aucun composant de données CRM n'est utilisé, si bien que le repli
- *   `crm.record.sidebar` → `crm.record.tab` est un changement de configuration (voir
- *   `extension.ts` et `README.md`).
  */
 
 import {
@@ -42,10 +39,8 @@ import { SectionIntervenants } from './sections/SectionIntervenants.tsx';
 import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
 
 /**
- * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation. Il porte ici **les
- * deux** emplacements retenus (`crm.record.sidebar` et `crm.record.tab`, voir `extension.ts`) :
- * ce fichier compile donc pour l'emplacement souhaité **et** pour le plan de repli, et basculer
- * de l'un à l'autre ne demande aucune modification de code.
+ * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation : il donne à `actions`
+ * le contrat exact de la barre latérale (voir `extension.ts`).
  */
 hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />

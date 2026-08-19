@@ -3,91 +3,61 @@
 Projet développeur HubSpot (app privée + UI Extension React) affichant la carte **ETIC Docs** sur
 la fiche **Transaction**.
 
-Références : `CAHIER_DES_CHARGES.md` §6.1 et §7 (périmètre), §4.3 (identité), §12 (charte),
-§14.1 (risque) ; `ARCHITECTURE.md` §5.2, §7 et §9.
+Références : `CAHIER_DES_CHARGES.md` §6.1 et §7 (périmètre), §4.3 (identité), §12 (charte) ;
+`ARCHITECTURE.md` §5.2, §7 et §9.
 
 ---
 
-## ⚠ À FAIRE EN TOUT PREMIER — vérification du plan HubSpot (risque 14.1)
+## État du déploiement
 
-**Ne commencez pas par uploader le projet. Commencez par cette vérification.** Elle conditionne
-la faisabilité même de la carte, pas seulement son emplacement.
-
-Ce que dit le cahier (§6.1, risque 14.1) : l'abonnement de l'association est **HubSpot Pro**, et
-la disponibilité des UI Extensions React **et de l'emplacement barre latérale** doit être
-vérifiée en début de projet.
-
-Ce que dit la documentation HubSpot consultée le **15 août 2026** — et qui élargit le risque :
-
-| Constat | Source | Conséquence |
-|---|---|---|
-| Depuis le 14 novembre 2024, « **tous les clients de niveau entreprise** peuvent construire et utiliser des app cards privées, quel que soit leur hub ». Le niveau **Professional n'est mentionné comme éligible dans aucune publication ultérieure** consultée. | Changelog HubSpot « App Cards for Private Apps Now Available Across All Enterprise Tiers » | Le risque n'est **pas** « la barre latérale sera peut-être indisponible » mais **« la construction d'app cards en app privée est peut-être indisponible sur Pro tout court »**. |
-| Les **CRM cards classiques (legacy)** sont **supprimées le 31 octobre 2026**. | Changelog « Deprecating Support for Classic/Legacy CRM Cards » + Spring 2026 Spotlight | **Le plan de repli « CRM card classique » du cahier §6.1 n'est plus viable** : il expire dans moins de trois mois. Seul le repli « onglet en colonne centrale » reste valable. |
-| L'installation et l'usage d'app cards (celles fournies par des applications) sont disponibles « sur tous les produits et plans ». | Base de connaissances « Installer et gérer les app cards » | **À ne pas confondre** : *utiliser* une app card ≠ *construire* une app card privée. C'est la seconde qui nous concerne. |
-| Le dépôt d'exemples officiel pose en prérequis, en tête de son README : « *vous devez disposer d'un compte HubSpot actif avec un accès Sales ou Service Hub **Enterprise*** ». | [HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples) — relevé le 18 août 2026 | **Troisième source qui pointe Enterprise, aucune qui mentionne Pro.** Formulation héritée de la bêta publique, donc pas une condition contractuelle actuelle — mais HubSpot n'a rien écrit qui la contredise. Renforce la vérification n°5 : la question au support n'est pas optionnelle. |
-
-### Procédure de vérification (30 minutes, à faire avant tout développement)
-
-1. Dans le portail ETIC : **Paramètres → Compte et facturation** — relever le **hub** et le
-   **niveau exact** de chaque abonnement (Sales Hub Pro, Marketing Hub Pro…).
-2. Dans **Paramètres → Intégrations → Applications privées**, vérifier la présence d'une entrée
-   permettant de créer une application via les **projets développeur** (et non uniquement une
-   app privée « à jeton »).
-3. Test décisif : dérouler la section « Installation » ci-dessous jusqu'à `hs project upload`
-   sur le portail réel. Un plan insuffisant fait échouer l'upload ou empêche la carte
-   d'apparaître dans la bibliothèque de cartes.
-4. Sur une fiche Transaction : **Personnaliser** → onglet visé → **+** → bibliothèque de cartes →
-   filtre **App**. La carte doit y apparaître, **et être posable dans la colonne visée**.
-5. Si un doute subsiste, ouvrir un ticket au support HubSpot en citant le portail et la question
-   exacte : *« notre abonnement permet-il de construire des app cards (UI extensions) dans une
-   app privée via les projets développeur, et à l'emplacement `crm.record.sidebar` ? »*.
-   **Consigner la réponse** — c'est elle qui clôt le risque 14.1, pas une supposition.
-
-### Plan de repli — comment basculer
-
-| Situation constatée | Action |
+| | |
 |---|---|
-| Barre latérale indisponible, app cards disponibles | Repli documenté ci-dessous : `crm.record.tab`. |
-| App cards privées indisponibles sur Pro | **Le repli du cahier est caduc** (CRM cards classiques supprimées le 31/10/2026). Remonter la décision : montée de plan, ou accès aux documents par l'admin web seule. **Le backend n'est pas impacté** dans les deux cas. |
+| **Portail** | **portail ETIC de production** (et non un compte de développeur de test) |
+| **Upload du projet** (`hs project upload`) | ✅ réussi |
+| **Carte visible sur la fiche Transaction** | ✅ **colonne de droite** — emplacement `crm.record.sidebar` |
+| **Chaîne de données carte → backend** | ⛔ **la carte s'affiche mais reste en erreur** — voir « Diagnostic » ci-dessous |
 
-**Bascule vers l'onglet en colonne centrale — une seule ligne à changer :**
+**Ce que cela prouve — et c'est le point important.** Les app cards privées construites via les
+projets développeur **fonctionnent sur l'abonnement réel d'ETIC**, à l'emplacement barre latérale.
+C'est un résultat empirique obtenu sur le portail de production, pas sur un compte de test.
 
-```jsonc
-// src/app/cards/etic-docs-card-hsmeta.json
-"location": "crm.record.sidebar"   →   "location": "crm.record.tab"
+**Ce que cela ne prouve pas.** Qu'une carte s'affiche ne veut pas dire qu'elle **affiche les
+données**. C'est précisément l'état actuel : le cadre se rend, le contenu non. La cause la plus
+probable est l'absence de `HUBSPOT_APP_SECRET` côté backend — sans lui la signature v3 est
+rejetée (AUTH-03 / NFR-01) et **toute** requête de la carte échoue. **La carte n'est pas une
+fonctionnalité livrée tant que cette ligne n'est pas ✅.**
+
+---
+
+## Diagnostic — la carte s'affiche mais reste en erreur
+
+**État constaté au portail.** C'est le point de blocage courant. La carte respecte NFR-06 : elle
+n'affiche jamais d'erreur brute, donc **le titre affiché est l'information de diagnostic**.
+Le tableau ci-dessous le traduit en cause et en correction.
+
+| Titre affiché par la carte | Code backend | Cause | Correction |
+|---|---|---|---|
+| **Session non reconnue** | `unauthenticated` | **Signature v3 rejetée.** `HUBSPOT_APP_SECRET` absent ou faux côté backend. | **Cause n°1 après un premier upload.** Relever le secret client dans la fiche de l'app privée → `HUBSPOT_APP_SECRET`. Action humaine n°2. |
+| **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
+| **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte. |
+| **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` / `eticdocs.manage`. | Droits côté ETIC Members (AUTH-06). |
+| **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. | Renommer la transaction (« 0421 - … »). |
+| **Écart de numéro d'étude** | `study_number_mismatch` | MET-15 — la transaction a été renommée. | Administrateur ETIC Docs ; jamais corrigé automatiquement. |
+
+### Où lire la cause technique
+
+La carte journalise chaque échec via le `logger` du SDK (`api/client.ts`). Ces traces sont
+consultables **dans la fiche de l'app privée du portail** :
+
+```
+app.hubspot.com/private-apps/{portalId}/{appId}
 ```
 
-puis `hs project upload`. **Aucune ligne de code React ne change, et le backend n'est pas
-touché.** Ce n'est pas une promesse : c'est **vérifié par le compilateur**. `extension.ts` type la
-carte sur **l'union des deux emplacements** (`hubspot.extend<EmplacementCarte>` dans
-`EticDocsCard.tsx`), donc le code compile pour les deux — et il cesserait de compiler si une
-version future du SDK faisait diverger les deux contrats sur une action que la carte utilise.
-C'est le procédé de l'exemple officiel `legacy-card-converter`, qui déclare
-`hubspot.extend<'crm.record.sidebar' | 'helpdesk.sidebar'>`.
+C'est le seul endroit qui distingue une **URL absente de `permittedUrls.fetch`** d'une **panne du
+backend** : côté utilisateur, les deux produisent le même « ETIC Docs indisponible ».
 
-Les deux emplacements exposent le même `context` (`CrmContext`) et les mêmes `actions`
-(`CrmHostActions & UiePlatformActions`) ; ils ne diffèrent que par les **composants de données
-CRM** (`CrmPropertyList`, `CrmAssociationTable`, `CrmReport`…), réservés à la colonne centrale et
-que **la carte n'utilise pas** (elle n'emploie que des composants standard, comme l'impose
-CHA-02). L'exemple `crm-data-components` montre à quoi ressemblent ces composants : c'est la liste
-de ce qu'il ne faut pas introduire ici.
-
-> **Conséquence à retenir** : introduire un jour un composant `Crm*` dans cette carte
-> casserait le plan de repli **et** la charte CHA-02 d'un même geste.
-
-**Troisième option, si l'emplacement reste incertain : omettre `location`.** La documentation de
-référence des app cards l'indique explicitement — *« lorsque `location` est omis, la carte est
-éligible à toutes les surfaces compatibles avec son type et ses `objectTypes` »*, et ce sont
-ensuite les administrateurs du portail qui choisissent où la poser depuis l'éditeur de page. Cela
-transforme une décision de développement en réglage d'administration, sans nouvel upload. Ce
-n'est **pas** le choix retenu : le cahier (§6.1) désigne un emplacement précis, et une carte
-posable partout est une carte posée n'importe où. À garder en réserve si la vérification de plan
-traîne et qu'il faut livrer.
-
-**Un point rassurant sur l'emplacement lui-même** : `crm.record.sidebar` est bien un emplacement
-courant de la plateforme 2026.03 — les exemples officiels `custom-logger-example` et
-`legacy-card-converter` y déclarent des cartes. L'incertitude du risque 14.1 porte donc sur le
-**plan d'abonnement**, pas sur l'existence ou la maturité de l'emplacement.
+> Rappel de lecture des traces : un `warn` sur un 4xx est **attendu** (refus métier, compte non
+> lié). Seul un `error` — 5xx ou requête injoignable — signale une panne.
 
 ---
 
@@ -101,7 +71,7 @@ hubspot-card/
     cards/
       etic-docs-card-hsmeta.json        # définition de la carte : emplacement, objet, entrypoint
       EticDocsCard.tsx                  # point d'entrée : états, aiguillage, 3 sections
-      extension.ts                      # types d'extension + garantie du plan de repli
+      extension.ts                      # types d'extension : contexte et actions HubSpot
       config.ts                         # URLs et constantes — SEUL endroit à modifier par env.
       format.ts                         # mise en forme (dates, statuts, provenance)
       api/
@@ -173,8 +143,6 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 | **AUTH-05** — popup SSO de liage (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` | L'usage de référence d'`openIframeModal` : `uri`, `height`, `width`, `title`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe**. À vérifier sur la page de login ETIC Members. |
 | **HUB-01 / HUB-02** — tables de documents (`components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
 | **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
-| **Risque 14.1** — repli d'emplacement | `crm-data-components` | Montre précisément les composants `Crm*` (`CrmAssociationTable`, `CrmStatistics`…) **réservés à la colonne centrale**. Les reconnaître, c'est savoir ce qui casserait le repli. |
-| **Risque 14.1** — repli si les app cards privées sont indisponibles | `legacy-card-converter` | Le convertisseur officiel de CRM cards classiques. Sa lecture confirme le sens de la migration : HubSpot outille la sortie des cartes classiques, pas leur maintien. |
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
 | **AUTH-03** — appels réseau (`api/client.ts`) | `legacy-card-converter/utils/fetchFromTargetUrl.ts` | Le même contrat : `hubspot.fetch(url, { method, timeout })`, `response.ok` testé, corps JSON. Notre client ajoute l'enveloppe d'erreur métier du backend, que l'exemple n'a pas. |
 | **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit à suivre si l'on outille les tests (voir « Écarts assumés »). |
@@ -303,9 +271,19 @@ hs --version
 hs account auth
 ```
 
-Ouvre le navigateur, demande de choisir le portail ETIC et enregistre un `hubspot.config.yml`.
-Ce fichier contient une **clé d'accès personnelle** : il est déjà couvert par le `.gitignore` de
-ce dossier et **ne doit jamais être commité**.
+Ouvre le navigateur, demande de choisir le portail ETIC et enregistre la configuration.
+
+> **Emplacement du fichier — vérifié sur le poste de développement (CLI 8.13.0).** Le CLI écrit
+> `~/.hscli/config.yml`, un fichier **global à l'utilisateur**, et *non* un `hubspot.config.yml`
+> dans le dossier du projet comme le faisaient les versions ≤ 6. Il contient une **clé d'accès
+> personnelle**. La ligne `hubspot.config.yml` du `.gitignore` de ce dossier est donc devenue
+> sans objet — elle est conservée par sécurité, au cas où une commande produirait encore un
+> fichier local. **Aucun secret HubSpot ne transite par le dépôt.**
+
+> **Sous WSL.** Installer et authentifier le CLI **côté WSL**, pas côté Windows : le dépôt est sur
+> le système de fichiers Linux et `src/app/cards/node_modules` contient des binaires Linux.
+> Attention, `/mnt/c/Program Files/nodejs/` peut figurer dans le `PATH` WSL : vérifier
+> `which npm` (attendu : un chemin nvm/Linux) **avant** l'installation globale.
 
 ### 3. Installer les dépendances de l'extension
 
@@ -359,8 +337,7 @@ Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la 
 1. Ouvrir une fiche Transaction → **Personnaliser**.
 2. Choisir la vue/onglet visé, puis **+**.
 3. Dans la bibliothèque de cartes, filtrer par **App** et sélectionner **ETIC Docs**.
-4. La placer dans la **colonne de droite** (emplacement souhaité) — ou dans la colonne centrale
-   si le repli s'applique.
+4. La placer dans la **colonne de droite**.
 5. Enregistrer. La carte apparaît alors sur **toutes** les transactions de cette vue.
 
 ---
@@ -369,18 +346,21 @@ Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la 
 
 À réaliser par un administrateur du portail — **aucune ne peut être faite depuis le dépôt**.
 
-| # | Action | Pourquoi |
-|---|---|---|
-| 1 | **Vérifier le plan** (procédure en tête de ce document) et consigner la réponse. | Risque 14.1 — bloquant. |
-| 2 | Authentifier le CLI sur le portail ETIC (`hs account auth`). | Upload du projet. |
-| 3 | Après `hs project upload`, relever le **secret client de l'app privée** dans la fiche de l'application et le placer dans `HUBSPOT_APP_SECRET` côté backend. | **AUTH-03 / NFR-01** — c'est ce secret qui valide la signature v3 des requêtes de la carte. Sans lui, le backend rejette tout. |
-| 4 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | INT-01 — lecture CRM par le backend. |
-| 5 | Confirmer l'URL publique réelle de l'API et l'aligner sur `config.ts` **et** `permittedUrls.fetch`. | Sinon `hubspot.fetch()` renvoie 403. |
-| 6 | Vérifier les **libellés d'association** du portail (§5.2) : `signataire` (= Client), `intervenant`, `signataire_decideur` (= Signataire), `payeur`. | ⚠ Noms internes trompeurs ; une confusion enverrait les documents contractuels au mauvais contact. |
-| 7 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | Risque 14.7, MET-14 — une transaction non conforme est refusée. |
-| 8 | Poser la carte dans les vues de transaction (étape 7 ci-dessus). | La carte n'apparaît pas d'elle-même. |
-| 9 | Vérifier le format du lien de fiche contact généré (`/contacts/{portalId}/record/0-1/{id}`). | HUB-03 — HubSpot a fait évoluer ce format. |
-| 10 | Vérifier que **`responsable.dsi@etic-insa.com`** est bien l'adresse à afficher aux utilisateurs de l'app, et qu'elle est relevée. | C'est le seul contact que voit un administrateur du portail en cas de problème avec la carte. Déclaré dans `app-hsmeta.json` (`config.support.supportEmail`). |
+La colonne **État** reflète l'avancement réel. Une case ⬜ signifie que l'action reste à faire :
+**l'affichage de la carte ne prouve pas que ces points soient réglés** — la carte est justement
+affichée *et en erreur*. La ligne 2 est le prochain geste à faire.
+
+| # | Action | État | Pourquoi |
+|---|---|---|---|
+| 1 | Authentifier le CLI sur le portail ETIC (`hs account auth`). | ✅ | Upload du projet. |
+| 2 | **← PROCHAINE ACTION.** Relever le **secret client de l'app privée** dans la fiche de l'application et le placer dans `HUBSPOT_APP_SECRET` côté backend. | ⬜ | **AUTH-03 / NFR-01** — c'est ce secret qui valide la signature v3 des requêtes de la carte. Sans lui, le backend rejette tout : **c'est l'explication la plus probable de l'erreur actuellement affichée par la carte** (voir « Diagnostic »). |
+| 3 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | ⬜ | INT-01 — lecture CRM par le backend. |
+| 4 | Confirmer l'URL publique réelle de l'API et l'aligner sur `config.ts` **et** `permittedUrls.fetch`. | ⬜ | Sinon `hubspot.fetch()` renvoie 403. |
+| 5 | Vérifier les **libellés d'association** du portail (§5.2) : `signataire` (= Client), `intervenant`, `signataire_decideur` (= Signataire), `payeur`. | ⬜ | ⚠ Noms internes trompeurs ; une confusion enverrait les documents contractuels au mauvais contact. |
+| 6 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | ⬜ | Risque 14.7, MET-14 — une transaction non conforme est refusée. |
+| 7 | Poser la carte dans les vues de transaction (étape 7 ci-dessus). | ✅ | La carte n'apparaît pas d'elle-même. Posée en **colonne de droite**. |
+| 8 | Vérifier le format du lien de fiche contact généré (`/contacts/{portalId}/record/0-1/{id}`). | ⬜ | HUB-03 — HubSpot a fait évoluer ce format. |
+| 9 | Vérifier que **`responsable.dsi@etic-insa.com`** est bien l'adresse à afficher aux utilisateurs de l'app, et qu'elle est relevée. | ⬜ | C'est le seul contact que voit un administrateur du portail en cas de problème avec la carte. Déclaré dans `app-hsmeta.json` (`config.support.supportEmail`). |
 
 **Contact de support déclaré** — `src/app/app-hsmeta.json` :
 
@@ -410,15 +390,23 @@ La carte ne détient **aucune clé d'API** — c'est tout l'intérêt de `hubspo
 | `npx prettier --check .` | ✅ conforme |
 | `hs project lint` (CLI 8.13.0, config officielle 2026.03) | ✅ `No linting issues found` |
 | Parsing du projet par `@hubspot/project-parsing-lib` | ✅ app `etic_docs_app` (`APPLICATION`) + carte `etic_docs_carte_transaction` (`CARD`) reconnues, aucun `*-hsmeta.json` ignoré |
-| `hs project validate` / `hs project upload` | ⛔ **impossible hors portail** — nécessitent un compte authentifié |
+| `hs project upload` sur le portail ETIC | ✅ **réussi** — app privée et carte créées |
+| Affichage de la carte sur la fiche Transaction | ✅ **carte visible dans la colonne de droite** (`crm.record.sidebar`) |
 | Alignement avec `HubSpot/ui-extensions-examples` (18 projets, revue du 18 août 2026) | ✅ même structure de projet, même `platformVersion`, même `eslint.config.js`, mêmes conventions `*-hsmeta.json` |
 | Casse de `objectTypes` et validité du champ `description` de la carte | ✅ confirmées par la référence officielle des app cards (voir ci-dessous) |
 
-### Ce qui n'a pas pu être vérifié sans portail
+### Ce qui restait à confirmer sur portail — désormais levé
 
 La **validation de schéma** des fichiers `*-hsmeta.json` télécharge ses schémas depuis l'API
-HubSpot et exige un `accountId` : elle est structurellement impossible hors ligne. Restent donc
-à confirmer au premier upload : l'exactitude des noms de scopes et le rendu réel de la carte.
+HubSpot et exige un `accountId` : elle était structurellement impossible hors ligne. Les deux
+points qui restaient en suspens sont levés par l'upload :
+
+- **Noms de scopes** — acceptés tels quels (`oauth`, `crm.objects.deals.read`,
+  `crm.objects.contacts.read`, `crm.objects.companies.read`). Un scope inexistant ou mal
+  orthographié aurait fait échouer l'upload.
+- **Rendu réel de la carte** — la carte s'affiche sur la fiche Transaction, **dans la colonne de
+  droite**. L'emplacement `crm.record.sidebar` déclaré dans `etic-docs-card-hsmeta.json` est donc
+  bien supporté.
 
 **Une question de moins.** La casse de `objectTypes` (`"DEALS"`) était listée ici comme incertaine ;
 elle ne l'est plus. La [référence des app cards][ref-cards] est explicite : *« pour les objets
