@@ -382,8 +382,23 @@ dans l'interface Dokploy du projet, qui génère les étiquettes Traefik corresp
 
 | Chemin | Destination |
 |---|---|
-| `/api/…` et `/health` | service `api`, port 8000 (conteneur, via `dokploy-network`) |
-| tout le reste | service `frontend`, port 80 (conteneur, via `dokploy-network`) |
+| `/api/…` et `/health` | service `api`, port **8000** (conteneur, via `dokploy-network`) |
+| tout le reste | service `frontend`, port **8080** (conteneur, via `dokploy-network`) |
+
+Le conteneur `frontend` écoute sur **8080**, pas sur 80 (`frontend/nginx.conf`, `EXPOSE 8080`) :
+nginx y tourne en utilisateur non privilégié. C'est ce port qu'attend le domaine Dokploy.
+
+**Les deux règles sont indispensables** — contrairement à ETIC Members, où chaque service a son
+propre hôte (`auth.` pour l'API, `admin.` pour la SPA) et où deux domaines de chemin `/` suffisent,
+ETIC Docs n'expose **qu'une origine** et se route donc **par chemin**. Sans la règle `/api`, Traefik
+envoie `/api/v1/auth/me` à la SPA, nginx répond `index.html` en `200 text/html`, et le front croit
+tenir une session : écran « Accès non autorisé » sans qu'aucune connexion n'ait jamais eu lieu, et
+bouton « Se déconnecter » sans effet. Le contrôle se fait en une commande :
+
+```bash
+# Attendu : 401 application/json (pas de session) — surtout PAS 200 text/html.
+curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://docs.etic-insa.com/api/v1/auth/me
+```
 
 Le proxy doit **écraser** (et non recopier depuis le client) les en-têtes `X-Forwarded-Proto`,
 `X-Forwarded-Host` et `X-Forwarded-For`. Ce n'est pas cosmétique : la vérification de la signature
@@ -391,8 +406,10 @@ HubSpot v3 reconstruit l'URI **publique** signée par HubSpot à partir de ces e
 (`INTEGRATIONS.md` §1.3). Un en-tête contrôlable par le client rendrait la signature contournable.
 
 > **À vérifier au premier déploiement** : que le routage par chemin est bien exprimable dans les
-> domaines Dokploy du projet (une règle par chemin), et que Traefik réécrit — et non relaie — les
-> en-têtes `X-Forwarded-*`. Le constat se fait sur une requête réelle, pas sur une supposition.
+> domaines Dokploy du projet (une règle par chemin), **que le préfixe `/api` n'est PAS retiré**
+> (l'API attend `/api/v1/…` en entier ; un `stripPath` actif donnerait des 404 JSON), et que
+> Traefik réécrit — et non relaie — les en-têtes `X-Forwarded-*`. Le constat se fait sur une
+> requête réelle, pas sur une supposition.
 
 ### Déployer et mettre à jour
 

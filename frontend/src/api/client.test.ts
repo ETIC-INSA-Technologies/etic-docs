@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  CODE_REPONSE_NON_JSON,
   CODE_RESEAU,
   EVENEMENT_NON_AUTHENTIFIE,
   analyserEnveloppeErreur,
@@ -129,6 +130,21 @@ describe("apiFetch", () => {
     expect(erreur).toBeInstanceOf(ApiError);
     expect((erreur as ApiError).code).toBe(CODE_RESEAU);
     expect((erreur as ApiError).status).toBe(0);
+  });
+
+  it("refuse un 200 HTML — /api non routé, index.html servi à la place de l'API", async () => {
+    // Régression : sans ce contrôle, `GET /api/v1/auth/me` renvoyait la CHAÎNE
+    // de l'index.html de la SPA, prise pour un `Me`. Résultat en production :
+    // session fantôme sans droits, écran « Accès non autorisé » et bouton
+    // « Se déconnecter » sans effet — au lieu d'un simple retour vers /login.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(reponse(200, "<!doctype html><html></html>", "text/html")),
+    );
+
+    const erreur = await apiFetch("/api/v1/auth/me").catch((e: unknown) => e);
+    expect(erreur).toBeInstanceOf(ApiError);
+    expect((erreur as ApiError).code).toBe(CODE_REPONSE_NON_JSON);
   });
 
   it("renvoie le corps JSON d'une réponse réussie", async () => {

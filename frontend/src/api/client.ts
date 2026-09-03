@@ -59,6 +59,16 @@ export class ApiError extends Error {
 /** Erreur réseau : le serveur n'a même pas répondu. Status 0 par convention. */
 export const CODE_RESEAU = "network_error";
 
+/**
+ * L'API a répondu 200 avec autre chose que du JSON — en pratique : `/api/*`
+ * n'est PAS routé vers le backend et le reverse proxy a servi l'`index.html`
+ * de la SPA. Sans ce garde-fou, `GET /api/v1/auth/me` renvoie une CHAÎNE HTML
+ * que le front prend pour un `Me` : session fantôme, aucun droit, écran
+ * « Accès non autorisé » et déconnexion sans effet. Un défaut de déploiement
+ * doit se voir, pas se déguiser en problème de permissions.
+ */
+export const CODE_REPONSE_NON_JSON = "reponse_non_json";
+
 type CorpsInconnu = unknown;
 
 /**
@@ -140,10 +150,14 @@ export interface OptionsRequete extends Omit<RequestInit, "body"> {
   bodyBrut?: BodyInit;
 }
 
+/** Vrai si la réponse annonce du JSON — seul format que produit l'API (§3.3). */
+function estJson(reponse: Response): boolean {
+  return (reponse.headers.get("content-type") ?? "").includes("application/json");
+}
+
 async function lireCorps(reponse: Response): Promise<unknown> {
-  const type = reponse.headers.get("content-type") ?? "";
   if (reponse.status === 204 || reponse.headers.get("content-length") === "0") return null;
-  if (type.includes("application/json")) {
+  if (estJson(reponse)) {
     try {
       return await reponse.json();
     } catch {
@@ -198,6 +212,15 @@ export async function apiFetch<T>(chemin: string, options: OptionsRequete = {}):
 
   if (reponse.ok) {
     const corps = await lireCorps(reponse);
+    if (corps !== null && !estJson(reponse)) {
+      throw new ApiError(
+        reponse.status,
+        CODE_REPONSE_NON_JSON,
+        "L'API a répondu autre chose que du JSON. Le routage de /api vers le backend " +
+          "est probablement absent : contactez l'administrateur du déploiement.",
+        { chemin, content_type: reponse.headers.get("content-type") },
+      );
+    }
     return corps as T;
   }
 
