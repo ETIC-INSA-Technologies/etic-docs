@@ -63,7 +63,7 @@ _PREFIXES_PLACEHOLDER: Final[tuple[str, ...]] = ("change", "remplacer", "replace
 
 # Marqueurs cherches **n'importe ou** dans la valeur, et pas seulement en tete. Indispensable
 # pour les valeurs composites : `.env.example` fournit
-# `DATABASE_URL=postgresql+psycopg://eticdocs_app:CHANGEME_APP_DB_PASSWORD@postgres:5432/eticdocs`,
+# `DATABASE_URL=postgresql+psycopg://eticdocs_app:CHANGEME_APP_DB_PASSWORD@etic-data-cb7s2d:5432/eticdocs`,
 # ou le placeholder est enfoui au milieu d'une URL parfaitement bien formee. Les motifs sont
 # suffisamment specifiques (`changeme`, `a-changer`...) pour qu'un secret aleatoire reel ne les
 # declenche pas.

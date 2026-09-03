@@ -55,7 +55,8 @@ vérité de la colonne de droite qui tranche.
 | **`DATABASE.md`** | Le schéma **effectif** de la base `eticdocs` : tables, colonnes, contraintes, index, ERD, rôles PostgreSQL, revue RGPD. Tenu à jour **dans le même commit** que la migration Alembic correspondante. | Données |
 | **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane. Et la liste des **points à confirmer**. | Intégrations |
 | **`README.md`** *(ce fichier)* | Installation, développement, tests, déploiement, **restauration de sauvegarde**, actions de configuration hors dépôt. | Exploitation |
-| `Docs/ETIC Members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
+| `docs/etic-members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
+| `docs/etic-data/README.md` | L'**instance PostgreSQL mutualisée** qui héberge la base `eticdocs` : hôte, rôles, cloisonnement, sauvegardes, restauration. | Base de données (infra) |
 | `.env.example` | **Toutes** les variables d'environnement, commentées une par une. | Configuration |
 
 Arborescence du code (détail dans `ARCHITECTURE.md` §2) :
@@ -65,6 +66,7 @@ etic-docs/
 ├── backend/        FastAPI · SQLAlchemy 2 · Alembic — app/{core,models,schemas,auth,integrations,services,api}
 ├── frontend/       Admin React 19 + TypeScript + Vite + Tailwind + TanStack Query
 ├── hubspot-card/   Projet développeur HubSpot — UI Extension React (fiche Transaction)
+├── docs/           Références externes non modifiées — etic-members/ · etic-data/
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
 └── .github/workflows/   CI — quatre jobs bloquants
 ```
@@ -78,7 +80,8 @@ etic-docs/
 | Docker + Docker Compose v2 | Compose ≥ 2.24 (`env_file` en forme longue, `configs.content`) | Stack complète |
 | Python | **3.12+** | Backend |
 | Node.js | **24 LTS** (« Krypton », version utilisée par la CI) | Front admin et carte HubSpot |
-| PostgreSQL client (`psql`, `pg_restore`) | même **majeure** que le serveur | Restauration de sauvegarde |
+| PostgreSQL client (`psql`, `pg_restore`) | **18** — la majeure d'ETIC Data (`docs/etic-data/README.md`) | Restauration de sauvegarde |
+| Réseau Docker `dokploy-network` | `docker network create dokploy-network` | Déclaré `external` par la stack : sur le VPS il existe déjà, sur un poste il faut le créer une fois |
 
 ---
 
@@ -87,9 +90,15 @@ etic-docs/
 ```bash
 git clone <url-du-depot> etic-docs && cd etic-docs
 
+# 0. Réseau attendu par la stack (existe déjà sur le VPS, pas sur un poste)
+docker network create dokploy-network 2>/dev/null || true
+
 # 1. Configuration : toutes les variables sont documentées dans .env.example
 cp .env.example .env
 $EDITOR .env          # remplacer TOUTES les valeurs CHANGEME_…
+                      # ET, section 2, basculer DATABASE_URL / DATABASE_URL_OWNER
+                      # sur les lignes « DEV » (hôte `postgres`) : les valeurs
+                      # actives visent ETIC Data, l'instance de production
 
 # 2. Démarrage de la stack, base incluse (migrations et seed joués par le conteneur api)
 docker compose --profile dev up -d --build
@@ -100,14 +109,15 @@ docker compose --profile dev ps
 ```
 
 L'admin est alors servie sur `http://127.0.0.1:8081` et l'API sur `http://127.0.0.1:8001`.
-**Les ports ne sont publiés que sur la boucle locale** : en production, c'est le reverse proxy du
-VPS qui les expose (voir « Déploiement »).
+**Les ports ne sont publiés que sur la boucle locale** : en production, c'est le Traefik de Dokploy
+qui expose l'application, en passant par le réseau Docker et non par ces ports (voir
+« Déploiement »).
 
 > **`--profile dev` n'est pas un détail.** Le service `postgres` — et le service `backup` qui en
 > dépend — porte le profil Compose `dev` : il ne démarre **que** si ce profil est activé. En
-> production, la base `eticdocs` vit sur l'**instance PostgreSQL existante du VPS**
-> (`CAHIER_DES_CHARGES.md` §10.1) et la commande est simplement `docker compose up -d --build`.
-> Voir « Déploiement → Les deux modes de base de données ».
+> production, la base `eticdocs` vit sur **ETIC Data**, l'instance PostgreSQL mutualisée du VPS
+> (`docs/etic-data/README.md`, `CAHIER_DES_CHARGES.md` §10.1), et la commande est simplement
+> `docker compose up -d --build`. Voir « Déploiement → Les deux modes de base de données ».
 
 > **L'application refuse de démarrer si un secret requis manque** ou est resté au placeholder
 > `CHANGEME_` (NFR-02). C'est voulu : une API qui répond « healthy » avec des sessions forgeables est
@@ -133,7 +143,8 @@ Règles :
   (exécution) et `DATABASE_URL_OWNER` utilise `eticdocs_owner` (migrations). L'application ne tourne
   jamais avec des droits DDL.
 - **`DATABASE_URL` est le seul point de bascule** entre la base en conteneur (profil `dev`) et
-  l'instance PostgreSQL existante du VPS (production). Aucun fichier d'override.
+  **ETIC Data** (production, hôte `etic-data-cb7s2d`). Aucun fichier d'override : seul l'hôte de
+  l'URL change.
 - **`ADMIN_BASE_URL` est un contrat avec ETIC Members** : le backend en dérive la `redirect_uri`
   du SSO, `{ADMIN_BASE_URL}/api/v1/auth/callback` — soit
   `https://docs.etic-insa.com/api/v1/auth/callback`. ETIC Members la compare **octet pour octet**
@@ -300,70 +311,96 @@ n'est configurée ; toute exception future doit être justifiée en commentaire 
 
 ### Ce que la stack fait et ne fait pas
 
-La stack `docker-compose.yml` déclare quatre services : `api` et `frontend`, qui démarrent
-toujours, plus `postgres` et `backup`, qui portent le **profil Compose `dev`** et ne démarrent donc
-qu'en développement et en recette (section suivante).
+ETIC Docs se déploie comme **projet Dokploy**, à l'image d'ETIC Members
+(`docs/etic-members/ARCHITECTURE_REFERENCE.md` §10) : Dokploy construit et lance
+`docker-compose.yml`, et son **Traefik** termine le TLS devant l'application.
 
-Elle **n'embarque pas de reverse proxy** : TLS, certificats et routage sont assurés par le
-**reverse proxy déjà installé sur le VPS**, devant lequel l'admin est servie en HTTPS sur
-`https://docs.etic-insa.com`.
+La stack déclare quatre services : `api` et `frontend`, qui démarrent toujours, plus `postgres` et
+`backup`, qui portent le **profil Compose `dev`** et ne démarrent donc qu'en développement et en
+recette (section suivante).
+
+Elle **n'embarque ni reverse proxy ni base de données** : TLS, certificats et routage viennent du
+Traefik de Dokploy, devant lequel l'admin est servie en HTTPS sur `https://docs.etic-insa.com` ; la
+base vit sur **ETIC Data**, un autre projet Dokploy.
 
 Conséquences concrètes :
 
-- Les ports sont publiés sur **127.0.0.1 uniquement** (`API_HTTP_PORT`, `FRONTEND_HTTP_PORT`) : rien
-  n'est exposé sur l'internet public par la stack.
-- **PostgreSQL n'est publié sur aucun port** et vit sur un réseau Docker `internal`.
+- **`api` et `frontend` sont rattachés à `dokploy-network`**, déclaré `external` dans
+  `docker-compose.yml`. Ce n'est pas un détail d'infrastructure : c'est le **seul** réseau depuis
+  lequel `etic-data-cb7s2d` se résout, et celui par lequel Traefik atteint les conteneurs. Un
+  service qui n'y est pas ne voit pas la base et n'est pas routé.
+- Les ports restent publiés sur **127.0.0.1 uniquement** (`API_HTTP_PORT`, `FRONTEND_HTTP_PORT`).
+  Ils ne servent plus au routage — Traefik passe par le réseau — mais au **diagnostic** depuis le
+  VPS (`curl 127.0.0.1:8001/health`) et au développement local. Rien n'est exposé sur l'internet
+  public par la stack.
+- **PostgreSQL n'est publié sur aucun port** : en production il n'appartient même pas à cette stack,
+  et le conteneur du profil `dev` vit sur un réseau Docker `internal`.
 - Le VPS est **mutualisé avec ETIC Members** (risque 14.5) : chaque service déclare des **limites de
   CPU et de mémoire** pour qu'un incident de ressources ne traverse pas d'une application à l'autre.
   Vérifiez aussi qu'aucun port choisi n'entre en collision (`ss -ltnp`).
 
 ### Les deux modes de base de données
 
-`CAHIER_DES_CHARGES.md` §10.1 place la base `eticdocs` sur l'**instance PostgreSQL existante** du
-VPS, mutualisée avec ETIC Members — mutualiser l'instance, c'est mutualiser les **sauvegardes**, et
-ne pas maintenir un dispositif parallèle est une exigence, pas un raccourci. `ARCHITECTURE.md` §12
-le formalise : le service `postgres` de la stack est **réservé au développement local**.
+`CAHIER_DES_CHARGES.md` §10.1 place la base `eticdocs` sur l'instance PostgreSQL mutualisée du VPS —
+**ETIC Data**, documentée dans `docs/etic-data/README.md`. Mutualiser l'instance, c'est mutualiser
+les **sauvegardes**, et ne pas maintenir un dispositif parallèle est une exigence, pas un raccourci.
+`ARCHITECTURE.md` §12 le formalise : le service `postgres` de la stack est **réservé au
+développement local**.
 
 | Contexte | Commande | Base | `postgres` / `backup` |
 |---|---|---|---|
-| Production (VPS) | `docker compose up -d --build` | instance PostgreSQL existante du VPS | **ne démarrent pas** (profil `dev` non activé) |
+| Production (Dokploy) | `docker compose up -d --build` | ETIC Data — `etic-data-cb7s2d:5432/eticdocs` | **ne démarrent pas** (profil `dev` non activé) |
 | Développement, recette | `docker compose --profile dev up -d --build` | conteneur `postgres` de la stack | démarrent |
 
-**Un seul réglage change** : `DATABASE_URL` et `DATABASE_URL_OWNER` (`.env`, section 2). Aucun
-`docker-compose.override.yml`, aucune ligne à commenter — un profil Compose et deux URL.
+**Un seul réglage change** : `DATABASE_URL` et `DATABASE_URL_OWNER` (`.env`, section 2), où seul
+l'hôte diffère — `etic-data-cb7s2d` ou `postgres`. Aucun `docker-compose.override.yml`.
 
-En production, la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app` sont créés **une
-fois** sur l'instance existante. Le script d'initialisation du conteneur (`configs.init_roles` dans
-`docker-compose.yml`) est la référence de ce qu'il faut exécuter : création du rôle applicatif,
-`GRANT CONNECT` / `USAGE`, retrait de `CREATE` sur le schéma `public`, et droits par défaut sur les
-objets créés par le propriétaire. La restriction `INSERT`/`SELECT` sur `evenements_audit` (NFR-04),
-elle, est posée par la migration `0001_initial` — pas par ce script, qui tourne avant que la table
-n'existe.
+Ce qui est **déjà fait** côté ETIC Data (provisionnement du 2026-08-30, `docs/etic-data/README.md`) :
 
-Deux points restent à vérifier avec l'exploitant du VPS : la **version majeure** de l'instance
-PostgreSQL existante (elle doit être alignée sur `POSTGRES_IMAGE`, sans quoi `pg_dump` refusera de
-sauvegarder une base plus récente que lui) et le fait que la base `eticdocs` soit bien **incluse
-dans le périmètre des sauvegardes** de l'instance.
+- la base `eticdocs`, propriété d'`eticdocs_owner`, `CONNECT` retiré à `PUBLIC` ;
+- les rôles `eticdocs_owner` (DDL, migrations) et `eticdocs_app` (DML, runtime), avec
+  `ALTER DEFAULT PRIVILEGES` owner→app : les tables créées par une migration sont automatiquement
+  utilisables par le runtime, sans `GRANT` manuel ;
+- l'inclusion de `eticdocs` dans le périmètre de sauvegarde (`BACKUP_DATABASES` du service backup
+  d'ETIC Members) ;
+- la version du moteur : **PostgreSQL 18**, d'où `POSTGRES_IMAGE=postgres:18-alpine` pour que le
+  conteneur de développement et le `pg_dump` du service `backup` soient sur la même majeure.
 
-### Routage attendu du reverse proxy
+Il ne reste donc, au déploiement, qu'à récupérer les **mots de passe** des deux rôles et à les
+placer dans `DATABASE_URL` / `DATABASE_URL_OWNER`.
 
-Une seule origine publique, `docs.etic-insa.com`, routée par chemin :
+Le script `configs.init_roles` de `docker-compose.yml` ne concerne **que** le conteneur du profil
+`dev` : il rejoue localement ce qu'ETIC Data pose déjà en production (création du rôle applicatif,
+`GRANT CONNECT` / `USAGE`, retrait de `CREATE` sur `public`, droits par défaut owner→app). La
+restriction `INSERT`/`SELECT` sur `evenements_audit` (NFR-04), elle, est posée dans les deux modes
+par la migration `0001_initial` — pas par ce script, qui tourne avant que la table n'existe.
+
+### Routage attendu du Traefik de Dokploy
+
+Une seule origine publique, `docs.etic-insa.com`, routée par chemin — les domaines se déclarent
+dans l'interface Dokploy du projet, qui génère les étiquettes Traefik correspondantes :
 
 | Chemin | Destination |
 |---|---|
-| `/api/…` et `/health` | `127.0.0.1:${API_HTTP_PORT}` (service `api`) |
-| tout le reste | `127.0.0.1:${FRONTEND_HTTP_PORT}` (service `frontend`) |
+| `/api/…` et `/health` | service `api`, port 8000 (conteneur, via `dokploy-network`) |
+| tout le reste | service `frontend`, port 80 (conteneur, via `dokploy-network`) |
 
 Le proxy doit **écraser** (et non recopier depuis le client) les en-têtes `X-Forwarded-Proto`,
 `X-Forwarded-Host` et `X-Forwarded-For`. Ce n'est pas cosmétique : la vérification de la signature
 HubSpot v3 reconstruit l'URI **publique** signée par HubSpot à partir de ces en-têtes
 (`INTEGRATIONS.md` §1.3). Un en-tête contrôlable par le client rendrait la signature contournable.
 
-> **À CONFIRMER** avec l'exploitant du VPS : nature du reverse proxy en place (nginx, Traefik,
-> autre), emplacement de sa configuration, et mécanisme d'obtention des certificats. Le cahier des
-> charges dit « le reverse proxy existant » sans le nommer, et rien n'est supposé ici.
+> **À vérifier au premier déploiement** : que le routage par chemin est bien exprimable dans les
+> domaines Dokploy du projet (une règle par chemin), et que Traefik réécrit — et non relaie — les
+> en-têtes `X-Forwarded-*`. Le constat se fait sur une requête réelle, pas sur une supposition.
 
 ### Déployer et mettre à jour
+
+Le déploiement nominal se fait **depuis Dokploy** (projet ETIC Docs → *Deploy*) : Dokploy récupère
+la branche configurée, reconstruit les images et relance la stack. L'entrypoint du conteneur `api`
+joue les migrations et le seed avant de servir la moindre requête.
+
+En SSH, la même chose à la main — utile pour diagnostiquer :
 
 ```bash
 cd /chemin/vers/etic-docs
@@ -371,8 +408,12 @@ git pull
 docker compose up -d --build          # reconstruit, applique les migrations, redémarre
 docker compose ps
 docker compose logs -f api            # vérifier les migrations et le seed
-curl -s http://127.0.0.1:8001/health
+curl -s http://127.0.0.1:8001/health  # port de diagnostic, boucle locale
 ```
+
+> Un déploiement ne touche jamais à ETIC Data : l'instance est un **autre projet Dokploy**, avec son
+> cycle de vie propre. Seules les migrations Alembic modifient la base, avec le rôle
+> `eticdocs_owner`.
 
 ---
 
@@ -380,17 +421,29 @@ curl -s http://127.0.0.1:8001/health
 
 ### Dispositif
 
-La base `eticdocs` rejoint le **dispositif de sauvegarde existant du VPS** — il n'y a **pas de
-dispositif parallèle à maintenir** (`CAHIER_DES_CHARGES.md` §10.1). C'est la raison même de
-mutualiser l'instance PostgreSQL : en production, `eticdocs` est sauvegardée **par le dispositif de
-l'instance**, et le service `backup` de la stack **ne démarre pas** (profil `dev`).
+En production, `eticdocs` est sauvegardée **par le service backup d'ETIC Members**, qui couvre
+toute l'instance ETIC Data avec le rôle en lecture seule `etic_backup` : à chaque exécution, un
+`pg_dump -Fc` **par base** plus un `pg_dumpall --globals-only`, chaque artefact vérifié par
+`pg_restore --list` (`docs/etic-data/README.md`). La base `eticdocs` est **déjà** dans son périmètre
+(`BACKUP_DATABASES`). Il n'y a **pas de dispositif parallèle à maintenir**
+(`CAHIER_DES_CHARGES.md` §10.1) : le service `backup` de cette stack **ne démarre pas** en
+production (profil `dev`).
 
 Le service `backup` sert donc au mode **stack autonome** (développement, recette) : il sauvegarde la
 base du conteneur `postgres` et fournit un fichier exploitable. Les procédures ci-dessous
-s'exécutent dans ce mode ; `docker compose run … backup` active le profil `dev` de lui-même. Pour
-sauvegarder ou restaurer la base sur l'**instance du VPS**, les mêmes commandes `pg_dump` /
-`pg_restore` s'exécutent depuis le VPS avec les identifiants de `DATABASE_URL_OWNER`, sans passer
-par ce conteneur.
+s'exécutent dans ce mode ; `docker compose run … backup` active le profil `dev` de lui-même.
+
+Pour la **production**, on ne passe pas par ce conteneur : les dumps sont ceux d'ETIC Members, et la
+restauration est une opération d'administration sur ETIC Data, avec le superutilisateur
+`etic_admin` (`docs/etic-data/README.md` — « Sauvegardes ») :
+
+```bash
+pg_restore -h etic-data-cb7s2d -U etic_admin -d eticdocs --clean --if-exists \
+  --no-owner --no-privileges --role=eticdocs_owner --single-transaction <artefact>.dump
+```
+
+Après une telle restauration, reposer la restriction du journal d'audit (étape 5 de la section B
+ci-dessous) : `--clean` a recréé les tables, donc effacé le `REVOKE` de NFR-04.
 
 Ce que fait le service `backup`, toutes les `BACKUP_INTERVAL_SECONDS` :
 
@@ -404,10 +457,9 @@ L'ordre de ces étapes est la leçon reprise d'ETIC Members : **la fraîcheur n'
 Un dump tronqué qui respecte la rétention détruirait un dump valide. Ici, un dump non vérifiable est
 supprimé et n'entraîne aucun élagage.
 
-> Le répertoire `BACKUP_DIR` contient des données personnelles (NFR-05) : droits **0700**, et son
-> contenu est balayé par le dispositif de sauvegarde du VPS. Les fichiers y sont écrits par le
-> conteneur, donc appartenant à `root` sur l'hôte. **À CONFIRMER** avec l'exploitant : chemin exact
-> attendu, et fréquence de balayage.
+> Le répertoire `BACKUP_DIR` contient des données personnelles (NFR-05) : droits **0700**. Les
+> fichiers y sont écrits par le conteneur, donc appartenant à `root` sur l'hôte. Il n'existe qu'en
+> mode `dev` — en production, les dumps vivent là où le service backup d'ETIC Members les dépose.
 
 ### Procédure de restauration — à tester AVANT la mise en production
 
@@ -416,7 +468,10 @@ sauvegarde jamais restaurée n'est pas une sauvegarde, c'est une intention.
 
 #### A. Test de restauration (non destructif) — c'est ce test qui satisfait DEP-03
 
-Il restaure dans une base **jetable**, sans toucher à `eticdocs`.
+Il restaure dans une base **jetable**, sans toucher à `eticdocs`. Pour valoir preuve, il porte sur
+un **dump réel du dispositif de production** — un artefact `eticdocs` produit par le service backup
+d'ETIC Members, copié dans `BACKUP_DIR` — et non sur un dump fabriqué pour l'occasion : c'est la
+chaîne de sauvegarde qu'on teste, pas la commande `pg_restore`.
 
 Toutes les commandes passent par le conteneur `backup` : c'est le seul qui monte `BACKUP_DIR` sur
 `/dumps` **et** dispose des outils `pg_*` avec les variables `PG*` déjà positionnées. Son entrypoint
@@ -528,9 +583,9 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
 | 8 | Créer le projet Google Cloud, activer **l'API Drive seule**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
 | 9 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
-| 10 | Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app` sur l'**instance PostgreSQL existante** du VPS (§10.1), et vérifier sa **version majeure** | VPS | `DATABASE_URL`, `DATABASE_URL_OWNER` |
-| 11 | Pointer `docs.etic-insa.com` (DNS) et configurer le **reverse proxy existant** : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** | VPS / DNS | DEP-01 |
-| 12 | Intégrer la base `eticdocs` (ou le répertoire `BACKUP_DIR`) au **dispositif de sauvegarde existant** du VPS | VPS | DEP-03 |
+| 10 | ~~Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app`~~ — **fait le 2026-08-30 sur ETIC Data** (`docs/etic-data/README.md`, PostgreSQL 18). Reste à **récupérer les deux mots de passe** dans le gestionnaire de secrets | ETIC Data / gestionnaire de secrets | `DATABASE_URL`, `DATABASE_URL_OWNER` |
+| 11 | Créer le **projet Dokploy** ETIC Docs, pointer `docs.etic-insa.com` (DNS) et déclarer les domaines : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** par Traefik | Dokploy / DNS | DEP-01 |
+| 12 | ~~Intégrer la base `eticdocs` au dispositif de sauvegarde~~ — **fait** : `eticdocs` est dans le périmètre du service backup d'ETIC Members (`BACKUP_DATABASES`), qui couvre toute l'instance ETIC Data | ETIC Members / ETIC Data | DEP-03 |
 | 13 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
 | 14 | Déclarer les **quatre jobs de la CI** comme *required status checks* sur `main` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
 

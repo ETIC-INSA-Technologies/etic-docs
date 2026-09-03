@@ -15,11 +15,11 @@ Version du schéma décrite : **révision Alembic de tête** (une seule tête au
 
 ## 1. Instance et base
 
-- **SGBD** : PostgreSQL (instance existante du VPS mutualisé avec ETIC Members — `CAHIER_DES_CHARGES.md` §10.1).
+- **SGBD** : PostgreSQL 18, sur **ETIC Data** — l'instance mutualisée du VPS, hôte `etic-data-cb7s2d:5432`, partagée avec ETIC Members (`docs/etic-data/README.md`, `CAHIER_DES_CHARGES.md` §10.1). En développement, un conteneur `postgres` de même majeure (profil Compose `dev`).
 - **Base dédiée** : `eticdocs`. Aucune table ETIC Docs n'est créée dans une autre base ; aucune base d'un autre projet n'est lue ou écrite par ETIC Docs.
 - **Encodage** : UTF-8. **Fuseau** : toutes les colonnes temporelles sont en `timestamptz` ; l'application travaille en UTC et convertit à l'affichage.
 - **Accès** : exclusivement via les identifiants fournis par variables d'environnement (`.env.example`, NFR-02). Deux rôles PostgreSQL distincts (§9) : propriétaire (migrations) et applicatif (exécution).
-- **Sauvegardes** : la base est intégrée au dispositif de sauvegarde du VPS ; un test de restauration est exigé avant mise en production (DEP-03).
+- **Sauvegardes** : `eticdocs` est dans le périmètre du service backup d'ETIC Members, qui sauvegarde toute l'instance ETIC Data (`pg_dump -Fc` par base, vérifié par `pg_restore --list`) ; un test de restauration reste exigé avant mise en production (DEP-03).
 
 ## 2. Conventions
 
@@ -285,7 +285,7 @@ Le seed est porté par une **migration de données Alembic** (rejouable en envir
 
 ## 9. Rôles PostgreSQL et immuabilité de l'audit
 
-Deux rôles distincts, identifiants fournis par variables d'environnement (NFR-02, NFR-03) :
+Deux rôles distincts, identifiants fournis par variables d'environnement (NFR-02, NFR-03). En production ils sont provisionnés sur ETIC Data (depuis le 2026-08-30), avec `ALTER DEFAULT PRIVILEGES` owner→app en place — les tables créées par une migration sont donc immédiatement utilisables en DML par le runtime, sans `GRANT` manuel. En développement, c'est `configs.init_roles` de `docker-compose.yml` qui rejoue le même dispositif dans le conteneur `postgres` :
 
 | Rôle | Usage | Droits |
 |---|---|---|
@@ -333,3 +333,4 @@ Renvois vers `CAHIER_DES_CHARGES.md` §15 — le schéma v1 reste neutre tant qu
 | 2026-08-14 | *(initiale)* | Schéma v1 — Lot 1 : `etudes`, `etudes_json`, `types_document`, `balises`, `documents`, `liaisons_compte`, `evenements_audit`, `parametres` |
 | 2026-08-15 | `0001` → `0002` (tête) | Révision initiale implémentée : `0001_initial` crée les huit tables de §4 et tous les index de §5 (dont les trois index PostgreSQL sur `payload` en SQL explicite) ; `0002_seed_types_document` charge le référentiel de §7 (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`) en *create-only* |
 | 2026-08-15 | `0001` (droits) | §9 : le `REVOKE UPDATE, DELETE, TRUNCATE` + `GRANT SELECT, INSERT` sur `evenements_audit` pour `eticdocs_app` est porté par `0001_initial` (dialecte PostgreSQL uniquement, tolérant à l'absence du rôle avec avertissement). Aucun changement de schéma. `0002` sait en outre s'émettre en SQL hors-ligne (`alembic upgrade head --sql`) en conservant la sémantique *create-only* |
+| 2026-08-30 | *(inchangée)* | §1 : la base `eticdocs` est provisionnée sur **ETIC Data** (PostgreSQL 18, `etic-data-cb7s2d:5432`) avec ses deux rôles et `ALTER DEFAULT PRIVILEGES` owner→app ; sauvegardes assurées par le service backup d'ETIC Members. Aucun changement de schéma |

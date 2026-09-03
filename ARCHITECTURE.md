@@ -531,19 +531,27 @@ signature avec l'implémentation factice), `/health`.
 ## 12. Déploiement
 
 `docker-compose.yml` : `api`, `frontend` (nginx), sauvegarde, plus un service `postgres`
-**réservé au développement local**. En production, la base `eticdocs` vit sur **l'instance
-PostgreSQL existante du VPS**, mutualisée avec ETIC Members (cahier §10.1) : le service `postgres`
-y est désactivé (profil Compose) et seule `DATABASE_URL` change. Mutualiser l'instance, c'est aussi
-mutualiser les sauvegardes — ne pas maintenir un dispositif parallèle est une exigence, pas un
-raccourci. **TLS et routage assurés par le reverse proxy existant du VPS** — la stack n'embarque
-pas son propre reverse proxy (DEP-01). Ce proxy doit **écraser** `X-Forwarded-Proto` et
+**réservé au développement local**. Déploiement en **projet Dokploy**, comme ETIC Members.
+
+En production, la base `eticdocs` vit sur **ETIC Data**, l'instance PostgreSQL mutualisée du VPS
+(`docs/etic-data/README.md`, cahier §10.1) — hôte `etic-data-cb7s2d:5432`, rôles `eticdocs_owner`
+(migrations) et `eticdocs_app` (runtime) provisionnés le 2026-08-30. Le service `postgres` y est
+désactivé (profil Compose) et seul l'hôte de `DATABASE_URL` change. Mutualiser l'instance, c'est
+aussi mutualiser les sauvegardes — ne pas maintenir un dispositif parallèle est une exigence, pas un
+raccourci : `eticdocs` est couverte par le service backup d'ETIC Members (rôle `etic_backup`), qui
+sauvegarde toute l'instance. La procédure de restauration est documentée dans `README.md` et
+**testée avant mise en production** (DEP-03).
+
+**Réseau** : `api` et `frontend` sont rattachés à `dokploy-network`, déclaré `external`. C'est le
+seul réseau depuis lequel `etic-data-cb7s2d` se résout, et celui par lequel le Traefik de Dokploy
+atteint les conteneurs. **TLS et routage assurés par ce Traefik** — la stack n'embarque pas son
+propre reverse proxy (DEP-01). Ce proxy doit **écraser** `X-Forwarded-Proto` et
 `X-Forwarded-Host` : la signature HubSpot v3 porte sur l'URL publique, et des en-têtes simplement
 relayés seraient forgeables, donc la vérification contournable (AUTH-03, NFR-01).
+
 Migrations Alembic et seed idempotent joués au démarrage du conteneur `api`. Limites de ressources
 déclarées (risque 14.5, VPS mutualisé avec ETIC Members). Configuration du front à l'exécution via
 `window.__ENV__` écrit par l'entrypoint nginx : la **même image** sert dev/staging/prod.
-La base `eticdocs` rejoint le dispositif de sauvegarde du VPS ; la procédure de restauration est
-documentée dans `README.md` et **testée avant mise en production** (DEP-03).
 
 ---
 

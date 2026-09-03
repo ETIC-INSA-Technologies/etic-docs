@@ -363,17 +363,17 @@ Arborescence et répartition fichiers/métadonnées : INT-03 à INT-05 (§6.3).
 |---|---|---|
 | Backend | Python 3.12+, **FastAPI**, Pydantic v2, SQLAlchemy 2 + Alembic, pytest | Conventions identiques à ETIC Members : les agents IA travaillent avec les mêmes règles sur les deux projets |
 | Conventions | Mêmes conventions de couches et de qualité qu'ETIC Members (référence : `ARCHITECTURE.md`) | Cohérence inter-projets, revue simplifiée |
-| Base de données | **PostgreSQL** sur le **même VPS qu'ETIC Members**, base dédiée **`eticdocs`** sur l'instance existante | Mutualisation de l'infrastructure et des sauvegardes |
+| Base de données | **PostgreSQL** sur le **même VPS qu'ETIC Members** : base dédiée **`eticdocs`** sur **ETIC Data**, l'instance mutualisée de l'association (`docs/etic-data/README.md`) | Mutualisation de l'infrastructure et des sauvegardes |
 | Frontend admin | **React + TypeScript + Vite**, Tailwind CSS, TanStack Query ; servi derrière le reverse proxy existant du VPS sur `docs.etic-insa.com` | Cohérence avec l'admin ETIC Members |
-| Déploiement | **Docker Compose** sur le VPS mutualisé | Simplicité et homogénéité d'exploitation |
+| Déploiement | **Docker Compose** sur le VPS mutualisé, en projet **Dokploy** comme ETIC Members (Traefik pour le TLS) | Simplicité et homogénéité d'exploitation |
 | CI | Lint + tests sur chaque commit | Qualité minimale garantie en continu |
-| Sauvegardes | Base `eticdocs` intégrée au dispositif de sauvegarde existant du VPS | Pas de dispositif parallèle à maintenir |
+| Sauvegardes | Base `eticdocs` intégrée au dispositif existant : le service backup d'ETIC Members sauvegarde toute l'instance ETIC Data | Pas de dispositif parallèle à maintenir |
 
 ### 10.2 Exigences de déploiement
 
-- **DEP-01** — L'application se déploie par Docker Compose sur le VPS ; l'admin est servi en HTTPS sur `docs.etic-insa.com` derrière le reverse proxy existant. *CA : procédure documentée dans `README.md` et reproductible ; l'admin répond en HTTPS sur ce domaine.*
+- **DEP-01** — L'application se déploie par Docker Compose sur le VPS (projet Dokploy) ; l'admin est servi en HTTPS sur `docs.etic-insa.com` derrière le reverse proxy existant, le Traefik de Dokploy. *CA : procédure documentée dans `README.md` et reproductible ; l'admin répond en HTTPS sur ce domaine.*
 - **DEP-02** — La CI exécute lint et tests sur chaque commit ; un échec bloque la livraison. *CA : un commit cassant un test rend la CI rouge et empêche le déploiement.*
-- **DEP-03** — La base `eticdocs` est couverte par les sauvegardes du VPS ; une **restauration est testée** au moins une fois avant la mise en production. *CA : compte rendu du test de restauration.*
+- **DEP-03** — La base `eticdocs` est couverte par les sauvegardes de l'instance ETIC Data ; une **restauration est testée** au moins une fois avant la mise en production. *CA : compte rendu du test de restauration.*
  
 ## 11. Exigences non fonctionnelles
 

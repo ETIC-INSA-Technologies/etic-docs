@@ -5,9 +5,12 @@
 #
 # DEUX MODES, UN SEUL POINT DE BASCULE : `DATABASE_URL`
 #
-#   • PRODUCTION (VPS) — la base `eticdocs` vit sur l'INSTANCE POSTGRESQL EXISTANTE
-#     du VPS, mutualisée avec ETIC Members (CAHIER_DES_CHARGES.md §10.1,
-#     ARCHITECTURE.md §12). Mutualiser l'instance, c'est mutualiser les sauvegardes.
+#   • PRODUCTION (projet Dokploy) — la base `eticdocs` vit sur ETIC DATA,
+#     l'instance PostgreSQL mutualisée du VPS, EXTERNE à cette stack
+#     (`docs/etic-data/README.md`, CAHIER_DES_CHARGES.md §10.1,
+#     ARCHITECTURE.md §12). Mutualiser l'instance, c'est mutualiser les
+#     sauvegardes : `eticdocs` est couverte par le service backup d'ETIC Members,
+#     qui sauvegarde toute l'instance.
 #         docker compose up -d --build
 #     Les services `postgres` et `backup` ne démarrent pas : ils portent le profil
 #     `dev`, qui n'est pas activé. Seules `DATABASE_URL` / `DATABASE_URL_OWNER`
@@ -15,7 +18,16 @@
 #
 #   • DÉVELOPPEMENT / RECETTE — stack autonome, base dans un conteneur :
 #         docker compose --profile dev up -d --build
-#     et `DATABASE_URL*` pointent sur l'hôte `postgres` (valeurs de `.env.example`).
+#     et `DATABASE_URL*` pointent sur l'hôte `postgres` (valeurs commentées de
+#     `.env.example` section 2).
+#
+# RÉSEAU `dokploy-network` — C'EST PAR LÀ QUE L'API JOINT ETIC DATA
+#   `etic-data-cb7s2d` n'est résolu QUE depuis `dokploy-network`, le réseau de
+#   Dokploy (`docs/etic-data/README.md`) : `api` y est rattaché, et c'est aussi
+#   par lui que le Traefik de Dokploy atteint `api` et `frontend`. Le réseau est
+#   déclaré `external` : il existe déjà sur le VPS. Sur un poste de
+#   développement, le créer UNE FOIS, sans quoi `docker compose up` échoue :
+#         docker network create dokploy-network
 #
 # Aucun service ne déclare de `depends_on` vers `postgres` : une dépendance rigide
 # vers un service désactivé par profil ferait échouer la validation Compose en
@@ -24,13 +36,19 @@
 #
 # CE QUE CETTE STACK N'EMBARQUE PAS, VOLONTAIREMENT
 #   • Pas de reverse proxy. TLS, routage et certificats sont assurés par le
-#     reverse proxy DÉJÀ EN PLACE sur le VPS ; l'admin est servie en HTTPS sur
-#     https://docs.etic-insa.com derrière lui (CAHIER_DES_CHARGES.md §10.2,
-#     ARCHITECTURE.md §12). Les ports des services sont publiés sur la boucle
-#     locale (127.0.0.1) pour que ce proxy les atteigne, et sur rien d'autre.
-#   • Pas de dispositif de sauvegarde parallèle. Le service `backup` dépose un
-#     dump VÉRIFIÉ dans un répertoire de l'hôte ; la conservation longue durée
-#     et l'externalisation restent celles du VPS (§10.1).
+#     TRAEFIK DE DOKPLOY, déjà en place sur le VPS ; l'admin est servie en HTTPS
+#     sur https://docs.etic-insa.com derrière lui (CAHIER_DES_CHARGES.md §10.2,
+#     ARCHITECTURE.md §12). Traefik atteint `api` et `frontend` par
+#     `dokploy-network` ; les ports publiés sur la boucle locale (127.0.0.1) ne
+#     servent qu'au développement et au diagnostic sur le VPS — rien n'est
+#     exposé sur l'internet public par cette stack.
+#   • Pas de base de données. En production, ETIC Data est un AUTRE projet
+#     Dokploy, avec son cycle de vie propre : cette stack ne le démarre pas, ne
+#     l'arrête pas, ne le met pas à jour.
+#   • Pas de dispositif de sauvegarde parallèle. En production, `eticdocs` est
+#     sauvegardée par le service backup d'ETIC Members (rôle `etic_backup`), qui
+#     couvre toute l'instance ETIC Data. Le service `backup` de cette stack est
+#     réservé au mode `dev`.
 #
 # VPS MUTUALISÉ AVEC ETIC MEMBERS (risque 14.5)
 #   Chaque service déclare des limites de CPU et de mémoire : un emballement
@@ -47,19 +65,19 @@ services:
   # ---------------------------------------------------------------------------
   # PostgreSQL — RÉSERVÉ AU DÉVELOPPEMENT LOCAL ET À LA RECETTE
   # ---------------------------------------------------------------------------
-  # En production, la base `eticdocs` vit sur l'instance PostgreSQL EXISTANTE du
-  # VPS, mutualisée avec ETIC Members (CAHIER_DES_CHARGES.md §10.1,
+  # En production, la base `eticdocs` vit sur ETIC DATA, l'instance PostgreSQL
+  # mutualisée du VPS (`docs/etic-data/README.md`, CAHIER_DES_CHARGES.md §10.1,
   # ARCHITECTURE.md §12) : ce conteneur n'y démarre pas, et il ne doit surtout
-  # pas y démarrer — deux instances PostgreSQL sur le même VPS, c'est un second
-  # dispositif de sauvegarde à maintenir et une base « fantôme » qu'on croit
-  # sauvegardée.
+  # pas y démarrer — une seconde instance PostgreSQL sur le même VPS, c'est un
+  # second dispositif de sauvegarde à maintenir et une base « fantôme » qu'on
+  # croit sauvegardée.
   #
   # Le profil `dev` est ce qui l'empêche : `docker compose up` ne démarre pas un
   # service dont aucun profil n'est activé. `docker compose --profile dev up`
   # le démarre. Voir l'en-tête du fichier pour les deux commandes.
   postgres:
     profiles: ["dev"]
-    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-eticdocs}
@@ -112,8 +130,8 @@ services:
   # (`backend/docker-entrypoint.py`) joue, au démarrage du conteneur et AVANT de
   # servir la moindre requête (ARCHITECTURE.md §12) :
   #   1. attente de la base   — elle peut démarrer en même temps, ou vivre sur
-  #                             l'instance du VPS ; d'où l'absence de
-  #                             `depends_on` rigide vers `postgres`
+  #                             ETIC Data ; d'où l'absence de `depends_on`
+  #                             rigide vers `postgres`
   #   2. `alembic upgrade head` — avec DATABASE_URL_OWNER (DATABASE.md §9), sous
   #                             verrou consultatif : plusieurs répliques ne
   #                             migrent jamais en concurrence
@@ -154,7 +172,10 @@ services:
       start_period: 90s
     security_opt:
       - no-new-privileges:true
-    networks: [data, edge]
+    # `dokploy-network` : seul réseau depuis lequel `etic-data-cb7s2d` se résout
+    # (production), et par lequel le Traefik de Dokploy atteint ce service.
+    # `data` ne sert qu'au conteneur `postgres` du profil `dev`.
+    networks: [data, edge, dokploy-network]
     deploy:
       resources:
         limits:
@@ -197,7 +218,9 @@ services:
       start_period: 15s
     security_opt:
       - no-new-privileges:true
-    networks: [edge]
+    # `dokploy-network` : c'est par là que le Traefik de Dokploy route
+    # https://docs.etic-insa.com vers cette SPA.
+    networks: [edge, dokploy-network]
     deploy:
       resources:
         limits:
@@ -211,10 +234,11 @@ services:
   # Sauvegarde du conteneur `postgres` — MÊME PROFIL `dev` QUE LUI
   # ---------------------------------------------------------------------------
   # Ce service sauvegarde la base du CONTENEUR (`PGHOST: postgres`) : il n'a
-  # aucun sens sans lui, d'où le même profil. En production, la base `eticdocs`
-  # vit sur l'instance du VPS et c'est le dispositif de sauvegarde du VPS qui la
-  # couvre — pas de dispositif parallèle à maintenir (§10.1). Le démarrer là-bas
-  # créerait exactement le doublon que le cahier refuse.
+  # aucun sens sans lui, d'où le même profil. En production, `eticdocs` vit sur
+  # ETIC Data et c'est le service backup d'ETIC MEMBERS qui la couvre, pour
+  # toute l'instance (`docs/etic-data/README.md`) — pas de dispositif parallèle
+  # à maintenir (§10.1). Le démarrer là-bas créerait exactement le doublon que
+  # le cahier refuse.
   #
   # La leçon reprise d'ETIC Members : la fraîcheur n'est pas la validité — un
   # dump tronqué qui respecte la rétention détruit un vrai dump. Donc : dump dans
@@ -226,7 +250,7 @@ services:
   # documentées restent valables telles quelles.
   backup:
     profiles: ["dev"]
-    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -282,13 +306,25 @@ services:
 # Réseaux
 # =============================================================================
 networks:
-  # `data` est interne : aucune route vers l'extérieur. PostgreSQL n'y est
-  # joignable que par `api` et `backup`.
+  # `data` est interne : aucune route vers l'extérieur. Le conteneur PostgreSQL
+  # du profil `dev` n'y est joignable que par `api` et `backup`.
   data:
     internal: true
   # `edge` porte les ports publiés (boucle locale) et l'accès sortant de l'API
   # vers HubSpot, Google Drive et ETIC Members.
   edge: {}
+  # `dokploy-network` EXISTE DÉJÀ (créé par Dokploy) : cette stack s'y rattache,
+  # elle ne le crée pas. C'est le seul réseau depuis lequel le service ETIC Data
+  # `etic-data-cb7s2d` est résolu, et celui par lequel Traefik atteint `api` et
+  # `frontend` (`docs/etic-data/README.md`).
+  #
+  # Sur un poste de développement, il n'existe pas : le créer une fois, sinon
+  # `docker compose up` échoue avec « network dokploy-network declared as
+  # external, but could not be found » —
+  #     docker network create dokploy-network
+  dokploy-network:
+    name: dokploy-network
+    external: true
 
 # =============================================================================
 # Volumes
