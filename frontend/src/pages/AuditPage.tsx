@@ -6,7 +6,7 @@ import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input } from "../components/Field";
+import { Field, FieldAction, Input } from "../components/Field";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
@@ -111,7 +111,7 @@ function JournalAudit() {
               )}
             </Field>
           ))}
-          <div className="flex items-end">
+          <FieldAction>
             <Button
               variante="secondaire"
               disabled={!filtresActifs}
@@ -119,7 +119,7 @@ function JournalAudit() {
             >
               Réinitialiser
             </Button>
-          </div>
+          </FieldAction>
         </div>
       </Card>
 
