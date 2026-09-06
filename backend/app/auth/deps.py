@@ -250,8 +250,8 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
        sinon `account_link_required` (401) et la carte propose la popup SSO (AUTH-05) ;
     4. résolution des droits du **compte ETIC Members lié** (AUTH-06).
     """
-    corps = await verifier_requete_carte(request)
-    identite = extraire_identite_hubspot(request, corps=corps)
+    await verifier_requete_carte(request)
+    identite = extraire_identite_hubspot(request)
 
     if mode_mock_actif():
         # La signature reste vérifiée ci-dessus : le mode mock ne court-circuite que la

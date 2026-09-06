@@ -42,8 +42,8 @@ async def lier_apres_sso(
     Après succès, les requêtes suivantes du même `hubspot_user_id` sont attribuées au membre
     sans nouvelle interaction (critère d'acceptation AUTH-05).
     """
-    corps = await verifier_requete_carte(request)
-    identite = extraire_identite_hubspot(request, corps=corps)
+    await verifier_requete_carte(request)
+    identite = extraire_identite_hubspot(request)
 
     return lier_par_sso(
         db,

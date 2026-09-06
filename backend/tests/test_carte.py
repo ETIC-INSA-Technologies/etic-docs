@@ -38,7 +38,7 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
         entetes_carte,
         CHEMIN_CONTEXTE,
         hubspot_deal_id="DEAL-SANS-ETUDE",
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -62,7 +62,7 @@ def test_hub06_documents_sans_etude_etat_vide_explicite(
         entetes_carte,
         CHEMIN_DOCUMENTS,
         hubspot_deal_id="DEAL-SANS-ETUDE",
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -92,7 +92,7 @@ def test_hub06_etude_sans_json_est_aussi_un_etat_vide(
         entetes_carte,
         CHEMIN_CONTEXTE,
         hubspot_deal_id=etude.hubspot_deal_id,
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -123,7 +123,7 @@ def test_hub01_hub02_documents_repartis_par_famille(
         entetes_carte,
         CHEMIN_DOCUMENTS,
         hubspot_deal_id=etude.hubspot_deal_id,
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -145,7 +145,7 @@ def test_hub05_lien_profond_vers_l_admin(client, entetes_carte, make_liaison, ma
         entetes_carte,
         CHEMIN_CONTEXTE,
         hubspot_deal_id=etude.hubspot_deal_id,
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert reponse.json()["lien_admin"] == f"https://docs.test/etudes/{etude.id}"
@@ -168,7 +168,7 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
         entetes_carte,
         CHEMIN_CONTEXTE,
         hubspot_deal_id=etude.hubspot_deal_id,
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     charge = reponse.json()
@@ -186,7 +186,7 @@ def test_auth06_carte_sans_droit_manage_refusee_sur_une_ecriture(
     """AUTH-06 : le contrôle reste **côté serveur** et le 403 porte `required_permission`."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_RESYNC, hubspot_user_id="HS-1")
+    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
 
     reponse = client.post(
@@ -210,7 +210,7 @@ def test_auth06_carte_sans_droit_du_tout_refusee(
     """AUTH-06 : sans droits résolus, la carte lit mais n'écrit pas — 403, jamais un repli."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_RESYNC, hubspot_user_id="HS-1")
+    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
 
     reponse = client.post(
@@ -231,7 +231,7 @@ def test_hub06_resynchronisation_sans_etude_ne_doit_pas_se_dire_forbidden(
 ) -> None:
     """HUB-06 : « transaction sans étude » ne doit pas emprunter le code d'erreur d'AUTH-02."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    chemin = chemin_avec_params(CHEMIN_RESYNC, hubspot_user_id="HS-1")
+    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": "DEAL-SANS-ETUDE"}).encode()
 
     reponse = client.post(
@@ -259,7 +259,7 @@ def test_nfr05_la_carte_ne_renvoie_aucun_email(
         entetes_carte,
         CHEMIN_CONTEXTE,
         hubspot_deal_id=etude.hubspot_deal_id,
-        hubspot_user_id="HS-1",
+        userId="HS-1",
     )
 
     assert "@" not in reponse.text
@@ -268,7 +268,7 @@ def test_nfr05_la_carte_ne_renvoie_aucun_email(
 def test_carte_deal_id_obligatoire(client, entetes_carte, make_liaison) -> None:
     """Contrat : `hubspot_deal_id` est requis — un appel sans transaction est une erreur client."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    chemin = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_user_id="HS-1")
+    chemin = chemin_avec_params(CHEMIN_CONTEXTE, userId="HS-1")
 
     reponse = client.get(chemin, headers=entetes_carte(chemin))
 

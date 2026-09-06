@@ -65,8 +65,8 @@ def _requete_carte(client, entetes_carte, deal_id: str, *, user_id: str, email: 
     chemin = chemin_avec_params(
         CHEMIN_CONTEXTE,
         hubspot_deal_id=deal_id,
-        hubspot_user_id=user_id,
-        hubspot_user_email=email,
+        userId=user_id,
+        userEmail=email,
     )
     return client.get(chemin, headers=entetes_carte(chemin))
 
@@ -264,10 +264,14 @@ def test_auth04_membre_deja_lie_n_est_pas_vole(
 def test_auth05_liage_par_sso_depuis_la_session(
     client, entetes_carte, entetes_manage, make_etude, db: Session
 ) -> None:
-    """AUTH-05 : la popup SSO identifie le membre ; l'identité HubSpot vient du signé."""
+    """AUTH-05 : la popup SSO identifie le membre ; l'identité HubSpot vient du signé.
+
+    `userId` est dans la query string — c'est HubSpot qui l'y place (§1.4 `INTEGRATIONS.md`) ;
+    la carte, elle, poste un corps vide.
+    """
     make_etude(hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_LIAISON)
-    corps = json.dumps({"hubspot_user_id": "HS-SSO"}).encode()
+    chemin = chemin_avec_params(CHEMIN_LIAISON, userId="HS-SSO")
+    corps = json.dumps({}).encode()
 
     reponse = client.post(
         chemin,
@@ -289,10 +293,10 @@ def test_auth05_liage_par_sso_depuis_la_session(
 
 
 def test_auth05_liage_par_sso_exige_la_signature(client, entetes_manage) -> None:
-    """AUTH-05/AUTH-03 : l'identité HubSpot n'est jamais lue d'un corps non signé."""
+    """AUTH-05/AUTH-03 : l'identité HubSpot n'est jamais lue d'une requête non signée."""
     reponse = client.post(
-        CHEMIN_LIAISON,
-        json={"hubspot_user_id": "HS-USURPE"},
+        chemin_avec_params(CHEMIN_LIAISON, userId="HS-USURPE"),
+        json={},
         headers=entetes_manage,
     )
 

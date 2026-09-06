@@ -347,12 +347,12 @@ lève `account_link_required` (401) — la carte propose alors la popup SSO (AUT
 `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06).
 Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at` est rafraîchi.
 
-> **Point à confirmer en début de projet — consigné dans `INTEGRATIONS.md`, non deviné ici** :
-> l'emplacement exact de l'identité HubSpot (`hubspot_user_id`, `portalId`) dans une requête
-> `hubspot.fetch()`. La valeur ne doit être lue que d'une source **couverte par la signature** et
-> non modifiable par le navigateur. Le module expose un point d'extraction unique
-> (`auth/hubspot_signature.py::extraire_identite_hubspot`) marqué `TODO(Lot 1 — AUTH-03)` afin que
-> la confirmation se fasse en un seul endroit. Aucun repli permissif n'est codé.
+> **Identité HubSpot — tranché, détaillé dans `INTEGRATIONS.md` §1.4** : elle est lue dans la
+> **query string** (`userId`, `portalId`, `userEmail`), que HubSpot ajoute lui-même à chaque appel
+> `hubspot.fetch()` et qui est couverte par la signature. Ni en-tête ni corps : une valeur que
+> l'extension choisit elle-même n'est pas une identité. Le module garde son point d'extraction
+> unique (`auth/hubspot_signature.py::extraire_identite_hubspot`). Aucun repli permissif n'est
+> codé.
 
 Ce qui **n'est jamais** fait : login local, mot de passe, RBAC local, table miroir des membres,
 stockage des permissions en base, secret d'application côté navigateur, CORS sur `/api/ext/v1`.

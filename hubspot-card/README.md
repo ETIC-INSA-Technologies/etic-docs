@@ -22,10 +22,15 @@ projets développeur **fonctionnent sur l'abonnement réel d'ETIC**, à l'emplac
 C'est un résultat empirique obtenu sur le portail de production, pas sur un compte de test.
 
 **Ce que cela ne prouve pas.** Qu'une carte s'affiche ne veut pas dire qu'elle **affiche les
-données**. C'est précisément l'état actuel : le cadre se rend, le contenu non. La cause la plus
-probable est l'absence de `HUBSPOT_APP_SECRET` côté backend — sans lui la signature v3 est
-rejetée (AUTH-03 / NFR-01) et **toute** requête de la carte échoue. **La carte n'est pas une
-fonctionnalité livrée tant que cette ligne n'est pas ✅.**
+données**. C'est précisément l'état constaté : le cadre se rend, le contenu non — « Session non
+reconnue ». **Cause identifiée le 2026-09-06**, une fois `HUBSPOT_APP_SECRET` renseigné : le
+backend cherchait l'identité de l'utilisateur sous les noms `hubspot_user_id` /
+`hubspot_portal_id` / `hubspot_user_email`, alors que HubSpot ajoute `userId`, `portalId`,
+`userEmail` et `appId` à la query string de chaque `hubspot.fetch()`. Signature valide, identité
+introuvable, `401 unauthenticated`. Corrigé côté backend
+(`auth/hubspot_signature.py::extraire_identite_hubspot`, `INTEGRATIONS.md` §1.4) : **la carte
+reste en erreur tant que ce backend n'est pas redéployé**. **La carte n'est pas une fonctionnalité
+livrée tant que cette ligne n'est pas ✅.**
 
 ---
 
@@ -37,7 +42,8 @@ Le tableau ci-dessous le traduit en cause et en correction.
 
 | Titre affiché par la carte | Code backend | Cause | Correction |
 |---|---|---|---|
-| **Session non reconnue** | `unauthenticated` | **Signature v3 rejetée.** `HUBSPOT_APP_SECRET` absent ou faux côté backend. | **Cause n°1 après un premier upload.** Relever le secret client dans la fiche de l'app privée → `HUBSPOT_APP_SECRET`. Action humaine n°2. |
+| **Session non reconnue** | `unauthenticated`, `details.raison = signature_absente` / `signature_invalide` / `horodatage_*` | **Signature v3 rejetée.** `HUBSPOT_APP_SECRET` absent ou faux côté backend (c'est le **secret client** de l'app privée, pas le jeton d'accès), ou reverse proxy qui n'écrase pas `X-Forwarded-Proto` / `X-Forwarded-Host` — l'URI reconstruite diffère alors de l'URI signée. | Action humaine n°2 ; pour le proxy, `INTEGRATIONS.md` §1.3. |
+| **Session non reconnue** | `unauthenticated`, `details.raison = identite_hubspot_absente` | **Signature valide, identité introuvable.** Le backend lit `userId` / `portalId` / `userEmail` dans la query string ; un backend antérieur au 2026-09-06 cherchait `hubspot_user_id`. | Redéployer un backend à jour. Ne **jamais** ajouter de repli sur un en-tête ou sur le corps (`INTEGRATIONS.md` §1.4). |
 | **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
 | **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte. |
 | **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` / `eticdocs.manage`. | Droits côté ETIC Members (AUTH-06). |
@@ -46,7 +52,20 @@ Le tableau ci-dessous le traduit en cause et en correction.
 
 ### Où lire la cause technique
 
-La carte journalise chaque échec via le `logger` du SDK (`api/client.ts`). Ces traces sont
+Le corps de la réponse 401 porte `error.details.raison` : c'est **lui** qui départage les deux
+causes d'une « Session non reconnue » ci-dessus. Il se lit dans l'onglet réseau du navigateur, sur
+la réponse du proxy `hubspot.fetch()`, ou côté serveur en rejouant l'appel :
+
+```bash
+# Signature volontairement fausse : prouve seulement que l'API répond et lit son secret.
+curl -s -o /dev/stdout -w '\n%{http_code}\n' \
+  'https://docs.etic-insa.com/api/v1/carte/contexte?hubspot_deal_id=TEST' \
+  -H 'X-HubSpot-Signature-v3: peu-importe' \
+  -H "X-HubSpot-Request-Timestamp: $(date +%s)000"
+# Attendu : 401 avec raison=signature_invalide (et non signature_absente, ni une page HTML du proxy).
+```
+
+La carte journalise en outre chaque échec via le `logger` du SDK (`api/client.ts`). Ces traces sont
 consultables **dans la fiche de l'app privée du portail** :
 
 ```
@@ -348,13 +367,14 @@ Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la 
 
 La colonne **État** reflète l'avancement réel. Une case ⬜ signifie que l'action reste à faire :
 **l'affichage de la carte ne prouve pas que ces points soient réglés** — la carte est justement
-affichée *et en erreur*. La ligne 2 est le prochain geste à faire.
+affichée *et en erreur*. Les deux secrets (lignes 2 et 3) sont renseignés depuis le 2026-09-06 ; le
+prochain geste est le **redéploiement du backend** portant la correction d'identité (§ Diagnostic).
 
 | # | Action | État | Pourquoi |
 |---|---|---|---|
 | 1 | Authentifier le CLI sur le portail ETIC (`hs account auth`). | ✅ | Upload du projet. |
-| 2 | **← PROCHAINE ACTION.** Relever le **secret client de l'app privée** dans la fiche de l'application et le placer dans `HUBSPOT_APP_SECRET` côté backend. | ⬜ | **AUTH-03 / NFR-01** — c'est ce secret qui valide la signature v3 des requêtes de la carte. Sans lui, le backend rejette tout : **c'est l'explication la plus probable de l'erreur actuellement affichée par la carte** (voir « Diagnostic »). |
-| 3 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | ⬜ | INT-01 — lecture CRM par le backend. |
+| 2 | Relever le **secret client de l'app privée** dans la fiche de l'application et le placer dans `HUBSPOT_APP_SECRET` côté backend. | ✅ | **AUTH-03 / NFR-01** — c'est ce secret qui valide la signature v3 des requêtes de la carte. Sans lui, le backend rejette tout. |
+| 3 | Relever le **jeton d'accès de l'app privée** → `HUBSPOT_PRIVATE_APP_TOKEN`. | ✅ | INT-01 — lecture CRM par le backend. À ne pas confondre avec le secret client de la ligne 2 : intervertis, la signature est rejetée. |
 | 4 | Confirmer l'URL publique réelle de l'API et l'aligner sur `config.ts` **et** `permittedUrls.fetch`. | ⬜ | Sinon `hubspot.fetch()` renvoie 403. |
 | 5 | Vérifier les **libellés d'association** du portail (§5.2) : `signataire` (= Client), `intervenant`, `signataire_decideur` (= Signataire), `payeur`. | ⬜ | ⚠ Noms internes trompeurs ; une confusion enverrait les documents contractuels au mauvais contact. |
 | 6 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | ⬜ | Risque 14.7, MET-14 — une transaction non conforme est refusée. |

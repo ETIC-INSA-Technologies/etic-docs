@@ -7,7 +7,9 @@ contournement** : `AUTH_MODE=mock` ne la désactive pas, ni en développement ni
 horodatage hors tolérance donne un `401` et rien d'autre.
 
 Ce module est également le **point d'extraction unique** de l'identité HubSpot
-(`extraire_identite_hubspot`) — voir le `TODO(Lot 1 — AUTH-03)` plus bas.
+(`extraire_identite_hubspot`) : elle n'est lue que des paramètres que **HubSpot lui-même**
+ajoute à la query string, seule source à la fois couverte par la signature et non choisie par
+l'extension.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import logging
 import time
 from dataclasses import dataclass
@@ -187,31 +188,35 @@ class IdentiteHubSpot:
     email: str | None = None
 
 
-#: Noms des paramètres portant l'identité, dans la query string ou le corps JSON.
-PARAM_USER_ID: Final = "hubspot_user_id"
-PARAM_PORTAL_ID: Final = "hubspot_portal_id"
-PARAM_EMAIL: Final = "hubspot_user_email"
+#: Noms des paramètres d'identité **tels que HubSpot les ajoute lui-même** à chaque requête
+#: `hubspot.fetch()`, dans la query string — donc couverts par la signature v3 (§1.4 de
+#: `INTEGRATIONS.md`). Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse
+#: l'authentification de la carte.
+PARAM_USER_ID: Final = "userId"
+PARAM_PORTAL_ID: Final = "portalId"
+PARAM_EMAIL: Final = "userEmail"
+#: Ajouté par HubSpot lui aussi ; non exploité (l'app est identifiée par son secret).
+PARAM_APP_ID: Final = "appId"
 
 
-def extraire_identite_hubspot(request: Request, *, corps: bytes | None = None) -> IdentiteHubSpot:
-    """Extrait `hubspot_user_id` / `portalId` d'une requête signée — **point unique**.
+def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
+    """Extrait `userId` / `portalId` / `userEmail` d'une requête signée — **point unique**.
 
-    TODO(Lot 1 — AUTH-03) : **emplacement à confirmer contre la documentation HubSpot en
-    début de projet.** L'emplacement exact de l'identité dans une requête `hubspot.fetch()`
-    n'est établi par aucune source fiable du dossier ; il n'est donc **pas deviné** ailleurs
-    dans le code. Toute la résolution d'identité de la carte passe par cette fonction, afin
-    que la confirmation se fasse en **un seul endroit** (`ARCHITECTURE.md` §5.2).
+    L'identité est lue **uniquement dans la query string**. C'est HubSpot qui y ajoute
+    `userId`, `portalId`, `userEmail` et `appId` à chaque appel `hubspot.fetch()` ; ces
+    paramètres sont donc à la fois **couverts par la signature v3** (ils font partie de l'URI
+    signée) et **hors de portée de l'extension**, qui ne peut pas les choisir. Confirmé sur
+    la documentation éditeur « Fetching data for UI extensions » (consultée le 2026-09-06) et
+    par le comportement réel du portail ETIC — voir `INTEGRATIONS.md` §1.4.
 
-    Lecture retenue en attendant confirmation, et **règle qui la contraint** : l'identité
-    n'est lue que de sources **couvertes par la signature v3** — la query string (incluse
-    dans l'URI signée) puis le corps JSON (inclus tel quel dans la chaîne signée). Les
-    **en-têtes ne sont jamais lus** : à l'exception de l'horodatage, ils ne sont pas couverts
-    par la signature et seraient donc falsifiables.
+    Ni les en-têtes ni le corps JSON ne sont lus : les en-têtes ne sont pas couverts par la
+    signature (hormis l'horodatage), et le corps est rédigé par la carte — une valeur que
+    l'extension choisit elle-même n'est pas une identité, c'est une suggestion.
 
     Aucun repli permissif : identité absente ou illisible ⇒ `401`. Jamais d'anonyme, jamais
     de valeur par défaut.
     """
-    valeurs = _valeurs_couvertes(request, corps)
+    valeurs = request.query_params
 
     identifiant = _texte(valeurs.get(PARAM_USER_ID))
     if not identifiant:
@@ -229,20 +234,6 @@ def extraire_identite_hubspot(request: Request, *, corps: bytes | None = None) -
         portal_id=_texte(valeurs.get(PARAM_PORTAL_ID)) or None,
         email=_texte(valeurs.get(PARAM_EMAIL)) or None,
     )
-
-
-def _valeurs_couvertes(request: Request, corps: bytes | None) -> dict[str, Any]:
-    """Agrège les sources couvertes par la signature : query string, puis corps JSON."""
-    valeurs: dict[str, Any] = dict(request.query_params)
-    if corps:
-        try:
-            charge = json.loads(corps)
-        except (ValueError, UnicodeDecodeError):
-            charge = None
-        if isinstance(charge, dict):
-            for cle, valeur in charge.items():
-                valeurs.setdefault(cle, valeur)
-    return valeurs
 
 
 def _texte(valeur: Any) -> str:

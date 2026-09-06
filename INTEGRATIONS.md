@@ -125,41 +125,31 @@ consultée le 2026-08-15). **Conséquence pour nous** : le développement local 
 conduire à ajouter un mode « signature optionnelle » côté backend. Le contournement légitime est
 l'injection du secret côté HubSpot, pas l'affaiblissement du serveur.
 
-### 1.4 ⚠ POINT À CONFIRMER EN DÉBUT DE PROJET — identité de l'utilisateur HubSpot
+### 1.4 ✅ POINT TRANCHÉ — identité de l'utilisateur HubSpot
 
-**C'est le point à trancher en premier** : sans lui, ni AUTH-04 (rapprochement par email) ni AUTH-06
-(droits du compte lié) ne peuvent être implémentés correctement, et une erreur ici est une faille
-d'usurpation d'identité, pas un bug d'affichage.
+**Ce que HubSpot envoie**, et que le backend lit : `hubspot.fetch()` ajoute lui-même à **la chaîne
+de requête** de chaque appel les paramètres `userId`, `portalId`, `userEmail` et `appId`
+([fetching-data](https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data),
+consultée le **2026-09-06**). Ils sont donc dans `requestUri`, donc **couverts par la signature
+v3** (§1.3) — à la condition que la vérification porte sur l'URI complète, chaîne de requête
+comprise (piège n° 1 ci-dessus).
 
-**Ce que nous devons établir, par un test réel sur le portail HubSpot d'ETIC :**
+**La règle qui a présidé au choix, et qui reste absolue** : l'identité n'est lue **que** d'une
+source à la fois couverte par la signature et **non choisie par l'extension**. Les paramètres
+ci-dessus sont posés par HubSpot ; le corps de la requête, lui, est rédigé par la carte — signé ou
+non, ce n'est pas une identité, c'est une suggestion. Le backend ne lit donc **ni les en-têtes ni
+le corps** : `extraire_identite_hubspot` lit la query string, et rien d'autre.
 
-1. **Où** se trouvent exactement `hubspot_user_id` et `portalId` dans une requête émise par
-   `hubspot.fetch()` — en-tête, paramètre de requête, ou corps.
-2. **Si cette source est couverte par la signature v3.** La règle est absolue : l'identité n'est
-   lue **que** d'une source couverte par la signature et non modifiable par le navigateur. Une
-   valeur que l'extension peut choisir elle-même n'est pas une identité, c'est une suggestion.
-3. **La forme exacte** des valeurs (type, casse), sachant que la base ne fait **aucune hypothèse de
-   format** sur les identifiants externes (`DATABASE.md` §2).
+**Où cela vit** : un **point d'extraction unique**,
+`backend/app/auth/hubspot_signature.py::extraire_identite_hubspot` (`ARCHITECTURE.md` §5.2), dont
+les constantes `PARAM_USER_ID` / `PARAM_PORTAL_ID` / `PARAM_EMAIL` portent les noms **de HubSpot**.
+Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse l'authentification de la carte,
+qui répond alors `401 unauthenticated` (`raison="identite_hubspot_absente"`) — l'utilisateur voit
+« Session non reconnue ».
 
-**Ce que la documentation éditeur indique aujourd'hui** — repris ici comme **piste à vérifier**, pas
-comme acquis : la page
-[fetching-data](https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data)
-(consultée le **2026-08-15**) énonce que « HubSpot ajoute automatiquement les paramètres de requête
-suivants à chaque requête pour fournir des métadonnées : `userId`, `portalId`, `userEmail`,
-`appId` ». Si cela se confirme sur notre portail, ces paramètres sont dans la **chaîne de requête**,
-donc dans `requestUri`, donc **couverts par la signature** (§1.3) — à la condition que la
-vérification utilise l'URI complète réellement signée, chaîne de requête comprise (piège n° 1
-ci-dessus). Cette lecture reste **à confirmer par un test réel** : la documentation d'une plateforme
-évolue, et la version de plateforme du portail d'ETIC n'est pas vérifiée.
-
-**Ce qui est déjà en place pour que la confirmation coûte peu** : un **point d'extraction unique**,
-`backend/app/auth/hubspot_signature.py::extraire_identite_hubspot`, marqué
-`TODO(Lot 1 — AUTH-03)` (`ARCHITECTURE.md` §5.2). Toute la confirmation se règle dans cette
-fonction, en un seul endroit.
-
-**Ce qui est interdit en attendant** : aucun repli permissif. Pas de lecture d'un en-tête
-« probable », pas de valeur par défaut, pas de mode dégradé qui laisserait passer une requête sans
-identité résolue. Tant que le point n'est pas tranché, la fonction échoue explicitement.
+**Ce qui reste interdit** : aucun repli permissif. Pas de lecture d'un en-tête « probable », pas de
+valeur par défaut, pas de mode dégradé qui laisserait passer une requête sans identité résolue.
+Identité absente ou illisible ⇒ `401`.
 
 > **Lié — à trancher aussi** : `CAHIER_DES_CHARGES.md` §15.4, comportement de la carte pour un
 > utilisateur HubSpot **sans** compte ETIC Members (liage refusé ou échoué). Le socle lève
@@ -399,7 +389,7 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 
 | # | Point | Quand | Où il est consigné |
 |---|---|---|---|
-| 1 | Emplacement exact de `hubspot_user_id` / `portalId` dans une requête `hubspot.fetch()`, et couverture par la signature | **Avant tout code d'identité de carte** | §1.4 — `extraire_identite_hubspot` |
+| ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | 3 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
 | 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → scope `eticmembers.directory.contact` requis ou non | Début de projet | §2.3 |

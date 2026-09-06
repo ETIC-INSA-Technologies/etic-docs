@@ -114,7 +114,7 @@ def test_stub_resynchronisation_carte_repond_501(
     """MET-09 / §15.5 : « Rafraîchir la synchro » répond 501, jamais un JSON partiel."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params("/api/v1/carte/resynchroniser", hubspot_user_id="HS-1")
+    chemin = chemin_avec_params("/api/v1/carte/resynchroniser", userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
 
     reponse = client.post(
