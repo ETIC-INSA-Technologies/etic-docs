@@ -185,7 +185,7 @@ def importer(
     """
     raise not_implemented(
         "L'import manuel de documents n'est pas encore disponible : le statut à attribuer "
-        "aux documents importés n'est pas arrêté (cahier des charges §15.3).",
+        "aux documents importés n'est pas arrêté.",
         exigence="ADM-02",
         section_ouverte="§15.3",
         etude_id=etude_id,

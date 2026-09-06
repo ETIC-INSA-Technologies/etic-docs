@@ -10,23 +10,17 @@ import { PageBoundary } from "./PageBoundary";
 interface EntreeNavigation {
   chemin: string;
   libelle: string;
-  reference: string;
   /** Droits qui rendent la page utile. ⚠️ Cosmétique : masquer une entrée de
    *  menu n'interdit pas l'URL — le serveur reste seul juge. */
   anyOf: readonly string[];
 }
 
 const NAVIGATION: EntreeNavigation[] = [
-  { chemin: "/documents", libelle: "Documents", reference: "ADM-01", anyOf: [PERMISSION_READ] },
-  { chemin: "/etudes", libelle: "Études", reference: "ADM-05", anyOf: [PERMISSION_READ] },
-  {
-    chemin: "/types-document",
-    libelle: "Types de documents",
-    reference: "ADM-03",
-    anyOf: [PERMISSION_READ],
-  },
-  { chemin: "/parametres", libelle: "Paramètres", reference: "ADM-04", anyOf: [PERMISSION_READ] },
-  { chemin: "/audit", libelle: "Journal d'audit", reference: "NFR-04", anyOf: [PERMISSION_MANAGE] },
+  { chemin: "/documents", libelle: "Documents", anyOf: [PERMISSION_READ] },
+  { chemin: "/etudes", libelle: "Études", anyOf: [PERMISSION_READ] },
+  { chemin: "/types-document", libelle: "Types de documents", anyOf: [PERMISSION_READ] },
+  { chemin: "/parametres", libelle: "Paramètres", anyOf: [PERMISSION_READ] },
+  { chemin: "/audit", libelle: "Journal d'audit", anyOf: [PERMISSION_MANAGE] },
 ];
 
 export function Layout() {
@@ -64,15 +58,14 @@ export function Layout() {
                 <NavLink
                   to={entree.chemin}
                   className={({ isActive }) =>
-                    `flex items-center justify-between rounded-md px-3 py-2 text-sm no-underline ${
+                    `block rounded-md px-3 py-2 text-sm no-underline ${
                       isActive
                         ? "bg-accent/10 font-medium text-accent"
                         : "text-ink hover:bg-canvas"
                     }`
                   }
                 >
-                  <span>{entree.libelle}</span>
-                  <span className="font-mono text-[10px] text-muted">{entree.reference}</span>
+                  {entree.libelle}
                 </NavLink>
               </li>
             ))}

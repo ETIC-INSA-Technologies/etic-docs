@@ -135,8 +135,7 @@ def creer(
     """
     raise not_implemented(
         "La création d'une étude n'est pas encore disponible : la procédure de création et "
-        "de rattachement à une transaction HubSpot n'est pas arrêtée (cahier des charges "
-        "§15.6).",
+        "de rattachement à une transaction HubSpot n'est pas arrêtée.",
         exigence="§15.6",
         hubspot_deal_id=hubspot_deal_id,
     )

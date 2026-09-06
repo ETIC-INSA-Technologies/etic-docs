@@ -52,8 +52,7 @@ function ListeEtudes() {
     <>
       <PageHeader
         titre="Études"
-        reference="MET-01"
-        description="Une étude ↔ une transaction HubSpot. Le numéro à 4 chiffres est dérivé des 4 premiers caractères du nom de la transaction (MET-13) — il n'est jamais saisi."
+        description="Une étude ↔ une transaction HubSpot. Le numéro à 4 chiffres est dérivé des 4 premiers caractères du nom de la transaction — il n'est jamais saisi."
         actions={
           <PermissionGate anyOf={[PERMISSION_MANAGE]}>
             <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
@@ -86,7 +85,7 @@ function ListeEtudes() {
           vide={(etudes.data?.items.length ?? 0) === 0}
           onReessayer={() => void etudes.refetch()}
           titreVide={filtres.numero ? "Aucune étude pour ce numéro" : "Aucune étude enregistrée"}
-          descriptionVide="Les études sont rattachées à une transaction HubSpot ; la procédure de création reste à trancher (§15.6)."
+          descriptionVide="Les études sont rattachées à une transaction HubSpot ; la création depuis l'administration n'est pas encore ouverte."
           lignesSquelette={6}
         >
           <Table>
@@ -128,11 +127,11 @@ function ListeEtudes() {
         titre="Créer une étude"
         onFermer={() => setCreationOuverte(false)}
       >
-        <StubNotice reference="TODO(Lot 1 — §15.6) : procédure de création et de rattachement non tranchée.">
-          <code>POST /api/v1/etudes</code> est un stub au Lot 1 et répond{" "}
-          <code>501 not_implemented</code>. Trois options restent ouvertes (création depuis l'admin,
-          depuis la carte, ou automatique à la détection d'une transaction éligible). Dans tous les
-          cas le numéro sera <strong>dérivé</strong> du nom de la transaction (MET-13), jamais saisi.
+        {/* TODO(Lot 1 — §15.6) : procédure de création et de rattachement non tranchée. */}
+        <StubNotice>
+          La création d'une étude depuis l'administration n'est pas encore ouverte. Une étude naît
+          aujourd'hui du rattachement à une transaction HubSpot, et son numéro est toujours{" "}
+          <strong>dérivé</strong> du nom de la transaction, jamais saisi.
         </StubNotice>
       </Modal>
     </>

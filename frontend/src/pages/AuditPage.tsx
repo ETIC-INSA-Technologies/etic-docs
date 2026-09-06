@@ -34,7 +34,7 @@ const LIBELLES_FILTRE: Record<(typeof CHAMPS_FILTRE)[number], { libelle: string;
     cible_type: { libelle: "Type de cible", indice: "ex. etude, document, type_document" },
     cible_id: { libelle: "Identifiant de cible", indice: "ex. 42" },
     acteur_id: { libelle: "Acteur", indice: "membre_id ETIC Members" },
-    correlation_id: { libelle: "Corrélation", indice: "suivi de bout en bout (NFR-08)" },
+    correlation_id: { libelle: "Corrélation", indice: "suivi d'une action de bout en bout" },
   };
 
 /**
@@ -90,7 +90,6 @@ function JournalAudit() {
     <>
       <PageHeader
         titre="Journal d'audit"
-        reference="NFR-04"
         description="Import de document, changement de statut, édition et resynchronisation du JSON, modification du référentiel, liage de compte. Journal append-only : consultable, jamais modifiable."
         actions={<Badge ton="neutre">Lecture seule</Badge>}
       />

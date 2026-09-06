@@ -38,11 +38,10 @@ function Referentiel() {
     <>
       <PageHeader
         titre="Types de documents"
-        reference="ADM-03"
-        description="Référentiel configurable : code, libellé, famille, rôle destinataire par défaut (§5.2), template Drive et balises de génération (Lot 2)."
+        description="Référentiel configurable : code, libellé, famille, rôle destinataire par défaut, template Drive et balises de génération."
         actions={
           <PermissionGate anyOf={[PERMISSION_MANAGE]}>
-            <Button variante="primaire" disabled title="Création indisponible au Lot 1 (ADM-03)">
+            <Button variante="primaire" disabled title="Création pas encore disponible">
               Nouveau type
             </Button>
           </PermissionGate>
@@ -50,11 +49,11 @@ function Referentiel() {
       />
 
       <div className="mb-4">
-        <StubNotice reference="TODO(Lot 1 — ADM-03) : CRUD du référentiel stubbé côté backend.">
-          La consultation fonctionne ; la création, la modification et la désactivation d'un type,
-          ainsi que l'association d'un template Drive, répondent{" "}
-          <code>501 not_implemented</code>. Les six types CE / CC / BC / FA / FI / FS existent dès
-          le seed (MET-04, MET-05).
+        {/* TODO(Lot 1 — ADM-03) : CRUD du référentiel stubbé côté backend. */}
+        <StubNotice>
+          La consultation du référentiel fonctionne. La création, la modification et la
+          désactivation d'un type, ainsi que l'association d'un template Drive, ne sont pas encore
+          ouvertes. Les six types CE / CC / BC / FA / FI / FS sont déjà en place.
         </StubNotice>
       </div>
 
@@ -65,7 +64,7 @@ function Referentiel() {
           vide={(types.data?.length ?? 0) === 0}
           onReessayer={() => void types.refetch()}
           titreVide="Référentiel vide"
-          descriptionVide="Aucun type de document n'est enregistré. Le seed de la base doit en créer six (MET-04)."
+          descriptionVide="Aucun type de document n'est enregistré. Le référentiel doit en contenir six par défaut : CE, CC, BC, FA, FI et FS."
           lignesSquelette={6}
         >
           <Table>
@@ -133,7 +132,7 @@ function Balises({ typeId }: { typeId: number }) {
     <Card>
       <CardHeader
         titre="Balises du type"
-        description="§8.3 — le Lot 1 stocke la DÉFINITION des balises dans un format stable ; leur résolution en valeurs relève du Lot 2 (GEN-01)."
+        description="Définition des balises remplacées à la génération d'un document. Leur résolution en valeurs n'est pas encore disponible."
       />
       <CardBody>
         <EtatRequete

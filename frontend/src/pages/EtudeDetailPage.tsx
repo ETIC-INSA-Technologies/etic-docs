@@ -52,7 +52,6 @@ function VueEtude() {
     <>
       <PageHeader
         titre={etude.data ? `Étude ${etude.data.numero}` : "Étude"}
-        reference="ADM-05"
         description={
           etude.data ? (
             <>
@@ -60,7 +59,7 @@ function VueEtude() {
               {formaterDateHeure(etude.data.created_at)}
             </>
           ) : (
-            "JSON d'étude : source de vérité de suivi (§5.4)."
+            "JSON d'étude : source de vérité du suivi."
           )
         }
         actions={<Link to="/etudes">← Toutes les études</Link>}
@@ -81,7 +80,7 @@ function VueEtude() {
           vide={!json.data}
           onReessayer={() => void json.refetch()}
           titreVide="Aucun JSON d'étude"
-          descriptionVide="Cette étude n'a pas encore de JSON de suivi. Une resynchronisation depuis HubSpot (MET-09) l'initialisera."
+          descriptionVide="Cette étude n'a pas encore de JSON de suivi. Une resynchronisation depuis HubSpot l'initialisera."
           lignesSquelette={5}
         >
           {json.data && (
@@ -107,7 +106,7 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
     <Card>
       <CardHeader
         titre="Fraîcheur de la synchronisation"
-        description="MET-08 — date et provenance de la dernière écriture du JSON."
+        description="Date et provenance de la dernière écriture du JSON d'étude."
         actions={
           <PermissionGate
             anyOf={[PERMISSION_MANAGE]}
@@ -145,7 +144,7 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
               "—"
             )}
           </Donnee>
-          <Donnee libelle="État" indice="MET-10 — seuil de péremption serveur">
+          <Donnee libelle="État" indice="seuil de péremption défini côté serveur">
             {json ? (
               <Badge ton={json.fraicheur.perimee ? "warn" : "ok"}>
                 {json.fraicheur.perimee ? "Périmée" : "À jour"}
@@ -154,7 +153,7 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
               "—"
             )}
           </Donnee>
-          <Donnee libelle="Version du schéma" indice="MET-07">
+          <Donnee libelle="Version du schéma">
             {formaterNombre(json?.schema_version)}
           </Donnee>
         </dl>
@@ -164,13 +163,11 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
             fonctionnalité à venir — jamais un échec silencieux. */}
         {resync.error && <ErrorState erreur={resync.error} compact />}
         {!resync.error && (
-          <StubNotice
-            titre="Resynchronisation : backend stubbé au Lot 1"
-            reference="TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ HubSpot / saisie."
-          >
-            <code>POST /api/v1/etudes/{id}/resynchroniser</code> répond aujourd'hui{" "}
-            <code>501 not_implemented</code>. Le bouton est actif et affiche cette réponse telle
-            quelle : il ne prétend pas avoir synchronisé quoi que ce soit.
+          /* TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ HubSpot / saisie. */
+          <StubNotice titre="Resynchronisation à venir">
+            La resynchronisation du JSON d'étude depuis HubSpot n'est pas encore ouverte. Le
+            bouton reste actif et affiche la réponse du serveur telle quelle : il ne prétend
+            jamais avoir synchronisé quoi que ce soit.
           </StubNotice>
         )}
         {resync.isSuccess && (
@@ -186,7 +183,7 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
 function SyntheseLecture({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
-      <CardHeader titre="Synthèse, dates et taux" description="§5.4.1 — bloc synthèse du JSON." />
+      <CardHeader titre="Synthèse, dates et taux" description="Bloc synthèse du JSON d'étude." />
       <CardBody>
         <dl className="grid gap-4 sm:grid-cols-2">
           <Donnee libelle="Description">{payload.synthese?.description || "—"}</Donnee>
@@ -249,7 +246,7 @@ function ChampsCalcules({ payload }: { payload: EtudeJsonPayload }) {
     <Card>
       <CardHeader
         titre="Phases et totaux"
-        description="MET-06 — les champs marqués « calculé » sont recalculés par le serveur à chaque écriture. Toute valeur saisie pour eux est ignorée."
+        description="Les champs marqués « calculé » sont recalculés par le serveur à chaque écriture. Toute valeur saisie pour eux est ignorée."
         actions={<Badge ton="neutre">Lecture seule</Badge>}
       />
       <dl className="grid gap-4 px-4 py-4 sm:grid-cols-2">
@@ -306,7 +303,7 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
     <Card>
       <CardHeader
         titre="Personnes"
-        description="MET-11 — identifiants de contacts HubSpot uniquement (minimisation NFR-05)."
+        description="Identifiants de contacts HubSpot uniquement : aucune donnée personnelle du CRM n'est recopiée dans ETIC Docs."
       />
       <CardBody className="grid gap-6 md:grid-cols-2">
         {(
@@ -383,7 +380,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     <Card>
       <CardHeader
         titre="Édition contrôlée du JSON"
-        description="ADM-05 — validé par le schéma Pydantic versionné (MET-07) ; les champs calculés envoyés sont ignorés et recalculés (MET-06)."
+        description="La saisie est validée par le serveur ; les champs calculés qui lui sont envoyés sont ignorés puis recalculés."
         actions={
           peutEditer ? (
             <div className="flex gap-2">
@@ -430,8 +427,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 
         {enregistrement.isSuccess && !modifie && (
           <p className="text-sm text-ok">
-            JSON enregistré, revalidé et recalculé par le serveur. L'action est journalisée
-            (NFR-04).
+            JSON enregistré, revalidé et recalculé par le serveur. L'action est journalisée.
           </p>
         )}
 

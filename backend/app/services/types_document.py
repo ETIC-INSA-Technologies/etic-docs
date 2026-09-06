@@ -35,8 +35,8 @@ from app.models import Balise, TypeDocument
 from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
 
 _MESSAGE = (
-    "La configuration des types de documents n'est pas encore disponible dans le socle "
-    "(exigence ADM-03, Lot 1)."
+    "La configuration des types de documents n'est pas encore disponible : le référentiel "
+    "est consultable, mais pas modifiable depuis l'application."
 )
 
 

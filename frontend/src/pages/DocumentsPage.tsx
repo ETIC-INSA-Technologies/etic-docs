@@ -90,7 +90,6 @@ function Explorateur() {
     <>
       <PageHeader
         titre="Explorateur de documents"
-        reference="ADM-01"
         description="Tous les documents stockés ou référencés, avec leur lien d'ouverture sur le Drive partagé."
         actions={
           <PermissionGate
@@ -183,7 +182,7 @@ function Explorateur() {
           descriptionVide={
             filtresActifs
               ? "Aucun document ne correspond à la combinaison étude / type / statut choisie."
-              : "Les documents apparaîtront ici dès qu'un premier fichier sera importé et rattaché à une étude (ADM-02)."
+              : "Les documents apparaîtront ici dès qu'un premier fichier sera importé et rattaché à une étude."
           }
           lignesSquelette={6}
         >
@@ -217,14 +216,14 @@ function Explorateur() {
       <Modal
         ouvert={importOuvert}
         titre="Importer un document"
-        description="ADM-02 — rattachement à une étude et dépôt dans son dossier Drive."
+        description="Rattachement à une étude et dépôt dans son dossier Drive."
         onFermer={() => setImportOuvert(false)}
       >
-        <StubNotice reference="TODO(Lot 1 — ADM-02, §15.3) : statut à l'import non tranché.">
-          L'endpoint <code>POST /api/v1/documents</code> est un stub au Lot 1 et répond{" "}
-          <code>501 not_implemented</code>. L'écran d'import n'est donc pas proposé plutôt que de
-          faire échouer un envoi de fichier : le point ouvert §15.3 (statut attribué aux documents
-          importés) doit être tranché avant.
+        {/* TODO(Lot 1 — ADM-02, §15.3) : statut attribué aux documents importés non tranché. */}
+        <StubNotice>
+          L'import de documents depuis l'administration n'est pas encore ouvert. Aucun formulaire
+          n'est proposé ici plutôt que de faire échouer un envoi de fichier. Les documents déjà
+          déposés sur le Drive partagé restent consultables depuis l'explorateur.
         </StubNotice>
       </Modal>
     </>

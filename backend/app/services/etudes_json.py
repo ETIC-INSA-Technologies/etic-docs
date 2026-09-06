@@ -203,8 +203,7 @@ def resynchroniser(
     etudes.obtenir(db, etude_id)
     raise not_implemented(
         "La resynchronisation du JSON d'étude avec HubSpot n'est pas encore disponible : la "
-        "répartition des champs entre HubSpot et ETIC Docs n'est pas arrêtée (cahier des "
-        "charges §15.5).",
+        "répartition des champs entre HubSpot et ETIC Docs n'est pas arrêtée.",
         exigence="MET-09",
         section_ouverte="§15.5",
         etude_id=etude_id,

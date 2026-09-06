@@ -30,7 +30,7 @@ function presenter(erreur: unknown): Presentation {
         titre: "Fonctionnalité à venir",
         message:
           erreur.message ||
-          "Cette partie du socle n'est pas encore implémentée côté backend (Lot 1).",
+          "Cette fonctionnalité n'est pas encore disponible dans ETIC Docs.",
         ton: "info",
         reessayable: false,
       };

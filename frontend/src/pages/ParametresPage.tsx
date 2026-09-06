@@ -34,7 +34,6 @@ function Parametres() {
     <>
       <PageHeader
         titre="Paramètres"
-        reference="ADM-04"
         description="Valeurs de configuration modifiables par un administrateur. Une valeur enregistrée ici est relue au redémarrage de l'application."
       />
 
@@ -66,9 +65,10 @@ function Parametres() {
         </EtatRequete>
       </Card>
 
+      {/* TODO(Lot 1 — §15.8) : valeurs par défaut des taux et lieu de configuration non tranchés. */}
       <p className="mt-4 text-xs text-muted">
-        Les valeurs par défaut des taux (frais de gestion, éco-participation) et leur lieu de
-        configuration restent à trancher — cahier des charges §15.8.
+        Les taux (frais de gestion, éco-participation) ne sont pas encore configurables depuis cet
+        écran.
       </p>
     </>
   );

@@ -59,8 +59,7 @@ async def agreger(
     """
     etudes.obtenir(db, etude_id)
     raise not_implemented(
-        "Le contexte d'étude agrégé n'est pas encore disponible dans le socle "
-        "(exigence GEN-01, Lot 1).",
+        "L'agrégation du contexte d'étude n'est pas encore disponible.",
         exigence="GEN-01",
         etude_id=etude_id,
     )
