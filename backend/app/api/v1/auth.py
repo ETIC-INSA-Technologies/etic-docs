@@ -108,6 +108,7 @@ async def me(principal: Annotated[Principal, Depends(get_principal)]) -> MeOut:
     return MeOut(
         membre_id=principal.membre_id,
         email=principal.email,
+        nom_affichage=principal.nom_affichage,
         permissions=sorted(principal.permissions),
         is_superadmin=principal.is_superadmin,
         origine=principal.origine,

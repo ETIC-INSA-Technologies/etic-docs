@@ -22,6 +22,16 @@ class MeOut(BaseModel):
 
     membre_id: str
     email: str | None = None
+    #: Libellé prêt à afficher, tel qu'ETIC Members le calcule et le sert dans l'introspection
+    #: (`display_name`, `AUTHENTICATION.md` §3.5) : « Prénom Nom » pour une personne, le
+    #: **rôle** pour un compte fonctionnel — qui n'a ni prénom ni nom —, l'e-mail à défaut.
+    #: Aucune logique de repli n'est réimplémentée ici, et surtout pas une concaténation de
+    #: `first_name` + `last_name`, qui laisserait un compte fonctionnel sans nom.
+    #:
+    #: `None` sur une requête de **carte**, qui ne passe par aucune introspection : l'interface
+    #: retombe alors sur `email`, puis sur `membre_id`. Ce n'est **jamais** une donnée
+    #: décisionnelle — rien ne s'y autorise, elle ne sert qu'à l'affichage.
+    nom_affichage: str | None = None
     #: Codes plats (`eticdocs.manage`, `eticdocs.read`). `[]` est un état légitime : tout
     #: membre actif peut se connecter, l'identité ne confère aucun droit en soi.
     permissions: list[str] = Field(default_factory=list)

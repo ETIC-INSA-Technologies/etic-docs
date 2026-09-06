@@ -181,6 +181,7 @@ def principal_manage() -> Principal:
         permissions=frozenset({PERMISSION_READ, PERMISSION_MANAGE}),
         is_superadmin=False,
         origine="admin",
+        nom_affichage="Camille Gestion",
     )
 
 
@@ -194,6 +195,7 @@ def entetes() -> Callable[[Principal], dict[str, str]]:
             email=principal.email,
             permissions=tuple(sorted(principal.permissions)),
             is_superadmin=principal.is_superadmin,
+            nom_affichage=principal.nom_affichage,
         )
 
     return _entetes

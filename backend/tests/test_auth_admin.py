@@ -248,3 +248,61 @@ def test_auth02_le_serveur_fait_autorite_malgre_les_entetes(client, entetes_read
 
     assert reponse.status_code == 403
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
+
+
+# --------------------------------------------------------------------------------------
+# Nom d'affichage de la session (`AUTHENTICATION.md` §3.5)
+# --------------------------------------------------------------------------------------
+
+
+def test_auth01_me_sert_le_libelle_calcule_par_etic_members(client, entetes_manage) -> None:
+    """AUTH-01 : `nom_affichage` est le `display_name` de l'introspection, servi tel quel.
+
+    ETIC Members applique une règle unique — « Prénom Nom », le **rôle** d'un compte
+    fonctionnel, l'e-mail à défaut — et la sert déjà résolue. ETIC Docs ne la rejoue pas :
+    il n'y a ici ni concaténation, ni repli, ni appel supplémentaire.
+    """
+    charge = client.get("/api/v1/auth/me", headers=entetes_manage).json()
+
+    assert charge["nom_affichage"] == "Camille Gestion"
+
+
+def test_auth01_compte_fonctionnel_nomme_par_son_role(client, entetes) -> None:
+    """AUTH-01 : un compte fonctionnel est nommé par son rôle, jamais par son adresse.
+
+    C'est précisément ce que `first_name` + `last_name` ne saurait pas faire : un compte
+    fonctionnel n'a ni l'un ni l'autre (§3.5), et la concaténation donnerait une chaîne vide.
+    """
+    fonctionnel = Principal(
+        membre_id="membre-fonctionnel",
+        email="responsable.dsi@etic-insa.com",
+        permissions=frozenset({PERMISSION_READ}),
+        is_superadmin=False,
+        origine="admin",
+        nom_affichage="Responsable DSI",
+    )
+
+    charge = client.get("/api/v1/auth/me", headers=entetes(fonctionnel)).json()
+
+    assert charge["nom_affichage"] == "Responsable DSI"
+
+
+def test_auth01_libelle_absent_est_dit_absent(client, entetes) -> None:
+    """AUTH-01 : sans libellé, `nom_affichage` vaut `null` — l'interface retombe sur l'e-mail.
+
+    Le cas existe hors admin : une requête de **carte** ne passe par aucune introspection et
+    n'a donc pas de `display_name`. Rien n'est inventé côté serveur, et surtout pas un
+    identifiant technique déguisé en nom.
+    """
+    sans_libelle = Principal(
+        membre_id="membre-sans-libelle",
+        email="a@etic-insa.com",
+        permissions=frozenset({PERMISSION_READ}),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+    charge = client.get("/api/v1/auth/me", headers=entetes(sans_libelle)).json()
+
+    assert charge["nom_affichage"] is None
+    assert charge["email"] == "a@etic-insa.com"

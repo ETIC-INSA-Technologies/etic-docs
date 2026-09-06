@@ -53,6 +53,7 @@ EN_TETE_MOCK_MEMBRE: Final = "X-Mock-Membre-Id"
 EN_TETE_MOCK_EMAIL: Final = "X-Mock-Email"
 EN_TETE_MOCK_PERMISSIONS: Final = "X-Mock-Permissions"
 EN_TETE_MOCK_SUPERADMIN: Final = "X-Mock-Superadmin"
+EN_TETE_MOCK_NOM_AFFICHAGE: Final = "X-Mock-Nom-Affichage"
 
 _VRAI: Final = frozenset({"1", "true", "vrai", "yes", "oui", "on"})
 
@@ -91,6 +92,12 @@ class Principal:
     is_superadmin: bool
     origine: Literal["admin", "carte"]
     hubspot_user_id: str | None = None
+    #: Libellé prêt à afficher, tel qu'ETIC Members le calcule (`display_name`,
+    #: `AUTHENTICATION.md` §3.5) : « Prénom Nom » pour une personne, le **rôle** pour un
+    #: compte fonctionnel, l'e-mail à défaut. Sert **uniquement** à nommer la session à
+    #: l'écran — aucun droit ne s'y adosse, rien n'est persisté (NFR-05). `None` sur une
+    #: requête de carte, qui ne passe par aucune introspection (voir `get_principal_carte`).
+    nom_affichage: str | None = None
 
     def a_permission(self, code: str) -> bool:
         """Vrai si le principal détient `code`.
@@ -116,6 +123,7 @@ def _principal_depuis_introspection(introspection: Introspection) -> Principal:
         permissions=frozenset(introspection.permissions),
         is_superadmin=introspection.is_superadmin,
         origine="admin",
+        nom_affichage=introspection.display_name,
     )
 
 
@@ -130,6 +138,7 @@ def entetes_mock(
     email: str | None = None,
     permissions: tuple[str, ...] = (),
     is_superadmin: bool = False,
+    nom_affichage: str | None = None,
 ) -> dict[str, str]:
     """En-têtes à joindre à une requête de test quand `AUTH_MODE=mock`."""
     entetes = {
@@ -139,6 +148,8 @@ def entetes_mock(
     }
     if email:
         entetes[EN_TETE_MOCK_EMAIL] = email
+    if nom_affichage:
+        entetes[EN_TETE_MOCK_NOM_AFFICHAGE] = nom_affichage
     return entetes
 
 
@@ -161,6 +172,7 @@ def _principal_mock(request: Request, *, origine: Literal["admin", "carte"]) -> 
         permissions=_permissions_mock(request),
         is_superadmin=_superadmin_mock(request),
         origine=origine,
+        nom_affichage=request.headers.get(EN_TETE_MOCK_NOM_AFFICHAGE) or None,
     )
 
 

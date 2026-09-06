@@ -1,5 +1,8 @@
 # Authentifier une application satellite et ses utilisateurs
 
+> **Version du document** 1.0 · **Révision** 2026-09-05 · **Se réfère à** l'API externe ETIC Members **v1** (`/api/ext/v1`), déploiement de référence `auth.etic-insa.com`.
+> Historique et règle de versionnage : §7 en fin de document.
+
 ETIC Members est la brique centrale d'authentification, d'identité et de droits du SI
 d'ETIC. Une application interne (« satellite ») n'implémente **ni login, ni mots de passe,
 ni RBAC** : elle délègue tout à ETIC Members et récupère, pour chaque utilisateur connecté,
@@ -30,6 +33,9 @@ Ce document couvre **l'authentification** : comment une application prouve son i
   **jamais** en ajouter.
 - **La révocation passe par l'introspection**, pas par l'expiration du jeton : introspectez
   à chaque requête (cache court de 30–60 s toléré).
+- **Pour afficher un utilisateur, utilisez `display_name`**, jamais `first_name + last_name` :
+  un compte fonctionnel (boîte de poste, ex. `dsi@etic-insa.com`) n'a ni prénom ni nom et
+  s'afficherait vide. Voir §3.5.
 
 Les hôtes (`auth.etic-insa.com`, `admin.etic-insa.com`) sont ceux du déploiement de
 production ; adaptez-les à votre environnement.
@@ -40,9 +46,10 @@ production ; adaptez-les à votre environnement.
 
 Un satellite **appelle une API**, il ne se **connecte pas à la base**. C'est délibéré :
 
-- **La base n'est pas joignable.** Le conteneur PostgreSQL est sur un réseau Docker privé,
-  n'est pas publié sur l'hôte et n'est pas sur le réseau public (voir `README.md`,
-  section « Deploy »). Aucune application externe ne peut l'atteindre, par construction.
+- **La base n'est pas joignable.** L'instance PostgreSQL (ETIC Data) ne publie aucun port
+  sur l'hôte : elle n'est résoluble que depuis le réseau Docker interne de la plateforme
+  (voir `README.md`, section « Deploy »), et chaque application n'a le droit de connexion
+  qu'à SA base. Aucune application externe ne peut l'atteindre, par construction.
 - **Donner un accès SQL ruinerait le modèle de droits.** L'API externe filtre les
   permissions visibles par application, borne les champs lisibles par des *scopes*, ne
   renvoie jamais le wildcard `*` ni les champs sensibles (`google_sub`, jetons, date de
@@ -66,7 +73,9 @@ Dans l'admin ETIC Members (page **Applications**, permission `eticmembers.access
 1. **Déclarer l'application** : `code` (stable, snake_case — il préfixe toutes les
    permissions de l'app, ex. `mon-app`), nom, description.
 2. Noter le **secret** affiché à la création : il n'est montré **qu'une seule fois** (seul
-   son hash SHA-256 est stocké). En cas de perte : « rotate secret ».
+   son hash SHA-256 est stocké). La fenêtre propose aussi le bloc `.env` complet, prêt à
+   coller côté satellite. En cas de perte : bouton **« Régénérer le secret »** sur la ligne
+   de l'application — l'ancien secret cesse alors immédiatement de fonctionner.
 3. Pour le SSO (§3) : cocher **SSO activé** et renseigner les **URLs de retour** (une par
    ligne). La comparaison est **exacte** — `https://mon-app.etic-insa.com/auth/callback`
    n'autorise ni `…/auth/callback/` ni `…/auth/callback?x=1`. HTTPS obligatoire (hors
@@ -175,7 +184,13 @@ Réponse `200` :
   "access_token": "<JWT, aud=mon-app, ~1 h>",
   "token_type": "Bearer",
   "expires_in": 3600,
-  "member": { "id": "…", "email": "…", "first_name": "…", "last_name": "…" }
+  "member": {
+    "id": "…",
+    "email": "ada@etic-insa.com",
+    "display_name": "Ada Lovelace",
+    "first_name": "Ada",
+    "last_name": "Lovelace"
+  }
 }
 ```
 
@@ -199,9 +214,10 @@ Réponse — **toujours `200`** :
 {
   "active": true,
   "member_id": "…",
-  "email": "…",
-  "first_name": "…",
-  "last_name": "…",
+  "email": "ada@etic-insa.com",
+  "display_name": "Ada Lovelace",
+  "first_name": "Ada",
+  "last_name": "Lovelace",
   "status": "active",
   "permissions": ["mon-app.stock.read", "mon-app.stock.manage"],
   "is_superadmin": false,
@@ -230,7 +246,35 @@ droit en soi.
 > permissions de l'app). Sans rattachement, les codes des autres applications ne sont jamais
 > exposés.
 
-### 3.5 Profil enrichi (mandats, pôles, groupes)
+### 3.5 Afficher le nom d'un membre (`display_name`)
+
+Toute réponse qui identifie un membre (`/sso/token`, `/sso/introspect`, `/me`, et l'annuaire
+via `fields=display_name`) porte un champ **`display_name`** : le libellé prêt à afficher,
+calculé par ETIC Members selon une règle unique.
+
+| Cas | `display_name` |
+|---|---|
+| Personne dont le nom est renseigné | « Prénom Nom » — ex. `Ada Lovelace` |
+| **Compte fonctionnel** (boîte de poste, ex. `dsi@etic-insa.com`) | son **rôle** — ex. `Responsable DSI` |
+| Ni nom ni rôle renseigné | l'**e-mail** |
+
+`display_name` n'est **jamais** `null` ni vide : c'est le champ à afficher, sans logique de
+repli à réimplémenter côté satellite.
+
+> **Pourquoi ne pas concaténer `first_name` + `last_name` ?** Parce qu'un compte fonctionnel
+> n'a ni prénom ni nom — les deux sont `null` (l'introspection les omet même du JSON, elle
+> est sérialisée sans les champs nuls) et la concaténation donnerait une chaîne vide. Son
+> libellé est son `role`, que le contrat SSO ne transporte pas : `display_name` est la seule
+> façon de le nommer. `first_name` / `last_name` restent là pour les usages qui ont besoin
+> des parties séparées (tri, initiales, civilité) — prévoyez alors le cas `null`.
+
+Le jeton d'application porte le même libellé dans son claim OIDC **`name`** (à côté de
+`given_name` / `family_name`) : un satellite qui décode le jeton pour ouvrir sa session a le
+bon libellé sans appel supplémentaire. Ces claims sont toutefois **figés à l'émission** du
+jeton ; l'introspection relit le membre en base — c'est elle qui reflète un changement de nom
+ou de rôle.
+
+### 3.6 Profil enrichi (mandats, pôles, groupes)
 
 ```
 GET /api/ext/v1/me              en-têtes : X-Application-Code, X-Application-Secret,
@@ -243,7 +287,7 @@ permissions filtrées — la même liste que l'introspection. `GET /me/permissio
 variante légère (juste `member_id`, `permissions`, `is_superadmin`) pour re-vérifier
 fréquemment un droit.
 
-### 3.6 Exemple de middleware (FastAPI)
+### 3.7 Exemple de middleware (FastAPI)
 
 ```python
 import time
@@ -297,7 +341,7 @@ def require(permission: str):
 | Réponse `200` | `access_token` | string (JWT) | `aud` = code de l'app |
 | | `token_type` | string | `"Bearer"` |
 | | `expires_in` | int | secondes avant expiration (~3600) |
-| | `member` | objet | `{ id, email, first_name?, last_name? }` |
+| | `member` | objet | `{ id, email, display_name, first_name?, last_name? }` — `display_name` toujours présent, cf. §3.5 |
 
 **`POST /api/ext/v1/sso/introspect`**
 
@@ -305,9 +349,9 @@ def require(permission: str):
 |---|---|---|---|
 | Requête | `token` | string | le `access_token` |
 | Réponse `200` | `active` | bool | **seul champ garanti** |
-| | (si `active`) | | `member_id`, `email`, `first_name?`, `last_name?`, `status`, `permissions[]`, `is_superadmin`, `exp`, `app_code` |
+| | (si `active`) | | `member_id`, `email`, `display_name`, `first_name?`, `last_name?`, `status`, `permissions[]`, `is_superadmin`, `exp`, `app_code` |
 
-**`GET /api/ext/v1/me`** → `member_id`, `email`, `first_name?`, `last_name?`,
+**`GET /api/ext/v1/me`** → `member_id`, `email`, `display_name`, `first_name?`, `last_name?`,
 `profile_picture_url?`, `status`, `groups[] {code,name}`, `current_mandate?`, `mandates[]`,
 `permissions[]`, `is_superadmin`. Un `mandate` = `{ mandate_year, position {code, name,
 category, is_board}, pole {code, name} }`.
@@ -344,3 +388,13 @@ category, is_board}, pole {code, name} }`.
 Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
 (sauf l'introspection, toujours `200`). Chaque émission de code, chaque jeton délivré et
 chaque échec sont journalisés dans l'audit d'ETIC Members avec l'application concernée.
+
+---
+
+## 7. Historique des versions
+
+| Version | Date | Changements |
+|---|---|---|
+| **1.0** | 2026-09-05 | Première version numérotée. Identifiants d'application, flux SSO (code à usage unique → jeton d'app), introspection, `/me`, contrats et erreurs. Ajout de `display_name` dans `/sso/token`, `/sso/introspect` et `/me` (§3.5) — champ additif, aucune rupture. |
+
+**Règle de versionnage** — *majeure* (1.x → 2.0) : un changement qui casse une intégration existante (champ retiré ou renommé, comportement ou prérequis modifié). *Mineure* (1.0 → 1.1) : un ajout rétrocompatible ou une précision (nouveau champ, nouvel endpoint, exemple). Une correction de forme ne change que la **date de révision**. Le numéro et la date sont mis à jour dans le commit qui modifie le document.

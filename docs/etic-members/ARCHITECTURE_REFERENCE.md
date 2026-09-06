@@ -1,5 +1,8 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
+> **Version du document** 1.0 · **Révision** 2026-09-05 · **Décrit** ETIC Members à la révision Alembic `0029_logs_append_only` (base `eticmembers` sur l'instance mutualisée ETIC Data, PostgreSQL 18).
+> Historique et règle de versionnage : §12 en fin de document.
+
 Ce document décrit **comment ETIC Members est construit**, à destination des agents qui
 développent une autre application de la suite ETIC (ex. **ETIC Docs**). Objectif : que la
 nouvelle application ait la même tête, les mêmes conventions et les mêmes garanties, sans
@@ -21,7 +24,7 @@ les *consomme* par HTTP, elle ne les réimplémente ni ne les recopie en base.
 | Couche | Choix |
 |---|---|
 | Backend | Python 3.12, **FastAPI**, **SQLAlchemy 2.x** (`Mapped`/`mapped_column`), **Alembic**, **Pydantic v2** + `pydantic-settings` |
-| Base | PostgreSQL 16 (`psycopg` v3), SQLite en mémoire pour les tests |
+| Base | PostgreSQL 18 (`psycopg` v3) — instance mutualisée **ETIC Data**, externe au compose ; SQLite en mémoire pour les tests |
 | Jetons | `python-jose[cryptography]` ≥ 3.4.0 (borne basse = garde de sécurité, cf. CVE-2024-33663) |
 | Frontend | **React 19 + TypeScript + Vite**, `react-router-dom` v7 (data router), **TanStack Query v5** |
 | Outillage front | `vitest`, `oxlint`, `tsc -b`, `openapi-typescript` |
@@ -47,7 +50,7 @@ etic-docs/
   DATABASE.md              # schéma + ERD, tenu à jour avec alembic/versions/
   CAHIER_DES_CHARGES.md    # source de vérité fonctionnelle
   README.md                # dev + déploiement + procédure de restauration
-  docker-compose.yml       # api, postgres, frontend, backup…
+  docker-compose.yml       # api, frontend, backup… (+ postgres de dev ; base de prod externe : ETIC Data)
   .env.example             # TOUTES les variables documentées
   backend/
     app/
@@ -155,6 +158,10 @@ mots de passe, ni RBAC**. Rappel du modèle (détail complet dans les deux docs 
   Members → code à usage unique (TTL 60 s) → `POST /api/ext/v1/sso/token` → jeton d'app.
 - La **révocation passe par l'introspection** (`POST /api/ext/v1/sso/introspect`), pas par
   l'expiration : introspecter à chaque requête, cache court (30–60 s) toléré.
+- L'identité renvoyée porte un **libellé prêt à afficher**, `display_name` (personne :
+  « Prénom Nom » ; compte fonctionnel : son rôle ; sinon l'e-mail). L'afficher tel quel :
+  recomposer un nom depuis `first_name`/`last_name` donne une chaîne vide sur un compte
+  fonctionnel.
 
 Ce qu'il faut **reproduire** côté satellite :
 
@@ -300,8 +307,11 @@ Dependabot est branché sur les deux écosystèmes.
 
 ## 10. Déploiement et exploitation
 
-- `docker-compose.yml` : `postgres`, `api`, `frontend` (nginx), plus les services de
-  sauvegarde. TLS et routage assurés par le **Traefik de Dokploy** sur un réseau externe : la
+- `docker-compose.yml` : `api`, `frontend` (nginx), plus les services de sauvegarde
+  (`postgres` n'existe qu'en profil `dev`). La base de production vit sur l'instance
+  PostgreSQL mutualisée **ETIC Data** (`etic-data-cb7s2d`), sans port publié, avec des
+  rôles séparés : migrations (owner), runtime (app, DML seul), sauvegardes (lecture seule).
+  TLS et routage assurés par le **Traefik de Dokploy** sur un réseau externe : la
   stack n'embarque pas son propre reverse proxy.
 - Migrations Alembic et **seed idempotent** joués au démarrage du conteneur. Le seed est
   délibérément **minimal** : uniquement ce sans quoi l'application ne fonctionne pas
@@ -310,10 +320,14 @@ Dependabot est branché sur les deux écosystèmes.
 - Les objets « cœur » (permissions codées en dur dans les gardes de routes) portent
   `is_system` et sont **indestructibles par l'API**, superadministrateur compris : supprimer
   l'un d'eux mettrait en 403 tous les endpoints qu'il protège.
-- Sauvegardes : dump vérifié (intégrité gzip **et** marqueur de fin) **avant** conservation et
-  avant tout élagage — la fraîcheur n'est pas la validité, un dump tronqué qui respecte la
-  rétention détruit un vrai dump. Tout échec, planifié comme forcé, écrit une trace et un
-  événement serveur critique. La procédure de restauration est **rejouée par un test**.
+- Sauvegardes : le service backup dumpe **toute l'instance ETIC Data** (une base par
+  application + les rôles), chaque artefact vérifié (`pg_restore --list`) **avant**
+  conservation et avant tout élagage — la fraîcheur n'est pas la validité, un dump tronqué
+  qui respecte la rétention détruit un vrai dump. Un run par base : l'échec d'une base ne
+  masque jamais le succès d'une autre, et l'interface expose la fraîcheur par base plus un
+  agrégat au vert seulement si tout est à jour. Tout échec, planifié comme forcé, écrit une
+  trace et un événement serveur critique. La procédure de restauration est **rejouée par un
+  test**.
 
 ---
 
@@ -340,3 +354,13 @@ Dependabot est branché sur les deux écosystèmes.
 - toute forme de login local, de mot de passe ou de vérification de jeton Google ;
 - le stockage d'un secret d'application côté navigateur ;
 - l'ajout de CORS sur une surface serveur-à-serveur.
+
+---
+
+## 12. Historique des versions
+
+| Version | Date | Changements |
+|---|---|---|
+| **1.0** | 2026-09-05 | Première version numérotée. Stack, couches, conventions de code, tests/CI, déploiement et exploitation d'ETIC Members, et ce qu'une application sœur reprend ou non. Précision sur `display_name` dans le rappel du modèle d'authentification (§6). |
+
+**Règle de versionnage** — *majeure* (1.x → 2.0) : une convention change, si bien que du code déjà écrit d'après ce document n'est plus conforme. *Mineure* (1.0 → 1.1) : un ajout ou une précision qui laisse l'existant valide. Une correction de forme ne change que la **date de révision**. Le numéro, la date et la révision Alembic citée en tête sont mis à jour dans le commit qui modifie le document.

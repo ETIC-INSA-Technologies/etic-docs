@@ -157,3 +157,6 @@ desktop.ini
 logs/
 tmp/
 .tmp/
+
+# Réglages locaux Claude Code (chemins propres à la machine)
+.claude/settings.local.json

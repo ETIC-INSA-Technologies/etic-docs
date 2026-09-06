@@ -1079,6 +1079,8 @@ export interface components {
             is_superadmin: boolean;
             /** Membre Id */
             membre_id: string;
+            /** Nom Affichage */
+            nom_affichage?: string | null;
             /**
              * Origine
              * @enum {string}

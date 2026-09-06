@@ -61,12 +61,22 @@ CACHE_INTROSPECTION_TTL_SECONDES: Final = 30.0
 
 
 class MembreSSO(BaseModel):
-    """Objet `member` de `POST /sso/token` : `{ id, email, first_name?, last_name? }`."""
+    """Objet `member` de `POST /sso/token` (`AUTHENTICATION.md` §4).
+
+    `display_name` est **toujours présent** (§3.5) : requis ici, comme `id` et `email`. Une
+    réponse qui l'omettrait serait hors contrat, et c'est ce que doit dire la validation —
+    pas un repli silencieux.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
     id: str
     email: str
+    #: Libellé prêt à afficher, calculé par ETIC Members (§3.5) : « Prénom Nom » pour une
+    #: personne, le **rôle** pour un compte fonctionnel, l'e-mail à défaut. Jamais vide.
+    display_name: str
+    #: Parties séparées, pour les usages qui en ont besoin (tri, initiales, civilité). Toutes
+    #: deux absentes sur un compte fonctionnel : ne **jamais** les concaténer pour afficher.
     first_name: str | None = None
     last_name: str | None = None
 
@@ -95,6 +105,11 @@ class Introspection(BaseModel):
     active: bool
     member_id: str | None = None
     email: str | None = None
+    #: Libellé prêt à afficher (§3.5) — jamais vide **quand le jeton est actif**. Optionnel
+    #: ici pour la seule raison qui rend tout ce bloc optionnel : `{"active": false}` ne porte
+    #: aucun champ. Concaténer `first_name` + `last_name` à sa place afficherait une chaîne
+    #: vide pour un compte fonctionnel, qui n'a ni l'un ni l'autre.
+    display_name: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     status: str | None = None
