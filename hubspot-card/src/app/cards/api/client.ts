@@ -19,9 +19,9 @@ import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
-  type DocumentCarte,
+  type DocumentsCarte,
   type EnveloppeErreur,
-  type Paginated,
+  type LiageCarte,
   type ResultatResynchronisation,
 } from './types.ts';
 
@@ -176,14 +176,18 @@ export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
   });
 }
 
-/** Documents references pour l'etude (HUB-01, HUB-02). */
-export async function chargerDocuments(
+/**
+ * Documents references pour l'etude (HUB-01, HUB-02).
+ *
+ * Le backend rend trois listes deja classees par famille : la carte ne trie rien et se contente
+ * de les distribuer entre ses sections.
+ */
+export function chargerDocuments(
   hubspotDealId: string,
-): Promise<DocumentCarte[]> {
-  const page = await appeler<Paginated<DocumentCarte>>('/documents', {
+): Promise<DocumentsCarte> {
+  return appeler<DocumentsCarte>('/documents', {
     parametres: { hubspot_deal_id: hubspotDealId },
   });
-  return page.items ?? [];
 }
 
 /** Resynchronisation du JSON d'etude depuis HubSpot (HUB-04, MET-09). Action d'ecriture. */
@@ -197,11 +201,16 @@ export function resynchroniser(
 }
 
 /**
- * Finalise le liage de compte apres la popup SSO (AUTH-05).
+ * Ouvre un liage de compte et recupere le lien de connexion a faire ouvrir (AUTH-05).
  *
  * L'identite HubSpot exploitee par le backend est celle portee par la signature de la requete :
  * la carte n'envoie aucun identifiant d'utilisateur, qui serait modifiable cote navigateur.
+ * Le lien rendu porte un jeton a usage unique et de courte duree — il est demande a chaque
+ * affichage de l'ecran de liage, jamais memorise.
  */
-export function confirmerLiaison(): Promise<unknown> {
-  return appeler<unknown>('/liaison', { methode: 'POST', corps: {} });
+export function demarrerLiaison(): Promise<LiageCarte> {
+  return appeler<LiageCarte>('/liaison/demarrer', {
+    methode: 'POST',
+    corps: {},
+  });
 }

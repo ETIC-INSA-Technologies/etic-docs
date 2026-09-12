@@ -17,18 +17,18 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.auth.deps import Principal, get_principal, get_principal_carte
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Principal, get_principal_carte
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
 from app.core.db import get_db
 from app.core.errors import forbidden, not_found
 from app.models import Document, EtudeJson
 from app.schemas.carte import (
     CarteContexteOut,
     CarteDocumentsOut,
-    CarteLiaisonIn,
+    CarteLiageOut,
     CarteResynchronisationIn,
+    EcartNumeroOut,
 )
-from app.schemas.common import OkResponse
 from app.schemas.document import DocumentOut
 from app.schemas.etude import EtudeJsonOut, EtudeOut
 from app.services import documents, etudes, etudes_json, liaisons_compte
@@ -44,6 +44,30 @@ MESSAGE_SANS_ETUDE = (
     "Vérifiez que le nom de la transaction commence par le numéro d'étude à 4 chiffres."
 )
 MESSAGE_SANS_DOCUMENT = "Aucun document n'est encore référencé pour cette étude."
+MESSAGE_PERMISSION_CARTE = "Permission insuffisante."
+
+
+def _exiger(principal: Principal, code: str) -> None:
+    """Contrôle de permission des routes de la carte (AUTH-02/AUTH-06).
+
+    Contrôlé ici et non par `require_permission` : la garde de ce routeur est
+    `get_principal_carte`, qui porte la vérification de signature ; empiler une seconde
+    résolution de principal ferait vérifier la signature deux fois. Le contrôle reste
+    **côté serveur** et le `403` porte `required_permission`, comme partout ailleurs.
+    """
+    if not principal.a_permission(code):
+        raise forbidden(MESSAGE_PERMISSION_CARTE, required_permission=code)
+
+
+def _permissions_out(principal: Principal) -> list[str]:
+    """Codes ETIC Docs du compte lié, pour que la carte masque ce qu'elle ne peut pas faire.
+
+    Purement cosmétique — le serveur fait autorité et répond `403` de toute façon. La liste
+    d'ETIC Members est déjà développée (le wildcard `*` n'y apparaît jamais, y compris pour un
+    superadministrateur, dont les codes sont développés par `/authz/permissions`), donc elle
+    est renvoyée telle quelle, triée pour être stable d'une réponse à l'autre.
+    """
+    return sorted(principal.permissions)
 
 
 def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
@@ -68,17 +92,36 @@ def _document_out(document: Document) -> DocumentOut:
 
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
 async def contexte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteContexteOut:
-    """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur."""
+    """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
+
+    Lire l'étude d'une transaction reste une lecture d'ETIC Docs : elle exige `eticdocs.read`.
+    Un membre lié mais sans droit sur ETIC Docs n'a pas à voir le contenu des études.
+    """
+    _exiger(principal, PERMISSION_READ)
+
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
     if etude is None:
-        return CarteContexteOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
+        return CarteContexteOut(
+            hubspot_deal_id=hubspot_deal_id,
+            permissions=_permissions_out(principal),
+            message=MESSAGE_SANS_ETUDE,
+        )
 
     ligne = etudes_json.chercher(db, etude.id)
+    # MET-15 — relecture du nom de la transaction pour détecter un renommage. Non levant :
+    # HubSpot indisponible ou nom non conforme ⇒ aucun écart affirmé, la carte reste lisible.
+    numero_derive = await etudes.ecart_numero_transaction(etude)
     return CarteContexteOut(
         hubspot_deal_id=hubspot_deal_id,
         etude=EtudeOut.model_validate(etude),
         json_etude=None if ligne is None else _json_out(ligne),
         lien_admin=etudes.lien_admin(etude.id),
+        permissions=_permissions_out(principal),
+        ecart_numero=(
+            None
+            if numero_derive is None
+            else EcartNumeroOut(numero_en_base=etude.numero, numero_derive=numero_derive)
+        ),
         message=None if ligne is not None else "Cette étude n'a pas encore de JSON d'étude.",
     )
 
@@ -86,6 +129,8 @@ async def contexte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteCo
 @router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
 async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteDocumentsOut:
     """Répartition par famille : la carte n'applique aucune règle métier de classement."""
+    _exiger(principal, PERMISSION_READ)
+
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
     if etude is None:
         return CarteDocumentsOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
@@ -117,13 +162,11 @@ async def resynchroniser(
     """TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
     voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON à moitié synchronisé.
 
-    La permission est contrôlée ici et non par `require_permission` : la garde de ce routeur
-    est `get_principal_carte` (qui porte la vérification de signature), et empiler une
-    seconde résolution de principal ferait vérifier la signature deux fois. Le contrôle
-    reste **côté serveur** et le 403 porte `required_permission` (AUTH-06).
+    La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
+    commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
+    `required_permission` (AUTH-06).
     """
-    if not principal.a_permission(PERMISSION_MANAGE):
-        raise forbidden("Permission insuffisante.", required_permission=PERMISSION_MANAGE)
+    _exiger(principal, PERMISSION_MANAGE)
 
     etude = etudes.chercher_par_deal(db, donnees.hubspot_deal_id)
     if etude is None:
@@ -137,19 +180,20 @@ async def resynchroniser(
     return _json_out(ligne)
 
 
-@router.post("/liaison", summary="Lie le compte HubSpot au membre après la popup SSO (AUTH-05)")
-async def liaison(
-    db: Db,
-    request: Request,
-    donnees: CarteLiaisonIn,
-    principal_session: Annotated[Principal, Depends(get_principal)],
-) -> OkResponse:
-    """Finalise le liage de compte (AUTH-05).
+@router.post(
+    "/liaison/demarrer",
+    summary="Ouvre un liage de compte et rend le lien de connexion (AUTH-05)",
+)
+async def demarrer_liaison(request: Request) -> CarteLiageOut:
+    """Premier temps du liage : rend l'URL que la carte fait ouvrir dans un onglet.
 
     **Pas gardé par `get_principal_carte`** : cette garde lève `account_link_required` quand
-    la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. Le
-    membre est donc identifié par la session ouverte par la popup SSO, et l'identité HubSpot
-    est lue dans la requête *signée* par le service — jamais dans le corps (AUTH-03).
+    la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. La
+    signature, elle, est vérifiée — c'est elle, et rien d'autre, qui fixe l'identité HubSpot
+    scellée dans le jeton (AUTH-03).
+
+    Aucune session n'est requise, et pour cause : une requête `hubspot.fetch()` est relayée
+    par les serveurs de HubSpot et ne porte aucun cookie. C'est tout l'objet du jeton de
+    liage (`auth/liage_carte.py`).
     """
-    await liaisons_compte.lier_apres_sso(db, request=request, principal_session=principal_session)
-    return OkResponse()
+    return CarteLiageOut(url_liage=await liaisons_compte.demarrer_liage(request))

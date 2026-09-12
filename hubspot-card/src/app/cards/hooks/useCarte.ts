@@ -12,7 +12,7 @@ import {
   ErreurApi,
   chargerContexte,
   chargerDocuments,
-  confirmerLiaison,
+  demarrerLiaison,
   resynchroniser,
 } from '../api/client.ts';
 import {
@@ -20,6 +20,7 @@ import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
   type DocumentCarte,
+  type PersonneEtude,
 } from '../api/types.ts';
 import { PERMISSION_MANAGE } from '../config.ts';
 
@@ -28,7 +29,12 @@ export type StatutCarte = 'chargement' | 'pret' | 'erreur';
 export interface EtatCarte {
   statut: StatutCarte;
   contexte: ContexteCarte | null;
-  documents: DocumentCarte[];
+  /** HUB-01 — documents contractuels et autres, deja classes par le serveur. */
+  documentsEtude: DocumentCarte[];
+  /** HUB-02 — documents de tresorerie, meme source de classement (referentiel des types). */
+  documentsTresorerie: DocumentCarte[];
+  /** HUB-03 — intervenants du bloc Personnes du JSON d'etude (MET-11). */
+  intervenants: PersonneEtude[];
   erreur: ErreurApi | null;
   /** Vrai pendant l'exécution de « Rafraîchir la synchro » (HUB-04). */
   resynchronisationEnCours: boolean;
@@ -40,8 +46,10 @@ export interface EtatCarte {
    * **Défaut fermé** : permissions inconnues ⇒ actions masquées.
    */
   peutEcrire: boolean;
-  /** AUTH-05 — le backend a répondu `account_link_required` : proposer la popup SSO. */
+  /** AUTH-05 — le backend a répondu `account_link_required` : proposer le liage. */
   liageRequis: boolean;
+  /** AUTH-05 — lien de connexion à ouvrir, demandé au backend. `null` tant qu'il manque. */
+  urlLiage: string | null;
   recharger: () => void;
   lancerResynchronisation: () => void;
   finaliserLiaison: () => void;
@@ -62,7 +70,11 @@ function normaliser(cause: unknown): ErreurApi {
 export function useCarte(hubspotDealId: string): EtatCarte {
   const [statut, setStatut] = useState<StatutCarte>('chargement');
   const [contexte, setContexte] = useState<ContexteCarte | null>(null);
-  const [documents, setDocuments] = useState<DocumentCarte[]>([]);
+  const [documentsEtude, setDocumentsEtude] = useState<DocumentCarte[]>([]);
+  const [documentsTresorerie, setDocumentsTresorerie] = useState<
+    DocumentCarte[]
+  >([]);
+  const [urlLiage, setUrlLiage] = useState<string | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const [resynchronisationEnCours, setResynchronisationEnCours] =
     useState(false);
@@ -94,7 +106,8 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         // HUB-06 : transaction sans étude ETIC Docs. Ce n'est pas une erreur, et il n'y a aucun
         // document à demander — on évite un appel voué à l'échec plutôt que d'afficher son échec.
         if (!contexteCharge.etude) {
-          setDocuments([]);
+          setDocumentsEtude([]);
+          setDocumentsTresorerie([]);
           setStatut('pret');
           return;
         }
@@ -103,14 +116,21 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         if (!actif) {
           return;
         }
-        setDocuments(documentsCharges);
+        // HUB-01 = contractuels + autres, HUB-02 = trésorerie. Le classement vient du
+        // référentiel des types, côté serveur : la carte ne le refait pas.
+        setDocumentsEtude([
+          ...(documentsCharges.contractuels ?? []),
+          ...(documentsCharges.autres ?? []),
+        ]);
+        setDocumentsTresorerie(documentsCharges.tresorerie ?? []);
         setStatut('pret');
       } catch (cause) {
         if (!actif) {
           return;
         }
         setContexte(null);
-        setDocuments([]);
+        setDocumentsEtude([]);
+        setDocumentsTresorerie([]);
         setErreur(normaliser(cause));
         setStatut('erreur');
       }
@@ -125,6 +145,12 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   const relancerChargement = useCallback(() => {
     setJetonChargement((jeton) => jeton + 1);
   }, []);
+
+  /**
+   * AUTH-05 — aucun compte ETIC Members associé. Ce n'est pas une panne mais une action à
+   * faire : la carte le traite avant tout autre affichage d'erreur.
+   */
+  const liageRequis = erreur?.code === CODE_ACCOUNT_LINK_REQUIRED;
 
   /** Relance le chargement en repassant la carte à l'état « chargement ». */
   const recharger = useCallback(() => {
@@ -154,43 +180,77 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   }, [hubspotDealId, relancerChargement]);
 
   /**
-   * Appelée à la fermeture de la popup SSO (AUTH-05). Le backend a persisté la liaison pendant
-   * le callback SSO ; cet appel signé la confirme, puis la carte recharge son contexte.
-   * Aucun re-liage n'est demandé aux requêtes suivantes.
+   * AUTH-05 — demande au backend le lien de connexion à faire ouvrir.
+   *
+   * Le lien porte un jeton à usage unique : il est redemandé à chaque affichage de l'écran de
+   * liage plutôt que mémorisé. L'échec n'affiche pas d'erreur en travers de la carte — l'écran
+   * de liage montre alors qu'aucun lien n'est disponible et invite à réessayer (NFR-06).
    */
-  const finaliserLiaison = useCallback(() => {
+  useEffect(() => {
+    if (!liageRequis) {
+      return;
+    }
+
+    let actif = true;
     void (async () => {
       try {
-        await confirmerLiaison();
+        const liage = await demarrerLiaison();
+        if (actif) {
+          setUrlLiage(liage.url_liage ?? null);
+        }
       } catch (cause) {
-        // Le liage a échoué ou a été refusé. On ne décide rien ici : le rechargement ci-dessous
-        // reproduira l'état réel renvoyé par le backend (`account_link_required` ou contexte
-        // normal). L'incident est en revanche tracé : un liage qui échoue en boucle doit être
-        // diagnosticable sans reproduire le cas.
-        // TODO(Lot 1 — §15.4) : comportement définitif en cas de refus ou d'échec du liage non
-        // tranché (carte bloquée vs lecture minimale). Voir CAHIER_DES_CHARGES.md §15.
-        logger.warn(
-          `[ETIC Docs] liage de compte non confirmé : ${normaliser(cause).code}`,
-        );
+        if (actif) {
+          setUrlLiage(null);
+          logger.warn(
+            `[ETIC Docs] lien de liage indisponible : ${normaliser(cause).code}`,
+          );
+        }
       }
-      recharger();
     })();
-  }, [recharger]);
+
+    return () => {
+      actif = false;
+    };
+  }, [liageRequis, jetonChargement]);
+
+  /**
+   * Appelée quand l'utilisateur déclare revenir du SSO (AUTH-05).
+   *
+   * Rien ici ne suppose que le liage a abouti : l'onglet SSO ne rend pas la main à l'extension,
+   * et c'est le backend — réinterrogé par ce rechargement — qui fait foi. La liaison, elle, a
+   * été écrite au retour du SSO, là où le membre et l'identité HubSpot sont enfin connus
+   * ensemble (`backend/app/auth/liage_carte.py`).
+   *
+   * TODO(Lot 1 — §15.4) : comportement définitif en cas de refus ou d'échec du liage non
+   * tranché (carte bloquée vs lecture minimale). Voir CAHIER_DES_CHARGES.md §15.
+   */
+  const finaliserLiaison = recharger;
 
   const peutEcrire = useMemo(
     () => (contexte?.permissions ?? []).includes(PERMISSION_MANAGE),
     [contexte],
   );
 
+  /** HUB-03 — intervenants du JSON d'étude ; absent ⇒ section vide explicite, pas d'erreur. */
+  const intervenants = useMemo(
+    () => contexte?.json_etude?.payload?.personnes?.intervenants ?? [],
+    [contexte],
+  );
+
   return {
     statut,
     contexte,
-    documents,
+    documentsEtude,
+    documentsTresorerie,
+    intervenants,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
     peutEcrire,
-    liageRequis: erreur?.code === CODE_ACCOUNT_LINK_REQUIRED,
+    liageRequis,
+    // Hors état de liage, aucun lien n'est exposé : un jeton périmé ne doit pas survivre à
+    // l'écran qui l'a demandé.
+    urlLiage: liageRequis ? urlLiage : null,
     recharger,
     lancerResynchronisation,
     finaliserLiaison,

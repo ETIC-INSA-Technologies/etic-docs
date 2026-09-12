@@ -30,6 +30,10 @@ CLE_JETON: Final = "etic_token"
 CLE_MEMBRE_ID: Final = "membre_id"
 CLE_STATE: Final = "sso_state"
 CLE_REDIRECT_URI: Final = "sso_redirect_uri"
+#: Identité HubSpot déposée par `/auth/login?liage=…`, consommée au callback (AUTH-05).
+#: Elle survit volontairement à `ouvrir_session` : c'est *après* l'ouverture de session, quand
+#: le membre est enfin connu, que le liage peut être écrit.
+CLE_LIAGE: Final = "liage_hubspot_user_id"
 
 #: Entropie du `state` anti-CSRF (256 bits).
 OCTETS_STATE: Final = 32
@@ -106,6 +110,33 @@ def ouvrir_session(request: Request, *, jeton: str, membre_id: str) -> None:
     session[CLE_MEMBRE_ID] = membre_id
     session.pop(CLE_STATE, None)
     session.pop(CLE_REDIRECT_URI, None)
+
+
+# --------------------------------------------------------------------------------------
+# Liage de compte depuis la carte (AUTH-05)
+# --------------------------------------------------------------------------------------
+
+
+def memoriser_liage(request: Request, hubspot_user_id: str) -> None:
+    """Dépose l'identité HubSpot du jeton de liage dans la session, le temps du SSO.
+
+    Écrase une tentative précédente : comme pour le `state`, un seul liage est en cours à la
+    fois dans un navigateur donné.
+    """
+    _session(request)[CLE_LIAGE] = hubspot_user_id
+
+
+def consommer_liage(request: Request) -> str | None:
+    """Retire et retourne l'identité HubSpot déposée au login, ou `None`.
+
+    **Usage unique** : la clé est retirée que le liage aboutisse ou non. Un échec (conflit
+    d'association) se rejoue depuis la carte, qui émettra un nouveau jeton — rejouer le même
+    aller-retour SSO ne doit pas réécrire une liaison à l'insu de l'utilisateur.
+    """
+    if not session_disponible(request):
+        return None
+    valeur = request.session.pop(CLE_LIAGE, None)
+    return str(valeur) if valeur else None
 
 
 # --------------------------------------------------------------------------------------

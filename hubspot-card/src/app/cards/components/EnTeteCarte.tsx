@@ -40,8 +40,8 @@ export function EnTeteCarte({
 
       {/* Fraîcheur (MET-08) : date ET provenance, exigées par HUB-04. */}
       <Text variant="microcopy">
-        Dernière synchronisation : {formaterHorodatage(fraicheur?.updated_at)} —{' '}
-        {libelleProvenance(fraicheur?.source)}
+        Dernière synchronisation : {formaterHorodatage(fraicheur?.sync_at)} —{' '}
+        {libelleProvenance(fraicheur?.sync_source)}
       </Text>
 
       <Flex direction="row" gap="small" align="center" wrap="wrap">

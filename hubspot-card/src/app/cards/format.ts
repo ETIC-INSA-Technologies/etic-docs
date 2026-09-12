@@ -83,11 +83,16 @@ export function varianteStatut(
   }
 }
 
-/** Libellé d'un document : nom si présent, sinon type, sinon repli explicite. */
+/**
+ * Libellé d'un document : nom de fichier si présent, sinon code du type, sinon repli explicite.
+ *
+ * Le référentiel des types n'est pas encore servi (ADM-03) : la carte affiche donc le **code**
+ * (`CE`, `FA`…) et non un libellé long, plutôt que d'inventer une traduction que le serveur
+ * seul possède.
+ */
 export function libelleDocument(
-  nom: string | null | undefined,
-  typeLibelle: string | null | undefined,
+  nomFichier: string | null | undefined,
   typeCode: string | null | undefined,
 ): string {
-  return nom || typeLibelle || typeCode || 'Document sans nom';
+  return nomFichier || typeCode || 'Document sans nom';
 }

@@ -172,12 +172,46 @@ jobs:
         run: npm audit --audit-level=high
 
       - name: npm audit (carte HubSpot)
-        # La carte a son propre arbre de dépendances (`@hubspot/ui-extensions`).
-        # L'étape est conditionnée pour ne pas casser tant que le projet
-        # développeur HubSpot n'a pas de lockfile commité.
-        if: hashFiles('hubspot-card/package-lock.json') != ''
-        working-directory: hubspot-card
+        # La carte a son propre arbre de dépendances (`@hubspot/ui-extensions`),
+        # dans le projet développeur HubSpot : le lockfile versionné est celui de
+        # `src/app/cards`, et non celui de `hubspot-card/`, qui n'existe pas.
+        working-directory: hubspot-card/src/app/cards
         run: npm ci && npm audit --audit-level=high
+
+  # ---------------------------------------------------------------------------
+  # 3 bis. Carte HubSpot — lint, format et types (DEP-02)
+  # ---------------------------------------------------------------------------
+  # Troisième composant du dépôt, longtemps absent de la CI : la condition qui
+  # gardait l'étape d'audit visait un lockfile inexistant, donc rien ne tournait.
+  # Une UI Extension n'a pas de suite de tests (aucun exécuteur officiel côté
+  # HubSpot) ; lint et types sont donc les seuls garde-fous automatiques dont elle
+  # dispose, et ils sont désormais bloquants.
+  carte:
+    name: 3 bis · Carte HubSpot (eslint + tsc)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hubspot-card/src/app/cards
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: hubspot-card/src/app/cards/package-lock.json
+
+      - name: Installer la carte
+        run: npm ci
+
+      - name: eslint
+        run: npm run lint
+
+      - name: tsc --noEmit
+        run: npm run typecheck
+
+      - name: prettier --check
+        run: npm run format:check
 
   # ---------------------------------------------------------------------------
   # 4. Frontend — lint et types

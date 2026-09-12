@@ -10,18 +10,21 @@ ou décider d'un droit — les droits viennent de l'introspection, à chaque req
 
 from __future__ import annotations
 
+from html import escape
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.auth import session as session_satellite
-from app.auth.deps import Principal, get_principal
+from app.auth.deps import Principal, SessionDb, get_principal
 from app.auth.etic_members import EticMembersClient
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.schemas.auth import MeOut
 from app.schemas.common import OkResponse
+from app.services import liaisons_compte
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -29,6 +32,40 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 #: envoyé à `/authorize` et celui envoyé à `/sso/token` soient identiques **octet pour
 #: octet** : il est donc construit ici une fois, puis rejoué depuis la session.
 CHEMIN_CALLBACK = "/api/v1/auth/callback"
+
+
+#: Titres et message de la page de retour de liage (AUTH-05). Rédigés ici, une seule fois :
+#: c'est le seul écran HTML servi par l'API, et il ne doit exister qu'en un exemplaire.
+TITRE_LIAGE_OK = "Compte lié"
+TITRE_LIAGE_REFUSE = "Liage refusé"
+MESSAGE_LIAGE_OK = (
+    "Votre compte ETIC Members est maintenant associé à votre utilisateur HubSpot. "
+    "Vous pouvez fermer cet onglet et revenir à la fiche HubSpot."
+)
+
+
+def _page_retour_liage(*, titre: str, message: str) -> HTMLResponse:
+    """Page de retour du liage, affichée dans l'onglet ouvert depuis la carte (AUTH-05).
+
+    Volontairement autonome : aucun script, aucune ressource externe, aucune dépendance à
+    l'admin web — cet onglet peut être fermé aussitôt lu. Le HTML est échappé parce que le
+    message vient d'une `AppError`, donc d'une chaîne applicative : on ne suppose pas de son
+    contenu ce que l'on peut vérifier.
+    """
+    corps = (
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{escape(titre)} — ETIC Docs</title>"
+        # Neutres et accent repris de l'admin (`frontend/src/index.css`, CHA-01) : cette page
+        # est servie par ETIC Docs, dans un onglet — elle doit lui ressembler.
+        "<style>body{font-family:system-ui,sans-serif;margin:0;display:flex;"
+        "min-height:100vh;align-items:center;justify-content:center;background:#f6f7f9;"
+        "color:#101828}main{max-width:32rem;padding:2rem;text-align:center;"
+        "border-top:3px solid #ff7a59;background:#fff;border-radius:8px}"
+        "h1{font-size:1.25rem}p{line-height:1.5;color:#667085}</style></head><body><main>"
+        f"<h1>{escape(titre)}</h1><p>{escape(message)}</p></main></body></html>"
+    )
+    return HTMLResponse(corps)
 
 
 def _redirect_uri() -> str:
@@ -61,9 +98,19 @@ def _destination_apres_connexion(suivant: str | None) -> str:
 async def login(
     request: Request,
     suivant: Annotated[str | None, Query(description="Chemin relatif de retour.")] = None,
+    liage: Annotated[
+        str | None, Query(description="Jeton de liage émis par la carte HubSpot (AUTH-05).")
+    ] = None,
 ) -> RedirectResponse:
-    """302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01)."""
+    """302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01).
+
+    `liage` est présent quand l'utilisateur arrive depuis la carte HubSpot : le jeton est
+    vérifié ici et l'identité HubSpot qu'il scelle est déposée dans la session, où le
+    callback ira la chercher une fois le membre connu (AUTH-05, `auth/liage_carte.py`).
+    """
     redirect_uri = _redirect_uri()
+    if liage:
+        liaisons_compte.memoriser_liage_demande(request, liage)
     state = session_satellite.demarrer_flux_sso(request, redirect_uri=redirect_uri)
     request.session["sso_suivant"] = _destination_apres_connexion(suivant)
 
@@ -79,19 +126,36 @@ async def login(
 )
 async def callback(
     request: Request,
+    db: SessionDb,
     code: Annotated[str, Query(description="Code d'autorisation à usage unique.")],
     state: Annotated[str | None, Query(description="Anti-CSRF émis au login.")] = None,
-) -> RedirectResponse:
+) -> Response:
     """Vérifie le `state`, échange le code serveur-à-serveur, ouvre la session (AUTH-01).
 
     Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide n'est
     même pas soumis à ETIC Members.
+
+    Quand le SSO a été lancé depuis la carte HubSpot, c'est **ici** que le liage se conclut :
+    l'identité HubSpot déposée au login et le membre qui vient de s'authentifier sont enfin
+    connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
+    HubSpot : on lui rend une page de retour, pas une redirection vers l'admin.
     """
     redirect_uri = session_satellite.verifier_state(request, state)
     destination = request.session.pop("sso_suivant", None)
 
     jeton = await EticMembersClient().echanger_code(code, redirect_uri)
     session_satellite.ouvrir_session(request, jeton=jeton.access_token, membre_id=jeton.member.id)
+
+    liage_demande = session_satellite.CLE_LIAGE in request.session
+    if liage_demande:
+        try:
+            liaisons_compte.finaliser_liage(db, request=request, membre_id=jeton.member.id)
+        except AppError as erreur:
+            # Conflit d'association (`DATABASE.md` §4.6) : refusé, jamais écrasé. L'onglet
+            # affiche la cause en clair — un JSON brut dans le navigateur n'aiderait personne.
+            db.rollback()
+            return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
+        return _page_retour_liage(titre=TITRE_LIAGE_OK, message=MESSAGE_LIAGE_OK)
 
     return RedirectResponse(
         _destination_apres_connexion(destination), status_code=status.HTTP_302_FOUND

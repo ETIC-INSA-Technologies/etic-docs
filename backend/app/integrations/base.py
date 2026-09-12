@@ -287,6 +287,7 @@ async def appeler_json(
     chemin: str,
     *,
     service: str,
+    rejouable: bool = True,
     **kw: Any,
 ) -> Any:
     """Appel JSON sortant avec retries bornés — point de passage unique (NFR-06, NFR-07).
@@ -294,6 +295,13 @@ async def appeler_json(
     Rejoue les timeouts, erreurs réseau, `429` et `5xx` (`EXTERNAL_MAX_RETRIES` tentatives
     supplémentaires, backoff exponentiel + jitter, `Retry-After` respecté). Ne rejoue **jamais**
     un `4xx` métier. Toute défaillance sort en `IntegrationError(service=…)`.
+
+    `rejouable=False` désactive le rejeu pour un appel **non idempotent**, c'est-à-dire dont la
+    première tentative a déjà consommé quelque chose côté serveur — typiquement l'échange d'un
+    code SSO à usage unique : ETIC Members brûle le code avant même de vérifier le reste, donc
+    un timeout après consommation suivi d'un rejeu ne peut produire qu'un `invalid_grant`, en
+    masquant la vraie cause et en gaspillant une seconde chance. Un tel appel échoue une fois,
+    proprement, et c'est l'utilisateur qui relance le flux.
     """
     correlation_id = get_correlation_id()
     if correlation_id:
@@ -302,7 +310,7 @@ async def appeler_json(
         entetes.setdefault("X-Request-ID", str(correlation_id))
         kw["headers"] = entetes
 
-    tentatives = 1 + max_retries_externe()
+    tentatives = 1 + max_retries_externe() if rejouable else 1
     try:
         async for tentative in AsyncRetrying(
             stop=stop_after_attempt(tentatives),

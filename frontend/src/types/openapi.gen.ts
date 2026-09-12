@@ -34,6 +34,11 @@ export interface paths {
          *
          *     Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide n'est
          *     même pas soumis à ETIC Members.
+         *
+         *     Quand le SSO a été lancé depuis la carte HubSpot, c'est **ici** que le liage se conclut :
+         *     l'identité HubSpot déposée au login et le membre qui vient de s'authentifier sont enfin
+         *     connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
+         *     HubSpot : on lui rend une page de retour, pas une redirection vers l'admin.
          */
         get: operations["callback_api_v1_auth_callback_get"];
         put?: never;
@@ -54,6 +59,10 @@ export interface paths {
         /**
          * Démarre le SSO ETIC Members
          * @description 302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01).
+         *
+         *     `liage` est présent quand l'utilisateur arrive depuis la carte HubSpot : le jeton est
+         *     vérifié ici et l'identité HubSpot qu'il scelle est déposée dans la session, où le
+         *     callback ira la chercher une fois le membre connu (AUTH-05, `auth/liage_carte.py`).
          */
         get: operations["login_api_v1_auth_login_get"];
         put?: never;
@@ -121,6 +130,9 @@ export interface paths {
         /**
          * Contexte de la carte pour une transaction (HUB-01/05/06)
          * @description État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
+         *
+         *     Lire l'étude d'une transaction reste une lecture d'ETIC Docs : elle exige `eticdocs.read`.
+         *     Un membre lié mais sans droit sur ETIC Docs n'a pas à voir le contenu des études.
          */
         get: operations["contexte_api_v1_carte_contexte_get"];
         put?: never;
@@ -151,7 +163,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/carte/liaison": {
+    "/api/v1/carte/liaison/demarrer": {
         parameters: {
             query?: never;
             header?: never;
@@ -161,15 +173,19 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lie le compte HubSpot au membre après la popup SSO (AUTH-05)
-         * @description Finalise le liage de compte (AUTH-05).
+         * Ouvre un liage de compte et rend le lien de connexion (AUTH-05)
+         * @description Premier temps du liage : rend l'URL que la carte fait ouvrir dans un onglet.
          *
          *     **Pas gardé par `get_principal_carte`** : cette garde lève `account_link_required` quand
-         *     la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. Le
-         *     membre est donc identifié par la session ouverte par la popup SSO, et l'identité HubSpot
-         *     est lue dans la requête *signée* par le service — jamais dans le corps (AUTH-03).
+         *     la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. La
+         *     signature, elle, est vérifiée — c'est elle, et rien d'autre, qui fixe l'identité HubSpot
+         *     scellée dans le jeton (AUTH-03).
+         *
+         *     Aucune session n'est requise, et pour cause : une requête `hubspot.fetch()` est relayée
+         *     par les serveurs de HubSpot et ne porte aucun cookie. C'est tout l'objet du jeton de
+         *     liage (`auth/liage_carte.py`).
          */
-        post: operations["liaison_api_v1_carte_liaison_post"];
+        post: operations["demarrer_liaison_api_v1_carte_liaison_demarrer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -190,10 +206,9 @@ export interface paths {
          * @description TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
          *     voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON à moitié synchronisé.
          *
-         *     La permission est contrôlée ici et non par `require_permission` : la garde de ce routeur
-         *     est `get_principal_carte` (qui porte la vérification de signature), et empiler une
-         *     seconde résolution de principal ferait vérifier la signature deux fois. Le contrôle
-         *     reste **côté serveur** et le 403 porte `required_permission` (AUTH-06).
+         *     La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
+         *     commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
+         *     `required_permission` (AUTH-06).
          */
         post: operations["resynchroniser_api_v1_carte_resynchroniser_post"];
         delete?: never;
@@ -573,6 +588,7 @@ export interface components {
          * @description Contexte affiché par la carte pour une transaction (HUB-01, HUB-03 à HUB-06).
          */
         CarteContexteOut: {
+            ecart_numero?: components["schemas"]["EcartNumeroOut"] | null;
             etude?: components["schemas"]["EtudeOut"] | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
@@ -581,6 +597,8 @@ export interface components {
             lien_admin?: string | null;
             /** Message */
             message?: string | null;
+            /** Permissions */
+            permissions?: string[];
         };
         /**
          * CarteDocumentsOut
@@ -611,12 +629,18 @@ export interface components {
             tresorerie?: components["schemas"]["DocumentOut"][];
         };
         /**
-         * CarteLiaisonIn
-         * @description Finalisation du liage de compte après la popup SSO (AUTH-05).
+         * CarteLiageOut
+         * @description Lien de connexion rendu à la carte pour lier le compte (AUTH-05).
+         *
+         *     La carte l'ouvre dans un **onglet** : le SSO n'est pas embarquable en iframe (ETIC Members
+         *     sert `frame-ancestors 'none'`, Google refuse d'être framé, et la session ETIC Members vit
+         *     dans un `localStorage` partitionné dans une iframe tierce). L'URL porte le jeton de liage
+         *     à usage unique (`auth/liage_carte.py`) : elle est nominative et périssable, donc
+         *     reconstruite à chaque affichage de l'écran de liage plutôt que mise en dur dans la carte.
          */
-        CarteLiaisonIn: {
-            /** Hubspot Deal Id */
-            hubspot_deal_id?: string | null;
+        CarteLiageOut: {
+            /** Url Liage */
+            url_liage: string;
         };
         /**
          * CarteResynchronisationIn
@@ -725,6 +749,21 @@ export interface components {
              * @enum {string}
              */
             statut: "brouillon" | "envoye" | "signe";
+        };
+        /**
+         * EcartNumeroOut
+         * @description Écart entre le numéro enregistré et celui que désigne le nom actuel (MET-15).
+         *
+         *     Présent **uniquement** en cas d'écart : `null` veut dire « aucun écart constaté », et non
+         *     « vérification impossible » — un contrôle qui n'a pas pu aboutir n'affirme rien
+         *     (`services/etudes.py::ecart_numero_transaction`). Signalé, jamais corrigé : renuméroter
+         *     casserait les dossiers Drive et les documents déjà rattachés.
+         */
+        EcartNumeroOut: {
+            /** Numero Derive */
+            numero_derive: string;
+            /** Numero En Base */
+            numero_en_base: string;
         };
         /**
          * ElementClient
@@ -1439,13 +1478,14 @@ export type SchemaBalisesRemplacementIn = components['schemas']['BalisesRemplace
 export type SchemaBodyImporterDocumentApiV1DocumentsPost = components['schemas']['Body_importer_document_api_v1_documents_post'];
 export type SchemaCarteContexteOut = components['schemas']['CarteContexteOut'];
 export type SchemaCarteDocumentsOut = components['schemas']['CarteDocumentsOut'];
-export type SchemaCarteLiaisonIn = components['schemas']['CarteLiaisonIn'];
+export type SchemaCarteLiageOut = components['schemas']['CarteLiageOut'];
 export type SchemaCarteResynchronisationIn = components['schemas']['CarteResynchronisationIn'];
 export type SchemaContactHubSpot = components['schemas']['ContactHubSpot'];
 export type SchemaContexteEtude = components['schemas']['ContexteEtude'];
 export type SchemaDates = components['schemas']['Dates'];
 export type SchemaDocumentOut = components['schemas']['DocumentOut'];
 export type SchemaDocumentStatutIn = components['schemas']['DocumentStatutIn'];
+export type SchemaEcartNumeroOut = components['schemas']['EcartNumeroOut'];
 export type SchemaElementClient = components['schemas']['ElementClient'];
 export type SchemaEntrepriseHubSpot = components['schemas']['EntrepriseHubSpot'];
 export type SchemaErrorBody = components['schemas']['ErrorBody'];
@@ -1654,6 +1694,8 @@ export interface operations {
             query?: {
                 /** @description Chemin relatif de retour. */
                 suivant?: string | null;
+                /** @description Jeton de liage émis par la carte HubSpot (AUTH-05). */
+                liage?: string | null;
             };
             header?: never;
             path?: never;
@@ -2026,18 +2068,14 @@ export interface operations {
             };
         };
     };
-    liaison_api_v1_carte_liaison_post: {
+    demarrer_liaison_api_v1_carte_liaison_demarrer_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CarteLiaisonIn"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -2045,7 +2083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OkResponse"];
+                    "application/json": components["schemas"]["CarteLiageOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

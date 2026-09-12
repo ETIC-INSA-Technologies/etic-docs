@@ -209,7 +209,10 @@ Codes métier stables (anglais, machine) :
 | `study_number_mismatch` | 409 | MET-15 — écart entre numéro dérivé et numéro en base |
 | `json_schema_invalid` | 422 | MET-07 |
 | `invalid_status_transition` | 409 | DATA-03 |
-| `account_link_required` | 401 | AUTH-05 — la carte doit proposer la popup SSO |
+| `account_link_required` | 401 | AUTH-05 — la carte doit proposer le liage SSO |
+| `account_disabled` | 403 | AUTH-06 — le compte ETIC Members lié est désactivé |
+| `account_alumni` | 403 | AUTH-06 — le compte lié est celui d'un ancien membre |
+| `account_link_stale` | 409 | AUTH-06 — la liaison désigne un membre inconnu d'ETIC Members |
 | `external_service_unavailable` | 502 | NFR-06 |
 
 `schemas/common.py` fournit `Paginated[T] = { items, total, limit, offset }`, `OkResponse`, et le
@@ -343,9 +346,35 @@ async def get_principal_carte(request: Request, db: Session) -> Principal: ...
 `get_principal_carte` : (1) vérifie la signature ; (2) résout le `hubspot_user_id` ; (3) cherche la
 `liaison_compte` ; (4) à défaut, tente le **rapprochement par email** (AUTH-04) via l'annuaire
 (`hubspot_id` ou `email`) et persiste la liaison, `methode="rapprochement_email"` ; (5) à défaut,
-lève `account_link_required` (401) — la carte propose alors la popup SSO (AUTH-05, liage
+lève `account_link_required` (401) — la carte propose alors le liage SSO (AUTH-05, liage
 `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06).
 Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at` est rafraîchi.
+
+> **Identité et droits sont deux choses distinctes (AUTH-06).** Les droits de la carte viennent de
+> `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4), lu avec les **seuls** identifiants
+> d'application ; l'identité, elle, vient de la signature HubSpot et de la liaison de compte.
+> Cette route « dit quels droits a ce membre », pas « ce membre est bien celui qui vous parle » —
+> la documentation d'ETIC Members insiste sur ce point, et le confondre serait une faille.
+> Il n'y a **qu'un seul chemin** : une requête de carte ne porte jamais de jeton utilisateur, et
+> le jeton obtenu au liage n'est pas conservé (il expire en une heure, sans rafraîchissement).
+> Cache mémoire de 30 s par membre, qui borne le délai de révocation comme le fait l'introspection
+> côté admin. Une panne sort en `502`, **jamais** en droits vides.
+
+> **Décision — statut du membre lié.** Le rapprochement AUTH-04 interroge l'annuaire avec
+> `status="all"` : un membre `disabled` ou `alumni` peut donc être lié, et c'est à sa première
+> requête que son statut est vu (`status` fait partie de la réponse des droits).
+>
+> - `disabled` → refus `account_disabled` (403). Le contrat en fait un `200` avec
+>   `permissions: []`, précisément pour que le satellite affiche « compte désactivé » plutôt
+>   qu'un écran qui ressemble à une panne.
+> - `alumni` → refus `account_alumni` (403). Le contrat laisse le choix au satellite ; ETIC Docs
+>   **refuse** : un ancien membre n'a pas vocation à agir sur les études d'ETIC. Code distinct de
+>   `disabled`, parce que le message à afficher n'est pas le même.
+> - Tout autre statut → refus. Un statut inconnu ne vaut pas « actif » : on ne suppose pas.
+>
+> Un membre supprimé d'ETIC Members alors qu'une liaison le désigne encore donne un `404` amont,
+> traduit en `account_link_stale` (409) : ni une panne (le rejeu ne corrigerait rien), ni un
+> défaut de droit, mais une incohérence entre les deux systèmes, qu'un administrateur tranche.
 
 > **Identité HubSpot — tranché, détaillé dans `INTEGRATIONS.md` §1.4** : elle est lue dans la
 > **query string** (`userId`, `portalId`, `userEmail`), que HubSpot ajoute lui-même à chaque appel
@@ -353,6 +382,37 @@ Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at
 > l'extension choisit elle-même n'est pas une identité. Le module garde son point d'extraction
 > unique (`auth/hubspot_signature.py::extraire_identite_hubspot`). Aucun repli permissif n'est
 > codé.
+
+> **Mécanisme du liage — un jeton à usage unique, jamais un cookie (AUTH-05).** Les deux moitiés
+> du liage n'arrivent pas par le même canal : l'identité HubSpot n'existe que sur une requête
+> signée, relayée par les serveurs de HubSpot et donc **sans cookie** ; le membre ETIC Members
+> n'existe que dans la session ouverte par le SSO, dans le navigateur. Aucune requête ne porte
+> les deux, et faire dépendre le liage d'un cookie sur une requête signée donne un `401` par
+> construction. Le pont est un jeton signé, court (15 min), émis par `POST
+> /carte/liaison/demarrer` — donc sur une requête **dont la signature a déjà fixé l'identité
+> HubSpot** —, déposé dans la session par `/auth/login?liage=…`, et **consommé** par
+> `/auth/callback`, où le membre vient d'être authentifié : c'est là, et seulement là, que la
+> liaison est écrite (`auth/liage_carte.py`). La clé de session est retirée à la consommation ;
+> rejouer un aller-retour SSO ne relie rien. Le callback rend alors une page de retour au lieu
+> de rediriger vers l'admin : l'utilisateur est dans un onglet ouvert depuis HubSpot.
+
+> **Décision — le liage s'ouvre dans un onglet, jamais dans une iframe (AUTH-05).** Le SSO
+> ETIC Members n'est pas embarquable : ETIC Members sert `frame-ancestors 'none'`, Google refuse
+> d'être framé, et la session ETIC Members vit en `localStorage`, partitionné dans une iframe
+> tierce. Les trois points sont structurels — aucune évolution du SSO côté serveur ne les lève.
+> La carte ouvre donc `/api/v1/auth/login` dans un onglet du navigateur (`Link` externe) et
+> **n'utilise pas `openIframeModal`**, qui n'aurait affiché qu'une page vide. Conséquence
+> assumée : l'onglet ne rend pas la main à l'extension, c'est l'utilisateur qui signale son
+> retour, et le backend réinterrogé qui fait foi — la carte n'a jamais supposé que le liage avait
+> abouti.
+
+> **Décision — l'écart de numéro est constaté à la lecture, jamais corrigé (MET-15).** Le nom de
+> la transaction n'est pas stocké : `GET /carte/contexte` le relit dans HubSpot (INT-01) et
+> compare le numéro qu'il désigne à celui de l'étude. Le contrôle est **non levant** : HubSpot
+> indisponible ou nom non conforme (MET-14) ⇒ `ecart_numero` reste `null`, l'incident est
+> journalisé, et la carte reste lisible (NFR-06). « Je ne sais pas » se dit en n'affichant rien,
+> jamais en affirmant « aucun écart ». Aucune renumérotation automatique : elle casserait les
+> dossiers Drive et les documents déjà rattachés.
 
 Ce qui **n'est jamais** fait : login local, mot de passe, RBAC local, table miroir des membres,
 stockage des permissions en base, secret d'application côté navigateur, CORS sur `/api/ext/v1`.
@@ -370,11 +430,16 @@ class IntegrationError(Exception):
 def client_http(*, base_url: str, headers: dict[str, str] | None = None) -> httpx.AsyncClient:
     """Timeout depuis EXTERNAL_TIMEOUT_SECONDS — aucun appel externe sans timeout (NFR-07)."""
 
-async def appeler_json(client, methode, chemin, *, service: str, **kw) -> Any:
+async def appeler_json(client, methode, chemin, *, service: str,
+                       rejouable: bool = True, **kw) -> Any:
     """Retries (tenacity) sur timeout, erreurs réseau, 429 et 5xx : backoff exponentiel + jitter,
     EXTERNAL_MAX_RETRIES tentatives, respect de Retry-After. Jamais de retry sur 4xx métier.
     Traduit toute défaillance en IntegrationError(service=…) → AppError('external_service_unavailable',
-    502) au bord, pour un état dégradé lisible et sans corruption (NFR-06)."""
+    502) au bord, pour un état dégradé lisible et sans corruption (NFR-06).
+
+    rejouable=False : appel NON IDEMPOTENT, une seule tentative. Seul POST /sso/token l'utilise —
+    ETIC Members brûle le code d'autorisation dès la première tentative, volontairement, donc un
+    rejeu après timeout ne pourrait rendre qu'un invalid_grant masquant la vraie panne."""
 ```
 
 | Module | Rôle | Exigences |

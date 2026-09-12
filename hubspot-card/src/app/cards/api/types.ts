@@ -1,21 +1,25 @@
 /**
- * Contrat ATTENDU des endpoints `/api/v1/carte/*`.
+ * Contrat des endpoints `/api/v1/carte/*`, **tel que le backend le sert**.
  *
- * ⚠ La source de verite du contrat est l'OpenAPI genere par FastAPI (`/docs`), cf.
- * CAHIER_DES_CHARGES.md §1 et ARCHITECTURE.md §7. Ce fichier en est le *miroir cote carte* :
- * il existe uniquement parce qu'une UI Extension est compilee separement du backend et ne peut
- * pas deriver ses types de l'OpenAPI comme le fait l'admin web (ARCHITECTURE.md §8).
+ * La source de verite est l'OpenAPI genere par FastAPI (`/docs`), cf. CAHIER_DES_CHARGES.md §1
+ * et ARCHITECTURE.md §7. Ce fichier en est le *miroir cote carte* : il existe uniquement parce
+ * qu'une UI Extension est compilee separement du backend et ne peut pas deriver ses types de
+ * l'OpenAPI comme le fait l'admin web (ARCHITECTURE.md §8).
+ *
+ * **Un miroir derive.** C'est arrive, et aucune suite ne l'a signale : la carte lisait des champs
+ * que l'API n'a jamais servis. Le garde-fou est cote backend, `tests/test_contrat_carte.py` :
+ * il echoue si un champ decrit ici disparait du contrat. Toute modification de ce fichier va
+ * donc **de pair** avec ce test, dans le meme commit.
  *
  * Regle de lecture appliquee partout dans la carte : **tout champ est lu defensivement**. Un
  * champ absent ou nul degrade l'affichage (mention « non renseigne », section vide explicite),
  * il ne casse jamais le rendu — NFR-06 exige un etat degrade lisible, jamais un ecran vide.
- *
- * TODO(Lot 1) : aligner ces types avec l'OpenAPI reel des que les routeurs `api/v1/carte/*`
- * sont ecrits, et supprimer toute divergence dans le meme commit (ARCHITECTURE.md §13).
  */
 
 /** Codes d'erreur metier stables du backend (ARCHITECTURE.md §3.3). */
 export const CODE_ACCOUNT_LINK_REQUIRED = 'account_link_required';
+export const CODE_ACCOUNT_DISABLED = 'account_disabled';
+export const CODE_ACCOUNT_ALUMNI = 'account_alumni';
 export const CODE_INVALID_DEAL_NAME = 'invalid_deal_name';
 export const CODE_STUDY_NUMBER_MISMATCH = 'study_number_mismatch';
 export const CODE_EXTERNAL_SERVICE_UNAVAILABLE = 'external_service_unavailable';
@@ -35,15 +39,19 @@ export interface EnveloppeErreur {
   };
 }
 
-/** Metadonnees de fraicheur du JSON d'etude (MET-08, affichees par HUB-04). */
+/**
+ * Fraicheur du JSON d'etude (`FraicheurOut`, MET-08/MET-10), affichee par HUB-04.
+ * `sync_source` vaut `hubspot` ou `admin` (ARCHITECTURE.md §3.6, SYNC_SOURCES).
+ */
 export interface Fraicheur {
-  /** Horodatage ISO 8601 de la derniere synchronisation ou edition. */
-  updated_at?: string | null;
-  /** Provenance : `hubspot` | `admin` (ARCHITECTURE.md §3.6, SYNC_SOURCES). */
-  source?: string | null;
+  sync_at?: string | null;
+  sync_source?: string | null;
+  age_secondes?: number | null;
+  /** `true` si l'age depasse le seuil de fraicheur applique (MET-10). */
+  perimee?: boolean | null;
 }
 
-/** Etude rattachee a la transaction. `null` cote reponse = transaction sans etude (HUB-06). */
+/** Etude rattachee a la transaction (`EtudeOut`). */
 export interface EtudeCarte {
   /** Identifiant interne ETIC Docs — cible du lien profond HUB-05. */
   id: number | string;
@@ -52,69 +60,103 @@ export interface EtudeCarte {
   hubspot_deal_id?: string | null;
 }
 
+/** Personne du bloc Personnes du JSON d'etude (`Personne`, MET-11, NFR-05). */
+export interface PersonneEtude {
+  /**
+   * **Seul champ servi**, et c'est voulu : ETIC Docs ne replique pas les fiches CRM
+   * (DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section HUB-03.
+   */
+  hubspot_contact_id?: string | null;
+}
+
+/** Bloc Personnes du JSON d'etude (`Personnes`, §5.4.5). */
+export interface PersonnesEtude {
+  intervenants?: PersonneEtude[] | null;
+  clients?: PersonneEtude[] | null;
+}
+
 /**
- * Ecart entre le numero derive du nom de la transaction et le numero enregistre (MET-15).
- * Signale, jamais corrige automatiquement : la renumerotation releve d'une action `manage`.
+ * JSON d'etude (`EtudeJsonV1`) — la carte n'en lit que ce qu'elle affiche.
+ * Le reste du payload existe cote serveur et n'a pas a etre decrit ici.
+ */
+export interface PayloadEtude {
+  personnes?: PersonnesEtude | null;
+}
+
+/** Ligne de JSON d'etude servie par l'API (`EtudeJsonOut`). */
+export interface JsonEtude {
+  payload?: PayloadEtude | null;
+  fraicheur?: Fraicheur | null;
+}
+
+/**
+ * Ecart entre le numero enregistre et celui que designe le nom actuel de la transaction
+ * (`EcartNumeroOut`, MET-15). `null` veut dire « aucun ecart constate » — pas « verification
+ * impossible » : un controle qui n'aboutit pas n'affirme rien.
  */
 export interface EcartNumero {
-  numero_base?: string | null;
+  numero_en_base?: string | null;
   numero_derive?: string | null;
 }
 
-/**
- * Intervenant issu du bloc Personnes du JSON d'etude (HUB-03, MET-11).
- * Affichage volontairement minimal : le contenu au-dela est un point ouvert (§15.2).
- */
-export interface IntervenantCarte {
-  /** Obligatoire cote schema (MET-11) ; lu defensivement ici. */
-  hubspot_contact_id?: string | null;
-  nom?: string | null;
-}
-
-/** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=`. */
+/** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=` (`CarteContexteOut`). */
 export interface ContexteCarte {
+  hubspot_deal_id?: string | null;
   /** `null` : la transaction n'est associee a aucune etude ETIC Docs (HUB-06). */
   etude?: EtudeCarte | null;
-  fraicheur?: Fraicheur | null;
+  /** `null` : l'etude n'a pas encore de JSON, ou il n'y a pas d'etude. */
+  json_etude?: JsonEtude | null;
+  lien_admin?: string | null;
   /**
    * Droits du compte ETIC Members associe (AUTH-06). Sert UNIQUEMENT a masquer les actions
    * d'ecriture : le serveur fait autorite (ARCHITECTURE.md §5.1). Absent => aucune action
    * d'ecriture affichee (defaut ferme).
    */
   permissions?: string[] | null;
-  intervenants?: IntervenantCarte[] | null;
   /** Present uniquement en cas d'ecart de numero (MET-15). */
   ecart_numero?: EcartNumero | null;
+  /** Message d'etat vide, a afficher tel quel quand `etude` est `null` (HUB-06). */
+  message?: string | null;
 }
-
-/** Famille de document (ARCHITECTURE.md §3.6, FAMILLES_DOCUMENT). */
-export type FamilleDocument = 'contractuel' | 'tresorerie' | 'autre';
 
 /** Statut de document (DATA-03, valeurs stockees en ASCII sans accent). */
 export type StatutDocument = 'brouillon' | 'envoye' | 'signe';
 
-/** Document reference dans ETIC Docs (HUB-01, HUB-02 ; INT-04 : le fichier vit sur le Drive). */
+/** Document reference dans ETIC Docs (`DocumentOut` ; INT-04 : le fichier vit sur le Drive). */
 export interface DocumentCarte {
   id: number | string;
-  nom?: string | null;
+  nom_fichier?: string | null;
   /** Code du type : CE, CC, BC, FA, FI, FS… (MET-04). */
   type_code?: string | null;
-  type_libelle?: string | null;
-  famille?: FamilleDocument | string | null;
   statut?: StatutDocument | string | null;
   /** Lien d'ouverture Drive (INT-04). `null` => pas de lien affiche, pas d'erreur. */
   lien_drive?: string | null;
+  etude_numero?: string | null;
 }
 
-/** Reponse paginee du backend (ARCHITECTURE.md §3.3, `Paginated[T]`). */
-export interface Paginated<T> {
-  items?: T[] | null;
+/**
+ * Reponse de `GET /api/v1/carte/documents` (`CarteDocumentsOut`).
+ *
+ * **La repartition par famille est faite par le serveur**, a partir du referentiel des types
+ * (DATABASE.md §4.3) : la carte n'applique aucune heuristique sur le nom de fichier. Section
+ * « Documents d'etude » = `contractuels` + `autres` (HUB-01) ; « Gestion tresorerie » =
+ * `tresorerie` (HUB-02).
+ */
+export interface DocumentsCarte {
+  contractuels?: DocumentCarte[] | null;
+  tresorerie?: DocumentCarte[] | null;
+  autres?: DocumentCarte[] | null;
   total?: number | null;
-  limit?: number | null;
-  offset?: number | null;
+  message?: string | null;
 }
 
-/** Reponse de `POST /api/v1/carte/resynchroniser` (HUB-04, MET-09). */
-export interface ResultatResynchronisation {
-  fraicheur?: Fraicheur | null;
+/** Reponse de `POST /api/v1/carte/resynchroniser` (`EtudeJsonOut`, HUB-04, MET-09). */
+export type ResultatResynchronisation = JsonEtude;
+
+/**
+ * Reponse de `POST /api/v1/carte/liaison/demarrer` (`CarteLiageOut`, AUTH-05).
+ * L'URL porte un jeton a usage unique : elle est nominative et perissable, jamais mise en dur.
+ */
+export interface LiageCarte {
+  url_liage?: string | null;
 }

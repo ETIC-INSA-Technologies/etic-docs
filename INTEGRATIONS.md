@@ -236,7 +236,38 @@ Points d'attention propres à ETIC Docs :
   droit. Les deux permissions d'ETIC Docs sont `eticdocs.manage` et `eticdocs.read` (AUTH-02), et
   elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs.
 
-### 2.3 Annuaire (AUTH-07)
+### 2.3 Droits d'une requête de carte (AUTH-06)
+
+Contrat : `AUTHENTICATION.md` §4. Une requête `hubspot.fetch()` est signée par HubSpot mais ne
+transporte **ni cookie ni jeton utilisateur** ; ETIC Docs connaît pourtant le membre, dont il a
+persisté l'identifiant au liage (`liaisons_compte`). Ce qui lui manque, ce sont les droits.
+
+```
+GET /api/ext/v1/authz/permissions?member_id=<uuid>
+X-Application-Code / X-Application-Secret — et rien d'autre
+→ { member_id, status, permissions, is_superadmin }
+```
+
+- **Aucun `Authorization`** n'est envoyé : c'est toute la raison d'être de cette route, et le
+  jeton obtenu au liage n'est pas conservé (il expire en une heure, sans rafraîchissement).
+- **Cette route n'authentifie personne.** Elle dit quels droits a ce membre, pas que c'est bien
+  lui qui parle. L'identité vient de la signature HubSpot et de la liaison ; les droits viennent
+  d'ici. Les deux sont distincts, et les confondre serait une faille, pas un raccourci.
+- **`status` fait partie du contrat**, ce qui évite un second appel. Le rapprochement AUTH-04
+  cherche avec `status="all"` : un membre `disabled` ou `alumni` **peut** donc être lié, et c'est
+  ici qu'il est arrêté. `disabled` → `account_disabled`, `alumni` → `account_alumni` (décision
+  d'ETIC Docs, `ARCHITECTURE.md` §5.1) ; deux codes distincts pour deux messages distincts.
+- **Un `disabled` est un `200` avec `permissions: []`**, pas une erreur : la carte doit pouvoir
+  dire « compte désactivé » plutôt que ressembler à une panne.
+- **`404` → `account_link_stale` (409)**, pas un `502` : le `member_id` vient de notre propre
+  table, donc un membre inconnu signale une liaison orpheline, qu'un rejeu ne corrigerait pas.
+- **Cache mémoire de 30 s par membre**, comme le recommande le contrat : un rendu de carte fait
+  deux requêtes (`/contexte` et `/documents`) pour un seul appel sortant. ETIC Members plafonne
+  cette route (120 req/min par IP) et dédoublonne ses traces d'audit par (application, membre).
+- **Aucun repli permissif** : une panne sort en `502`, jamais en droits vides. « Service
+  indisponible » et « aucun droit » ne doivent pas se confondre.
+
+### 2.4 Annuaire (AUTH-07)
 
 `backend/app/integrations/annuaire.py` est le **seul module qui parle à l'annuaire**
 (`ARCHITECTURE.md` §6) — aucune autre couche ne refait ces appels :
@@ -252,13 +283,20 @@ Points d'attention propres à ETIC Docs :
 | Scope | Statut pour ETIC Docs | Justification |
 |---|---|---|
 | `eticmembers.directory.read` | **Requis** | Socle des champs annuaire : `id`, `first_name`, `last_name`, `display_name`, `position`, `pole`, `mandate_year`, **`hubspot_id`**. Sert AUTH-07 (dirigeants) et le rapprochement AUTH-04 par `hubspot_id`. |
-| `eticmembers.directory.contact` | **Uniquement si le rapprochement AUTH-04 par email l'exige** | Ouvre `email` et `phone`. AUTH-04 rapproche un utilisateur HubSpot d'un membre ; si le rapprochement peut se faire par `hubspot_id` (déjà couvert par `directory.read`), ce scope **n'est pas demandé**. Il ne l'est que si l'appariement doit passer par l'email. |
+| `eticmembers.directory.contact` | **Requis en l'état du code** | Ouvre `email` et `phone`. `auth/liaison.py::_chercher_membre` essaie `hubspot_id` d'abord, puis **retombe systématiquement sur l'email** quand la première recherche ne donne rien et que la requête porte un `userEmail`. Ce repli n'est pas conditionnel dans le code : tant qu'il existe, le scope est nécessaire, sans quoi AUTH-04 échoue sur tout membre dont `hubspot_id` n'est pas renseigné. |
 
 > **À CONFIRMER — en début de projet.** Le champ `hubspot_id` d'ETIC Members est-il **renseigné et
-> fiable** pour les membres concernés ? S'il l'est, AUTH-04 se fait sans jamais lire d'email et le
-> scope `directory.contact` reste non demandé — c'est le meilleur résultat pour la minimisation
-> (NFR-05) comme pour le moindre privilège (NFR-03). Sinon, le scope contact devient nécessaire.
-> Ce point conditionne la demande de scope : **ne pas demander le scope contact « au cas où »**.
+> fiable** pour les membres concernés ? S'il l'est pour tous, le repli par email peut être retiré
+> du code, et le scope `directory.contact` cesse alors d'être demandé — c'est le meilleur résultat
+> pour la minimisation (NFR-05) comme pour le moindre privilège (NFR-03). **Le scope se retire
+> avec le code, pas avant** : le présenter comme conditionnel alors que le repli est inconditionnel
+> ferait échouer AUTH-04 en production.
+
+**Scope d'autorisation à rattacher à l'application** (`AUTHENTICATION.md` §4) :
+
+| Scope | Statut pour ETIC Docs | Justification |
+|---|---|---|
+| `eticmembers.authz.read` | **Requis** | Ouvre `GET /api/ext/v1/authz/permissions`, **seule** source des droits d'une requête de carte (AUTH-06) : une requête `hubspot.fetch()` est signée mais ne porte ni cookie ni jeton utilisateur, alors que le `membre_id` est connu par la liaison. Sans ce scope, la route répond `403` et **toute** requête de carte échoue en `502` — il n'y a aucun repli. |
 
 Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
 
@@ -392,7 +430,7 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 | ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | 3 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
-| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → scope `eticmembers.directory.contact` requis ou non | Début de projet | §2.3 |
+| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**) | Début de projet | §2.4 |
 | 5 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
 | 6 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
 | 7 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |

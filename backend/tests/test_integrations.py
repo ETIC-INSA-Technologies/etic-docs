@@ -112,6 +112,34 @@ async def test_nfr07_rejeu_borne_par_la_configuration(route, regler_rejeu) -> No
     assert capture.value.service == SERVICE
 
 
+async def test_nfr07_appel_non_idempotent_jamais_rejoue(route, regler_rejeu) -> None:
+    """NFR-07 : `rejouable=False` ⇒ une seule tentative, même sur un `5xx` rejouable.
+
+    Un appel qui a déjà consommé quelque chose côté serveur ne se rejoue pas : la seconde
+    tentative ne pourrait qu'échouer autrement, en masquant la vraie cause.
+    """
+    regler_rejeu(3)
+    route.mock(return_value=httpx.Response(503))
+
+    async with client_http(BASE_HUBSPOT) as http:
+        with pytest.raises(IntegrationError):
+            await appeler_json(http, "GET", CHEMIN, service=SERVICE, rejouable=False)
+
+    assert route.call_count == 1
+
+
+async def test_nfr07_appel_non_idempotent_pas_rejoue_sur_timeout(route, regler_rejeu) -> None:
+    """Le cas qui compte vraiment : un timeout **après** que le serveur a agi."""
+    regler_rejeu(3)
+    route.mock(side_effect=httpx.ReadTimeout("délai dépassé"))
+
+    async with client_http(BASE_HUBSPOT) as http:
+        with pytest.raises(IntegrationError):
+            await appeler_json(http, "GET", CHEMIN, service=SERVICE, rejouable=False)
+
+    assert route.call_count == 1
+
+
 async def test_nfr07_retry_after_respecte(route, regler_rejeu) -> None:
     """NFR-07 : `Retry-After` est une instruction du tiers — elle est lue, pas ignorée."""
     regler_rejeu(1)

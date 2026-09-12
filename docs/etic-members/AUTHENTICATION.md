@@ -1,6 +1,19 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit le même contrat
+> **v1.4.0** — 2026-09-12 · toute `1.4.x` décrit le même contrat
+>
+> Depuis `1.4.0` : **`PATCH /api/ext/v1/me`** (§3.10) — inscrire l'identifiant HubSpot du
+> membre connecté, au nom du membre, une fois. Scope `eticmembers.directory.link`. Additif.
+> Depuis `1.3.0` : **l'URL d'autorisation est servie par l'API** —
+> `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (§3.2). L'ancienne URL
+> `https://admin.etic-insa.com/authorize` fonctionne encore **une version** (elle redirige vers
+> la nouvelle) puis disparaîtra : mettez `ETIC_MEMBERS_AUTHORIZE_URL` à jour.
+> Depuis `1.2.0` : **jetons de rafraîchissement** (§3.8) — `POST /sso/token` rend aussi un
+> `refresh_token` et accepte `grant_type=refresh_token` ; nouveau `POST /sso/revoke` (§3.9).
+> Ajout purement additif : un satellite qui envoie toujours `{code, redirect_uri}` et ignore
+> `refresh_token` fonctionne à l'identique.
+> Depuis `1.1.0` : `GET /api/ext/v1/authz/permissions` (§4) — lire les droits d'un
+> membre avec les seuls identifiants d'application, sans jeton utilisateur.
 
 ETIC Members est la brique centrale d'authentification, d'identité et de droits du SI
 d'ETIC. Une application interne (« satellite ») n'implémente **ni login, ni mots de passe,
@@ -27,6 +40,17 @@ Ce document couvre **l'authentification** : comment une application prouve son i
      externe (SSO comme annuaire).
   2. **L'utilisateur** s'authentifie via le **SSO** (flux code → jeton → introspection).
      Nécessaire uniquement si votre application a des utilisateurs qui se connectent.
+- **Les permissions d'un membre ne nécessitent pas forcément un jeton utilisateur.** Si vous
+  connaissez déjà le `member_id` (mémorisé au liage SSO) mais que la requête en cours ne
+  transporte ni cookie ni Bearer — requête relayée par un tiers : carte CRM, webhook, tâche
+  de fond — utilisez **`GET /api/ext/v1/authz/permissions?member_id=…`** (§4), qui ne demande
+  que les deux en-têtes d'application. N'essayez pas de conserver le jeton obtenu au liage
+  pour l'introspecter plus tard : il expire en une heure, et le jeton de rafraîchissement
+  (§3.8) sert à *continuer la session d'un utilisateur*, pas à lire ses droits en son absence.
+- **La session d'un utilisateur se prolonge sans navigation.** Le jeton d'accès vit une
+  heure ; le `refresh_token` reçu avec lui permet d'en obtenir un nouveau, serveur-à-serveur,
+  pendant 30 jours (§3.8). Rafraîchissez **de façon proactive, sous verrou, une seule fois**
+  — le jeton de rafraîchissement tourne à chaque usage. À la déconnexion, révoquez-le (§3.9).
 - **Appels serveur-à-serveur uniquement.** Le secret d'application ne doit jamais atteindre
   un navigateur. Il n'y a **aucun CORS** sur `/api/ext/v1`, volontairement, et il ne faut
   **jamais** en ajouter.
@@ -95,7 +119,7 @@ client) :
 
 ```
 ETIC_MEMBERS_API=https://auth.etic-insa.com
-ETIC_MEMBERS_AUTHORIZE_URL=https://admin.etic-insa.com/authorize
+ETIC_MEMBERS_AUTHORIZE_URL=https://auth.etic-insa.com/api/v1/auth/sso/authorize
 ETIC_APP_CODE=mon-app
 ETIC_APP_SECRET=<secret affiché à la création>
 ```
@@ -121,17 +145,22 @@ Réponses d'authentification d'application, valables sur **tous** les endpoints 
 ```
 Navigateur                        ETIC Members                        Satellite (backend)
    │ 1. visite le satellite, pas de session
-   │◄─ redirect ────────────────────────────────────────────────────────┤
-   │ 2. GET https://admin.etic-insa.com/authorize?app=mon-app&redirect_uri=…&state=…
-   ├──────────────────────────────►│ (login Google si pas de session ETIC Members)
+   │◄─ redirect ─────────────────────────────────────────────────────────┤
+   │ 2. GET https://auth.etic-insa.com/api/v1/auth/sso/authorize?app=mon-app&redirect_uri=…&state=…
+   ├──────────────────────────────►│ (cookie de session ETIC Members ; sinon détour par le
+   │                               │  login de l'admin, puis retour ici — transparent pour vous)
    │ 3. 302 → https://mon-app…/auth/callback?code=<usage unique, ~60 s>&state=…
    ├────────────────────────────────────────────────────────────────────►│
    │                               │◄─ 4. POST /api/ext/v1/sso/token ────┤
    │                               │   (code + identifiants d'app)       │
    │                               ├─── jeton d'app + profil ───────────►│
-   │ 5. le satellite ouvre SA session (cookie/JWT à lui) ou stocke le jeton
+   │ 5. le satellite ouvre SA session (cookie/JWT à lui) et y garde les DEUX jetons
    │                               │◄─ 6. POST /api/ext/v1/sso/introspect┤ (à chaque requête,
    │                               ├─── identité + permissions ─────────►│  cache 30-60 s max)
+   │                               │◄─ 7. POST /api/ext/v1/sso/token ────┤ (avant exp, ~1 h :
+   │                               │   (grant_type=refresh_token)        │  nouveau jeton d'accès
+   │                               ├─── nouveaux jetons ────────────────►│  + nouveau refresh)
+   │                               │◄─ 8. POST /api/ext/v1/sso/revoke ───┤ (à la déconnexion)
 ```
 
 Points clés :
@@ -142,6 +171,9 @@ Points clés :
 - La **révocation** passe par l'introspection : un membre désactivé (ou une app révoquée)
   est coupé au prochain introspect, même si son jeton n'a pas expiré. C'est pourquoi il faut
   introspecter à chaque requête (cache court toléré) plutôt que de vérifier `exp` soi-même.
+- La **durée** de la session est portée par le jeton de rafraîchissement (§3.8) : le jeton
+  d'accès reste court (~1 h) précisément pour borner un vol ; c'est le rafraîchissement,
+  serveur-à-serveur, qui évite de renvoyer l'utilisateur vers `/authorize` toutes les heures.
 
 ### 3.2 Rediriger vers ETIC Members
 
@@ -149,14 +181,21 @@ Quand l'utilisateur n'a pas de session satellite, générer un `state` aléatoir
 à stocker en session/cookie le temps de l'aller-retour) et rediriger le navigateur :
 
 ```
-https://admin.etic-insa.com/authorize
+https://auth.etic-insa.com/api/v1/auth/sso/authorize
     ?app=mon-app
     &redirect_uri=https://mon-app.etic-insa.com/auth/callback
     &state=<aléatoire>
 ```
 
-ETIC Members authentifie l'utilisateur (Google) si nécessaire, puis redirige vers
-`redirect_uri` avec `code` et `state`.
+C'est un endpoint de l'**API** (une navigation, réponses `302`) : il lit la session ETIC
+Members dans un cookie que le login de l'admin a posé, sans dépendre de l'interface
+d'administration. Si l'utilisateur n'a pas de session, ETIC Members l'envoie se connecter
+(Google) puis le ramène ici de lui-même ; dans tous les cas il finit redirigé vers
+`redirect_uri` avec `code` et `state`. Un `redirect_uri` non enregistré est refusé sur place
+(`400`), jamais redirigé.
+
+> **Transition.** L'ancienne URL `https://admin.etic-insa.com/authorize` (mêmes paramètres)
+> redirige vers la nouvelle et sera retirée à la version suivante.
 
 > Si des informations obligatoires du profil du membre manquent (nom, prénom, téléphone,
 > date de naissance — ou rôle pour un compte fonctionnel), ETIC Members affiche d'abord une
@@ -183,6 +222,8 @@ Réponse `200` :
   "access_token": "<JWT, aud=mon-app, ~1 h>",
   "token_type": "Bearer",
   "expires_in": 3600,
+  "refresh_token": "<opaque, usage unique, ~30 j>",
+  "refresh_expires_in": 2592000,
   "member": {
     "id": "…",
     "email": "ada@etic-insa.com",
@@ -195,7 +236,13 @@ Réponse `200` :
 
 Le code est à **usage unique** : le rejouer (même après un échec) répond `400
 invalid_grant`. Ouvrir ensuite la session **du satellite** (cookie de session, etc.) en y
-associant le `access_token`.
+associant le `access_token` **et** le `refresh_token` — les deux, côté serveur uniquement.
+`grant_type` (`"authorization_code"`) est optionnel : le corps historique `{code,
+redirect_uri}` reste accepté tel quel.
+
+`refresh_token` sert à prolonger la session sans repasser par le navigateur (§3.8) ;
+`refresh_expires_in` est le nombre de secondes avant l'**expiration absolue** de la session
+(30 jours par défaut, jamais prolongée par les rafraîchissements).
 
 ### 3.4 Valider le jeton à chaque requête (introspection)
 
@@ -327,20 +374,212 @@ def require(permission: str):
     return dep
 ```
 
+### 3.8 Rafraîchir la session (jeton de rafraîchissement)
+
+Le jeton d'accès expire au bout d'une heure. Sans rafraîchissement, l'introspection répond
+alors `{"active": false}` et le satellite renvoie l'utilisateur en navigation pleine page
+vers `/authorize` — silencieux si la session ETIC Members est vivante, mais tout travail
+non enregistré côté satellite est perdu. Le `refresh_token` reçu à l'échange évite cela :
+
+```bash
+curl -X POST https://auth.etic-insa.com/api/ext/v1/sso/token \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"grant_type": "refresh_token", "refresh_token": "<refresh_token>"}'
+```
+
+Réponse `200` : **la même forme que l'échange** (§3.3) — un nouveau `access_token`, un
+**nouveau** `refresh_token`, `refresh_expires_in` décompté depuis la connexion initiale, et
+`member`. Remplacez **les deux** jetons dans votre session.
+
+**Le jeton de rafraîchissement tourne à chaque usage.** Le jeton présenté est consommé ;
+seul le nouveau est valable ensuite. Représenter un jeton consommé est traité comme un
+**vol** : toute la chaîne (l'ancien, le nouveau, et les suivants) est révoquée et
+l'utilisateur doit se reconnecter. Deux exceptions, voulues :
+
+- **Fenêtre de grâce de 30 s.** Deux requêtes parallèles d'un même onglet arrivent souvent
+  avec le *même* ancien jeton (elles lisent le même cookie). Pendant 30 s après sa
+  consommation, représenter ce jeton rend **exactement la même réponse** que la première
+  fois (même jeton d'accès, même nouveau `refresh_token`) : aucune des deux ne déconnecte
+  l'utilisateur. Au-delà de 30 s, c'est un rejeu, et la chaîne est révoquée.
+- **La grâce n'est pas une stratégie.** Elle rattrape une course, elle ne remplace pas un
+  verrou. Consigne : **rafraîchir de façon proactive avant `exp`** (par exemple à `exp - 5
+  min`, ou dès qu'une introspection rend `active: false` alors que le rafraîchissement est
+  encore valable), **sous verrou** (un seul rafraîchissement en vol par session : mutex en
+  mémoire, verrou de ligne, ou file), et **une seule fois** par jeton. Ne rafraîchissez
+  jamais « à chaque requête ».
+
+**Ce qui coupe une session.** Le rafraîchissement échoue (`400 invalid_grant`, sans autre
+détail — la raison est dans l'audit d'ETIC Members) quand le jeton est inconnu, expiré,
+révoqué, émis pour une autre application, rejoué hors grâce ; quand le membre est désactivé ;
+et quand il s'est **déconnecté d'ETIC Members** (« Se déconnecter » dans l'admin invalide
+toutes ses sessions, satellites comprises). Réaction : détruire la session satellite et
+repasser par `/authorize`. L'introspection (§3.4) ne change pas : elle reste le point de
+révocation à chaque requête, et le rafraîchissement ne la remplace pas.
+
+**Durée.** Une session satellite dure au plus 30 jours après la connexion initiale
+(`refresh_expires_in`), quel que soit le nombre de rafraîchissements — aligné sur « rester
+connecté » de l'admin. Ensuite : `/authorize`.
+
+### 3.9 Se déconnecter (révocation)
+
+À la déconnexion de l'utilisateur côté satellite, révoquez la chaîne de rafraîchissement
+(RFC 7009) :
+
+```bash
+curl -X POST https://auth.etic-insa.com/api/ext/v1/sso/revoke \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"token": "<refresh_token>"}'
+```
+
+Réponse : **toujours `200`**, que le jeton soit valide, inconnu, expiré ou déjà révoqué —
+l'endpoint n'est pas un oracle. Un jeton d'une autre application est ignoré. Le jeton
+d'accès en cours reste techniquement valide jusqu'à son `exp` (au plus une heure) : détruisez
+la session satellite dans le même geste.
+
+### 3.10 Après l'échange : inscrire l'identifiant HubSpot du membre
+
+Si votre application connaît l'**identifiant d'utilisateur HubSpot** de la personne qui vient
+de se connecter (le `userId` des requêtes signées d'une carte CRM), inscrivez-le dans
+l'annuaire au moment du liage : le rapprochement par `hubspot_id`
+(`DIRECTORY_API.md`, `?hubspot_id=`) devient alors réel pour tous les satellites, et vous
+pouvez abandonner le rapprochement par e-mail — donc le scope
+`eticmembers.directory.contact`.
+
+```bash
+curl -X PATCH https://auth.etic-insa.com/api/ext/v1/me \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  -H "Authorization: Bearer <access_token du membre>" \
+  -H "Content-Type: application/json" \
+  -d '{"hubspot_id": "83871199"}'
+```
+
+**Modèle d'autorité, en deux phrases.** `hubspot_id` est une clé de rapprochement
+d'identité : celui qui la contrôle décide à quel membre un utilisateur HubSpot est attribué,
+donc de ses droits dans tout satellite qui parle à HubSpot. L'écriture se fait donc **au nom
+du membre, sur sa propre fiche, avec son jeton utilisateur** — l'autorité vient de sa session
+SSO, jamais du seul secret d'application (aucune route n'écrit ce champ avec les seuls
+identifiants d'application) — et le scope **`eticmembers.directory.link`** atteste que votre
+application est autorisée à relayer une identité HubSpot. Les deux conditions, pas l'une ou
+l'autre. C'est le seul moment où vous disposez de ce jeton : juste après l'échange du code.
+
+| Réponse | Sens | Ce que le satellite fait |
+|---|---|---|
+| `200` (fiche à jour, forme de `GET /me`) | écrit — ou déjà égal (idempotent, aucun effet) | rien |
+| `409` `details.reason = hubspot_id_already_set` | ce membre porte déjà une **autre** valeur ; **jamais écrasée** | continuer sans lier ; un administrateur ETIC Members tranche |
+| `409` `details.reason = hubspot_id_taken` | un **autre** membre porte déjà cette valeur ; anomalie | continuer sans lier ; signaler |
+| `403` | application sans le scope, ou compte fonctionnel (champ réservé aux personnes), ou membre désactivé | — |
+| `422` | format invalide : l'identifiant d'utilisateur HubSpot est **numérique** ; jamais un identifiant de contact ni un e-mail | corriger l'appel |
+| `401` | jeton utilisateur absent, expiré, ou émis pour une autre application | relancer `/authorize` |
+
+Chaque écriture est journalisée dans l'audit d'ETIC Members avec **les deux acteurs** (le
+membre et votre application) ; les refus `409` aussi — un conflit d'identifiants est une
+anomalie qu'un administrateur doit voir. Le membre ne peut toujours pas saisir cette valeur
+lui-même dans l'admin : elle est *attestée* par HubSpot et *relayée* par vous, pas choisie.
+
 ---
 
-## 4. Contrats (formes des messages)
+## 4. Lire les droits d'un membre sans jeton utilisateur
 
-**`POST /api/ext/v1/sso/token`**
+Certaines requêtes légitimes n'ont **aucun jeton utilisateur à présenter** : une carte CRM
+rendue côté HubSpot, un webhook, une tâche de fond. La requête est signée par le tiers qui
+la relaie, mais elle ne transporte ni cookie ni `Authorization`. Le satellite connaît
+pourtant le membre — il a persisté le `member_id` au moment du liage SSO ; ce qui lui manque,
+ce sont ses **droits**.
+
+```bash
+curl -G https://auth.etic-insa.com/api/ext/v1/authz/permissions \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  --data-urlencode "member_id=8f1c…"
+```
+
+Réponse `200` :
+
+```json
+{
+  "member_id": "8f1c…",
+  "status": "active",
+  "permissions": ["mon-app.stock.read", "mon-app.stock.manage"],
+  "is_superadmin": false
+}
+```
+
+**Aucun `Authorization` n'est envoyé** : les deux en-têtes d'application suffisent. C'est
+toute la raison d'être de cette route.
+
+**Scope requis** : `eticmembers.authz.read`, rattaché à votre application par un
+administrateur ETIC Members (comme les scopes de l'annuaire). Sans ce scope : `403`.
+
+**Le périmètre est le même que partout ailleurs.** Les codes renvoyés sont exactement ceux
+que votre application a le droit de voir : ses propres codes préfixés, plus ceux d'un autre
+préfixe explicitement rattachés à l'application. Un superadministrateur remonte avec
+`is_superadmin: true` et ses permissions **développées** dans cette liste — le wildcard `*`
+n'apparaît jamais. Cette route ne vous dit donc rien des droits du membre ailleurs dans le SI.
+
+**`status` fait partie du contrat**, pour éviter un second appel : si vous avez retrouvé le
+membre via l'annuaire avec `status=all`, vous pouvez refuser un `disabled` ou un `alumni`
+ici même.
+
+| `status` | Réponse | Ce que le satellite doit faire |
+|---|---|---|
+| `active` | `200`, permissions calculées | cas nominal |
+| `alumni` | `200`, permissions calculées | à vous de décider si vous acceptez un ancien membre |
+| `disabled` | `200`, `permissions: []`, `is_superadmin: false` | afficher « compte désactivé » |
+
+Un membre désactivé est délibérément un `200` vide et non un `403` : votre interface doit
+pouvoir l'expliquer à l'utilisateur plutôt que de ressembler à une panne.
+
+**Erreurs** : `401` (en-têtes d'application absents ou faux), `403` (application sans le
+scope, ou révoquée), `404` (`member_id` inconnu), `422` (`member_id` absent ou pas un UUID).
+
+**Cache et débit.** La route est prévue pour être appelée souvent (un rendu de carte = un
+appel) et porte une limite de débit propre ; un cache court côté satellite (30–60 s, comme
+pour l'introspection) reste la bonne pratique. Chaque lecture est journalisée dans l'audit
+d'ETIC Members, dédoublonnée par (application, membre).
+
+**Ce que cette route ne fait pas** : elle **n'authentifie personne**. Elle répond « voici les
+droits de ce membre », pas « ce membre est bien celui qui vous parle ». L'identité de
+l'appelant reste à la charge du satellite (signature HubSpot, session applicative…) ; pour
+authentifier un utilisateur, c'est le SSO (§3).
+
+**Face au rafraîchissement (§3.8).** Les deux ne se recouvrent pas : le rafraîchissement
+*continue la session d'un utilisateur qui s'est authentifié* — il exige le jeton de
+rafraîchissement de cette session, tourne à chaque usage et meurt au logout ; cette route
+*lit les droits d'un membre sans utilisateur présent* — aucun jeton de session, seulement le
+`member_id` que vous avez mémorisé. N'utilisez pas un jeton de rafraîchissement pour rendre
+une carte CRM (il n'est pas fait pour être conservé hors session), ni cette route pour
+authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
+
+---
+
+## 5. Contrats (formes des messages)
+
+**`POST /api/ext/v1/sso/token`** — deux grants, une réponse
 
 | | Champ | Type | Note |
 |---|---|---|---|
-| Requête | `code` | string | le code reçu au callback |
-| | `redirect_uri` | string | **identique octet pour octet** à celui de `/authorize` |
+| Requête | `grant_type` | `"authorization_code"` \| `"refresh_token"` | optionnel ; absent = `authorization_code` (corps historique), ou `refresh_token` si seul `refresh_token` est fourni |
+| | `code` | string | `authorization_code` : le code reçu au callback |
+| | `redirect_uri` | string | `authorization_code` : **identique octet pour octet** à celui de `/authorize` |
+| | `refresh_token` | string | `refresh_token` : le jeton reçu à l'échange ou au dernier rafraîchissement |
 | Réponse `200` | `access_token` | string (JWT) | `aud` = code de l'app |
 | | `token_type` | string | `"Bearer"` |
 | | `expires_in` | int | secondes avant expiration (~3600) |
+| | `refresh_token` | string | opaque, **toujours nouveau** (rotation) — remplace le précédent |
+| | `refresh_expires_in` | int | secondes avant l'expiration **absolue** de la session (≤ 2592000) |
 | | `member` | objet | `{ id, email, display_name, first_name?, last_name? }` — `display_name` toujours présent, cf. §3.5 |
+
+**`POST /api/ext/v1/sso/revoke`**
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `token` | string | le `refresh_token` ; toute sa chaîne est révoquée |
+| Réponse `200` | — | — | toujours `200`, corps vide, quel que soit l'état du jeton |
 
 **`POST /api/ext/v1/sso/introspect`**
 
@@ -350,31 +589,52 @@ def require(permission: str):
 | Réponse `200` | `active` | bool | **seul champ garanti** |
 | | (si `active`) | | `member_id`, `email`, `display_name`, `first_name?`, `last_name?`, `status`, `permissions[]`, `is_superadmin`, `exp`, `app_code` |
 
+**`GET /api/ext/v1/authz/permissions`** (identifiants d'application seuls, cf. §4)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `member_id` | uuid (query) | obligatoire ; non-UUID ou absent → `422` |
+| Réponse `200` | `member_id` | uuid | echo de la requête |
+| | `status` | string | `active` / `alumni` / `disabled` |
+| | `permissions` | string[] | bornées au périmètre de l'application ; vides si `disabled` |
+| | `is_superadmin` | bool | wildcard déjà développé dans `permissions`, jamais `*` |
+
 **`GET /api/ext/v1/me`** → `member_id`, `email`, `display_name`, `first_name?`, `last_name?`,
 `profile_picture_url?`, `status`, `groups[] {code,name}`, `current_mandate?`, `mandates[]`,
 `permissions[]`, `is_superadmin`. Un `mandate` = `{ mandate_year, position {code, name,
 category, is_board}, pole {code, name} }`.
 
+**`PATCH /api/ext/v1/me`** (identifiants d'application + Bearer + scope
+`eticmembers.directory.link`, cf. §3.10)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `hubspot_id` | string | identifiant d'utilisateur HubSpot, chiffres uniquement |
+| Réponse `200` | — | — | la même forme que `GET /me` |
+| `409` | `details.reason` | `hubspot_id_already_set` \| `hubspot_id_taken` | jamais d'écrasement |
+
 ---
 
-## 5. Consignes de sécurité
+## 6. Consignes de sécurité
 
 - **Secret d'application** : uniquement côté serveur, jamais dans un bundle frontend, un
   dépôt git ou un log. Rotation via l'admin en cas de doute.
 - **Jetons** : ne jamais les journaliser ; ne jamais les passer en query string (l'API les
-  refuse). Transport TLS uniquement.
+  refuse). Transport TLS uniquement. Le `refresh_token` vaut une session de 30 jours :
+  côté serveur uniquement, jamais dans un cookie lisible par du script, révoqué à la
+  déconnexion (§3.9).
 - **`state`** : obligatoire, aléatoire, vérifié au callback — c'est l'anti-CSRF du flux.
 - **`redirect_uri`** : la valeur envoyée à `/authorize` et celle envoyée à `/sso/token`
   doivent être identiques octet pour octet.
 - **Ne jamais appeler `/api/ext/v1` depuis un navigateur** : aucun CORS n'est prévu, et une
   telle tentative est le symptôme d'un secret exposé. N'ajoutez jamais d'entrée CORS pour
   cette API.
-- Côté infra, un rate limit (nginx/Traefik `limit_req`) sur `/api/v1/auth/sso/authorize` et
-  `/api/ext/v1/sso/token` est recommandé.
+- Côté infra, un rate limit (nginx/Traefik `limit_req`) sur `/api/v1/auth/sso/authorize`,
+  `/api/ext/v1/sso/token` et `/api/ext/v1/sso/revoke` est recommandé.
 
 ---
 
-## 6. Récapitulatif des erreurs
+## 7. Récapitulatif des erreurs
 
 | Situation | Réponse | Réaction du satellite |
 |---|---|---|
@@ -382,9 +642,18 @@ category, is_board}, pole {code, name} }`.
 | App révoquée (`is_active=false`) | `403` | contacter l'admin ETIC Members |
 | Code expiré / rejoué / d'une autre app / `redirect_uri` différente | `400 invalid_grant` | relancer `/authorize` |
 | Membre désactivé à l'échange | `403` | afficher « compte désactivé » |
-| Jeton invalide/expiré/révoqué à l'introspection | `200 {"active": false}` | purger la session, relancer `/authorize` |
+| Jeton invalide/expiré/révoqué à l'introspection | `200 {"active": false}` | rafraîchir (§3.8) si un `refresh_token` valide est en session, sinon purger la session et relancer `/authorize` |
+| Rafraîchissement refusé (jeton inconnu / expiré / révoqué / d'une autre app / rejoué hors grâce, membre désactivé ou déconnecté) | `400 invalid_grant` | purger la session, relancer `/authorize` |
+| Corps de `/sso/token` incohérent avec le grant (`code` sans `redirect_uri`, `refresh_token` absent…) | `422` | corriger l'appel |
+| `/sso/revoke`, quel que soit le jeton | `200` | rien : détruire la session satellite |
+| `PATCH /me` : le membre porte déjà une autre valeur / la valeur est prise par un autre membre | `409` (`hubspot_id_already_set` / `hubspot_id_taken`) | continuer sans lier ; un admin tranche |
+| `PATCH /me` sans le scope `eticmembers.directory.link`, ou compte fonctionnel | `403` | contacter l'admin ETIC Members / ne pas lier un compte fonctionnel |
+| Application sans le scope `eticmembers.authz.read` | `403` | contacter l'admin ETIC Members |
+| `member_id` inconnu sur `/authz/permissions` | `404` | la liaison locale est périmée : reliez le compte |
+| Membre désactivé sur `/authz/permissions` | `200`, `permissions: []` | afficher « compte désactivé » |
 
 Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
-(sauf l'introspection, toujours `200`). Chaque émission de code, chaque jeton délivré et
-chaque échec sont journalisés dans l'audit d'ETIC Members avec l'application concernée.
+(sauf l'introspection et la révocation, toujours `200`). Chaque émission de code, chaque
+jeton délivré, chaque rafraîchissement, chaque révocation et chaque échec sont journalisés
+dans l'audit d'ETIC Members avec l'application concernée.
 

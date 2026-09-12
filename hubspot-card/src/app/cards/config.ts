@@ -26,20 +26,12 @@ export const BASE_API_CARTE = 'https://docs.etic-insa.com/api/v1/carte';
  */
 export const BASE_ADMIN = 'https://docs.etic-insa.com';
 
-/**
- * Point d'entree SSO ETIC Members ouvert dans la popup de liage de compte (AUTH-05).
- * Le backend genere le `state` anti-CSRF et redirige vers ETIC Members (ARCHITECTURE.md §5.1) :
- * la carte ne connait ni le protocole SSO ni le moindre secret.
- *
- * TODO(Lot 1 - AUTH-05) : confirmer que `permittedUrls.iframe` doit lister, en plus de cette
- * URL, le domaine d'arrivee de la redirection (`admin.etic-insa.com`). La documentation HubSpot
- * decrit `permittedUrls` comme une liste de prefixes autorises sans preciser le traitement des
- * redirections ; les deux domaines sont declares par prudence dans `app-hsmeta.json`.
+/*
+ * Aucune URL de liage ici, volontairement (AUTH-05). Le lien de connexion est **emis par le
+ * backend** a la demande (`POST /carte/liaison/demarrer`) : il porte un jeton a usage unique
+ * qui scelle l'identite HubSpot etablie par la signature. Une URL en dur ne pourrait pas la
+ * porter, et le liage ne peut pas aboutir sans elle — voir `components/EtatLiageRequis.tsx`.
  */
-export const URL_LIAGE_SSO = 'https://docs.etic-insa.com/api/v1/auth/login';
-
-/** Dimensions de la popup SSO (AUTH-05). `openIframeModal` exige une taille explicite. */
-export const TAILLE_POPUP_SSO = { hauteur: 720, largeur: 560 };
 
 /** Droits applicatifs ETIC Members (AUTH-02, ARCHITECTURE.md §3.6). */
 export const PERMISSION_MANAGE = 'eticdocs.manage';

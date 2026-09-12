@@ -20,6 +20,7 @@ from app.auth.hubspot_signature import (
     TOLERANCE_SECONDES,
     verifier_signature_v3,
 )
+from app.core.constants import PERMISSION_READ
 from app.core.errors import AppError
 from app.models import LiaisonCompte
 from tests import BASE_TEST, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
@@ -33,9 +34,16 @@ CHEMIN_RESYNC = "/api/v1/carte/resynchroniser"
 
 
 def test_auth03_signature_valide_traitement_normal(
-    client, entetes_carte, make_liaison, make_etude
+    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude
 ) -> None:
-    """AUTH-03 : signature valide → la requête est servie normalement."""
+    """AUTH-03 : signature valide → la requête est servie normalement.
+
+    Chemin complet et sans raccourci : signature vérifiée, liaison résolue, puis droits lus
+    auprès d'ETIC Members (`/authz/permissions`) — c'est bien `eticdocs.read` qui ouvre la
+    lecture, pas la seule validité de la signature.
+    """
+    transaction_hubspot()
+    droits_carte("M-1", permissions=(PERMISSION_READ,))
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 

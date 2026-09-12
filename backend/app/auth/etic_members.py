@@ -20,6 +20,9 @@ Invariants tenus par ce module :
 - **Jamais** de jeton journalisé, **jamais** de jeton en query string (l'API les refuse).
 - La **révocation passe par l'introspection**, pas par `exp` : cache mémoire de 30 s maximum,
   jamais au-delà de `exp` — ce cache borne le délai de révocation.
+- Deux chemins de résolution des droits, un par surface : l'**introspection** pour la session
+  admin (jeton utilisateur), `/authz/permissions` (§4) pour la **carte**, qui n'en porte aucun.
+  Chacun a son cache de 30 s, et c'est ce cache qui borne le délai de révocation des deux côtés.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import get_settings
-from app.core.errors import AppError, forbidden, unauthenticated
+from app.core.errors import CODE_ACCOUNT_LINK_STALE, AppError, forbidden, unauthenticated
 from app.integrations.base import IntegrationError, appeler_json, client_http
 
 if TYPE_CHECKING:  # pragma: no cover - import de typage uniquement
@@ -50,14 +53,26 @@ EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
 
 CHEMIN_TOKEN: Final = "/api/ext/v1/sso/token"
 CHEMIN_INTROSPECT: Final = "/api/ext/v1/sso/introspect"
+CHEMIN_AUTHZ_PERMISSIONS: Final = "/api/ext/v1/authz/permissions"
 
 #: Plafond du cache d'introspection (`AUTHENTICATION.md` §3.4, `ARCHITECTURE.md` §5.1).
 CACHE_INTROSPECTION_TTL_SECONDES: Final = 30.0
+
+#: Plafond du cache des droits de membre (`AUTHENTICATION.md` §4 : « un cache court côté
+#: satellite, 30-60 s, reste la bonne pratique »). Aligné sur l'introspection : c'est la même
+#: borne de délai de révocation, appliquée à l'autre chemin de résolution des droits.
+CACHE_DROITS_TTL_SECONDES: Final = 30.0
 
 
 # --------------------------------------------------------------------------------------
 # Modèles — reflet exact des contrats de AUTHENTICATION.md §4
 # --------------------------------------------------------------------------------------
+
+
+#: Statuts de membre du contrat (`AUTHENTICATION.md` §4, `MEMBER_STATUSES` côté ETIC Members).
+STATUT_ACTIF: Final = "active"
+STATUT_ALUMNI: Final = "alumni"
+STATUT_DESACTIVE: Final = "disabled"
 
 
 class MembreSSO(BaseModel):
@@ -119,6 +134,31 @@ class Introspection(BaseModel):
     app_code: str | None = None
 
 
+class DroitsMembre(BaseModel):
+    """Réponse `200` de `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4).
+
+    Cette route répond « voici les droits de ce membre », **pas** « ce membre est bien celui
+    qui vous parle » : elle n'authentifie personne. L'identité de l'appelant reste portée par
+    la signature HubSpot et la liaison de compte (`ARCHITECTURE.md` §5).
+
+    Tous les champs sont **requis** : le contrat les garantit sur chaque `200`, y compris pour
+    un membre `disabled` (`permissions: []`, `is_superadmin: false`). Une réponse qui en
+    omettrait un est hors contrat, et c'est ce que doit dire la validation — pas un repli
+    silencieux sur des droits devinés.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    member_id: str
+    #: `active` | `alumni` | `disabled`. Fait partie du contrat pour éviter un second appel :
+    #: le rapprochement d'annuaire cherche avec `status="all"`, c'est ici que le statut est vu.
+    status: str
+    #: Codes **déjà développés** et restreints au périmètre d'ETIC Docs — le wildcard `*` n'y
+    #: apparaît jamais, y compris pour un superadministrateur.
+    permissions: frozenset[str]
+    is_superadmin: bool
+
+
 # --------------------------------------------------------------------------------------
 # Traduction des erreurs — AUTHENTICATION.md §6 → enveloppe d'erreur ETIC Docs (§3.3)
 # --------------------------------------------------------------------------------------
@@ -133,6 +173,10 @@ MESSAGE_SERVICE_INDISPONIBLE: Final = (
 )
 MESSAGE_CONFIG_APPLICATION: Final = (
     "L'accès d'ETIC Docs à ETIC Members est refusé. L'administrateur a été alerté."
+)
+MESSAGE_LIAISON_ORPHELINE: Final = (
+    "Le compte ETIC Members associé à votre utilisateur HubSpot n'existe plus. "
+    "Contactez un administrateur pour rétablir la liaison."
 )
 
 
@@ -168,8 +212,8 @@ def _erreur_configuration(raison: str, *, statut_amont: int | None) -> AppError:
 def traduire_erreur_sso(erreur: IntegrationError, *, contexte: str) -> AppError:
     """Table de correspondance `AUTHENTICATION.md` §6 → enveloppe d'erreur d'ETIC Docs.
 
-    `contexte` vaut `"token"` ou `"introspect"` : le même code HTTP n'a pas le même sens selon
-    l'endpoint appelé. (Les erreurs de l'annuaire sont traduites par
+    `contexte` vaut `"token"`, `"introspect"` ou `"authz"` : le même code HTTP n'a pas le même
+    sens selon l'endpoint appelé. (Les erreurs de l'annuaire sont traduites par
     `integrations/annuaire.py`, qui en est le seul appelant.)
 
     | Situation amont | Réponse amont | Réponse ETIC Docs |
@@ -178,6 +222,7 @@ def traduire_erreur_sso(erreur: IntegrationError, *, contexte: str) -> AppError:
     | Application révoquée | `403` | `external_service_unavailable` 502 + alerte |
     | Code expiré / rejoué / `redirect_uri` différente | `400 invalid_grant` | `unauthenticated` 401, `details.action=relancer_authorize` |
     | Membre désactivé à l'échange | `403` | `forbidden` 403 |
+    | `member_id` inconnu de l'annuaire (`authz`) | `404` | `account_link_stale` 409 |
     | Indisponibilité, timeout, 429, 5xx | — | `external_service_unavailable` 502 |
     """  # noqa: E501
     statut = getattr(erreur, "status", None)
@@ -202,6 +247,18 @@ def traduire_erreur_sso(erreur: IntegrationError, *, contexte: str) -> AppError:
         if vise_application:
             return _erreur_configuration("application_refusee", statut_amont=statut)
         return forbidden(MESSAGE_MEMBRE_DESACTIVE, raison="member_disabled")
+
+    if statut == 404 and contexte == "authz":
+        # Seul `/authz/permissions` a un 404 : le `member_id` que nous lui envoyons vient de
+        # notre propre table de liaisons, donc un 404 dit que la liaison désigne un membre
+        # supprimé d'ETIC Members. Ce n'est pas une panne — la relancer ne changera rien —
+        # et ce n'est pas un défaut de droit : c'est une incohérence à corriger à la main.
+        return AppError(
+            CODE_ACCOUNT_LINK_STALE,
+            MESSAGE_LIAISON_ORPHELINE,
+            http_status=409,
+            details={"raison": "membre_inconnu"},
+        )
 
     return _erreur_service("service_indisponible", statut_amont=statut)
 
@@ -243,6 +300,41 @@ def _ecrire_cache(token: str, introspection: Introspection) -> None:
     if ttl <= 0:
         return
     _cache_introspection[_cle_cache(token)] = (time.monotonic() + ttl, introspection)
+
+
+# --------------------------------------------------------------------------------------
+# Cache des droits de membre — borne le délai de révocation côté carte (AUTHENTICATION.md §4)
+# --------------------------------------------------------------------------------------
+
+# Même rôle que `_cache_introspection`, sur l'autre chemin de résolution des droits : la carte
+# n'a pas de jeton à introspecter, ses droits viennent de `/authz/permissions`. Le cache est au
+# niveau du **module** et non de l'instance : le client est reconstruit à chaque requête, un
+# cache d'instance ne servirait donc jamais — et le délai de révocation ne doit pas dépendre du
+# nombre d'instances.
+#
+# La clé est le `membre_id` en clair, contrairement au cache d'introspection : ce n'est pas un
+# secret réutilisable mais un identifiant que nous stockons déjà en base (`liaisons_compte`).
+_cache_droits: dict[str, tuple[float, DroitsMembre]] = {}
+
+
+def vider_cache_droits() -> None:
+    """Purge le cache des droits de membre (état global — `ARCHITECTURE.md` §11)."""
+    _cache_droits.clear()
+
+
+def _lire_cache_droits(membre_id: str) -> DroitsMembre | None:
+    entree = _cache_droits.get(membre_id)
+    if entree is None:
+        return None
+    expire_a, droits = entree
+    if time.monotonic() >= expire_a:
+        _cache_droits.pop(membre_id, None)
+        return None
+    return droits
+
+
+def _ecrire_cache_droits(membre_id: str, droits: DroitsMembre) -> None:
+    _cache_droits[membre_id] = (time.monotonic() + CACHE_DROITS_TTL_SECONDES, droits)
 
 
 # --------------------------------------------------------------------------------------
@@ -314,6 +406,11 @@ class EticMembersClient:
             "POST",
             CHEMIN_TOKEN,
             contexte="token",
+            # Appel **non idempotent** : ETIC Members brûle le code à la première tentative,
+            # volontairement (`AUTHENTICATION.md` §3.3). Un timeout survenu après consommation
+            # ne doit pas déclencher un second appel : il ne pourrait rendre qu'un
+            # `invalid_grant`, qui masquerait la vraie panne.
+            rejouable=False,
             json={"code": code, "redirect_uri": redirect_uri},
         )
         return _valider(JetonSSO, donnees, contexte="token")
@@ -343,10 +440,47 @@ class EticMembersClient:
         _ecrire_cache(token, introspection)
         return introspection
 
+    # -- Droits d'un membre, sans jeton utilisateur --------------------------------
+
+    async def droits_membre(self, membre_id: str) -> DroitsMembre:
+        """Droits d'un membre déjà identifié (`GET /api/ext/v1/authz/permissions`, §4).
+
+        Seuls les **deux en-têtes d'application** accompagnent l'appel : aucun `Authorization`,
+        c'est toute la raison d'être de cette route. Elle sert le chemin de la carte HubSpot,
+        dont les requêtes sont signées mais ne portent ni cookie ni jeton utilisateur, alors
+        que le `membre_id` est connu — il vient de la liaison de compte.
+
+        Cette route **n'authentifie personne** : elle dit quels droits a ce membre, pas que
+        c'est bien lui qui parle. L'identité reste portée par la signature HubSpot et la
+        liaison (`ARCHITECTURE.md` §5).
+
+        Un membre `disabled` est un `200` avec `permissions: []`, jamais une erreur : c'est à
+        l'appelant d'afficher « compte désactivé » plutôt qu'un écran de panne. Un `404` — le
+        membre a disparu d'ETIC Members alors qu'une liaison le désigne encore — sort en
+        `account_link_stale` (409), pas en 502 : le rejouer ne le corrigerait pas.
+
+        Cache mémoire de 30 s par membre, comme le recommande le contrat (un rendu de carte =
+        un appel, la route porte sa propre limite de débit).
+        """
+        en_cache = _lire_cache_droits(membre_id)
+        if en_cache is not None:
+            return en_cache
+
+        donnees = await self._appeler(
+            "GET",
+            CHEMIN_AUTHZ_PERMISSIONS,
+            contexte="authz",
+            params={"member_id": membre_id},
+        )
+        droits = _valider(DroitsMembre, donnees, contexte="authz")
+        _ecrire_cache_droits(membre_id, droits)
+        return droits
+
     @staticmethod
     def vider_cache() -> None:
-        """Alias de `vider_cache_introspection` (confort pour les tests)."""
+        """Alias des purges de cache du module (confort pour les tests)."""
         vider_cache_introspection()
+        vider_cache_droits()
 
     # -- Annuaire ------------------------------------------------------------------
 

@@ -57,8 +57,14 @@ ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
 # `check_startup_configuration`) decider si le processus a le droit de servir.
 # `--proxy-headers` : TLS et routage sont assures par le reverse proxy du VPS (DEP-01) ; sans
 # cela, l'application se croirait en HTTP et genererait des URLs de redirection SSO erronees.
-# `--forwarded-allow-ips=*` : le conteneur n'est joignable que depuis le reseau interne du
-# compose, ou seul le proxy l'atteint — aucun client ne peut donc falsifier ces en-tetes.
+# `--forwarded-allow-ips=*` : tout emetteur atteignant le conteneur est cru sur ses en-tetes
+# `X-Forwarded-*`. Le reseau `dokploy-network` est PARTAGE avec les autres projets du VPS
+# (docker-compose.yml) : ce n'est donc pas « un reseau interne ou seul le proxy entre », et la
+# valeur est un choix assume, pas une deduction. Ce qu'un voisin malveillant pourrait en faire
+# reste borne : la signature HubSpot reconstruit l'URI depuis ces en-tetes
+# (`auth/hubspot_signature.py::uri_signee`), donc les falsifier ne peut que FAIRE ECHOUER une
+# verification, jamais la faire reussir. Le jour ou le proxy expose une IP stable, la restreindre
+# est une amelioration a faire.
 CMD ["uvicorn", "app.main:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--forwarded-allow-ips", "*"]

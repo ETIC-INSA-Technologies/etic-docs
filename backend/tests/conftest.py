@@ -13,7 +13,8 @@ Ce module fournit :
 - des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`) :
   un test lisible ne construit pas ses lignes à la main ;
 - les identités (`principal_read`, `principal_manage`) et leurs en-têtes, plus
-  `entetes_carte` qui signe une requête de la carte HubSpot ;
+  `entetes_carte` qui signe une requête de la carte HubSpot et `droits_carte` qui déclare la
+  réponse de `/authz/permissions` — la source des droits d'une requête de carte (AUTH-06) ;
 - `respx_router`, filet garantissant qu'**aucun test ne sort sur le réseau**.
 """
 
@@ -24,6 +25,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
+import httpx
 import pytest
 import respx
 from fastapi import FastAPI
@@ -32,7 +34,7 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal, entetes_mock
-from app.auth.etic_members import vider_cache_introspection
+from app.auth.etic_members import vider_cache_droits, vider_cache_introspection
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
 from app.core.config import get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
@@ -42,7 +44,7 @@ from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
-from tests import BASE_TEST, SECRET_HUBSPOT
+from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 
 # --------------------------------------------------------------------------------------
@@ -64,6 +66,7 @@ def _purger_etats_globaux() -> None:
     """
     get_settings.cache_clear()
     vider_cache_introspection()
+    vider_cache_droits()
     vider_cache_officiers()
     FOURNISSEUR_SIGNATURE.reinitialiser()
     set_correlation_id(None)
@@ -250,6 +253,81 @@ def entetes_carte() -> Callable[..., dict[str, str]]:
         return {EN_TETE_SIGNATURE_V3: signature, EN_TETE_HORODATAGE: horodatage}
 
     return _entetes_carte
+
+
+#: Route HubSpot lue par `/carte/contexte` pour détecter un renommage de transaction (MET-15).
+CHEMIN_TRANSACTION_HUBSPOT = "/crm/v3/objects/deals/"
+
+
+@pytest.fixture
+def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare `GET /crm/v3/objects/deals/{id}` — relu à chaque `/carte/contexte` (MET-15).
+
+    Sans `dealname` explicite, la réponse **dérive le nom du numéro contenu dans l'identifiant
+    de transaction** (`DEAL-0421` → « 0421 - … ») : le cas nominal est donc « aucun écart »,
+    et un test qui veut un écart passe le nom qu'il veut. Mocké au niveau HTTP, comme le
+    reste : c'est le vrai client HubSpot qui est exercé.
+    """
+
+    def _installer(dealname: str | None = None, *, statut_http: int | None = None) -> respx.Route:
+        route = respx_router.route(
+            method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_TRANSACTION_HUBSPOT
+        )
+        if statut_http is not None:
+            return route.mock(return_value=httpx.Response(statut_http))
+
+        def _repondre(requete: httpx.Request) -> httpx.Response:
+            deal_id = requete.url.path.rsplit("/", 1)[-1]
+            chiffres = "".join(c for c in deal_id if c.isdigit())[-4:]
+            nom = dealname if dealname is not None else f"{chiffres or '0000'} - Transaction test"
+            return httpx.Response(200, json={"id": deal_id, "properties": {"dealname": nom}})
+
+        return route.mock(side_effect=_repondre)
+
+    return _installer
+
+
+#: Route d'ETIC Members qui rend les droits d'un membre à une application (AUTH-06).
+CHEMIN_AUTHZ = "/api/ext/v1/authz/permissions"
+
+
+@pytest.fixture
+def droits_carte(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare `GET /authz/permissions` — la source des droits d'une requête de carte.
+
+    Mocké **au niveau HTTP** et non en remplaçant `resoudre_droits_carte` : c'est ce qui fait
+    que les tests de la carte couvrent réellement le client, son cache et la traduction des
+    erreurs, et qu'ils survivent à un refactoring interne.
+
+    Une requête de carte ne porte aucun jeton : les tests qui veulent seulement *une* carte
+    autorisée passent plutôt par les en-têtes du mode `mock` (`entetes_read`), qui
+    court-circuitent cette résolution. Cette fixture sert aux tests d'AUTH-06 eux-mêmes.
+    """
+
+    def _installer(
+        membre_id: str = "M-1",
+        *,
+        permissions: tuple[str, ...] = (),
+        is_superadmin: bool = False,
+        status: str = "active",
+        statut_http: int | None = None,
+    ) -> respx.Route:
+        route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_AUTHZ)
+        if statut_http is not None:
+            return route.mock(return_value=httpx.Response(statut_http))
+        return route.mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "member_id": membre_id,
+                    "status": status,
+                    "permissions": list(permissions),
+                    "is_superadmin": is_superadmin,
+                },
+            )
+        )
+
+    return _installer
 
 
 @pytest.fixture

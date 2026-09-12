@@ -11,6 +11,7 @@ déjà décidée, et elle ne dépend d'aucune des options en discussion.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 from sqlalchemy import Select, func, select
@@ -18,13 +19,17 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
 from app.core.config import get_settings
-from app.core.errors import not_found, not_implemented
+from app.core.errors import AppError, not_found, not_implemented
+from app.integrations.base import IntegrationError
+from app.integrations.hubspot import HubSpotClient
 from app.models import Etude
 
 # Import nominatif et minimal : on n'importe que ce qu'on utilise, sans ré-exporter le reste
 # de `numero_etude`. Une recherche « qui dérive un numéro d'étude ? » doit continuer de ne
 # désigner qu'un seul module (critère d'acceptation MET-13).
 from app.services.numero_etude import detecter_ecart_numero
+
+logger = logging.getLogger(__name__)
 
 
 def lien_admin(etude_id: int) -> str:
@@ -101,6 +106,65 @@ def chercher_par_deal(db: Session, hubspot_deal_id: str) -> Etude | None:
     return db.execute(
         select(Etude).where(Etude.hubspot_deal_id == hubspot_deal_id)
     ).scalar_one_or_none()
+
+
+async def ecart_numero_transaction(
+    etude: Etude, *, hubspot: HubSpotClient | None = None
+) -> str | None:
+    """Numéro dérivé du **nom actuel** de la transaction s'il diffère de celui en base (MET-15).
+
+    Seul moyen de détecter un renommage : le `dealname` n'est pas stocké, il est relu dans
+    HubSpot (INT-01). Le client est injectable pour les tests ; en production il est créé et
+    refermé ici.
+
+    **Jamais levant.** Une consultation ne doit pas se transformer en écran d'erreur parce
+    qu'un contrôle d'affichage n'a pas pu aboutir (NFR-06) :
+
+    - HubSpot indisponible ⇒ pas d'écart signalé, incident journalisé. « Je ne sais pas » se
+      dit en n'affichant rien, jamais en affirmant « pas d'écart » plus fort ;
+    - `dealname` non conforme (MET-14) ⇒ même traitement. Ce n'est pas un écart de numéro
+      mais un nom à corriger, signalé là où il bloque réellement — création (MET-13) et
+      resynchronisation (MET-09) —, pas en travers d'une lecture.
+    """
+    client = hubspot or HubSpotClient()
+    try:
+        objet = await client.transaction(etude.hubspot_deal_id)
+    except IntegrationError as erreur:
+        logger.warning(
+            "écart de numéro non vérifié : HubSpot indisponible",
+            extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
+        )
+        return None
+    finally:
+        if hubspot is None:
+            await client.aclose()
+
+    proprietes = objet.get("properties") if isinstance(objet, dict) else None
+    dealname = (proprietes or {}).get("dealname") if isinstance(proprietes, dict) else None
+    if not isinstance(dealname, str) or not dealname.strip():
+        logger.warning(
+            "écart de numéro non vérifié : transaction sans dealname",
+            extra={"service": "hubspot", "etude_id": etude.id},
+        )
+        return None
+
+    try:
+        ecart = controler_coherence_numero(etude, dealname)
+    except AppError:
+        logger.warning(
+            "écart de numéro non vérifié : nom de transaction non conforme",
+            extra={"service": "hubspot", "etude_id": etude.id},
+        )
+        return None
+
+    if ecart is not None:
+        # MET-15 est un signalement, pas une correction : la trace sert à retrouver *quand*
+        # un renommage est apparu, puisque rien n'est écrit en base à ce moment-là.
+        logger.warning(
+            "écart de numéro d'étude détecté",
+            extra={"etude_id": etude.id, "numero_en_base": etude.numero, "numero_derive": ecart},
+        )
+    return ecart
 
 
 def controler_coherence_numero(etude: Etude, dealname: str) -> str | None:

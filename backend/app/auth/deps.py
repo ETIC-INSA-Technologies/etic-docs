@@ -8,7 +8,9 @@ Deux origines d'identité, une seule notion de droits :
 
 - `admin` — session du satellite ouverte par le SSO ETIC Members, validée par **introspection
   à chaque requête** (la révocation passe par là, pas par `exp`).
-- `carte` — requête `hubspot.fetch()` signée, résolue via la liaison de compte (AUTH-04/05).
+- `carte` — requête `hubspot.fetch()` signée, dont l'**identité** vient de la signature et de
+  la liaison de compte (AUTH-04/05), et les **droits** de `/authz/permissions` (AUTH-06).
+  Les deux sont distincts : cette route ne dit pas qui parle, seulement ce que peut le membre.
 
 Aucune permission n'est stockée en base : elles sont résolues auprès d'ETIC Members, unique
 source de vérité (NFR-05).
@@ -27,10 +29,22 @@ from starlette.requests import Request
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.errors import forbidden, unauthenticated
+from app.core.errors import (
+    CODE_ACCOUNT_ALUMNI,
+    CODE_ACCOUNT_DISABLED,
+    AppError,
+    forbidden,
+    unauthenticated,
+)
 
 from . import session as session_satellite
-from .etic_members import EticMembersClient, Introspection
+from .etic_members import (
+    STATUT_ACTIF,
+    STATUT_ALUMNI,
+    STATUT_DESACTIVE,
+    EticMembersClient,
+    Introspection,
+)
 from .hubspot_signature import (
     extraire_identite_hubspot,
     requete_signee_hubspot,
@@ -47,6 +61,13 @@ SessionDb = Annotated[Session, Depends(get_db)]
 MESSAGE_NON_AUTHENTIFIE: Final = "Authentification requise."
 MESSAGE_SESSION_EXPIREE: Final = "Votre session a expiré. Reconnectez-vous."
 MESSAGE_PERMISSION: Final = "Permission insuffisante."
+MESSAGE_COMPTE_DESACTIVE: Final = (
+    "Votre compte ETIC Members est désactivé. Contactez un administrateur."
+)
+MESSAGE_COMPTE_ALUMNI: Final = (
+    "Votre compte ETIC Members est celui d'un ancien membre : l'accès aux études d'ETIC "
+    "n'est plus ouvert."
+)
 
 #: En-têtes du mode `AUTH_MODE=mock` — **impossible en production** (`mode_mock_actif`).
 EN_TETE_MOCK_MEMBRE: Final = "X-Mock-Membre-Id"
@@ -212,32 +233,63 @@ async def get_principal(request: Request) -> Principal:
 # --------------------------------------------------------------------------------------
 
 
-async def resoudre_droits_carte(
-    membre_id: str,
-    *,
-    jeton: str | None = None,
-) -> tuple[frozenset[str], bool]:
+async def resoudre_droits_carte(membre_id: str) -> tuple[frozenset[str], bool]:
     """Droits ETIC Members applicables à une requête de carte (AUTH-06) — **point unique**.
 
-    TODO(Lot 1 — AUTH-06) : **à confirmer auprès d'ETIC Members en début de projet.** Une
-    requête de carte ne porte aucun jeton utilisateur, et ni `AUTHENTICATION.md` ni
-    `DIRECTORY_API.md` n'exposent de moyen, avec les seuls identifiants d'application, de lire
-    les permissions d'un membre donné (`/sso/introspect`, `/me` et `/me/permissions` exigent
-    tous un jeton utilisateur ; l'annuaire ne sert pas de permissions). Tant que ce point
-    n'est pas tranché, la carte obtient une liste **vide** — un état explicitement prévu par
-    `AUTHENTICATION.md` §3.4 (« tout membre actif peut se connecter, l'identité ne confère
-    aucun droit en soi ») — et les routes gardées répondent `403`. Aucun droit n'est inventé,
-    aucun repli permissif n'est codé.
+    Une requête de carte ne porte aucun jeton utilisateur : elle est signée par HubSpot, et
+    c'est la liaison de compte qui donne le `membre_id`. Les droits viennent donc de
+    `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4), qui ne demande que les deux
+    en-têtes d'application. Il n'y a **qu'un seul chemin** : il n'existe pas de requête de
+    carte porteuse d'un jeton, et le jeton obtenu au liage n'est pas conservé — il expire en
+    une heure et ETIC Members ne le rafraîchit pas.
 
-    Le chemin nominal est déjà écrit : dès qu'un jeton utilisateur est disponible, il est
-    introspecté et vérifié comme appartenant bien au membre lié.
+    Séparation à ne pas perdre de vue : cette route **n'authentifie personne**. L'identité
+    vient de la signature HubSpot et de la liaison ; les droits viennent d'ici. Les deux sont
+    distincts (`ARCHITECTURE.md` §5).
+
+    Le `status` fait partie du contrat, ce qui évite un second appel : le rapprochement
+    automatique interroge l'annuaire avec `status="all"` (`integrations/annuaire.py`), donc un
+    membre `disabled` ou `alumni` **peut** se retrouver lié — il est refusé ici, à sa première
+    requête, avec un code d'erreur que la carte sait afficher.
+
+    Un `alumni` est **refusé** : le contrat laisse la décision au satellite, et un ancien
+    membre n'a pas vocation à agir sur les études d'ETIC. Décision écrite dans
+    `ARCHITECTURE.md` §5.
+
+    Aucun repli permissif : une panne sort en `502` (levé par le client), jamais en droits
+    vides — « service indisponible » et « aucun droit » ne doivent pas se confondre.
     """
-    if jeton:
-        introspection = await EticMembersClient().introspecter(jeton)
-        if introspection.active and introspection.member_id == membre_id:
-            return frozenset(introspection.permissions), introspection.is_superadmin
-        raise unauthenticated(MESSAGE_SESSION_EXPIREE, raison="token_inactif")
-    return frozenset(), False
+    droits = await EticMembersClient().droits_membre(membre_id)
+
+    if droits.status == STATUT_DESACTIVE:
+        # `200` avec `permissions: []` côté contrat, pas une erreur : c'est ici qu'on en fait
+        # un refus lisible, pour que la carte dise « compte désactivé » et non « permission
+        # insuffisante » — ni, pire, un écran qui ressemble à une panne.
+        raise AppError(
+            CODE_ACCOUNT_DISABLED,
+            MESSAGE_COMPTE_DESACTIVE,
+            http_status=403,
+            details={"statut": droits.status},
+        )
+
+    if droits.status == STATUT_ALUMNI:
+        raise AppError(
+            CODE_ACCOUNT_ALUMNI,
+            MESSAGE_COMPTE_ALUMNI,
+            http_status=403,
+            details={"statut": droits.status},
+        )
+
+    if droits.status != STATUT_ACTIF:
+        # Statut hors des trois valeurs du contrat : on refuse plutôt que de supposer qu'un
+        # statut inconnu vaut « actif ». Une évolution d'ETIC Members se voit dans les logs.
+        logger.error(
+            "statut de membre hors contrat sur /authz/permissions",
+            extra={"service": "etic_members", "statut": droits.status},
+        )
+        raise forbidden(MESSAGE_PERMISSION, raison="statut_inconnu")
+
+    return droits.permissions, droits.is_superadmin
 
 
 async def get_principal_carte(request: Request, db: SessionDb) -> Principal:

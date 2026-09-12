@@ -308,8 +308,9 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul ; email de rapprochement **non persisté** |
 | `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id` | Droits et traçabilité des actions | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
 | Noms de fichiers | `documents.nom_fichier` | Identification des documents | Peut contenir des noms de personnes selon les conventions de nommage — pris en compte par la procédure d'effacement |
+| `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
 
-**Procédure d'effacement / rectification** (sur demande d'une personne concernée) : (1) retirer ou remplacer l'identifiant de contact dans les `payload` concernés via l'API (édition validée, journalisée) ; (2) supprimer la liaison de compte le cas échéant ; (3) traiter les fichiers Drive et leurs références `documents` concernés ; (4) conserver les entrées d'audit, qui ne portent que des identifiants techniques, au titre de la traçabilité. Toute exécution de la procédure est journalisée.
+**Procédure d'effacement / rectification** (sur demande d'une personne concernée) : (1) retirer ou remplacer l'identifiant de contact dans les `payload` concernés via l'API (édition validée, journalisée) ; (2) supprimer la liaison de compte le cas échéant ; (3) traiter les fichiers Drive et leurs références `documents` concernés ; (4) conserver les entrées d'audit, qui ne portent que des identifiants techniques — y compris le `hubspot_user_id` recopié dans `details` des entrées `compte.liage` —, au titre de la traçabilité. Toute exécution de la procédure est journalisée.
 
 ## 11. Points ouverts impactant le schéma
 

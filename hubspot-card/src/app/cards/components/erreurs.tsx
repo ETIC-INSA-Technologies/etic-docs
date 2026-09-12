@@ -14,6 +14,8 @@ import { Alert, Button, ErrorState, Text } from '@hubspot/ui-extensions';
 
 import type { ErreurApi } from '../api/client.ts';
 import {
+  CODE_ACCOUNT_ALUMNI,
+  CODE_ACCOUNT_DISABLED,
   CODE_ACCOUNT_LINK_REQUIRED,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
@@ -64,7 +66,7 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
 
     // MET-15 — écart apparu après renommage. Signalé, jamais corrigé automatiquement.
     case CODE_STUDY_NUMBER_MISMATCH: {
-      const enBase = texteDetail(erreur.details, 'numero_base');
+      const enBase = texteDetail(erreur.details, 'numero_en_base');
       const derive = texteDetail(erreur.details, 'numero_derive');
       const precision =
         enBase && derive
@@ -89,6 +91,29 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
         message:
           'Votre utilisateur HubSpot n’est associé à aucun compte ETIC Members. Liez votre ' +
           'compte pour accéder aux documents de l’étude.',
+        type: 'lock',
+        reessayable: false,
+      };
+
+    // AUTH-06 — le compte ETIC Members lié n'est plus actif dans l'annuaire. Distinct d'un
+    // manque de droits : il n'y a rien à demander à un administrateur ETIC Docs.
+    case CODE_ACCOUNT_DISABLED:
+      return {
+        titre: 'Compte ETIC Members désactivé',
+        message:
+          'Votre compte ETIC Members est désactivé : ETIC Docs n’applique aucun droit à un ' +
+          'compte inactif. La réactivation relève d’un administrateur ETIC Members.',
+        type: 'lock',
+        reessayable: false,
+      };
+
+    // AUTH-06 — ancien membre : l'accès aux études d'ETIC n'a plus lieu d'être.
+    case CODE_ACCOUNT_ALUMNI:
+      return {
+        titre: 'Compte ancien membre',
+        message:
+          'Votre compte ETIC Members est celui d’un ancien membre. Les études ne sont ' +
+          'accessibles qu’aux membres en activité.',
         type: 'lock',
         reessayable: false,
       };

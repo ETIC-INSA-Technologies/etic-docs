@@ -28,7 +28,7 @@ import {
 } from '@hubspot/ui-extensions';
 
 import { ErreurApi } from './api/client.ts';
-import { CODE_STUDY_NUMBER_MISMATCH, type DocumentCarte } from './api/types.ts';
+import { CODE_STUDY_NUMBER_MISMATCH } from './api/types.ts';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
@@ -41,17 +41,16 @@ import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
 /**
  * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation : il donne à `actions`
  * le contrat exact de la barre latérale (voir `extension.ts`).
+ *
+ * `actions` est transmis sans être consommé aujourd'hui : le liage passe par un lien vers un
+ * onglet et non par `openIframeModal` (voir `EtatLiageRequis.tsx`). Le prop reste au contrat de
+ * l'emplacement, que les actions de section du Lot 2 utiliseront.
  */
 hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
 ));
 
-/** Les documents de trésorerie (FA/FI/FS…) vont en section HUB-02, tout le reste en HUB-01. */
-function estTresorerie(document: DocumentCarte): boolean {
-  return document.famille === 'tresorerie';
-}
-
-function CarteEticDocs({ context, actions }: ProprietesExtension) {
+function CarteEticDocs({ context }: ProprietesExtension) {
   // La transaction affichée. `objectTypes` du fichier de configuration garantit que la carte
   // n'est montée que sur une fiche Transaction.
   const hubspotDealId = String(context.crm.objectId);
@@ -59,12 +58,15 @@ function CarteEticDocs({ context, actions }: ProprietesExtension) {
   const {
     statut,
     contexte,
-    documents,
+    documentsEtude,
+    documentsTresorerie,
+    intervenants,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
     peutEcrire,
     liageRequis,
+    urlLiage,
     recharger,
     lancerResynchronisation,
     finaliserLiaison,
@@ -74,11 +76,11 @@ function CarteEticDocs({ context, actions }: ProprietesExtension) {
     return <LoadingSpinner label="Chargement des documents ETIC Docs…" />;
   }
 
-  // AUTH-05 — aucun compte ETIC Members associé : proposer la popup SSO.
+  // AUTH-05 — aucun compte ETIC Members associé : proposer le liage.
   // Traité avant les autres erreurs : ce n'est pas une panne, c'est une action à faire.
   if (liageRequis) {
     return (
-      <EtatLiageRequis actions={actions} onFermeturePopup={finaliserLiaison} />
+      <EtatLiageRequis urlLiage={urlLiage} onRetourLiage={finaliserLiaison} />
     );
   }
 
@@ -110,7 +112,7 @@ function CarteEticDocs({ context, actions }: ProprietesExtension) {
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
-        fraicheur={contexte.fraicheur}
+        fraicheur={contexte.json_etude?.fraicheur}
         peutEcrire={peutEcrire}
         resynchronisationEnCours={resynchronisationEnCours}
         onResynchroniser={lancerResynchronisation}
@@ -125,7 +127,7 @@ function CarteEticDocs({ context, actions }: ProprietesExtension) {
         <AlerteErreur
           erreur={
             new ErreurApi(409, CODE_STUDY_NUMBER_MISMATCH, '', {
-              numero_base: ecart.numero_base ?? null,
+              numero_en_base: ecart.numero_en_base ?? null,
               numero_derive: ecart.numero_derive ?? null,
             })
           }
@@ -138,17 +140,17 @@ function CarteEticDocs({ context, actions }: ProprietesExtension) {
       ) : null}
 
       <SectionDocumentsEtude
-        documents={documents.filter((document) => !estTresorerie(document))}
+        documents={documentsEtude}
         peutEcrire={peutEcrire}
       />
 
       <SectionTresorerie
-        documents={documents.filter(estTresorerie)}
+        documents={documentsTresorerie}
         peutEcrire={peutEcrire}
       />
 
       <SectionIntervenants
-        intervenants={contexte.intervenants ?? []}
+        intervenants={intervenants}
         portalId={context.portal.id}
         peutEcrire={peutEcrire}
       />

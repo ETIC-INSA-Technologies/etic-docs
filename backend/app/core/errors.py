@@ -56,6 +56,15 @@ CODE_STUDY_NUMBER_MISMATCH: Final[str] = "study_number_mismatch"  # 409 — MET-
 CODE_JSON_SCHEMA_INVALID: Final[str] = "json_schema_invalid"  # 422 — MET-07
 CODE_INVALID_STATUS_TRANSITION: Final[str] = "invalid_status_transition"  # 409 — DATA-03
 CODE_ACCOUNT_LINK_REQUIRED: Final[str] = "account_link_required"  # 401 — AUTH-05
+# 409 — AUTH-06 : la liaison locale désigne un membre qu'ETIC Members ne connaît plus (404 sur
+# `/authz/permissions`). Ni une panne (502) ni un défaut de droit (403) : une incohérence entre
+# les deux systèmes, qu'un administrateur doit trancher.
+CODE_ACCOUNT_LINK_STALE: Final[str] = "account_link_stale"
+# 403 — AUTH-06 : le compte ETIC Members lié est désactivé. Distinct de `forbidden` pour que la
+# carte affiche « compte désactivé » plutôt que « permission insuffisante ».
+CODE_ACCOUNT_DISABLED: Final[str] = "account_disabled"
+# 403 — AUTH-06 : le compte ETIC Members lié est celui d'un ancien membre (`alumni`).
+CODE_ACCOUNT_ALUMNI: Final[str] = "account_alumni"
 CODE_EXTERNAL_SERVICE_UNAVAILABLE: Final[str] = "external_service_unavailable"  # 502 — NFR-06
 
 

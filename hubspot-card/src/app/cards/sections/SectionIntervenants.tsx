@@ -12,12 +12,12 @@
 
 import { EmptyState, Flex, Link, Text } from '@hubspot/ui-extensions';
 
-import type { IntervenantCarte } from '../api/types.ts';
+import type { PersonneEtude } from '../api/types.ts';
 import { SectionCarte } from '../components/SectionCarte.tsx';
 import { lienFicheContact } from '../config.ts';
 
 interface ProprietesSectionIntervenants {
-  intervenants: IntervenantCarte[];
+  intervenants: PersonneEtude[];
   /** Identifiant du portail HubSpot, nécessaire au lien vers la fiche contact. */
   portalId: number;
   peutEcrire: boolean;
@@ -49,9 +49,9 @@ export function SectionIntervenants({
         <Flex direction="column" gap="extra-small">
           {intervenants.map((intervenant, index) => {
             const contactId = intervenant.hubspot_contact_id;
-            const libelle =
-              intervenant.nom ||
-              (contactId ? `Contact ${contactId}` : 'Intervenant');
+            // NFR-05 — le JSON d'étude ne porte que l'identifiant de contact : le nom vit
+            // dans HubSpot, au bout du lien. On n'affiche donc jamais un nom inventé.
+            const libelle = contactId ? `Contact ${contactId}` : 'Intervenant';
             return (
               <Flex
                 key={contactId ?? `intervenant-${index}`}

@@ -54,8 +54,7 @@ export function ListeDocuments({
       <TableBody>
         {documents.map((document) => {
           const libelle = libelleDocument(
-            document.nom,
-            document.type_libelle,
+            document.nom_fichier,
             document.type_code,
           );
           return (

@@ -22,15 +22,21 @@ projets développeur **fonctionnent sur l'abonnement réel d'ETIC**, à l'emplac
 C'est un résultat empirique obtenu sur le portail de production, pas sur un compte de test.
 
 **Ce que cela ne prouve pas.** Qu'une carte s'affiche ne veut pas dire qu'elle **affiche les
-données**. C'est précisément l'état constaté : le cadre se rend, le contenu non — « Session non
-reconnue ». **Cause identifiée le 2026-09-06**, une fois `HUBSPOT_APP_SECRET` renseigné : le
-backend cherchait l'identité de l'utilisateur sous les noms `hubspot_user_id` /
-`hubspot_portal_id` / `hubspot_user_email`, alors que HubSpot ajoute `userId`, `portalId`,
-`userEmail` et `appId` à la query string de chaque `hubspot.fetch()`. Signature valide, identité
-introuvable, `401 unauthenticated`. Corrigé côté backend
-(`auth/hubspot_signature.py::extraire_identite_hubspot`, `INTEGRATIONS.md` §1.4) : **la carte
-reste en erreur tant que ce backend n'est pas redéployé**. **La carte n'est pas une fonctionnalité
-livrée tant que cette ligne n'est pas ✅.**
+données**. Quatre écarts séparaient la carte de son API ; tous sont corrigés côté dépôt, et
+**aucun ne se voit tant que le backend n'est pas redéployé** :
+
+1. **identité** (2026-09-06) — le backend cherchait `hubspot_user_id`, HubSpot ajoute `userId`,
+   `portalId`, `userEmail` et `appId` à la query string de chaque `hubspot.fetch()`. Signature
+   valide, identité introuvable, `401` (`INTEGRATIONS.md` §1.4) ;
+2. **droits** — `/authz/permissions` d'ETIC Members résout désormais les droits du compte lié,
+   et la carte les reçoit dans `permissions` (AUTH-06, `INTEGRATIONS.md` §2.3) ;
+3. **liage** — la finalisation exigeait un cookie de session sur une requête relayée par HubSpot,
+   qui n'en porte jamais : elle passe par un jeton à usage unique (AUTH-05, ci-dessous) ;
+4. **contrat** — `api/types.ts` décrivait des champs que l'API n'a jamais servis (fraîcheur,
+   intervenants, familles de documents). Le miroir est aligné et tenu par un test de contrat.
+
+**La carte n'est pas une fonctionnalité livrée tant que la ligne « chaîne de données » n'est pas
+✅ sur le portail.**
 
 ---
 
@@ -45,10 +51,26 @@ Le tableau ci-dessous le traduit en cause et en correction.
 | **Session non reconnue** | `unauthenticated`, `details.raison = signature_absente` / `signature_invalide` / `horodatage_*` | **Signature v3 rejetée.** `HUBSPOT_APP_SECRET` absent ou faux côté backend (c'est le **secret client** de l'app privée, pas le jeton d'accès), ou reverse proxy qui n'écrase pas `X-Forwarded-Proto` / `X-Forwarded-Host` — l'URI reconstruite diffère alors de l'URI signée. | Action humaine n°2 ; pour le proxy, `INTEGRATIONS.md` §1.3. |
 | **Session non reconnue** | `unauthenticated`, `details.raison = identite_hubspot_absente` | **Signature valide, identité introuvable.** Le backend lit `userId` / `portalId` / `userEmail` dans la query string ; un backend antérieur au 2026-09-06 cherchait `hubspot_user_id`. | Redéployer un backend à jour. Ne **jamais** ajouter de repli sur un en-tête ou sur le corps (`INTEGRATIONS.md` §1.4). |
 | **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
-| **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte. |
+| **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte (voir « Liage de compte » ci-dessous). |
+| **Compte ETIC Members désactivé** / **Compte ancien membre** | `account_disabled`, `account_alumni` | Le compte lié est `disabled` ou `alumni` dans l'annuaire : ETIC Docs n'applique aucun droit à un compte inactif (AUTH-06). | Statut du membre, côté ETIC Members. |
 | **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` / `eticdocs.manage`. | Droits côté ETIC Members (AUTH-06). |
 | **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. | Renommer la transaction (« 0421 - … »). |
 | **Écart de numéro d'étude** | `study_number_mismatch` | MET-15 — la transaction a été renommée. | Administrateur ETIC Docs ; jamais corrigé automatiquement. |
+
+### Liage de compte (AUTH-05) — ce qui se passe réellement
+
+Une requête de carte et une session de navigateur ne se rencontrent jamais : `hubspot.fetch()`
+est relayé par les serveurs de HubSpot, **sans cookie**. Le liage passe donc par un jeton :
+
+1. l'écran de liage demande un lien au backend (`POST /carte/liaison/demarrer`, **signé**) : le
+   jeton rendu scelle l'identité HubSpot que la signature vient d'établir ;
+2. l'utilisateur ouvre ce lien **dans un onglet** — le SSO n'est pas embarquable en iframe ;
+3. au retour du SSO, le backend tient enfin les deux moitiés et écrit la liaison, puis affiche
+   une page « Compte lié » ;
+4. de retour sur la fiche, « J'ai lié mon compte » recharge la carte. C'est le backend qui dit
+   si le liage a pris — la carte ne le suppose jamais.
+
+Le jeton vaut 15 minutes et ne sert qu'une fois. Un lien périmé se remplace en rouvrant la fiche.
 
 ### Où lire la cause technique
 
@@ -454,12 +476,18 @@ et ajoute `jiti`.
 
 Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECTURE.md` §7) :
 
-| Appel | Route |
-|---|---|
-| Contexte de l'étude | `GET /api/v1/carte/contexte?hubspot_deal_id=` |
-| Documents référencés | `GET /api/v1/carte/documents?hubspot_deal_id=` |
-| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` |
-| Liage de compte (AUTH-05) | `POST /api/v1/carte/liaison` |
+| Appel | Route | Ce que la carte en lit |
+|---|---|---|
+| Contexte de l'étude | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `ecart_numero` (MET-15), `lien_admin` (HUB-05) |
+| Documents référencés | `GET /api/v1/carte/documents?hubspot_deal_id=` | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** |
+| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur` |
+| Ouverture du liage (AUTH-05) | `POST /api/v1/carte/liaison/demarrer` | `url_liage` |
+
+`api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée
+séparément et ne peut pas dériver ses types comme le fait l'admin web. Un miroir dérive — c'est
+arrivé, sans qu'aucune suite ne le signale. Le garde-fou vit côté backend,
+`tests/test_contrat_carte.py` : il échoue si un champ lu ici disparaît du contrat. Les deux
+fichiers se modifient **dans le même commit**.
 
 HubSpot relaie ces requêtes depuis ses serveurs, y appose la **signature v3**
 (`X-HubSpot-Signature-v3`, `X-HubSpot-Request-Timestamp`) et l'identité de l'utilisateur
