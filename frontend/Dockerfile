@@ -18,7 +18,7 @@ COPY . .
 RUN npm run build
 
 # ---- Étape 2 : service ----------------------------------------------------
-FROM nginx:1.30-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 
 # Le contenu par défaut de nginx n'a rien à faire dans l'image finale.
 RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/default.conf
