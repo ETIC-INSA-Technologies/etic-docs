@@ -2,7 +2,7 @@
 # TLS et routage de domaine : reverse proxy existant du VPS (ARCHITECTURE.md §12).
 
 # ---- Étape 1 : build ------------------------------------------------------
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
 
