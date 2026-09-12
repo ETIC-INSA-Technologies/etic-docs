@@ -11,7 +11,7 @@
 # PostgreSQL pris par l'entrypoint ; un shell de maintenance se lance sans migrer en
 # court-circuitant l'entrypoint : `docker compose run --rm --entrypoint sh api`.
 
-FROM python:3.12-slim AS runtime
+FROM python:3.14-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
