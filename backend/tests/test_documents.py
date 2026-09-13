@@ -212,3 +212,20 @@ def test_document_inexistant_donne_404(client, entetes_manage) -> None:
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"
+
+
+def test_adm01_filtre_par_identifiant_de_bon_de_commande(
+    client, entetes_read, make_etude, make_document
+):
+    """§5.1.1 : un BC a un identifiant de 5 chiffres ou plus — l'explorateur doit le filtrer."""
+    convention = make_etude(numero="4117", type_contrat="CC")
+    bon = make_etude(numero="41171", type_contrat="BC", convention_cadre=convention)
+    make_document(etude=bon, nom_fichier="bon.pdf")
+    make_document(etude=convention, nom_fichier="cadre.pdf")
+
+    reponse = client.get(
+        "/api/v1/documents", params={"etude_numero": "41171"}, headers=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [ligne["nom_fichier"] for ligne in reponse.json()["items"]] == ["bon.pdf"]

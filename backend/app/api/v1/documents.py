@@ -44,8 +44,8 @@ async def lister_documents(
         str | None,
         Query(
             alias="etude_numero",
-            pattern=r"^[0-9]{4}$",
-            description="Filtre par numéro d'étude à 4 chiffres (MET-13), ex. `0421`.",
+            pattern=r"^[0-9]{4}(?:[1-9][0-9]*)?$",
+            description="Filtre par identifiant d'étude (§5.1.1), ex. `3732` ou `41171`.",
         ),
     ] = None,
     type_code: Annotated[
@@ -76,7 +76,7 @@ async def lister_documents(
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    summary="Importe un document (multipart, stub §15.3)",
+    summary="Importe un document et le rattache à une étude (ADM-02, multipart)",
 )
 async def importer_document(
     db: Db,
@@ -85,16 +85,23 @@ async def importer_document(
     fichier: Annotated[UploadFile, File(description="Fichier à déposer sur le Drive.")],
     etude_id: Annotated[int, Form(ge=1)],
     type_document_id: Annotated[int, Form(ge=1)],
-    statut: Annotated[StatutDocument | None, Form()] = None,
+    statut: Annotated[
+        StatutDocument | None,
+        Form(description="Statut à l'import ; à défaut, celui des paramètres applicatifs."),
+    ] = None,
 ) -> DocumentOut:
-    """TODO(Lot 1 — ADM-02, §15.3) : statut à l'import non tranché ;
-    voir CAHIER_DES_CHARGES.md §15. Répond 501, sans rien déposer sur le Drive."""
-    document = documents.importer(
+    """Dépose le fichier dans `Etudes/ETUDE <numéro>` (INT-03) et le référence (INT-04).
+
+    `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
+    devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
+    """
+    document = await documents.importer(
         db,
         etude_id=etude_id,
         type_document_id=type_document_id,
-        nom_fichier=fichier.filename or "sans-nom",
-        contenu=await fichier.read(),
+        nom_fichier=fichier.filename,
+        flux=fichier.file,
+        mime_type=fichier.content_type,
         statut=statut,
         principal=principal,
         request=request,

@@ -52,19 +52,20 @@ def _resynchroniser(client, entetes_carte, deal_id: str = "DEAL-0421"):
 
 
 def test_auth06_membre_manage_peut_declencher_la_resynchronisation(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
+    client, entetes_carte, droits_carte, make_liaison, make_etude, sources_externes
 ) -> None:
-    """Un `manage` lié passe la garde d'écriture — le 501 du stub prouve qu'il est allé au bout."""
+    """Un `manage` lié passe la garde d'écriture et la resynchronisation aboutit (MET-09)."""
     droits_carte(MEMBRE, permissions=(PERMISSION_READ, PERMISSION_MANAGE))
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
+    # Numéro aligné sur le `dealname` que rend la transaction simulée : un écart ferait
+    # répondre 409 (MET-15), ce qui n'est pas ce que ce test mesure.
+    make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
 
     reponse = _resynchroniser(client, entetes_carte)
 
-    # La route est un stub (MET-09, §15.5) : ce qui est vérifié ici est qu'AUTH-06 l'a laissée
-    # s'exécuter, pas ce qu'elle produit.
-    assert reponse.status_code == 501, reponse.text
-    assert erreur(reponse)["code"] == "not_implemented"
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["fraicheur"]["sync_source"] == "hubspot"
 
 
 def test_auth06_membre_read_ne_voit_pas_le_bouton_et_ne_peut_pas_ecrire(

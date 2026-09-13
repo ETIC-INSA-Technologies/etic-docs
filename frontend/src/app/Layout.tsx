@@ -18,6 +18,7 @@ interface EntreeNavigation {
 const NAVIGATION: EntreeNavigation[] = [
   { chemin: "/documents", libelle: "Documents", anyOf: [PERMISSION_READ] },
   { chemin: "/etudes", libelle: "Études", anyOf: [PERMISSION_READ] },
+  { chemin: "/incoherences", libelle: "Incohérences", anyOf: [PERMISSION_READ] },
   { chemin: "/types-document", libelle: "Types de documents", anyOf: [PERMISSION_READ] },
   { chemin: "/parametres", libelle: "Paramètres", anyOf: [PERMISSION_READ] },
   { chemin: "/audit", libelle: "Journal d'audit", anyOf: [PERMISSION_MANAGE] },

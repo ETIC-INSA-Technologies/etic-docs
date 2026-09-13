@@ -13,8 +13,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Final
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -29,6 +30,7 @@ from app.core.errors import (
     reponse_erreur,
 )
 from app.core.logging import CorrelationIdMiddleware, configure_logging
+from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.schemas.common import REPONSES_ERREUR, HealthOut
 
 logger = logging.getLogger(__name__)
@@ -218,6 +220,22 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    @app.exception_handler(IntegrationError)
+    async def _handler_integration(_: Request, exc: IntegrationError) -> JSONResponse:
+        """Filet NFR-06 : une defaillance de tiers sort en `502`, jamais en `500`.
+
+        La traduction est faite au bord par les services qui savent quoi en dire (`liaison.py`
+        sait nommer ETIC Members). Ce handler couvre le reste : tout appel sortant ajoute plus
+        tard est `502` par defaut, sans que personne ait a y penser. Enregistre ici et non dans
+        `core/errors.py` parce que `core` ne depend pas de `integrations` (`ARCHITECTURE.md` §2).
+        """
+        erreur = traduire_en_app_error(exc)
+        logger.error(
+            "integration_error_non_traduite",
+            extra={"service": exc.service, "code": exc.code, "http_status": erreur.http_status},
+        )
+        return reponse_erreur(erreur.code, erreur.message, erreur.http_status, erreur.details)
 
     # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
     # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :

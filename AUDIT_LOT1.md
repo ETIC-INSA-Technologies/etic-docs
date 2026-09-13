@@ -1,6 +1,10 @@
 # Audit du Lot 1 — écarts constatés et travaux à mener
 
 **Date de l'audit** : 2026-09-06 · **Révision auditée** : `8361a34` (branche `main`, arbre propre)
+**Suites données** : 2026-09-12 — l'ensemble des chantiers est traité, hors actions humaines et de
+configuration explicitement signalées (M13, déclaration de l'application dans ETIC Members). Chaque
+section porte son état ; les constats d'origine sont **conservés**, conformément à la règle 1 du
+mode d'emploi.
 **Méthode** : six revues par domaine d'exigences (authentification, règles métier, intégrations,
 administration, carte HubSpot, transverses), croisées avec le dépôt frère ETIC Members, plus
 l'exécution réelle des suites de tests et des contrôles de CI.
@@ -58,37 +62,55 @@ npm run lint && npm run typecheck
 
 ## 2. État vérifié à la date de l'audit
 
-| Contrôle | Résultat |
-|---|---|
-| `pytest` backend | **298 passés** |
-| `ruff check` / `ruff format --check` | propres (92 fichiers) |
-| `vitest` frontend | **41 passés** (5 fichiers) |
-| `tsc -b` frontend / `tsc --noEmit` carte | propres |
-| `oxlint` | propre |
-| `npm run gen:api` + `git diff` | contrat d'API **à jour**, aucune dérive |
-| `npm audit --audit-level=high` | 0 vulnérabilité |
-| `pip-audit --strict` | **échec (exit 1)** — voir M10 |
+| Contrôle | Résultat à l'audit (2026-09-06) | Après travaux (2026-09-12) |
+|---|---|---|
+| `pytest` backend | **298 passés** | **455 passés** |
+| `ruff check` / `ruff format --check` | propres (92 fichiers) | propres (105 fichiers) |
+| `vitest` frontend | **41 passés** (5 fichiers) | **63 passés** (10 fichiers) |
+| `tsc -b` frontend / `tsc --noEmit` carte | propres | propres |
+| `oxlint` / `eslint` + `prettier` (carte) | propre | propres |
+| `npm run gen:api` + `git diff` | contrat d'API **à jour** | régénéré et stable |
+| `npm audit --audit-level=high` | 0 vulnérabilité | 0 vulnérabilité |
+| `pip-audit --strict` | **échec (exit 1)** — voir M10 | **passe** (arbre résolu figé) |
 
-**Avertissement de lecture.** Ces suites vertes ne valident que les composants pris isolément.
-Elles ne couvrent ni la jonction carte ↔ API (§B1), ni le client Drive (§M5), ni la résolution des
-droits de la carte (§B2). Trois des six actions sensibles de NFR-04 ont des constantes d'audit
-testées **sans site d'appel en production**, ce qui donne l'illusion d'une couverture complète.
+**Avertissement de lecture (à l'audit).** Ces suites vertes ne validaient que les composants pris
+isolément. Elles ne couvraient ni la jonction carte ↔ API (§B1), ni le client Drive (§M5), ni la
+résolution des droits de la carte (§B2). Trois des six actions sensibles de NFR-04 avaient des
+constantes d'audit testées **sans site d'appel en production**, ce qui donnait l'illusion d'une
+couverture complète.
+
+**État au 2026-09-12.** Les trois angles morts sont couverts : `tests/test_contrat_carte.py` tient
+la jonction carte ↔ API, `tests/test_drive.py` exerce le client Drive contre un service Google
+simulé, et `test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint` déclenche
+les six actions **par HTTP**, doublé d'un test qui refuse toute constante d'action sans site d'appel
+applicatif. Le seul contrôle qui reste hors de portée d'une suite est l'exercice des **migrations**
+(la suite crée le schéma par `create_all` sur SQLite) : les `CHECK`, l'unicité, les index DATA-02 et
+les `REVOKE` de NFR-04 ne sont validés qu'en recette, sur PostgreSQL.
 
 ## 3. Verdict
 
-**Le Lot 1 n'est pas acceptable en l'état.** Le scénario de recette bout-en-bout du cahier §13.2
-ne passe qu'à l'étape 4 sur 6 :
+**Verdict d'origine (2026-09-06) : le Lot 1 n'est pas acceptable en l'état.** Le scénario de
+recette bout-en-bout du cahier §13.2 ne passait qu'à l'étape 4 sur 6.
 
-| Étape §13.2 | État | Cause |
+**Verdict au 2026-09-12 : les dix chantiers bloquants sont traités.** Les six étapes du scénario
+sont couvertes **par des tests automatisés** ; leur validation définitive reste une **recette sur le
+portail et le Drive réels**, qu'aucune suite ne remplace.
+
+| Étape §13.2 | État | Où c'est vérifié |
 |---|---|---|
-| 1 · Rapprochement ou liage du compte HubSpot | **levée au 2026-09-12** | B4, B5 traités — reste à rejouer sur le portail |
-| 2 · « Rafraîchir la synchro » et fraîcheur à jour | **bloquée** | B1 et B2 traités ; reste **B8** (la resynchronisation elle-même répond `501`) |
-| 3 · Import d'un PDF, visible explorateur + carte + Drive | **bloquée** | B1 traité ; reste **B9** (l'import) |
-| 4 · Un `read` consulte sans pouvoir écrire | **passe** (admin) | — |
-| 5 · Journal contenant liage, resynchro et import | **bloquée** | B10 |
-| 6 · État dégradé explicite si HubSpot indisponible | **partielle** | M6 |
+| 1 · Rapprochement ou liage du compte HubSpot | **couverte** (B4, B5) | `test_auth_carte_liaison.py` — flux complet **sans cookie** sur la requête signée |
+| 2 · « Rafraîchir la synchro » et fraîcheur à jour | **couverte** (B1, B2, B8) | `test_resynchronisation.py` — depuis l'admin **et** depuis une requête signée |
+| 3 · Import d'un PDF, visible explorateur + carte + Drive | **couverte** (B9) | `test_import_document.py` — dossier Drive, explorateur, section de la carte |
+| 4 · Un `read` consulte sans pouvoir écrire | **couverte** | `test_auth_admin.py` + tests d'écran (masquage page par page) |
+| 5 · Journal contenant liage, resynchro et import | **couverte** (B10) | `test_audit.py` — les six actions déclenchées par HTTP |
+| 6 · État dégradé explicite si HubSpot indisponible | **couverte** (M6) | un test d'indisponibilité **par service**, au client et à l'endpoint |
 
-Le socle est néanmoins solide : voir §7, à préserver pendant les corrections.
+**Ce qui reste, et qui n'est pas du code** : la recette sur le portail HubSpot et le Drive réels
+(§13.2 joué de bout en bout), le compte rendu de restauration exigé par DEP-03 (M13), et la
+déclaration de l'application `eticdocs` et de ses permissions dans ETIC Members (§6, premier point)
+— sans quoi l'introspection renverra toujours `permissions: []`.
+
+Le socle est solide : voir §9, à préserver pendant les corrections.
 
 ---
 
@@ -263,6 +285,16 @@ est rejetée, avec un test dédié.
 
 ### B6 — GEN-01 : le contexte d'étude agrégé n'est pas écrit
 
+**État au 2026-09-12 — traité.** `contexte_etude.agreger()` assemble les cinq sources de GEN-01 :
+transaction, contacts **avec leur rôle métier**, entreprise, JSON d'étude et officiers d'annuaire
+(AUTH-07). La traduction des libellés d'association passe exclusivement par
+`roles_hubspot.role_metier_connu` — un contact portant deux libellés connus apparaît une fois par
+rôle, un libellé hors périmètre est conservé avec `role_metier: null` plutôt que masqué. Les deux
+sources externes sont indépendantes : une panne de l'une nomme son service dans
+`sources_indisponibles` et laisse l'autre servir, sans jamais inventer de valeur par défaut.
+Couverture : `tests/test_contexte_etude.py`, dont un test d'indisponibilité **par source** et un
+test prouvant qu'aucun nom interne HubSpot ne ressort du contrat.
+
 **Exigences** : GEN-01, AUTH-07 (exposition des trois identités d'annuaire).
 
 **Constat.** `backend/app/services/contexte_etude.py:42-64` répond `501` ; endpoint
@@ -285,6 +317,17 @@ couvert par des tests ; un test par source externe indisponible vérifie le mode
 ---
 
 ### B7 — ADM-03 : le référentiel des types est stubbé, lecture comprise
+
+**État au 2026-09-12 — traité.** Les six fonctions sont réelles : lecture (avec
+`actifs_seulement` pour les écrans de saisie), création, modification partielle, désactivation
+**logique**, lecture et remplacement intégral des balises. Toute écriture est journalisée
+(`type.modification`, avec `details.operation`). Aucune route `DELETE` n'existe, et un test le
+vérifie. Côté admin, l'écran porte le CRUD complet — formulaire de création/modification,
+association et détachement d'un template Drive, édition des balises — et le `StubNotice` mensonger
+a disparu, ainsi que les deux messages faux de `services/` et `api/v1/`. Le code est normalisé
+(`ce ` → `CE`) : l'unicité étant sensible à la casse, deux graphies auraient créé deux types que
+l'explorateur aurait filtrés à vide. Couverture : `tests/test_types_document.py` (20 cas) et
+`frontend/src/pages/TypesDocumentPage.test.tsx`.
 
 **Exigences** : ADM-03, MET-04, MET-05, NFR-04.
 
@@ -315,6 +358,19 @@ désactivation fonctionnent et sont journalisées ; aucune route de suppression 
 
 ### B8 — MET-09 : livrer le minimum tranché de la resynchronisation
 
+**État au 2026-09-12 — traité.** `etudes_json.resynchroniser()` lit la transaction et ses
+associations (INT-01), reconstruit le **bloc Personnes** depuis les libellés d'association (MET-03)
+et met `sync_at` / `sync_source="hubspot"` à jour (MET-08), en journalisant
+`json.resynchronisation` (NFR-04). Phases, livrables, éléments client, synthèse, dates et taux sont
+**préservés tels quels** : ce sont des données saisies, et les écraser ferait perdre un devis à
+chaque synchronisation. Un renommage de transaction répond `409 study_number_mismatch` **sans
+renuméroter** (MET-15) ; un `dealname` non conforme répond `400 invalid_deal_name` (MET-14). Ordre
+des opérations : lecture externe **d'abord**, écriture ensuite — une indisponibilité de HubSpot
+sort en `502` sans écriture partielle ni entrée d'audit. Le `TODO(Lot 1, §15.5)` subsiste, réduit à
+ce qui reste réellement ouvert : la destination des autres propriétés de transaction (montant,
+date de clôture, étape), lues et tracées dans l'audit pour que l'arbitrage se fasse sur des données
+observées. Couverture : `tests/test_resynchronisation.py`.
+
 **Exigences** : MET-09, MET-08, HUB-04, INT-01, NFR-04, ADM-05.
 
 **Constat.** `backend/app/services/etudes_json.py:180-210` répond `501` en s'adossant à §15.5. Or
@@ -343,6 +399,18 @@ partielle.
 
 ### B9 — ADM-02 : livrer le chemin complet de l'import
 
+**État au 2026-09-12 — traité.** `documents.importer()` dépose le fichier **en flux** dans
+`Etudes/ETUDE <numéro>` — dossier créé s'il n'existe pas (INT-03) —, insère la ligne `documents`
+(INT-04 : aucun contenu binaire en base) et journalise `document.import`. Tout ce qui peut refuser
+l'import (étude, type, type désactivé, nom de fichier) est vérifié **avant** le dépôt Drive ; si
+l'insertion échoue après le dépôt, la transaction est annulée et l'identifiant du fichier orphelin
+est journalisé pour être retrouvable. Le nom de fichier est réduit à son nom de base : il ne décide
+pas de l'emplacement du dépôt. Côté admin, la modale porte un formulaire réel (étude par **numéro**,
+type actif, fichier). Le statut, seul point ouvert de §15.3, est **paramétrable**
+(`documents.statut_import_defaut`, semé par `seeds/seed.py`) avec repli sur le statut initial de la
+machine à états — paramétrable plutôt que bloquant, et un paramètre hors domaine ne bloque pas
+l'import. Couverture : `tests/test_import_document.py` et `frontend/src/pages/DocumentsPage.test.tsx`.
+
 **Exigences** : ADM-02, INT-03, INT-07, HUB-01, HUB-02, NFR-04.
 
 **Constat.** `backend/app/services/documents.py:175-192` lève `501` avant tout traitement, en
@@ -366,6 +434,16 @@ fonctionnel.
 ---
 
 ### B10 — NFR-04 : trois des six actions sensibles ne sont jamais journalisées
+
+**État au 2026-09-12 — traité, mécaniquement par B7/B8/B9.** Deux tests ferment le piège de
+couverture : l'un déclenche les **six** actions depuis leurs endpoints réels et vérifie que chaque
+entrée désigne son acteur et sa cible ; l'autre échoue si une constante `ACTION_*` n'a **aucun site
+d'appel applicatif** — exactement le défaut qui rendait la suite verte pendant que la moitié de
+NFR-04 n'existait pas. `auth/liaison.py` n'a plus son propre littéral `"compte.liage"` : il importe
+la constante du vocabulaire.
+
+**Réserve d'exploitation maintenue** : l'immutabilité en base reste conditionnée à l'existence du
+rôle `eticdocs_app`, et la suite de tests n'exerce pas les migrations. À vérifier en recette.
 
 **Exigences** : NFR-04.
 
@@ -410,6 +488,8 @@ en recette, ou à automatiser.
 documents. `EtudesPage.tsx:174` et `AuditPage.tsx:85` portent la garde correcte, absente ici.
 **Correction** : `if (cle !== "offset") suivant.delete("offset");` + test de non-régression sur le
 clic « Suivant ».
+**Traité au 2026-09-12** — garde posée, et deux tests la tiennent : « Suivant » émet bien
+`offset=25`, et un changement de filtre ramène en première page.
 
 ### M2 — Filtre « type » inutilisable et erreur silencieuse (ADM-01)
 
@@ -420,6 +500,9 @@ n'est ni affiché ni signalé (ligne 75), contrairement au commentaire lignes 73
 repli en saisie libre **inexistant dans le code**.
 **Correction** : lever B7 ; d'ici là, afficher l'état dégradé et soit implémenter le repli annoncé,
 soit retirer le commentaire.
+**Traité au 2026-09-12** — B7 est levé, le `select` est donc peuplé. Le repli annoncé **existe
+désormais** : quand le référentiel est indisponible, le champ devient une saisie libre du code,
+conserve la valeur du lien profond et le dit en microcopie. Testé.
 
 ### M3 — Retour vers la page demandée perdu après le SSO (AUTH-01, HUB-05)
 
@@ -430,6 +513,9 @@ est reconnecté sur la racine, ce qui neutralise le mécanisme soigné côté fr
 (`ProtectedRoute.tsx:136-140`). Aucun test ne couvre un callback réussi avec `suivant`.
 **Correction** : rediriger vers la destination telle quelle, repli sur la base si absente ; test de
 bout en bout.
+**Traité au 2026-09-12** — la validation reste à l'entrée (`_chemin_de_retour`), la session mémorise
+un chemin **relatif**, et le callback l'absolutise. Deux tests couvrent un callback réussi avec
+`suivant` et le refus d'une URL absolue.
 
 ### M4 — MET-15 : l'écart de numéro n'est signalé nulle part
 
@@ -453,6 +539,10 @@ journaliser, tester.
 **Correction** : couvrir la création automatique du dossier `ETUDE <numéro>` puis sa mise en cache,
 le rejet d'un numéro non conforme, la présence de `q` / `corpora` / `driveId` /
 `supportsAllDrives`, et la traduction d'une `HttpError` en `IntegrationError(service="drive")`.
+**Traité au 2026-09-12** — `tests/test_drive.py` (23 cas) exerce le **vrai** client contre un
+service Google simulé au niveau de l'objet `service` (`tests/faux_drive.py`) : `googleapiclient` ne
+passe pas par `httpx`, donc `respx` ne le voit pas. Tous les points listés sont couverts, plus
+l'échappement des apostrophes dans `q` et le refus d'une configuration illisible.
 
 ### M6 — NFR-06 : indisponibilité non simulée pour deux services sur trois
 
@@ -461,6 +551,10 @@ Seul ETIC Members est réellement couvert
 un service fictif `"essai"` (`backend/tests/test_integrations.py:29,191`) ; pour le Drive, rien.
 **Correction** : un test d'indisponibilité par service, au niveau du client et — une fois B6/B8/B9
 livrés — au niveau de l'endpoint (`502 external_service_unavailable`, aucune écriture, aucun audit).
+**Traité au 2026-09-12** — au **client** : HubSpot et annuaire dans `test_integrations.py`, Drive
+dans `test_drive.py`. À l'**endpoint** : resynchronisation (HubSpot indisponible ⇒ `502`, JSON
+inchangé, aucun audit), import (Drive indisponible ⇒ `502`, rien en base), contexte d'étude (source
+nommée dans `sources_indisponibles`, lecture préservée).
 
 ### M7 — `IntegrationError` sans handler global
 
@@ -470,6 +564,9 @@ chaque appelant, et un seul la fait (`backend/app/auth/liaison.py:186`). Sans fi
 branchés par B6/B8/B9 sortiront en `500`.
 **Correction** : handler `IntegrationError` déléguant à `traduire_en_app_error`
 (`backend/app/integrations/base.py:88`), plus un test.
+**Traité au 2026-09-12** — handler posé dans `main.py` (et non dans `core/errors.py` : `core` ne
+dépend pas de `integrations`, l'inverse ferait un cycle), testé sur une route réelle dont l'appel
+externe échoue. Tout appel sortant ajouté plus tard sort en `502` sans que personne y pense.
 
 ### M8 — Drive : exceptions Google non traduites
 
@@ -480,6 +577,10 @@ ne dérivent d'aucune des trois et remonteraient en `500`. Par ailleurs les `jso
 350 et 358 ne sont pas protégés : un `GOOGLE_SERVICE_ACCOUNT_JSON` malformé lève `JSONDecodeError`
 au lieu de l'`IntegrationError("configuration_invalide")` prévue juste à côté.
 **Correction** : élargir les captures ; envelopper les deux `json.loads`.
+**Traité au 2026-09-12** — `httplib2.HttpLib2Error` et `google.auth.exceptions.GoogleAuthError`
+(donc `ServerNotFoundError`, `TransportError`, `RefreshError`) sont traduits ; les deux `json.loads`
+passent par `_charger_json`, qui rend `configuration_invalide` sans jamais citer le contenu — il
+porte une clé privée. Quatre cas de panne de transport et quatre de configuration sont testés.
 
 ### M9 — La CI ignore entièrement la carte HubSpot (DEP-02)
 
@@ -506,6 +607,10 @@ ce qui, sous DEP-02, bloque toute livraison.
 **Correction** : auditer l'arbre de dépendances sans le paquet local (par exemple en visant le
 projet plutôt que l'environnement), ou renoncer à `--strict` en assumant explicitement le
 compromis en commentaire. Ne pas se contenter de masquer l'échec.
+**Traité au 2026-09-12** — le job fige l'arbre résolu avec `pip freeze --exclude-editable` puis
+l'audite avec `pip-audit --strict --requirement`. Les dépendances transitives restent couvertes,
+`--strict` reste posé, et seul le paquet du dépôt — qui n'a aucun avis de sécurité à recevoir — est
+hors périmètre. Vérifié : sortie 0, « No known vulnerabilities found ».
 
 ### M11 — `docker-compose.yml` et l'entrypoint du front ne parlent pas la même langue (DEP-01)
 
@@ -516,6 +621,9 @@ n'atteint jamais la SPA. Le défaut est signalé en commentaire à trois endroit
 incohérence documentée reste une incohérence, et DEP-01 exige une procédure *reproductible*.
 **Correction** : `API_BASE_URL: ${VITE_API_BASE_URL-}` et `APP_ENV: ${APP_ENV:-prod}` ; retirer
 `ADMIN_BASE_URL` du service `frontend` ; refléter le nom retenu dans `.env.example`.
+**Traité au 2026-09-12** — les trois corrections sont appliquées, et `.env.example` explique
+pourquoi les deux noms diffèrent (l'image est construite une fois et configurée à l'exécution :
+aucune variable `VITE_*` n'y survit au build) au lieu de signaler l'incohérence.
 
 ### M12 — Procédure d'effacement RGPD exécutable au tiers (NFR-05)
 
@@ -526,6 +634,12 @@ dernière phrase de la procédure (« Toute exécution de la procédure est jour
 **Correction** : livrer les endpoints de suppression correspondants, journalisés — ou réécrire la
 procédure pour dire ce qui est réellement fait, par qui, avec quel outil, et acter que ces étapes ne
 sont pas journalisées.
+**Traité au 2026-09-12 — seconde branche retenue.** `DATABASE.md` §10 porte désormais un tableau
+étape par étape indiquant l'outil et si l'étape laisse une trace : l'étape 1 passe par l'API et est
+journalisée, les étapes 2 et 3 sont des actes d'administration hors application et le disent.
+Ouvrir des routes de suppression aurait exposé, pour un besoin qu'aucun code du Lot 1 n'appelle, une
+surface qui finit toujours par être appelée ; la question de l'outillage se rouvrira avec §15.9
+(rétention et archivage).
 
 ### M13 — DEP-03 : le compte rendu de restauration est un gabarit vide
 
@@ -534,6 +648,9 @@ livrable exigé par le critère d'acceptation — le compte rendu d'un test de r
 pas.
 **Correction** : exécuter la restauration en recette et consigner le compte rendu. Action humaine,
 pas de code.
+**Non traité — action humaine.** `README.md` porte maintenant un encadré « État : non exécuté à ce
+jour » au-dessus du gabarit : un tableau vide ne doit pas pouvoir se lire comme un résultat. C'est
+le seul chantier de cette feuille de route qu'aucune modification du dépôt ne peut fermer.
 
 ### M14 — MET-01/MET-02 : un doublon produirait un `500`
 
@@ -543,6 +660,10 @@ pas de code.
 création est stubbée), mais le sera dès la livraison de §15.6.
 **Correction** : intercepter `IntegrityError` au bord de l'écriture, la traduire en conflit citant la
 valeur fautive, tester l'insertion en doublon.
+**Traité au 2026-09-12** — `core/db.py::conflit_si_doublon` traduit la violation en `409` citant la
+valeur fautive et, quand le SGBD la nomme, la contrainte — sans jamais laisser fuir de SQL. Posé au
+bord des écritures du référentiel (ADM-03) et de l'import ; `tests/test_integrite.py` couvre les
+doublons d'étude (MET-01, MET-02) que §15.6 rendra déclenchables.
 
 ### M15 — ADM-04 : aucun paramètre créable depuis l'écran
 
@@ -551,6 +672,11 @@ semée (`backend/seeds/seed.py`, migrations sans insert `parametres`). Sur une b
 affiche « Aucun paramètre enregistré » et le critère (« modifier au moins un paramètre persisté »)
 n'est démontrable que par un `PUT` hors interface. Le backend est, lui, réel et testé.
 **Correction** : formulaire de création de clé, ou semer au moins un paramètre par défaut.
+**Traité au 2026-09-12 — seconde branche retenue.** `seeds/seed.py` sème
+`documents.statut_import_defaut`, le seul paramètre dont le socle dépend (§15.3) : le critère
+d'ADM-04 est démontrable depuis l'écran, sur une base neuve. Le seed reste *create-only* — une
+valeur réglée par un administrateur n'est jamais réécrite par un redéploiement. L'édition depuis
+l'écran est couverte par `frontend/src/pages/ParametresPage.test.tsx`.
 
 ### M16 — `test_stubs.py` ne garantit pas ce qu'il annonce
 
@@ -560,6 +686,11 @@ sans marqueur, alors que la docstring affirme le contraire. La liste `STUBS_ADMI
 manuelle.
 **Correction** : dériver l'inventaire des stubs de l'OpenAPI (routes déclarant `501`) ou du code
 (`grep not_implemented`), puis exiger un marqueur pour chacun.
+**Traité au 2026-09-12** — l'inventaire est **dérivé du code** par analyse AST (tout appel à
+`not_implemented` dans `services/`, docstrings et imports exclus). Trois tests en découlent :
+l'ensemble des modules porteurs d'un stub doit être exactement celui déclaré dans `STUBS_ADMIN`,
+chaque stub doit porter un marqueur `TODO(Lot 1` **citant une question §15**, et aucun code
+d'exigence ne doit transiter dans l'enveloppe d'un stub.
 
 ### M17 — NFR-02 : le refus de démarrage n'est couvert par aucun test
 
@@ -567,6 +698,12 @@ manuelle.
 message explicite, mais seul `AUTH_MODE` est testé (`backend/tests/test_sante.py:53-73`).
 **Correction** : test paramétré (secret vidé, laissé à `CHANGEME_*`, `APP_ENV=staging`) asserant la
 levée et la présence du nom de la variable dans le message.
+**Traité au 2026-09-12** — `tests/test_configuration_demarrage.py` part d'une configuration de
+production **valide** (garde-fou du fichier : sans elle, les autres cas passeraient pour de
+mauvaises raisons) et en casse une pièce à la fois : secret absent, placeholder, secret trop court,
+SQLite hors dev, CORS vide / local / en clair, admin en clair, contournement d'authentification.
+Chaque cas vérifie que le message **nomme la variable**, et un test vérifie qu'il ne cite aucun
+secret.
 
 ### M18 — NFR-08 : le format de log et le masquage des secrets ne sont pas testés
 
@@ -575,6 +712,9 @@ levée et la présence du nom de la variable dans le message.
 asserter `correlation_id`, `level`, `source` et le masquage. Corriger au passage l'asymétrie du
 masquage : `logging.py:107-111` ne masque que les clés de premier niveau, là où
 `services/audit.py:124-164` est récursif.
+**Traité au 2026-09-12** — le masquage descend désormais dans les structures imbriquées (profondeur
+bornée), et `tests/test_logging.py` couvre le format, le `correlation_id`, le masquage par nom de
+clé, le masquage imbriqué, un `extra` non sérialisable et la trace qui reste côté serveur.
 
 ### M19 — Couverture front insuffisante sur les critères audités
 
@@ -582,104 +722,121 @@ Aucun test ne couvre le masquage des actions d'écriture pour un `read` page par
 (M1 aurait été détecté), l'édition d'un paramètre, ni l'éditeur JSON en lecture seule et le rendu
 d'un rejet `json_schema_invalid`.
 
+**Traité au 2026-09-12.** Quatre fichiers d'écran (`DocumentsPage`, `ParametresPage`,
+`EtudeDetailPage`, `TypesDocumentPage`) montent la page dans son environnement réel — QueryClient,
+contexte d'authentification, data router — et simulent l'API au niveau de `fetch`, jamais en
+remplaçant un hook : ce sont le vrai client HTTP et les vraies formes de réponse qui sont traversés.
+Les quatre points listés sont couverts, plus la création et la désactivation d'un type, l'absence de
+toute suppression, et l'analyse de la saisie des balises. Le front passe de 41 à 63 tests.
+
 ---
 
 ## 6. Points mineurs et dette documentaire
 
+**État au 2026-09-12** : tous traités **sauf** le premier (déclaration de l'application côté ETIC
+Members — action hors dépôt) et le dernier de la liste des couvertures manquantes (exercice des
+migrations, qui demande PostgreSQL). Le traitement est indiqué après chaque point.
+
 - **Prérequis d'exploitation** : l'application `eticdocs` et les permissions `eticdocs.read` /
   `eticdocs.manage` ne sont déclarées **nulle part** dans ETIC Members. Sans elles, l'introspection
-  renverra toujours `permissions: []` et l'admin sera en `403` systématique.
-- **`.env.example:170`** livre un `CORS_ORIGINS` contenant `http://localhost:5173`, rejeté par
-  `backend/app/core/config.py:303-309` quand `APP_ENV=prod`, alors que `README.md:98` n'invite à
-  changer que les valeurs `CHANGEME_`. Étape manquante dans le quickstart.
-- **17 renvois vers un chemin inexistant** `docs/ETIC Members/…` alors que le répertoire réel est
-  `docs/etic-members/` (`CAHIER_DES_CHARGES.md:40,105,107,124,126,257,482` — dont la coquille
-  `ARCIHTECTURE_REFERENCE.md` ligne 40 —, `ARCHITECTURE.md:21,281`,
-  `INTEGRATIONS.md:12,13,193,194`, `.env.example:152,177,178`).
-- **`README.md:32`** annonce « Dix questions restent à trancher » et en énumère neuf (§15.1 est
-  tranchée).
-- **`ARCHITECTURE.md:529,533`** : le job 4 de la CI exécute aussi `vitest`, et le service `backup`
-  porte lui aussi le profil `dev`.
-- **Scope Drive** : `backend/app/integrations/drive.py:50` fige `auth/drive` alors que
-  `INTEGRATIONS.md:337` présente le choix comme « À CONFIRMER ». Le critère d'INT-05 porte sur la
-  configuration *documentée* : aligner la doc sur la décision, ou revenir dessus.
-- **Scope annuaire** : `INTEGRATIONS.md:265` présente `eticmembers.directory.contact` comme requis
-  « uniquement si le rapprochement par email l'exige », or le code livré l'exige toujours
-  (`backend/app/auth/liaison.py:142-160`). La revue de moindre privilège porte donc sur une liste
-  fausse.
-- **Revue RGPD incomplète** : `DATABASE.md:301-310` omet `evenements_audit.details`, qui porte un
-  `hubspot_user_id` pour chaque entrée `compte.liage` (`backend/app/auth/liaison.py:108-112`).
-- **Codes d'exigence dans les enveloppes d'erreur** : `exigence: "ADM-02"`, `section_ouverte: "§15.3"`
-  transitent dans `details` (`backend/app/services/{documents,types_document,etudes_json}.py`) et
-  `backend/tests/test_stubs.py:92-94` verrouille cette forme. Rien n'est affiché aujourd'hui, mais la
-  branche `default` de `hubspot-card/src/app/cards/components/erreurs.tsx:149-157` rend
-  `erreur.message` brut : à surveiller si `details` devenait rendu génériquement.
-- **Route `/auth/callback` du front morte** (`frontend/src/router.tsx:35`) : un échec de `state` rend
-  une enveloppe JSON brute dans le navigateur au lieu de l'écran prévu.
-- **Navigation vide pour un `manage` sans `read`** (`frontend/src/app/Layout.tsx:221-224`) : le
-  backend n'implique pas `read` depuis `manage` (`backend/app/auth/deps.py:313-324`), hypothèse non
-  testée alors qu'AUTH-02 définit `manage` comme « lecture + toutes actions ».
-- **Pas d'anti-rejeu par nonce** sur la signature HubSpot
-  (`backend/app/auth/hubspot_signature.py:79-86`) : fenêtre de 5 minutes seulement. Acceptable sur des
-  lectures idempotentes, à réévaluer quand `/carte/resynchroniser` deviendra réel.
-- **Rapprochement sur `status="all"`** (`backend/app/integrations/annuaire.py:261,279`) : un membre
-  `disabled` ou `alumni` peut être lié. À revoir avec B2.
-- **Rejeu d'un `POST` non idempotent** (`backend/app/integrations/base.py:284-336`) : sur
-  `POST /sso/token`, un timeout après consommation du code fait échouer le rejeu en `invalid_grant`.
-- **Cache de dossiers Drive sans invalidation** (`backend/app/integrations/drive.py:140,263-293`) : un
-  dossier mis à la corbeille reste en cache, et le verrou `asyncio.Lock` ne protège qu'une instance —
-  deux workers peuvent créer deux `ETUDE 0421`.
-- **Double implémentation du lien Drive** (`backend/app/services/documents.py:36` avec `quote`,
-  `backend/app/integrations/drive.py:104` sans) et **double motif de numéro d'étude**
-  (`drive.py:152-154` au lieu de `numero_etude.est_numero_valide`).
-- **`backend/Dockerfile:60-61`** justifie `--forwarded-allow-ips=*` par un réseau interne, alors que
-  le service `api` est sur `dokploy-network`, partagé avec les autres projets du VPS — et la
-  signature HubSpot reconstruit l'URI depuis `X-Forwarded-*`
-  (`backend/app/auth/hubspot_signature.py:113-115`).
-- **`frontend/src/api/client.ts:197-203`** : `fetch` sans timeout côté admin, là où la carte en pose
-  un (`hubspot-card/src/app/cards/api/client.ts:113`).
-- **`StubNotice` de resynchronisation permanent** (`frontend/src/pages/EtudeDetailPage.tsx:165-175`) :
-  s'affiche même après un succès.
-- **MET-10 non testé** : aucun test ne fabrique un JSON périmé ; seules des assertions
-  `perimee is False` existent. **MET-12** : la branche `ignorees` de l'export n'est jamais exercée.
-  **MET-06** : une valeur de *type* invalide sur un champ calculé est rejetée (422) au lieu d'être
-  ignorée comme le veut l'exigence.
-- **Les migrations ne sont jamais exercées** : `backend/tests/conftest.py:81-82` crée le schéma par
-  `create_all`, donc les `CHECK`, contraintes d'unicité, index DATA-02 et le seed MET-04/MET-05 ne
-  sont validés par aucun test.
-- **`backend/tests/test_signature_factice.py:193`** : l'exclusion `"signature" not in
-  module.parts[-2:]` laisserait passer un futur `signature/liveconsent.py`.
-
----
+  renverra toujours `permissions: []` et l'admin sera en `403` systématique. → **Non traité :
+  action de configuration hors dépôt**, à faire dans l'admin ETIC Members.
+- **`.env.example`** livrait un `CORS_ORIGINS` contenant `http://localhost:5173`, rejeté quand
+  `APP_ENV=prod`, sans que le quickstart le signale. → **Traité** : avertissement explicite au-dessus
+  de la valeur.
+- **17 renvois vers un chemin inexistant** `docs/ETIC Members/…` (répertoire réel :
+  `docs/etic-members/`), dont la coquille `ARCIHTECTURE_REFERENCE.md`. → **Traité** : 23 renvois
+  corrigés dans le cahier, `ARCHITECTURE.md`, `INTEGRATIONS.md`, `.env.example` et quatre modules
+  Python.
+- **`README.md`** annonçait « Dix questions restent à trancher » et en énumérait neuf. → **Traité** :
+  neuf, énumérées dans l'ordre, avec la façon dont le code traite un point ouvert — `501` quand il
+  s'arrête, **paramétrable** quand il peut fonctionner sans trancher.
+- **`ARCHITECTURE.md`** : la CI y était décrite en quatre jobs sans `vitest`, et le service `backup`
+  n'était pas signalé comme portant le profil `dev`. → **Traité**.
+- **Scope Drive** : `INTEGRATIONS.md` présentait le choix comme « À CONFIRMER » alors que le code
+  fige `auth/drive`. → **Traité** : la décision est consignée avec sa raison (les templates déposés
+  par des humains, qu'ADM-03 doit lire, sont hors de portée de `drive.file`).
+- **Scope annuaire** : `eticmembers.directory.contact` était présenté comme conditionnel. →
+  **Déjà corrigé dans l'arbre** : `INTEGRATIONS.md` le porte en « Requis en l'état du code », avec la
+  condition de son retrait.
+- **Revue RGPD incomplète** : `evenements_audit.details` omis. → **Traité** (ligne ajoutée), et la
+  procédure d'effacement elle-même réécrite (M12).
+- **Codes d'exigence dans les enveloppes d'erreur** : `exigence: "ADM-02"` transitait dans `details`.
+  → **Traité** : les stubs d'ADM-02 et de MET-09 ont disparu avec B8/B9, le dernier stub ne cite
+  qu'une **section ouverte** (`§15.6`), et un test refuse désormais tout code d'exigence dans
+  l'enveloppe d'un stub.
+- **Route `/auth/callback` du front morte** : un échec de `state` rendait une enveloppe JSON brute
+  dans le navigateur. → **Traité** : le callback renvoie vers `/auth/callback?error=<code>` du front,
+  qui rend l'écran prévu. Seul le code machine transite — l'écran est rédigé côté front.
+- **Navigation vide pour un `manage` sans `read`** : le backend n'impliquait pas `read` depuis
+  `manage`, alors qu'AUTH-02 définit `manage` comme « lecture + toutes actions ». → **Traité** :
+  l'implication vit dans `Principal.a_permission`, au seul endroit qui décide d'un droit, et
+  `/auth/me` comme la carte servent les permissions **effectives** — le masquage de l'interface
+  reflète donc exactement ce que le serveur autoriserait.
+- **Pas d'anti-rejeu par nonce** sur la signature HubSpot. → **Réévalué et assumé** : la seule action
+  d'écriture de la carte, « Rafraîchir la synchro », est idempotente — la rejouer réécrit les mêmes
+  données. Un registre de nonces deviendra nécessaire avec la première action **non idempotente**
+  (Lot 2). Le raisonnement est consigné à côté de la constante.
+- **Rapprochement sur `status="all"`** : un membre `disabled` ou `alumni` peut être lié. →
+  **Assumé et documenté** : le refus se prononce à la résolution des droits, qui sait dire *pourquoi*
+  (`account_disabled`, `account_alumni`). Filtrer au rapprochement renverrait « aucun compte
+  correspondant » à un ancien membre — un message faux.
+- **Rejeu d'un `POST` non idempotent** : vérifié, aucun `POST` n'est rejoué
+  (`test_nfr07_appel_non_idempotent_jamais_rejoue`). Rien à corriger.
+- **Cache de dossiers Drive sans invalidation**, verrou d'instance. → **Assumé et documenté** dans
+  `_dossier` : aucune donnée n'est perdue (les documents sont référencés par identifiant de
+  fichier), un dossier en double demande une reprise manuelle, et un verrou réparti n'est pas
+  justifié par le volume d'imports du Lot 1.
+- **Double implémentation du lien Drive** et **double motif de numéro d'étude**. → **Traité** :
+  `services/documents.py::lien_drive` délègue à `integrations/drive.py::lien_fichier` (une seule
+  règle d'échappement), et le motif du numéro vit dans `core/constants.py`, importé par
+  `services/numero_etude.py` **et** par le client Drive — une intégration n'importe pas un service.
+- **`backend/Dockerfile`** justifiait `--forwarded-allow-ips=*` par un réseau interne. → **Traité**
+  (session précédente) : le raisonnement réel a remplacé la justification fausse.
+- **`frontend/src/api/client.ts`** : `fetch` sans timeout. → **Traité** : borne de 30 s combinée au
+  signal d'annulation de react-query, pour qu'un proxy muet ne laisse pas un écran en chargement
+  indéfini.
+- **`StubNotice` de resynchronisation permanent**. → **Traité** : l'encart a disparu avec B8, et
+  l'écran affiche soit l'erreur du serveur, soit un message de succès qui précise **ce qui n'a pas
+  été touché**.
+- **MET-10, MET-12, MET-06** non couverts ou incorrects. → **Traités** : un test fabrique un JSON
+  périmé, un autre emprunte la branche `ignorees` de l'export, et MET-06 est **corrigé** — une
+  valeur de type invalide sur un champ calculé est désormais *ignorée* comme l'exigence le demande,
+  au lieu d'être rejetée en `422`.
+- **Les migrations ne sont jamais exercées** : la suite crée le schéma par `create_all` sur SQLite.
+  → **Partiellement traité (2026-09-13)** : `0001` → `0003` ont été jouées sur PostgreSQL 17
+  (conteneur jetable) en `upgrade`, `downgrade` puis `upgrade`, les contraintes vérifiées par
+  insertion et `alembic check` passé sans dérive hors écarts documentés de `0001`. Ce contrôle est
+  **manuel** : l'automatiser en CI (service PostgreSQL) reste à faire.
+- **`backend/tests/test_signature_factice.py`** : l'exclusion `"signature" not in module.parts[-2:]`
+  aurait laissé passer un futur `signature/liveconsent.py`. → **Traité** : liste nominative des deux
+  fichiers autorisés à nommer un prestataire (la documentation de l'abstraction), et rien d'autre.
 
 ## 7. Inventaire des stubs
 
-Onze endpoints répondent `501`. Tous portent un marqueur grep-able et répondent après les gardes
-401/403/404, sans donnée inventée. **Sept ne s'adossent à aucune question ouverte du cahier.**
+**État au 2026-09-13 : aucun endpoint ne répond plus `501`.** Les dix premiers stubs ont été
+livrés le 2026-09-12 : `types-document` (six routes, B7), `etudes/{id}/contexte` (B6),
+`etudes/{id}/resynchroniser` et `carte/resynchroniser` (B8), `documents` (B9). Le onzième,
+`POST /api/v1/etudes`, l'est depuis que §15.6 est tranchée (cahier §5.1.1) : création CE / CC / BC
+depuis la carte et l'admin, convention cadre d'un BC retrouvée ou créée, incohérences étude ↔
+transaction suivies dans un écran dédié.
 
-| Endpoint(s) | Source | Question §15 | Verdict |
-|---|---|---|---|
-| `POST /api/v1/etudes` | `services/etudes.py:136` | §15.6 | légitime |
-| `POST /api/v1/etudes/{id}/resynchroniser` | `services/etudes_json.py:204` | §15.5 | **sur-blocage — B8** |
-| `POST /api/v1/carte/resynchroniser` | idem | §15.5 | **sur-blocage — B8** |
-| `POST /api/v1/documents` | `services/documents.py:186` | §15.3 | **sur-blocage — B9** |
-| `GET /api/v1/etudes/{id}/contexte` | `services/contexte_etude.py:61` | **aucune** | **non justifié — B6** |
-| `GET /api/v1/types-document` | `services/types_document.py:51` | **aucune** | **non justifié — B7** |
-| `GET /api/v1/types-document/{id}` | `:56` | **aucune** | **non justifié — B7** |
-| `POST /api/v1/types-document` | `:67` | **aucune** | **non justifié — B7** |
-| `PATCH /api/v1/types-document/{id}` | `:79` | **aucune** | **non justifié — B7** |
-| `GET /api/v1/types-document/{id}/balises` | `:84` | **aucune** | **non justifié — B7** |
-| `PUT /api/v1/types-document/{id}/balises` | `:100` | **aucune** | **non justifié — B7** |
+**L'inventaire n'est plus tenu à la main** : `tests/test_stubs.py` le dérive du code par analyse
+AST et échoue si un stub apparaît sans être déclaré, sans marqueur, ou sans citer sa question §15
+(cf. M16).
 
-Marqueurs hors backend, non couverts par `test_stubs.py` (cf. M16) :
-`frontend/src/pages/ParametresPage.tsx:68` (§15.8), `frontend/src/pages/EtudesPage.tsx:130` (§15.6),
-`frontend/src/pages/EtudeDetailPage.tsx:166` (§15.5),
-`hubspot-card/src/app/cards/components/EtatLiageRequis.tsx:14` et `hooks/useCarte.ts:170` (§15.4),
-`hubspot-card/src/app/cards/config.ts:15,34,57` (vérifications d'intégration, pas des stubs).
-
----
+Marqueurs hors backend, points ouverts qui ne sont pas des stubs d'API :
+`frontend/src/pages/ParametresPage.tsx` (§15.8), `frontend/src/pages/EtudesPage.tsx` (§15.6),
+`hubspot-card/src/app/cards/components/EtatLiageRequis.tsx` et `hooks/useCarte.ts` (§15.4),
+`hubspot-card/src/app/cards/sections/SectionIntervenants.tsx` (§15.2),
+`hubspot-card/src/app/cards/config.ts` (vérifications d'intégration).
 
 ## 8. Ordre d'exécution recommandé
+
+**État au 2026-09-12 : les cinq lots sont exécutés**, à deux exceptions près, toutes deux hors
+code : M13 (compte rendu de restauration réel) et la déclaration de l'application `eticdocs` dans
+ETIC Members (§6). L'ordre ci-dessous reste consigné parce qu'il explique les dépendances entre
+chantiers.
 
 Les lots A et B sont séquentiels entre eux ; à l'intérieur d'un lot, l'ordre indiqué évite les
 reprises.
@@ -693,6 +850,25 @@ reprises.
 | **E — Résilience et couverture** | M7, M8, M5, M6, M16, M17, M18, M19 | M7 avant tout branchement d'appel externe réel (B6/B8/B9), sous peine de `500` en production. |
 
 Le lot D peut démarrer en parallèle du lot A : il ne touche aucun des mêmes fichiers.
+
+---
+
+## 8 bis. Ce qui reste après ces travaux
+
+Trois choses, dont **aucune ne se ferme par une modification du dépôt** :
+
+1. **La recette §13.2 sur le portail réel.** Les six étapes sont couvertes par des tests, ce qui
+   n'est pas la même chose que d'avoir été jouées sur le portail HubSpot d'ETIC, un Drive partagé
+   réel et une base PostgreSQL. La carte, en particulier, ne sera une fonctionnalité livrée que
+   lorsque la ligne « chaîne de données » du `hubspot-card/README.md` passera au vert.
+2. **Le compte rendu de restauration (DEP-03, M13).**
+3. **La déclaration de l'application et de ses permissions dans ETIC Members.** Sans elle,
+   `/authz/permissions` renvoie une liste vide et personne n'accède à rien.
+
+À quoi s'ajoutent deux contrôles qui relèvent de la recette et non d'une suite de tests :
+l'exercice des **migrations** sur PostgreSQL (les `CHECK`, l'unicité, les index DATA-02) et la
+vérification que le `REVOKE` de NFR-04 a bien été posé — la migration n'échoue pas si le rôle
+`eticdocs_app` est absent, elle avertit.
 
 ---
 

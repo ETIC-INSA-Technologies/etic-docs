@@ -18,7 +18,7 @@
 | Variables d'environnement | `.env.example` |
 | Installation, développement, déploiement | `README.md` |
 
-Référence d'inspiration : `Docs/ETIC Members/ARCHITECTURE_REFERENCE.md`. **Règle d'or** : reprendre
+Référence d'inspiration : `docs/etic-members/ARCHITECTURE_REFERENCE.md`. **Règle d'or** : reprendre
 l'architecture, **ne jamais dupliquer le domaine d'ETIC Members** (membres, groupes, permissions,
 mandats). Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir : uniquement l'API externe.
 
@@ -26,8 +26,18 @@ mandats). Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir : uniquem
 
 ## 1. Périmètre du squelette (Lot 1 — socle)
 
-Le squelette livre un **socle fonctionnel** : tout le transverse est réel et testé ; les règles
-métier dont un point `§15` du cahier n'est **pas tranché** sont des **stubs typés**.
+Le squelette livre un **socle fonctionnel** : tout le transverse est réel et testé, et les règles
+métier du Lot 1 le sont aussi. **Aucun endpoint ne répond plus `501`** : la création d'une étude,
+dernier stub, est livrée depuis que §15.6 est tranchée (cahier §5.1.1).
+
+Un point ouvert du cahier ne produit pas mécaniquement un stub. Deux réponses sont possibles, et le
+choix se fait sur une question simple : *peut-on livrer sans trancher à la place de l'association ?*
+Quand la réponse est non, l'endpoint répond `501` et cite la question (c'était le cas de la création
+d'étude, jusqu'à l'arbitrage de §15.6). Quand elle est oui,
+le point devient **paramétrable** ou est livré sur son **périmètre déjà tranché** : le statut des
+documents importés est un paramètre applicatif (§15.3), et la resynchronisation écrit le seul
+périmètre que le cahier fixe déjà — le bloc Personnes — en laissant intact ce qui est saisi ici
+(§15.5).
 
 | Zone | État attendu |
 |---|---|
@@ -40,12 +50,13 @@ métier dont un point `§15` du cahier n'est **pas tranché** sont des **stubs t
 | `services/audit.py` (NFR-04) | **Réel** |
 | `schemas/etude_json/` (MET-06/07/11) | **Réel + testé** — validation, recalcul, versionnement |
 | `services/parametres.py` (ADM-04), `services/export_json.py` (MET-12) | **Réel** |
-| `services/etudes.py` — création/rattachement | **Stub** — `§15.6` non tranché |
-| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Stub** — `§15.5` non tranché (répartition champ par champ) |
-| `services/documents.py` — import (ADM-02) | **Stub** — `§15.3` non tranché (statut à l'import) |
-| `services/types_document.py` — CRUD référentiel (ADM-03) | **Stub** |
-| `services/contexte_etude.py` (GEN-01) | **Stub** — structure et types réels, agrégation à écrire |
-| Front admin, carte HubSpot | **Coquille naviguable** branchée sur l'API réelle ; écrans métier en état vide explicite |
+| `services/types_document.py` — CRUD référentiel (ADM-03) | **Réel + testé** — désactivation logique, aucune suppression |
+| `services/contexte_etude.py` (GEN-01) | **Réel + testé** — sources externes indépendantes, état dégradé nommé |
+| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — périmètre tranché (bloc Personnes) ; `§15.5` reste ouvert sur les autres propriétés de transaction |
+| `services/documents.py` — import (ADM-02) | **Réel + testé** — `§15.3` traité par un **paramètre** (statut à l'import), pas par un blocage |
+| `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
+| `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation ; aucune correction dans ETIC Docs |
+| Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran |
 
 ### 1.1 Convention de marquage
 
@@ -57,7 +68,10 @@ Tout point non livré porte un marqueur **grep-able** citant son exigence ou sa 
 ```
 
 Un endpoint stub répond `501` via `AppError("not_implemented", …)` — jamais `200` avec une donnée
-inventée. Un stub ne ment pas sur son état.
+inventée. Un stub ne ment pas sur son état, et il **cite la question §15 qui le justifie** : un stub
+sans arbitrage en attente est un écart, pas une décision. `backend/tests/test_stubs.py` dérive
+l'inventaire des stubs du code (analyse AST des appels à `not_implemented`) et fait échouer la suite
+si l'un d'eux échappe à cette règle.
 
 ---
 
@@ -162,6 +176,7 @@ Variables (toutes documentées dans `.env.example`) :
 | `HUBSPOT_API_BASE` | `https://api.hubapi.com` |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | JSON du compte de service (INT-05) |
 | `GOOGLE_SHARED_DRIVE_ID` | identifiant du Drive partagé « ETIC Docs » |
+| `GOOGLE_DRIVE_ROOT_FOLDER_ID` | dossier racine de l'arborescence dans ce Drive (INT-03) ; vide = racine du Drive partagé |
 | `EXTERNAL_TIMEOUT_SECONDS` | timeout par défaut des appels externes (NFR-07), défaut `10` |
 | `EXTERNAL_MAX_RETRIES` | tentatives supplémentaires (NFR-07), défaut `2` |
 | `AUTH_MODE` | `etic_members` (défaut) \| `mock` — **`mock` réservé aux tests**, refusé si `APP_ENV=prod` |
@@ -190,7 +205,8 @@ def not_implemented(message=..., **details) -> AppError   # 501
 def register_exception_handlers(app: FastAPI) -> None
 ```
 
-`register_exception_handlers` installe quatre handlers : `AppError`, `RequestValidationError`
+`register_exception_handlers` installe quatre handlers (et `main.py` un cinquième, pour
+`IntegrationError`) : `AppError`, `RequestValidationError`
 (erreurs Pydantic **assainies** — on garde `loc`/`type`/`msg`, on **jette les valeurs saisies**),
 `HTTPException`, et un filet `Exception` qui journalise la trace côté serveur et renvoie un
 `internal_error` nu. **Jamais** de trace, de secret, de jeton ni d'interne SQL dans une réponse.
@@ -205,8 +221,13 @@ Codes métier stables (anglais, machine) :
 |---|---|---|
 | `unauthenticated`, `forbidden`, `not_found`, `conflict`, `validation_error`, `internal_error` | | socle |
 | `not_implemented` | 501 | stub §1.1 |
-| `invalid_deal_name` | 400 | MET-14 — 4 premiers caractères du `dealname` non conformes |
-| `study_number_mismatch` | 409 | MET-15 — écart entre numéro dérivé et numéro en base |
+| `invalid_deal_name` | 400 | MET-14 — le `dealname` ne permet pas de dériver l'identifiant |
+| `study_number_mismatch` | 409 | MET-15 — écart entre identifiant dérivé et identifiant en base |
+| `invalid_contract_type` | 400 | §5.1.1 — propriété `type_de_contrat` absente ou hors de CE/CC/BC |
+| `contract_type_mismatch` | 409 | §5.1.1 — type de contrat contradictoire avec le nom, ou avec l'étude |
+| `study_identifier_taken` | 409 | §5.1.1 — identifiant déjà attribué à l'étude d'une autre transaction |
+| `study_already_exists` | 409 | §5.1.1 — la transaction a déjà son étude |
+| `framework_agreement_unresolved` | 400 | §5.1.1 — convention cadre d'un BC introuvable ou ambiguë |
 | `json_schema_invalid` | 422 | MET-07 |
 | `invalid_status_transition` | 409 | DATA-03 |
 | `account_link_required` | 401 | AUTH-05 — la carte doit proposer le liage SSO |
@@ -281,7 +302,7 @@ n'écrase jamais ce qu'un administrateur a modifié.
 
 ### 5.1 Admin web — SSO ETIC Members (AUTH-01, AUTH-02)
 
-Contrat de référence : `Docs/ETIC Members/AUTHENTICATION.md`. **Rien n'en est dupliqué ni deviné.**
+Contrat de référence : `docs/etic-members/AUTHENTICATION.md`. **Rien n'en est dupliqué ni deviné.**
 
 Flux : `/api/v1/auth/login` génère un `state` aléatoire (stocké en session, anti-CSRF) et redirige
 vers `ETIC_MEMBERS_AUTHORIZE_URL?app=…&redirect_uri=…&state=…` → `/api/v1/auth/callback` vérifie le
@@ -466,18 +487,19 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /health` | — | DEP-01 |
 | `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `read` | — |
-| `POST /api/v1/etudes` | `manage` | **stub** §15.6 |
+| `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
+| `GET /api/v1/incoherences` | `read` | §5.1.1 — lecture seule, **aucune** route de correction |
 | `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` | `read` / `manage` | ADM-05, MET-06/07 |
-| `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | **stub** MET-09, §15.5 |
-| `GET /api/v1/etudes/{id}/contexte` | `read` | **stub** GEN-01 |
+| `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
+| `GET /api/v1/etudes/{id}/contexte` | `read` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |
 | `GET /api/v1/documents?etude&type&statut` | `read` | ADM-01 |
-| `POST /api/v1/documents` (multipart) | `manage` | **stub** ADM-02, §15.3 |
+| `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
-| `GET/POST/PATCH /api/v1/types-document…` + `…/balises` | `read` / `manage` | **stub** ADM-03 |
+| `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `read` / `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `read` / `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
-| `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` · `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/liaison` | signature HubSpot | HUB-01 à HUB-06 |
+| `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` · `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | HUB-01 à HUB-06, §5.1.1 |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
@@ -586,17 +608,21 @@ signature avec l'implémentation factice), `/health`.
 
 **Frontend** — `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
-**CI (GitHub Actions)** — quatre jobs qui **bloquent** (DEP-02) :
+**CI (GitHub Actions)** — cinq jobs qui **bloquent** (DEP-02) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
 2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` + `tsc -b` ;
-3. **vulnérabilités** : `pip-audit` + `npm audit --audit-level=high` — toute exception documentée
-   en commentaire avec sa justification d'atteignabilité ;
-4. `oxlint` + `tsc -b`.
+3. **vulnérabilités** : `pip-audit` sur l'arbre résolu figé (`pip freeze --exclude-editable` : le
+   paquet local n'est pas sur PyPI et faisait échouer `--strict` à chaque commit) + `npm audit
+   --audit-level=high` sur les deux arbres front — toute exception documentée en commentaire avec
+   sa justification d'atteignabilité ;
+   3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check` ;
+4. **front admin** : `vitest`, `oxlint` + `tsc -b`.
 
 ## 12. Déploiement
 
-`docker-compose.yml` : `api`, `frontend` (nginx), sauvegarde, plus un service `postgres`
-**réservé au développement local**. Déploiement en **projet Dokploy**, comme ETIC Members.
+`docker-compose.yml` : `api` et `frontend` (nginx) en permanence, plus `postgres` et `backup`
+**réservés au développement local** — les deux portent le profil Compose `dev` et ne démarrent pas
+sans lui. Déploiement en **projet Dokploy**, comme ETIC Members.
 
 En production, la base `eticdocs` vit sur **ETIC Data**, l'instance PostgreSQL mutualisée du VPS
 (`docs/etic-data/README.md`, cahier §10.1) — hôte `etic-data-cb7s2d:5432`, rôles `eticdocs_owner`

@@ -1,162 +1,258 @@
-"""Dérivation du numéro d'étude — MET-13, MET-14, MET-15 (cahier §5.1).
+"""Identifiant d'étude — MET-13, MET-14, MET-15 et cahier §5.1.1.
 
-Le numéro est **dérivé**, jamais choisi : ces tests visent la voie unique
-`services/numero_etude.py`, et vérifient que ses deux échecs (nom de transaction non
-conforme, transaction renommée) restent bruyants et sans effet de bord.
+L'identifiant est **dérivé**, jamais choisi : ces tests visent la voie unique
+`services/numero_etude.py`. Ils couvrent les trois types de contrat, la forme stricte du nom
+d'un bon de commande, et vérifient que chaque échec reste bruyant et sans effet de bord.
 """
 
 from __future__ import annotations
 
+import ast
+
 import pytest
-from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.services import etudes
 from app.services.numero_etude import (
-    detecter_ecart_numero,
+    constater_ecarts,
+    deriver_identifiant,
     est_numero_valide,
-    extraire_numero_etude,
-    verifier_numero_inchange,
+    lire_type_contrat,
 )
+from tests.aides import RACINE_APP, modules_applicatifs
 
-# --- MET-13 : les 4 premiers caractères du `dealname` -----------------------------------
-
-
-def test_met13_cas_nominal() -> None:
-    """MET-13 : « 0421 - Refonte du site X » → `0421`."""
-    assert extraire_numero_etude("0421 - Refonte du site X") == "0421"
+# --- CE et CC : les 4 premiers caractères du nom -----------------------------------------
 
 
-def test_met13_espaces_de_tete_ignores() -> None:
-    """MET-13 : les espaces de tête sont invisibles à l'écran — ils ne font pas échouer."""
-    assert extraire_numero_etude("   0421 - Refonte du site X") == "0421"
-    assert extraire_numero_etude("\t0421 - Refonte\n") == "0421"
+@pytest.mark.parametrize(
+    ("dealname", "type_contrat", "numero"),
+    [
+        ("3732 - Audit de l'infrastructure", "CE", "3732"),
+        ("4117 - EDF", "CC", "4117"),
+        ("0001 - Première étude", "CE", "0001"),
+        ("   0421 - Refonte du site X", "CE", "0421"),
+        ("\t0421 - Refonte\n", "CE", "0421"),
+        ("0421Refonte", "CE", "0421"),
+    ],
+)
+def test_met13_ce_et_cc_prennent_les_quatre_premiers_caracteres(
+    dealname: str, type_contrat: str, numero: str
+) -> None:
+    identifiant = deriver_identifiant(dealname, type_contrat)
+
+    assert identifiant.numero == numero
+    assert identifiant.type_contrat == type_contrat
+    assert identifiant.numero_convention == numero
+    assert identifiant.numero_bc is None
 
 
-def test_met13_zeros_de_tete_preserves() -> None:
-    """MET-13 : le numéro est du texte — « 0001 » ne devient jamais « 1 »."""
-    assert extraire_numero_etude("0001 - Première étude") == "0001"
+# --- BC : numéro de la CC suivi du numéro de bon de commande ------------------------------
 
 
-def test_met13_seules_les_quatre_premieres_positions_comptent() -> None:
-    """MET-13 : un numéro plus loin dans le nom n'est pas cherché — la règle est positionnelle."""
-    with pytest.raises(AppError):
-        extraire_numero_etude("Etude 0421 - Refonte")
+@pytest.mark.parametrize(
+    ("dealname", "numero", "convention", "bc"),
+    [
+        ("3938 - BC 2", "39382", "3938", 2),
+        ("4117 - BC 1 - Etude de marché", "41171", "4117", 1),
+        ("4117 - BC 12 - Etude", "411712", "4117", 12),
+        ("  3938 - BC 2  ", "39382", "3938", 2),
+    ],
+)
+def test_bc_identifiant_par_concatenation(
+    dealname: str, numero: str, convention: str, bc: int
+) -> None:
+    """§5.1.1 : « 3938 - BC 2 » → 39382, et « BC 12 » → 393812."""
+    identifiant = deriver_identifiant(dealname, "BC")
 
-
-# --- MET-14 : refus explicite, citant le nom fautif -------------------------------------
-
-
-def test_met14_nom_trop_court() -> None:
-    """MET-14 : un nom de moins de 4 caractères est refusé, et l'erreur cite ce nom."""
-    with pytest.raises(AppError) as capture:
-        extraire_numero_etude("042")
-
-    exc = capture.value
-    assert exc.code == "invalid_deal_name"
-    assert exc.http_status == 400
-    assert "042" in exc.message
-    assert exc.details["dealname"] == "042"
-
-
-def test_met14_quatre_premiers_caracteres_non_numeriques() -> None:
-    """MET-14 : « ETIC 0421 - … » ne dérive aucun numéro ; l'erreur cite le nom fautif."""
-    with pytest.raises(AppError) as capture:
-        extraire_numero_etude("ETIC 0421 - Refonte du site X")
-
-    exc = capture.value
-    assert exc.code == "invalid_deal_name"
-    assert exc.http_status == 400
-    assert "ETIC 0421 - Refonte du site X" in exc.message
-    assert exc.details["dealname"] == "ETIC 0421 - Refonte du site X"
+    assert identifiant.numero == numero
+    assert identifiant.numero_convention == convention
+    assert identifiant.numero_bc == bc
+    assert identifiant.est_bc
 
 
 @pytest.mark.parametrize(
     "dealname",
-    ["", "   ", "042 - X", "04 21 - X", "O421 - X", "٠٤٢١ - X", "-421 - X"],
-    ids=["vide", "espaces", "trois-chiffres", "espace-interne", "lettre-O", "unicode", "tiret"],
+    [
+        "3938-BC 2",
+        "3938 - BC2",
+        "3938 BC 2",
+        "3938 - bc 2",
+        "3938 - BC 02",
+        "3938 - BC 0",
+        "3938 - BC 2 Etude",
+    ],
+)
+def test_bc_forme_stricte_seulement(dealname: str) -> None:
+    """§5.1.1 : seule l'écriture « NNNN - BC n » est reconnue — aucune variante tolérée.
+
+    `BC 02` et `BC 0` sont refusés : un zéro de tête donnerait deux identifiants à un même BC.
+    """
+    with pytest.raises(AppError) as capture:
+        deriver_identifiant(dealname, "BC")
+
+    assert capture.value.code == "contract_type_mismatch"
+
+
+# --- Type de contrat ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("valeur", [None, "", "  ", "Convention d'étude", "ce", "XX", 3])
+def test_type_de_contrat_absent_ou_inconnu_refuse(valeur: object) -> None:
+    """La propriété est obligatoire : jamais de repli sur « CE »."""
+    with pytest.raises(AppError) as capture:
+        lire_type_contrat(valeur)
+
+    assert capture.value.code == "invalid_contract_type"
+    assert capture.value.http_status == 400
+
+
+@pytest.mark.parametrize(
+    ("dealname", "type_contrat"),
+    [
+        ("3938 - BC 2", "CE"),
+        ("3938 - BC 2", "CC"),
+        ("3938-BC2 - Etude", "CE"),
+        ("4117 - EDF", "BC"),
+    ],
+)
+def test_type_contradictoire_avec_le_nom_refuse(dealname: str, type_contrat: str) -> None:
+    """§5.1.1 : deviner lequel des deux se trompe reviendrait à choisir l'identifiant au hasard."""
+    with pytest.raises(AppError) as capture:
+        deriver_identifiant(dealname, type_contrat)
+
+    assert capture.value.code == "contract_type_mismatch"
+    assert capture.value.http_status == 409
+
+
+# --- MET-14 : nom non conforme ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "dealname",
+    ["042", "Etude 0421 - Refonte", "ETIC 0421", "٠٤٢١ - chiffres arabes", "", "    "],
 )
 def test_met14_noms_refuses(dealname: str) -> None:
-    """MET-14 : aucun repli, aucune normalisation exotique — 4 chiffres ASCII ou rien."""
     with pytest.raises(AppError) as capture:
-        extraire_numero_etude(dealname)
+        deriver_identifiant(dealname, "CE")
 
     assert capture.value.code == "invalid_deal_name"
+    assert capture.value.http_status == 400
 
 
 def test_met14_dealname_absent_est_refuse_sans_500() -> None:
-    """MET-14 : un `dealname` absent est une donnée invalide (400), pas une exception interne."""
     with pytest.raises(AppError) as capture:
-        extraire_numero_etude(None)  # type: ignore[arg-type]
+        deriver_identifiant(None, "CE")
 
     assert capture.value.code == "invalid_deal_name"
 
 
 def test_met14_nom_tres_long_borne_dans_le_message() -> None:
-    """MET-14 : le nom est réinjecté dans le message — donc borné, jamais renvoyé en entier."""
     with pytest.raises(AppError) as capture:
-        extraire_numero_etude("X" * 5000)
+        deriver_identifiant("X" * 5000, "CE")
 
     assert len(capture.value.details["dealname"]) < 200
 
 
 def test_est_numero_valide() -> None:
-    """Forme canonique — miroir du `CHECK (numero ~ '^[0-9]{4}$')` de `DATABASE.md` §4.1."""
+    """Forme canonique — miroir du `CHECK` de `etudes.numero`, par type."""
     assert est_numero_valide("0421")
+    assert est_numero_valide("39382")
+    assert est_numero_valide("0421", "CE")
+    assert not est_numero_valide("39382", "CE")
+    assert est_numero_valide("393812", "BC")
+    assert not est_numero_valide("3938", "BC")
+    assert not est_numero_valide("39380", "BC")
     assert not est_numero_valide("421")
-    assert not est_numero_valide("04211")
     assert not est_numero_valide("0421\n")
     assert not est_numero_valide(421)
 
 
-# --- MET-15 : écart au renommage, sans renumérotation ------------------------------------
+# --- MET-15 : écarts constatés, jamais corrigés ------------------------------------------
 
 
-def test_met15_ecart_leve_study_number_mismatch() -> None:
-    """MET-15 : le numéro dérivé diffère de celui en base → `study_number_mismatch` (409)."""
-    with pytest.raises(AppError) as capture:
-        verifier_numero_inchange(numero_en_base="0421", dealname="0422 - Autre étude")
-
-    exc = capture.value
-    assert exc.code == "study_number_mismatch"
-    assert exc.http_status == 409
-    assert exc.details["numero_en_base"] == "0421"
-    assert exc.details["numero_derive"] == "0422"
+def test_met15_aucun_ecart_quand_tout_concorde() -> None:
+    assert (
+        constater_ecarts(
+            numero_en_base="39382", type_en_base="BC", dealname="3938 - BC 2", type_contrat="BC"
+        )
+        == []
+    )
 
 
-def test_met15_concordance_retourne_le_numero_en_base() -> None:
-    """MET-15 : pas d'écart, pas d'erreur — le numéro en base est retourné inchangé."""
-    assert verifier_numero_inchange(numero_en_base="0421", dealname="0421 - Refonte") == "0421"
+def test_met15_renommage_constate_sans_lever() -> None:
+    (ecart,) = constater_ecarts(
+        numero_en_base="0421", type_en_base="CE", dealname="0422 - Autre", type_contrat="CE"
+    )
+
+    assert ecart.nature == "numero_divergent"
+    assert ecart.erreur.code == "study_number_mismatch"
+    assert ecart.details["numero_derive"] == "0422"
 
 
-def test_met15_detection_non_levante_pour_affichage() -> None:
-    """MET-15 : la variante non levante permet un bandeau sans casser une consultation."""
-    assert detecter_ecart_numero(numero_en_base="0421", dealname="0421 - Refonte") is None
-    assert detecter_ecart_numero(numero_en_base="0421", dealname="0422 - Refonte") == "0422"
+def test_met15_type_modifie_dans_hubspot_constate() -> None:
+    (ecart,) = constater_ecarts(
+        numero_en_base="4117", type_en_base="CC", dealname="4117 - EDF", type_contrat="CE"
+    )
+
+    assert ecart.nature == "type_contradictoire"
+    assert ecart.erreur.code == "contract_type_mismatch"
 
 
-def test_met15_nom_illisible_reste_une_erreur_met14() -> None:
-    """MET-15 : un `dealname` non conforme n'est pas un écart, c'est un défaut à corriger."""
-    with pytest.raises(AppError) as capture:
-        detecter_ecart_numero(numero_en_base="0421", dealname="Refonte du site X")
+def test_met15_nom_devenu_illisible_est_un_numero_divergent() -> None:
+    (ecart,) = constater_ecarts(
+        numero_en_base="0421", type_en_base="CE", dealname="Refonte", type_contrat="CE"
+    )
 
-    assert capture.value.code == "invalid_deal_name"
+    assert ecart.nature == "numero_divergent"
+    assert ecart.erreur.code == "invalid_deal_name"
 
 
-def test_met15_aucune_renumerotation_en_base(db: Session, make_etude) -> None:
-    """MET-15 : détecter l'écart ne renumérote **rien** — les rattachements Drive tiennent."""
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+def test_met15_type_devenu_absent_est_un_type_contradictoire() -> None:
+    (ecart,) = constater_ecarts(
+        numero_en_base="0421", type_en_base="CE", dealname="0421 - Refonte", type_contrat=None
+    )
 
-    ecart = etudes.controler_coherence_numero(etude, "0422 - Transaction renommée")
+    assert ecart.nature == "type_contradictoire"
+    assert ecart.erreur.code == "invalid_contract_type"
 
-    assert ecart == "0422"
-    db.expire_all()
-    assert etudes.obtenir(db, etude.id).numero == "0421"
+
+def test_met15_deux_ecarts_simultanes() -> None:
+    natures = {
+        ecart.nature
+        for ecart in constater_ecarts(
+            numero_en_base="4117", type_en_base="CC", dealname="4118 - EDF", type_contrat="CE"
+        )
+    }
+
+    assert natures == {"numero_divergent", "type_contradictoire"}
+
+
+# --- MET-13 : voie unique ----------------------------------------------------------------
 
 
 def test_met13_voie_unique_de_derivation() -> None:
-    """MET-13 : `services/etudes.py` n'importe que la dérivation, il ne la réimplémente pas.
+    """Critère d'acceptation vérifiable par recherche : une seule fonction dérive l'identifiant.
 
-    Critère d'acceptation vérifiable par recherche : une seule fonction dérive un numéro.
+    Aucun module applicatif autre que `numero_etude.py` ne découpe un nom de transaction
+    (`dealname[:4]`, `.strip()[:4]`…) ni ne réimplémente la forme d'un bon de commande.
     """
-    assert etudes.detecter_ecart_numero is detecter_ecart_numero
+    fautifs: list[str] = []
+    for chemin in modules_applicatifs():
+        if chemin.name == "numero_etude.py":
+            continue
+        arbre = ast.parse(chemin.read_text(encoding="utf-8"))
+        for noeud in ast.walk(arbre):
+            if (
+                isinstance(noeud, ast.Subscript)
+                and isinstance(noeud.slice, ast.Slice)
+                and isinstance(noeud.value, ast.Name)
+                and "dealname" in noeud.value.id
+            ):
+                fautifs.append(f"{chemin.relative_to(RACINE_APP)}:{noeud.lineno}")
+            if (
+                isinstance(noeud, ast.Constant)
+                and isinstance(noeud.value, str)
+                and (" - BC " in noeud.value and "(?P<" in noeud.value)
+            ):
+                fautifs.append(f"{chemin.relative_to(RACINE_APP)}:{noeud.lineno}")
+
+    assert fautifs == [], f"dérivation hors de numero_etude.py : {fautifs}"

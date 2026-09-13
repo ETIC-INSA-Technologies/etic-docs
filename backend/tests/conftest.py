@@ -41,11 +41,13 @@ from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
 from app.core.db import SessionLocal, engine
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
+from app.integrations.drive import DriveClient
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
+from tests.faux_drive import FauxServiceDrive
 
 # --------------------------------------------------------------------------------------
 # États globaux (`ARCHITECTURE.md` §11)
@@ -76,6 +78,10 @@ def _vider_tables() -> None:
     """Vide toutes les tables dans l'ordre inverse des dépendances (FK actives sur SQLite)."""
     with engine.begin() as connexion:
         for table in reversed(Base.metadata.sorted_tables):
+            if table.name == "etudes":
+                # Clé étrangère réflexive `ON DELETE RESTRICT` (un BC référence sa CC) : SQLite
+                # la vérifie ligne à ligne, les bons de commande partent donc en premier.
+                connexion.execute(delete(table).where(table.c.convention_cadre_id.is_not(None)))
             connexion.execute(delete(table))
 
 
@@ -261,15 +267,23 @@ CHEMIN_TRANSACTION_HUBSPOT = "/crm/v3/objects/deals/"
 
 @pytest.fixture
 def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
-    """Déclare `GET /crm/v3/objects/deals/{id}` — relu à chaque `/carte/contexte` (MET-15).
+    """Déclare `GET /crm/v3/objects/deals/{id}` — relu par la carte, la création et la synchro.
 
     Sans `dealname` explicite, la réponse **dérive le nom du numéro contenu dans l'identifiant
-    de transaction** (`DEAL-0421` → « 0421 - … ») : le cas nominal est donc « aucun écart »,
-    et un test qui veut un écart passe le nom qu'il veut. Mocké au niveau HTTP, comme le
-    reste : c'est le vrai client HubSpot qui est exercé.
+    de transaction** (`DEAL-0421` → « 0421 - … ») avec le type `CE` : le cas nominal est donc
+    « transaction cohérente avec l'étude `0421` de type CE », et un test qui veut un écart passe
+    le nom ou le type qu'il veut. `transactions` permet de décrire plusieurs transactions
+    distinctes dans un même test (`{deal_id: (dealname, type_contrat)}`). Mocké au niveau HTTP,
+    comme le reste : c'est le vrai client HubSpot qui est exercé.
     """
 
-    def _installer(dealname: str | None = None, *, statut_http: int | None = None) -> respx.Route:
+    def _installer(
+        dealname: str | None = None,
+        *,
+        type_contrat: str | None = "CE",
+        statut_http: int | None = None,
+        transactions: dict[str, tuple[str, str | None]] | None = None,
+    ) -> respx.Route:
         route = respx_router.route(
             method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_TRANSACTION_HUBSPOT
         )
@@ -278,11 +292,233 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
 
         def _repondre(requete: httpx.Request) -> httpx.Response:
             deal_id = requete.url.path.rsplit("/", 1)[-1]
-            chiffres = "".join(c for c in deal_id if c.isdigit())[-4:]
-            nom = dealname if dealname is not None else f"{chiffres or '0000'} - Transaction test"
-            return httpx.Response(200, json={"id": deal_id, "properties": {"dealname": nom}})
+            if transactions is not None and deal_id in transactions:
+                nom, type_deal = transactions[deal_id]
+            elif transactions is not None and dealname is None:
+                return httpx.Response(404, json={"status": "error", "message": "not found"})
+            else:
+                chiffres = "".join(c for c in deal_id if c.isdigit())[-4:]
+                nom = dealname if dealname is not None else f"{chiffres or '0000'} - Transaction"
+                type_deal = type_contrat
+            proprietes = {"dealname": nom, "type_de_contrat": type_deal, "amount": "1600"}
+            return httpx.Response(200, json={"id": deal_id, "properties": proprietes})
 
         return route.mock(side_effect=_repondre)
+
+    return _installer
+
+
+#: Recherche de transactions — sert à retrouver la convention cadre d'un bon de commande.
+CHEMIN_RECHERCHE_TRANSACTIONS = "/crm/v3/objects/deals/search"
+
+
+@pytest.fixture
+def recherche_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare `POST /crm/v3/objects/deals/search` avec les transactions rendues.
+
+    `resultats` est une suite de `(deal_id, dealname, type_contrat)`. Le filtrage réel de HubSpot
+    n'est pas simulé : le service doit filtrer lui-même sur la forme exacte du nom, et ces tests
+    le vérifient en lui rendant volontairement des résultats en trop.
+    """
+
+    def _installer(
+        resultats: tuple[tuple[str, str, str], ...] = (), *, statut_http: int | None = None
+    ) -> respx.Route:
+        route = respx_router.route(
+            method="POST", host=HOTE_HUBSPOT, path=CHEMIN_RECHERCHE_TRANSACTIONS
+        )
+        if statut_http is not None:
+            return route.mock(return_value=httpx.Response(statut_http))
+        return route.mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "total": len(resultats),
+                    "results": [
+                        {
+                            "id": deal_id,
+                            "properties": {"dealname": nom, "type_de_contrat": type_deal},
+                        }
+                        for deal_id, nom, type_deal in resultats
+                    ],
+                },
+            )
+        )
+
+    return _installer
+
+
+#: Associations sortantes d'une transaction (API v4, libellés inclus) et lecture groupée des
+#: contacts : les deux appels de `contacts_associes`, exercés par MET-09 et GEN-01.
+MOTIF_ASSOCIATIONS_CONTACTS = r"/crm/v4/objects/deals/[^/]+/associations/contacts"
+MOTIF_ASSOCIATIONS_ENTREPRISES = r"/crm/v4/objects/deals/[^/]+/associations/companies"
+CHEMIN_BATCH_CONTACTS = "/crm/v3/objects/contacts/batch/read"
+CHEMIN_ENTREPRISE_HUBSPOT = "/crm/v3/objects/companies/"
+
+
+@pytest.fixture
+def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
+    """Déclare les associations de contacts d'une transaction et leur lecture groupée.
+
+    `contacts` est une suite de `(contact_id, libellés bruts, propriétés)`. Les libellés sont
+    les **noms internes** HubSpot (`signataire`, `signataire_decideur`, …) : les traduire est
+    le travail de `services/roles_hubspot.py`, et les tests doivent exercer cette traduction,
+    pas la court-circuiter.
+    """
+
+    def _installer(
+        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (),
+        *,
+        statut_http: int | None = None,
+    ) -> None:
+        associations = respx_router.route(
+            method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_CONTACTS
+        )
+        if statut_http is not None:
+            associations.mock(return_value=httpx.Response(statut_http))
+            return
+        associations.mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "toObjectId": identifiant,
+                            "associationTypes": [{"label": libelle} for libelle in libelles],
+                        }
+                        for identifiant, libelles, _ in contacts
+                    ]
+                },
+            )
+        )
+        respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_BATCH_CONTACTS).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {"id": identifiant, "properties": proprietes}
+                        for identifiant, _, proprietes in contacts
+                    ]
+                },
+            )
+        )
+
+    return _installer
+
+
+@pytest.fixture
+def entreprise_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
+    """Déclare l'entreprise associée à une transaction (GEN-01). Aucune par défaut (HUB-06)."""
+
+    def _installer(
+        entreprise_id: str | None = None, *, proprietes: dict[str, Any] | None = None
+    ) -> None:
+        resultats = [] if entreprise_id is None else [{"toObjectId": entreprise_id}]
+        respx_router.route(
+            method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_ENTREPRISES
+        ).mock(return_value=httpx.Response(200, json={"results": resultats}))
+        if entreprise_id is not None:
+            respx_router.route(
+                method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_ENTREPRISE_HUBSPOT
+            ).mock(
+                return_value=httpx.Response(
+                    200, json={"id": entreprise_id, "properties": proprietes or {}}
+                )
+            )
+
+    return _installer
+
+
+#: Dirigeants de l'annuaire ETIC Members (AUTH-07), lus par le contexte d'étude (GEN-01).
+CHEMIN_OFFICIERS = "/api/ext/v1/directory/officers"
+
+
+@pytest.fixture
+def officiers_annuaire(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare `GET /directory/officers` — les trois sièges d'AUTH-07."""
+
+    def _installer(
+        president: dict[str, Any] | None = None,
+        secretaire: dict[str, Any] | None = None,
+        tresorier: dict[str, Any] | None = None,
+        *,
+        statut_http: int | None = None,
+    ) -> respx.Route:
+        route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_OFFICIERS)
+        if statut_http is not None:
+            return route.mock(return_value=httpx.Response(statut_http))
+        return route.mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "president": president,
+                    "secretary_general": secretaire,
+                    "treasurer": tresorier,
+                    "mandate_year": "2026",
+                },
+            )
+        )
+
+    return _installer
+
+
+@pytest.fixture
+def sources_externes(
+    transaction_hubspot: Callable[..., respx.Route],
+    contacts_hubspot: Callable[..., None],
+    entreprise_hubspot: Callable[..., None],
+    officiers_annuaire: Callable[..., respx.Route],
+) -> Callable[..., None]:
+    """Déclare d'un coup les sources externes d'une synchronisation ou d'un contexte.
+
+    Raccourci des tests qui ne portent **pas** sur ces sources (droits, signature, gardes) :
+    ils ont besoin que HubSpot et l'annuaire répondent, pas de choisir ce qu'ils répondent.
+    """
+
+    def _installer(dealname: str | None = None, *, type_contrat: str | None = "CE") -> None:
+        transaction_hubspot(dealname, type_contrat=type_contrat)
+        contacts_hubspot()
+        entreprise_hubspot()
+        officiers_annuaire()
+
+    return _installer
+
+
+#: Route de l'annuaire ETIC Members qui sert le rapprochement AUTH-04.
+CHEMIN_MEMBRES = "/api/ext/v1/directory/members"
+
+
+def _page_membres(items: list[dict[str, Any]]) -> httpx.Response:
+    return httpx.Response(200, json={"items": items, "total": len(items), "limit": 10, "offset": 0})
+
+
+@pytest.fixture
+def annuaire_route(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Route `GET /directory/members`, pilotée par les paramètres reçus (AUTH-04).
+
+    Deux réponses distinctes selon le filtre employé : `hubspot_id` (sans scope contact) ou
+    `search` sur l'e-mail. C'est ce qui permet de vérifier que le rapprochement tente bien le
+    moins intrusif des deux en premier (NFR-03, NFR-05).
+    """
+
+    def _installer(
+        *,
+        par_hubspot_id: list[dict[str, Any]] | None = None,
+        par_email: list[dict[str, Any]] | None = None,
+        statut: int | None = None,
+    ) -> respx.Route:
+        def _repondre(requete: httpx.Request) -> httpx.Response:
+            if statut is not None:
+                return httpx.Response(statut)
+            if requete.url.params.get("hubspot_id"):
+                return _page_membres(par_hubspot_id or [])
+            if requete.url.params.get("search"):
+                return _page_membres(par_email or [])
+            return _page_membres([])
+
+        return respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_MEMBRES).mock(
+            side_effect=_repondre
+        )
 
     return _installer
 
@@ -337,21 +573,48 @@ def chemin_carte() -> Callable[..., str]:
 
 
 # --------------------------------------------------------------------------------------
+# Google Drive (INT-03, INT-04)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def drive_simule(monkeypatch: pytest.MonkeyPatch) -> FauxServiceDrive:
+    """Remplace le seul point qui parle à Google : l'objet `service` du client Drive.
+
+    `googleapiclient` ne passe pas par `httpx` ; `respx` ne le voit donc pas. En simulant le
+    service et non le client, tout le code de `DriveClient` reste exercé — y compris les
+    paramètres `corpora`/`driveId`/`supportsAllDrives` qui confinent les recherches au Drive
+    partagé (INT-05).
+    """
+    service = FauxServiceDrive()
+    monkeypatch.setattr(DriveClient, "_service", lambda self: service)
+    return service
+
+
+# --------------------------------------------------------------------------------------
 # Fabriques (`ARCHITECTURE.md` §11)
 # --------------------------------------------------------------------------------------
 
 
 @pytest.fixture
 def make_etude(db: Session) -> Callable[..., Etude]:
-    """Crée une étude. Le numéro par défaut est unique et conforme au format 4 chiffres."""
+    """Crée une étude, de type CE par défaut, au numéro unique et conforme (§5.1.1)."""
     compteur = itertools.count(1)
 
-    def _make(*, numero: str | None = None, hubspot_deal_id: str | None = None) -> Etude:
+    def _make(
+        *,
+        numero: str | None = None,
+        hubspot_deal_id: str | None = None,
+        type_contrat: str = "CE",
+        convention_cadre: Etude | None = None,
+    ) -> Etude:
         rang = next(compteur)
         numero_effectif = numero if numero is not None else f"{400 + rang:04d}"
         etude = Etude(
             numero=numero_effectif,
             hubspot_deal_id=hubspot_deal_id or f"DEAL-{numero_effectif}",
+            type_contrat=type_contrat,
+            convention_cadre_id=None if convention_cadre is None else convention_cadre.id,
         )
         db.add(etude)
         db.commit()

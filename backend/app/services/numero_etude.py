@@ -1,48 +1,129 @@
-"""Attribution du numéro d'étude — MET-13, MET-14, MET-15 (cahier §5.1).
+"""Identifiant d'étude — MET-13, MET-14, MET-15 et cahier §5.1.1.
 
-**Ce module est LA voie unique d'attribution du numéro d'étude dans tout le code.**
+**Ce module est LA voie unique d'attribution de l'identifiant d'étude dans tout le code.**
 C'est un critère d'acceptation vérifiable par recherche : aucune autre fonction, aucun
-formulaire, aucune migration, aucun endpoint ne doit produire, saisir ou modifier un
-numéro d'étude. ETIC Docs ne possède **aucune séquence interne** et ne demande **aucune
-saisie manuelle** (§15.1 tranchée) : le numéro est *dérivé*, jamais *choisi*.
+formulaire, aucune migration, aucun endpoint ne produit, ne saisit ni ne modifie un identifiant
+d'étude. ETIC Docs ne possède **aucune séquence interne** et ne demande **aucune saisie
+manuelle** (§15.1 tranchée) : l'identifiant est *dérivé*, jamais *choisi*.
 
-Règle (MET-13) : le numéro est constitué des **4 PREMIERS CARACTÈRES** de la propriété
-`dealname` de la transaction HubSpot — exemple : « 0421 - Refonte du site X » → `0421`.
-Le numéro est stocké en `text` pour préserver les zéros de tête (`DATABASE.md` §4.1).
+Règle (§5.1.1, qui amende MET-13) — deux entrées, lues dans HubSpot :
 
-Pourquoi une dérivation et pas une séquence : le numéro existe déjà dans la convention de
-nommage HubSpot appliquée par l'association. Toute autre source créerait une deuxième
-vérité et un risque de divergence permanent (cahier §5.1).
+- la propriété obligatoire **`type_de_contrat`** : `CE` (convention d'étude), `CC` (convention
+  cadre) ou `BC` (bon de commande encadré par une CC) ;
+- le **nom de la transaction** (`dealname`).
 
-Deux échecs sont possibles, et aucun des deux n'est silencieux :
+| Type | Nom de transaction | Identifiant |
+|---|---|---|
+| CE | `3732 - Audit de l'infrastructure …` | `3732` |
+| CC | `4117 - EDF …` | `4117` |
+| BC | `4117 - BC 1 - Etude de …` | `41171` (`BC 12` → `411712`) |
 
-- **MET-14** — le nom de transaction ne commence pas par 4 chiffres : `invalid_deal_name`
-  (400), message citant le nom fautif. Aucune étude n'est créée ni mise à jour, aucune
-  écriture partielle. La carte HubSpot invite à corriger le nom de la transaction.
-- **MET-15** — le numéro dérivé diffère du numéro déjà en base (transaction renommée) :
-  `study_number_mismatch` (409). Le numéro en base **n'est jamais renuméroté
-  automatiquement** — une renumérotation casserait les rattachements Drive (INT-03) et les
-  références documentaires. L'écart est signalé et journalisé ; la correction relève d'une
-  action d'administration `manage`.
+Le nom d'un BC n'est reconnu que sous la **forme stricte** `NNNN - BC n`, éventuellement suivie
+de ` - <libellé>`. Un type qui contredit la forme du nom (BC sans `BC n`, CE ou CC avec `BC n`)
+est refusé : deviner lequel des deux se trompe reviendrait à choisir un identifiant au hasard.
+
+Trois échecs sont possibles, et aucun n'est silencieux :
+
+- **MET-14** — le nom ne commence pas par 4 chiffres : `invalid_deal_name` (400) ;
+- **§5.1.1** — `type_de_contrat` absent ou inconnu : `invalid_contract_type` (400) ; type et nom
+  contradictoires : `contract_type_mismatch` (409) ;
+- **MET-15** — l'identifiant dérivé diffère de celui de l'étude existante : **aucune
+  renumérotation**, jamais. La correction se fait dans HubSpot, en renommant la transaction ;
+  l'écart est constaté par `constater_ecarts` et suivi comme incohérence
+  (`services/incoherences.py`).
 """
 
 from __future__ import annotations
 
 import re
-from typing import Final
+from dataclasses import dataclass, field
+from typing import Any, Final
 
-from app.core.errors import CODE_INVALID_DEAL_NAME, CODE_STUDY_NUMBER_MISMATCH, AppError
+from app.core.constants import (
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_TYPE_CONTRADICTOIRE,
+    LONGUEUR_NUMERO_CONVENTION,
+    MOTIF_NUMERO_BC,
+    MOTIF_NUMERO_CONVENTION,
+    MOTIF_NUMERO_ETUDE,
+    TYPE_CONTRAT_BC,
+    TYPES_CONTRAT,
+)
+from app.core.errors import (
+    CODE_CONTRACT_TYPE_MISMATCH,
+    CODE_INVALID_CONTRACT_TYPE,
+    CODE_INVALID_DEAL_NAME,
+    CODE_STUDY_NUMBER_MISMATCH,
+    AppError,
+)
 
-#: Longueur du numéro d'étude (cahier §5.1 : « numéro à 4 chiffres »).
-LONGUEUR_NUMERO_ETUDE: Final[int] = 4
+#: Nom interne de la propriété HubSpot qui porte le type de contrat (§5.1.1).
+PROPRIETE_TYPE_CONTRAT: Final[str] = "type_de_contrat"
 
-#: Forme canonique d'un numéro d'étude — miroir exact du `CHECK (numero ~ '^[0-9]{4}$')`
-#: de `DATABASE.md` §4.1. `\A`/`\Z` plutôt que `^`/`$` : `$` accepterait un « 0421\n ».
-MOTIF_NUMERO_ETUDE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}\Z")
+#: Libellés affichés dans HubSpot, pour des messages que les membres reconnaissent.
+LIBELLES_TYPE_CONTRAT: Final[dict[str, str]] = {
+    "CE": "Convention d'étude",
+    "CC": "Convention cadre",
+    "BC": "Bon de commande",
+}
+
+#: Forme **stricte** du nom d'un bon de commande : `NNNN - BC n`, éventuellement suivi de
+#: ` - <libellé>`. Les espaces de tête et de fin sont retirés avant comparaison, comme pour
+#: les autres noms ; rien d'autre n'est toléré (§5.1.1).
+_MOTIF_NOM_BC: Final[re.Pattern[str]] = re.compile(
+    r"\A(?P<convention>[0-9]{4}) - BC (?P<bc>[1-9][0-9]*)(?: - .*)?\Z", re.DOTALL
+)
+#: Indice d'un nom « qui ressemble » à un BC sans en respecter la forme stricte. Sert
+#: uniquement à refuser un type CE/CC dont le nom porte manifestement un numéro de BC.
+_MOTIF_MENTION_BC: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}\s*-?\s*BC\s*[0-9]")
 
 #: Le nom de transaction est réinjecté dans un message d'erreur : on le borne pour ne pas
 #: renvoyer une charge arbitraire au client ni polluer les journaux.
 _LONGUEUR_MAX_NOM_CITE: Final[int] = 120
+
+#: Ré-exportés pour les appelants qui ne manipulent qu'un identifiant déjà dérivé.
+__all__ = [
+    "LIBELLES_TYPE_CONTRAT",
+    "MOTIF_NUMERO_ETUDE",
+    "PROPRIETE_TYPE_CONTRAT",
+    "Ecart",
+    "IdentifiantEtude",
+    "constater_ecarts",
+    "deriver_identifiant",
+    "est_numero_valide",
+    "lire_type_contrat",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class IdentifiantEtude:
+    """Identifiant d'étude dérivé d'une transaction (§5.1.1)."""
+
+    #: Identifiant unique de l'étude : `3732`, `4117`, `41171`.
+    numero: str
+    #: `CE`, `CC` ou `BC`.
+    type_contrat: str
+    #: Les 4 chiffres de tête : l'étude elle-même pour une CE ou une CC, sa CC pour un BC.
+    numero_convention: str
+    #: Numéro du bon de commande pour un BC, `None` sinon.
+    numero_bc: int | None = None
+
+    @property
+    def est_bc(self) -> bool:
+        return self.type_contrat == TYPE_CONTRAT_BC
+
+
+@dataclass(frozen=True, slots=True)
+class Ecart:
+    """Écart constaté entre une étude et sa transaction — non levant, pour l'affichage.
+
+    `erreur` est l'erreur qu'une opération d'**écriture** doit lever face à cet écart : la
+    carte affiche un bandeau, la resynchronisation refuse.
+    """
+
+    nature: str
+    erreur: AppError
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 def _citer(dealname: object) -> str:
@@ -58,98 +139,212 @@ def _erreur_nom_transaction(dealname: object, raison: str) -> AppError:
     nom_cite = _citer(dealname)
     return AppError(
         CODE_INVALID_DEAL_NAME,
-        f"Le nom de la transaction HubSpot « {nom_cite} » ne permet pas de dériver le "
-        f"numéro d'étude : {raison} Le numéro d'étude est constitué des "
-        f"{LONGUEUR_NUMERO_ETUDE} premiers caractères du nom de la transaction, qui "
-        f"doivent être {LONGUEUR_NUMERO_ETUDE} chiffres (exemple : « 0421 - Refonte du "
-        "site X »). Corrigez le nom de la transaction dans HubSpot, puis réessayez.",
+        f"Le nom de la transaction HubSpot « {nom_cite} » ne permet pas de dériver "
+        f"l'identifiant de l'étude : {raison} Le nom doit commencer par les "
+        f"{LONGUEUR_NUMERO_CONVENTION} chiffres du numéro (exemple : « 3732 - Audit de "
+        "l'infrastructure »), ou, pour un bon de commande, prendre la forme « 3938 - BC 2 ». "
+        "Corrigez le nom de la transaction dans HubSpot, puis réessayez.",
         400,
         details={
             "dealname": nom_cite,
             "raison": raison,
-            "attendu": f"{LONGUEUR_NUMERO_ETUDE} chiffres en tête du nom de la transaction",
+            "attendu": (
+                f"{LONGUEUR_NUMERO_CONVENTION} chiffres en tête du nom, ou « NNNN - BC n » "
+                "pour un bon de commande"
+            ),
         },
     )
 
 
-def est_numero_valide(numero: object) -> bool:
-    """Vrai si `numero` est un numéro d'étude canonique (4 chiffres)."""
-    return isinstance(numero, str) and bool(MOTIF_NUMERO_ETUDE.match(numero))
+def _erreur_type_contradictoire(dealname: object, type_contrat: str, raison: str) -> AppError:
+    return AppError(
+        CODE_CONTRACT_TYPE_MISMATCH,
+        f"Le type de contrat de la transaction HubSpot ({LIBELLES_TYPE_CONTRAT[type_contrat]}) "
+        f"ne correspond pas à son nom « {_citer(dealname)} » : {raison} Corrigez le type de "
+        "contrat ou le nom de la transaction dans HubSpot.",
+        409,
+        details={"dealname": _citer(dealname), "type_contrat": type_contrat, "raison": raison},
+    )
 
 
-def extraire_numero_etude(dealname: str) -> str:
-    """Dérive le numéro d'étude des 4 premiers caractères du `dealname` (MET-13).
+def lire_type_contrat(valeur: object) -> str:
+    """Valeur de `type_de_contrat` validée, ou `invalid_contract_type` (400).
+
+    La propriété est obligatoire dans HubSpot : son absence est une erreur explicite, jamais
+    un repli sur « CE » — un repli ferait d'une convention cadre une étude à part entière.
+    """
+    brut = valeur.strip() if isinstance(valeur, str) else ""
+    if brut in TYPES_CONTRAT:
+        return brut
+    raise AppError(
+        CODE_INVALID_CONTRACT_TYPE,
+        "La propriété « Type de contrat » de la transaction HubSpot est "
+        + ("vide" if not brut else f"inconnue (« {_citer(brut)} »)")
+        + " : elle doit valoir « Convention d'étude », « Convention cadre » ou « Bon de "
+        "commande ». Renseignez-la dans HubSpot, puis réessayez.",
+        400,
+        details={
+            "propriete": PROPRIETE_TYPE_CONTRAT,
+            "valeur": _citer(brut) or None,
+            "attendu": list(TYPES_CONTRAT),
+        },
+    )
+
+
+def est_numero_valide(numero: object, type_contrat: str | None = None) -> bool:
+    """Vrai si `numero` est un identifiant canonique — pour un type donné, s'il est fourni."""
+    if not isinstance(numero, str):
+        return False
+    if type_contrat is None:
+        return bool(MOTIF_NUMERO_ETUDE.match(numero))
+    motif = MOTIF_NUMERO_BC if type_contrat == TYPE_CONTRAT_BC else MOTIF_NUMERO_CONVENTION
+    return bool(motif.match(numero))
+
+
+def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEtude:
+    """Dérive l'identifiant d'étude du nom et du type de contrat de la transaction (§5.1.1).
+
+    **Fonction unique** d'attribution (MET-13) : la création, la resynchronisation et le
+    contrôle de cohérence passent tous par elle.
 
     Seule normalisation appliquée : les **espaces de tête et de fin sont retirés**. Ils sont
     invisibles à l'écran, non sémantiques, et introduits par simple copier-coller dans
-    HubSpot ; refuser « ␣0421 - … » ferait porter à l'utilisateur un défaut qu'il ne peut pas
-    voir. Rien d'autre n'est normalisé : ni les caractères Unicode ressemblant à des
-    chiffres, ni un séparateur manquant, ni la casse — le nom doit vraiment commencer par
-    quatre chiffres ASCII.
-
-    Lève `AppError("invalid_deal_name", 400)` (MET-14) si le nom est vide, trop court, ou si
-    ses 4 premiers caractères ne sont pas 4 chiffres. **Jamais** de valeur de repli, jamais
-    de création ni de mise à jour silencieuse.
+    HubSpot. Rien d'autre n'est normalisé : ni les caractères Unicode ressemblant à des
+    chiffres, ni un séparateur manquant, ni la casse.
     """
+    type_valide = lire_type_contrat(type_contrat)
+
     if not isinstance(dealname, str):
         raise _erreur_nom_transaction(dealname, "le nom de la transaction est absent.")
-
     nom = dealname.strip()
     if not nom:
         raise _erreur_nom_transaction(dealname, "le nom de la transaction est vide.")
 
-    if len(nom) < LONGUEUR_NUMERO_ETUDE:
+    forme_bc = _MOTIF_NOM_BC.match(nom)
+
+    if type_valide == TYPE_CONTRAT_BC:
+        if forme_bc is None:
+            raise _erreur_type_contradictoire(
+                dealname,
+                type_valide,
+                "le nom d'un bon de commande doit prendre la forme « 3938 - BC 2 ».",
+            )
+        convention = forme_bc.group("convention")
+        numero_bc = int(forme_bc.group("bc"))
+        return IdentifiantEtude(
+            numero=f"{convention}{numero_bc}",
+            type_contrat=type_valide,
+            numero_convention=convention,
+            numero_bc=numero_bc,
+        )
+
+    if forme_bc is not None or _MOTIF_MENTION_BC.match(nom):
+        raise _erreur_type_contradictoire(
+            dealname,
+            type_valide,
+            "le nom porte un numéro de bon de commande.",
+        )
+
+    if len(nom) < LONGUEUR_NUMERO_CONVENTION:
         raise _erreur_nom_transaction(
             dealname,
             f"le nom est trop court ({len(nom)} caractère(s) pour "
-            f"{LONGUEUR_NUMERO_ETUDE} attendus).",
+            f"{LONGUEUR_NUMERO_CONVENTION} attendus).",
         )
-
-    candidat = nom[:LONGUEUR_NUMERO_ETUDE]
-    if not est_numero_valide(candidat):
+    candidat = nom[:LONGUEUR_NUMERO_CONVENTION]
+    if not MOTIF_NUMERO_CONVENTION.match(candidat):
         raise _erreur_nom_transaction(
             dealname,
-            f"ses {LONGUEUR_NUMERO_ETUDE} premiers caractères « {candidat} » ne sont pas "
-            f"{LONGUEUR_NUMERO_ETUDE} chiffres.",
+            f"ses {LONGUEUR_NUMERO_CONVENTION} premiers caractères « {candidat} » ne sont pas "
+            f"{LONGUEUR_NUMERO_CONVENTION} chiffres.",
         )
-    return candidat
+    return IdentifiantEtude(numero=candidat, type_contrat=type_valide, numero_convention=candidat)
 
 
-def detecter_ecart_numero(*, numero_en_base: str, dealname: str) -> str | None:
-    """Retourne le numéro dérivé s'il diffère de celui en base, sinon `None` (MET-15).
+def constater_ecarts(
+    *,
+    numero_en_base: str,
+    type_en_base: str,
+    dealname: object,
+    type_contrat: object,
+) -> list[Ecart]:
+    """Écarts entre une étude existante et l'état actuel de sa transaction — **non levant**.
 
-    Variante **non levante**, destinée à l'affichage : la carte HubSpot et l'admin peuvent
-    signaler l'écart dans un bandeau sans transformer une consultation en erreur.
-    Un `dealname` non conforme lève quand même `invalid_deal_name` (MET-14) : un nom
-    illisible n'est pas un écart, c'est un défaut à corriger.
+    Liste vide : l'étude et sa transaction concordent. Sinon, chaque écart porte l'erreur
+    qu'une écriture doit lever. Rien n'est jamais renuméroté (MET-15) : cette fonction
+    constate, elle ne corrige pas.
     """
-    numero_derive = extraire_numero_etude(dealname)
-    return None if numero_derive == numero_en_base else numero_derive
+    try:
+        identifiant = deriver_identifiant(dealname, type_contrat)
+    except AppError as erreur:
+        nature = (
+            INCOHERENCE_NUMERO_DIVERGENT
+            if erreur.code == CODE_INVALID_DEAL_NAME
+            else INCOHERENCE_TYPE_CONTRADICTOIRE
+        )
+        return [
+            Ecart(
+                nature=nature,
+                erreur=erreur,
+                details={
+                    "numero_en_base": numero_en_base,
+                    "type_en_base": type_en_base,
+                    "dealname": _citer(dealname),
+                    "type_hubspot": _citer(type_contrat) or None,
+                    "raison": erreur.code,
+                },
+            )
+        ]
 
-
-def verifier_numero_inchange(*, numero_en_base: str, dealname: str) -> str:
-    """Vérifie que le `dealname` dérive toujours le numéro en base (MET-15).
-
-    Retourne le numéro dérivé s'il concorde. Lève `AppError("study_number_mismatch", 409)`
-    sinon : **aucune renumérotation automatique**, l'écart est signalé et la correction
-    relève d'une action d'administration `manage`.
-    """
-    numero_derive = detecter_ecart_numero(numero_en_base=numero_en_base, dealname=dealname)
-    if numero_derive is None:
-        return numero_en_base
-
-    raise AppError(
-        CODE_STUDY_NUMBER_MISMATCH,
-        f"Le nom de la transaction HubSpot « {_citer(dealname)} » désigne désormais "
-        f"l'étude {numero_derive}, alors que l'étude enregistrée porte le numéro "
-        f"{numero_en_base}. Le numéro n'est pas modifié automatiquement : une "
-        "renumérotation casserait les dossiers Drive et les documents déjà rattachés. "
-        "Corrigez le nom de la transaction dans HubSpot, ou faites traiter l'écart par un "
-        "administrateur.",
-        409,
-        details={
-            "numero_en_base": numero_en_base,
-            "numero_derive": numero_derive,
-            "dealname": _citer(dealname),
-        },
-    )
+    ecarts: list[Ecart] = []
+    if identifiant.type_contrat != type_en_base:
+        ecarts.append(
+            Ecart(
+                nature=INCOHERENCE_TYPE_CONTRADICTOIRE,
+                erreur=AppError(
+                    CODE_CONTRACT_TYPE_MISMATCH,
+                    "Le type de contrat de la transaction HubSpot "
+                    f"({LIBELLES_TYPE_CONTRAT[identifiant.type_contrat]}) ne correspond plus à "
+                    f"celui de l'étude enregistrée ({LIBELLES_TYPE_CONTRAT[type_en_base]}). "
+                    "ETIC Docs ne modifie jamais une étude existante : corrigez le type de "
+                    "contrat dans HubSpot.",
+                    409,
+                    details={
+                        "type_en_base": type_en_base,
+                        "type_hubspot": identifiant.type_contrat,
+                    },
+                ),
+                details={
+                    "numero_en_base": numero_en_base,
+                    "type_en_base": type_en_base,
+                    "type_hubspot": identifiant.type_contrat,
+                    "dealname": _citer(dealname),
+                },
+            )
+        )
+    if identifiant.numero != numero_en_base:
+        ecarts.append(
+            Ecart(
+                nature=INCOHERENCE_NUMERO_DIVERGENT,
+                erreur=AppError(
+                    CODE_STUDY_NUMBER_MISMATCH,
+                    f"Le nom de la transaction HubSpot « {_citer(dealname)} » désigne désormais "
+                    f"l'identifiant {identifiant.numero}, alors que l'étude enregistrée porte "
+                    f"l'identifiant {numero_en_base}. ETIC Docs ne renumérote jamais une étude : "
+                    "ses dossiers Drive et ses documents restent rattachés. Corrigez le nom de "
+                    "la transaction dans HubSpot.",
+                    409,
+                    details={
+                        "numero_en_base": numero_en_base,
+                        "numero_derive": identifiant.numero,
+                        "dealname": _citer(dealname),
+                    },
+                ),
+                details={
+                    "numero_en_base": numero_en_base,
+                    "numero_derive": identifiant.numero,
+                    "dealname": _citer(dealname),
+                },
+            )
+        )
+    return ecarts

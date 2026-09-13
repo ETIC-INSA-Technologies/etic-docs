@@ -8,34 +8,36 @@ métadonnées et le **JSON d'étude**.
 
 ---
 
-## ⚠ État du dépôt — c'est un socle (Lot 1), pas une application finie
+## ⚠ État du dépôt — socle du Lot 1, à recetter
 
 `ARCHITECTURE.md` §1 fait foi. En résumé :
 
-| Ce qui est **réel et testé** | Ce qui est **stubbé** |
+| Ce qui est **réel et testé** | Ce qui **reste** |
 |---|---|
-| Configuration, base, migrations, seed, journalisation structurée | Création d'une étude et rattachement à sa transaction (`§15.6` non tranché) |
-| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | Resynchronisation HubSpot du JSON d'étude (MET-09, `§15.5` non tranché) |
-| Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Import de document (ADM-02, `§15.3` non tranché) |
-| Numéro d'étude (MET-13/14), rôles HubSpot (MET-03), statuts de document (DATA-03), audit (NFR-04) | CRUD du référentiel des types de documents (ADM-03) |
-| Schéma du JSON d'étude : validation, recalcul, versionnement (MET-06/07/11) | Contexte d'étude agrégé (GEN-01) — structure et types réels, agrégation à écrire |
-| Paramètres (ADM-04), export JSON (MET-12) | Écrans métier du front et de la carte : coquille naviguable, états vides explicites |
+| Configuration, base, migrations (exercées sur PostgreSQL), seed, journalisation structurée | **Aucun stub** : plus aucun endpoint ne répond `501` |
+| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | La **recette de bout en bout** (`CAHIER_DES_CHARGES.md` §13.2) sur le portail HubSpot et le Drive réels : les six étapes sont couvertes par des tests, ce qui n'est pas la même chose que d'avoir été jouées |
+| Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Le **compte rendu du test de restauration** (DEP-03), qui demande un dump réel |
+| Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | L'exercice **automatisé** des migrations : elles ont été jouées à la main sur PostgreSQL, mais la suite crée le schéma par `create_all` sur SQLite |
+| Création d'une étude CE / CC / BC depuis la carte ou l'admin, incohérences étude ↔ transaction (§5.1.1) ; identifiant d'étude (MET-13/14/15), rôles HubSpot (MET-03), statuts (DATA-03), audit (NFR-04) | |
+| Schéma du JSON d'étude (MET-06/07/11), paramètres (ADM-04), export (MET-12) | |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
-donnée inventée. Tout point non livré porte un marqueur grep-able citant son exigence :
+donnée inventée, et il cite la question `§15` qui le justifie. Tout point non livré porte un
+marqueur grep-able citant son exigence :
 
 ```bash
 grep -rn "TODO(Lot 1" backend/ frontend/ hubspot-card/
 grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/
 ```
 
-**Dix questions restent à trancher** (`CAHIER_DES_CHARGES.md` §15) : statut des documents importés
-(§15.3), comportement de la carte sans compte ETIC Members (§15.4), répartition champ par champ du
-JSON entre synchronisé et saisi (§15.5), procédure de création d'une étude (§15.6),
-resynchronisation périodique (§15.7), valeurs par défaut des taux (§15.8), rétention et archivage
-(§15.9), objectifs de performance (§15.10), contenu des sections trésorerie et intervenants
-(§15.2). Tant qu'une question n'est pas tranchée, **le code ne la suppose pas** : il s'arrête et le
-dit.
+**Huit questions restent à trancher** (`CAHIER_DES_CHARGES.md` §15) : contenu des sections
+trésorerie et intervenants (§15.2), statut des documents importés (§15.3), comportement de la carte
+sans compte ETIC Members (§15.4), répartition champ par champ du JSON entre synchronisé et saisi
+(§15.5), resynchronisation périodique (§15.7), valeurs par défaut des taux (§15.8), rétention et
+archivage (§15.9), objectifs de performance (§15.10). §15.1 et §15.6 sont tranchées. Tant qu'une
+question n'est pas tranchée, **le code ne la suppose pas** : il rend le point **paramétrable**
+(§15.3), le livre sur son périmètre déjà fixé (§15.5), ou s'arrête et le dit — jamais il ne choisit
+à la place de l'association.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
 `INTEGRATIONS.md` §6 — dont le plus urgent : **où se trouve l'identité de l'utilisateur HubSpot dans
@@ -568,6 +570,12 @@ curl -s http://127.0.0.1:8001/health
    Elle se consigne dans le compte rendu ci-dessous.
 
 #### C. Compte rendu du test de restauration (livrable DEP-03)
+
+> **État : non exécuté à ce jour.** Le dispositif et la procédure sont en place ; le livrable exigé
+> par DEP-03 est le compte rendu d'une restauration **réelle**, qui demande un dump de production et
+> une instance de recette. C'est une action humaine, pas une tâche de code : tant que ce tableau
+> n'est pas rempli, DEP-03 n'est pas satisfaite, et ce fichier le dit plutôt que d'afficher un
+> gabarit vide qu'on pourrait prendre pour un résultat.
 
 À produire au moins une fois **avant la mise en production**, puis après tout changement de version
 majeure de PostgreSQL :

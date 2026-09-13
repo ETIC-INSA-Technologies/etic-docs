@@ -2,8 +2,8 @@
 
 Tutoriel de mise en service de l'accès Drive d'ETIC Docs. Les décisions (compte de service, Drive
 partagé, moindre privilège) sont justifiées dans `INTEGRATIONS.md` §3 ; on ne les rejoue pas ici,
-on les applique. Deux variables sont à produire : `GOOGLE_SERVICE_ACCOUNT_JSON` et
-`GOOGLE_SHARED_DRIVE_ID`.
+on les applique. Trois variables sont à produire : `GOOGLE_SERVICE_ACCOUNT_JSON`,
+`GOOGLE_SHARED_DRIVE_ID` et `GOOGLE_DRIVE_ROOT_FOLDER_ID`.
 
 Compter ~20 minutes. Il faut être administrateur du Workspace `etic-insa.com` (ou au moins pouvoir
 créer un Drive partagé) et avoir un compte Google Cloud.
@@ -62,7 +62,18 @@ créer un Drive partagé) et avoir un compte Google Cloud.
    `https://drive.google.com/drive/folders/0AB1cD…`. Le segment après `/folders/` est
    `GOOGLE_SHARED_DRIVE_ID` (il commence en général par `0A`).
 
-4. **Ne rien créer à l'intérieur.** Les dossiers `Etudes/` et `Templates/` sont créés
+4. **Créer le dossier de confinement provisoire.** À l'intérieur du Drive partagé, créer un
+   seul dossier nommé **`ETIC Docs`**, l'ouvrir, et relever son identifiant dans l'URL
+   (`/drive/folders/<id>`) : c'est `GOOGLE_DRIVE_ROOT_FOLDER_ID`.
+   - Le temps de la mise en service, **tout** ce que l'application crée y reste : la racine du
+     Drive partagé n'est pas touchée. Vider la variable remettra plus tard `Etudes/` et
+     `Templates/` directement à la racine (INT-03) — les documents déjà déposés gardent leur
+     identifiant Drive, il suffira de les déplacer à la main.
+   - Le dossier doit être **dans le Drive partagé**, pas dans un « Mon Drive ». Ailleurs, la
+     recherche du client — bornée au Drive partagé — ne le retrouverait jamais et recréerait
+     `Etudes/` à chaque démarrage.
+
+5. **Ne rien créer d'autre à l'intérieur.** Les dossiers `Etudes/` et `Templates/` sont créés
    automatiquement par le client au premier usage (INT-03). Les templates, eux, se déposent à la
    main dans `Templates/` une fois le dossier apparu.
 
@@ -97,11 +108,12 @@ python3 -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1])),separa
 
 ## 4. Dans Dokploy
 
-Dokploy → projet ETIC Docs → service **`api`** → onglet *Environment*. Ajouter les deux lignes :
+Dokploy → projet ETIC Docs → service **`api`** → onglet *Environment*. Ajouter les trois lignes :
 
 ```
 GOOGLE_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"etic-docs-xxxxx",…}
 GOOGLE_SHARED_DRIVE_ID=0AB1cD…
+GOOGLE_DRIVE_ROOT_FOLDER_ID=1xY7z…
 ```
 
 Trois règles, dans cet ordre d'importance :
@@ -149,10 +161,12 @@ Doit afficher l'adresse `…iam.gserviceaccount.com` puis `-----BEGIN PRIVATE KE
 docker compose exec api python -c "import asyncio; from app.integrations.drive import DriveClient; print(asyncio.run(DriveClient().dossier_templates()))"
 ```
 
-Doit afficher un identifiant de dossier, et le dossier `Templates` apparaît dans le Drive partagé.
-Une `IntegrationError` en `http_404` signifie presque toujours que le compte de service n'est pas
-membre du Drive partagé (§2.2) ou que `GOOGLE_SHARED_DRIVE_ID` est celui d'un dossier ordinaire et
-non du Drive partagé lui-même.
+Doit afficher un identifiant de dossier, et le dossier `Templates` apparaît **dans
+`ETIC Docs`** — pas à la racine du Drive partagé. S'il apparaît à la racine, c'est que
+`GOOGLE_DRIVE_ROOT_FOLDER_ID` n'a pas été injectée (redéploiement oublié). Une `IntegrationError`
+en `http_404` signifie presque toujours que le compte de service n'est pas membre du Drive partagé
+(§2.2), que `GOOGLE_SHARED_DRIVE_ID` est celui d'un dossier ordinaire et non du Drive partagé
+lui-même, ou que `GOOGLE_DRIVE_ROOT_FOLDER_ID` désigne un dossier inexistant.
 
 ---
 
@@ -162,3 +176,4 @@ non du Drive partagé lui-même.
 |---|---|---|
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Fichier JSON téléchargé (§1.4), aplati sur une ligne (§3) | **Oui** — clé privée |
 | `GOOGLE_SHARED_DRIVE_ID` | URL du Drive partagé, segment après `/folders/` (§2.3) | Non |
+| `GOOGLE_DRIVE_ROOT_FOLDER_ID` | URL du dossier `ETIC Docs`, segment après `/folders/` (§2.4) | Non |

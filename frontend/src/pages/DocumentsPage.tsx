@@ -12,9 +12,10 @@ import { Field, FieldAction, Input, Select } from "../components/Field";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
-import { StubNotice } from "../components/StubNotice";
 import { Table, Td, Th, Tr } from "../components/Table";
-import { useDocuments } from "../hooks/useDocuments";
+import { ErrorState } from "../components/ErrorState";
+import { useDocuments, useImporterDocument } from "../hooks/useDocuments";
+import { useEtudes } from "../hooks/useEtudes";
 import { useTypesDocument } from "../hooks/useTypesDocument";
 import { formaterDateHeure } from "../lib/format";
 import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
@@ -22,6 +23,13 @@ import type { FiltresDocuments } from "../api/documents";
 import type { Document, StatutDocument } from "../types/api";
 
 const LIMITE = 25;
+
+/**
+ * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
+ * une CC, numéro de CC suivi du numéro de bon de commande pour un BC (`41171`).
+ * Miroir du contrôle serveur : une saisie incomplète n'est pas envoyée.
+ */
+const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
 
 /**
  * ADM-01 — Explorateur de TOUS les documents référencés, filtrable par étude,
@@ -55,13 +63,13 @@ function Explorateur() {
   );
 
   // Traduction vers les paramètres RÉELS de `GET /api/v1/documents`. L'interface
-  // filtre par NUMÉRO d'étude (4 chiffres, MET-13) : c'est ainsi que les membres
+  // filtre par IDENTIFIANT d'étude (MET-13, cahier §5.1.1) : c'est ainsi que les membres
   // désignent une étude. Une saisie incomplète est ignorée plutôt qu'envoyée
   // telle quelle, qui reviendrait en 422 au lieu d'une liste vide lisible.
   const filtres = useMemo<FiltresDocuments>(() => {
     const numero = saisie.etude.trim();
     return {
-      etude_numero: /^[0-9]{4}$/.test(numero) ? numero : undefined,
+      etude_numero: MOTIF_IDENTIFIANT_ETUDE.test(numero) ? numero : undefined,
       type: saisie.type === "" ? undefined : saisie.type,
       statut: saisie.statut === "" ? undefined : saisie.statut,
       limit: LIMITE,
@@ -70,17 +78,22 @@ function Explorateur() {
   }, [saisie]);
 
   const documents = useDocuments(filtres);
-  // Le référentiel alimente le sélecteur de type ; s'il est indisponible (stub
-  // ADM-03), le filtre retombe sur une saisie libre plutôt que de disparaître.
-  const types = useTypesDocument();
+  // Le référentiel alimente le sélecteur de type. S'il est indisponible, le
+  // filtre retombe sur une saisie libre du code — le `select` vide laisserait
+  // croire à un filtre réinitialisé alors que `?type=CE` reste actif côté requête.
+  const types = useTypesDocument({ actifs_seulement: true });
+  const referentielIndisponible = types.isError;
 
   function majFiltre(cle: string, valeur: string) {
     const suivant = new URLSearchParams(params);
     if (valeur === "") suivant.delete(cle);
     else suivant.set(cle, valeur);
-    // Tout changement de filtre ramène en première page : rester à l'offset 42
-    // sur un résultat de 3 lignes afficherait un tableau vide trompeur.
-    suivant.delete("offset");
+    // Tout changement de FILTRE ramène en première page : rester à l'offset 42
+    // sur un résultat de 3 lignes afficherait un tableau vide trompeur. La garde
+    // est indispensable : cette fonction est aussi l'unique callback de la
+    // pagination, et sans elle « Suivant » réécrivait l'URL sans `offset` —
+    // l'explorateur restait bloqué page 1, visible dès 26 documents.
+    if (cle !== "offset") suivant.delete("offset");
     setParams(suivant, { replace: true });
   }
 
@@ -109,38 +122,55 @@ function Explorateur() {
 
       <Card className="mb-4">
         <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Filtre par `?etude_numero=` : le numéro à 4 chiffres dérivé du nom
+          {/* Filtre par `?etude_numero=` : l'identifiant dérivé du nom
               de la transaction HubSpot (MET-13), seul identifiant d'étude que
-              les membres manipulent. Le filtre ne part qu'une fois les 4 chiffres
+              les membres manipulent. Le filtre ne part qu'une fois l'identifiant complet
               saisis, pour ne pas enchaîner des requêtes sur une saisie partielle. */}
-          <Field libelle="Étude" indice="Numéro à 4 chiffres">
+          <Field libelle="Étude" indice="Identifiant de l'étude, ex. 3732 ou 41171">
             {(id) => (
               <Input
                 id={id}
                 value={saisie.etude}
                 inputMode="numeric"
-                maxLength={4}
+                maxLength={8}
                 placeholder="0421"
                 onChange={(e) => majFiltre("etude", e.target.value)}
               />
             )}
           </Field>
 
-          <Field libelle="Type de document">
-            {(id) => (
-              <Select
-                id={id}
-                value={saisie.type}
-                onChange={(e) => majFiltre("type", e.target.value)}
-              >
-                <option value="">Tous les types</option>
-                {(types.data ?? []).map((type) => (
-                  <option key={type.id} value={type.code}>
-                    {type.code} — {type.libelle}
-                  </option>
-                ))}
-              </Select>
-            )}
+          <Field
+            libelle="Type de document"
+            indice={
+              referentielIndisponible
+                ? "Référentiel indisponible : saisissez le code du type (CE, FA…)."
+                : undefined
+            }
+          >
+            {(id) =>
+              referentielIndisponible ? (
+                <Input
+                  id={id}
+                  value={saisie.type}
+                  placeholder="CE"
+                  spellCheck={false}
+                  onChange={(e) => majFiltre("type", e.target.value)}
+                />
+              ) : (
+                <Select
+                  id={id}
+                  value={saisie.type}
+                  onChange={(e) => majFiltre("type", e.target.value)}
+                >
+                  <option value="">Tous les types</option>
+                  {(types.data ?? []).map((type) => (
+                    <option key={type.id} value={type.code}>
+                      {type.code} — {type.libelle}
+                    </option>
+                  ))}
+                </Select>
+              )
+            }
           </Field>
 
           <Field libelle="Statut">
@@ -213,19 +243,11 @@ function Explorateur() {
         </EtatRequete>
       </Card>
 
-      <Modal
+      <FormulaireImport
         ouvert={importOuvert}
-        titre="Importer un document"
-        description="Rattachement à une étude et dépôt dans son dossier Drive."
         onFermer={() => setImportOuvert(false)}
-      >
-        {/* TODO(Lot 1 — ADM-02, §15.3) : statut attribué aux documents importés non tranché. */}
-        <StubNotice>
-          L'import de documents depuis l'administration n'est pas encore ouvert. Aucun formulaire
-          n'est proposé ici plutôt que de faire échouer un envoi de fichier. Les documents déjà
-          déposés sur le Drive partagé restent consultables depuis l'explorateur.
-        </StubNotice>
-      </Modal>
+        numeroEtudePrerempli={saisie.etude}
+      />
     </>
   );
 }
@@ -270,5 +292,133 @@ function LigneDocument({ document }: { document: Document }) {
         )}
       </Td>
     </Tr>
+  );
+}
+
+
+/**
+ * ADM-02 — Import d'un document non généré par ETIC Docs.
+ *
+ * Le formulaire ne porte que ce que l'exigence demande : un fichier, l'étude de
+ * rattachement et le type. Le STATUT est volontairement absent de la saisie
+ * courante — le serveur applique le paramètre applicatif, et la question du
+ * statut « métier » d'un document importé n'est pas tranchée (le champ existe au
+ * contrat pour le jour où elle le sera).
+ *
+ * L'étude est désignée par son IDENTIFIANT (MET-13, §5.1.1) : c'est ainsi que
+ * les membres la connaissent. La résolution numéro → identifiant se fait par la
+ * liste des études, pas par une saisie d'identifiant technique.
+ */
+function FormulaireImport({
+  ouvert,
+  onFermer,
+  numeroEtudePrerempli,
+}: {
+  ouvert: boolean;
+  onFermer: () => void;
+  numeroEtudePrerempli: string;
+}) {
+  const [numero, setNumero] = useState(numeroEtudePrerempli);
+  const [typeId, setTypeId] = useState("");
+  const [fichier, setFichier] = useState<File | null>(null);
+
+  // `actifs_seulement` : un type désactivé ne doit plus recevoir de nouveaux
+  // documents — le backend le refuse, l'interface ne le propose donc pas.
+  const types = useTypesDocument({ actifs_seulement: true });
+  const etudes = useEtudes({
+    numero: MOTIF_IDENTIFIANT_ETUDE.test(numero.trim()) ? numero.trim() : undefined,
+    limit: 1,
+  });
+  const etude = etudes.data?.items[0] ?? null;
+  const importation = useImporterDocument();
+
+  const numeroValide = MOTIF_IDENTIFIANT_ETUDE.test(numero.trim());
+  const pret = fichier !== null && typeId !== "" && etude !== null;
+
+  function envoyer() {
+    if (!fichier || !etude) return;
+    const formulaire = new FormData();
+    formulaire.append("fichier", fichier);
+    formulaire.append("etude_id", String(etude.id));
+    formulaire.append("type_document_id", typeId);
+    importation.mutate(formulaire, {
+      onSuccess: () => {
+        setFichier(null);
+        onFermer();
+      },
+    });
+  }
+
+  return (
+    <Modal
+      ouvert={ouvert}
+      titre="Importer un document"
+      description="Le fichier est déposé dans le dossier Drive de l'étude, créé s'il n'existe pas encore."
+      onFermer={onFermer}
+      actions={
+        <>
+          <Button variante="secondaire" onClick={onFermer}>
+            Annuler
+          </Button>
+          <Button
+            variante="primaire"
+            disabled={!pret || importation.isPending}
+            onClick={envoyer}
+          >
+            {importation.isPending ? "Import en cours…" : "Importer"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3">
+        <Field
+          libelle="Étude de rattachement"
+          indice={
+            numeroValide && !etudes.isPending && etude === null
+              ? "Aucune étude ne porte ce numéro."
+              : etude
+                ? `Étude ${etude.numero} — transaction ${etude.hubspot_deal_id}`
+                : "Identifiant de l'étude, tel qu'il figure en tête du nom de la transaction (3732, ou 41171 pour le BC 1 de la convention cadre 4117)."
+          }
+        >
+          {(id) => (
+            <Input
+              id={id}
+              value={numero}
+              inputMode="numeric"
+              maxLength={8}
+              placeholder="0421"
+              onChange={(e) => setNumero(e.target.value)}
+            />
+          )}
+        </Field>
+
+        <Field libelle="Type de document">
+          {(id) => (
+            <Select id={id} value={typeId} onChange={(e) => setTypeId(e.target.value)}>
+              <option value="">Choisir un type…</option>
+              {(types.data ?? []).map((type) => (
+                <option key={type.id} value={String(type.id)}>
+                  {type.code} — {type.libelle}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+
+        <Field libelle="Fichier" indice="Le contenu est stocké sur le Drive partagé, jamais en base.">
+          {(id) => (
+            <input
+              id={id}
+              type="file"
+              className="w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-canvas file:px-3 file:py-1.5 file:text-sm file:text-ink"
+              onChange={(e) => setFichier(e.target.files?.[0] ?? null)}
+            />
+          )}
+        </Field>
+
+        {importation.error && <ErrorState erreur={importation.error} compact />}
+      </div>
+    </Modal>
   );
 }

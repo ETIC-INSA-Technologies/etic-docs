@@ -33,7 +33,7 @@ class DocumentOut(BaseModel):
     #: d'affichage pour l'explorateur et la carte.
     type_code: str | None = None
 
-    #: Numéro d'étude à 4 chiffres (MET-13), dénormalisé comme `type_code`. Les membres
+    #: Identifiant d'étude (MET-13, §5.1.1), dénormalisé comme `type_code`. Les membres
     #: identifient une étude par « 0421 », jamais par sa clé technique : sans ce champ,
     #: l'explorateur (ADM-01) afficherait `#42` ou imposerait une requête par ligne listée.
     etude_numero: str | None = None
@@ -50,10 +50,10 @@ class DocumentImportIn(BaseModel):
     etude_id: int = Field(ge=1)
     type_document_id: int = Field(ge=1)
 
-    #: TODO(Lot 1 — ADM-02, §15.3) : le statut attribué aux documents importés n'est pas
-    #: tranché (statut dédié `importe` ou réutilisation de `brouillon`/`signe` selon la
-    #: nature déclarée à l'import) ; voir CAHIER_DES_CHARGES.md §15. Le champ est exposé
-    #: mais non contraint tant que la règle n'existe pas.
+    #: Statut à l'import. Absent, le serveur applique le paramètre applicatif
+    #: `documents.statut_import_defaut` (ADM-04), dont le défaut est le statut initial de la
+    #: machine à états. Le statut « métier » des documents importés reste ouvert (§15.3) :
+    #: il est **paramétrable** plutôt que deviné, cf. `services/documents.py`.
     statut: StatutDocument | None = None
 
 

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.services import audit
-from tests.aides import evenements_audit
+from tests.aides import chemin_avec_params, evenements_audit, modules_applicatifs
 
 #: Méthodes qu'un journal append-only peut exposer.
 METHODES_LECTURE = {"GET", "HEAD", "OPTIONS"}
@@ -122,6 +122,122 @@ def test_nfr08_correlation_id_capture(client, entetes_manage, make_document, db:
     )
 
     assert evenements_audit(db)[0].correlation_id == "corr-audit-1"
+
+
+# --- Les six actions sensibles de §11.2, depuis leurs endpoints réels -------------------------
+
+
+def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
+    client,
+    entetes_manage,
+    entetes_carte,
+    make_etude,
+    make_type_document,
+    annuaire_route,
+    droits_carte,
+    sources_externes,
+    drive_simule,
+    db: Session,
+) -> None:
+    """§11.2 : les **six** actions sensibles produisent une entrée, déclenchées par HTTP.
+
+    Ce test existe parce que le contraire avait été démontré : trois constantes d'action
+    (`document.import`, `json.resynchronisation`, `type.modification`) servaient d'étiquettes
+    dans des tests appelant directement le service d'audit, sans aucun site d'appel en
+    production. Les suites étaient vertes et la moitié de NFR-04 n'existait pas.
+
+    Les actions sont donc déclenchées **par leurs endpoints**, et l'assertion porte sur
+    l'ensemble obtenu — pas sur chaque appel pris isolément.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    type_document = make_type_document(code="CE")
+    sources_externes()
+
+    # 1. Liage de compte (AUTH-04) : une requête de carte signée, portant un e-mail qui
+    # concorde avec l'annuaire, crée la liaison sans aucune interaction.
+    annuaire_route(par_email=[{"id": "M-1", "email": "camille@etic-insa.com"}])
+    droits_carte("M-1", permissions=("eticdocs.read", "eticdocs.manage"))
+    chemin = chemin_avec_params(
+        "/api/v1/carte/contexte",
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+        userEmail="camille@etic-insa.com",
+    )
+    assert client.get(chemin, headers=entetes_carte(chemin)).status_code == 200
+
+    # 2. Modification du référentiel des types (ADM-03).
+    assert (
+        client.patch(
+            f"/api/v1/types-document/{type_document.id}",
+            headers=entetes_manage,
+            json={"libelle": "Convention d'étude"},
+        ).status_code
+        == 200
+    )
+
+    # 3. Import de document (ADM-02).
+    import_ = client.post(
+        "/api/v1/documents",
+        headers=entetes_manage,
+        files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
+        data={"etude_id": etude.id, "type_document_id": type_document.id},
+    )
+    assert import_.status_code == 201, import_.text
+
+    # 4. Changement de statut d'un document (DATA-03).
+    assert (
+        client.patch(
+            f"/api/v1/documents/{import_.json()['id']}/statut",
+            headers=entetes_manage,
+            json={"statut": "envoye"},
+        ).status_code
+        == 200
+    )
+
+    # 5. Édition du JSON d'étude (ADM-05).
+    assert (
+        client.put(
+            f"/api/v1/etudes/{etude.id}/json",
+            headers=entetes_manage,
+            json={"payload": {"synthese": {"description": "Refonte"}}},
+        ).status_code
+        == 200
+    )
+
+    # 6. Resynchronisation (MET-09).
+    assert (
+        client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage).status_code
+        == 200
+    )
+
+    actions = {entree.action for entree in evenements_audit(db)}
+    assert actions >= {
+        audit.ACTION_COMPTE_LIAGE,
+        audit.ACTION_DOCUMENT_IMPORT,
+        audit.ACTION_DOCUMENT_STATUT,
+        audit.ACTION_JSON_EDITION,
+        audit.ACTION_JSON_RESYNCHRONISATION,
+        audit.ACTION_TYPE_MODIFICATION,
+    }
+    # Chaque entrée désigne sa cible et son acteur : un journal sans cible est illisible.
+    assert all(entree.cible_type and entree.cible_id for entree in evenements_audit(db))
+
+
+def test_nfr04_aucune_constante_d_action_sans_site_d_appel_en_production() -> None:
+    """Chaque action du vocabulaire est écrite quelque part dans `app/`, pas seulement testée.
+
+    Le piège de couverture qu'a révélé l'audit : une constante utilisée uniquement comme
+    étiquette dans les tests donne l'illusion d'une action journalisée.
+    """
+    sites = {
+        chemin.read_text(encoding="utf-8")
+        for chemin in modules_applicatifs()
+        if chemin.name not in {"audit.py"}
+    }
+    corpus = "\n".join(sites)
+
+    orphelines = [nom for nom in dir(audit) if nom.startswith("ACTION_") and nom not in corpus]
+    assert orphelines == [], f"actions sans site d'appel applicatif : {orphelines}"
 
 
 # --- Aucune entrée pour une mutation annulée --------------------------------------------------

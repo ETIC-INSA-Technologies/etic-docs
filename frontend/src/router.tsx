@@ -8,6 +8,7 @@ import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EtudeDetailPage } from "./pages/EtudeDetailPage";
 import { EtudesPage } from "./pages/EtudesPage";
+import { IncoherencesPage } from "./pages/IncoherencesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ParametresPage } from "./pages/ParametresPage";
@@ -47,6 +48,7 @@ export const router = createBrowserRouter([
               // (`ADMIN_BASE_URL/etudes/{id}`). Chemin CONTRACTUEL : le
               // renommer casse la carte. Voir ARCHITECTURE.md §9.
               { path: "etudes/:id", element: <EtudeDetailPage /> },
+              { path: "incoherences", element: <IncoherencesPage /> },
               { path: "types-document", element: <TypesDocumentPage /> },
               { path: "parametres", element: <ParametresPage /> },
               { path: "audit", element: <AuditPage /> },

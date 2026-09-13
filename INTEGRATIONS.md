@@ -9,8 +9,8 @@
 | Décisions et exigences d'intégration (INT-01 à INT-07, AUTH-03 à AUTH-07) | `CAHIER_DES_CHARGES.md` §4, §6 |
 | Modules, signatures, politique de retries | `ARCHITECTURE.md` §5, §6 |
 | Variables d'environnement et secrets | `.env.example` |
-| SSO ETIC Members | `Docs/ETIC Members/AUTHENTICATION.md` — **non dupliqué ici** |
-| Annuaire ETIC Members | `Docs/ETIC Members/DIRECTORY_API.md` — **non dupliqué ici** |
+| SSO ETIC Members | `docs/etic-members/AUTHENTICATION.md` — **non dupliqué ici** |
+| Annuaire ETIC Members | `docs/etic-members/DIRECTORY_API.md` — **non dupliqué ici** |
 
 **Règle de rédaction de ce document.** Rien n'y est supposé (`CAHIER_DES_CHARGES.md` §1.1). Ce qui
 n'est pas vérifié porte la mention **« À CONFIRMER »**, avec la raison et le moment où la
@@ -61,7 +61,7 @@ une transaction, un contact ni une entreprise, et ne génère aucune facture (§
 
 | Scope | Pourquoi il est nécessaire au Lot 1 |
 |---|---|
-| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` (dont les 4 premiers caractères donnent le **numéro d'étude**, MET-13/14), montant, dates, propriétés utilisées par le JSON d'étude. C'est aussi l'objet sur la fiche duquel la carte s'affiche. |
+| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande. C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
 
@@ -80,7 +80,7 @@ Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin identifié ; minimisation RGPD (NFR-05). |
 | `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 2** (§7.3). À demander à ce moment-là, pas avant. |
 | `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé par le Lot 1 ; l'identité des membres vient d'ETIC Members. |
-| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. Ils ne servent qu'à la **resynchronisation** (MET-09), qui est **stubbée au Lot 1** tant que §15.5 — la répartition champ par champ — n'est pas tranchée. À CONFIRMER et à demander **au moment de l'implémenter**, pas avant : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
+| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas** : elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne. Ils ne redeviendront nécessaires que si §15.5 tranche en faveur de la reprise de propriétés de transaction dont l'affichage exige leur définition. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
 *Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope qui ne
 soit utilisé par le Lot 1.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
@@ -168,11 +168,24 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
 - **Rate limits** : HubSpot renvoie `429` avec `Retry-After` ; la politique commune (§0) s'applique.
   Les seuils dépendent de l'abonnement et ne sont **pas recopiés ici** pour ne pas vieillir dans le
   document — se reporter à la documentation HubSpot en vigueur.
-- **Convention de nommage des transactions** (risque 14.7) : le numéro d'étude vient des 4 premiers
-  caractères du `dealname` (MET-13). Un nom non conforme produit `invalid_deal_name` (400) et un
-  message invitant à corriger le nom dans HubSpot ; un écart entre le numéro dérivé et le numéro en
-  base produit `study_number_mismatch` (409). **Aucune renumérotation automatique.** Une
-  vérification des transactions existantes est à mener en début de projet (§14.7).
+- **Convention de nommage et type de contrat** (risque 14.7, cahier §5.1.1) : l'identifiant d'étude
+  est dérivé de deux propriétés de la transaction.
+  - `type_de_contrat` (propriété **obligatoire**, valeurs internes `CE`, `CC`, `BC`) : absente ou
+    inconnue, elle produit `invalid_contract_type` (400).
+  - `dealname` : les 4 premiers caractères pour une CE ou une CC (`3732 - Audit …` → `3732`), et
+    pour un BC la forme **stricte** `NNNN - BC n` (`4117 - BC 1 - …` → `41171`). Un nom non conforme
+    produit `invalid_deal_name` (400) ; un type qui contredit la forme du nom, `contract_type_mismatch`
+    (409).
+  - **Convention cadre d'un BC** : recherchée par `POST /crm/v3/objects/deals/search`, filtres
+    `dealname CONTAINS_TOKEN <NNNN>` et `type_de_contrat EQ CC`. `CONTAINS_TOKEN` ratisse large :
+    le service ne retient qu'une transaction dont le nom et le type dérivent **exactement** `NNNN`.
+    Aucune → `framework_agreement_unresolved` (`introuvable`) ; plusieurs → même code (`ambigue`).
+  - **Aucune renumérotation, jamais** : un renommage ou un changement de type après création devient
+    une incohérence (`incoherences`, écran de l'admin, bandeau de la carte), levée d'elle-même dès que
+    la transaction est corrigée dans HubSpot.
+
+  Une vérification des transactions existantes (nom et `type_de_contrat` renseigné) est à mener
+  avant la mise en service.
 
 ---
 
@@ -180,8 +193,8 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
 
 **Rien du protocole n'est dupliqué ici.** Les contrats font foi :
 
-- SSO, en-têtes d'application, introspection, erreurs → **`Docs/ETIC Members/AUTHENTICATION.md`**
-- Annuaire (endpoints, filtres, champs) → **`Docs/ETIC Members/DIRECTORY_API.md`**
+- SSO, en-têtes d'application, introspection, erreurs → **`docs/etic-members/AUTHENTICATION.md`**
+- Annuaire (endpoints, filtres, champs) → **`docs/etic-members/DIRECTORY_API.md`**
 
 Ce que ce document ajoute, c'est **ce qu'ETIC Docs en fait**.
 
@@ -330,20 +343,28 @@ sur la base d'une identité non vérifiée.
 | Stockage des fichiers | **Drive partagé Google « ETIC Docs »** (100 To) | §6.3 |
 | Accès | **Compte de service** Google, membre de ce seul Drive partagé | INT-05 |
 | Identifiants | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHARED_DRIVE_ID` — variables d'environnement | NFR-02 |
+| Racine de l'arborescence | `GOOGLE_DRIVE_ROOT_FOLDER_ID` — dossier du Drive partagé, vide = sa racine | INT-03 |
 | Client | `backend/app/integrations/drive.py` — `DriveClient` | `ARCHITECTURE.md` §6 |
 
 **Arborescence imposée (INT-03)** — le client la crée si elle manque, il ne la devine jamais :
 
 ```
-ETIC Docs/                       (racine du Drive partagé)
-├── Etudes/
-│   ├── ETUDE 0421/              ← un dossier par étude, numéro à 4 chiffres
-│   └── ETUDE 0422/
-└── Templates/                   ← templates associés aux types de documents (ADM-03)
+ETIC Docs/                           (racine du Drive partagé)
+└── ETIC Docs TEMPORARY/             ← `GOOGLE_DRIVE_ROOT_FOLDER_ID`, provisoire
+    ├── Etudes/
+    │   ├── ETUDE 0421/              ← un dossier par étude, numéro à 4 chiffres
+    │   └── ETUDE 0422/
+    └── Templates/                   ← templates associés aux types de documents (ADM-03)
 ```
 
-`DriveClient.dossier_etude(numero)` crée `ETIC Docs/Etudes/ETUDE <numéro>` si le dossier est absent
-et renvoie son identifiant. Le nom du dossier suit exactement cette forme : `ETUDE`, une espace, le
+Le niveau `ETIC Docs TEMPORARY/` est un **confinement provisoire** : le temps de la mise en
+service, tout ce que l'application crée y reste, et la racine du Drive partagé n'est pas touchée.
+Vider `GOOGLE_DRIVE_ROOT_FOLDER_ID` remet `Etudes/` et `Templates/` directement à la racine —
+c'est la cible. Les documents déjà déposés gardent alors leur identifiant Drive : un déplacement à
+la main dans Drive suffit, il ne casse aucun lien.
+
+`DriveClient.dossier_etude(numero)` crée `Etudes/ETUDE <numéro>` sous cette racine si le dossier est
+absent et renvoie son identifiant. Le nom du dossier suit exactement cette forme : `ETUDE`, une espace, le
 numéro à 4 chiffres.
 
 **Répartition des responsabilités (INT-04)** : PostgreSQL porte les **métadonnées et références**
@@ -362,7 +383,7 @@ domaine, ce qui est sans commune mesure avec le besoin.
 | Point | Décision |
 |---|---|
 | Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, et de **lire** `Templates/`. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. |
-| Scope OAuth | **À CONFIRMER** lors de l'implémentation. `https://www.googleapis.com/auth/drive.file` est le plus restrictif mais ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la **lecture des templates déposés par un humain** dans `ETIC Docs/Templates` (ADM-03). Si ce besoin se confirme, le scope large `https://www.googleapis.com/auth/drive` est requis — et c'est alors l'appartenance au seul Drive partagé qui borne le privilège. Le choix se documente ici, avec sa raison. |
+| Scope OAuth | **Décidé : `https://www.googleapis.com/auth/drive`** (`backend/app/integrations/drive.py`). `drive.file`, plus restrictif, ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la lecture des templates **déposés par un humain** dans `ETIC Docs/Templates`, dont ADM-03 a besoin — ce besoin est confirmé par le référentiel des types, qui associe un `template_drive_file_id` choisi parmi ces fichiers. Google n'offre aucun scope limité à un Drive partagé : le privilège est borné par l'**appartenance au seul Drive « ETIC Docs »**, et par l'absence de délégation à l'échelle du domaine. C'est cette configuration que documente INT-05. |
 | Autres API Google | Aucune. Le projet Google Cloud n'active que l'API Drive. |
 
 ### 3.3 Quotas et résilience (risque 14.3)

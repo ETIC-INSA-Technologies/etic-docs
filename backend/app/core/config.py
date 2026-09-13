@@ -134,6 +134,9 @@ class Settings(BaseSettings):
     # JSON complet du compte de service (INT-05), passe en une seule variable.
     GOOGLE_SERVICE_ACCOUNT_JSON: str = ""
     GOOGLE_SHARED_DRIVE_ID: str = ""
+    # Dossier du Drive partage sous lequel toute l'arborescence est creee (INT-03). Vide = racine
+    # du Drive partage. Sert aujourd'hui a confiner les ecritures dans « ETIC Docs TEMPORARY ».
+    GOOGLE_DRIVE_ROOT_FOLDER_ID: str = ""
 
     # --- Appels externes (NFR-07) ---------------------------------------------------------
     EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)

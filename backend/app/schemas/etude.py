@@ -8,11 +8,14 @@ côté front, pas un `undefined` au runtime — d'où le soin apporté aux noms.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.etude_json import EtudeJsonV1, SyncSource
+
+#: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
+TypeContrat = Literal["CE", "CC", "BC"]
 
 
 class EtudeOut(BaseModel):
@@ -21,27 +24,30 @@ class EtudeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    #: 4 chiffres, dérivé du `dealname` HubSpot (MET-13). Jamais saisi, jamais modifiable.
+    #: Identifiant dérivé du nom et du type de contrat de la transaction (§5.1.1) : `3732`,
+    #: `4117`, `41171`. Jamais saisi, jamais modifiable (MET-13, MET-15).
     numero: str
     hubspot_deal_id: str
+    #: Type de contrat : convention d'étude, convention cadre ou bon de commande (§5.1.1).
+    type_contrat: TypeContrat
+    #: Pour un bon de commande, l'étude de sa convention cadre ; `null` sinon.
+    convention_cadre_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
 
 class EtudeCreationIn(BaseModel):
-    """Création d'une étude — **le numéro n'est pas un champ d'entrée** (MET-13).
+    """Création d'une étude — **seul l'identifiant de transaction est un champ d'entrée**.
 
-    Le numéro est dérivé du nom de la transaction par `services/numero_etude.py`. L'absence
-    volontaire de champ `numero` dans ce schéma est la première ligne de défense : le front
-    ne peut pas proposer de le saisir, puisqu'il n'existe pas dans le contrat.
+    Ni numéro, ni nom de transaction, ni type de contrat : les trois sont lus dans HubSpot par
+    le serveur (§5.1.1, MET-13). Un nom fourni par le client ferait du formulaire une seconde
+    voie d'attribution de l'identifiant — l'absence de ces champs dans le contrat est la
+    première ligne de défense.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     hubspot_deal_id: str = Field(min_length=1, max_length=128)
-    #: Nom de la transaction, source de la dérivation du numéro (MET-13). Optionnel : s'il
-    #: est absent, le service le relit dans HubSpot plutôt que de faire confiance au client.
-    dealname: str | None = Field(default=None, max_length=500)
 
 
 class FraicheurOut(BaseModel):

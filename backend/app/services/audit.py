@@ -57,6 +57,11 @@ ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
+#: Création d'une étude (cahier §5.1.1), y compris la CC créée automatiquement avec un BC.
+ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
+#: Détection et levée d'une incohérence étude ↔ transaction (cahier §5.1.1).
+ACTION_INCOHERENCE_DETECTION: Final[str] = "incoherence.detection"
+ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
 
 #: Extension du vocabulaire (`DATABASE.md` §4.7 se termine par « … » : la liste est ouverte).
 #: NFR-04 n'exige pas d'auditer les paramètres, mais un paramètre applicatif modifié change
@@ -71,6 +76,9 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_TYPE_MODIFICATION,
     ACTION_COMPTE_LIAGE,
     ACTION_PARAMETRE_MODIFICATION,
+    ACTION_ETUDE_CREATION,
+    ACTION_INCOHERENCE_DETECTION,
+    ACTION_INCOHERENCE_LEVEE,
 )
 
 #: Types de cible usuels (`DATABASE.md` §4.7). Liste ouverte, non contraignante.
@@ -79,6 +87,7 @@ CIBLE_DOCUMENT: Final[str] = "document"
 CIBLE_TYPE_DOCUMENT: Final[str] = "type_document"
 CIBLE_LIAISON_COMPTE: Final[str] = "liaison_compte"
 CIBLE_PARAMETRE: Final[str] = "parametre"
+CIBLE_INCOHERENCE: Final[str] = "incoherence"
 
 ACTEUR_MEMBRE: Final[str] = "membre"
 ACTEUR_SYSTEME: Final[str] = "systeme"

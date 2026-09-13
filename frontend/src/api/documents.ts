@@ -13,7 +13,7 @@ import { api, queryString } from "./client";
  *
  * Le backend expose DEUX filtres d'étude, volontairement distincts :
  * `etude` est l'**identifiant technique** (entier ≥ 1), `etude_numero` le
- * **numéro à 4 chiffres** (MET-13). L'interface expose le second — c'est celui
+ * **identifiant d'étude** (MET-13, cahier §5.1.1). L'interface expose le second — c'est celui
  * que les membres connaissent — et garde le premier pour les liens profonds.
  * `type` est un CODE de type (`CE`, `FA`…), pas un identifiant.
  */

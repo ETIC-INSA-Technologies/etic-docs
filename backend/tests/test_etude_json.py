@@ -140,6 +140,7 @@ def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
     assert reponse.json()["payload"]["etude"] == {
         "numero": "0421",
         "hubspot_deal_id": "DEAL-0421",
+        "type_contrat": "CE",
     }
     assert _ligne(db, etude.id).payload["etude"]["numero"] == "0421"
 
@@ -426,3 +427,95 @@ def test_met12_export_porte_la_version_de_chaque_etude(client, entetes_manage, m
     assert charge["ignorees"] == []
     assert {e["numero"] for e in charge["etudes"]} == {"0421", "0422"}
     assert {e["schema_version"] for e in charge["etudes"]} == {SCHEMA_VERSION_COURANTE}
+
+
+# --- MET-10 : fraîcheur périmée, MET-06 : champ calculé de type invalide -----------------
+
+
+def test_met10_un_json_perime_est_signale(client, entetes_manage, make_etude, db) -> None:
+    """MET-10 : le contrôle de fraîcheur doit savoir dire « périmé », pas seulement « à jour ».
+
+    Toutes les assertions existantes portaient sur `perimee is False` : un seuil inversé, ou un
+    calcul d'âge toujours nul, aurait passé la suite sans être vu.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import EtudeJson
+    from app.services import etudes_json
+
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _mettre(client, entetes_manage, etude.id, {})
+
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    vieillie = datetime.now(UTC) - timedelta(seconds=etudes_json.SEUIL_FRAICHEUR_SECONDES + 60)
+    ligne.sync_at = vieillie
+    db.commit()
+
+    charge = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+
+    assert charge["fraicheur"]["perimee"] is True
+    assert charge["fraicheur"]["age_secondes"] > etudes_json.SEUIL_FRAICHEUR_SECONDES
+
+
+def test_met12_un_json_illisible_est_signale_sans_interrompre_l_export(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-12 : la branche `ignorees` existe pour être empruntée — elle ne l'était jamais.
+
+    Un payload devenu non conforme (migration de schéma inachevée, écriture hors application)
+    ne doit ni faire échouer l'export en bloc, ni disparaître silencieusement de son résultat.
+    """
+    from app.models import EtudeJson
+
+    valide = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    corrompue = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    _mettre(client, entetes_manage, valide.id, {})
+    _mettre(client, entetes_manage, corrompue.id, {})
+
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == corrompue.id).one()
+    ligne.payload = {"schema_version": 1, "champ_inconnu": True}
+    db.commit()
+
+    charge = client.get("/api/v1/etudes/export", headers=entetes_manage).json()
+
+    assert charge["nombre"] == 1
+    assert [e["numero"] for e in charge["etudes"]] == ["0421"]
+    assert [i["numero"] for i in charge["ignorees"]] == ["0422"]
+    assert charge["ignorees"][0]["raison"]
+
+
+def test_met06_une_valeur_calculee_de_type_invalide_est_ignoree_et_non_rejetee(
+    client, entetes_manage, make_etude
+) -> None:
+    """MET-06 : « toute valeur fournie pour un champ calculé est ignorée et remplacée ».
+
+    Y compris quand elle n'a pas le bon type : un `prix_total` collé depuis un tableur
+    (« 1 600 € ») produisait un `422`, alors que l'exigence demande de l'écraser sans rien
+    dire. Le rejet aurait été un comportement différent de celui qu'elle décrit.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 4,
+                    "prix_jeh": 400.0,
+                    "prix_phase": "mille six cents",
+                },
+            ],
+            "totaux": {"prix_total": "1 600 €", "nb_jeh_total": "quatre"},
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()["payload"]
+    assert charge["totaux"] == {"prix_total": 1600.0, "nb_jeh_total": 4}
+    assert charge["phases"][0]["prix_phase"] == 1600.0

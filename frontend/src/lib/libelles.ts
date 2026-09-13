@@ -9,9 +9,11 @@
 import type { TonBadge } from "../components/Badge";
 import type {
   FamilleDocument,
+  NatureIncoherence,
   RoleDestinataire,
   StatutDocument,
   SyncSource,
+  TypeContrat,
 } from "../types/api";
 
 export const STATUTS_DOCUMENT: StatutDocument[] = ["brouillon", "envoye", "signe"];
@@ -55,6 +57,13 @@ export function libelleFamille(famille: string): string {
  * enverrait des documents contractuels au mauvais contact. La résolution vers
  * les noms internes est le monopole du backend (MET-03).
  */
+export const ROLES_DESTINATAIRE: RoleDestinataire[] = [
+  "client",
+  "intervenant",
+  "signataire",
+  "payeur",
+];
+
 const LIBELLES_ROLE: Record<RoleDestinataire, string> = {
   client: "Client.e",
   intervenant: "Intervenant.e",
@@ -83,7 +92,34 @@ const LIBELLES_ACTION: Record<string, string> = {
   "json.resynchronisation": "Resynchronisation du JSON",
   "type.modification": "Modification du référentiel",
   "compte.liage": "Liage de compte",
+  "parametre.modification": "Modification de paramètre",
+  "etude.creation": "Création d'étude",
+  "incoherence.detection": "Incohérence détectée",
+  "incoherence.levee": "Incohérence levée",
 };
+
+/** Types de contrat (§5.1.1), libellés tels qu'ils figurent dans HubSpot. */
+export const TYPES_CONTRAT: TypeContrat[] = ["CE", "CC", "BC"];
+
+const LIBELLES_TYPE_CONTRAT: Record<TypeContrat, string> = {
+  CE: "Convention d'étude",
+  CC: "Convention cadre",
+  BC: "Bon de commande",
+};
+
+export function libelleTypeContrat(type: string): string {
+  return LIBELLES_TYPE_CONTRAT[type as TypeContrat] ?? type;
+}
+
+const LIBELLES_NATURE_INCOHERENCE: Record<NatureIncoherence, string> = {
+  identifiant_en_double: "Identifiant en double",
+  numero_divergent: "Transaction renommée",
+  type_contradictoire: "Type de contrat contradictoire",
+};
+
+export function libelleNatureIncoherence(nature: string): string {
+  return LIBELLES_NATURE_INCOHERENCE[nature as NatureIncoherence] ?? nature;
+}
 
 export function libelleAction(action: string): string {
   return LIBELLES_ACTION[action] ?? action;

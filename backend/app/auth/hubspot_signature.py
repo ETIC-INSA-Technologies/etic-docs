@@ -34,6 +34,14 @@ EN_TETE_SIGNATURE_V3: Final = "X-HubSpot-Signature-v3"
 EN_TETE_HORODATAGE: Final = "X-HubSpot-Request-Timestamp"
 
 #: Fenêtre anti-rejeu (5 minutes), en secondes.
+#:
+#: **Pas de nonce, et c'est un choix réévalué** : rejouer une requête signée dans cette fenêtre
+#: est possible. Ce que cela permet, concrètement : rejouer une lecture (sans effet), ou rejouer
+#: « Rafraîchir la synchro », qui **réécrit les mêmes données** depuis HubSpot — l'opération est
+#: idempotente, elle ne crée rien et ne consomme rien. Le rejeu n'ouvre donc aucun abus que la
+#: requête d'origine n'autorisait déjà. Un registre de nonces coûterait un stockage partagé entre
+#: workers ; il deviendra nécessaire le jour où la carte portera une action **non idempotente**
+#: (envoi en signature, génération de document — Lot 2).
 TOLERANCE_SECONDES: Final = 300
 
 

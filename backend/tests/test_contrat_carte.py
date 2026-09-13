@@ -25,11 +25,16 @@ from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
     CODE_ACCOUNT_DISABLED,
     CODE_ACCOUNT_LINK_REQUIRED,
+    CODE_CONTRACT_TYPE_MISMATCH,
     CODE_EXTERNAL_SERVICE_UNAVAILABLE,
     CODE_FORBIDDEN,
+    CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
+    CODE_INVALID_CONTRACT_TYPE,
     CODE_INVALID_DEAL_NAME,
     CODE_NOT_FOUND,
     CODE_NOT_IMPLEMENTED,
+    CODE_STUDY_ALREADY_EXISTS,
+    CODE_STUDY_IDENTIFIER_TAKEN,
     CODE_STUDY_NUMBER_MISMATCH,
     CODE_UNAUTHENTICATED,
 )
@@ -41,6 +46,7 @@ ROUTES_CARTE = (
     ("/api/v1/carte/documents", "get"),
     ("/api/v1/carte/resynchroniser", "post"),
     ("/api/v1/carte/liaison/demarrer", "post"),
+    ("/api/v1/carte/etudes", "post"),
 )
 
 #: Champs réellement lus par la carte, schéma OpenAPI par schéma OpenAPI.
@@ -51,11 +57,12 @@ CHAMPS_LUS: dict[str, tuple[str, ...]] = {
         "json_etude",
         "lien_admin",
         "permissions",
-        "ecart_numero",
+        "incoherences",
         "message",
     ),
-    "EtudeOut": ("id", "numero"),
-    "EcartNumeroOut": ("numero_en_base", "numero_derive"),
+    "EtudeOut": ("id", "numero", "type_contrat"),
+    # §5.1.1 — bandeau d'incohérence : la carte affiche le message rédigé par le serveur.
+    "IncoherenceOut": ("id", "nature", "message"),
     # HUB-04 — fraîcheur affichée en en-tête : date **et** provenance (MET-08).
     "EtudeJsonOut": ("fraicheur", "payload"),
     "FraicheurOut": ("sync_at", "sync_source", "perimee"),
@@ -83,6 +90,11 @@ CODES_AFFICHES = (
     CODE_EXTERNAL_SERVICE_UNAVAILABLE,
     CODE_NOT_FOUND,
     CODE_NOT_IMPLEMENTED,
+    CODE_INVALID_CONTRACT_TYPE,
+    CODE_CONTRACT_TYPE_MISMATCH,
+    CODE_STUDY_IDENTIFIER_TAKEN,
+    CODE_STUDY_ALREADY_EXISTS,
+    CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
 )
 
 

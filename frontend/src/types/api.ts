@@ -58,6 +58,15 @@ export type SyncSource = Fraicheur["sync_source"];
 export type ElementEtude = S["Livrable"] | S["ElementClient"];
 export type ContexteEtude = S["ContexteEtude"];
 export type ParamsEtudes = Query<"lister_etudes_api_v1_etudes_get">;
+/** CE (convention d'étude), CC (convention cadre), BC (bon de commande) — cahier §5.1.1. */
+export type TypeContrat = Etude["type_contrat"];
+export type EtudeCreation = S["EtudeCreationIn"];
+
+/* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
+
+export type Incoherence = S["IncoherenceOut"];
+export type NatureIncoherence = Incoherence["nature"];
+export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
 
 /* -- Documents ------------------------------------------------------------ */
 
@@ -74,6 +83,8 @@ export type RoleDestinataire = TypeDocument["role_destinataire"];
 export type TypeDocumentCreation = S["TypeDocumentCreationIn"];
 export type TypeDocumentMaj = S["TypeDocumentMajIn"];
 export type Balise = S["BaliseOut"];
+export type BaliseEcriture = S["BaliseIn"];
+export type BalisesRemplacement = S["BalisesRemplacementIn"];
 export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get">;
 
 /* -- Paramètres et audit -------------------------------------------------- */

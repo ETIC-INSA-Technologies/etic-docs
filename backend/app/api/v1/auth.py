@@ -1,6 +1,6 @@
 """Authentification de l'admin web — SSO ETIC Members (AUTH-01, AUTH-02).
 
-Contrat de référence : `Docs/ETIC Members/AUTHENTICATION.md`. Rien n'en est dupliqué ni
+Contrat de référence : `docs/etic-members/AUTHENTICATION.md`. Rien n'en est dupliqué ni
 deviné ici — le protocole vit dans `auth/etic_members.py`, la session dans `auth/session.py`.
 
 Ce routeur ne fait que trois choses : rediriger, échanger, exposer. Ce qu'il ne fait
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from html import escape
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -68,25 +68,52 @@ def _page_retour_liage(*, titre: str, message: str) -> HTMLResponse:
     return HTMLResponse(corps)
 
 
+def _page_echec_connexion(erreur: AppError) -> RedirectResponse:
+    """Renvoie le navigateur vers l'écran d'échec de l'admin (AUTH-01).
+
+    `/auth/callback` du front existait sans jamais être atteint : un `state` invalide rendait
+    une enveloppe JSON brute dans le navigateur, là où l'utilisateur attend un écran. Seul le
+    **code** machine est transmis — ni message, ni détail : l'écran est rédigé côté front, et
+    une chaîne venue de l'URL n'a rien à faire dans une page.
+    """
+    base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
+    return RedirectResponse(
+        f"{base}/auth/callback?error={quote(erreur.code, safe='')}",
+        status_code=status.HTTP_302_FOUND,
+    )
+
+
 def _redirect_uri() -> str:
     base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
     return f"{base}{CHEMIN_CALLBACK}"
 
 
-def _destination_apres_connexion(suivant: str | None) -> str:
-    """Destination navigateur après un callback réussi, sans redirection ouverte.
+def _chemin_de_retour(suivant: str | None) -> str | None:
+    """Chemin relatif de retour accepté, ou `None` — **validation à l'entrée**.
 
-    Seul un chemin **relatif** est accepté : une URL absolue fournie par le client ferait de
+    Seul un chemin **relatif** est retenu : une URL absolue fournie par le client ferait de
     `/auth/login?suivant=…` un tremplin de phishing sur un domaine de confiance. `//` est
     rejeté aussi — `//evil.example` est une URL protocol-relative, pas un chemin.
+
+    Le chemin est mémorisé **tel quel**, sans base : c'est le callback qui l'absolutise. La
+    version précédente rangeait en session une URL déjà absolue puis la repassait dans ce
+    contrôle, qui exige un `/` initial — la destination était donc systématiquement perdue et
+    tout le monde revenait sur la racine, y compris depuis un lien profond de la carte
+    (HUB-05).
     """
-    base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
     if not suivant or not suivant.startswith("/") or suivant.startswith("//"):
-        return base or "/"
+        return None
     decoupe = urlsplit(suivant)
     if decoupe.scheme or decoupe.netloc:
-        return base or "/"
-    return f"{base}{suivant}"
+        return None
+    return suivant
+
+
+def _destination_apres_connexion(chemin: str | None) -> str:
+    """URL absolue de retour après un callback réussi, repli sur la racine de l'admin."""
+    base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
+    chemin_sur = _chemin_de_retour(chemin)
+    return f"{base}{chemin_sur}" if chemin_sur else (base or "/")
 
 
 @router.get(
@@ -112,7 +139,8 @@ async def login(
     if liage:
         liaisons_compte.memoriser_liage_demande(request, liage)
     state = session_satellite.demarrer_flux_sso(request, redirect_uri=redirect_uri)
-    request.session["sso_suivant"] = _destination_apres_connexion(suivant)
+    # Mémorisé relatif : le callback l'absolutise. Une valeur refusée n'est pas mémorisée.
+    request.session["sso_suivant"] = _chemin_de_retour(suivant)
 
     url = EticMembersClient().url_authorize(redirect_uri, state)
     return RedirectResponse(url, status_code=status.HTTP_302_FOUND)
@@ -140,13 +168,20 @@ async def callback(
     connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
     HubSpot : on lui rend une page de retour, pas une redirection vers l'admin.
     """
-    redirect_uri = session_satellite.verifier_state(request, state)
-    destination = request.session.pop("sso_suivant", None)
+    # Lu **avant** toute vérification : il décide de la forme de l'échec — page de retour
+    # dans l'onglet ouvert depuis HubSpot, ou écran d'échec de l'admin.
+    liage_demande = session_satellite.CLE_LIAGE in request.session
+    try:
+        redirect_uri = session_satellite.verifier_state(request, state)
+        destination = request.session.pop("sso_suivant", None)
+        jeton = await EticMembersClient().echanger_code(code, redirect_uri)
+    except AppError as erreur:
+        if liage_demande:
+            return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
+        return _page_echec_connexion(erreur)
 
-    jeton = await EticMembersClient().echanger_code(code, redirect_uri)
     session_satellite.ouvrir_session(request, jeton=jeton.access_token, membre_id=jeton.member.id)
 
-    liage_demande = session_satellite.CLE_LIAGE in request.session
     if liage_demande:
         try:
             liaisons_compte.finaliser_liage(db, request=request, membre_id=jeton.member.id)
@@ -173,7 +208,7 @@ async def me(principal: Annotated[Principal, Depends(get_principal)]) -> MeOut:
         membre_id=principal.membre_id,
         email=principal.email,
         nom_affichage=principal.nom_affichage,
-        permissions=sorted(principal.permissions),
+        permissions=sorted(principal.permissions_effectives),
         is_superadmin=principal.is_superadmin,
         origine=principal.origine,
     )

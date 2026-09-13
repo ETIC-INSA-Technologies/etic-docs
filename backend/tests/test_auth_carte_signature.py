@@ -80,7 +80,7 @@ def test_auth03_signature_couvre_la_query_string(
 def test_auth03_signature_couvre_le_corps(client, entetes_carte, make_liaison, make_etude) -> None:
     """AUTH-03 : altérer le corps après signature invalide la requête."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
     chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     signe = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
@@ -117,7 +117,7 @@ def test_auth03_signature_refusee_donne_401(
 ) -> None:
     """AUTH-03 : absente, altérée, calculée avec un autre secret, ou périmée → 401."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
         CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
     )
@@ -142,15 +142,17 @@ def test_auth03_signature_refusee_donne_401(
 
 
 def test_auth03_401_avant_tout_traitement_metier(
-    client, entetes_carte, entetes_manage, make_liaison, make_etude, db
+    client, entetes_carte, entetes_manage, make_liaison, make_etude, sources_externes, db
 ) -> None:
     """AUTH-03/NFR-01 : la signature est vérifiée **avant** le métier.
 
-    Avec une signature valide, cette route répond `501` (stub §15.5) ; avec une signature
-    périmée elle doit répondre `401`, et ne laisser aucune trace.
+    Avec une signature valide, cette route resynchronise et journalise ; avec une signature
+    périmée elle doit répondre `401` et ne laisser **aucune trace** — c'est cette asymétrie
+    qui prouve que la vérification précède le travail.
     """
+    sources_externes()
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
     entetes_json = {"Content-Type": "application/json"}
@@ -179,10 +181,11 @@ def test_auth03_401_avant_tout_traitement_metier(
         },
     )
 
-    assert valide.status_code == 501, valide.text
+    assert valide.status_code == 200, valide.text
     assert perime.status_code == 401, perime.text
     assert erreur(perime)["details"]["raison"] == "horodatage_hors_tolerance"
-    assert list(evenements_audit(db)) == []
+    # Exactement une trace : celle de la requête signée valablement, aucune pour l'autre.
+    assert [entree.action for entree in evenements_audit(db)] == ["json.resynchronisation"]
 
 
 def test_nfr01_mode_mock_ne_desactive_pas_la_signature(
@@ -190,7 +193,7 @@ def test_nfr01_mode_mock_ne_desactive_pas_la_signature(
 ) -> None:
     """NFR-01 : `AUTH_MODE=mock` est actif — et la carte exige quand même sa signature."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
         CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
     )
@@ -218,7 +221,7 @@ def test_auth03_identite_lue_uniquement_de_sources_signees(
 ) -> None:
     """AUTH-03 : les en-têtes ne portent jamais l'identité — ils ne sont pas signés."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
 
     reponse = client.get(chemin, headers={**entetes_carte(chemin), "X-HubSpot-User-Id": "HS-1"})
@@ -237,7 +240,7 @@ def test_auth03_identite_jamais_lue_du_corps(
     est parfaitement valide.
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id, "userId": "HS-1"}).encode()
 

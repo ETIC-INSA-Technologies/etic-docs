@@ -2,6 +2,7 @@
 import type {
   ContexteEtude,
   Etude,
+  EtudeCreation,
   EtudeJson,
   EtudeJsonEcriture,
   Paginated,
@@ -9,18 +10,31 @@ import type {
 } from "../types/api";
 import { api, queryString } from "./client";
 
-/** Filtres DÉRIVÉS du contrat : `numero` (exact, 4 chiffres) et
- *  `hubspot_deal_id` — le second n'existait pas dans les types devinés. */
+/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
+ *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres. */
 export type FiltresEtudes = ParamsEtudes;
 
 export function listerEtudes(filtres: FiltresEtudes, signal?: AbortSignal) {
   const qs = queryString({
     numero: filtres.numero,
     hubspot_deal_id: filtres.hubspot_deal_id,
+    type_contrat: filtres.type_contrat ?? undefined,
     limit: filtres.limit,
     offset: filtres.offset,
   });
   return api.get<Paginated<Etude>>(`/api/v1/etudes${qs}`, { signal });
+}
+
+/**
+ * Création de l'étude d'une transaction HubSpot (§5.1.1).
+ *
+ * Seul l'identifiant de transaction est envoyé : nom, type de contrat et
+ * identifiant d'étude sont LUS DANS HUBSPOT par le serveur. Un formulaire qui
+ * les proposerait deviendrait une seconde voie d'attribution de l'identifiant.
+ */
+export function creerEtude(hubspotDealId: string) {
+  const corps: EtudeCreation = { hubspot_deal_id: hubspotDealId };
+  return api.post<Etude>("/api/v1/etudes", corps);
 }
 
 export function getEtude(id: string, signal?: AbortSignal) {
@@ -49,12 +63,12 @@ export function enregistrerEtudeJson(id: string, payload: Record<string, unknown
   return api.put<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, corps);
 }
 
-/** MET-09 — stub backend au Lot 1 (§15.5) : répond 501 `not_implemented`. */
+/** MET-09 — refusée en 409 tant que l'étude est incohérente avec sa transaction. */
 export function resynchroniserEtude(id: string) {
   return api.post<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/resynchroniser`);
 }
 
-/** GEN-01 — stub backend au Lot 1 : répond 501 `not_implemented`. */
+/** GEN-01 — contexte agrégé ; une source indisponible est nommée, jamais inventée. */
 export function getContexteEtude(id: string, signal?: AbortSignal) {
   return api.get<ContexteEtude>(`/api/v1/etudes/${encodeURIComponent(id)}/contexte`, {
     signal,

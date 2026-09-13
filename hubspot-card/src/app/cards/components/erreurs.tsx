@@ -17,11 +17,16 @@ import {
   CODE_ACCOUNT_ALUMNI,
   CODE_ACCOUNT_DISABLED,
   CODE_ACCOUNT_LINK_REQUIRED,
+  CODE_CONTRACT_TYPE_MISMATCH,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
+  CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
+  CODE_INVALID_CONTRACT_TYPE,
   CODE_FORBIDDEN,
   CODE_INVALID_DEAL_NAME,
   CODE_NOT_FOUND,
   CODE_NOT_IMPLEMENTED,
+  CODE_STUDY_ALREADY_EXISTS,
+  CODE_STUDY_IDENTIFIER_TAKEN,
   CODE_STUDY_NUMBER_MISMATCH,
   CODE_UNAUTHENTICATED,
 } from '../api/types.ts';
@@ -48,7 +53,7 @@ interface Presentation {
 /** Traduit une erreur backend en message actionnable. */
 export function presenterErreur(erreur: ErreurApi): Presentation {
   switch (erreur.code) {
-    // MET-14 — les 4 premiers caractères du `dealname` ne forment pas 4 chiffres.
+    // MET-14 — le nom de la transaction ne permet pas de dériver l'identifiant d'étude.
     // La carte n'a rien à corriger : elle invite à corriger le NOM DE LA TRANSACTION.
     case CODE_INVALID_DEAL_NAME: {
       const nom = texteDetail(erreur.details, 'dealname');
@@ -56,33 +61,82 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
         titre: 'Nom de transaction non conforme',
         message:
           `Le nom de la transaction${nom ? ` (« ${nom} »)` : ''} doit commencer par les quatre ` +
-          'chiffres du numéro d’étude, par exemple « 0421 - Refonte du site X ». Corrigez le nom ' +
-          'de la transaction dans HubSpot, puis rechargez la carte. Aucune étude n’a été créée ' +
-          'ni modifiée.',
+          'chiffres du numéro, par exemple « 3732 - Audit », ou prendre la forme « 3938 - BC 2 » ' +
+          'pour un bon de commande. Corrigez le nom de la transaction dans HubSpot, puis ' +
+          'rechargez la carte. Aucune étude n’a été créée ni modifiée.',
         type: 'support',
         reessayable: true,
       };
     }
 
-    // MET-15 — écart apparu après renommage. Signalé, jamais corrigé automatiquement.
+    // MET-15 — écart apparu après renommage. Signalé, jamais corrigé : la correction se fait
+    // uniquement dans HubSpot (§5.1.1).
     case CODE_STUDY_NUMBER_MISMATCH: {
       const enBase = texteDetail(erreur.details, 'numero_en_base');
       const derive = texteDetail(erreur.details, 'numero_derive');
       const precision =
         enBase && derive
-          ? ` Numéro enregistré : ${enBase} ; numéro dérivé du nom actuel : ${derive}.`
+          ? ` Identifiant enregistré : ${enBase} ; identifiant désigné par le nom actuel : ${derive}.`
           : '';
       return {
-        titre: 'Écart de numéro d’étude',
+        titre: 'Transaction renommée',
         message:
-          'Le nom de la transaction a changé et ne correspond plus au numéro enregistré.' +
+          'Le nom de la transaction a changé et ne correspond plus à l’étude enregistrée.' +
           precision +
-          ' L’étude n’est pas renumérotée automatiquement et ses fichiers Drive restent ' +
-          'rattachés. La correction relève d’un administrateur ETIC Docs.',
+          ' ETIC Docs ne renumérote jamais une étude : corrigez le nom de la transaction dans ' +
+          'HubSpot, puis rechargez la carte.',
         type: 'support',
-        reessayable: false,
+        reessayable: true,
       };
     }
+
+    // §5.1.1 — la transaction ne permet pas de créer ou de synchroniser l'étude : type de
+    // contrat absent ou contradictoire, identifiant déjà attribué, convention cadre introuvable.
+    // Le serveur rédige la conduite à tenir ; la carte en fixe seulement le titre.
+    case CODE_INVALID_CONTRACT_TYPE:
+      return {
+        titre: 'Type de contrat à renseigner',
+        message:
+          erreur.message ||
+          'Renseignez le type de contrat de la transaction dans HubSpot.',
+        type: 'support',
+        reessayable: true,
+      };
+    case CODE_CONTRACT_TYPE_MISMATCH:
+      return {
+        titre: 'Type de contrat incohérent',
+        message:
+          erreur.message ||
+          'Le type de contrat ne correspond pas au nom de la transaction. Corrigez-le dans HubSpot.',
+        type: 'support',
+        reessayable: true,
+      };
+    case CODE_STUDY_IDENTIFIER_TAKEN:
+      return {
+        titre: 'Identifiant d’étude déjà attribué',
+        message:
+          erreur.message ||
+          'Cet identifiant est déjà celui d’une autre étude. Corrigez le nom de la transaction dans HubSpot.',
+        type: 'support',
+        reessayable: true,
+      };
+    case CODE_FRAMEWORK_AGREEMENT_UNRESOLVED:
+      return {
+        titre: 'Convention cadre introuvable',
+        message:
+          erreur.message ||
+          'La convention cadre de ce bon de commande est introuvable dans HubSpot.',
+        type: 'support',
+        reessayable: true,
+      };
+    case CODE_STUDY_ALREADY_EXISTS:
+      return {
+        titre: 'Étude déjà créée',
+        message:
+          erreur.message || 'Cette transaction est déjà rattachée à une étude.',
+        type: 'support',
+        reessayable: true,
+      };
 
     // AUTH-05 — normalement traité en amont par l'écran dédié `EtatLiageRequis`.
     case CODE_ACCOUNT_LINK_REQUIRED:

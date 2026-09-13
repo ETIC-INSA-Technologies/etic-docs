@@ -37,12 +37,12 @@ STATUT_BROUILLON: Final[str] = "brouillon"
 STATUT_ENVOYE: Final[str] = "envoye"
 STATUT_SIGNE: Final[str] = "signe"
 
-#: Statut d'un document nouvellement créé par ETIC Docs.
+#: Statut d'un document nouvellement créé par ETIC Docs, et repli du statut à l'import.
 #:
-#: TODO(Lot 1 — ADM-02, §15.3) : le statut des documents **importés** n'est pas tranché
-#: (statut dédié `importe` ou réutilisation de `brouillon`/`signe` selon la nature déclarée
-#: à l'import) ; voir CAHIER_DES_CHARGES.md §15. Cette constante ne concerne que les
-#: documents créés par ETIC Docs, pas les imports.
+#: Le statut « métier » des documents **importés** reste ouvert (§15.3, statut dédié `importe`
+#: ou réutilisation de `brouillon`/`signe` selon la nature déclarée). Il est **paramétrable**
+#: — `services/documents.py::CLE_STATUT_IMPORT` — plutôt que bloquant : l'import fonctionne,
+#: et le jour où la question est tranchée, la décision remplace le paramètre.
 STATUT_INITIAL: Final[str] = STATUT_BROUILLON
 
 #: LA table des transitions autorisées : statut courant → statuts d'arrivée admissibles.

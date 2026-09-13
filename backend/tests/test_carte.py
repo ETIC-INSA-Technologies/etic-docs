@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
-from app.models import Etude
 from tests.aides import chemin_avec_params, erreur, evenements_audit
 
 CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
@@ -57,7 +56,7 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
     assert charge["json_etude"] is None
     assert charge["lien_admin"] is None
     assert charge["message"]
-    assert "numéro d'étude" in charge["message"]
+    assert charge["incoherences"] == []
 
 
 def test_hub06_documents_sans_etude_etat_vide_explicite(
@@ -114,95 +113,7 @@ def test_hub06_etude_sans_json_est_aussi_un_etat_vide(
     assert charge["message"]
 
 
-# --- MET-15 : écart de numéro d'étude -------------------------------------------------------
-
-
-def test_met15_transaction_renommee_signalee_sans_renumeroter(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_liaison, make_etude, db: Session
-) -> None:
-    """MET-15 : le renommage est **signalé** à la carte ; l'étude, elle, ne bouge pas."""
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    transaction_hubspot("0999 - Transaction renommée")
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-    reponse = _get(
-        client,
-        entetes_carte,
-        entetes_read,
-        CHEMIN_CONTEXTE,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        userId="HS-1",
-    )
-
-    assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["ecart_numero"] == {
-        "numero_en_base": "0421",
-        "numero_derive": "0999",
-    }
-    db.expire_all()
-    assert db.query(Etude).one().numero == "0421"
-
-
-def test_met15_aucun_ecart_quand_le_nom_concorde(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_liaison, make_etude
-) -> None:
-    """MET-15 : le cas nominal ne signale rien — pas de bandeau permanent sur la carte."""
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    transaction_hubspot("0421 - Refonte du site")
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-    reponse = _get(
-        client,
-        entetes_carte,
-        entetes_read,
-        CHEMIN_CONTEXTE,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        userId="HS-1",
-    )
-
-    assert reponse.json()["ecart_numero"] is None
-
-
-@pytest.mark.parametrize(
-    ("cas", "dealname", "statut_http"),
-    [
-        ("hubspot_indisponible", None, 503),
-        ("nom_non_conforme", "Refonte du site (sans numéro)", None),
-    ],
-)
-def test_met15_controle_impossible_ne_bloque_pas_la_lecture(
-    client,
-    entetes_carte,
-    entetes_read,
-    transaction_hubspot,
-    make_liaison,
-    make_etude,
-    cas: str,
-    dealname: str | None,
-    statut_http: int | None,
-) -> None:
-    """NFR-06 : un contrôle d'affichage qui échoue n'affirme rien et ne casse pas la carte.
-
-    « Vérification impossible » se dit en n'affichant pas d'écart — jamais en transformant
-    une consultation en erreur, ni en affirmant « aucun écart » plus fort qu'on ne le sait.
-    """
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    transaction_hubspot(dealname, statut_http=statut_http)
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-
-    reponse = _get(
-        client,
-        entetes_carte,
-        entetes_read,
-        CHEMIN_CONTEXTE,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        userId="HS-1",
-    )
-
-    assert reponse.status_code == 200, reponse.text
-    charge = reponse.json()
-    assert charge["ecart_numero"] is None
-    assert charge["etude"]["numero"] == "0421"
+# --- MET-15 et §5.1.1 : les incohérences sont couvertes par `tests/test_incoherences.py` ---
 
 
 # --- HUB-01, HUB-02, HUB-05 -----------------------------------------------------------------

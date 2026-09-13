@@ -1,6 +1,6 @@
 """Client de l'annuaire ETIC Members (AUTH-07) — **strictement** conforme à `DIRECTORY_API.md`.
 
-Rien n'est inventé ici au-delà du contrat de référence `Docs/ETIC Members/DIRECTORY_API.md` :
+Rien n'est inventé ici au-delà du contrat de référence `docs/etic-members/DIRECTORY_API.md` :
 ETIC Members est l'unique source de vérité des identités (§6.2). Ce module ne duplique aucun
 domaine d'ETIC Members — **aucune table miroir, aucune `DATABASE_URL`**, uniquement des `GET`
 HTTPS sur `/api/ext/v1/directory` portant les deux en-têtes d'application.
@@ -250,6 +250,13 @@ class AnnuaireClient:
             raise
 
     # ------------------------------------------------------------------ rapprochement AUTH-04
+    #
+    # `status="all"` dans les deux recherches ci-dessous : un membre **désactivé** ou **ancien**
+    # est retrouvé et peut donc être lié. C'est délibéré, et c'est la contrepartie d'AUTH-06 :
+    # le refus se prononce à la résolution des droits (`account_disabled`, `account_alumni`),
+    # qui sait dire *pourquoi* l'accès est refusé. Filtrer ici renverrait « aucun compte
+    # correspondant » à un ancien membre — un message faux, qui l'enverrait demander un liage
+    # impossible au lieu de comprendre que son compte n'est plus actif.
 
     async def chercher_par_hubspot_id(self, hubspot_id: str) -> dict[str, Any] | None:
         """Lookup inverse par identifiant HubSpot (AUTH-04) — **sans** scope contact.

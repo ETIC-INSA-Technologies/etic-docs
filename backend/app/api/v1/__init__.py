@@ -17,7 +17,16 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import audit, auth, carte, documents, etudes, parametres, types_document
+from app.api.v1 import (
+    audit,
+    auth,
+    carte,
+    documents,
+    etudes,
+    incoherences,
+    parametres,
+    types_document,
+)
 from app.schemas.common import REPONSES_ERREUR
 
 api_v1 = APIRouter(prefix="/api/v1")
@@ -26,6 +35,7 @@ api_v1 = APIRouter(prefix="/api/v1")
 # tableau des routes d'`ARCHITECTURE.md` §7, pour que les deux se relisent en parallèle.
 api_v1.include_router(auth.router, responses=REPONSES_ERREUR)
 api_v1.include_router(etudes.router, responses=REPONSES_ERREUR)
+api_v1.include_router(incoherences.router, responses=REPONSES_ERREUR)
 api_v1.include_router(documents.router, responses=REPONSES_ERREUR)
 api_v1.include_router(types_document.router, responses=REPONSES_ERREUR)
 api_v1.include_router(parametres.router, responses=REPONSES_ERREUR)

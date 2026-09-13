@@ -202,10 +202,13 @@ services:
       api:
         condition: service_started
     environment:
-      # ⚠ à confirmer : noms exacts des variables lues par l'entrypoint de
-      # `frontend/Dockerfile`. À aligner dans le même commit si elles diffèrent.
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL-}
-      ADMIN_BASE_URL: ${ADMIN_BASE_URL:?ADMIN_BASE_URL est requis - voir .env.example}
+      # Noms lus par `frontend/docker-entrypoint.sh`, qui écrit `env.js` au
+      # démarrage. Ils ne sont PAS ceux de Vite : le front est construit une fois
+      # et configuré à l'exécution, donc `VITE_*` n'existe plus dans l'image.
+      # `ADMIN_BASE_URL` n'est pas déclarée ici : ce service l'ignorait tout en
+      # l'exigeant, et un déploiement échouait sur une variable inutilisée.
+      API_BASE_URL: ${VITE_API_BASE_URL-}
+      APP_ENV: ${APP_ENV:-prod}
     ports:
       - "127.0.0.1:${FRONTEND_HTTP_PORT:-8081}:8080"
     healthcheck:

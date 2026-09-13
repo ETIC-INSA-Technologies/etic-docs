@@ -20,6 +20,7 @@ import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
   type DocumentsCarte,
+  type EtudeCreee,
   type EnveloppeErreur,
   type LiageCarte,
   type ResultatResynchronisation,
@@ -195,6 +196,19 @@ export function resynchroniser(
   hubspotDealId: string,
 ): Promise<ResultatResynchronisation> {
   return appeler<ResultatResynchronisation>('/resynchroniser', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Cree l'etude de la transaction affichee (§5.1.1, etat vide HUB-06). Action d'ecriture.
+ *
+ * Seul l'identifiant de transaction est envoye : le nom, le type de contrat et l'identifiant
+ * d'etude sont lus dans HubSpot par le serveur, jamais declares par la carte.
+ */
+export function creerEtude(hubspotDealId: string): Promise<EtudeCreee> {
+  return appeler<EtudeCreee>('/etudes', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });

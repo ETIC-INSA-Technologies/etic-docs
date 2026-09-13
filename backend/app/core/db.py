@@ -10,14 +10,18 @@ base SQLite en memoire en positionnant `DATABASE_URL` **avant** d'importer l'app
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Final
 
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
+from app.core.errors import conflict
 
 
 def creer_engine(url: str, **options: Any) -> Engine:
@@ -88,3 +92,58 @@ def get_db() -> Iterator[Session]:
         raise
     finally:
         db.close()
+
+
+# --------------------------------------------------------------------------------------------
+# Violations d'unicite (MET-01, MET-02, ADM-03)
+# --------------------------------------------------------------------------------------------
+
+#: Nom de contrainte tel que PostgreSQL le rapporte (`uq_etudes_numero`) — la convention de
+#: nommage d'Alembic (`ARCHITECTURE.md` §3.5) garantit ce prefixe.
+_MOTIF_CONTRAINTE_PG: Final[re.Pattern[str]] = re.compile(r"\b(uq_[a-z0-9_]+|ix_[a-z0-9_]+)\b")
+#: SQLite ne nomme pas ses contraintes dans le message : il cite les colonnes fautives.
+_MOTIF_CONTRAINTE_SQLITE: Final[re.Pattern[str]] = re.compile(
+    r"UNIQUE constraint failed:\s*(?P<colonnes>[^\n]+)"
+)
+
+
+def nom_contrainte(exc: IntegrityError) -> str | None:
+    """Contrainte violee, telle que le SGBD la designe — best effort.
+
+    PostgreSQL la nomme dans `diag.constraint_name` ; SQLite cite les colonnes. Aucun des deux
+    n'est garanti, d'ou le `None` possible : le detail enrichit le conflit, il ne le conditionne
+    pas. Le texte brut de l'exception n'est **jamais** renvoye a l'appelant — il porte du SQL et
+    parfois la valeur inseree (`ARCHITECTURE.md` §3.3).
+    """
+    origine = getattr(exc, "orig", None)
+    nom = getattr(getattr(origine, "diag", None), "constraint_name", None)
+    if nom:
+        return str(nom)
+
+    texte = str(origine or exc)
+    correspondance = _MOTIF_CONTRAINTE_PG.search(texte)
+    if correspondance:
+        return correspondance.group(1)
+    correspondance = _MOTIF_CONTRAINTE_SQLITE.search(texte)
+    return correspondance.group("colonnes").strip() if correspondance else None
+
+
+@contextmanager
+def conflit_si_doublon(message: str, **details: Any) -> Iterator[None]:
+    """Traduit une violation d'unicite en `409 conflict` citant la valeur fautive.
+
+    Sans ce filet, un doublon de `uq_etudes_numero` ou `uq_etudes_hubspot_deal_id` (MET-01,
+    MET-02) sortirait en `internal_error` : l'appelant ne saurait pas qu'il a simplement
+    reessaye une valeur deja prise. Le controle prealable en Python reste utile pour un message
+    precis, mais il ne suffit pas — deux requetes concurrentes le passent toutes les deux, et
+    seule la base tranche.
+
+    L'exception d'origine est chainee (`from`) : la trace complete reste dans les journaux.
+    """
+    try:
+        yield
+    except IntegrityError as exc:
+        contrainte = nom_contrainte(exc)
+        if contrainte:
+            details = {**details, "contrainte": contrainte}
+        raise conflict(message, **details) from exc

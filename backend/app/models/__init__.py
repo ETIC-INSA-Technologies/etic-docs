@@ -20,6 +20,7 @@ from app.models.document import Document
 from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.models.evenement_audit import EvenementAudit
+from app.models.incoherence import Incoherence
 from app.models.liaison_compte import METHODES_LIAISON, LiaisonCompte
 from app.models.parametre import Parametre
 from app.models.type_document import TypeDocument
@@ -34,6 +35,7 @@ __all__ = [
     "Etude",
     "EtudeJson",
     "EvenementAudit",
+    "Incoherence",
     "JSONBType",
     "LiaisonCompte",
     "Parametre",

@@ -133,6 +133,11 @@ export interface paths {
          *
          *     Lire l'étude d'une transaction reste une lecture d'ETIC Docs : elle exige `eticdocs.read`.
          *     Un membre lié mais sans droit sur ETIC Docs n'a pas à voir le contenu des études.
+         *
+         *     L'ouverture de la carte **vérifie la cohérence** de l'étude avec sa transaction (§5.1.1) :
+         *     une incohérence est ouverte ou levée ici, et journalisée. C'est la seule écriture de cette
+         *     lecture, et elle ne la fait jamais échouer — HubSpot indisponible, les incohérences déjà
+         *     connues sont rendues telles quelles.
          */
         get: operations["contexte_api_v1_carte_contexte_get"];
         put?: never;
@@ -157,6 +162,28 @@ export interface paths {
         get: operations["documents_carte_api_v1_carte_documents_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/etudes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crée l'étude de la transaction affichée (§5.1.1)
+         * @description Création depuis l'état vide de la carte (HUB-06) — `eticdocs.manage` requis.
+         *
+         *     Même service que l'admin : nom, type de contrat et identifiant sont lus dans HubSpot.
+         */
+        post: operations["creer_etude_api_v1_carte_etudes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -202,9 +229,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * « Rafraîchir la synchro » (HUB-04, stub §15.5)
-         * @description TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
-         *     voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON à moitié synchronisé.
+         * « Rafraîchir la synchro » (HUB-04, MET-09)
+         * @description Resynchronise le JSON d'étude depuis HubSpot et rend la fraîcheur à jour (MET-09).
          *
          *     La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
          *     commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
@@ -231,9 +257,11 @@ export interface paths {
         get: operations["lister_documents_api_v1_documents_get"];
         put?: never;
         /**
-         * Importe un document (multipart, stub §15.3)
-         * @description TODO(Lot 1 — ADM-02, §15.3) : statut à l'import non tranché ;
-         *     voir CAHIER_DES_CHARGES.md §15. Répond 501, sans rien déposer sur le Drive.
+         * Importe un document et le rattache à une étude (ADM-02, multipart)
+         * @description Dépose le fichier dans `Etudes/ETUDE <numéro>` (INT-03) et le référence (INT-04).
+         *
+         *     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
+         *     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
          */
         post: operations["importer_document_api_v1_documents_post"];
         delete?: never;
@@ -273,9 +301,10 @@ export interface paths {
         get: operations["lister_etudes_api_v1_etudes_get"];
         put?: never;
         /**
-         * Crée une étude (stub §15.6)
-         * @description TODO(Lot 1 — §15.6) : procédure de création et de rattachement non tranchée ;
-         *     voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais une étude inventée.
+         * Crée l'étude d'une transaction
+         * @description Crée l'étude d'une transaction HubSpot (§5.1.1), avec sa convention cadre pour un BC.
+         *
+         *     Nom, type de contrat et identifiant sont **lus dans HubSpot**, jamais fournis par le client.
          */
         post: operations["creer_etude_api_v1_etudes_post"];
         delete?: never;
@@ -326,9 +355,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Contexte d'étude agrégé (stub GEN-01)
-         * @description TODO(Lot 1 — GEN-01) : agrégation non écrite ; les types sont réels
-         *     (`schemas/contexte.py`). Voir CAHIER_DES_CHARGES.md §5.5.
+         * Contexte d'étude agrégé (GEN-01)
+         * @description Transaction, contacts, entreprise, JSON d'étude et officiers (AUTH-07).
+         *
+         *     Une source externe indisponible est nommée dans `sources_indisponibles` : le contexte
+         *     est servi partiel et explicitement marqué, jamais complété par des valeurs inventées.
          */
         get: operations["contexte_api_v1_etudes__etude_id__contexte_get"];
         put?: never;
@@ -370,11 +401,33 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resynchronise avec HubSpot (stub §15.5)
-         * @description TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
-         *     voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON partiellement synchronisé.
+         * Resynchronise avec HubSpot (MET-09)
+         * @description Synchronise le bloc Personnes depuis HubSpot et met la fraîcheur à jour (ADM-05).
+         *
+         *     Un renommage de la transaction répond `409 study_number_mismatch` sans renuméroter
+         *     (MET-15) ; HubSpot indisponible répond `502` sans écriture partielle (NFR-06).
          */
         post: operations["resynchroniser_api_v1_etudes__etude_id__resynchroniser_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incoherences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Incohérences entre études et transactions HubSpot (§5.1.1)
+         * @description Les plus récentes d'abord. Chaque message dit quoi corriger dans HubSpot.
+         */
+        get: operations["lister_incoherences_api_v1_incoherences_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -427,15 +480,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Liste les types de documents (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : CRUD du référentiel non livré par le socle ;
-         *     voir CAHIER_DES_CHARGES.md §8.3.
+         * Liste les types de documents
+         * @description Référentiel complet (MET-04), trié par code ; `actifs_seulement` sert la saisie.
          */
         get: operations["lister_types_api_v1_types_document_get"];
         put?: never;
         /**
-         * Crée un type de document (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : voir CAHIER_DES_CHARGES.md §8.3.
+         * Crée un type de document
+         * @description Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
          */
         post: operations["creer_type_api_v1_types_document_post"];
         delete?: never;
@@ -452,8 +504,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Détail d'un type de document (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : voir CAHIER_DES_CHARGES.md §8.3.
+         * Détail d'un type de document
+         * @description Type de document et ses balises, ou 404.
          */
         get: operations["obtenir_type_api_v1_types_document__type_document_id__get"];
         put?: never;
@@ -462,9 +514,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Modifie un type de document (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : la désactivation est logique (`actif=False`), jamais une
-         *     suppression — voir CAHIER_DES_CHARGES.md §8.3 et DATABASE.md §4.3.
+         * Modifie un type de document
+         * @description Modification partielle (MET-05). La désactivation est logique (`actif=false`),
+         *     jamais une suppression — voir DATABASE.md §4.3.
          */
         patch: operations["modifier_type_api_v1_types_document__type_document_id__patch"];
         trace?: never;
@@ -477,14 +529,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Balises d'un type (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : voir CAHIER_DES_CHARGES.md §8.3.
+         * Balises d'un type
+         * @description Balises définies pour ce type, dans leur ordre d'affichage (§8.3).
          */
         get: operations["lister_balises_api_v1_types_document__type_document_id__balises_get"];
         /**
-         * Remplace les balises d'un type (stub ADM-03)
-         * @description TODO(Lot 1 — ADM-03) : le Lot 1 ne stocke que la **définition** des balises ; leur
-         *     résolution vers le contexte GEN-01 relève du Lot 2 — voir CAHIER_DES_CHARGES.md §8.3.
+         * Remplace les balises d'un type
+         * @description Remplacement intégral de la liste. Le Lot 1 ne stocke que la **définition** des
+         *     balises ; leur résolution vers le contexte GEN-01 relève du Lot 2 (§8.3).
          */
         put: operations["remplacer_balises_api_v1_types_document__type_document_id__balises_put"];
         post?: never;
@@ -578,7 +630,10 @@ export interface components {
              * @description Fichier à déposer sur le Drive.
              */
             fichier: string;
-            /** Statut */
+            /**
+             * Statut
+             * @description Statut à l'import ; à défaut, celui des paramètres applicatifs.
+             */
             statut?: ("brouillon" | "envoye" | "signe") | null;
             /** Type Document Id */
             type_document_id: number;
@@ -588,10 +643,11 @@ export interface components {
          * @description Contexte affiché par la carte pour une transaction (HUB-01, HUB-03 à HUB-06).
          */
         CarteContexteOut: {
-            ecart_numero?: components["schemas"]["EcartNumeroOut"] | null;
             etude?: components["schemas"]["EtudeOut"] | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
+            /** Incoherences */
+            incoherences?: components["schemas"]["IncoherenceOut"][];
             json_etude?: components["schemas"]["EtudeJsonOut"] | null;
             /** Lien Admin */
             lien_admin?: string | null;
@@ -599,6 +655,14 @@ export interface components {
             message?: string | null;
             /** Permissions */
             permissions?: string[];
+        };
+        /**
+         * CarteCreationEtudeIn
+         * @description Création de l'étude de la transaction affichée, depuis la carte (§5.1.1).
+         */
+        CarteCreationEtudeIn: {
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
         };
         /**
          * CarteDocumentsOut
@@ -751,21 +815,6 @@ export interface components {
             statut: "brouillon" | "envoye" | "signe";
         };
         /**
-         * EcartNumeroOut
-         * @description Écart entre le numéro enregistré et celui que désigne le nom actuel (MET-15).
-         *
-         *     Présent **uniquement** en cas d'écart : `null` veut dire « aucun écart constaté », et non
-         *     « vérification impossible » — un contrôle qui n'a pas pu aboutir n'affirme rien
-         *     (`services/etudes.py::ecart_numero_transaction`). Signalé, jamais corrigé : renuméroter
-         *     casserait les dossiers Drive et les documents déjà rattachés.
-         */
-        EcartNumeroOut: {
-            /** Numero Derive */
-            numero_derive: string;
-            /** Numero En Base */
-            numero_en_base: string;
-        };
-        /**
          * ElementClient
          * @description Élément à fournir **par le client** — prérequis, même forme qu'un livrable.
          *
@@ -831,15 +880,14 @@ export interface components {
         };
         /**
          * EtudeCreationIn
-         * @description Création d'une étude — **le numéro n'est pas un champ d'entrée** (MET-13).
+         * @description Création d'une étude — **seul l'identifiant de transaction est un champ d'entrée**.
          *
-         *     Le numéro est dérivé du nom de la transaction par `services/numero_etude.py`. L'absence
-         *     volontaire de champ `numero` dans ce schéma est la première ligne de défense : le front
-         *     ne peut pas proposer de le saisir, puisqu'il n'existe pas dans le contrat.
+         *     Ni numéro, ni nom de transaction, ni type de contrat : les trois sont lus dans HubSpot par
+         *     le serveur (§5.1.1, MET-13). Un nom fourni par le client ferait du formulaire une seconde
+         *     voie d'attribution de l'identifiant — l'absence de ces champs dans le contrat est la
+         *     première ligne de défense.
          */
         EtudeCreationIn: {
-            /** Dealname */
-            dealname?: string | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
         };
@@ -913,6 +961,8 @@ export interface components {
          * @description Une étude telle qu'exposée par l'API.
          */
         EtudeOut: {
+            /** Convention Cadre Id */
+            convention_cadre_id?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -924,6 +974,11 @@ export interface components {
             id: number;
             /** Numero */
             numero: string;
+            /**
+             * Type Contrat
+             * @enum {string}
+             */
+            type_contrat: "CE" | "CC" | "BC";
             /**
              * Updated At
              * Format: date-time
@@ -945,6 +1000,8 @@ export interface components {
             hubspot_deal_id: string;
             /** Numero */
             numero: string;
+            /** Type Contrat */
+            type_contrat?: ("CE" | "CC" | "BC") | null;
         };
         /**
          * EvenementAuditOut
@@ -1085,6 +1142,46 @@ export interface components {
             version: string;
         };
         /**
+         * IncoherenceOut
+         * @description Incohérence constatée entre une étude et sa transaction HubSpot.
+         *
+         *     `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : c'est la seule
+         *     correction possible, ETIC Docs ne renumérote jamais une étude.
+         */
+        IncoherenceOut: {
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Detectee At
+             * Format: date-time
+             */
+            detectee_at: string;
+            /** Etude Id */
+            etude_id?: number | null;
+            /** Etude Numero */
+            etude_numero?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Id */
+            id: number;
+            /** Levee At */
+            levee_at?: string | null;
+            /** Message */
+            message: string;
+            /**
+             * Nature
+             * @enum {string}
+             */
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire";
+            /**
+             * Verifiee At
+             * Format: date-time
+             */
+            verifiee_at: string;
+        };
+        /**
          * Livrable
          * @description Livrable fourni au client (champs texte libres, cahier §5.4.1).
          */
@@ -1209,6 +1306,26 @@ export interface components {
         Paginated_EvenementAuditOut_: {
             /** Items */
             items: components["schemas"]["EvenementAuditOut"][];
+            /**
+             * Limit
+             * @description Taille de page demandee.
+             */
+            limit: number;
+            /**
+             * Offset
+             * @description Index du premier element de la page.
+             */
+            offset: number;
+            /**
+             * Total
+             * @description Nombre total d'elements correspondant au filtre.
+             */
+            total: number;
+        };
+        /** Paginated[IncoherenceOut] */
+        Paginated_IncoherenceOut_: {
+            /** Items */
+            items: components["schemas"]["IncoherenceOut"][];
             /**
              * Limit
              * @description Taille de page demandee.
@@ -1477,6 +1594,7 @@ export type SchemaBaliseOut = components['schemas']['BaliseOut'];
 export type SchemaBalisesRemplacementIn = components['schemas']['BalisesRemplacementIn'];
 export type SchemaBodyImporterDocumentApiV1DocumentsPost = components['schemas']['Body_importer_document_api_v1_documents_post'];
 export type SchemaCarteContexteOut = components['schemas']['CarteContexteOut'];
+export type SchemaCarteCreationEtudeIn = components['schemas']['CarteCreationEtudeIn'];
 export type SchemaCarteDocumentsOut = components['schemas']['CarteDocumentsOut'];
 export type SchemaCarteLiageOut = components['schemas']['CarteLiageOut'];
 export type SchemaCarteResynchronisationIn = components['schemas']['CarteResynchronisationIn'];
@@ -1485,7 +1603,6 @@ export type SchemaContexteEtude = components['schemas']['ContexteEtude'];
 export type SchemaDates = components['schemas']['Dates'];
 export type SchemaDocumentOut = components['schemas']['DocumentOut'];
 export type SchemaDocumentStatutIn = components['schemas']['DocumentStatutIn'];
-export type SchemaEcartNumeroOut = components['schemas']['EcartNumeroOut'];
 export type SchemaElementClient = components['schemas']['ElementClient'];
 export type SchemaEntrepriseHubSpot = components['schemas']['EntrepriseHubSpot'];
 export type SchemaErrorBody = components['schemas']['ErrorBody'];
@@ -1502,6 +1619,7 @@ export type SchemaExportEtudeJson = components['schemas']['ExportEtudeJson'];
 export type SchemaExportEtudesJson = components['schemas']['ExportEtudesJson'];
 export type SchemaFraicheurOut = components['schemas']['FraicheurOut'];
 export type SchemaHealthOut = components['schemas']['HealthOut'];
+export type SchemaIncoherenceOut = components['schemas']['IncoherenceOut'];
 export type SchemaLivrable = components['schemas']['Livrable'];
 export type SchemaMeOut = components['schemas']['MeOut'];
 export type SchemaOfficier = components['schemas']['Officier'];
@@ -1510,6 +1628,7 @@ export type SchemaOkResponse = components['schemas']['OkResponse'];
 export type SchemaPaginatedDocumentOut = components['schemas']['Paginated_DocumentOut_'];
 export type SchemaPaginatedEtudeOut = components['schemas']['Paginated_EtudeOut_'];
 export type SchemaPaginatedEvenementAuditOut = components['schemas']['Paginated_EvenementAuditOut_'];
+export type SchemaPaginatedIncoherenceOut = components['schemas']['Paginated_IncoherenceOut_'];
 export type SchemaParametreMajIn = components['schemas']['ParametreMajIn'];
 export type SchemaParametreOut = components['schemas']['ParametreOut'];
 export type SchemaPersonne = components['schemas']['Personne'];
@@ -2068,6 +2187,84 @@ export interface operations {
             };
         };
     };
+    creer_etude_api_v1_carte_etudes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CarteCreationEtudeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtudeOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     demarrer_liaison_api_v1_carte_liaison_demarrer_post: {
         parameters: {
             query?: never;
@@ -2225,7 +2422,7 @@ export interface operations {
             query?: {
                 /** @description Filtre par étude (clé technique). */
                 etude?: number | null;
-                /** @description Filtre par numéro d'étude à 4 chiffres (MET-13), ex. `0421`. */
+                /** @description Filtre par identifiant d'étude (§5.1.1), ex. `3732` ou `41171`. */
                 etude_numero?: string | null;
                 /** @description Filtre par code de type (`CE`, `FA`…). */
                 type?: string | null;
@@ -2466,10 +2663,12 @@ export interface operations {
     lister_etudes_api_v1_etudes_get: {
         parameters: {
             query?: {
-                /** @description Numéro d'étude exact (4 chiffres). */
+                /** @description Identifiant d'étude exact. */
                 numero?: string | null;
                 /** @description Transaction HubSpot. */
                 hubspot_deal_id?: string | null;
+                /** @description Types de contrat à inclure (répétable) : exclut les autres. */
+                type_contrat?: ("CE" | "CC" | "BC")[] | null;
                 limit?: number;
                 offset?: number;
             };
@@ -3088,6 +3287,87 @@ export interface operations {
             };
         };
     };
+    lister_incoherences_api_v1_incoherences_get: {
+        parameters: {
+            query?: {
+                /** @description N'inclure que les incohérences non levées. */
+                ouvertes_seulement?: boolean;
+                etude?: number | null;
+                hubspot_deal_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paginated_IncoherenceOut_"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     lister_parametres_api_v1_parametres_get: {
         parameters: {
             query?: never;
@@ -3246,6 +3526,7 @@ export interface operations {
     lister_types_api_v1_types_document_get: {
         parameters: {
             query?: {
+                /** @description N'inclure que les types actifs (écrans de saisie). */
                 actifs_seulement?: boolean;
             };
             header?: never;

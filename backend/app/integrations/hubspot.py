@@ -47,6 +47,8 @@ from app.integrations.base import (
 PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "hs_object_id",
     "dealname",
+    # Type de contrat (CE, CC, BC) : avec `dealname`, il dérive l'identifiant d'étude (§5.1.1).
+    "type_de_contrat",
     "dealstage",
     "pipeline",
     "amount",
@@ -78,6 +80,7 @@ PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
 )
 
 _LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
+_LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
 _TAILLE_LOT_CONTACTS: Final[int] = 100  # maximum accepté par le batch read v3
 
 
@@ -150,6 +153,53 @@ class HubSpotClient:
             service=SERVICE_HUBSPOT,
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
+
+    async def chercher_transactions(
+        self,
+        *,
+        jeton_nom: str,
+        type_contrat: str,
+        proprietes: tuple[str, ...] = PROPRIETES_TRANSACTION,
+    ) -> list[dict[str, Any]]:
+        """Transactions dont le nom **contient le jeton** `jeton_nom` et du type donné (§5.1.1).
+
+        Sert à retrouver la convention cadre d'un bon de commande : « 3938 - BC 2 » cherche les
+        transactions de type `CC` dont le nom contient le jeton `3938`. L'API de recherche ne
+        propose pas d'opérateur « commence par » : `CONTAINS_TOKEN` ratisse large, et
+        **l'appelant filtre** sur la forme exacte du nom. Ce client ne décide rien.
+
+        `POST /crm/v3/objects/deals/search` est une **lecture** malgré le verbe (le corps porte
+        les filtres) : couverte par `crm.objects.deals.read`, sans scope supplémentaire (INT-02).
+        Non rejouée par le socle d'appel, comme tout `POST` — sans conséquence ici, puisqu'elle
+        ne modifie rien.
+        """
+        reponse = await appeler_json(
+            self._client,
+            "POST",
+            "/crm/v3/objects/deals/search",
+            service=SERVICE_HUBSPOT,
+            json={
+                "filterGroups": [
+                    {
+                        "filters": [
+                            {
+                                "propertyName": "dealname",
+                                "operator": "CONTAINS_TOKEN",
+                                "value": jeton_nom,
+                            },
+                            {
+                                "propertyName": "type_de_contrat",
+                                "operator": "EQ",
+                                "value": type_contrat,
+                            },
+                        ]
+                    }
+                ],
+                "properties": list(proprietes),
+                "limit": _LIMITE_RECHERCHE,
+            },
+        )
+        return list((reponse or {}).get("results") or [])
 
     # ------------------------------------------------------------------ associations
 

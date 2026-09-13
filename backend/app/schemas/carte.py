@@ -11,23 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas.document import DocumentOut
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-
-
-class EcartNumeroOut(BaseModel):
-    """Écart entre le numéro enregistré et celui que désigne le nom actuel (MET-15).
-
-    Présent **uniquement** en cas d'écart : `null` veut dire « aucun écart constaté », et non
-    « vérification impossible » — un contrôle qui n'a pas pu aboutir n'affirme rien
-    (`services/etudes.py::ecart_numero_transaction`). Signalé, jamais corrigé : renuméroter
-    casserait les dossiers Drive et les documents déjà rattachés.
-    """
-
-    #: Numéro de l'étude en base — la clé porte le même nom que dans `details` de
-    #: `study_number_mismatch` (`services/numero_etude.py`), pour que la carte n'ait qu'une
-    #: seule forme à lire.
-    numero_en_base: str
-    #: Numéro dérivé des 4 premiers caractères du nom actuel de la transaction (MET-13).
-    numero_derive: str
+from app.schemas.incoherence import IncoherenceOut
 
 
 class CarteContexteOut(BaseModel):
@@ -50,8 +34,11 @@ class CarteContexteOut(BaseModel):
     #: déjà `eticdocs.read`, donc une réponse `200` a forcément des droits à décrire.
     permissions: list[str] = Field(default_factory=list)
 
-    #: Écart de numéro constaté au moment de la lecture (MET-15), sinon `null`.
-    ecart_numero: EcartNumeroOut | None = None
+    #: Incohérences **ouvertes** entre ETIC Docs et cette transaction (§5.1.1, MET-15) :
+    #: identifiant en double, transaction renommée, type de contrat contradictoire. Tant que la
+    #: liste n'est pas vide, la carte affiche un bandeau et désactive ses actions d'écriture ;
+    #: la correction se fait dans HubSpot. Une vérification qui n'a pas pu aboutir ne lève rien.
+    incoherences: list[IncoherenceOut] = Field(default_factory=list)
 
     #: Message d'état vide à afficher tel quel quand `etude` est `null` (HUB-06).
     message: str | None = None
@@ -77,6 +64,12 @@ class CarteDocumentsOut(BaseModel):
 
 class CarteResynchronisationIn(BaseModel):
     """Déclenchement de « Rafraîchir la synchro » depuis la carte (HUB-04)."""
+
+    hubspot_deal_id: str = Field(min_length=1, max_length=128)
+
+
+class CarteCreationEtudeIn(BaseModel):
+    """Création de l'étude de la transaction affichée, depuis la carte (§5.1.1)."""
 
     hubspot_deal_id: str = Field(min_length=1, max_length=128)
 

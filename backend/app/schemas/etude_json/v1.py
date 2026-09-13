@@ -45,7 +45,8 @@ SCHEMA_VERSION: Final[int] = 1
 DECIMALES_MONTANT: Final[int] = 2
 
 _MOTIF_DATE_ISO: Final[re.Pattern[str]] = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
-_MOTIF_NUMERO_ETUDE: Final[str] = r"^[0-9]{4}$"
+#: Identifiant d'étude, tous types de contrat confondus (§5.1.1) : `3732`, `4117`, `41171`.
+_MOTIF_NUMERO_ETUDE: Final[str] = r"^[0-9]{4}(?:[1-9][0-9]*)?$"
 
 _LONGUEUR_MAX_COURTE: Final[int] = 300
 _LONGUEUR_MAX_TEXTE: Final[int] = 20_000
@@ -78,12 +79,28 @@ DateISO = Annotated[date, BeforeValidator(_valider_date_iso)]
 #: y est une faute de saisie, qui doit être signalée.
 Montant = Annotated[float, Field(ge=0)]
 
-#: Montant d'un champ **calculé** (MET-06) : volontairement SANS contrainte de borne.
-#: Les contraintes de champ Pydantic s'appliquent avant le `model_validator(mode="after")`
-#: qui recalcule ; un `ge=0` ici ferait **rejeter** une valeur fournie au lieu de l'ignorer,
-#: en contradiction avec MET-06 (« toute valeur fournie est ignorée et remplacée »). La
-#: borne est garantie par le recalcul lui-même, à partir de champs saisis déjà bornés.
-MontantCalcule = float
+
+def _ignorer_valeur_fournie(valeur: Any) -> Any:
+    """MET-06 : une valeur fournie pour un champ **calculé** est ignorée, pas rejetée.
+
+    « Toute valeur fournie pour un champ calculé est ignorée et remplacée par le recalcul » —
+    y compris quand elle n'a pas le bon *type*. Sans ce validateur, un `prix_total: "1600 €"`
+    collé depuis un tableur produisait un `422`, là où l'exigence demande de l'écraser sans
+    rien dire. Seul un zéro de remplacement transite : le `model_validator(mode="after")`
+    écrase la valeur juste après.
+    """
+    return valeur if isinstance(valeur, (int, float)) and not isinstance(valeur, bool) else 0
+
+
+#: Montant d'un champ **calculé** (MET-06) : volontairement SANS contrainte de borne, et
+#: indifférent au type fourni. Les contraintes de champ Pydantic s'appliquent avant le
+#: `model_validator(mode="after")` qui recalcule ; un `ge=0` ici ferait **rejeter** une valeur
+#: fournie au lieu de l'ignorer. La borne est garantie par le recalcul lui-même, à partir de
+#: champs saisis déjà bornés.
+MontantCalcule = Annotated[float, BeforeValidator(_ignorer_valeur_fournie)]
+
+#: Entier d'un champ calculé (MET-06) — même règle que `MontantCalcule`.
+EntierCalcule = Annotated[int, BeforeValidator(_ignorer_valeur_fournie)]
 
 #: Provenance de la dernière écriture (MET-08).
 SyncSource = Literal["hubspot", "admin"]
@@ -121,6 +138,9 @@ class EtudeRef(_Bloc):
 
     numero: str = Field(pattern=_MOTIF_NUMERO_ETUDE)
     hubspot_deal_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
+    #: Type de contrat (§5.1.1). Optionnel pour rester lisible sur les JSON écrits avant son
+    #: introduction : le serveur le renseigne à chaque écriture, comme les deux champs précédents.
+    type_contrat: Literal["CE", "CC", "BC"] | None = None
 
 
 class Synthese(_Bloc):
@@ -211,7 +231,7 @@ class Totaux(_Bloc):
     #: CALCULÉ = somme des `prix_phase`.
     prix_total: MontantCalcule = 0.0
     #: CALCULÉ = somme des `nb_jeh` des phases.
-    nb_jeh_total: int = 0
+    nb_jeh_total: EntierCalcule = 0
 
 
 class Personne(_Bloc):

@@ -53,6 +53,16 @@ CODE_RATE_LIMITED: Final[str] = "rate_limited"
 CODE_NOT_IMPLEMENTED: Final[str] = "not_implemented"  # 501 — stub §1.1
 CODE_INVALID_DEAL_NAME: Final[str] = "invalid_deal_name"  # 400 — MET-14
 CODE_STUDY_NUMBER_MISMATCH: Final[str] = "study_number_mismatch"  # 409 — MET-15
+# 400 — §5.1.1 : propriété HubSpot `type_de_contrat` absente ou hors de CE / CC / BC.
+CODE_INVALID_CONTRACT_TYPE: Final[str] = "invalid_contract_type"
+# 409 — §5.1.1 : le type de contrat contredit la forme du nom, ou ne correspond plus à l'étude.
+CODE_CONTRACT_TYPE_MISMATCH: Final[str] = "contract_type_mismatch"
+# 409 — §5.1.1 : l'identifiant dérivé est déjà celui de l'étude d'une autre transaction.
+CODE_STUDY_IDENTIFIER_TAKEN: Final[str] = "study_identifier_taken"
+# 409 — §5.1.1 : la transaction est déjà rattachée à une étude.
+CODE_STUDY_ALREADY_EXISTS: Final[str] = "study_already_exists"
+# 400 — §5.1.1 : la convention cadre d'un bon de commande est introuvable ou ambiguë.
+CODE_FRAMEWORK_AGREEMENT_UNRESOLVED: Final[str] = "framework_agreement_unresolved"
 CODE_JSON_SCHEMA_INVALID: Final[str] = "json_schema_invalid"  # 422 — MET-07
 CODE_INVALID_STATUS_TRANSITION: Final[str] = "invalid_status_transition"  # 409 — DATA-03
 CODE_ACCOUNT_LINK_REQUIRED: Final[str] = "account_link_required"  # 401 — AUTH-05
@@ -297,7 +307,11 @@ class FiletExceptionsMiddleware:
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Installe les quatre handlers de `ARCHITECTURE.md` §3.3 sur l'application."""
+    """Installe les quatre handlers de `ARCHITECTURE.md` §3.3 sur l'application.
+
+    Un cinquieme handler, celui d'`IntegrationError`, est pose par `main.py` : `core` ne depend
+    pas de `integrations`, et l'inverse ferait un cycle d'import.
+    """
 
     @app.exception_handler(AppError)
     async def _handler_app_error(request: Request, exc: AppError) -> JSONResponse:

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ErreurApi,
   chargerContexte,
+  creerEtude,
   chargerDocuments,
   demarrerLiaison,
   resynchroniser,
@@ -20,6 +21,7 @@ import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
   type DocumentCarte,
+  type Incoherence,
   type PersonneEtude,
 } from '../api/types.ts';
 import { PERMISSION_MANAGE } from '../config.ts';
@@ -40,6 +42,18 @@ export interface EtatCarte {
   resynchronisationEnCours: boolean;
   /** Échec de la dernière resynchronisation, signalé sans masquer le reste de la carte. */
   erreurResynchronisation: ErreurApi | null;
+  /** §5.1.1 — incohérences ouvertes entre l'étude et sa transaction. */
+  incoherences: Incoherence[];
+  /**
+   * Vrai tant qu'une incohérence est ouverte : la carte reste consultable mais n'offre plus
+   * d'action d'écriture. Le serveur refuse de toute façon (409) ; ce drapeau évite de proposer
+   * un bouton voué à l'échec.
+   */
+  ecrituresBloquees: boolean;
+  /** Vrai pendant la création de l'étude depuis l'état vide (§5.1.1). */
+  creationEnCours: boolean;
+  /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
+  erreurCreation: ErreurApi | null;
   /**
    * AUTH-06 — l'UI masque les actions d'écriture quand le compte lié n'a pas `eticdocs.manage`.
    * Purement cosmétique : le serveur fait autorité et répond 403 de toute façon.
@@ -52,6 +66,7 @@ export interface EtatCarte {
   urlLiage: string | null;
   recharger: () => void;
   lancerResynchronisation: () => void;
+  lancerCreation: () => void;
   finaliserLiaison: () => void;
 }
 
@@ -80,6 +95,8 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     useState(false);
   const [erreurResynchronisation, setErreurResynchronisation] =
     useState<ErreurApi | null>(null);
+  const [creationEnCours, setCreationEnCours] = useState(false);
+  const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
 
   /**
    * Jeton de rechargement : l'incrémenter relance l'effet de chargement. C'est l'unique
@@ -180,6 +197,28 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   }, [hubspotDealId, relancerChargement]);
 
   /**
+   * §5.1.1 — crée l'étude de la transaction depuis l'état vide, puis relit le contexte.
+   *
+   * Un refus (nom ou type de contrat à corriger, identifiant déjà attribué) est affiché dans
+   * l'état vide avec la conduite à tenir ; il n'efface rien. Un identifiant en double crée une
+   * incohérence côté serveur : le rechargement la fait apparaître dans le bandeau.
+   */
+  const lancerCreation = useCallback(() => {
+    void (async () => {
+      setCreationEnCours(true);
+      setErreurCreation(null);
+      try {
+        await creerEtude(hubspotDealId);
+      } catch (cause) {
+        setErreurCreation(normaliser(cause));
+      } finally {
+        setCreationEnCours(false);
+        relancerChargement();
+      }
+    })();
+  }, [hubspotDealId, relancerChargement]);
+
+  /**
    * AUTH-05 — demande au backend le lien de connexion à faire ouvrir.
    *
    * Le lien porte un jeton à usage unique : il est redemandé à chaque affichage de l'écran de
@@ -231,6 +270,8 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     [contexte],
   );
 
+  const incoherences = useMemo(() => contexte?.incoherences ?? [], [contexte]);
+
   /** HUB-03 — intervenants du JSON d'étude ; absent ⇒ section vide explicite, pas d'erreur. */
   const intervenants = useMemo(
     () => contexte?.json_etude?.payload?.personnes?.intervenants ?? [],
@@ -246,6 +287,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    incoherences,
+    ecrituresBloquees: incoherences.length > 0,
+    creationEnCours,
+    erreurCreation,
     peutEcrire,
     liageRequis,
     // Hors état de liage, aucun lien n'est exposé : un jeton périmé ne doit pas survivre à
@@ -253,6 +298,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     urlLiage: liageRequis ? urlLiage : null,
     recharger,
     lancerResynchronisation,
+    lancerCreation,
     finaliserLiaison,
   };
 }

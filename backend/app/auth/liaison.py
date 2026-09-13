@@ -31,6 +31,7 @@ from app.core.errors import AppError, conflict
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.models import LiaisonCompte
+from app.services.audit import ACTION_COMPTE_LIAGE
 from app.services.audit import enregistrer as enregistrer_audit
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,9 @@ METHODE_RAPPROCHEMENT: Final = "rapprochement_email"
 METHODE_SSO: Final = "sso"
 
 #: Vocabulaire d'action stable de l'audit (`DATABASE.md` §4.7).
-ACTION_LIAGE: Final = "compte.liage"
+#: Vocabulaire d'audit partagé (`DATABASE.md` §4.7) : importé, jamais redéclaré — deux
+#: littéraux finiraient par diverger et l'écran d'audit filtrerait sur un seul des deux.
+ACTION_LIAGE: Final = ACTION_COMPTE_LIAGE
 CIBLE_LIAISON: Final = "liaison_compte"
 
 MESSAGE_LIAGE_REQUIS: Final = (

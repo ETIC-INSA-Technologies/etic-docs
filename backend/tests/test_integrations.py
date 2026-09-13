@@ -12,6 +12,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 import respx
+from starlette.testclient import TestClient
 
 from app.core.config import get_settings
 from app.integrations import base
@@ -355,3 +356,71 @@ async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter
     assert not any(
         appel.request.method in {"PUT", "PATCH", "DELETE"} for appel in respx_router.calls
     )
+
+
+# --- NFR-06 : une indisponibilité par service, au niveau du client -------------------------
+#
+# Les tests ci-dessus portent sur un service fictif (`essai`) : ils prouvent le socle d'appel,
+# pas que chacun des trois clients réels traduit sa propre panne en `IntegrationError` portant
+# **son** nom. Sans cette identification, l'interface ne peut pas dire « HubSpot est
+# indisponible » plutôt qu'« une erreur est survenue » (NFR-06). Le client Drive, qui ne passe
+# pas par `httpx`, est couvert par `tests/test_drive.py`.
+
+
+@pytest.mark.parametrize("statut", [500, 503])
+async def test_nfr06_panne_hubspot_identifiee_par_son_service(
+    respx_router: respx.MockRouter, regler_rejeu, statut: int
+) -> None:
+    """Une panne HubSpot est attribuée à HubSpot, avec un code machine exploitable."""
+    regler_rejeu(0)
+    respx_router.route(method="GET", host=HOTE_HUBSPOT).mock(return_value=httpx.Response(statut))
+
+    async with HubSpotClient(token="jeton", base_url=BASE_HUBSPOT) as hubspot:
+        with pytest.raises(IntegrationError) as capture:
+            await hubspot.transaction("DEAL-0421")
+
+    assert capture.value.service == "hubspot"
+    assert capture.value.code == f"http_{statut}"
+
+
+async def test_nfr06_panne_de_l_annuaire_identifiee_par_son_service(
+    respx_router: respx.MockRouter, regler_rejeu
+) -> None:
+    """Idem pour l'annuaire ETIC Members (AUTH-07) : le contexte d'étude s'en sert pour
+    nommer la source manquante plutôt que d'échouer en bloc."""
+    from app.integrations.annuaire import AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS).mock(return_value=httpx.Response(503))
+
+    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
+        with pytest.raises(IntegrationError) as capture:
+            await annuaire.officiers()
+
+    assert capture.value.service == "annuaire"
+
+
+def test_nfr06_une_integration_error_non_traduite_sort_en_502(client, entetes_read) -> None:
+    """Filet global : tout appel sortant ajouté plus tard est `502` par défaut, pas `500`.
+
+    Sans handler, la traduction dépendait de chaque appelant — et un seul la faisait. Le
+    handler est vérifié ici sur une route réelle, en faisant échouer son appel externe.
+    """
+    from app.integrations.base import SERVICE_HUBSPOT
+    from app.main import create_app
+
+    application = create_app()
+
+    @application.get("/essai-integration")
+    async def _essai() -> None:  # pragma: no cover - invoquée par le client de test
+        raise IntegrationError(SERVICE_HUBSPOT, "http_500", "panne simulée")
+
+    with TestClient(application, raise_server_exceptions=False) as testeur:
+        reponse = testeur.get("/essai-integration")
+
+    assert reponse.status_code == 502, reponse.text
+    corps = reponse.json()["error"]
+    assert corps["code"] == "external_service_unavailable"
+    assert corps["details"] == {"service": "hubspot", "reason": "http_500"}
+    assert "panne simulée" not in corps["message"]

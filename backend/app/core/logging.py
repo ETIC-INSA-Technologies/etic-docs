@@ -104,10 +104,36 @@ def _assainir_correlation_id(brut: str | None) -> str:
     return uuid.uuid4().hex
 
 
-def _masquer(cle: str, valeur: Any) -> Any:
+#: Profondeur au-dela de laquelle un `extra` imbrique n'est plus parcouru. Un log ne doit pas
+#: pouvoir devenir couteux ni recursif a l'infini a cause d'une structure inattendue.
+_PROFONDEUR_MAX_MASQUAGE: Final[int] = 6
+
+
+def _cle_sensible(cle: str) -> bool:
     cle_normalisee = cle.lower()
-    if any(motif in cle_normalisee for motif in _CLES_SENSIBLES):
+    return any(motif in cle_normalisee for motif in _CLES_SENSIBLES)
+
+
+def _masquer(cle: str, valeur: Any, *, _profondeur: int = 0) -> Any:
+    """Masque une valeur sensible, **y compris imbriquee**.
+
+    Le masquage ne portait que sur les cles de premier niveau, la ou `services/audit.py`
+    descendait recursivement : un `extra={"contexte": {"token": ...}}` partait donc en clair
+    dans les journaux alors que le meme dictionnaire etait redige avant d'entrer dans le
+    journal d'audit. Deux regles de masquage differentes pour les memes secrets, c'est une
+    de trop (NFR-08).
+    """
+    if _cle_sensible(cle):
         return _MASQUE
+    if _profondeur >= _PROFONDEUR_MAX_MASQUAGE:
+        return valeur
+    if isinstance(valeur, dict):
+        return {
+            str(sous_cle): _masquer(str(sous_cle), sous_valeur, _profondeur=_profondeur + 1)
+            for sous_cle, sous_valeur in valeur.items()
+        }
+    if isinstance(valeur, (list, tuple)):
+        return [_masquer(cle, element, _profondeur=_profondeur + 1) for element in valeur]
     return valeur
 
 

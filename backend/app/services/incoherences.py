@@ -1,0 +1,290 @@
+"""Incohérences entre une étude et sa transaction HubSpot — cahier §5.1.1.
+
+Trois natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
+l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
+MET-15), un type de contrat **contradictoire**. Toutes se corrigent **dans HubSpot** : ETIC Docs
+ne renumérote jamais et ne modifie jamais le type d'une étude existante.
+
+Cycle de vie d'une incohérence, porté par ce module seul :
+
+- **détection** : à la création refusée, à la resynchronisation et à l'ouverture de la carte.
+  Un épisode ouvert existe au plus une fois par nature et par transaction (index unique partiel
+  `uq_incoherences_ouverte`) ; une nouvelle détection du même écart ne fait que rafraîchir
+  `verifiee_at` ;
+- **levée** : automatique, dès qu'une vérification ne constate plus l'écart. Une vérification qui
+  **n'a pas pu aboutir** (HubSpot indisponible) ne lève rien — « je ne sais pas » ne vaut pas
+  « c'est réglé » ;
+- **journalisation** : détection et levée produisent chacune une entrée d'audit système.
+
+Deux façons d'écrire, selon que l'opération appelante réussit ou échoue :
+
+- `synchroniser` rejoint la transaction de l'appelant (`flush`, pas de `commit`) — le cas d'une
+  lecture de carte ou d'une écriture qui aboutit ;
+- `consigner_avant_refus` **valide** la transaction : l'opération appelante va lever une erreur,
+  et `get_db` annulerait sinon le constat avec elle. Précondition stricte : **aucune autre
+  écriture** ne doit être en cours dans la session — l'appelant l'invoque avant la sienne.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.constants import (
+    INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_TYPE_CONTRADICTOIRE,
+)
+from app.models import Incoherence
+from app.services import audit
+from app.services.numero_etude import LIBELLES_TYPE_CONTRAT, Ecart
+
+logger = logging.getLogger(__name__)
+
+#: Natures vérifiées pour une transaction **qui a une étude**.
+NATURES_ETUDE_EXISTANTE: tuple[str, ...] = (
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_TYPE_CONTRADICTOIRE,
+)
+#: Nature vérifiée pour une transaction **sans étude** (création refusée).
+NATURES_SANS_ETUDE: tuple[str, ...] = (INCOHERENCE_IDENTIFIANT_EN_DOUBLE,)
+
+
+@dataclass(frozen=True, slots=True)
+class Constat:
+    """Écart constaté lors d'une vérification, prêt à être consigné."""
+
+    nature: str
+    etude_id: int | None
+    details: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def depuis_ecart(cls, ecart: Ecart, *, etude_id: int) -> Constat:
+        return cls(nature=ecart.nature, etude_id=etude_id, details=dict(ecart.details))
+
+
+# --- Lecture ----------------------------------------------------------------------------
+
+
+def ouvertes_pour_transaction(db: Session, hubspot_deal_id: str) -> Sequence[Incoherence]:
+    """Incohérences ouvertes d'une transaction, de la plus ancienne à la plus récente."""
+    return (
+        db.execute(
+            select(Incoherence)
+            .where(Incoherence.hubspot_deal_id == hubspot_deal_id)
+            .where(Incoherence.levee_at.is_(None))
+            .order_by(Incoherence.detectee_at, Incoherence.id)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def lister(
+    db: Session,
+    *,
+    ouvertes_seulement: bool = True,
+    etude_id: int | None = None,
+    hubspot_deal_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[Sequence[Incoherence], int]:
+    """Incohérences filtrées, les plus récentes d'abord, et total avant pagination."""
+    requete = select(Incoherence)
+    if ouvertes_seulement:
+        requete = requete.where(Incoherence.levee_at.is_(None))
+    if etude_id is not None:
+        requete = requete.where(Incoherence.etude_id == etude_id)
+    if hubspot_deal_id:
+        requete = requete.where(Incoherence.hubspot_deal_id == hubspot_deal_id)
+    total = db.scalar(select(func.count()).select_from(requete.subquery()))
+    lignes = (
+        db.execute(
+            requete.order_by(Incoherence.detectee_at.desc(), Incoherence.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
+    )
+    return lignes, int(total or 0)
+
+
+def message(incoherence: Incoherence) -> str:
+    """Message affiché à l'utilisateur — rédigé à la lecture, pour pouvoir évoluer.
+
+    Le message dit **quoi corriger dans HubSpot** : c'est la seule correction possible.
+    """
+    details = incoherence.details or {}
+    nom = details.get("dealname")
+    nom_cite = f" « {nom} »" if nom else ""
+
+    if incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
+        return (
+            f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, déjà "
+            "attribué à l'étude d'une autre transaction. Corrigez le nom de l'une des deux "
+            "transactions dans HubSpot."
+        )
+    if incoherence.nature == INCOHERENCE_NUMERO_DIVERGENT:
+        derive = details.get("numero_derive")
+        if not derive:
+            return (
+                f"Le nom de la transaction{nom_cite} ne permet plus de retrouver l'identifiant "
+                f"de l'étude {details.get('numero_en_base', '?')}. Corrigez le nom de la "
+                "transaction dans HubSpot."
+            )
+        return (
+            f"Le nom de la transaction{nom_cite} désigne l'identifiant {derive}, alors que "
+            f"l'étude enregistrée porte l'identifiant {details.get('numero_en_base', '?')}. "
+            "Corrigez le nom de la transaction dans HubSpot."
+        )
+    type_hubspot = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
+    type_en_base = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_en_base")), "?")
+    if details.get("raison"):
+        return (
+            f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) est absent ou "
+            "contredit la forme de son nom. Corrigez le type de contrat ou le nom de la "
+            "transaction dans HubSpot."
+        )
+    return (
+        f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) ne correspond plus à "
+        f"celui de l'étude enregistrée ({type_en_base}). Corrigez le type de contrat dans "
+        "HubSpot."
+    )
+
+
+# --- Écriture ---------------------------------------------------------------------------
+
+
+def _journaliser(db: Session, incoherence: Incoherence, *, action: str, request: Any) -> None:
+    audit.enregistrer_systeme(
+        db,
+        action=action,
+        cible_type=audit.CIBLE_INCOHERENCE,
+        cible_id=str(incoherence.id),
+        details={
+            "nature": incoherence.nature,
+            "hubspot_deal_id": incoherence.hubspot_deal_id,
+            "etude_id": incoherence.etude_id,
+            **(incoherence.details or {}),
+        },
+        request=request,
+    )
+
+
+def _ouvrir(
+    db: Session, *, hubspot_deal_id: str, constat: Constat, maintenant: datetime, request: Any
+) -> Incoherence:
+    incoherence = Incoherence(
+        nature=constat.nature,
+        hubspot_deal_id=hubspot_deal_id,
+        etude_id=constat.etude_id,
+        details=constat.details,
+        detectee_at=maintenant,
+        verifiee_at=maintenant,
+    )
+    # Savepoint : deux vérifications concurrentes de la même transaction peuvent tenter
+    # d'ouvrir le même épisode. L'index unique partiel en refuse une ; celle-ci se replie sur
+    # l'épisode déjà ouvert au lieu de faire échouer la requête entière.
+    try:
+        with db.begin_nested():
+            db.add(incoherence)
+            db.flush()
+    except IntegrityError:
+        existante = db.execute(
+            select(Incoherence)
+            .where(Incoherence.hubspot_deal_id == hubspot_deal_id)
+            .where(Incoherence.nature == constat.nature)
+            .where(Incoherence.levee_at.is_(None))
+        ).scalar_one()
+        existante.verifiee_at = maintenant
+        return existante
+
+    _journaliser(db, incoherence, action=audit.ACTION_INCOHERENCE_DETECTION, request=request)
+    logger.warning(
+        "incohérence détectée",
+        extra={
+            "nature": constat.nature,
+            "hubspot_deal_id": hubspot_deal_id,
+            "etude_id": constat.etude_id,
+        },
+    )
+    return incoherence
+
+
+def synchroniser(
+    db: Session,
+    *,
+    hubspot_deal_id: str,
+    natures_verifiees: Iterable[str],
+    constats: Iterable[Constat],
+    request: Any = None,
+) -> list[Incoherence]:
+    """Aligne les incohérences ouvertes d'une transaction sur une vérification qui a **abouti**.
+
+    `natures_verifiees` borne ce que la vérification a pu établir : une incohérence ouverte d'une
+    nature vérifiée et non constatée est **levée** ; une nature non vérifiée n'est pas touchée.
+    Rend les incohérences ouvertes après alignement. Rejoint la transaction de l'appelant.
+    """
+    maintenant = datetime.now(UTC)
+    verifiees = set(natures_verifiees)
+    constats_par_nature = {constat.nature: constat for constat in constats}
+    ouvertes = {inc.nature: inc for inc in ouvertes_pour_transaction(db, hubspot_deal_id)}
+
+    for nature in verifiees:
+        constat = constats_par_nature.get(nature)
+        incoherence = ouvertes.get(nature)
+        if constat is not None and incoherence is None:
+            ouvertes[nature] = _ouvrir(
+                db,
+                hubspot_deal_id=hubspot_deal_id,
+                constat=constat,
+                maintenant=maintenant,
+                request=request,
+            )
+        elif constat is not None and incoherence is not None:
+            incoherence.verifiee_at = maintenant
+            incoherence.details = constat.details
+            incoherence.etude_id = constat.etude_id
+        elif constat is None and incoherence is not None:
+            incoherence.levee_at = maintenant
+            db.flush()
+            _journaliser(db, incoherence, action=audit.ACTION_INCOHERENCE_LEVEE, request=request)
+            logger.info(
+                "incohérence levée",
+                extra={"nature": nature, "hubspot_deal_id": hubspot_deal_id},
+            )
+            del ouvertes[nature]
+    db.flush()
+    return sorted(ouvertes.values(), key=lambda inc: (inc.detectee_at, inc.id or 0))
+
+
+def consigner_avant_refus(
+    db: Session,
+    *,
+    hubspot_deal_id: str,
+    natures_verifiees: Iterable[str],
+    constats: Iterable[Constat],
+    request: Any = None,
+) -> None:
+    """Comme `synchroniser`, puis **valide** — pour une opération qui va lever une erreur.
+
+    Sans ce `commit`, le refus annulerait la transaction et le constat avec lui : l'écran des
+    incohérences ne verrait jamais les créations refusées ni les resynchronisations bloquées.
+    À appeler **avant toute autre écriture** de l'opération (voir la docstring du module).
+    """
+    synchroniser(
+        db,
+        hubspot_deal_id=hubspot_deal_id,
+        natures_verifiees=natures_verifiees,
+        constats=constats,
+        request=request,
+    )
+    db.commit()

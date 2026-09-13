@@ -12,7 +12,6 @@ import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
 import { PageHeader } from "../components/PageHeader";
-import { StubNotice } from "../components/StubNotice";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import { useEnregistrerEtudeJson, useEtude, useEtudeJson, useResynchroniserEtude } from "../hooks/useEtudes";
@@ -24,7 +23,8 @@ import {
   formaterNombre,
   formaterPourcentage,
 } from "../lib/format";
-import { libelleSource } from "../lib/libelles";
+import { libelleNatureIncoherence, libelleSource, libelleTypeContrat } from "../lib/libelles";
+import { useIncoherences } from "../hooks/useIncoherences";
 import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
 
 /**
@@ -55,7 +55,17 @@ function VueEtude() {
         description={
           etude.data ? (
             <>
-              Transaction HubSpot <code>{etude.data.hubspot_deal_id}</code> · créée le{" "}
+              {libelleTypeContrat(etude.data.type_contrat)}
+              {etude.data.convention_cadre_id ? (
+                <>
+                  {" "}
+                  de la{" "}
+                  <Link to={`/etudes/${etude.data.convention_cadre_id}`}>
+                    convention cadre {etude.data.numero.slice(0, 4)}
+                  </Link>
+                </>
+              ) : null}{" "}
+              · transaction HubSpot <code>{etude.data.hubspot_deal_id}</code> · créée le{" "}
               {formaterDateHeure(etude.data.created_at)}
             </>
           ) : (
@@ -70,6 +80,8 @@ function VueEtude() {
           <ErrorState erreur={etude.error} onReessayer={() => void etude.refetch()} />
         </div>
       )}
+
+      <IncoherencesEtude id={id} />
 
       <div className="space-y-4">
         <Fraicheur id={id} json={json.data} />
@@ -94,6 +106,40 @@ function VueEtude() {
         </EtatRequete>
       </div>
     </>
+  );
+}
+
+/* -- Incohérences avec la transaction (§5.1.1) ----------------------------- */
+
+/**
+ * Bandeau des incohérences OUVERTES de l'étude. Aucune action ici : la
+ * correction se fait dans HubSpot, et l'incohérence se lève d'elle-même à la
+ * resynchronisation suivante.
+ */
+function IncoherencesEtude({ id }: { id: string }) {
+  const incoherences = useIncoherences({ etude: Number(id), ouvertes_seulement: true });
+  const ouvertes = incoherences.data?.items ?? [];
+  if (ouvertes.length === 0) return null;
+
+  return (
+    <div role="alert" className="mb-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
+      <p className="text-sm font-semibold text-danger">
+        Étude incohérente avec sa transaction HubSpot
+      </p>
+      <ul className="mt-1 space-y-1 text-sm text-ink">
+        {ouvertes.map((incoherence) => (
+          <li key={incoherence.id}>
+            <span className="font-medium">
+              {libelleNatureIncoherence(incoherence.nature)} :
+            </span>{" "}
+            {incoherence.message}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">
+        La resynchronisation reste bloquée tant que la transaction n'est pas corrigée dans HubSpot.
+      </p>
+    </div>
   );
 }
 
@@ -158,21 +204,19 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
           </Donnee>
         </dl>
 
-        {/* Le bouton ci-dessus appelle réellement l'API ; tant que le service
-            est stubbé il revient en 501 et l'erreur est présentée comme une
-            fonctionnalité à venir — jamais un échec silencieux. */}
-        {resync.error && <ErrorState erreur={resync.error} compact />}
-        {!resync.error && (
-          /* TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ HubSpot / saisie. */
-          <StubNotice titre="Resynchronisation à venir">
-            La resynchronisation du JSON d'étude depuis HubSpot n'est pas encore ouverte. Le
-            bouton reste actif et affiche la réponse du serveur telle quelle : il ne prétend
-            jamais avoir synchronisé quoi que ce soit.
-          </StubNotice>
-        )}
-        {resync.isSuccess && (
-          <p className="text-sm text-ok">Synchronisation effectuée : la fraîcheur est à jour.</p>
-        )}
+        {/* La resynchronisation écrit ce que HubSpot détient — bloc Personnes et
+            identité de l'étude — et laisse intacts phases, livrables et synthèse,
+            qui sont saisis ici. Un renommage de la transaction revient en conflit
+            explicite (le numéro n'est jamais réattribué automatiquement) et
+            s'affiche tel quel. */}
+        {resync.error ? (
+          <ErrorState erreur={resync.error} compact />
+        ) : resync.isSuccess ? (
+          <p className="text-sm text-ok">
+            Synchronisation effectuée : les personnes et la fraîcheur sont à jour. Les phases,
+            livrables et textes saisis ici n'ont pas été modifiés.
+          </p>
+        ) : null}
       </CardBody>
     </Card>
   );

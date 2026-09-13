@@ -37,13 +37,24 @@ Version du schéma décrite : **révision Alembic de tête** (une seule tête au
 erDiagram
     ETUDES ||--|| ETUDES_JSON : "possède (1-1)"
     ETUDES ||--o{ DOCUMENTS : "contient"
+    ETUDES ||--o{ ETUDES : "convention cadre de (BC)"
+    ETUDES ||--o{ INCOHERENCES : "concernée par"
     TYPES_DOCUMENT ||--o{ DOCUMENTS : "type de"
     TYPES_DOCUMENT ||--o{ BALISES : "définit"
 
     ETUDES {
         bigint id PK
-        text numero UK "4 chiffres"
+        text numero UK "3732, 4117, 41171"
         text hubspot_deal_id UK
+        text type_contrat "CE, CC, BC"
+        bigint convention_cadre_id FK "BC seulement"
+    }
+    INCOHERENCES {
+        bigint id PK
+        text nature
+        text hubspot_deal_id
+        bigint etude_id FK
+        timestamptz levee_at "NULL = ouverte"
     }
     ETUDES_JSON {
         bigint id PK
@@ -96,17 +107,21 @@ Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnée
 
 ### 4.1 `etudes`
 
-Unité de travail (§5.1 du cahier). Une étude ↔ une transaction HubSpot.
+Unité de travail (§5.1 et §5.1.1 du cahier). Une étude ↔ une transaction HubSpot, de l'un des trois types de contrat : convention d'étude (CE), convention cadre (CC), bon de commande (BC).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Identifiant technique |
-| `numero` | `text` | `NOT NULL`, `UNIQUE`, `CHECK (numero ~ '^[0-9]{4}$')` | Numéro d'étude à 4 chiffres (MET-01), dérivé des 4 premiers caractères du nom de la transaction HubSpot (MET-13). Stocké en `text` pour préserver les zéros de tête (« 0421 ») |
+| `numero` | `text` | `NOT NULL`, `UNIQUE`, `CHECK` de forme selon le type (voir ci-dessous) | Identifiant d'étude (MET-01), dérivé du nom et du type de contrat de la transaction (MET-13, §5.1.1) : `3732` (CE), `4117` (CC), `41171` (BC 1 de la CC 4117). Stocké en `text` pour préserver les zéros de tête |
 | `hubspot_deal_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant de la transaction HubSpot (MET-02) |
+| `type_contrat` | `text` | `NOT NULL`, `CHECK (type_contrat IN ('CE','CC','BC'))` | Valeur de la propriété HubSpot `type_de_contrat` à la création. Tri et exclusion par type dans les recherches |
+| `convention_cadre_id` | `bigint` | `NULL`, FK → `etudes(id)` `ON DELETE RESTRICT` ; `CHECK ((type_contrat = 'BC') = (convention_cadre_id IS NOT NULL))` | Pour un BC, l'étude de sa convention cadre ; nul pour une CE ou une CC |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-La **source d'attribution** de `numero` est tranchée (§15.1 du cahier, MET-13) : le numéro est **dérivé des 4 premiers caractères du nom de la transaction HubSpot** (`dealname`). Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit le format 4 chiffres (rejet des noms de transaction non conformes, MET-14). Le numéro n'est pas renuméroté automatiquement en cas de renommage de la transaction (MET-15).
+`CHECK` de forme de `numero` (`ck_etudes_numero_format`) : `(type_contrat IN ('CE','CC') AND numero ~ '^[0-9]{4}$') OR (type_contrat = 'BC' AND numero ~ '^[0-9]{4}[1-9][0-9]*$')`.
+
+La **source d'attribution** de `numero` est tranchée (§15.1 et §15.6 du cahier, MET-13) : l'identifiant est **dérivé** du nom (`dealname`) et du type de contrat (`type_de_contrat`) de la transaction HubSpot. Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit sa forme (rejet des noms non conformes, MET-14). L'identifiant n'est **jamais** modifié après création, même en cas de renommage de la transaction (MET-15) : l'écart est suivi dans `incoherences` (§4.9) et se corrige dans HubSpot.
 
 ### 4.2 `etudes_json`
 
@@ -196,7 +211,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, … |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `incoherence.detection`, `incoherence.levee` |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
@@ -214,7 +229,24 @@ Paramètres applicatifs persistés (ADM-04).
 | `valeur` | `jsonb` | `NOT NULL` | Valeur typée (scalaire ou objet) |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-### 4.9 `alembic_version`
+### 4.9 `incoherences`
+
+Écarts constatés entre une étude et sa transaction HubSpot (§5.1.1 du cahier). Une ligne par **épisode** : ouverte à la détection, `levee_at` renseigné quand la cause disparaît. Une ligne levée n'est jamais rouverte — une nouvelle détection ouvre un nouvel épisode. ETIC Docs ne corrige jamais une incohérence : la correction se fait dans HubSpot.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `nature` | `text` | `NOT NULL`, `CHECK (nature IN ('identifiant_en_double','numero_divergent','type_contradictoire'))` | Identifiant déjà pris par l'étude d'une autre transaction ; transaction renommée (MET-15) ; type de contrat contradictoire |
+| `hubspot_deal_id` | `text` | `NOT NULL` | Transaction dont le nom ou le type pose problème |
+| `etude_id` | `bigint` | `NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | Étude de la transaction, ou, pour un identifiant en double, étude qui détient déjà l'identifiant |
+| `details` | `jsonb` | `NULL` | Ce qui a été constaté : identifiants, types, nom de transaction cité (borné à 120 caractères) |
+| `detectee_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Ouverture de l'épisode |
+| `verifiee_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Dernière vérification ayant confirmé l'écart |
+| `levee_at` | `timestamptz` | `NULL` | Disparition de la cause ; nul tant que l'incohérence est ouverte |
+
+Au plus **un épisode ouvert** par nature et par transaction : index unique **partiel** `uq_incoherences_ouverte (nature, hubspot_deal_id) WHERE levee_at IS NULL`. C'est la base qui tranche entre deux vérifications concurrentes.
+
+### 4.10 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
 
@@ -228,6 +260,12 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 |---|---|---|---|
 | `etudes` | `uq_etudes_numero` | unique B-tree | Recherche par numéro d'étude |
 | `etudes` | `uq_etudes_hubspot_deal_id` | unique B-tree | Résolution transaction → étude (carte HubSpot) |
+| `etudes` | `ix_etudes_type_contrat` | B-tree | Tri et exclusion par type de contrat (§5.1.1) |
+| `etudes` | `ix_etudes_convention_cadre_id` | B-tree | Bons de commande d'une convention cadre |
+| `incoherences` | `uq_incoherences_ouverte` | unique B-tree **partiel** (`WHERE levee_at IS NULL`) | Un épisode ouvert par nature et par transaction |
+| `incoherences` | `ix_incoherences_hubspot_deal_id` | B-tree | Incohérences d'une transaction (carte HubSpot) |
+| `incoherences` | `ix_incoherences_etude_id` | B-tree | Incohérences d'une étude (admin) |
+| `incoherences` | `ix_incoherences_levee_at` | B-tree | Écran des incohérences ouvertes |
 | `etudes_json` | `uq_etudes_json_etude_id` | unique B-tree | Accès 1 ↔ 1 depuis l'étude |
 | `etudes_json` | `ix_etudes_json_payload` | **GIN** (`jsonb_path_ops`) sur `payload` | Recherche par contenu, notamment par identifiant de contact des intervenants (`personnes.intervenants[*].hubspot_contact_id`) |
 | `etudes_json` | `ix_etudes_json_date_signature` | B-tree sur expression `(payload->'dates'->>'signature')` | Filtre par date de signature |
@@ -308,9 +346,21 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul ; email de rapprochement **non persisté** |
 | `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id` | Droits et traçabilité des actions | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
 | Noms de fichiers | `documents.nom_fichier` | Identification des documents | Peut contenir des noms de personnes selon les conventions de nommage — pris en compte par la procédure d'effacement |
+| Nom de transaction cité | `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Dire quoi corriger dans HubSpot | Nom de transaction borné à 120 caractères — donnée commerciale, pas personnelle, sauf si le nom de la transaction contient un nom de personne |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
 
-**Procédure d'effacement / rectification** (sur demande d'une personne concernée) : (1) retirer ou remplacer l'identifiant de contact dans les `payload` concernés via l'API (édition validée, journalisée) ; (2) supprimer la liaison de compte le cas échéant ; (3) traiter les fichiers Drive et leurs références `documents` concernés ; (4) conserver les entrées d'audit, qui ne portent que des identifiants techniques — y compris le `hubspot_user_id` recopié dans `details` des entrées `compte.liage` —, au titre de la traçabilité. Toute exécution de la procédure est journalisée.
+### Procédure d'effacement / rectification
+
+Sur demande d'une personne concernée, dans cet ordre. **Chaque étape indique par quel outil elle s'exécute et si elle laisse une trace** : l'API n'expose aucune route de suppression au Lot 1, et prétendre le contraire rendrait la procédure inapplicable au moment où elle servirait.
+
+| # | Étape | Outil | Journalisée ? |
+|---|---|---|---|
+| 1 | Retirer ou remplacer l'identifiant de contact dans les `payload` concernés | `PUT /api/v1/etudes/{id}/json` (édition validée) | **Oui** — `json.edition`, avec son acteur |
+| 2 | Supprimer la liaison de compte le cas échéant | **SQL direct** sur `liaisons_compte` (rôle `eticdocs_owner`) | **Non** — aucune route de suppression n'existe ; consigner l'exécution hors application |
+| 3 | Traiter les fichiers Drive concernés et leurs lignes `documents` | **Console Drive** + **SQL direct** | **Non** — idem |
+| 4 | Conserver les entrées d'audit, qui ne portent que des identifiants techniques — y compris le `hubspot_user_id` recopié dans `details` des entrées `compte.liage` | — | Sans objet : le journal est append-only (§9) |
+
+Les étapes 2 et 3 sont **délibérément hors application** : leur ouvrir un endpoint reviendrait à exposer une suppression de données que rien, dans le Lot 1, n'a besoin d'appeler — et une route de suppression qui existe finit par être appelée. Leur exécution relève donc d'un acte d'administration consigné hors de la base, jusqu'à ce que §15.9 (rétention et archivage) tranche la question du cycle de vie des données et, avec elle, de l'outillage qui la porte.
 
 ## 11. Points ouverts impactant le schéma
 
@@ -334,4 +384,5 @@ Renvois vers `CAHIER_DES_CHARGES.md` §15 — le schéma v1 reste neutre tant qu
 | 2026-08-14 | *(initiale)* | Schéma v1 — Lot 1 : `etudes`, `etudes_json`, `types_document`, `balises`, `documents`, `liaisons_compte`, `evenements_audit`, `parametres` |
 | 2026-08-15 | `0001` → `0002` (tête) | Révision initiale implémentée : `0001_initial` crée les huit tables de §4 et tous les index de §5 (dont les trois index PostgreSQL sur `payload` en SQL explicite) ; `0002_seed_types_document` charge le référentiel de §7 (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`) en *create-only* |
 | 2026-08-15 | `0001` (droits) | §9 : le `REVOKE UPDATE, DELETE, TRUNCATE` + `GRANT SELECT, INSERT` sur `evenements_audit` pour `eticdocs_app` est porté par `0001_initial` (dialecte PostgreSQL uniquement, tolérant à l'absence du rôle avec avertissement). Aucun changement de schéma. `0002` sait en outre s'émettre en SQL hors-ligne (`alembic upgrade head --sql`) en conservant la sémantique *create-only* |
+| 2026-09-13 | `0003` (tête) | §5.1.1 du cahier (décision §15.6) : `etudes.type_contrat` et `etudes.convention_cadre_id`, `CHECK` de forme de `numero` élargi aux bons de commande, table `incoherences` et son index unique partiel. Lignes existantes typées `CE`. **Exercée sur PostgreSQL 17** : `upgrade`, `downgrade`, `upgrade`, contraintes vérifiées par insertion, `alembic check` sans dérive hors écarts documentés de `0001` |
 | 2026-08-30 | *(inchangée)* | §1 : la base `eticdocs` est provisionnée sur **ETIC Data** (PostgreSQL 18, `etic-data-cb7s2d:5432`) avec ses deux rôles et `ALTER DEFAULT PRIVILEGES` owner→app ; sauvegardes assurées par le service backup d'ETIC Members. Aucun changement de schéma |

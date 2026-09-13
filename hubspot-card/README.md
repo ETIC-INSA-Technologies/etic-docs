@@ -8,6 +8,92 @@ Références : `CAHIER_DES_CHARGES.md` §6.1 et §7 (périmètre), §4.3 (identi
 
 ---
 
+## Installation et déploiement
+
+### 1. Installer le CLI HubSpot
+
+```bash
+npm install -g @hubspot/cli@latest      # version utilisée pour valider ce projet : 8.13.0
+hs --version
+```
+
+### 2. Authentifier le compte
+
+```bash
+hs account auth
+```
+
+Ouvre le navigateur, demande de choisir le portail ETIC et enregistre la configuration.
+
+> **Emplacement du fichier — vérifié sur le poste de développement (CLI 8.13.0).** Le CLI écrit
+> `~/.hscli/config.yml`, un fichier **global à l'utilisateur**, et *non* un `hubspot.config.yml`
+> dans le dossier du projet comme le faisaient les versions ≤ 6. Il contient une **clé d'accès
+> personnelle**. La ligne `hubspot.config.yml` du `.gitignore` de ce dossier est donc devenue
+> sans objet — elle est conservée par sécurité, au cas où une commande produirait encore un
+> fichier local. **Aucun secret HubSpot ne transite par le dépôt.**
+
+> **Sous WSL.** Installer et authentifier le CLI **côté WSL**, pas côté Windows : le dépôt est sur
+> le système de fichiers Linux et `src/app/cards/node_modules` contient des binaires Linux.
+> Attention, `/mnt/c/Program Files/nodejs/` peut figurer dans le `PATH` WSL : vérifier
+> `which npm` (attendu : un chemin nvm/Linux) **avant** l'installation globale.
+
+### 3. Installer les dépendances de l'extension
+
+```bash
+cd hubspot-card
+hs project install-deps
+```
+
+C'est la commande officielle : elle installe les dépendances de **chaque** composant du projet
+qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'arborescence. Un
+`npm ci` reste possible, mais **uniquement depuis `src/app/cards/`** — il n'y a pas de
+`package.json` à la racine de `hubspot-card/`.
+
+### 4. Développement local
+
+```bash
+cd hubspot-card
+hs project dev
+```
+
+Sert la carte depuis le poste local dans le portail (compte de test de développeur recommandé).
+Le backend appelé reste celui de `config.ts` : `hubspot.fetch()` interdit `localhost`, donc le
+développement contre un backend local suppose un tunnel HTTPS public déclaré dans
+`permittedUrls.fetch`.
+
+### 5. Contrôles avant upload
+
+```bash
+cd hubspot-card/src/app/cards
+npx tsc --noEmit          # types
+npx eslint .              # lint
+npx prettier --check .    # format
+
+cd hubspot-card
+hs project lint           # linter officiel HubSpot (config récupérée depuis HubSpot)
+hs project validate       # validation de schéma — nécessite un compte authentifié
+```
+
+### 6. Uploader et déployer
+
+```bash
+cd hubspot-card
+hs project upload
+hs project deploy
+```
+
+### 7. Poser la carte sur la fiche Transaction
+
+Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la vue.
+
+1. Ouvrir une fiche Transaction → **Personnaliser**.
+2. Choisir la vue/onglet visé, puis **+**.
+3. Dans la bibliothèque de cartes, filtrer par **App** et sélectionner **ETIC Docs**.
+4. La placer dans la **colonne de droite**.
+5. Enregistrer. La carte apparaît alors sur **toutes** les transactions de cette vue.
+
+---
+
 ## État du déploiement
 
 | | |
@@ -34,6 +120,18 @@ données**. Quatre écarts séparaient la carte de son API ; tous sont corrigés
    qui n'en porte jamais : elle passe par un jeton à usage unique (AUTH-05, ci-dessous) ;
 4. **contrat** — `api/types.ts` décrivait des champs que l'API n'a jamais servis (fraîcheur,
    intervenants, familles de documents). Le miroir est aligné et tenu par un test de contrat.
+
+**Création d'étude et incohérences (cahier §5.1.1)** : l'état vide (HUB-06) porte le bouton
+**« Créer l'étude »** pour un gestionnaire — la carte n'envoie que l'identifiant de la transaction,
+le serveur lit le nom et le type de contrat dans HubSpot et crée au besoin la convention cadre d'un
+bon de commande. Une incohérence entre l'étude et sa transaction (identifiant en double, transaction
+renommée, type de contrat contradictoire) s'affiche en bandeau d'erreur : la carte reste lisible,
+ses actions d'écriture disparaissent, et le bandeau s'efface au rechargement qui suit la correction
+dans HubSpot. Aucune renumérotation n'est proposée, ni ici ni dans l'admin.
+
+**Depuis** : « Rafraîchir la synchro » (HUB-04) n'est plus un stub — elle resynchronise réellement
+le bloc Personnes depuis HubSpot et met la fraîcheur à jour (MET-09). Un renommage de la transaction
+lui répond `study_number_mismatch`, que la carte rend déjà dans son écran dédié (MET-15).
 
 **La carte n'est pas une fonctionnalité livrée tant que la ligne « chaîne de données » n'est pas
 ✅ sur le portail.**
@@ -294,92 +392,6 @@ si la vérification porte aussi sur les redirections. **À confirmer** au premie
 
 > Ces URL doivent rester **strictement cohérentes** avec `src/app/cards/config.ts`. Toute
 > modification de l'une impose la modification de l'autre **dans le même commit**.
-
----
-
-## Installation et déploiement
-
-### 1. Installer le CLI HubSpot
-
-```bash
-npm install -g @hubspot/cli@latest      # version utilisée pour valider ce projet : 8.13.0
-hs --version
-```
-
-### 2. Authentifier le compte
-
-```bash
-hs account auth
-```
-
-Ouvre le navigateur, demande de choisir le portail ETIC et enregistre la configuration.
-
-> **Emplacement du fichier — vérifié sur le poste de développement (CLI 8.13.0).** Le CLI écrit
-> `~/.hscli/config.yml`, un fichier **global à l'utilisateur**, et *non* un `hubspot.config.yml`
-> dans le dossier du projet comme le faisaient les versions ≤ 6. Il contient une **clé d'accès
-> personnelle**. La ligne `hubspot.config.yml` du `.gitignore` de ce dossier est donc devenue
-> sans objet — elle est conservée par sécurité, au cas où une commande produirait encore un
-> fichier local. **Aucun secret HubSpot ne transite par le dépôt.**
-
-> **Sous WSL.** Installer et authentifier le CLI **côté WSL**, pas côté Windows : le dépôt est sur
-> le système de fichiers Linux et `src/app/cards/node_modules` contient des binaires Linux.
-> Attention, `/mnt/c/Program Files/nodejs/` peut figurer dans le `PATH` WSL : vérifier
-> `which npm` (attendu : un chemin nvm/Linux) **avant** l'installation globale.
-
-### 3. Installer les dépendances de l'extension
-
-```bash
-cd hubspot-card
-hs project install-deps
-```
-
-C'est la commande officielle : elle installe les dépendances de **chaque** composant du projet
-qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'arborescence. Un
-`npm ci` reste possible, mais **uniquement depuis `src/app/cards/`** — il n'y a pas de
-`package.json` à la racine de `hubspot-card/`.
-
-### 4. Développement local
-
-```bash
-cd hubspot-card
-hs project dev
-```
-
-Sert la carte depuis le poste local dans le portail (compte de test de développeur recommandé).
-Le backend appelé reste celui de `config.ts` : `hubspot.fetch()` interdit `localhost`, donc le
-développement contre un backend local suppose un tunnel HTTPS public déclaré dans
-`permittedUrls.fetch`.
-
-### 5. Contrôles avant upload
-
-```bash
-cd hubspot-card/src/app/cards
-npx tsc --noEmit          # types
-npx eslint .              # lint
-npx prettier --check .    # format
-
-cd hubspot-card
-hs project lint           # linter officiel HubSpot (config récupérée depuis HubSpot)
-hs project validate       # validation de schéma — nécessite un compte authentifié
-```
-
-### 6. Uploader et déployer
-
-```bash
-cd hubspot-card
-hs project upload
-hs project deploy
-```
-
-### 7. Poser la carte sur la fiche Transaction
-
-Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la vue.
-
-1. Ouvrir une fiche Transaction → **Personnaliser**.
-2. Choisir la vue/onglet visé, puis **+**.
-3. Dans la bibliothèque de cartes, filtrer par **App** et sélectionner **ETIC Docs**.
-4. La placer dans la **colonne de droite**.
-5. Enregistrer. La carte apparaît alors sur **toutes** les transactions de cette vue.
 
 ---
 

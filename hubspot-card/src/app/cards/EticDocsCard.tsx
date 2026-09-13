@@ -19,19 +19,13 @@
  *   n'existe aucun chemin menant à un écran vide ou à une erreur brute.
  */
 
-import {
-  Flex,
-  LoadingSpinner,
-  EmptyState,
-  Text,
-  hubspot,
-} from '@hubspot/ui-extensions';
+import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
 
-import { ErreurApi } from './api/client.ts';
-import { CODE_STUDY_NUMBER_MISMATCH } from './api/types.ts';
+import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
+import { EtatSansEtude } from './components/EtatSansEtude.tsx';
 import type { EmplacementCarte, ProprietesExtension } from './extension.ts';
 import { useCarte } from './hooks/useCarte.ts';
 import { SectionDocumentsEtude } from './sections/SectionDocumentsEtude.tsx';
@@ -64,11 +58,16 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    incoherences,
+    ecrituresBloquees,
+    creationEnCours,
+    erreurCreation,
     peutEcrire,
     liageRequis,
     urlLiage,
     recharger,
     lancerResynchronisation,
+    lancerCreation,
     finaliserLiaison,
   } = useCarte(hubspotDealId);
 
@@ -88,51 +87,37 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     return <EtatErreurCarte erreur={erreur} onReessayer={recharger} />;
   }
 
-  // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs.
-  // État vide explicite : un message, pas une erreur, et aucun appel en échec visible.
+  // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs : état vide explicite,
+  // avec la création de l'étude pour un gestionnaire (§5.1.1).
   if (!contexte?.etude) {
     return (
-      <EmptyState
-        title="Aucune étude ETIC Docs"
-        layout="vertical"
-        imageName="deals"
-      >
-        <Text>
-          Cette transaction n’est rattachée à aucune étude dans ETIC Docs. Les
-          documents et les intervenants s’afficheront ici une fois l’étude
-          créée.
-        </Text>
-      </EmptyState>
+      <EtatSansEtude
+        peutCreer={peutEcrire && !ecrituresBloquees}
+        creationEnCours={creationEnCours}
+        erreurCreation={erreurCreation}
+        incoherences={incoherences}
+        onCreer={lancerCreation}
+      />
     );
   }
-
-  const ecart = contexte.ecart_numero;
 
   return (
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
         fraicheur={contexte.json_etude?.fraicheur}
-        peutEcrire={peutEcrire}
+        // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
+        // n'offre plus d'écriture : la correction se fait dans HubSpot.
+        peutEcrire={peutEcrire && !ecrituresBloquees}
         resynchronisationEnCours={resynchronisationEnCours}
         onResynchroniser={lancerResynchronisation}
       />
 
       {/*
-       * MET-15 — écart entre le numéro dérivé du nom de la transaction et le numéro enregistré.
-       * Signalé explicitement, sans renumérotation : la carte informe, elle ne corrige pas.
-       * Le libellé est défini une seule fois, dans `components/erreurs.tsx`.
+       * §5.1.1, MET-15 — incohérences ouvertes entre l'étude et sa transaction. Signalées,
+       * jamais corrigées par la carte : ETIC Docs ne renumérote pas une étude.
        */}
-      {ecart ? (
-        <AlerteErreur
-          erreur={
-            new ErreurApi(409, CODE_STUDY_NUMBER_MISMATCH, '', {
-              numero_en_base: ecart.numero_en_base ?? null,
-              numero_derive: ecart.numero_derive ?? null,
-            })
-          }
-        />
-      ) : null}
+      <BandeauIncoherences incoherences={incoherences} />
 
       {/* L'échec d'une resynchronisation est signalé sans effacer ce qui est déjà affiché. */}
       {erreurResynchronisation ? (
@@ -141,18 +126,18 @@ function CarteEticDocs({ context }: ProprietesExtension) {
 
       <SectionDocumentsEtude
         documents={documentsEtude}
-        peutEcrire={peutEcrire}
+        peutEcrire={peutEcrire && !ecrituresBloquees}
       />
 
       <SectionTresorerie
         documents={documentsTresorerie}
-        peutEcrire={peutEcrire}
+        peutEcrire={peutEcrire && !ecrituresBloquees}
       />
 
       <SectionIntervenants
         intervenants={intervenants}
         portalId={context.portal.id}
-        peutEcrire={peutEcrire}
+        peutEcrire={peutEcrire && !ecrituresBloquees}
       />
     </Flex>
   );

@@ -9,7 +9,6 @@ interne.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import httpx
 import pytest
@@ -24,6 +23,7 @@ from app.integrations.annuaire import AnnuaireClient
 from app.models import LiaisonCompte
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import base_contient, chemin_avec_params, erreur, evenements_audit
+from tests.conftest import _page_membres as _page
 
 CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
 CHEMIN_LIAGE = "/api/v1/carte/liaison/demarrer"
@@ -31,36 +31,6 @@ CHEMIN_MEMBRES = "/api/ext/v1/directory/members"
 
 EMAIL_MEMBRE = "clara.dupont@etic-insa.com"
 MEMBRE_ID = "membre-etic-42"
-
-
-def _page(items: list[dict[str, Any]]) -> httpx.Response:
-    return httpx.Response(200, json={"items": items, "total": len(items), "limit": 10, "offset": 0})
-
-
-@pytest.fixture
-def annuaire_route(respx_router: respx.MockRouter):
-    """Route `GET /directory/members` de l'annuaire, pilotée par les paramètres reçus."""
-
-    def _installer(
-        *,
-        par_hubspot_id: list[dict[str, Any]] | None = None,
-        par_email: list[dict[str, Any]] | None = None,
-        statut: int | None = None,
-    ):
-        def _repondre(requete: httpx.Request) -> httpx.Response:
-            if statut is not None:
-                return httpx.Response(statut)
-            if requete.url.params.get("hubspot_id"):
-                return _page(par_hubspot_id or [])
-            if requete.url.params.get("search"):
-                return _page(par_email or [])
-            return _page([])
-
-        return respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_MEMBRES).mock(
-            side_effect=_repondre
-        )
-
-    return _installer
 
 
 def _requete_carte(client, entetes_carte, deal_id: str, *, user_id: str, email: str | None = None):
@@ -408,7 +378,10 @@ def test_auth05_jeton_de_liage_a_usage_unique(
         params={"code": "code-sso", "state": "state-perime"},
         follow_redirects=False,
     )
-    assert second.status_code == 401
+    # Le liage ayant été consommé, ce second passage est une connexion admin ordinaire : son
+    # `state` invalide la renvoie vers l'écran d'échec du front, sans rien lier.
+    assert second.status_code == 302
+    assert "error=unauthenticated" in second.headers["location"]
 
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 1

@@ -54,8 +54,14 @@ ROUTES_GESTION: list[tuple[str, str, dict[str, Any]]] = [
 
 
 @pytest.fixture
-def contexte_routes(make_document) -> dict[str, int]:
-    """Une étude et un document réels : un 403 doit précéder tout 404, jamais l'inverse."""
+def contexte_routes(make_document, sources_externes) -> dict[str, int]:
+    """Une étude et un document réels : un 403 doit précéder tout 404, jamais l'inverse.
+
+    Les sources externes sont déclarées parce que le contexte agrégé (GEN-01) les lit : ces
+    tests portent sur les **droits**, ils ne doivent échouer ni sur un appel non mocké ni sur
+    ce que HubSpot répond.
+    """
+    sources_externes()
     document = make_document()
     return {"etude": document.etude_id, "document": document.id}
 
@@ -140,13 +146,21 @@ def test_auth01_login_refuse_une_redirection_ouverte(client) -> None:
 
 
 def test_auth01_callback_refuse_un_state_absent(client) -> None:
-    """AUTH-01 : le `state` est vérifié **avant** l'échange — aucun code n'est soumis sans lui."""
+    """AUTH-01 : le `state` est vérifié **avant** l'échange — aucun code n'est soumis sans lui.
+
+    L'échec est rendu comme un **écran** : le navigateur est renvoyé vers `/auth/callback` du
+    front avec le seul code machine. Une enveloppe JSON brute dans la fenêtre n'aiderait
+    personne, et c'est ce qui rendait cette route du front inatteignable.
+    """
     reponse = client.get(
         "/api/v1/auth/callback", params={"code": "code-vole"}, follow_redirects=False
     )
 
-    assert reponse.status_code == 401
-    assert erreur(reponse)["details"]["raison"] == "state_mismatch"
+    assert reponse.status_code == 302
+    destination = reponse.headers["location"]
+    assert "/auth/callback?error=unauthenticated" in destination
+    # Aucune session n'est ouverte : l'échec reste un échec.
+    assert client.get("/api/v1/auth/me").status_code == 401
 
 
 # --- AUTH-02 : la garde unique ------------------------------------------------------------
@@ -306,3 +320,104 @@ def test_auth01_libelle_absent_est_dit_absent(client, entetes) -> None:
 
     assert charge["nom_affichage"] is None
     assert charge["email"] == "a@etic-insa.com"
+
+
+def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_router) -> None:
+    """AUTH-01 / HUB-05 : arriver sur `/etudes/42` depuis la carte y ramène après connexion.
+
+    La destination était absolutisée au login puis revalidée au callback par un contrôle qui
+    exige un `/` initial : elle était donc systématiquement perdue, et le mécanisme soigné
+    côté front (`ProtectedRoute`) neutralisé. Aucun test ne couvrait un callback réussi
+    portant un `suivant`.
+    """
+    import httpx
+
+    from tests import HOTE_ETIC_MEMBERS
+
+    depart = client.get(
+        "/api/v1/auth/login", params={"suivant": "/etudes/42"}, follow_redirects=False
+    )
+    state = httpx.URL(depart.headers["location"]).params["state"]
+    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "jeton-utilisateur",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
+            },
+        )
+    )
+
+    retour = client.get(
+        "/api/v1/auth/callback",
+        params={"code": "code-sso", "state": state},
+        follow_redirects=False,
+    )
+
+    assert retour.status_code == 302
+    assert retour.headers["location"].endswith("/etudes/42")
+
+
+def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router) -> None:
+    """La validation reste à l'entrée : une URL absolue n'est jamais mémorisée."""
+    import httpx
+
+    from tests import HOTE_ETIC_MEMBERS
+
+    depart = client.get(
+        "/api/v1/auth/login",
+        params={"suivant": "https://evil.test/vol"},
+        follow_redirects=False,
+    )
+    state = httpx.URL(depart.headers["location"]).params["state"]
+    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "jeton-utilisateur",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
+            },
+        )
+    )
+
+    retour = client.get(
+        "/api/v1/auth/callback",
+        params={"code": "code-sso", "state": state},
+        follow_redirects=False,
+    )
+
+    assert "evil.test" not in retour.headers["location"]
+
+
+def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
+    """AUTH-02 définit `manage` comme « lecture + toutes actions ».
+
+    Sans cette implication, un compte porteur du seul `manage` écrivait sans rien voir :
+    toute la navigation de l'admin est gardée par `read`, et le menu lui apparaissait vide.
+    """
+    from app.auth.deps import Principal
+    from app.core.constants import PERMISSION_MANAGE
+
+    document = make_document()
+    gestionnaire_seul = Principal(
+        membre_id="membre-manage-seul",
+        email=None,
+        permissions=frozenset({PERMISSION_MANAGE}),
+        is_superadmin=False,
+        origine="admin",
+    )
+    entetes_manage_seul = entetes(gestionnaire_seul)
+
+    assert client.get("/api/v1/documents", headers=entetes_manage_seul).status_code == 200
+    assert (
+        client.get(f"/api/v1/etudes/{document.etude_id}", headers=entetes_manage_seul).status_code
+        == 200
+    )
+    # `/auth/me` sert les permissions **effectives** : l'interface masque exactement ce que
+    # le serveur refuserait, ni plus ni moins.
+    profil = client.get("/api/v1/auth/me", headers=entetes_manage_seul).json()
+    assert sorted(profil["permissions"]) == ["eticdocs.manage", "eticdocs.read"]

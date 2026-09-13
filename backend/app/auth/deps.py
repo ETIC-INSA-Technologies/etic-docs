@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.config import get_settings
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
 from app.core.db import get_db
 from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
@@ -128,8 +129,26 @@ class Principal:
         n'est donc qu'un filet : il couvre le cas où ETIC Members signale un
         superadministrateur sans développer ses codes, plutôt que de laisser un
         administrateur du SI hors de son propre outil.
+
+        `eticdocs.manage` **implique** `eticdocs.read` : AUTH-02 définit `manage` comme
+        « lecture + toutes actions ». Sans cette implication, un compte porteur du seul
+        `manage` pouvait écrire mais ne voyait aucun écran — toute la navigation de l'admin
+        est gardée par `read`. L'implication vit ici, au seul endroit qui décide d'un droit,
+        plutôt que dupliquée dans chaque garde et chaque menu.
         """
-        return self.is_superadmin or code in self.permissions
+        return self.is_superadmin or code in self.permissions_effectives
+
+    @property
+    def permissions_effectives(self) -> frozenset[str]:
+        """Codes réellement opposables, implication comprise.
+
+        C'est cette liste — et non `permissions` brute — qui est servie aux interfaces :
+        leur masquage doit refléter ce que le serveur autorisera, sinon l'admin cache un
+        écran qu'elle laisserait s'ouvrir, et la carte masque un bouton qui fonctionnerait.
+        """
+        if PERMISSION_MANAGE in self.permissions:
+            return self.permissions | {PERMISSION_READ}
+        return self.permissions
 
 
 def _principal_depuis_introspection(introspection: Introspection) -> Principal:

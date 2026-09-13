@@ -37,7 +37,7 @@ L'écosystème dans lequel s'insère ETIC Docs :
 
 - **HubSpot** est le CRM de l'association : chaque étude correspond à une **transaction** HubSpot, à laquelle sont associés des contacts (rôles définis en §5.2) et une entreprise. L'abonnement est **HubSpot Pro**.
 - **Pennylane** opère la comptabilité et la **génération des factures**, avec sa propre extension HubSpot.
-- **ETIC Members** (backend FastAPI, admin React, PostgreSQL) est l'application de gestion des membres : elle fournit le **SSO** et une **API annuaire**, dont les contrats sont documentés dans `docs/ETIC Members/AUTHENTICATION.md` et `docs/ETIC Members/DIRECTORY_API.md`. ETIC Members est l'unique source de vérité des identités et des droits. L'architecture de l'application ETIC Members est décrite dans `docs/ETIC Members/ARCIHTECTURE_REFERENCE.md`.
+- **ETIC Members** (backend FastAPI, admin React, PostgreSQL) est l'application de gestion des membres : elle fournit le **SSO** et une **API annuaire**, dont les contrats sont documentés dans `docs/etic-members/AUTHENTICATION.md` et `docs/etic-members/DIRECTORY_API.md`. ETIC Members est l'unique source de vérité des identités et des droits. L'architecture de l'application ETIC Members est décrite dans `docs/etic-members/ARCHITECTURE_REFERENCE.md`.
 
 ETIC Docs réutilise la stack et le VPS d'ETIC Members (§10) afin que les conventions soient identiques sur les deux projets.
 
@@ -102,9 +102,9 @@ Le présent cahier ne spécifie **ni les interfaces ni les workflows** du Lot 2.
 
 ### 4.2 Authentification de l'admin web
 
-**Décision** : l'admin web (`docs.etic-insa.com`) s'authentifie exclusivement via le **SSO ETIC Members**, conformément à `docs/ETIC Members/AUTHENTICATION.md`. **ETIC Members reste l'unique source de vérité des identités et des droits.** *Justification : une seule gestion de comptes pour toute l'association ; conventions identiques entre les projets.*
+**Décision** : l'admin web (`docs.etic-insa.com`) s'authentifie exclusivement via le **SSO ETIC Members**, conformément à `docs/etic-members/AUTHENTICATION.md`. **ETIC Members reste l'unique source de vérité des identités et des droits.** *Justification : une seule gestion de comptes pour toute l'association ; conventions identiques entre les projets.*
 
-Le cahier ne décrit pas le protocole SSO : le contrat de référence est `docs/ETIC Members/AUTHENTICATION.md` ; les modalités d'appel sont tenues à jour dans `INTEGRATIONS.md`.
+Le cahier ne décrit pas le protocole SSO : le contrat de référence est `docs/etic-members/AUTHENTICATION.md` ; les modalités d'appel sont tenues à jour dans `INTEGRATIONS.md`.
 
 - **AUTH-01** — Aucun contenu ni endpoint métier n'est accessible sans session SSO valide. *CA : un utilisateur non authentifié est redirigé vers le SSO ; tout appel API sans session valide reçoit 401.*
 - **AUTH-02** — Deux droits applicatifs, déclarés et attribués dans ETIC Members : **`eticdocs.manage`** (lecture + toutes actions) et **`eticdocs.read`** (lecture seule). *CA : un utilisateur `read` reçoit 403 sur toute action d'écriture ; un utilisateur `manage` peut exécuter toutes les actions ; un utilisateur sans droit ETIC Docs n'accède à aucune donnée.*
@@ -121,9 +121,9 @@ Le cahier ne décrit pas le protocole SSO : le contrat de référence est `docs/
 
 ### 4.4 Annuaire ETIC Members
 
-- **AUTH-07** — Le backend interroge l'**API annuaire ETIC Members** (`docs/ETIC Members/DIRECTORY_API.md`) pour récupérer des informations générales sur l'association, notamment l'identité du **président**, du **secrétaire général** et du **trésorier** en poste. Ces informations sont nécessaires à terme à la génération de documents (Lot 2) ; le Lot 1 pose l'accès et les expose au contexte d'étude agrégé (GEN-01). *CA : un service interne restitue ces trois identités depuis l'annuaire ; l'indisponibilité de l'annuaire est gérée conformément à NFR-06.*
+- **AUTH-07** — Le backend interroge l'**API annuaire ETIC Members** (`docs/etic-members/DIRECTORY_API.md`) pour récupérer des informations générales sur l'association, notamment l'identité du **président**, du **secrétaire général** et du **trésorier** en poste. Ces informations sont nécessaires à terme à la génération de documents (Lot 2) ; le Lot 1 pose l'accès et les expose au contexte d'étude agrégé (GEN-01). *CA : un service interne restitue ces trois identités depuis l'annuaire ; l'indisponibilité de l'annuaire est gérée conformément à NFR-06.*
 
-Le cahier n'invente aucun détail de cette API : le contrat de référence est `docs/ETIC Members/DIRECTORY_API.md`.
+Le cahier n'invente aucun détail de cette API : le contrat de référence est `docs/etic-members/DIRECTORY_API.md`.
  
 ## 5. Règles métier
 
@@ -138,7 +138,40 @@ Une **étude** est l'unité de travail d'ETIC. Elle correspond à **une transact
 - **MET-13** — **Dérivation du numéro d'étude** : le numéro est extrait des **4 premiers caractères du nom de la transaction HubSpot** (`dealname`), par une **fonction unique** du code également utilisée à la création de l'étude et à chaque resynchronisation (MET-09). Le numéro n'est jamais saisi manuellement. *CA : tests unitaires de la fonction d'extraction (nom nominal, espaces de tête, nom trop court, 4 premiers caractères non numériques) ; aucune autre voie d'attribution du numéro n'existe dans le code.*
 - **MET-14** — **Nom de transaction non conforme** : si les 4 premiers caractères du `dealname` ne forment pas 4 chiffres (ou si le nom est plus court), aucune étude n'est créée ni mise à jour silencieusement : l'opération est **rejetée avec une erreur explicite** citant le nom de transaction fautif, et la carte HubSpot affiche un message invitant à corriger le nom de la transaction. *CA : transaction nommée « Refonte site X » → création refusée avec message explicite ; aucune écriture partielle en base ; l'incident est journalisé (NFR-04).*
 - **MET-15** — **Renommage d'une transaction** : si une resynchronisation (MET-09) fait apparaître un numéro dérivé différent du numéro de l'étude existante, le numéro en base **n'est pas modifié automatiquement** ; l'écart est signalé (erreur explicite dans l'admin et la carte) et journalisé, la correction relevant d'une action d'administration `manage`. *CA : après renommage d'une transaction de test, la resynchronisation signale l'écart, ne renumérote pas l'étude et ne casse pas les rattachements Drive (INT-03).*
-- **À trancher** (§15.6) — procédure de création d'une étude et de rattachement à sa transaction.
+- **Tranché** (§15.6, 2026-09-13) — procédure de création d'une étude, détaillée en §5.1.1 ci-dessous.
+
+#### 5.1.1 Création d'une étude et types de contrat (décision §15.6)
+
+> **Portée.** Cette décision **amende** MET-01, MET-13 et INT-03 là où ils supposaient un numéro à 4 chiffres et un dossier `ETUDE <numéro>` : les conventions cadres et leurs bons de commande imposent un identifiant de 5 chiffres ou plus et une autre convention de nommage. Là où les deux textes divergent, cette section fait foi.
+
+**Types de contrat.** Toute transaction porte la propriété HubSpot obligatoire **« Type de contrat »** (nom interne `type_de_contrat`), de valeur `CE` (convention d'étude, cas le plus courant), `CC` (convention cadre, transaction sans montant) ou `BC` (bon de commande encadré par une CC). Chacun des trois types donne lieu à une ligne `etudes`, qui porte son **type** pour permettre le tri et l'exclusion de certains types dans les recherches. Une propriété absente ou hors de ces trois valeurs est une **erreur explicite**.
+
+**Identifiant d'étude** (dérivé du `dealname`, jamais saisi) :
+
+| Type | Nom de transaction | Identifiant | Dossier Drive |
+|---|---|---|---|
+| CE | `3732 - Audit de l'infrastructure …` | `3732` | `ETIC Docs/Etudes/3732 - CE` |
+| CC | `4117 - EDF …` | `4117` | `ETIC Docs/Etudes/4117 - CC` |
+| BC | `4117 - BC 1 - Etude de …` | `41171` (CC + numéro de BC, concaténés ; `BC 12` → `411712`) | `ETIC Docs/Etudes/41171 - BC1` |
+
+- Le nom d'un BC est reconnu sous la **forme stricte** `NNNN - BC n` ; aucune variante d'écriture n'est tolérée.
+- Les dossiers sont **à plat** sous `Etudes` : l'identifiant suffit à retrouver n'importe quel dossier par recherche.
+- Un `type_de_contrat` qui **contredit la forme du nom** (type BC sans `BC n`, ou type CE/CC avec `BC n`) fait **refuser la création**.
+
+**Déclenchement et droits.** Une étude est créée **depuis la carte HubSpot** (état vide de HUB-06) ou **depuis l'admin**, par un utilisateur `eticdocs.manage`. La création automatique à la détection d'une transaction relève du **Lot 2**. Aucune reprise en masse de l'existant : les études en cours sont créées à l'unité, à la demande.
+
+**Création d'un BC.** ETIC Docs cherche dans HubSpot la transaction de la CC : nom commençant par `NNNN - ` et `type_de_contrat = CC`. Si l'étude CC n'existe pas encore dans ETIC Docs, elle est **créée automatiquement** dans la même opération. Aucune transaction CC trouvée, ou plusieurs : **erreur explicite**, rien n'est créé.
+
+**Initialisation.** La création déclenche une **resynchronisation immédiate** : le JSON d'étude naît avec son bloc Personnes et sa fraîcheur. Le dossier Drive n'est créé qu'au **premier import**. Au Lot 1, le JSON est resynchronisé à la **création** et à **chaque import de document** (en plus du bouton « Rafraîchir la synchro ») ; si HubSpot est indisponible lors d'un import — ou si l'étude est incohérente avec sa transaction —, l'import est **maintenu** et la resynchronisation sautée, journalisée. Le dossier Drive étant désigné par l'identifiant **en base**, que rien ne modifie, l'import reste sûr dans les deux cas. La resynchronisation systématique avant toute action sensible relève du Lot 2 (MET-10).
+
+**Refus et journalisation.** Une création refusée pour nom non conforme (MET-14) est tracée par un **log applicatif structuré** — le journal d'audit reste réservé aux actions qui ont eu lieu. Une création réussie est journalisée (NFR-04), y compris celle d'une CC créée automatiquement.
+
+**Incohérences.** Sont des incohérences : deux transactions désignant le **même identifiant** (la seconde création est refusée), une transaction **renommée** dont l'identifiant ne correspond plus à son étude (MET-15), un `type_de_contrat` **devenu contradictoire** avec le nom. Elles sont :
+- **listées dans un écran de l'admin** ;
+- **signalées sur la carte** par un bandeau d'erreur, tant qu'elles persistent — la consultation reste possible, les actions d'écriture sont désactivées, et l'utilisateur est invité à corriger la transaction dans HubSpot ;
+- **levées automatiquement** dès que la cause disparaît (vérification à la synchronisation et à l'ouverture de la carte), chaque levée étant journalisée.
+
+**Aucune renumérotation dans ETIC Docs.** La correction se fait **uniquement dans HubSpot**, en renommant la transaction ; le numéro en base, le JSON et le dossier Drive ne sont jamais modifiés par l'application. Cela précise MET-15 : la « correction relevant d'une action d'administration » est une action dans HubSpot, pas dans ETIC Docs.
 
 ### 5.2 Libellés d'associations HubSpot (contacts ↔ transaction)
 
@@ -254,7 +287,7 @@ Les contrats détaillés (endpoints, scopes, formats, gestion des erreurs par se
 
 ### 6.2 ETIC Members
 
-**Décision** : ETIC Docs est **client** des contrats ETIC Members — SSO (`docs/ETIC Members/AUTHENTICATION.md`) et annuaire (`docs/ETIC Members/DIRECTORY_API.md`) — et n'en duplique aucun détail. *Justification : source de vérité unique, documentation vivante maintenue côté ETIC Members.*
+**Décision** : ETIC Docs est **client** des contrats ETIC Members — SSO (`docs/etic-members/AUTHENTICATION.md`) et annuaire (`docs/etic-members/DIRECTORY_API.md`) — et n'en duplique aucun détail. *Justification : source de vérité unique, documentation vivante maintenue côté ETIC Members.*
 
 Exigences associées : AUTH-01 et AUTH-02 (SSO), AUTH-07 (annuaire), NFR-06 (indisponibilité).
 
@@ -452,7 +485,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 | 15.3 | **Statut des documents importés** manuellement (ADM-02, DATA-03) | Statut dédié `importé` ; réutilisation de `brouillon`/`signé` selon la nature déclarée à l'import |
 | 15.4 | Comportement de la carte pour un utilisateur HubSpot **sans compte ETIC Members** (liage refusé ou échoué) (§4.3) | Carte bloquée avec message explicite ; lecture minimale sans compte (déconseillée) |
 | 15.5 | **Répartition champ par champ** du JSON d'étude entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs (§5.4.4) | A minima : bloc Personnes, données de transaction et **numéro d'étude** (dérivé du `dealname`, MET-13) synchronisés ; phases, livrables et synthèse saisis — à confirmer champ par champ |
-| 15.6 | Procédure de **création d'une étude** et de rattachement à sa transaction (§5.1) | Création depuis l'admin ; création depuis la carte ; création automatique à la détection d'une transaction éligible. Dans tous les cas, le numéro est **dérivé** du nom de la transaction (MET-13) et jamais saisi |
+| 15.6 | ~~Procédure de **création d'une étude** et de rattachement à sa transaction (§5.1)~~ — **tranchée** (2026-09-13) | **Décision** : création depuis la carte et depuis l'admin par un `manage` ; trois types de contrat (CE, CC, BC) lus dans `type_de_contrat` ; identifiant à 5 chiffres ou plus pour un BC ; création automatique de la CC d'un BC ; incohérences listées et signalées, corrigées uniquement dans HubSpot. Création automatique : Lot 2. Voir §5.1.1. |
 | 15.7 | **Resynchronisation automatique** périodique du JSON, en complément de l'action manuelle (§5.4.4) | Aucune (manuel seulement) ; tâche planifiée (quotidienne par exemple) |
 | 15.8 | Valeurs par défaut des **taux** (frais de gestion, éco-participation) et leur lieu de configuration | Page Paramètres (ADM-04) ; saisie à chaque étude |
 | 15.9 | Politique de **rétention et d'archivage** des études clôturées et de leurs documents | Conservation illimitée sur le Drive ; archivage avec statut dédié |
@@ -479,7 +512,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 | Template | Modèle Google Docs/Slides stocké dans `ETIC Docs/Templates` |
 | Drive partagé | Espace Google Drive « ETIC Docs » (100 To) détenu par l'organisation, accessible au compte de service |
 | Compte de service | Identité technique Google utilisée par le backend pour accéder au Drive partagé |
-| ETIC Members | Application de gestion des membres et des droits ; fournit le SSO (`docs/ETIC Members/AUTHENTICATION.md`) et l'API annuaire (`docs/ETIC Members/DIRECTORY_API.md`) |
+| ETIC Members | Application de gestion des membres et des droits ; fournit le SSO (`docs/etic-members/AUTHENTICATION.md`) et l'API annuaire (`docs/etic-members/DIRECTORY_API.md`) |
 | SSO | Authentification unique portée par ETIC Members |
 | JSONB | Type PostgreSQL de stockage JSON binaire, indexable |
 | Socle | Lot 1 : fondations techniques et fonctionnelles d'ETIC Docs |

@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
+from app.api.v1.incoherences import incoherences_out
 from app.auth.deps import Principal, get_principal_carte
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
 from app.core.db import get_db
@@ -24,14 +25,14 @@ from app.core.errors import forbidden, not_found
 from app.models import Document, EtudeJson
 from app.schemas.carte import (
     CarteContexteOut,
+    CarteCreationEtudeIn,
     CarteDocumentsOut,
     CarteLiageOut,
     CarteResynchronisationIn,
-    EcartNumeroOut,
 )
 from app.schemas.document import DocumentOut
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.services import documents, etudes, etudes_json, liaisons_compte
+from app.services import creation_etude, documents, etudes, etudes_json, liaisons_compte
 
 router = APIRouter(prefix="/carte", tags=["carte"])
 
@@ -39,10 +40,7 @@ Carte = Annotated[Principal, Depends(get_principal_carte)]
 Db = Annotated[Session, Depends(get_db)]
 DealId = Annotated[str, Query(min_length=1, max_length=128, description="Transaction HubSpot.")]
 
-MESSAGE_SANS_ETUDE = (
-    "Aucune étude ETIC Docs n'est associée à cette transaction. "
-    "Vérifiez que le nom de la transaction commence par le numéro d'étude à 4 chiffres."
-)
+MESSAGE_SANS_ETUDE = "Aucune étude ETIC Docs n'est encore rattachée à cette transaction."
 MESSAGE_SANS_DOCUMENT = "Aucun document n'est encore référencé pour cette étude."
 MESSAGE_PERMISSION_CARTE = "Permission insuffisante."
 
@@ -65,9 +63,11 @@ def _permissions_out(principal: Principal) -> list[str]:
     Purement cosmétique — le serveur fait autorité et répond `403` de toute façon. La liste
     d'ETIC Members est déjà développée (le wildcard `*` n'y apparaît jamais, y compris pour un
     superadministrateur, dont les codes sont développés par `/authz/permissions`), donc elle
-    est renvoyée telle quelle, triée pour être stable d'une réponse à l'autre.
+    est renvoyée telle quelle, triée pour être stable d'une réponse à l'autre — et
+    complétée de l'implication `manage ⇒ read`, pour que la carte masque exactement ce que
+    le serveur refuserait.
     """
-    return sorted(principal.permissions)
+    return sorted(principal.permissions_effectives)
 
 
 def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
@@ -91,39 +91,62 @@ def _document_out(document: Document) -> DocumentOut:
 
 
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
-async def contexte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteContexteOut:
+async def contexte(
+    db: Db, principal: Carte, request: Request, hubspot_deal_id: DealId
+) -> CarteContexteOut:
     """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
 
     Lire l'étude d'une transaction reste une lecture d'ETIC Docs : elle exige `eticdocs.read`.
     Un membre lié mais sans droit sur ETIC Docs n'a pas à voir le contenu des études.
+
+    L'ouverture de la carte **vérifie la cohérence** de l'étude avec sa transaction (§5.1.1) :
+    une incohérence est ouverte ou levée ici, et journalisée. C'est la seule écriture de cette
+    lecture, et elle ne la fait jamais échouer — HubSpot indisponible, les incohérences déjà
+    connues sont rendues telles quelles.
     """
     _exiger(principal, PERMISSION_READ)
 
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    ouvertes = await etudes.verifier_pour_carte(
+        db, hubspot_deal_id=hubspot_deal_id, etude=etude, request=request
+    )
     if etude is None:
         return CarteContexteOut(
             hubspot_deal_id=hubspot_deal_id,
             permissions=_permissions_out(principal),
+            incoherences=incoherences_out(db, ouvertes),
             message=MESSAGE_SANS_ETUDE,
         )
 
     ligne = etudes_json.chercher(db, etude.id)
-    # MET-15 — relecture du nom de la transaction pour détecter un renommage. Non levant :
-    # HubSpot indisponible ou nom non conforme ⇒ aucun écart affirmé, la carte reste lisible.
-    numero_derive = await etudes.ecart_numero_transaction(etude)
     return CarteContexteOut(
         hubspot_deal_id=hubspot_deal_id,
         etude=EtudeOut.model_validate(etude),
         json_etude=None if ligne is None else _json_out(ligne),
         lien_admin=etudes.lien_admin(etude.id),
         permissions=_permissions_out(principal),
-        ecart_numero=(
-            None
-            if numero_derive is None
-            else EcartNumeroOut(numero_en_base=etude.numero, numero_derive=numero_derive)
-        ),
+        incoherences=incoherences_out(db, ouvertes),
         message=None if ligne is not None else "Cette étude n'a pas encore de JSON d'étude.",
     )
+
+
+@router.post(
+    "/etudes",
+    status_code=status.HTTP_201_CREATED,
+    summary="Crée l'étude de la transaction affichée (§5.1.1)",
+)
+async def creer_etude(
+    db: Db, principal: Carte, request: Request, donnees: CarteCreationEtudeIn
+) -> EtudeOut:
+    """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.manage` requis.
+
+    Même service que l'admin : nom, type de contrat et identifiant sont lus dans HubSpot.
+    """
+    _exiger(principal, PERMISSION_MANAGE)
+    etude = await creation_etude.creer(
+        db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
+    )
+    return EtudeOut.model_validate(etude)
 
 
 @router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
@@ -155,12 +178,11 @@ async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> 
     return sortie
 
 
-@router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, stub §15.5)")
+@router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, MET-09)")
 async def resynchroniser(
     db: Db, principal: Carte, request: Request, donnees: CarteResynchronisationIn
 ) -> EtudeJsonOut:
-    """TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ non tranchée ;
-    voir CAHIER_DES_CHARGES.md §15. Répond 501, jamais un JSON à moitié synchronisé.
+    """Resynchronise le JSON d'étude depuis HubSpot et rend la fraîcheur à jour (MET-09).
 
     La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
     commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
@@ -176,7 +198,9 @@ async def resynchroniser(
         # et rendrait AUTH-02 et HUB-06 indiscernables côté carte.
         raise not_found(MESSAGE_SANS_ETUDE, hubspot_deal_id=donnees.hubspot_deal_id)
 
-    ligne = etudes_json.resynchroniser(db, etude_id=etude.id, principal=principal, request=request)
+    ligne = await etudes_json.resynchroniser(
+        db, etude_id=etude.id, principal=principal, request=request
+    )
     return _json_out(ligne)
 
 

@@ -1,6 +1,6 @@
 """Client du SSO ETIC Members (AUTH-01, AUTH-07).
 
-Contrat **normatif** : `Docs/ETIC Members/AUTHENTICATION.md` (§2 identifiants d'application,
+Contrat **normatif** : `docs/etic-members/AUTHENTICATION.md` (§2 identifiants d'application,
 §3 flux SSO, §4 formes des messages, §5 sécurité, §6 erreurs). **Rien n'en est deviné ni
 extrapolé.**
 

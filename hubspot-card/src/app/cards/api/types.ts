@@ -21,6 +21,12 @@ export const CODE_ACCOUNT_LINK_REQUIRED = 'account_link_required';
 export const CODE_ACCOUNT_DISABLED = 'account_disabled';
 export const CODE_ACCOUNT_ALUMNI = 'account_alumni';
 export const CODE_INVALID_DEAL_NAME = 'invalid_deal_name';
+export const CODE_INVALID_CONTRACT_TYPE = 'invalid_contract_type';
+export const CODE_CONTRACT_TYPE_MISMATCH = 'contract_type_mismatch';
+export const CODE_STUDY_IDENTIFIER_TAKEN = 'study_identifier_taken';
+export const CODE_STUDY_ALREADY_EXISTS = 'study_already_exists';
+export const CODE_FRAMEWORK_AGREEMENT_UNRESOLVED =
+  'framework_agreement_unresolved';
 export const CODE_STUDY_NUMBER_MISMATCH = 'study_number_mismatch';
 export const CODE_EXTERNAL_SERVICE_UNAVAILABLE = 'external_service_unavailable';
 export const CODE_FORBIDDEN = 'forbidden';
@@ -55,9 +61,11 @@ export interface Fraicheur {
 export interface EtudeCarte {
   /** Identifiant interne ETIC Docs — cible du lien profond HUB-05. */
   id: number | string;
-  /** Numero a 4 chiffres derive du `dealname` (MET-13). */
+  /** Identifiant derive du nom et du type de contrat (§5.1.1) : `3732`, `4117`, `41171`. */
   numero?: string | null;
   hubspot_deal_id?: string | null;
+  /** `CE` (convention d'etude), `CC` (convention cadre) ou `BC` (bon de commande). */
+  type_contrat?: string | null;
 }
 
 /** Personne du bloc Personnes du JSON d'etude (`Personne`, MET-11, NFR-05). */
@@ -90,13 +98,14 @@ export interface JsonEtude {
 }
 
 /**
- * Ecart entre le numero enregistre et celui que designe le nom actuel de la transaction
- * (`EcartNumeroOut`, MET-15). `null` veut dire « aucun ecart constate » — pas « verification
- * impossible » : un controle qui n'aboutit pas n'affirme rien.
+ * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceOut`, §5.1.1) :
+ * identifiant en double, transaction renommee, type de contrat contradictoire. Le `message`
+ * est redige par le serveur et dit quoi corriger DANS HUBSPOT — ETIC Docs ne renumerote jamais.
  */
-export interface EcartNumero {
-  numero_en_base?: string | null;
-  numero_derive?: string | null;
+export interface Incoherence {
+  id: number;
+  nature?: string | null;
+  message?: string | null;
 }
 
 /** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=` (`CarteContexteOut`). */
@@ -113,8 +122,11 @@ export interface ContexteCarte {
    * d'ecriture affichee (defaut ferme).
    */
   permissions?: string[] | null;
-  /** Present uniquement en cas d'ecart de numero (MET-15). */
-  ecart_numero?: EcartNumero | null;
+  /**
+   * Incoherences ouvertes (§5.1.1). Liste non vide => bandeau d'erreur et actions d'ecriture
+   * desactivees ; la consultation reste possible.
+   */
+  incoherences?: Incoherence[] | null;
   /** Message d'etat vide, a afficher tel quel quand `etude` est `null` (HUB-06). */
   message?: string | null;
 }
@@ -152,6 +164,9 @@ export interface DocumentsCarte {
 
 /** Reponse de `POST /api/v1/carte/resynchroniser` (`EtudeJsonOut`, HUB-04, MET-09). */
 export type ResultatResynchronisation = JsonEtude;
+
+/** Reponse de `POST /api/v1/carte/etudes` (`EtudeOut`, §5.1.1). */
+export type EtudeCreee = EtudeCarte;
 
 /**
  * Reponse de `POST /api/v1/carte/liaison/demarrer` (`CarteLiageOut`, AUTH-05).

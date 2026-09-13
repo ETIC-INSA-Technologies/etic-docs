@@ -184,13 +184,26 @@ async def test_int06_isolation_confirmee_par_la_fixture(fournisseur) -> None:
     assert fournisseur._dossiers == {}
 
 
+#: Seuls fichiers autorisés à nommer un prestataire : la **documentation** de l'abstraction,
+#: qui doit bien dire de quoi elle abstrait. Une implémentation, elle, n'est pas attendue au
+#: Lot 1 — d'où une liste nominative plutôt qu'un dossier entier : l'exclusion précédente
+#: (« un segment `signature` dans les deux derniers ») aurait laissé passer un futur
+#: `integrations/signature/liveconsent.py`, c'est-à-dire exactement ce que ce test interdit.
+FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE: frozenset[str] = frozenset(
+    {
+        "integrations/signature/__init__.py",
+        "integrations/signature/base.py",
+    }
+)
+
+
 def test_int06_aucun_code_prestataire_dans_le_lot_1() -> None:
     """INT-06 : « aucun code LiveConsent dans le Lot 1 » — vérifiable par recherche."""
     fautifs = [
-        str(module.relative_to(RACINE_APP))
-        for module in modules_applicatifs()
-        if "liveconsent" in module.read_text(encoding="utf-8").lower()
-        and "signature" not in module.parts[-2:]
+        chemin
+        for chemin in (str(module.relative_to(RACINE_APP)) for module in modules_applicatifs())
+        if chemin not in FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE
+        and "liveconsent" in (RACINE_APP / chemin).read_text(encoding="utf-8").lower()
     ]
 
     assert fautifs == [], f"code spécifique à un prestataire hors abstraction : {fautifs}"
