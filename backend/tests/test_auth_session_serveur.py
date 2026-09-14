@@ -1,15 +1,17 @@
 """Session serveur de l'admin, rafraîchissement et sobriété réseau — AUTH-01.
 
-`AUTHENTICATION.md` v1.4 : jetons « côté serveur uniquement » (§3.3, §6), rafraîchissement
-proactif sous verrou (§3.8), révocation à la déconnexion (§3.9), introspection à chaque requête
-avec cache court (§3.4).
+`AUTHENTICATION.md` v2.0 : jetons « côté serveur uniquement » (§3.3, §6), PKCE S256 et `state`
+à durée de vie courte (§3.2, §6), rafraîchissement proactif sous verrou (§3.8), révocation à la
+déconnexion (§3.9), introspection à chaque requête avec cache court et coalescence (§3.4).
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -27,6 +29,7 @@ from app.auth.etic_members import (
     EticMembersClient,
     JetonSSO,
     _CacheCourt,
+    vider_cache_introspection,
 )
 from app.core.config import Settings, check_startup_configuration, get_settings
 from app.core.db import SessionLocal
@@ -136,6 +139,60 @@ def test_session_ouverte_resout_le_principal(client, route_token, route_introspe
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["membre_id"] == MEMBRE
+
+
+# --- Aller-retour SSO : PKCE et durée de vie du `state` ---------------------------------
+
+
+def test_pkce_s256_du_login_a_l_echange(client, route_token) -> None:
+    depart = client.get("/api/v1/auth/login", follow_redirects=False)
+    parametres = httpx.URL(depart.headers["location"]).params
+    challenge = parametres["code_challenge"]
+    assert parametres["code_challenge_method"] == "S256"
+    assert "=" not in challenge
+    assert "code_verifier" not in depart.headers["location"]
+
+    route_token.mock(return_value=httpx.Response(200, json=_reponse_jeton(JETON_ACCES, "r")))
+    retour = client.get(
+        "/api/v1/auth/callback",
+        params={"code": "c", "state": parametres["state"]},
+        follow_redirects=False,
+    )
+    assert retour.status_code == 302, retour.text
+
+    verifier = json.loads(route_token.calls[0].request.content)["code_verifier"]
+    assert 43 <= len(verifier) <= 128
+    attendu = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
+    assert challenge == attendu.decode()
+    # Consommé avec le `state` : il ne reste que la clé de session dans le cookie.
+    assert set(json.loads(_contenu_cookie(client))) == {session_satellite.CLE_SESSION}
+
+
+def test_chaque_tentative_a_son_propre_verifier(client) -> None:
+    challenges = {
+        httpx.URL(
+            client.get("/api/v1/auth/login", follow_redirects=False).headers["location"]
+        ).params["code_challenge"]
+        for _ in range(2)
+    }
+    assert len(challenges) == 2
+
+
+def test_state_perime_refuse_sans_echange(
+    client, route_token, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    depart = client.get("/api/v1/auth/login", follow_redirects=False)
+    state = httpx.URL(depart.headers["location"]).params["state"]
+    plus_tard = time.time() + session_satellite.DUREE_FLUX_SSO_SECONDES + 1
+    monkeypatch.setattr(session_satellite.time, "time", lambda: plus_tard)
+
+    retour = client.get(
+        "/api/v1/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+    )
+
+    assert retour.status_code == 302
+    assert "error=unauthenticated" in retour.headers["location"]
+    assert route_token.call_count == 0
 
 
 # --- Déconnexion ------------------------------------------------------------------------
@@ -307,6 +364,62 @@ async def test_retry_after_long_ne_bloque_pas_la_requete(
 
     assert capture.value.http_status == 502
     assert route_introspect.call_count == 1
+
+
+def test_429_a_l_introspection_rejoue_puis_502_sans_purger_la_session(
+    client, route_token, route_introspect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un plafond de débit atteint n'est pas une session révoquée : l'utilisateur reste connecté."""
+    _connecter(client, route_token)
+    monkeypatch.setenv("EXTERNAL_MAX_RETRIES", "1")
+    get_settings.cache_clear()
+    limite = httpx.Response(
+        429,
+        headers={"Retry-After": "0"},
+        json={"error": {"code": "rate_limited", "details": {"retry_after_seconds": 0}}},
+    )
+    route_introspect.mock(side_effect=[limite, limite])
+
+    reponse = client.get("/api/v1/auth/me")
+
+    assert reponse.status_code == 502
+    assert route_introspect.call_count == 2
+    with SessionLocal() as db:
+        assert db.query(SessionAdmin).count() == 1
+
+    route_introspect.mock(side_effect=None, return_value=httpx.Response(200, json=_introspection()))
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+
+async def test_introspection_inactive_en_cache_quelques_secondes_seulement(
+    route_introspect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    route_introspect.mock(return_value=httpx.Response(200, json={"active": False}))
+    client = EticMembersClient()
+
+    await client.introspecter("jeton-mort")
+    await client.introspecter("jeton-mort")
+    assert route_introspect.call_count == 1
+
+    vider_cache_introspection()
+    horloge = time.monotonic() + 6
+    monkeypatch.setattr("app.auth.etic_members.time.monotonic", lambda: horloge)
+    await client.introspecter("jeton-mort")
+    await client.introspecter("jeton-mort")
+    assert route_introspect.call_count == 2
+
+
+def test_cache_evince_les_entrees_expirees(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache: _CacheCourt[int] = _CacheCourt(taille_max=2)
+    cache.ecrire("vieille", 1, ttl=1)
+    cache.ecrire("recente", 2, ttl=30)
+    horloge = time.monotonic() + 5
+    monkeypatch.setattr("app.auth.etic_members.time.monotonic", lambda: horloge)
+
+    cache.ecrire("nouvelle", 3, ttl=30)
+
+    assert cache.lire("vieille") is None
+    assert cache.lire("recente") == 2
 
 
 def test_cache_borne() -> None:

@@ -119,7 +119,7 @@ class Settings(BaseSettings):
 
     # --- ETIC Members (SSO + annuaire) ----------------------------------------------------
     ETIC_MEMBERS_API: str = "https://auth.etic-insa.com"
-    # URL servie par l'API depuis le contrat 1.3 ; l'ancienne ne fait plus que rediriger.
+    # Seule URL d'autorisation depuis le contrat 2.0 : l'ancienne page de l'admin est supprimée.
     ETIC_MEMBERS_AUTHORIZE_URL: str = "https://auth.etic-insa.com/api/v1/auth/sso/authorize"
     ETIC_APP_CODE: str = "eticdocs"
     # Secret d'application serveur-a-serveur : ne quitte jamais le backend (AUTH-01).

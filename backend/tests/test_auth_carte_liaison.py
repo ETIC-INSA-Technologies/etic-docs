@@ -9,13 +9,14 @@ interne.
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
 import respx
 from sqlalchemy.orm import Session
 
-from app.auth.etic_members import CHEMIN_TOKEN
+from app.auth.etic_members import CHEMIN_ME, CHEMIN_TOKEN
 from app.auth.liaison import resoudre_liaison
 from app.core.constants import PERMISSION_READ
 from app.core.errors import AppError
@@ -402,6 +403,68 @@ def test_auth05_liage_refuse_sur_conflit_sans_rien_ecrire(
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 1
     assert db.query(LiaisonCompte).one().hubspot_user_id == "HS-PREMIER"
+
+
+@pytest.fixture
+def route_me(respx_router: respx.MockRouter) -> respx.Route:
+    """`PATCH /api/ext/v1/me` d'ETIC Members — inscription de `hubspot_id` (§3.10)."""
+    return respx_router.route(method="PATCH", host=HOTE_ETIC_MEMBERS, path=CHEMIN_ME)
+
+
+def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
+    client, entetes_carte, route_token, route_me, db: Session
+) -> None:
+    """§3.10 : juste après l'échange, `PATCH /me` au nom du membre, avec **son** jeton."""
+    route_me.mock(return_value=httpx.Response(200, json={}))
+    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+
+    retour = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+
+    assert "Compte lié" in retour.text
+    assert route_me.call_count == 1
+    requete = route_me.calls[0].request
+    assert requete.headers["Authorization"] == "Bearer jeton-utilisateur"
+    assert requete.headers["X-Application-Code"] == "eticdocs"
+    assert json.loads(requete.content) == {"hubspot_id": "83871199"}
+
+
+@pytest.mark.parametrize(
+    ("statut", "corps"),
+    [
+        (409, {"error": {"code": "conflict", "details": {"reason": "hubspot_id_already_set"}}}),
+        (409, {"error": {"code": "conflict", "details": {"reason": "hubspot_id_taken"}}}),
+        (403, {"error": {"code": "forbidden", "message": "Permission insuffisante."}}),
+        (403, {"error": {"code": "member_disabled", "message": "Compte désactivé."}}),
+        (401, {"error": {"code": "unauthenticated", "message": "Jeton applicatif invalide."}}),
+    ],
+    ids=["deja-renseigne", "pris", "scope-absent", "membre-desactive", "jeton-revoque"],
+)
+def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
+    client, entetes_carte, route_token, route_me, db: Session, caplog, statut, corps
+) -> None:
+    route_me.mock(return_value=httpx.Response(statut, json=corps))
+    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+
+    with caplog.at_level(logging.WARNING, logger="app.services.liaisons_compte"):
+        retour = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+
+    assert "Compte lié" in retour.text
+    db.expire_all()
+    assert db.query(LiaisonCompte).one().hubspot_user_id == "83871199"
+    assert any("liage HubSpot refusé" in r.getMessage() for r in caplog.records)
+
+
+def test_auth05_liage_refuse_localement_n_inscrit_rien_amont(
+    client, entetes_carte, route_token, route_me, make_liaison
+) -> None:
+    """Un conflit local n'est pas propagé à l'annuaire d'ETIC Members."""
+    make_liaison(hubspot_user_id="11111111", membre_id=MEMBRE_ID)
+    url_liage = _demarrer_liage(client, entetes_carte, user_id="22222222").json()["url_liage"]
+
+    retour = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
+
+    assert "Liage refusé" in retour.text
+    assert route_me.call_count == 0
 
 
 def test_auth05_liage_exige_la_signature(client, entetes_manage) -> None:

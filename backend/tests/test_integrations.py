@@ -179,6 +179,50 @@ async def test_nfr07_jamais_de_rejeu_sur_4xx(route, regler_rejeu, statut: int, c
     assert capture.value.status == statut
 
 
+async def test_code_d_erreur_amont_lu_dans_l_enveloppe(route, regler_rejeu) -> None:
+    """Un `4xx` dans l'enveloppe `{"error": {code, message, details}}` porte **son** code.
+
+    C'est sur `error.code` que les appelants décident (`invalid_grant` ≠ `invalid_request`,
+    tous deux `400`) ; le message et les détails restent sur l'exception, pas dans les logs.
+    """
+    regler_rejeu(0)
+    route.mock(
+        return_value=httpx.Response(
+            409,
+            json={
+                "error": {
+                    "code": "conflict",
+                    "message": "Cet identifiant HubSpot est déjà attribué à un autre membre.",
+                    "details": {"reason": "hubspot_id_taken"},
+                }
+            },
+        )
+    )
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert capture.value.code == "conflict"
+    assert capture.value.details == {"reason": "hubspot_id_taken"}
+    assert capture.value.message_amont is not None
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [{"error": {"code": 404, "message": "Google"}}, {"status": "error"}, ["liste"]],
+    ids=["code-entier", "sans-enveloppe", "pas-un-objet"],
+)
+async def test_code_derive_du_statut_hors_enveloppe(route, regler_rejeu, corps) -> None:
+    """Hors enveloppe textuelle (Google, HubSpot…), le code reste dérivé du statut."""
+    regler_rejeu(0)
+    route.mock(return_value=httpx.Response(404, json=corps))
+
+    with pytest.raises(IntegrationError) as capture:
+        await _appeler()
+
+    assert capture.value.code == "not_found"
+
+
 async def test_nfr07_rejeu_sur_timeout(route, regler_rejeu) -> None:
     """NFR-07 : un timeout est rejoué, puis remonte en `IntegrationError(code="timeout")`."""
     regler_rejeu(2)

@@ -304,17 +304,21 @@ n'écrase jamais ce qu'un administrateur a modifié.
 
 Contrat de référence : `docs/etic-members/AUTHENTICATION.md`. **Rien n'en est dupliqué ni deviné.**
 
-Flux : `/api/v1/auth/login` génère un `state` aléatoire (stocké en session, anti-CSRF) et redirige
-vers `ETIC_MEMBERS_AUTHORIZE_URL?app=…&redirect_uri=…&state=…` → `/api/v1/auth/callback` vérifie le
-`state`, échange le code via `POST /api/ext/v1/sso/token` (serveur-à-serveur, en-têtes
-`X-Application-Code` / `X-Application-Secret`), puis ouvre **la session du satellite**.
+Flux : `/api/v1/auth/login` génère un `state` aléatoire (43 caractères, anti-CSRF) et un
+`code_verifier` PKCE, les mémorise en session avec leur horodatage et redirige vers
+`ETIC_MEMBERS_AUTHORIZE_URL?app=…&redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256`
+(endpoint de l'API d'ETIC Members, réponses `302`) → `/api/v1/auth/callback` vérifie le `state`
+(temps constant, usage unique, **10 min** au plus), échange le code avec le `code_verifier` via
+`POST /api/ext/v1/sso/token` (serveur-à-serveur, en-têtes `X-Application-Code` /
+`X-Application-Secret`), puis ouvre **la session du satellite**. Le jeton d'accès n'est jamais
+décodé : identité et droits viennent de la réponse de `/sso/token` et de l'introspection.
 
 Session, en deux étages (`auth/session.py`) :
 
 - **Cookie** `eticdocs_session` (`SessionMiddleware` Starlette, `httponly=True`, `same_site="lax"`,
   `https_only=True` hors `dev`, 12 h). Il est **signé, pas chiffré** — un décodage base64 en livre
-  le contenu : il ne porte donc que l'état transitoire du SSO (`state`, `redirect_uri`, chemin de
-  retour, liage en cours) et une **clé opaque** de 256 bits.
+  le contenu : il ne porte donc que l'état transitoire du SSO (`state`, `code_verifier`,
+  horodatage, `redirect_uri`, chemin de retour, liage en cours) et une **clé opaque** de 256 bits.
 - **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jeton d'accès et jeton de
   rafraîchissement ETIC Members, **chiffrés au repos** (AES-256-GCM, clé dérivée de
   `SESSION_SECRET` par HKDF, liée à la ligne), empreinte SHA-256 de la clé du cookie, échéances.
@@ -329,9 +333,10 @@ transaction propre. `invalid_grant` → session supprimée → 401. ETIC Members
 le jeton vit encore → requête servie, rafraîchissement reporté.
 
 Révocation : par **introspection à chaque requête** (`POST /api/ext/v1/sso/introspect`), pas par
-`exp`. Cache mémoire **30 s maximum**, jamais au-delà de `exp`, borné en taille — ce cache borne
-le délai de révocation. Des requêtes concurrentes qui manquent le cache partagent **un seul**
-appel amont. Un jeton actif émis pour une autre application (`app_code`) est traité comme
+`exp`. Cache mémoire **30 s maximum**, jamais au-delà de `exp`, **5 s** pour un `active: false`,
+borné en taille (entrées expirées évincées d'abord) — ce cache borne le délai de révocation. Des
+requêtes concurrentes qui manquent le cache partagent **un seul** appel amont : c'est ce qui tient
+ETIC Docs loin du plafond de 600 introspections/min par IP d'ETIC Members. Un jeton actif émis pour une autre application (`app_code`) est traité comme
 inactif. Déconnexion : `POST /sso/revoke` (au mieux) puis suppression de la session serveur — un
 cookie copié avant ne rouvre rien. Statut : seul `active` passe, `alumni` et `disabled` sont
 refusés comme côté carte (`verifier_statut_membre`).
@@ -342,12 +347,26 @@ portés par le client. Les appels qui bloquent une requête utilisateur ont un *
 nouvelles tentatives comprises : un `Retry-After` long rend un 502 immédiat. HTTPS exigé hors
 `dev` pour `ETIC_MEMBERS_API` et `ETIC_MEMBERS_AUTHORIZE_URL` (garde de démarrage).
 
+Erreurs amont (`auth/etic_members.py::traduire_erreur_sso`) : la décision porte sur `error.code` de
+l'enveloppe d'ETIC Members, lu par `integrations/base.py`. `invalid_grant` à l'échange ou au
+rafraîchissement → 401 `relancer_authorize` ; `invalid_request` → 502 et log `error` (bug d'ETIC
+Docs, jamais une déconnexion) ; `403 member_disabled` à l'échange → 403 « compte désactivé »,
+`403 application_revoked` et tout autre `401`/`403` → 502 et alerte `critical` ; `server_misconfigured` → 502 et alerte `critical`,
+session conservée ; `429`/`5xx` → rejoués puis 502, session conservée.
+
+Liage depuis la carte (AUTH-05) : la liaison locale écrite, le callback inscrit l'identifiant
+d'utilisateur HubSpot sur la fiche du membre (`PATCH /api/ext/v1/me`, avec **son** jeton d'accès,
+scope `eticmembers.directory.link`). Au mieux : un `409`, `403` ou `401` est journalisé et ne défait
+pas le liage local.
+
 ```python
 # auth/etic_members.py
 class EticMembersClient:
-    async def echanger_code(self, code: str, redirect_uri: str) -> JetonSSO: ...
+    def url_authorize(self, redirect_uri: str, state: str, *, code_verifier: str) -> str: ...  # PKCE S256
+    async def echanger_code(self, code: str, redirect_uri: str, *, code_verifier: str) -> JetonSSO: ...
     async def rafraichir(self, refresh_token: str) -> JetonSSO: ...  # non rejoué (rotation)
     async def revoquer(self, refresh_token: str) -> None: ...        # déconnexion
+    async def inscrire_hubspot_id(self, access_token: str, hubspot_id: str) -> None: ...  # PATCH /me
     async def introspecter(self, token: str) -> Introspection: ...   # cache 30 s, appel partagé
     async def officiers(self) -> Officiers: ...                      # AUTH-07 → délégué à integrations/annuaire.py
 

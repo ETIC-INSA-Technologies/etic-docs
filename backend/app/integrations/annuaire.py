@@ -337,5 +337,10 @@ def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
     if message is None:
         return exc
     return IntegrationError(
-        exc.service, exc.code, f"{message} (annuaire {chemin})", exc.status, exc.details
+        exc.service,
+        exc.code,
+        f"{message} (annuaire {chemin})",
+        exc.status,
+        exc.details,
+        exc.message_amont,
     )

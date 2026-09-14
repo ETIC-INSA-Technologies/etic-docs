@@ -75,6 +75,11 @@ class IntegrationError(Exception):
 
     `code` est un code machine stable (`timeout`, `network_error`, `http_500`, `forbidden`…) ;
     `message` est destiné aux logs et à la traduction en message utilisateur français.
+
+    Quand le tiers répond dans l'enveloppe `{"error": {"code", "message", "details?"}}` (ETIC
+    Members), `code` est **son** `error.code` (`invalid_grant`, `server_misconfigured`…),
+    `message_amont` son `error.message` et `details` ses `error.details` : c'est sur eux, et non
+    sur le seul statut HTTP, que l'appelant décide.
     """
 
     def __init__(
@@ -84,6 +89,7 @@ class IntegrationError(Exception):
         message: str,
         status: int | None = None,
         details: dict[str, Any] | None = None,
+        message_amont: str | None = None,
     ) -> None:
         super().__init__(f"{service}: {code} — {message}")
         self.service = service
@@ -91,6 +97,7 @@ class IntegrationError(Exception):
         self.message = message
         self.status = status
         self.details = details or {}
+        self.message_amont = message_amont
 
 
 def traduire_en_app_error(exc: IntegrationError) -> AppError:
@@ -257,6 +264,31 @@ def _code_erreur_client(status: int) -> str:
     }.get(status, f"http_{status}")
 
 
+def _enveloppe_erreur(reponse: httpx.Response) -> tuple[str | None, str | None, dict[str, Any]]:
+    """`(code, message, details)` de l'enveloppe `{"error": {…}}`, ou `(None, None, {})`.
+
+    Seul un `error.code` **textuel** est retenu : l'enveloppe de Google (`{"error": {"code":
+    404, …}}`) porte un entier, qui n'est pas un code machine au sens de ce module. Le corps
+    n'est jamais journalisé ici (NFR-08) : il reste sur l'exception, à la discrétion de
+    l'appelant qui connaît son contrat.
+    """
+    try:
+        corps = reponse.json()
+    except ValueError:
+        return None, None, {}
+    erreur = corps.get("error") if isinstance(corps, dict) else None
+    if not isinstance(erreur, dict):
+        return None, None, {}
+    code = erreur.get("code")
+    message = erreur.get("message")
+    details = erreur.get("details")
+    return (
+        code if isinstance(code, str) and code else None,
+        message if isinstance(message, str) else None,
+        details if isinstance(details, dict) else {},
+    )
+
+
 def _journaliser(niveau: int, evenement: str, service: str, **champs: Any) -> None:
     """Log structuré (NFR-08) : jamais de jeton, de secret ni de corps de réponse."""
     logger.log(
@@ -293,18 +325,23 @@ async def _appel_unique(
 
     status = reponse.status_code
     if status in _STATUTS_REESSAYABLES or status >= 500:
+        code_amont, message_amont, details_amont = _enveloppe_erreur(reponse)
         raise _ErreurReessayable(
             IntegrationError(
                 service,
-                f"http_{status}",
+                code_amont or f"http_{status}",
                 f"Réponse {status} sur {methode} {chemin}.",
                 status,
+                details_amont,
+                message_amont,
             ),
             retry_after=_retry_after_secondes(reponse),
         )
     if status >= 400:
         # 4xx métier : erreur de contrat (scope, champ inconnu, ressource absente). La rejouer
         # ne peut pas la corriger et masquerait le vrai défaut.
+        code_amont, message_amont, details_amont = _enveloppe_erreur(reponse)
+        code = code_amont or _code_erreur_client(status)
         _journaliser(
             logging.WARNING,
             "integration.erreur_client",
@@ -312,12 +349,15 @@ async def _appel_unique(
             methode=methode,
             chemin=chemin,
             status=status,
+            code=code,
         )
         raise IntegrationError(
             service,
-            _code_erreur_client(status),
+            code,
             f"Réponse {status} sur {methode} {chemin}.",
             status,
+            details_amont,
+            message_amont,
         )
 
     if status == 204 or not reponse.content:

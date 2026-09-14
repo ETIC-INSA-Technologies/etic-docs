@@ -5,17 +5,21 @@ Deux étages, qui ne se confondent pas :
 - le **cookie** `eticdocs_session` (`SessionMiddleware` Starlette monté par `main.py`,
   `httponly=True`, `same_site="lax"`, `https_only` hors `dev`). Il est **signé, pas chiffré** :
   tout ce qu'il contient se lit par un simple décodage base64. Il ne porte donc que des valeurs
-  sans portée hors de ce navigateur — le `state` de l'aller-retour SSO, le chemin de retour,
-  l'identité HubSpot d'un liage en cours — et la **clé opaque** de la session serveur ;
+  sans portée hors de ce navigateur — le `state` et le `code_verifier` PKCE de l'aller-retour
+  SSO, le chemin de retour, l'identité HubSpot d'un liage en cours — et la **clé opaque** de la
+  session serveur. Le `code_verifier` n'a de valeur qu'avec le code d'autorisation, et ce code
+  ne s'échange que par ce backend, avec le secret d'application ;
 - la **session serveur** (table `sessions_admin`), qui garde le jeton d'accès et le jeton de
-  rafraîchissement ETIC Members, chiffrés au repos. `AUTHENTICATION.md` §3.3 et §6 : « les deux,
-  côté serveur uniquement ».
+  rafraîchissement ETIC Members, chiffrés au repos. `AUTHENTICATION.md` v2.0 §3.3 et §6 : « les
+  deux, côté serveur uniquement », dans une session « opaque côté serveur ».
 
 Invariants portés ici :
 
 - **Aucun jeton ETIC Members dans le cookie**, jamais journalisé, jamais en query string.
-- **`state` anti-CSRF obligatoire** : aléatoire, mémorisé le temps de l'aller-retour, vérifié
-  au callback en comparaison à temps constant, puis consommé (usage unique).
+- **`state` anti-CSRF obligatoire** : aléatoire (43 caractères, dans les 16–512 du contrat),
+  mémorisé le temps de l'aller-retour — `DUREE_FLUX_SSO_SECONDES` au plus —, vérifié au
+  callback en comparaison à temps constant, puis consommé (usage unique).
+- **PKCE S256** : un `code_verifier` neuf par tentative, consommé avec le `state`.
 - **Nouvelle clé à chaque connexion** : la clé d'une session précédente ne survit pas au login.
 - **La déconnexion supprime la session serveur** : un cookie copié avant ne rouvre plus rien.
 
@@ -31,6 +35,7 @@ import hashlib
 import logging
 import os
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -56,6 +61,8 @@ logger = logging.getLogger(__name__)
 CLE_SESSION: Final = "session_id"
 CLE_STATE: Final = "sso_state"
 CLE_REDIRECT_URI: Final = "sso_redirect_uri"
+CLE_CODE_VERIFIER: Final = "sso_code_verifier"
+CLE_DEBUT_FLUX: Final = "sso_debut"
 CLE_SUIVANT: Final = "sso_suivant"
 #: Identité HubSpot déposée par `/auth/login?liage=…`, consommée au callback (AUTH-05).
 #: Elle survit volontairement à `ouvrir_session` : c'est *après* l'ouverture de session, quand
@@ -65,6 +72,14 @@ CLE_LIAGE: Final = "liage_hubspot_user_id"
 #: Entropie du `state` anti-CSRF et de la clé de session (256 bits).
 OCTETS_STATE: Final = 32
 OCTETS_CLE_SESSION: Final = 32
+#: Entropie du `code_verifier` PKCE : 64 octets → 86 caractères de `[A-Za-z0-9_-]`, dans les
+#: 43–128 caractères qu'exige RFC 7636 (`AUTHENTICATION.md` §3.2).
+OCTETS_CODE_VERIFIER: Final = 64
+
+#: Durée de validité d'un aller-retour SSO. Il peut inclure une connexion Google et la fenêtre de
+#: complétion de profil d'ETIC Members (§3.2) : quelques minutes, pas davantage. Au-delà, un
+#: `state` resté dans un cookie ne vaut plus rien.
+DUREE_FLUX_SSO_SECONDES: Final = 10 * 60
 
 #: Durée **maximale** d'une session, cookie compris. Volontairement courte au regard des 30 jours
 #: qu'autorise le jeton de rafraîchissement : elle borne la durée pendant laquelle un poste laissé
@@ -115,16 +130,45 @@ def _cookie(request: Request) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------
 
 
-def demarrer_flux_sso(request: Request, *, redirect_uri: str) -> str:
-    """Génère et mémorise le `state` anti-CSRF, mémorise le `redirect_uri`, le retourne.
+@dataclass(frozen=True)
+class FluxSSO:
+    """Ce que `/auth/login` doit passer à `/authorize` — jamais journalisé."""
 
-    Toute tentative en cours est écrasée : un seul aller-retour SSO à la fois.
+    state: str
+    code_verifier: str
+
+    def __repr__(self) -> str:  # pragma: no cover - confort de débogage
+        return "FluxSSO(…)"
+
+
+@dataclass(frozen=True)
+class RetourSSO:
+    """Ce que le callback rejoue à `/sso/token` : `redirect_uri` et `code_verifier` mémorisés."""
+
+    redirect_uri: str
+    code_verifier: str
+
+    def __repr__(self) -> str:  # pragma: no cover - confort de débogage
+        return f"RetourSSO(redirect_uri={self.redirect_uri!r})"
+
+
+def demarrer_flux_sso(request: Request, *, redirect_uri: str) -> FluxSSO:
+    """Génère et mémorise `state` et `code_verifier`, horodate la tentative, mémorise le
+    `redirect_uri`.
+
+    Toute tentative en cours est écrasée : un seul aller-retour SSO à la fois, et un
+    `code_verifier` n'est jamais réutilisé d'une tentative à l'autre (§6).
     """
-    state = secrets.token_urlsafe(OCTETS_STATE)
+    flux = FluxSSO(
+        state=secrets.token_urlsafe(OCTETS_STATE),
+        code_verifier=secrets.token_urlsafe(OCTETS_CODE_VERIFIER),
+    )
     cookie = _cookie(request)
-    cookie[CLE_STATE] = state
+    cookie[CLE_STATE] = flux.state
+    cookie[CLE_CODE_VERIFIER] = flux.code_verifier
+    cookie[CLE_DEBUT_FLUX] = int(time.time())
     cookie[CLE_REDIRECT_URI] = redirect_uri
-    return state
+    return flux
 
 
 # --------------------------------------------------------------------------------------
@@ -132,14 +176,18 @@ def demarrer_flux_sso(request: Request, *, redirect_uri: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
-def verifier_state(request: Request, state: str | None) -> str:
-    """Vérifie le `state` reçu et retourne le `redirect_uri` mémorisé, en le consommant.
+def verifier_state(request: Request, state: str | None) -> RetourSSO:
+    """Vérifie le `state` reçu et rend `redirect_uri` et `code_verifier` mémorisés, en les
+    consommant.
 
-    Le `state` est à **usage unique** : il est retiré de la session que la vérification
-    réussisse ou non, pour qu'un `state` intercepté ne puisse pas être rejoué.
+    Le `state` est à **usage unique** : il est retiré de la session — avec le `code_verifier` —
+    que la vérification réussisse ou non, pour qu'un `state` intercepté ne puisse pas être
+    rejoué. Une tentative plus vieille que `DUREE_FLUX_SSO_SECONDES` est refusée.
     """
     cookie = _cookie(request)
     attendu = cookie.pop(CLE_STATE, None)
+    code_verifier = cookie.pop(CLE_CODE_VERIFIER, None)
+    debut = cookie.pop(CLE_DEBUT_FLUX, None)
     redirect_uri = cookie.pop(CLE_REDIRECT_URI, None)
 
     if not attendu or not state or not secrets.compare_digest(str(attendu), str(state)):
@@ -148,13 +196,19 @@ def verifier_state(request: Request, state: str | None) -> str:
             raison="state_mismatch",
             action="relancer_authorize",
         )
-    if not redirect_uri:
+    if not isinstance(debut, int) or not 0 <= time.time() - debut <= DUREE_FLUX_SSO_SECONDES:
         raise unauthenticated(
-            "Requête d'authentification incomplète. Relancez la connexion.",
-            raison="redirect_uri_absent",
+            "Requête d'authentification expirée. Relancez la connexion.",
+            raison="state_expire",
             action="relancer_authorize",
         )
-    return str(redirect_uri)
+    if not redirect_uri or not code_verifier:
+        raise unauthenticated(
+            "Requête d'authentification incomplète. Relancez la connexion.",
+            raison="flux_sso_incomplet",
+            action="relancer_authorize",
+        )
+    return RetourSSO(redirect_uri=str(redirect_uri), code_verifier=str(code_verifier))
 
 
 def ouvrir_session(request: Request, jeton: JetonSSO) -> SessionOuverte:
@@ -190,8 +244,8 @@ def ouvrir_session(request: Request, jeton: JetonSSO) -> SessionOuverte:
         db.execute(delete(SessionAdmin).where(SessionAdmin.expire_at <= maintenant))
         db.add(ligne)
 
-    cookie.pop(CLE_STATE, None)
-    cookie.pop(CLE_REDIRECT_URI, None)
+    for cle_flux in (CLE_STATE, CLE_CODE_VERIFIER, CLE_DEBUT_FLUX, CLE_REDIRECT_URI):
+        cookie.pop(cle_flux, None)
     cookie[CLE_SESSION] = cle
     return SessionOuverte.depuis_ligne(ligne, jeton.access_token, jeton.refresh_token)
 

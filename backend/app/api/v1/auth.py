@@ -139,11 +139,13 @@ async def login(
     redirect_uri = _redirect_uri()
     if liage:
         liaisons_compte.memoriser_liage_demande(request, liage)
-    state = session_satellite.demarrer_flux_sso(request, redirect_uri=redirect_uri)
+    flux = session_satellite.demarrer_flux_sso(request, redirect_uri=redirect_uri)
     # Mémorisé relatif : le callback l'absolutise. Une valeur refusée n'est pas mémorisée.
     request.session[session_satellite.CLE_SUIVANT] = _chemin_de_retour(suivant)
 
-    url = EticMembersClient().url_authorize(redirect_uri, state)
+    url = EticMembersClient().url_authorize(
+        redirect_uri, flux.state, code_verifier=flux.code_verifier
+    )
     return RedirectResponse(url, status_code=status.HTTP_302_FOUND)
 
 
@@ -161,21 +163,26 @@ async def callback(
 ) -> Response:
     """Vérifie le `state`, échange le code serveur-à-serveur, ouvre la session (AUTH-01).
 
-    Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide n'est
-    même pas soumis à ETIC Members.
+    Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide — ou
+    périmé — n'est même pas soumis à ETIC Members. L'échange présente le `code_verifier` PKCE
+    mémorisé avec lui.
 
     Quand le SSO a été lancé depuis la carte HubSpot, c'est **ici** que le liage se conclut :
     l'identité HubSpot déposée au login et le membre qui vient de s'authentifier sont enfin
     connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
-    HubSpot : on lui rend une page de retour, pas une redirection vers l'admin.
+    HubSpot : on lui rend une page de retour, pas une redirection vers l'admin. Le liage local
+    écrit, l'identifiant HubSpot est aussi inscrit chez ETIC Members avec le jeton du membre
+    (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne défait pas le liage local.
     """
     # Lu **avant** toute vérification : il décide de la forme de l'échec — page de retour
     # dans l'onglet ouvert depuis HubSpot, ou écran d'échec de l'admin.
     liage_demande = session_satellite.CLE_LIAGE in request.session
     try:
-        redirect_uri = session_satellite.verifier_state(request, state)
+        retour = session_satellite.verifier_state(request, state)
         destination = request.session.pop(session_satellite.CLE_SUIVANT, None)
-        jeton = await EticMembersClient().echanger_code(code, redirect_uri)
+        jeton = await EticMembersClient().echanger_code(
+            code, retour.redirect_uri, code_verifier=retour.code_verifier
+        )
     except AppError as erreur:
         if liage_demande:
             return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
@@ -185,12 +192,21 @@ async def callback(
 
     if liage_demande:
         try:
-            liaisons_compte.finaliser_liage(db, request=request, membre_id=jeton.member.id)
+            liaison = liaisons_compte.finaliser_liage(
+                db, request=request, membre_id=jeton.member.id
+            )
         except AppError as erreur:
             # Conflit d'association (`DATABASE.md` §4.6) : refusé, jamais écrasé. L'onglet
             # affiche la cause en clair — un JSON brut dans le navigateur n'aiderait personne.
             db.rollback()
             return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
+        if liaison is not None:
+            # Seul moment où ETIC Docs détient le jeton du membre pour ce besoin (§3.10).
+            await liaisons_compte.inscrire_liage_chez_etic_members(
+                access_token=jeton.access_token,
+                hubspot_user_id=liaison.hubspot_user_id,
+                membre_id=jeton.member.id,
+            )
         return _page_retour_liage(titre=TITRE_LIAGE_OK, message=MESSAGE_LIAGE_OK)
 
     return RedirectResponse(

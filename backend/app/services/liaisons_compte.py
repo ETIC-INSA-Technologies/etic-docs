@@ -16,17 +16,26 @@ Le jeton de liage est le seul lien entre les deux (voir `auth/liage_carte.py`).
 from __future__ import annotations
 
 import logging
+import re
+from typing import Final
 
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.auth import liage_carte
+from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
+from app.auth.etic_members import EticMembersClient
 from app.auth.hubspot_signature import extraire_identite_hubspot, verifier_requete_carte
 from app.auth.liaison import lier_par_sso
 from app.auth.session import consommer_liage, memoriser_liage
+from app.integrations.base import IntegrationError
 from app.models import LiaisonCompte
 
 logger = logging.getLogger(__name__)
+
+#: Forme d'un identifiant d'**utilisateur** HubSpot (le `userId` des requêtes signées) : des
+#: chiffres, et rien d'autre — ETIC Members refuse tout le reste en `422` (§3.10).
+_IDENTIFIANT_UTILISATEUR_HUBSPOT: Final = re.compile(r"[0-9]+")
 
 
 async def demarrer_liage(request: Request) -> str:
@@ -73,3 +82,65 @@ def finaliser_liage(db: Session, *, request: Request, membre_id: str) -> Liaison
     )
     logger.info("liage de carte finalisé au retour du SSO", extra={"membre_id": membre_id})
     return liaison
+
+
+async def inscrire_liage_chez_etic_members(
+    *, access_token: str, hubspot_user_id: str, membre_id: str
+) -> None:
+    """Quatrième temps : inscrire `hubspot_id` sur la fiche du membre (`PATCH /me`, §3.10).
+
+    Sans cette écriture, l'annuaire d'ETIC Members n'apprend jamais le lien, et le rapprochement
+    par `hubspot_id` (`auth/liaison.py`) ne trouve que les fiches saisies à la main — d'où le
+    repli par e-mail et son scope `eticmembers.directory.contact`.
+
+    **Au mieux, jamais bloquant** : la liaison locale est déjà écrite et reste valable. Chaque
+    refus est journalisé pour qu'un administrateur tranche — `409` (le membre porte déjà une
+    autre valeur, ou un autre membre porte celle-ci), `403` (scope
+    `eticmembers.directory.link` absent, compte fonctionnel, membre désactivé), `422` (format :
+    un défaut d'ETIC Docs), `401` (jeton du membre révoqué entre-temps : déconnexion d'ETIC
+    Members ou SSO désactivé sur l'application). Le jeton du membre n'est ni journalisé ni
+    conservé.
+    """
+    if not _IDENTIFIANT_UTILISATEUR_HUBSPOT.fullmatch(hubspot_user_id):
+        logger.warning(
+            "identifiant HubSpot non numérique : non inscrit chez ETIC Members",
+            extra={"service": SERVICE_ETIC_MEMBERS, "membre_id": membre_id},
+        )
+        return
+
+    try:
+        await EticMembersClient().inscrire_hubspot_id(access_token, hubspot_user_id)
+    except IntegrationError as exc:
+        champs = {
+            "service": SERVICE_ETIC_MEMBERS,
+            "membre_id": membre_id,
+            "statut_amont": exc.status,
+            "code_amont": exc.code,
+        }
+        if exc.status == 409:
+            logger.warning(
+                "liage HubSpot refusé par ETIC Members : conflit d'identifiant",
+                extra={**champs, "raison": exc.details.get("reason")},
+            )
+        elif exc.status == 403:
+            logger.warning(
+                "liage HubSpot refusé par ETIC Members : scope eticmembers.directory.link absent, "
+                "compte fonctionnel, membre désactivé ou application révoquée",
+                extra=champs,
+            )
+        elif exc.status == 401:
+            # Le jeton sort tout juste de l'échange : un 401 dit qu'il a été révoqué entre-temps
+            # (déconnexion d'ETIC Members, SSO désactivé) — ou, plus rarement, que les
+            # identifiants d'application sont refusés. Le code amont le dit dans le log.
+            logger.warning(
+                "liage HubSpot refusé par ETIC Members : jeton du membre refusé",
+                extra=champs,
+            )
+        else:
+            logger.error("inscription du liage HubSpot chez ETIC Members impossible", extra=champs)
+        return
+
+    logger.info(
+        "identifiant HubSpot inscrit chez ETIC Members",
+        extra={"service": SERVICE_ETIC_MEMBERS, "membre_id": membre_id},
+    )

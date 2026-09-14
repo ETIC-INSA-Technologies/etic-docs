@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -123,14 +124,19 @@ def test_auth01_logout_reussit_meme_sans_session(client) -> None:
 
 
 def test_auth01_login_redirige_vers_etic_members(client) -> None:
-    """AUTH-01 : `/auth/login` → 302 vers `/authorize` avec un `state` anti-CSRF."""
+    """AUTH-01 : `/auth/login` → 302 vers `/authorize` avec un `state` anti-CSRF.
+
+    Contrat 2.0 : l'URL d'autorisation est un endpoint de l'API (l'ancienne page de l'admin
+    n'existe plus) et le `state` fait 16 à 512 caractères (`422` sinon).
+    """
     reponse = client.get("/api/v1/auth/login", follow_redirects=False)
 
     assert reponse.status_code == 302
     destination = reponse.headers["location"]
-    assert destination.startswith("https://admin.members.test/authorize?")
-    assert "state=" in destination
-    assert "app=eticdocs" in destination
+    assert destination.startswith("https://auth.members.test/api/v1/auth/sso/authorize?")
+    parametres = httpx.URL(destination).params
+    assert 16 <= len(parametres["state"]) <= 512
+    assert parametres["app"] == "eticdocs"
     # Le secret d'application ne quitte jamais le backend (AUTH-01).
     assert "secret" not in destination.lower()
 

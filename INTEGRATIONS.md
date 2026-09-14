@@ -239,9 +239,18 @@ Points d'attention propres à ETIC Docs :
   `details.action = "relancer_authorize"`. Changer `ADMIN_BASE_URL` impose donc de mettre à jour la
   déclaration côté ETIC Members **avant** le déploiement (`README.md`, « Actions de configuration à
   réaliser hors dépôt », ligne 2).
-- **`state` obligatoire**, aléatoire, stocké en session, vérifié au callback (anti-CSRF).
+- **`state` obligatoire**, aléatoire (43 caractères, dans les 16–512 du contrat), stocké en
+  session, vérifié au callback (anti-CSRF), à usage unique et valable **10 min**.
+- **PKCE S256** (`AUTHENTICATION.md` §3.2, §3.3) : un `code_verifier` neuf par tentative, gardé
+  en session à côté du `state` et consommé avec lui ; seul le `code_challenge` part dans l'URL,
+  toujours avec `code_challenge_method=S256`. Un code intercepté ne s'échange pas sans le verifier.
+- **Jeton d'accès jamais décodé.** Depuis le contrat 2.0 il ne porte plus `email`, `given_name`
+  ni `family_name` ; ETIC Docs (backend, admin, carte) ne lit que les réponses JSON de
+  `/sso/token` et de l'introspection.
 - **Révocation par introspection à chaque requête**, pas par `exp`. Cache mémoire **30 s maximum**,
-  jamais au-delà de `exp` : ce cache **borne le délai de révocation** d'un membre désactivé.
+  jamais au-delà de `exp` : ce cache **borne le délai de révocation** d'un membre désactivé — ou
+  déconnecté d'ETIC Members, dont les jetons satellites sont rendus inactifs à l'introspection
+  suivante. Un `active: false` n'est gardé que 5 s.
 - **`{"active": false}`** → un rafraîchissement est tenté si la session porte un jeton de
   rafraîchissement, sinon (ou s'il est refusé) la session serveur est supprimée → `401
   unauthenticated`. L'introspection répond toujours `200` et n'est volontairement pas un oracle de
@@ -254,8 +263,29 @@ Points d'attention propres à ETIC Docs :
   jeton actif à un ancien membre, la décision appartient au satellite.
 - **Sobriété** : client HTTP partagé (keep-alive), un seul appel amont pour des requêtes
   concurrentes sur le même jeton, budget de 8 s par appel bloquant une requête utilisateur.
-- **URL d'autorisation** : `https://auth.etic-insa.com/api/v1/auth/sso/authorize` depuis le
-  contrat 1.3 — l'ancienne URL de l'admin ne fait plus que rediriger.
+- **URL d'autorisation** : `https://auth.etic-insa.com/api/v1/auth/sso/authorize` — la seule
+  depuis le contrat 2.0 ; l'ancienne page `https://admin.etic-insa.com/authorize` a été supprimée.
+- **Traduction des erreurs sur le code amont** (`error.code`, §7) : `invalid_grant` (échange ou
+  rafraîchissement) → `401 relancer_authorize` ; `invalid_request` (jeton ou code en query string
+  sur n'importe quelle route `/sso/*`, PKCE mal formé) → `502` + log `error`, jamais une
+  déconnexion ; `401` d'application (message uniforme : code inconnu ou secret faux) et `403
+  application_revoked` → `502` + alerte `critical` ; `403 member_disabled` à l'échange → `403`
+  « compte désactivé » ; `500 server_misconfigured` → `502` + alerte `critical`, session
+  conservée ; `rate_limited`, autre `5xx`, timeout → `502`, session conservée. Tant qu'ETIC
+  Members 1.x est en service, un `403 forbidden` « Compte désactivé. » vaut encore
+  `member_disabled` (compatibilité, à retirer après le déploiement d'ETIC Members 2.0).
+- **Limites de débit d'ETIC Members** (`AUTHENTICATION.md` §2.3, par IP / global par minute) :
+  `/sso/introspect` 600 / 3000, `/sso/token` et `/sso/revoke` 30 / 200, `/authz/permissions`
+  120 / 600. Toutes les instances d'ETIC Docs sortent par la même IP. Un `429` (`error.code =
+  "rate_limited"`, `details.retry_after_seconds`, en-tête `Retry-After`) est rejoué par
+  `integrations/base.py` en respectant `Retry-After` (plafonné à 60 s, dans le budget de 8 s des
+  appels bloquants), puis sort en `502` : **jamais** une déconnexion, la session est conservée.
+  L'échange de code et le rafraîchissement ne sont pas rejoués (usage unique). Le vrai levier
+  contre le `429` est la coalescence des introspections et leur cache.
+- **Rotation du secret d'application** : ETIC Members accepte l'ancien secret **24 h** après une
+  rotation (§2.1) — redéployer ETIC Docs avec le nouveau `ETIC_APP_SECRET` dans ce délai, ou
+  **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » (fuite) : ETIC Docs
+  reçoit alors des `401`, traduits en `502` + alerte `critical`.
 - **Prévoir `permissions: []`** : tout membre actif peut se connecter ; l'identité ne confère aucun
   droit. Les deux permissions d'ETIC Docs sont `eticdocs.manage` et `eticdocs.read` (AUTH-02), et
   elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs.
@@ -317,10 +347,12 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 > avec le code, pas avant** : le présenter comme conditionnel alors que le repli est inconditionnel
 > ferait échouer AUTH-04 en production.
 
-**Scope d'autorisation à rattacher à l'application** (`AUTHENTICATION.md` §4) :
+**Scopes d'autorisation et de liage à rattacher à l'application** (`AUTHENTICATION.md` §4,
+§3.10) :
 
 | Scope | Statut pour ETIC Docs | Justification |
 |---|---|---|
+| `eticmembers.directory.link` | **Requis** | Ouvre `PATCH /api/ext/v1/me`, appelé au retour du liage de carte (AUTH-05) avec le jeton du membre pour inscrire son identifiant d'utilisateur HubSpot dans l'annuaire. C'est ce qui rend le rapprochement par `hubspot_id` réel pour les liaisons à venir. Sans lui : `403` journalisé, le liage local aboutit quand même — comme pour un `409` (valeur déjà renseignée ou prise), un `403 member_disabled` ou un `401` (jeton révoqué entre l'échange et l'appel : déconnexion d'ETIC Members, SSO désactivé). |
 | `eticmembers.authz.read` | **Requis** | Ouvre `GET /api/ext/v1/authz/permissions`, **seule** source des droits d'une requête de carte (AUTH-06) : une requête `hubspot.fetch()` est signée mais ne porte ni cookie ni jeton utilisateur, alors que le `membre_id` est connu par la liaison. Sans ce scope, la route répond `403` et **toute** requête de carte échoue en `502` — il n'y a aucun repli. |
 
 Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
@@ -463,7 +495,7 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 | ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | 3 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
-| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**) | Début de projet | §2.4 |
+| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**). Depuis que chaque liage SSO l'inscrit (`PATCH /me`, §2.4), le champ se remplit de lui-même : à réévaluer une fois les membres actifs liés | Début de projet | §2.4 |
 | 5 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
 | 6 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
 | 7 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
@@ -475,3 +507,4 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 | Date | Changement |
 |---|---|
 | 2026-08-15 | Version initiale — Lot 1 : HubSpot (dispositif, scopes, signature v3, point à confirmer sur l'identité), ETIC Members (SSO, annuaire, scopes), Google Drive, abstraction signature, non-intégration Pennylane |
+| 2026-09-14 | Contrat ETIC Members `AUTHENTICATION.md` 2.0.0 : URL d'autorisation unique, PKCE, `state` à durée de vie courte, erreurs traduites sur le code amont, limites de débit, rotation du secret, `PATCH /me` au liage et scope `eticmembers.directory.link` |
