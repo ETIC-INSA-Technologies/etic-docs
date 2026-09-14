@@ -168,7 +168,7 @@ Variables (toutes documentées dans `.env.example`) :
 | `ADMIN_BASE_URL` | `https://docs.etic-insa.com` — base des liens profonds (HUB-05) |
 | `CORS_ORIGINS` | origines autorisées du front admin (CSV) |
 | `ETIC_MEMBERS_API` | `https://auth.etic-insa.com` |
-| `ETIC_MEMBERS_AUTHORIZE_URL` | `https://admin.etic-insa.com/authorize` |
+| `ETIC_MEMBERS_AUTHORIZE_URL` | `https://auth.etic-insa.com/api/v1/auth/sso/authorize` |
 | `ETIC_APP_CODE` | `eticdocs` |
 | `ETIC_APP_SECRET` | secret d'application ETIC Members — **jamais** côté navigateur |
 | `HUBSPOT_APP_SECRET` | secret client de l'app privée — vérification de signature v3 (AUTH-03) |
@@ -309,19 +309,46 @@ vers `ETIC_MEMBERS_AUTHORIZE_URL?app=…&redirect_uri=…&state=…` → `/api/v
 `state`, échange le code via `POST /api/ext/v1/sso/token` (serveur-à-serveur, en-têtes
 `X-Application-Code` / `X-Application-Secret`), puis ouvre **la session du satellite**.
 
-Session : `SessionMiddleware` Starlette, cookie `eticdocs_session`, `httponly=True`,
-`same_site="lax"`, `https_only=True` hors `dev`. Le jeton ETIC Members est stocké **côté session
-serveur**, jamais exposé au navigateur. Le secret d'application ne quitte jamais le backend.
+Session, en deux étages (`auth/session.py`) :
+
+- **Cookie** `eticdocs_session` (`SessionMiddleware` Starlette, `httponly=True`, `same_site="lax"`,
+  `https_only=True` hors `dev`, 12 h). Il est **signé, pas chiffré** — un décodage base64 en livre
+  le contenu : il ne porte donc que l'état transitoire du SSO (`state`, `redirect_uri`, chemin de
+  retour, liage en cours) et une **clé opaque** de 256 bits.
+- **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jeton d'accès et jeton de
+  rafraîchissement ETIC Members, **chiffrés au repos** (AES-256-GCM, clé dérivée de
+  `SESSION_SECRET` par HKDF, liée à la ligne), empreinte SHA-256 de la clé du cookie, échéances.
+  Clé neuve à chaque connexion ; sessions échues purgées à chaque ouverture ; durée absolue 12 h,
+  jamais prolongée. Le secret d'application ne quitte jamais le backend.
+
+Rafraîchissement (`AUTHENTICATION.md` §3.8) : **proactif**, 5 min avant l'échéance du jeton
+d'accès, ou après une introspection inactive si un jeton de rafraîchissement existe ; **sous
+verrou** par session (un seul processus uvicorn : verrou mémoire), la session relue sous verrou
+pour ne jamais représenter un jeton déjà consommé ; les deux jetons remplacés et validés dans une
+transaction propre. `invalid_grant` → session supprimée → 401. ETIC Members injoignable alors que
+le jeton vit encore → requête servie, rafraîchissement reporté.
 
 Révocation : par **introspection à chaque requête** (`POST /api/ext/v1/sso/introspect`), pas par
-`exp`. Cache mémoire **30 s maximum**, jamais au-delà de `exp` — ce cache borne le délai de
-révocation. `{"active": false}` → purge de la session → 401 `unauthenticated`.
+`exp`. Cache mémoire **30 s maximum**, jamais au-delà de `exp`, borné en taille — ce cache borne
+le délai de révocation. Des requêtes concurrentes qui manquent le cache partagent **un seul**
+appel amont. Un jeton actif émis pour une autre application (`app_code`) est traité comme
+inactif. Déconnexion : `POST /sso/revoke` (au mieux) puis suppression de la session serveur — un
+cookie copié avant ne rouvre rien. Statut : seul `active` passe, `alumni` et `disabled` sont
+refusés comme côté carte (`verifier_statut_membre`).
+
+Transport : un client HTTP **partagé** par base d'URL (`integrations/base.py::client_http_partage`,
+keep-alive 30 s, fermé au `lifespan`) ; identifiants d'application passés à chaque appel, jamais
+portés par le client. Les appels qui bloquent une requête utilisateur ont un **budget** de 8 s,
+nouvelles tentatives comprises : un `Retry-After` long rend un 502 immédiat. HTTPS exigé hors
+`dev` pour `ETIC_MEMBERS_API` et `ETIC_MEMBERS_AUTHORIZE_URL` (garde de démarrage).
 
 ```python
 # auth/etic_members.py
 class EticMembersClient:
     async def echanger_code(self, code: str, redirect_uri: str) -> JetonSSO: ...
-    async def introspecter(self, token: str) -> Introspection: ...   # cache 30 s
+    async def rafraichir(self, refresh_token: str) -> JetonSSO: ...  # non rejoué (rotation)
+    async def revoquer(self, refresh_token: str) -> None: ...        # déconnexion
+    async def introspecter(self, token: str) -> Introspection: ...   # cache 30 s, appel partagé
     async def officiers(self) -> Officiers: ...                      # AUTH-07 → délégué à integrations/annuaire.py
 
 # auth/deps.py
@@ -377,7 +404,8 @@ Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at
 > Cette route « dit quels droits a ce membre », pas « ce membre est bien celui qui vous parle » —
 > la documentation d'ETIC Members insiste sur ce point, et le confondre serait une faille.
 > Il n'y a **qu'un seul chemin** : une requête de carte ne porte jamais de jeton utilisateur, et
-> le jeton obtenu au liage n'est pas conservé (il expire en une heure, sans rafraîchissement).
+> le jeton obtenu au liage ne sert pas à la carte : le jeton de rafraîchissement continue la session
+> d'un utilisateur, il ne sert pas à lire ses droits en son absence (`AUTHENTICATION.md` §0, §4).
 > Cache mémoire de 30 s par membre, qui borne le délai de révocation comme le fait l'introspection
 > côté admin. Une panne sort en `502`, **jamais** en droits vides.
 

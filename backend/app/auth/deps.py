@@ -7,7 +7,8 @@ côté interface sont cosmétiques.
 Deux origines d'identité, une seule notion de droits :
 
 - `admin` — session du satellite ouverte par le SSO ETIC Members, validée par **introspection
-  à chaque requête** (la révocation passe par là, pas par `exp`).
+  à chaque requête** (la révocation passe par là, pas par `exp`) et prolongée par le jeton de
+  rafraîchissement, serveur-à-serveur, sans renvoyer l'utilisateur vers `/authorize`.
 - `carte` — requête `hubspot.fetch()` signée, dont l'**identité** vient de la signature et de
   la liaison de compte (AUTH-04/05), et les **droits** de `/authz/permissions` (AUTH-06).
   Les deux sont distincts : cette route ne dit pas qui parle, seulement ce que peut le membre.
@@ -18,7 +19,9 @@ source de vérité (NFR-05).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal
@@ -33,6 +36,7 @@ from app.core.db import get_db
 from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
     CODE_ACCOUNT_DISABLED,
+    CODE_UNAUTHENTICATED,
     AppError,
     forbidden,
     unauthenticated,
@@ -52,6 +56,7 @@ from .hubspot_signature import (
     verifier_requete_carte,
 )
 from .liaison import resoudre_liaison
+from .session import SessionOuverte
 
 logger = logging.getLogger(__name__)
 
@@ -217,33 +222,165 @@ def _principal_mock(request: Request, *, origine: Literal["admin", "carte"]) -> 
 
 
 # --------------------------------------------------------------------------------------
+# Statut du membre — une seule règle pour les deux surfaces
+# --------------------------------------------------------------------------------------
+
+
+def verifier_statut_membre(statut: str | None) -> None:
+    """Refuse tout membre qui n'est pas `active` (`ARCHITECTURE.md` §5.2, décision « statut »).
+
+    - `disabled` → `account_disabled` (403) : message « compte désactivé », pas une panne.
+    - `alumni` → `account_alumni` (403) : le contrat laisse la décision au satellite, et ETIC
+      Docs refuse — un ancien membre n'a pas vocation à agir sur les études d'ETIC. Code
+      distinct de `disabled`, parce que le message à afficher n'est pas le même.
+    - tout autre statut, ou aucun → refus : un statut inconnu ne vaut pas « actif ».
+
+    Appliquée à la carte (`/authz/permissions`) **et** à l'admin (introspection) : ETIC Members
+    rend un jeton actif à un `alumni`, et une règle tenue d'un seul côté ouvrait à un ancien
+    membre l'admin web qu'on lui refusait dans HubSpot.
+    """
+    if statut == STATUT_ACTIF:
+        return
+    if statut == STATUT_DESACTIVE:
+        raise AppError(
+            CODE_ACCOUNT_DISABLED,
+            MESSAGE_COMPTE_DESACTIVE,
+            http_status=403,
+            details={"statut": statut},
+        )
+    if statut == STATUT_ALUMNI:
+        raise AppError(
+            CODE_ACCOUNT_ALUMNI,
+            MESSAGE_COMPTE_ALUMNI,
+            http_status=403,
+            details={"statut": statut},
+        )
+    # Une évolution d'ETIC Members se voit dans les logs, pas dans des droits supposés.
+    logger.error(
+        "statut de membre hors contrat",
+        extra={"service": "etic_members", "statut": statut},
+    )
+    raise forbidden(MESSAGE_PERMISSION, raison="statut_inconnu")
+
+
+# --------------------------------------------------------------------------------------
 # AUTH-01 — session admin
 # --------------------------------------------------------------------------------------
+
+#: Un verrou par session serveur, le temps d'un rafraîchissement. Références faibles : un verrou
+#: disparaît dès que plus aucune requête ne l'attend, la table ne grossit pas. Le processus est
+#: unique (un seul worker uvicorn, `backend/Dockerfile`) : un verrou mémoire suffit.
+_verrous_rafraichissement: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def _verrou_rafraichissement(cle_hash: str) -> asyncio.Lock:
+    verrou = _verrous_rafraichissement.get(cle_hash)
+    if verrou is None:
+        verrou = asyncio.Lock()
+        _verrous_rafraichissement[cle_hash] = verrou
+    return verrou
+
+
+def _session_fermee(request: Request, session: SessionOuverte, *, raison: str) -> AppError:
+    """Supprime la session serveur et le cookie ; rend le `401` qui renvoie vers `/authorize`."""
+    session_satellite.supprimer_session(session.cle_hash)
+    session_satellite.purger_session(request)
+    return unauthenticated(MESSAGE_SESSION_EXPIREE, raison=raison, action="relancer_authorize")
+
+
+async def _rafraichir(
+    request: Request, session: SessionOuverte, client: EticMembersClient
+) -> SessionOuverte:
+    """Rafraîchit **une seule fois**, sous verrou, les jetons d'une session (§3.8).
+
+    Deux requêtes concurrentes d'un même onglet arrivent souvent ensemble au moment où le jeton
+    échoit. La première rafraîchit ; la seconde, qui attendait le verrou, relit la session et y
+    trouve un jeton de rafraîchissement différent de celui qu'elle détenait : elle repart avec
+    les nouveaux jetons, sans présenter à ETIC Members un jeton déjà consommé — ce qu'il
+    traiterait comme un vol, en révoquant toute la chaîne.
+    """
+    async with _verrou_rafraichissement(session.cle_hash):
+        actuelle = session_satellite.relire_session(session.cle_hash)
+        if actuelle is None:
+            session_satellite.purger_session(request)
+            raise unauthenticated(
+                MESSAGE_SESSION_EXPIREE, raison="session_absente", action="relancer_authorize"
+            )
+        if actuelle.jeton_rafraichissement != session.jeton_rafraichissement:
+            return actuelle
+        if not actuelle.jeton_rafraichissement:
+            return actuelle
+
+        try:
+            jeton = await client.rafraichir(actuelle.jeton_rafraichissement)
+        except AppError as erreur:
+            if erreur.code == CODE_UNAUTHENTICATED:
+                # `invalid_grant` : chaîne révoquée, membre désactivé ou déconnecté d'ETIC Members.
+                raise _session_fermee(request, actuelle, raison="rafraichissement_refuse") from None
+            raise
+
+        if jeton.member.id != actuelle.membre_id:
+            # Hors contrat : un rafraîchissement ne change pas de membre. On n'en devine rien.
+            logger.error(
+                "rafraîchissement rendu pour un autre membre", extra={"service": "etic_members"}
+            )
+            raise _session_fermee(request, actuelle, raison="rafraichissement_incoherent")
+
+        nouvelle = session_satellite.enregistrer_rafraichissement(actuelle, jeton)
+        client.oublier_jeton(actuelle.jeton_acces)
+        return nouvelle
 
 
 async def get_principal(request: Request) -> Principal:
     """Résout le principal depuis la session admin, par **introspection** (AUTH-01).
 
-    `{"active": false}` (jeton expiré, révoqué, membre désactivé, app révoquée…) purge la
-    session et donne un `401 unauthenticated` : le front repasse par `/authorize`.
+    Séquence :
+    1. session serveur désignée par le cookie — absente : `401` ; échue : révoquée, `401` ;
+    2. jeton d'accès proche de son échéance : **rafraîchi** d'abord, de façon proactive ;
+    3. introspection (cache 30 s). `{"active": false}` avec un jeton de rafraîchissement encore
+       valable : un rafraîchissement est tenté, puis une seconde introspection (§7) ; sinon la
+       session est fermée et le `401` renvoie le front vers `/authorize` ;
+    4. statut du membre : seul `active` passe (`verifier_statut_membre`).
     """
     if mode_mock_actif():
         mock = _principal_mock(request, origine="admin")
         if mock is not None:
             return mock
 
-    jeton = session_satellite.jeton_session(request)
-    if not jeton:
+    session = session_satellite.lire_session(request)
+    if session is None:
         raise unauthenticated(MESSAGE_NON_AUTHENTIFIE, raison="session_absente")
 
-    introspection = await EticMembersClient().introspecter(jeton)
-    if not introspection.active:
-        session_satellite.purger_session(request)
+    client = EticMembersClient()
+    if session.echue:
+        await session_satellite.fermer_session(request, session, client)
         raise unauthenticated(
-            MESSAGE_SESSION_EXPIREE,
-            raison="token_inactif",
-            action="relancer_authorize",
+            MESSAGE_SESSION_EXPIREE, raison="session_echue", action="relancer_authorize"
         )
+
+    rafraichie = False
+    if session.a_rafraichir:
+        try:
+            session = await _rafraichir(request, session, client)
+            rafraichie = True
+        except AppError as erreur:
+            # ETIC Members injoignable alors que le jeton vit encore : la marge de 5 min sert
+            # précisément à ne pas couper l'utilisateur. La requête suivante retentera.
+            if erreur.http_status != 502 or session.acces_expire:
+                raise
+            logger.warning("rafraîchissement proactif reporté", extra={"service": "etic_members"})
+
+    introspection = await client.introspecter(session.jeton_acces)
+    if not introspection.active and session.jeton_rafraichissement and not rafraichie:
+        session = await _rafraichir(request, session, client)
+        introspection = await client.introspecter(session.jeton_acces)
+
+    if not introspection.active:
+        raise _session_fermee(request, session, raison="token_inactif")
+
+    verifier_statut_membre(introspection.status)
     return _principal_depuis_introspection(introspection)
 
 
@@ -259,8 +396,9 @@ async def resoudre_droits_carte(membre_id: str) -> tuple[frozenset[str], bool]:
     c'est la liaison de compte qui donne le `membre_id`. Les droits viennent donc de
     `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4), qui ne demande que les deux
     en-têtes d'application. Il n'y a **qu'un seul chemin** : il n'existe pas de requête de
-    carte porteuse d'un jeton, et le jeton obtenu au liage n'est pas conservé — il expire en
-    une heure et ETIC Members ne le rafraîchit pas.
+    carte porteuse d'un jeton, et le jeton obtenu au liage n'est pas conservé — le jeton de
+    rafraîchissement sert à continuer la session d'un utilisateur, pas à lire ses droits en
+    son absence (§0, §4).
 
     Séparation à ne pas perdre de vue : cette route **n'authentifie personne**. L'identité
     vient de la signature HubSpot et de la liaison ; les droits viennent d'ici. Les deux sont
@@ -269,45 +407,13 @@ async def resoudre_droits_carte(membre_id: str) -> tuple[frozenset[str], bool]:
     Le `status` fait partie du contrat, ce qui évite un second appel : le rapprochement
     automatique interroge l'annuaire avec `status="all"` (`integrations/annuaire.py`), donc un
     membre `disabled` ou `alumni` **peut** se retrouver lié — il est refusé ici, à sa première
-    requête, avec un code d'erreur que la carte sait afficher.
-
-    Un `alumni` est **refusé** : le contrat laisse la décision au satellite, et un ancien
-    membre n'a pas vocation à agir sur les études d'ETIC. Décision écrite dans
-    `ARCHITECTURE.md` §5.
+    requête, avec un code d'erreur que la carte sait afficher (`verifier_statut_membre`).
 
     Aucun repli permissif : une panne sort en `502` (levé par le client), jamais en droits
     vides — « service indisponible » et « aucun droit » ne doivent pas se confondre.
     """
     droits = await EticMembersClient().droits_membre(membre_id)
-
-    if droits.status == STATUT_DESACTIVE:
-        # `200` avec `permissions: []` côté contrat, pas une erreur : c'est ici qu'on en fait
-        # un refus lisible, pour que la carte dise « compte désactivé » et non « permission
-        # insuffisante » — ni, pire, un écran qui ressemble à une panne.
-        raise AppError(
-            CODE_ACCOUNT_DISABLED,
-            MESSAGE_COMPTE_DESACTIVE,
-            http_status=403,
-            details={"statut": droits.status},
-        )
-
-    if droits.status == STATUT_ALUMNI:
-        raise AppError(
-            CODE_ACCOUNT_ALUMNI,
-            MESSAGE_COMPTE_ALUMNI,
-            http_status=403,
-            details={"statut": droits.status},
-        )
-
-    if droits.status != STATUT_ACTIF:
-        # Statut hors des trois valeurs du contrat : on refuse plutôt que de supposer qu'un
-        # statut inconnu vaut « actif ». Une évolution d'ETIC Members se voit dans les logs.
-        logger.error(
-            "statut de membre hors contrat sur /authz/permissions",
-            extra={"service": "etic_members", "statut": droits.status},
-        )
-        raise forbidden(MESSAGE_PERMISSION, raison="statut_inconnu")
-
+    verifier_statut_membre(droits.status)
     return droits.permissions, droits.is_superadmin
 
 

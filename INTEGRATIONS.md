@@ -242,9 +242,20 @@ Points d'attention propres à ETIC Docs :
 - **`state` obligatoire**, aléatoire, stocké en session, vérifié au callback (anti-CSRF).
 - **Révocation par introspection à chaque requête**, pas par `exp`. Cache mémoire **30 s maximum**,
   jamais au-delà de `exp` : ce cache **borne le délai de révocation** d'un membre désactivé.
-- **`{"active": false}`** → purge de la session → `401 unauthenticated`. L'introspection répond
-  toujours `200` et n'est volontairement pas un oracle de validité : ne pas essayer d'en déduire la
-  cause.
+- **`{"active": false}`** → un rafraîchissement est tenté si la session porte un jeton de
+  rafraîchissement, sinon (ou s'il est refusé) la session serveur est supprimée → `401
+  unauthenticated`. L'introspection répond toujours `200` et n'est volontairement pas un oracle de
+  validité : ne pas essayer d'en déduire la cause.
+- **Jetons côté serveur uniquement** (`AUTHENTICATION.md` §3.3, §6) : table `sessions_admin`,
+  chiffrés au repos ; le cookie `eticdocs_session` n'en contient aucun — il est signé, pas chiffré.
+- **Rafraîchissement proactif** 5 min avant l'échéance, sous verrou, une seule fois par jeton
+  (§3.8) ; **révocation** du jeton de rafraîchissement à la déconnexion (§3.9).
+- **`alumni` refusé** (`account_alumni`, 403) côté admin comme côté carte : ETIC Members rend un
+  jeton actif à un ancien membre, la décision appartient au satellite.
+- **Sobriété** : client HTTP partagé (keep-alive), un seul appel amont pour des requêtes
+  concurrentes sur le même jeton, budget de 8 s par appel bloquant une requête utilisateur.
+- **URL d'autorisation** : `https://auth.etic-insa.com/api/v1/auth/sso/authorize` depuis le
+  contrat 1.3 — l'ancienne URL de l'admin ne fait plus que rediriger.
 - **Prévoir `permissions: []`** : tout membre actif peut se connecter ; l'identité ne confère aucun
   droit. Les deux permissions d'ETIC Docs sont `eticdocs.manage` et `eticdocs.read` (AUTH-02), et
   elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs.
@@ -262,7 +273,8 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 ```
 
 - **Aucun `Authorization`** n'est envoyé : c'est toute la raison d'être de cette route, et le
-  jeton obtenu au liage n'est pas conservé (il expire en une heure, sans rafraîchissement).
+  jeton obtenu au liage ne sert pas ici : le jeton de rafraîchissement continue la session d'un
+  utilisateur présent, il ne sert pas à lire ses droits en son absence (`AUTHENTICATION.md` §4).
 - **Cette route n'authentifie personne.** Elle dit quels droits a ce membre, pas que c'est bien
   lui qui parle. L'identité vient de la signature HubSpot et de la liaison ; les droits viennent
   d'ici. Les deux sont distincts, et les confondre serait une faille, pas un raccourci.

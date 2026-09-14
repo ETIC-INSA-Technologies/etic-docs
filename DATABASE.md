@@ -97,9 +97,15 @@ erDiagram
         text cle PK
         jsonb valeur
     }
+    SESSIONS_ADMIN {
+        bigint id PK
+        text cle_hash UK
+        text membre_id
+        timestamptz expire_at
+    }
 ```
 
-`liaisons_compte`, `evenements_audit` et `parametres` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
+`liaisons_compte`, `evenements_audit`, `parametres` et `sessions_admin` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
 
 Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnées, références et JSON d'étude ; le Drive partagé « ETIC Docs » porte les fichiers (INT-04). Aucune table ne comporte de colonne de contenu binaire.
 
@@ -246,7 +252,25 @@ Paramètres applicatifs persistés (ADM-04).
 
 Au plus **un épisode ouvert** par nature et par transaction : index unique **partiel** `uq_incoherences_ouverte (nature, hubspot_deal_id) WHERE levee_at IS NULL`. C'est la base qui tranche entre deux vérifications concurrentes.
 
-### 4.10 `alembic_version`
+### 4.10 `sessions_admin`
+
+Session serveur de l'admin web ouverte par le SSO ETIC Members (AUTH-01, `ARCHITECTURE.md` §5.1). Le cookie `eticdocs_session` ne porte qu'une clé opaque ; les jetons vivent ici.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `cle_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la clé du cookie — jamais la clé elle-même |
+| `membre_id` | `text` | `NOT NULL` | Membre ETIC Members authentifié |
+| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `SESSION_SECRET`, `cle_hash` authentifié) |
+| `jeton_rafraichissement_chiffre` | `text` | `NULL` | Jeton de rafraîchissement, même chiffrement ; `NULL` face à un ETIC Members antérieur au contrat 1.2 |
+| `acces_expire_at` | `timestamptz` | `NOT NULL` | Échéance du jeton d'accès — déclenche le rafraîchissement proactif |
+| `expire_at` | `timestamptz` | `NOT NULL` | Fin absolue de la session (12 h au plus), jamais prolongée |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Dernier rafraîchissement |
+
+Cycle de vie : ligne créée au callback SSO, jetons remplacés à chaque rafraîchissement, ligne supprimée à la déconnexion, à un rafraîchissement refusé, ou purgée à la connexion suivante d'un utilisateur une fois `expire_at` passé. **Minimisation (NFR-05)** : ni e-mail, ni nom, ni permission. Les jetons sont chiffrés parce que la base est sauvegardée par un service tiers (§1) et qu'un jeton de rafraîchissement vaut 30 jours côté ETIC Members.
+
+### 4.11 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
 
@@ -281,6 +305,8 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `evenements_audit` | `ix_evenements_audit_cible` | B-tree composite (`cible_type`, `cible_id`) | Historique d'une entité |
 | `evenements_audit` | `ix_evenements_audit_horodatage` | B-tree | Consultation chronologique |
 | `evenements_audit` | `ix_evenements_audit_correlation_id` | B-tree | Suivi de bout en bout d'une requête (NFR-08) |
+| `sessions_admin` | `uq_sessions_admin_cle_hash` | unique B-tree | Résolution de la session à chaque requête de l'admin |
+| `sessions_admin` | `ix_sessions_admin_expire_at` | B-tree | Purge des sessions échues |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
 
@@ -344,7 +370,7 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 |---|---|---|---|
 | Identifiants de contacts HubSpot | `etudes_json.payload` (bloc Personnes) | Rattacher intervenants et clients à l'étude ; requêtes ultérieures | Référence pseudonymisée — aucune réplication des fiches CRM (nom, email, téléphone restent dans HubSpot) |
 | `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul ; email de rapprochement **non persisté** |
-| `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id` | Droits et traçabilité des actions | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
+| `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id`, `sessions_admin` | Droits, traçabilité des actions, session de l'admin | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
 | Noms de fichiers | `documents.nom_fichier` | Identification des documents | Peut contenir des noms de personnes selon les conventions de nommage — pris en compte par la procédure d'effacement |
 | Nom de transaction cité | `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Dire quoi corriger dans HubSpot | Nom de transaction borné à 120 caractères — donnée commerciale, pas personnelle, sauf si le nom de la transaction contient un nom de personne |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
@@ -384,5 +410,6 @@ Renvois vers `CAHIER_DES_CHARGES.md` §15 — le schéma v1 reste neutre tant qu
 | 2026-08-14 | *(initiale)* | Schéma v1 — Lot 1 : `etudes`, `etudes_json`, `types_document`, `balises`, `documents`, `liaisons_compte`, `evenements_audit`, `parametres` |
 | 2026-08-15 | `0001` → `0002` (tête) | Révision initiale implémentée : `0001_initial` crée les huit tables de §4 et tous les index de §5 (dont les trois index PostgreSQL sur `payload` en SQL explicite) ; `0002_seed_types_document` charge le référentiel de §7 (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`) en *create-only* |
 | 2026-08-15 | `0001` (droits) | §9 : le `REVOKE UPDATE, DELETE, TRUNCATE` + `GRANT SELECT, INSERT` sur `evenements_audit` pour `eticdocs_app` est porté par `0001_initial` (dialecte PostgreSQL uniquement, tolérant à l'absence du rôle avec avertissement). Aucun changement de schéma. `0002` sait en outre s'émettre en SQL hors-ligne (`alembic upgrade head --sql`) en conservant la sémantique *create-only* |
-| 2026-09-13 | `0003` (tête) | §5.1.1 du cahier (décision §15.6) : `etudes.type_contrat` et `etudes.convention_cadre_id`, `CHECK` de forme de `numero` élargi aux bons de commande, table `incoherences` et son index unique partiel. Lignes existantes typées `CE`. **Exercée sur PostgreSQL 17** : `upgrade`, `downgrade`, `upgrade`, contraintes vérifiées par insertion, `alembic check` sans dérive hors écarts documentés de `0001` |
+| 2026-09-13 | `0003` | §5.1.1 du cahier (décision §15.6) : `etudes.type_contrat` et `etudes.convention_cadre_id`, `CHECK` de forme de `numero` élargi aux bons de commande, table `incoherences` et son index unique partiel. Lignes existantes typées `CE`. **Exercée sur PostgreSQL 17** : `upgrade`, `downgrade`, `upgrade`, contraintes vérifiées par insertion, `alembic check` sans dérive hors écarts documentés de `0001` |
+| 2026-09-14 | `0004` (tête) | Table `sessions_admin` (§4.10) : les jetons ETIC Members quittent le cookie, qui était signé mais pas chiffré, pour une session serveur chiffrée au repos — prérequis des jetons de rafraîchissement du contrat 1.2. Aucune donnée migrée : chaque utilisateur se reconnecte une fois |
 | 2026-08-30 | *(inchangée)* | §1 : la base `eticdocs` est provisionnée sur **ETIC Data** (PostgreSQL 18, `etic-data-cb7s2d:5432`) avec ses deux rôles et `ALTER DEFAULT PRIVILEGES` owner→app ; sauvegardes assurées par le service backup d'ETIC Members. Aucun changement de schéma |

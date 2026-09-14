@@ -3,9 +3,10 @@
 Contrat de référence : `docs/etic-members/AUTHENTICATION.md`. Rien n'en est dupliqué ni
 deviné ici — le protocole vit dans `auth/etic_members.py`, la session dans `auth/session.py`.
 
-Ce routeur ne fait que trois choses : rediriger, échanger, exposer. Ce qu'il ne fait
-**jamais** : renvoyer le jeton ETIC Members au navigateur, exposer le secret d'application,
-ou décider d'un droit — les droits viennent de l'introspection, à chaque requête.
+Ce routeur ne fait que quatre choses : rediriger, échanger, exposer, fermer. Ce qu'il ne fait
+**jamais** : renvoyer un jeton ETIC Members au navigateur — ni dans une réponse, ni dans le
+cookie —, exposer le secret d'application, ou décider d'un droit — les droits viennent de
+l'introspection, à chaque requête.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from app.services import liaisons_compte
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-#: Chemin du callback côté backend. `AUTHENTICATION.md` §5 exige que le `redirect_uri`
+#: Chemin du callback côté backend. `AUTHENTICATION.md` §6 exige que le `redirect_uri`
 #: envoyé à `/authorize` et celui envoyé à `/sso/token` soient identiques **octet pour
 #: octet** : il est donc construit ici une fois, puis rejoué depuis la session.
 CHEMIN_CALLBACK = "/api/v1/auth/callback"
@@ -140,7 +141,7 @@ async def login(
         liaisons_compte.memoriser_liage_demande(request, liage)
     state = session_satellite.demarrer_flux_sso(request, redirect_uri=redirect_uri)
     # Mémorisé relatif : le callback l'absolutise. Une valeur refusée n'est pas mémorisée.
-    request.session["sso_suivant"] = _chemin_de_retour(suivant)
+    request.session[session_satellite.CLE_SUIVANT] = _chemin_de_retour(suivant)
 
     url = EticMembersClient().url_authorize(redirect_uri, state)
     return RedirectResponse(url, status_code=status.HTTP_302_FOUND)
@@ -173,14 +174,14 @@ async def callback(
     liage_demande = session_satellite.CLE_LIAGE in request.session
     try:
         redirect_uri = session_satellite.verifier_state(request, state)
-        destination = request.session.pop("sso_suivant", None)
+        destination = request.session.pop(session_satellite.CLE_SUIVANT, None)
         jeton = await EticMembersClient().echanger_code(code, redirect_uri)
     except AppError as erreur:
         if liage_demande:
             return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
         return _page_echec_connexion(erreur)
 
-    session_satellite.ouvrir_session(request, jeton=jeton.access_token, membre_id=jeton.member.id)
+    session_satellite.ouvrir_session(request, jeton)
 
     if liage_demande:
         try:
@@ -216,11 +217,18 @@ async def me(principal: Annotated[Principal, Depends(get_principal)]) -> MeOut:
 
 @router.post("/logout", summary="Ferme la session du satellite")
 async def logout(request: Request) -> OkResponse:
-    """Purge la session locale.
+    """Ferme la session : révocation du jeton de rafraîchissement, session serveur supprimée.
 
     Sans garde d'authentification : se déconnecter d'une session déjà expirée doit réussir,
-    pas renvoyer 401. La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un
-    satellite, il ne déconnecte pas l'utilisateur du SSO central.
+    pas renvoyer 401. La révocation (`AUTHENTICATION.md` §3.9) est au mieux — une panne d'ETIC
+    Members n'empêche pas de se déconnecter —, la suppression de la session serveur, elle, est
+    certaine : un cookie copié avant la déconnexion ne rouvre plus rien.
+
+    La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un satellite, il ne
+    déconnecte pas l'utilisateur du SSO central.
     """
+    session = session_satellite.lire_session(request)
+    if session is not None:
+        await session_satellite.fermer_session(request, session, EticMembersClient())
     session_satellite.purger_session(request)
     return OkResponse()

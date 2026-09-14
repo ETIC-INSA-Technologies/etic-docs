@@ -84,11 +84,15 @@ export interface paths {
         put?: never;
         /**
          * Ferme la session du satellite
-         * @description Purge la session locale.
+         * @description Ferme la session : révocation du jeton de rafraîchissement, session serveur supprimée.
          *
          *     Sans garde d'authentification : se déconnecter d'une session déjà expirée doit réussir,
-         *     pas renvoyer 401. La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un
-         *     satellite, il ne déconnecte pas l'utilisateur du SSO central.
+         *     pas renvoyer 401. La révocation (`AUTHENTICATION.md` §3.9) est au mieux — une panne d'ETIC
+         *     Members n'empêche pas de se déconnecter —, la suppression de la session serveur, elle, est
+         *     certaine : un cookie copié avant la déconnexion ne rouvre plus rien.
+         *
+         *     La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un satellite, il ne
+         *     déconnecte pas l'utilisateur du SSO central.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;

@@ -613,6 +613,7 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 12 | ~~Intégrer la base `eticdocs` au dispositif de sauvegarde~~ — **fait** : `eticdocs` est dans le périmètre du service backup d'ETIC Members (`BACKUP_DATABASES`), qui couvre toute l'instance ETIC Data | ETIC Members / ETIC Data | DEP-03 |
 | 13 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
 | 14 | Déclarer les **quatre jobs de la CI** comme *required status checks* sur `main` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
+| 15 | Mettre à jour **`ETIC_MEMBERS_AUTHORIZE_URL`** dans l'environnement déployé : `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (contrat ETIC Members 1.3 — l'ancienne URL de l'admin redirige encore une version, puis disparaît) | Dokploy → variables d'environnement de `api` | SSO fonctionnel après la prochaine version d'ETIC Members |
 
 ---
 

@@ -28,6 +28,8 @@ dependencies = [
   # Signature du cookie de session Starlette (SessionMiddleware) — dependance implicite de
   # Starlette, declaree explicitement parce que c'est nous qui l'utilisons (AUTH-01).
   "itsdangerous>=2.2,<3",
+  # Chiffrement AES-GCM des jetons ETIC Members en base (sessions_admin, AUTH-01).
+  "cryptography>=45,<51",
   # Parsing multipart : import de documents (ADM-02).
   "python-multipart>=0.0.20,<0.1",
   "google-api-python-client>=2.198,<3",

@@ -21,6 +21,7 @@ métier : une erreur de contrat ne guérit pas en la répétant, et rejouer une 
 
 from __future__ import annotations
 
+import asyncio
 import email.utils
 import logging
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ from tenacity import (
     RetryCallState,
     retry_if_exception_type,
     stop_after_attempt,
+    stop_before_delay,
     wait_exponential_jitter,
 )
 
@@ -47,6 +49,12 @@ MAX_RETRIES_DEFAUT: Final[int] = 2
 
 #: Plafond appliqué à un `Retry-After` : un tiers ne doit pas pouvoir immobiliser un worker.
 PLAFOND_RETRY_AFTER_SECONDES: Final[float] = 60.0
+
+#: Durée pendant laquelle une connexion inactive du pool est gardée ouverte. Le défaut de httpx
+#: (5 s) est plus court que l'intervalle entre deux clics d'un utilisateur : chaque appel
+#: repayait une poignée de main TCP + TLS. 30 s reste sous le délai d'inactivité des proxys
+#: usuels (Traefik : 180 s), qui ne ferment donc pas la connexion sous nos pieds.
+KEEPALIVE_SECONDES: Final[float] = 30.0
 
 #: Noms de service utilisés dans les logs et dans `IntegrationError.service` (NFR-08).
 SERVICE_HUBSPOT: Final[str] = "hubspot"
@@ -144,7 +152,51 @@ def client_http(
         headers=entetes,
         timeout=httpx.Timeout(delai),
         follow_redirects=False,
+        limits=httpx.Limits(keepalive_expiry=KEEPALIVE_SECONDES),
     )
+
+
+# Clients partagés, un par base d'URL, rattachés à la boucle d'événements qui les a créés : un
+# `AsyncClient` et son pool ne peuvent pas changer de boucle. En production il n'y en a qu'une ;
+# la suite de tests en ouvre plusieurs, et un changement de boucle repart simplement de zéro.
+_boucle_clients_partages: asyncio.AbstractEventLoop | None = None
+_clients_partages: dict[str, httpx.AsyncClient] = {}
+
+
+def client_http_partage(base_url: str) -> httpx.AsyncClient:
+    """Client **longue durée** pour un service appelé à chaque requête — ne pas le fermer.
+
+    `client_http` ouvre un pool neuf à chaque appel, donc une connexion TCP + une poignée de main
+    TLS par appel sortant. C'est acceptable pour un appel ponctuel (Drive, HubSpot), pas pour
+    ETIC Members, sollicité à chaque requête de l'admin (introspection) et de la carte (droits) :
+    ce client réutilise ses connexions (keep-alive) d'un appel à l'autre.
+
+    Il ne porte **aucun en-tête d'authentification** : un client partagé entre plusieurs appelants
+    ne doit pas pouvoir prêter les identifiants de l'un à l'autre. Chaque appel passe les siens
+    (`appeler_json(..., headers=...)`). Fermeture : `fermer_clients_partages()`, au `lifespan`.
+    """
+    global _boucle_clients_partages
+    boucle = asyncio.get_running_loop()
+    if boucle is not _boucle_clients_partages:
+        # Les clients d'une boucle disparue ne peuvent plus être fermés proprement : on les
+        # abandonne. Cela n'arrive qu'entre deux tests.
+        _clients_partages.clear()
+        _boucle_clients_partages = boucle
+    client = _clients_partages.get(base_url)
+    if client is None or client.is_closed:
+        client = client_http(base_url)
+        _clients_partages[base_url] = client
+    return client
+
+
+async def fermer_clients_partages() -> None:
+    """Ferme les clients partagés (arrêt de l'application) — sans effet s'il n'y en a aucun."""
+    global _boucle_clients_partages
+    clients = list(_clients_partages.values())
+    _clients_partages.clear()
+    _boucle_clients_partages = None
+    for client in clients:
+        await client.aclose()
 
 
 class _ErreurReessayable(Exception):  # noqa: N818 — nommage métier en français (ARCHITECTURE.md §3.1)
@@ -288,6 +340,7 @@ async def appeler_json(
     *,
     service: str,
     rejouable: bool = True,
+    budget_secondes: float | None = None,
     **kw: Any,
 ) -> Any:
     """Appel JSON sortant avec retries bornés — point de passage unique (NFR-06, NFR-07).
@@ -302,6 +355,13 @@ async def appeler_json(
     un timeout après consommation suivi d'un rejeu ne peut produire qu'un `invalid_grant`, en
     masquant la vraie cause et en gaspillant une seconde chance. Un tel appel échoue une fois,
     proprement, et c'est l'utilisateur qui relance le flux.
+
+    `budget_secondes` borne la durée **totale** des nouvelles tentatives, attentes comprises :
+    aucune tentative n'est lancée si l'attente qui la précède dépasserait le budget. C'est ce
+    qu'il faut à un appel qui bloque une requête utilisateur (introspection, droits) : sans
+    budget, un `429` porteur de `Retry-After: 60` immobilisait la requête une minute par
+    tentative, bien au-delà du délai après lequel le navigateur abandonne. Mieux vaut un `502`
+    lisible tout de suite.
     """
     correlation_id = get_correlation_id()
     if correlation_id:
@@ -311,9 +371,12 @@ async def appeler_json(
         kw["headers"] = entetes
 
     tentatives = 1 + max_retries_externe() if rejouable else 1
+    arret = stop_after_attempt(tentatives)
+    if budget_secondes is not None:
+        arret = arret | stop_before_delay(budget_secondes)
     try:
         async for tentative in AsyncRetrying(
-            stop=stop_after_attempt(tentatives),
+            stop=arret,
             wait=_attente,
             retry=retry_if_exception_type(_ErreurReessayable),
             before_sleep=lambda etat: _journaliser(

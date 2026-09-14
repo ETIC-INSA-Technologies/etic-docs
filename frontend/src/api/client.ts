@@ -6,8 +6,9 @@
  *
  * Authentification — `credentials: "include"` : la session est portée par un
  * cookie httpOnly `eticdocs_session` posé par le backend (ARCHITECTURE.md
- * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : le jeton SSO
- * ETIC Members reste côté session serveur et ne touche jamais le navigateur.
+ * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : les jetons SSO
+ * ETIC Members restent en base côté serveur ; le cookie ne porte qu'une clé
+ * de session opaque.
  * Il n'y a donc pas d'en-tête `Authorization` à construire ici — c'est
  * volontaire, ne pas en rajouter.
  */

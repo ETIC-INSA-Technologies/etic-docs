@@ -8,7 +8,6 @@ tous les endpoints metier. `/health` est monte a la racine (DEP-01).
 from __future__ import annotations
 
 import logging
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Final
@@ -21,7 +20,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
-from app.core.config import Settings, check_startup_configuration, get_settings
+from app.auth.session import DUREE_SESSION_SECONDES, secret_session
+from app.core.config import check_startup_configuration, get_settings
 from app.core.errors import (
     CODE_PAYLOAD_TOO_LARGE,
     AppError,
@@ -30,7 +30,11 @@ from app.core.errors import (
     reponse_erreur,
 )
 from app.core.logging import CorrelationIdMiddleware, configure_logging
-from app.integrations.base import IntegrationError, traduire_en_app_error
+from app.integrations.base import (
+    IntegrationError,
+    fermer_clients_partages,
+    traduire_en_app_error,
+)
 from app.schemas.common import REPONSES_ERREUR, HealthOut
 
 logger = logging.getLogger(__name__)
@@ -41,12 +45,6 @@ logger = logging.getLogger(__name__)
 VERSION_API: Final[str] = "0.1.0"
 
 NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
-
-# Duree de vie du cookie de session. Volontairement courte au regard d'un SSO classique : elle ne
-# porte **aucune** garantie de revocation — celle-ci passe par l'introspection a chaque requete
-# (`ARCHITECTURE.md` §5.1) — elle borne seulement la duree pendant laquelle un poste laisse ouvert
-# reste connecte.
-DUREE_SESSION_SECONDES: Final[int] = 12 * 60 * 60
 
 # Plafond de taille du corps de requete (413). Dimensionne pour l'import manuel de documents
 # (ADM-02) : les PDF de conventions et de factures d'ETIC restent tres en deca. Un plafond
@@ -157,17 +155,6 @@ class EntetesSecuriteMiddleware:
         await self.app(scope, receive, send_avec_entetes)
 
 
-def _secret_session(settings: Settings) -> str:
-    """Cle de signature du cookie de session.
-
-    Si `SESSION_SECRET` est vide, on genere un secret **aleatoire par processus** au lieu de
-    signer avec une chaine vide : les sessions ne survivent pas a un redemarrage, mais elles ne
-    sont pas forgeables. Ce cas ne concerne que les tests (`AUTH_MODE=mock`) et l'export OpenAPI :
-    `check_startup_configuration` interdit de servir du trafic reel sans secret (NFR-02).
-    """
-    return settings.SESSION_SECRET or secrets.token_urlsafe(32)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Cycle de vie : la configuration est validee AVANT de servir la moindre requete."""
@@ -190,6 +177,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Pool de connexions vers ETIC Members (`integrations/base.py::client_http_partage`).
+        await fermer_clients_partages()
         logger.info("arret")
 
 
@@ -253,7 +242,9 @@ def create_app() -> FastAPI:
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         SessionMiddleware,
-        secret_key=_secret_session(settings),
+        # Le cookie est signe, pas chiffre : il ne porte qu'une cle opaque et l'etat transitoire
+        # du SSO, les jetons ETIC Members restent en base (`auth/session.py`, AUTH-01).
+        secret_key=secret_session(),
         session_cookie=NOM_COOKIE_SESSION,
         max_age=DUREE_SESSION_SECONDES,
         same_site="lax",

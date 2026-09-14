@@ -119,7 +119,8 @@ class Settings(BaseSettings):
 
     # --- ETIC Members (SSO + annuaire) ----------------------------------------------------
     ETIC_MEMBERS_API: str = "https://auth.etic-insa.com"
-    ETIC_MEMBERS_AUTHORIZE_URL: str = "https://admin.etic-insa.com/authorize"
+    # URL servie par l'API depuis le contrat 1.3 ; l'ancienne ne fait plus que rediriger.
+    ETIC_MEMBERS_AUTHORIZE_URL: str = "https://auth.etic-insa.com/api/v1/auth/sso/authorize"
     ETIC_APP_CODE: str = "eticdocs"
     # Secret d'application serveur-a-serveur : ne quitte jamais le backend (AUTH-01).
     ETIC_APP_SECRET: str = ""
@@ -315,6 +316,17 @@ def check_startup_configuration(settings: Settings) -> None:
                 f"ADMIN_BASE_URL : {settings.ADMIN_BASE_URL!r} doit etre en HTTPS en production "
                 "(liens profonds de la carte HubSpot, HUB-05)."
             )
+
+    # 6. Transport vers ETIC Members : le secret d'application et les jetons voyagent a chaque
+    # appel. En clair, n'importe quel saut reseau les lirait (AUTHENTICATION.md §6).
+    if not settings.est_dev:
+        for nom in ("ETIC_MEMBERS_API", "ETIC_MEMBERS_AUTHORIZE_URL"):
+            valeur = str(getattr(settings, nom))
+            if not valeur.startswith("https://"):
+                problemes.append(
+                    f"{nom} : {valeur!r} doit etre en HTTPS hors dev — le secret d'application "
+                    "et les jetons ETIC Members ne transitent jamais en clair."
+                )
 
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)
