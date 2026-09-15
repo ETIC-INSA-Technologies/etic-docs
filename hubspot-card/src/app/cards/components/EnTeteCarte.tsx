@@ -7,8 +7,8 @@
  * - **HUB-05** « Ouvrir l'admin » : lien profond vers `/etudes/{id}` sur `docs.etic-insa.com`.
  *
  * **AUTH-06** : « Rafraîchir la synchro » est une action d'écriture ; elle est masquée pour un
- * utilisateur `eticdocs.read`. **AUTH-08** : l'admin est réservée à `eticdocs.manage` — un
- * `read` n'y verrait que sa page de profil, le lien lui est donc masqué aussi. Ces masquages
+ * utilisateur sans `eticdocs.write`. **AUTH-08** : l'admin est réservée à `eticdocs.manage` —
+ * un `read` ou un `write` n'y verrait que sa page de profil, le lien lui est donc masqué. Ces masquages
  * sont **purement cosmétiques** — le backend répond 403 de toute façon, et c'est lui qui fait
  * autorité.
  */

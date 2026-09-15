@@ -18,7 +18,7 @@ import pytest
 import respx
 from sqlalchemy.orm import Session
 
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import chemin_avec_params, erreur, evenements_audit
 
@@ -68,6 +68,26 @@ def test_auth06_membre_manage_peut_declencher_la_resynchronisation(
     assert reponse.json()["fraicheur"]["sync_source"] == "hubspot"
 
 
+def test_auth06_membre_write_peut_declencher_la_resynchronisation(
+    client, entetes_carte, droits_carte, make_liaison, make_etude, sources_externes
+) -> None:
+    """Un `write` lié — chargé ou responsable commercial — écrit depuis la carte sans `manage`.
+
+    La carte reçoit `write` sans `manage` : elle affiche ses actions, pas le lien vers l'admin.
+    """
+    droits_carte(MEMBRE, permissions=(PERMISSION_READ, PERMISSION_WRITE))
+    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
+    make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
+
+    lecture = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
+    reponse = _resynchroniser(client, entetes_carte)
+
+    assert lecture.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["fraicheur"]["sync_source"] == "hubspot"
+
+
 def test_auth06_membre_read_ne_voit_pas_le_bouton_et_ne_peut_pas_ecrire(
     client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude, db: Session
 ) -> None:
@@ -86,10 +106,9 @@ def test_auth06_membre_read_ne_voit_pas_le_bouton_et_ne_peut_pas_ecrire(
 
     assert lecture.status_code == 200, lecture.text
     assert lecture.json()["permissions"] == [PERMISSION_READ]
-    assert PERMISSION_MANAGE not in lecture.json()["permissions"]
 
     assert ecriture.status_code == 403, ecriture.text
-    assert erreur(ecriture)["details"]["required_permission"] == PERMISSION_MANAGE
+    assert erreur(ecriture)["details"]["required_permission"] == PERMISSION_WRITE
     assert list(evenements_audit(db, action="etude.resynchronisation")) == []
 
 
@@ -105,7 +124,7 @@ def test_auth06_superadmin_recoit_ses_codes_developpes(
     reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ]
+    assert reponse.json()["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
     assert "*" not in reponse.json()["permissions"]
 
 

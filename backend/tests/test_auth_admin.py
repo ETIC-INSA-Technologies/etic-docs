@@ -17,7 +17,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from tests.aides import erreur
 
 #: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
@@ -110,7 +110,7 @@ def test_auth01_me_expose_la_session_courante(client, entetes_manage) -> None:
     assert reponse.status_code == 200
     charge = reponse.json()
     assert charge["membre_id"] == "membre-gestionnaire"
-    assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ]
+    assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
     assert charge["origine"] == "admin"
     assert "token" not in reponse.text
     assert "jeton" not in reponse.text
@@ -215,17 +215,27 @@ def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> No
     assert sans_garde == []
 
 
+@pytest.mark.parametrize("identite", ["entetes_read", "entetes_write"])
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
     ROUTES_ADMIN,
     ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
 )
-def test_auth08_read_refuse_sur_toute_route_admin(
-    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+def test_auth08_read_et_write_refuses_sur_toute_route_admin(
+    request: pytest.FixtureRequest,
+    client,
+    contexte_routes,
+    identite: str,
+    methode: str,
+    gabarit: str,
+    options: dict[str, Any],
 ) -> None:
-    """AUTH-08 : un `read` reçoit `403` partout dans l'admin, consultations comprises — et le
-    403 **dit** quelle permission manque."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+    """AUTH-08 : un `read` comme un `write` reçoit `403` partout dans l'admin, consultations
+    comprises — `write` n'ouvre que les écritures de la carte. Le 403 **dit** quelle permission
+    manque."""
+    reponse = _appeler(
+        client, methode, gabarit, options, contexte_routes, request.getfixturevalue(identite)
+    )
 
     assert reponse.status_code == 403, f"{methode} {gabarit} : {reponse.text}"
     corps = erreur(reponse)
@@ -270,6 +280,14 @@ def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, entetes_read)
     assert profil.status_code == 200
     assert profil.json()["permissions"] == [PERMISSION_READ]
     assert client.post("/api/v1/auth/logout", headers=entetes_read).status_code == 200
+
+
+def test_auth08_un_write_garde_son_profil(client, entetes_write) -> None:
+    """AUTH-08 : un `write` n'ouvre pas l'admin, mais lit son profil et ses droits développés."""
+    profil = client.get("/api/v1/auth/me", headers=entetes_write)
+
+    assert profil.status_code == 200
+    assert profil.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
 
 
 def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, entetes_manage):
@@ -455,16 +473,13 @@ def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router)
     assert "evil.test" not in retour.headers["location"]
 
 
-def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
-    """AUTH-02 définit `manage` comme « lecture + toutes actions ».
+def test_auth02_manage_implique_write_et_read(client, entetes, make_document) -> None:
+    """AUTH-02 : les trois droits sont cumulatifs, `manage ⇒ write ⇒ read`.
 
-    Un compte porteur du seul `manage` ouvre l'admin, et `/auth/me` lui sert `read` en plus :
-    sans cette implication, la carte — dont les lectures sont gardées par `read` — lui
-    masquerait ce que le serveur lui accorde.
+    Un compte porteur du seul `manage` ouvre l'admin, et `/auth/me` lui sert `write` et `read`
+    en plus : sans ces implications, la carte — dont les écritures sont gardées par `write` et
+    les lectures par `read` — lui masquerait ce que le serveur lui accorde.
     """
-    from app.auth.deps import Principal
-    from app.core.constants import PERMISSION_MANAGE
-
     document = make_document()
     gestionnaire_seul = Principal(
         membre_id="membre-manage-seul",
@@ -483,4 +498,29 @@ def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
     # `/auth/me` sert les permissions **effectives** : l'interface masque exactement ce que
     # le serveur refuserait, ni plus ni moins.
     profil = client.get("/api/v1/auth/me", headers=entetes_manage_seul).json()
-    assert sorted(profil["permissions"]) == ["eticdocs.manage", "eticdocs.read"]
+    assert profil["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
+
+
+@pytest.mark.parametrize(
+    ("detenues", "effectives"),
+    [
+        ({PERMISSION_READ}, {PERMISSION_READ}),
+        ({PERMISSION_WRITE}, {PERMISSION_WRITE, PERMISSION_READ}),
+        ({PERMISSION_MANAGE}, {PERMISSION_MANAGE, PERMISSION_WRITE, PERMISSION_READ}),
+        ({"eticdocs.inconnu"}, {"eticdocs.inconnu"}),
+        (set(), set()),
+    ],
+    ids=["read", "write", "manage", "code-inconnu", "aucun"],
+)
+def test_auth02_permissions_effectives(detenues: set[str], effectives: set[str]) -> None:
+    """AUTH-02 : chaque niveau apporte ceux qu'il implique, jamais davantage."""
+    principal = Principal(
+        membre_id="membre",
+        email=None,
+        permissions=frozenset(detenues),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+    assert principal.permissions_effectives == effectives
+    assert all(principal.a_permission(code) for code in effectives)

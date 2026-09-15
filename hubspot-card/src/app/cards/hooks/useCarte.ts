@@ -24,7 +24,7 @@ import {
   type Incoherence,
   type PersonneEtude,
 } from '../api/types.ts';
-import { PERMISSION_MANAGE } from '../config.ts';
+import { PERMISSION_MANAGE, PERMISSION_WRITE } from '../config.ts';
 
 export type StatutCarte = 'chargement' | 'pret' | 'erreur';
 
@@ -55,11 +55,16 @@ export interface EtatCarte {
   /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
   erreurCreation: ErreurApi | null;
   /**
-   * AUTH-06 — l'UI masque les actions d'écriture quand le compte lié n'a pas `eticdocs.manage`.
+   * AUTH-06 — l'UI masque les actions d'écriture quand le compte lié n'a pas `eticdocs.write`.
    * Purement cosmétique : le serveur fait autorité et répond 403 de toute façon.
    * **Défaut fermé** : permissions inconnues ⇒ actions masquées.
    */
   peutEcrire: boolean;
+  /**
+   * AUTH-08 — le compte lié détient `eticdocs.manage`, seul droit qui ouvre l'admin : il
+   * conditionne le lien « Ouvrir l'admin » (HUB-05). Un `write` n'y verrait que sa page de profil.
+   */
+  peutAdministrer: boolean;
   /** AUTH-05 — le backend a répondu `account_link_required` : proposer le liage. */
   liageRequis: boolean;
   /** AUTH-05 — lien de connexion à ouvrir, demandé au backend. `null` tant qu'il manque. */
@@ -266,6 +271,11 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   const finaliserLiaison = recharger;
 
   const peutEcrire = useMemo(
+    () => (contexte?.permissions ?? []).includes(PERMISSION_WRITE),
+    [contexte],
+  );
+
+  const peutAdministrer = useMemo(
     () => (contexte?.permissions ?? []).includes(PERMISSION_MANAGE),
     [contexte],
   );
@@ -292,6 +302,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     creationEnCours,
     erreurCreation,
     peutEcrire,
+    peutAdministrer,
     liageRequis,
     // Hors état de liage, aucun lien n'est exposé : un jeton périmé ne doit pas survivre à
     // l'écran qui l'a demandé.

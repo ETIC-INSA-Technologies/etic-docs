@@ -21,6 +21,7 @@ import {
   TableRow,
   Text,
 } from '@hubspot/ui-extensions';
+import type { EmptyStateProps } from '@hubspot/ui-extensions';
 
 import type { DocumentCarte } from '../api/types.ts';
 import { libelleDocument, libelleStatut, varianteStatut } from '../format.ts';
@@ -29,15 +30,19 @@ interface ProprietesListeDocuments {
   documents: DocumentCarte[];
   /** Message affiché quand la liste est vide — jamais d'écran vide (NFR-06). */
   messageVide: string;
+  /** Illustration de l'état vide, prise dans le catalogue du SDK HubSpot. Chaque section
+   *  choisit la sienne pour que l'état vide évoque son contenu (contrats, factures…). */
+  imageVide: NonNullable<EmptyStateProps['imageName']>;
 }
 
 export function ListeDocuments({
   documents,
   messageVide,
+  imageVide,
 }: ProprietesListeDocuments) {
   if (documents.length === 0) {
     return (
-      <EmptyState layout="vertical" imageName="object" flush>
+      <EmptyState layout="vertical" imageName={imageVide} flush>
         <Text variant="microcopy">{messageVide}</Text>
       </EmptyState>
     );

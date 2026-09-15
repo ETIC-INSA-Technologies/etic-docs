@@ -258,8 +258,11 @@ exception). Aucune session globale, aucun `Session` créé dans un routeur.
 Valeurs partagées, alignées sur `DATABASE.md` §2 — **valeurs stockées en ASCII sans accent** :
 
 ```python
-PERMISSION_MANAGE = "eticdocs.manage"   # AUTH-02
-PERMISSION_READ   = "eticdocs.read"     # AUTH-02
+PERMISSION_MANAGE = "eticdocs.manage"   # AUTH-02, AUTH-08 — seul droit qui ouvre l'admin
+PERMISSION_WRITE  = "eticdocs.write"    # AUTH-02 — écritures de la carte
+PERMISSION_READ   = "eticdocs.read"     # AUTH-02 — lectures de la carte
+IMPLICATIONS_PERMISSIONS = {PERMISSION_MANAGE: {PERMISSION_WRITE, PERMISSION_READ},
+                            PERMISSION_WRITE: {PERMISSION_READ}}  # droits cumulatifs
 STATUTS_DOCUMENT  = ("brouillon", "envoye", "signe")           # DATA-03
 FAMILLES_DOCUMENT = ("contractuel", "tresorerie", "autre")
 ROLES_METIER      = ("client", "intervenant", "signataire", "payeur")
@@ -389,14 +392,16 @@ def require_permission(code: str) -> Callable[..., Awaitable[Principal]]: ...
 `require_permission` est la **dépendance de garde unique** : aucune route protégée « à la main »
 dans un handler. Le 403 porte `details.required_permission`. `is_superadmin` est traité ici (les
 permissions d'un superadministrateur sont déjà développées dans la liste — le wildcard `*`
-n'apparaît jamais). Prévoir `permissions: []` : tout membre actif peut se connecter, l'identité ne
-confère aucun droit en soi. **Le serveur fait autorité, toujours** ; les gardes côté interface sont
+n'apparaît jamais). Les trois droits sont **cumulatifs** (`manage ⇒ write ⇒ read`, AUTH-02) :
+`Principal.permissions_effectives` applique `IMPLICATIONS_PERMISSIONS`, et c'est cette liste
+développée que `a_permission` consulte et que `/auth/me` et la carte reçoivent. Prévoir
+`permissions: []` : tout membre actif peut se connecter, l'identité ne confère aucun droit en soi. **Le serveur fait autorité, toujours** ; les gardes côté interface sont
 cosmétiques.
 
 **L'admin est réservée à `manage` (AUTH-08).** Toutes les routes de données de l'admin (§7) sont
 gardées par `require_permission(PERMISSION_MANAGE)`, consultations comprises ; seules les routes
 `/auth/*` restent ouvertes à toute session, pour que l'interface puisse afficher son profil à un
-membre sans `manage`. `eticdocs.read` ne sert plus que la carte (§5.2). Le test structurel
+membre sans `manage`. `eticdocs.read` et `eticdocs.write` ne servent que la carte (§5.2). Le test structurel
 `test_auth08_aucune_route_admin_sans_garde_manage` parcourt l'arbre de dépendances de l'application
 et échoue si une route de l'admin échappe à cette garde.
 
@@ -421,7 +426,10 @@ async def get_principal_carte(request: Request, db: Session) -> Principal: ...
 `liaison_compte` ; (4) à défaut, tente le **rapprochement par email** (AUTH-04) via l'annuaire
 (`hubspot_id` ou `email`) et persiste la liaison, `methode="rapprochement_email"` ; (5) à défaut,
 lève `account_link_required` (401) — la carte propose alors le liage SSO (AUTH-05, liage
-`methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06).
+`methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
+lectures de la carte exigent `eticdocs.read`, ses écritures (création d'étude, resynchronisation, et
+au Lot 2 génération et envoi en signature) `eticdocs.write`. La carte reçoit la liste développée
+pour masquer ses actions d'écriture sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05).
 Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at` est rafraîchi.
 
 > **Identité et droits sont deux choses distinctes (AUTH-06).** Les droits de la carte viennent de
@@ -553,7 +561,9 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
-| `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` · `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | HUB-01 à HUB-06, §5.1.1 |
+| `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
+| `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` | signature HubSpot + `write` | HUB-04, §5.1.1 |
+| `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | AUTH-05 |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
@@ -649,7 +659,7 @@ nécessaire, suite complète en quelques secondes. `conftest.py` configure l'env
 d'importer l'application (le singleton de settings est capturé à l'import), construit l'app **une
 fois par session**, vide les tables entre chaque test et purge les états globaux (cache de
 settings, cache d'introspection). Des **fabriques** en fixtures (`make_etude`, `make_document`,
-`make_type_document`, `principal_manage`, `principal_read`, `entetes_carte`) : un test lisible ne
+`make_type_document`, `principal_manage`, `principal_write`, `principal_read`, `entetes_carte`) : un test lisible ne
 construit pas ses lignes à la main. Les appels externes sont mockés avec `respx` — **aucun test ne
 sort sur le réseau**. Les tests visent la **couche service et l'API**, pas les détails
 d'implémentation.

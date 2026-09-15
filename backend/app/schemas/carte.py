@@ -28,10 +28,11 @@ class CarteContexteOut(BaseModel):
     lien_admin: str | None = None
 
     #: Droits ETIC Docs du compte ETIC Members lié (AUTH-06), résolus par
-    #: `/authz/permissions`. Sert **uniquement** à masquer les actions d'écriture côté carte :
-    #: le serveur fait autorité et refuse de toute façon (`ARCHITECTURE.md` §5.1). Liste vide
-    #: ⇒ aucune action d'écriture affichée (défaut fermé). Toujours présente : la route exige
-    #: déjà `eticdocs.read`, donc une réponse `200` a forcément des droits à décrire.
+    #: `/authz/permissions`, implications comprises (`manage ⇒ write ⇒ read`). Sert **uniquement**
+    #: à masquer côté carte les actions d'écriture (sans `write`) et le lien vers l'admin (sans
+    #: `manage`) : le serveur fait autorité et refuse de toute façon (`ARCHITECTURE.md` §5.1).
+    #: Liste vide ⇒ aucune action d'écriture affichée (défaut fermé). Toujours présente : la route
+    #: exige déjà `eticdocs.read`, donc une réponse `200` a forcément des droits à décrire.
     permissions: list[str] = Field(default_factory=list)
 
     #: Incohérences **ouvertes** entre ETIC Docs et cette transaction (§5.1.1, MET-15) :

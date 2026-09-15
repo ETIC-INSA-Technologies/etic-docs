@@ -3,7 +3,6 @@ import { useAuth } from "../auth/context";
 import { nomAffichage } from "../auth/nomAffichage";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
-import { env } from "../env";
 import { PageBoundary } from "./PageBoundary";
 
 interface EntreeNavigation {
@@ -35,7 +34,6 @@ export function Layout() {
         <div className="flex items-center gap-2 px-5 py-4">
           <span className="size-2.5 rounded-full bg-accent" aria-hidden="true" />
           <span className="text-sm font-semibold text-ink">ETIC Docs</span>
-          {env.APP_ENV !== "prod" && <Badge ton="warn">{env.APP_ENV}</Badge>}
         </div>
 
         <nav

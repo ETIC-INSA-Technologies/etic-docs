@@ -19,9 +19,9 @@ class LiaisonCompte(CreatedAtMixin, Base):
     """Association `hubspot_user_id` ↔ membre ETIC Members (AUTH-04, AUTH-05).
 
     **Minimisation (NFR-05)** : l'email n'est **pas persisté** — il n'est utilisé que
-    transitoirement lors du rapprochement. Les droits (`eticdocs.manage` /
-    `eticdocs.read`) ne sont pas stockés non plus : ils sont résolus auprès d'ETIC
-    Members, unique source de vérité.
+    transitoirement lors du rapprochement. Les droits (`eticdocs.manage`, `eticdocs.write`,
+    `eticdocs.read`) ne sont pas stockés non plus : ils sont résolus auprès d'ETIC Members,
+    unique source de vérité.
     """
 
     __tablename__ = "liaisons_compte"

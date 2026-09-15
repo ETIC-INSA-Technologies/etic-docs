@@ -33,8 +33,12 @@ export const BASE_ADMIN = 'https://docs.etic-insa.com';
  * porter, et le liage ne peut pas aboutir sans elle — voir `components/EtatLiageRequis.tsx`.
  */
 
-/** Droits applicatifs ETIC Members (AUTH-02, ARCHITECTURE.md §3.6). */
+/**
+ * Droits applicatifs ETIC Members (AUTH-02, ARCHITECTURE.md §3.6), cumulatifs :
+ * `manage` ⇒ `write` ⇒ `read`. Le backend sert la liste deja developpee.
+ */
 export const PERMISSION_MANAGE = 'eticdocs.manage';
+export const PERMISSION_WRITE = 'eticdocs.write';
 export const PERMISSION_READ = 'eticdocs.read';
 
 /**

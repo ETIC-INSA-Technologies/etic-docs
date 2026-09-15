@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.incoherences import incoherences_out
 from app.auth.deps import Principal, get_principal_carte
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import get_db
 from app.core.errors import forbidden, not_found
 from app.models import Document, EtudeJson
@@ -64,8 +64,8 @@ def _permissions_out(principal: Principal) -> list[str]:
     d'ETIC Members est déjà développée (le wildcard `*` n'y apparaît jamais, y compris pour un
     superadministrateur, dont les codes sont développés par `/authz/permissions`), donc elle
     est renvoyée telle quelle, triée pour être stable d'une réponse à l'autre — et
-    complétée de l'implication `manage ⇒ read`, pour que la carte masque exactement ce que
-    le serveur refuserait.
+    complétée des implications `manage ⇒ write ⇒ read`, pour que la carte masque exactement
+    ce que le serveur refuserait.
     """
     return sorted(principal.permissions_effectives)
 
@@ -138,11 +138,11 @@ async def contexte(
 async def creer_etude(
     db: Db, principal: Carte, request: Request, donnees: CarteCreationEtudeIn
 ) -> EtudeOut:
-    """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.manage` requis.
+    """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.write` requis.
 
     Même service que l'admin : nom, type de contrat et identifiant sont lus dans HubSpot.
     """
-    _exiger(principal, PERMISSION_MANAGE)
+    _exiger(principal, PERMISSION_WRITE)
     etude = await creation_etude.creer(
         db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
     )
@@ -186,9 +186,9 @@ async def resynchroniser(
 
     La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
     commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
-    `required_permission` (AUTH-06).
+    `required_permission` (AUTH-06). `eticdocs.write` requis, comme toute écriture de la carte.
     """
-    _exiger(principal, PERMISSION_MANAGE)
+    _exiger(principal, PERMISSION_WRITE)
 
     etude = etudes.chercher_par_deal(db, donnees.hubspot_deal_id)
     if etude is None:

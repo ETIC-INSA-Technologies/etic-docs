@@ -151,7 +151,7 @@ Le tableau ci-dessous le traduit en cause et en correction.
 | **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
 | **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte (voir « Liage de compte » ci-dessous). |
 | **Compte ETIC Members désactivé** / **Compte ancien membre** | `account_disabled`, `account_alumni` | Le compte lié est `disabled` ou `alumni` dans l'annuaire : ETIC Docs n'applique aucun droit à un compte inactif (AUTH-06). | Statut du membre, côté ETIC Members. |
-| **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` / `eticdocs.manage`. | Droits côté ETIC Members (AUTH-06). |
+| **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` (lecture) ou `eticdocs.write` (création, resynchronisation). | Droits côté ETIC Members (AUTH-06). |
 | **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. | Renommer la transaction (« 0421 - … »). |
 | **Écart de numéro d'étude** | `study_number_mismatch` | MET-15 — la transaction a été renommée. | Administrateur ETIC Docs ; jamais corrigé automatiquement. |
 
@@ -321,7 +321,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
 | **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact | `sections/SectionIntervenants.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
-| **HUB-05** « Ouvrir l'admin » → `docs.etic-insa.com/etudes/{id}`, masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`peutOuvrirAdmin`), `config.ts` |
+| **HUB-05** « Ouvrir l'admin » → `docs.etic-insa.com/etudes/{id}`, masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`peutOuvrirAdmin`), `hooks/useCarte.ts` (`peutAdministrer`), `config.ts` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
 | **MET-14** Nom de transaction non conforme (`invalid_deal_name`) | `components/erreurs.tsx` |
 | **MET-15** Écart de numéro (`study_number_mismatch`), sans renumérotation | `components/erreurs.tsx`, `EticDocsCard.tsx` |

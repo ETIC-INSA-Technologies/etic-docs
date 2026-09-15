@@ -1,7 +1,7 @@
 /**
  * HUB-06 — la transaction n'est rattachée à aucune étude ETIC Docs.
  *
- * État vide explicite, pas une erreur. Pour un compte `eticdocs.manage`, il porte l'action
+ * État vide explicite, pas une erreur. Pour un compte `eticdocs.write`, il porte l'action
  * **« Créer l'étude »** (cahier §5.1.1) : le nom, le type de contrat et l'identifiant sont lus
  * dans HubSpot par le serveur, la carte n'envoie que l'identifiant de la transaction. Un refus
  * (nom ou type de contrat à corriger, identifiant déjà attribué) s'affiche ici avec la conduite
@@ -41,8 +41,6 @@ export function EtatSansEtude({
       >
         <Text>
           Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
-          L’identifiant de l’étude sera dérivé du nom et du type de contrat de
-          la transaction.
         </Text>
         {peutCreer ? (
           <LoadingButton

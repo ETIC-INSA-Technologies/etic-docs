@@ -188,7 +188,7 @@ export interface paths {
         put?: never;
         /**
          * Crée l'étude de la transaction affichée (§5.1.1)
-         * @description Création depuis l'état vide de la carte (HUB-06) — `eticdocs.manage` requis.
+         * @description Création depuis l'état vide de la carte (HUB-06) — `eticdocs.write` requis.
          *
          *     Même service que l'admin : nom, type de contrat et identifiant sont lus dans HubSpot.
          */
@@ -243,7 +243,7 @@ export interface paths {
          *
          *     La permission est contrôlée par `_exiger` et non par `require_permission` : voir le
          *     commentaire de ce helper. Le contrôle reste **côté serveur** et le 403 porte
-         *     `required_permission` (AUTH-06).
+         *     `required_permission` (AUTH-06). `eticdocs.write` requis, comme toute écriture de la carte.
          */
         post: operations["resynchroniser_api_v1_carte_resynchroniser_post"];
         delete?: never;

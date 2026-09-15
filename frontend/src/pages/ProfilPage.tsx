@@ -3,6 +3,7 @@ import { nomAffichage } from "../auth/nomAffichage";
 import {
   PERMISSION_MANAGE,
   PERMISSION_READ,
+  PERMISSION_WRITE,
   hasPermission,
   libellePermission,
 } from "../auth/permissions";
@@ -24,6 +25,7 @@ export function ProfilPage() {
   const libelle = nomAffichage(me);
   const droits = (me?.permissions ?? []).filter((code) => code.startsWith(PREFIXE_DROITS));
   const lecteur = hasPermission(me, PERMISSION_READ);
+  const utilisateur = hasPermission(me, PERMISSION_WRITE);
 
   return (
     <div className="flex min-h-screen items-center justify-center p-6">
@@ -63,8 +65,15 @@ export function ProfilPage() {
             L'administration d'ETIC Docs est réservée au droit{" "}
             <strong className="text-ink">{libellePermission(PERMISSION_MANAGE)}</strong>.
           </p>
-          {lecteur && (
-            <p>Les études et leurs documents se consultent depuis la fiche transaction HubSpot.</p>
+          {utilisateur ? (
+            <p>
+              Les études se créent, se resynchronisent et se consultent depuis la fiche transaction
+              HubSpot.
+            </p>
+          ) : (
+            lecteur && (
+              <p>Les études et leurs documents se consultent depuis la fiche transaction HubSpot.</p>
+            )
           )}
           <p>
             Les droits sont attribués dans ETIC Members : rapprochez-vous d'un administrateur de

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   PERMISSION_MANAGE,
   PERMISSION_READ,
+  PERMISSION_WRITE,
   hasPermission,
+  libellePermission,
   peutAdministrer,
   type PorteurDePermissions,
 } from "./permissions";
@@ -67,6 +69,10 @@ describe("peutAdministrer (AUTH-08)", () => {
     expect(peutAdministrer(principal([PERMISSION_READ]))).toBe(false);
   });
 
+  it("la ferme à un write — utiliser la carte n'est pas administrer", () => {
+    expect(peutAdministrer(principal([PERMISSION_READ, PERMISSION_WRITE]))).toBe(false);
+  });
+
   it("la ferme à un membre sans droit et à une session absente", () => {
     expect(peutAdministrer(principal([]))).toBe(false);
     expect(peutAdministrer(null)).toBe(false);
@@ -74,5 +80,14 @@ describe("peutAdministrer (AUTH-08)", () => {
 
   it("l'ouvre à un superadministrateur, même sans codes développés", () => {
     expect(peutAdministrer(principal([], true))).toBe(true);
+  });
+});
+
+describe("libellePermission", () => {
+  it("nomme les trois niveaux et rend tel quel un code inconnu", () => {
+    expect(libellePermission(PERMISSION_READ)).toBe("lecture (eticdocs.read)");
+    expect(libellePermission(PERMISSION_WRITE)).toBe("utilisation (eticdocs.write)");
+    expect(libellePermission(PERMISSION_MANAGE)).toBe("administration (eticdocs.manage)");
+    expect(libellePermission("eticdocs.inconnu")).toBe("eticdocs.inconnu");
   });
 });

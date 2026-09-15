@@ -12,7 +12,7 @@ import json
 import pytest
 from sqlalchemy.orm import Session
 
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from tests.aides import chemin_avec_params, erreur, evenements_audit
 
 CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
@@ -215,7 +215,7 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
 # --- AUTH-06 : les droits sont ceux du compte lié ---------------------------------------------
 
 
-def test_auth06_carte_sans_droit_manage_refusee_sur_une_ecriture(
+def test_auth06_carte_sans_droit_write_refusee_sur_une_ecriture(
     client, entetes_carte, entetes_read, make_liaison, make_etude, db: Session
 ) -> None:
     """AUTH-06 : le contrôle reste **côté serveur** et le 403 porte `required_permission`."""
@@ -235,7 +235,7 @@ def test_auth06_carte_sans_droit_manage_refusee_sur_une_ecriture(
     )
 
     assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_WRITE
     assert list(evenements_audit(db)) == []
 
 
@@ -286,7 +286,7 @@ def test_auth06_carte_sans_droit_du_tout_refusee(
     )
 
     assert reponse.status_code == 403
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_WRITE
 
 
 def test_hub06_resynchronisation_sans_etude_ne_doit_pas_se_dire_forbidden(

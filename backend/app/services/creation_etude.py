@@ -1,8 +1,8 @@
 """Création d'une étude et rattachement à sa transaction HubSpot — cahier §5.1.1.
 
-Décision §15.6 : une étude est créée **à l'unité**, depuis la carte HubSpot ou depuis l'admin,
-par un utilisateur `eticdocs.manage`. La création automatique à la détection d'une transaction
-relève du Lot 2.
+Décision §15.6 : une étude est créée **à l'unité**, depuis la carte HubSpot par un utilisateur
+`eticdocs.write`, ou depuis l'admin par un utilisateur `eticdocs.manage`. La création automatique
+à la détection d'une transaction relève du Lot 2.
 
 Séquence d'une création, dans cet ordre — tout ce qui peut la refuser passe **avant** la moindre
 écriture :

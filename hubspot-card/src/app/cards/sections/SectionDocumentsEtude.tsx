@@ -31,8 +31,11 @@ export function SectionDocumentsEtude({
        */
       actions={undefined}
     >
+      {/* Les documents d'étude (CE, CC, BC…) sont des contrats destinés à la signature :
+          l'illustration « signature électronique » du SDK est celle qui s'en rapproche le plus. */}
       <ListeDocuments
         documents={documents}
+        imageVide="electronicSignature"
         messageVide="Aucun document d’étude référencé pour le moment. Les documents importés depuis l’admin ETIC Docs apparaîtront ici."
       />
     </SectionCarte>

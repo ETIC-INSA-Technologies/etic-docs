@@ -23,9 +23,17 @@
  */
 import type { Me } from "../types/api";
 
+/*
+ * Trois droits cumulatifs : `manage` ⇒ `write` ⇒ `read`. Le serveur sert la
+ * liste DÉJÀ DÉVELOPPÉE (`/auth/me`) : un `manage` y porte aussi `write` et
+ * `read`, et rien n'est à déduire ici.
+ */
+
 /** Lecture seule, depuis la carte HubSpot. N'ouvre pas l'admin. */
 export const PERMISSION_READ = "eticdocs.read";
-/** Lecture + toutes les actions d'écriture ; seul droit qui ouvre l'admin. */
+/** Lecture + actions d'écriture de la carte HubSpot. N'ouvre pas l'admin. */
+export const PERMISSION_WRITE = "eticdocs.write";
+/** Utilisation + administration ; seul droit qui ouvre l'admin. */
 export const PERMISSION_MANAGE = "eticdocs.manage";
 
 /**
@@ -70,6 +78,7 @@ export function peutAdministrer(principal: PorteurDePermissions | null | undefin
 /** Libellé lisible d'un droit, pour la page de profil. */
 export function libellePermission(code: string): string {
   if (code === PERMISSION_MANAGE) return "administration (eticdocs.manage)";
+  if (code === PERMISSION_WRITE) return "utilisation (eticdocs.write)";
   if (code === PERMISSION_READ) return "lecture (eticdocs.read)";
   return code;
 }

@@ -63,6 +63,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     creationEnCours,
     erreurCreation,
     peutEcrire,
+    peutAdministrer,
     liageRequis,
     urlLiage,
     recharger,
@@ -109,7 +110,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
         // n'offre plus d'écriture : la correction se fait dans HubSpot.
         peutEcrire={peutEcrire && !ecrituresBloquees}
-        peutOuvrirAdmin={peutEcrire}
+        peutOuvrirAdmin={peutAdministrer}
         resynchronisationEnCours={resynchronisationEnCours}
         onResynchroniser={lancerResynchronisation}
       />

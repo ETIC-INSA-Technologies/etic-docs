@@ -12,7 +12,7 @@ Ce module fournit :
   cache d'introspection SSO, cache des dirigeants, fournisseur de signature factice) ;
 - des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`) :
   un test lisible ne construit pas ses lignes à la main ;
-- les identités (`principal_read`, `principal_manage`) et leurs en-têtes, plus
+- les identités (`principal_read`, `principal_write`, `principal_manage`) et leurs en-têtes, plus
   `entetes_carte` qui signe une requête de la carte HubSpot et `droits_carte` qui déclare la
   réponse de `/authz/permissions` — la source des droits d'une requête de carte (AUTH-06) ;
 - `respx_router`, filet garantissant qu'**aucun test ne sort sur le réseau**.
@@ -37,7 +37,7 @@ from app.auth.deps import Principal, entetes_mock
 from app.auth.etic_members import vider_cache_droits, vider_cache_introspection
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
 from app.core.config import get_settings
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import SessionLocal, engine
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
@@ -182,6 +182,19 @@ def principal_read() -> Principal:
 
 
 @pytest.fixture
+def principal_write() -> Principal:
+    """Membre détenant `eticdocs.write` **et** `eticdocs.read` — écrit depuis la carte, mais
+    l'admin lui est refusée (AUTH-08)."""
+    return Principal(
+        membre_id="membre-utilisateur",
+        email=None,
+        permissions=frozenset({PERMISSION_READ, PERMISSION_WRITE}),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+
+@pytest.fixture
 def principal_manage() -> Principal:
     """Membre détenant `eticdocs.manage` **et** `eticdocs.read`."""
     return Principal(
@@ -215,6 +228,13 @@ def entetes_read(
     entetes: Callable[[Principal], dict[str, str]], principal_read: Principal
 ) -> dict[str, str]:
     return entetes(principal_read)
+
+
+@pytest.fixture
+def entetes_write(
+    entetes: Callable[[Principal], dict[str, str]], principal_write: Principal
+) -> dict[str, str]:
+    return entetes(principal_write)
 
 
 @pytest.fixture

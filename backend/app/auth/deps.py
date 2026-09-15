@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.config import get_settings
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import IMPLICATIONS_PERMISSIONS
 from app.core.db import get_db
 from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
@@ -135,25 +135,28 @@ class Principal:
         superadministrateur sans développer ses codes, plutôt que de laisser un
         administrateur du SI hors de son propre outil.
 
-        `eticdocs.manage` **implique** `eticdocs.read` : AUTH-02 définit `manage` comme
-        « lecture + toutes actions ». Sans cette implication, un compte porteur du seul
-        `manage` pouvait écrire depuis la carte mais n'y lisait rien — ses lectures sont
-        gardées par `read`. L'implication vit ici, au seul endroit qui décide d'un droit,
-        plutôt que dupliquée dans chaque garde.
+        Les trois droits sont **cumulatifs** (AUTH-02) : `eticdocs.manage` implique
+        `eticdocs.write`, qui implique `eticdocs.read`. Sans ces implications, un compte porteur
+        du seul `manage` ne pourrait pas écrire depuis la carte — ses écritures sont gardées par
+        `write` — et un compte `write` écrirait sans rien lire. Les implications vivent ici, au
+        seul endroit qui décide d'un droit, plutôt que dupliquées dans chaque garde.
         """
         return self.is_superadmin or code in self.permissions_effectives
 
     @property
     def permissions_effectives(self) -> frozenset[str]:
-        """Codes réellement opposables, implication comprise.
+        """Codes réellement opposables, implications comprises (`IMPLICATIONS_PERMISSIONS`).
 
         C'est cette liste — et non `permissions` brute — qui est servie aux interfaces :
         leur masquage doit refléter ce que le serveur autorisera, sinon la carte masque un
         bouton qui fonctionnerait.
         """
-        if PERMISSION_MANAGE in self.permissions:
-            return self.permissions | {PERMISSION_READ}
-        return self.permissions
+        implicites = (
+            implique
+            for code in self.permissions
+            for implique in IMPLICATIONS_PERMISSIONS.get(code, frozenset())
+        )
+        return self.permissions.union(implicites)
 
 
 def _principal_depuis_introspection(introspection: Introspection) -> Principal:

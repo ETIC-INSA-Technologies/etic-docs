@@ -205,7 +205,7 @@ Association `hubspot_user_id ↔ membre ETIC Members` établie par rapprochement
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `derniere_utilisation_at` | `timestamptz` | `NULL` | Dernière requête attribuée via cette liaison |
 
-**Minimisation (NFR-05)** : l'**email n'est pas persisté** — il n'est utilisé que transitoirement lors du rapprochement (AUTH-04). Les droits (`eticdocs.manage` / `eticdocs.read`) ne sont pas non plus stockés : ils sont résolus auprès d'ETIC Members, unique source de vérité.
+**Minimisation (NFR-05)** : l'**email n'est pas persisté** — il n'est utilisé que transitoirement lors du rapprochement (AUTH-04). Les droits (`eticdocs.manage` / `eticdocs.write` / `eticdocs.read`) ne sont pas non plus stockés : ils sont résolus auprès d'ETIC Members, unique source de vérité.
 
 ### 4.7 `evenements_audit`
 

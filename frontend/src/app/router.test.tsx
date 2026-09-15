@@ -125,6 +125,15 @@ const MEMBRE_READ: Me = {
   origine: "admin",
 };
 
+const MEMBRE_WRITE: Me = {
+  membre_id: "m-4",
+  email: "charge@etic-insa.com",
+  nom_affichage: "Alex Utilisation",
+  permissions: ["eticdocs.read", "eticdocs.write"],
+  is_superadmin: false,
+  origine: "admin",
+};
+
 const MEMBRE_SANS_DROIT: Me = {
   membre_id: "m-2",
   email: "membre@etic-insa.com",
@@ -169,6 +178,17 @@ describe("arborescence de routes", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(screen.queryByText("Fraîcheur de la synchronisation")).toBeNull();
     // Aucune requête de données : seul le profil de session a été demandé.
+    expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
+  });
+
+  it("rend la page de profil à un write, orienté vers la carte (AUTH-08)", async () => {
+    const appels = simulerApi(MEMBRE_WRITE);
+    rendreA("/etudes/42");
+
+    expect(await screen.findByText("Alex Utilisation")).toBeDefined();
+    expect(screen.getByText("utilisation (eticdocs.write)")).toBeDefined();
+    expect(screen.getByText(/se créent, se resynchronisent et se consultent/)).toBeDefined();
+    expect(screen.queryByRole("navigation")).toBeNull();
     expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
   });
 

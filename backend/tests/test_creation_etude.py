@@ -334,14 +334,24 @@ def _creer_depuis_la_carte(client, entetes_carte, entetes_droits, deal_id: str):
     )
 
 
+@pytest.mark.parametrize("identite", ["entetes_write", "entetes_manage"])
 def test_creation_depuis_l_etat_vide_de_la_carte(
-    client, entetes_carte, entetes_manage, make_liaison, transaction_hubspot, db: Session
+    request: pytest.FixtureRequest,
+    client,
+    entetes_carte,
+    identite: str,
+    make_liaison,
+    transaction_hubspot,
+    db: Session,
 ):
-    """§5.1.1 : bouton « Créer l'étude » de la carte — requête signée, `manage` requis."""
+    """§5.1.1 : bouton « Créer l'étude » de la carte — requête signée, `write` requis (qu'un
+    `manage` détient par implication)."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(transactions={"DEAL-1": ("3732 - Audit", "CE")})
 
-    reponse = _creer_depuis_la_carte(client, entetes_carte, entetes_manage, "DEAL-1")
+    reponse = _creer_depuis_la_carte(
+        client, entetes_carte, request.getfixturevalue(identite), "DEAL-1"
+    )
 
     assert reponse.status_code == 201, reponse.text
     assert [etude.numero for etude in _etudes(db)] == ["3732"]

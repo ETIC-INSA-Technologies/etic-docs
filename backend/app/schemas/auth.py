@@ -32,8 +32,9 @@ class MeOut(BaseModel):
     #: retombe alors sur `email`, puis sur `membre_id`. Ce n'est **jamais** une donnée
     #: décisionnelle — rien ne s'y autorise, elle ne sert qu'à l'affichage.
     nom_affichage: str | None = None
-    #: Codes plats (`eticdocs.manage`, `eticdocs.read`). `[]` est un état légitime : tout
-    #: membre actif peut se connecter, l'identité ne confère aucun droit en soi.
+    #: Codes plats (`eticdocs.manage`, `eticdocs.write`, `eticdocs.read`), implications
+    #: comprises (`manage ⇒ write ⇒ read`). `[]` est un état légitime : tout membre actif peut
+    #: se connecter, l'identité ne confère aucun droit en soi.
     permissions: list[str] = Field(default_factory=list)
     #: Un superadministrateur ETIC Members a ses permissions déjà développées dans la
     #: liste ci-dessus — le wildcard `*` n'apparaît jamais.

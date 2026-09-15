@@ -30,8 +30,11 @@ export function SectionTresorerie({ documents }: ProprietesSectionTresorerie) {
        */
       actions={undefined}
     >
+      {/* Le SDK n'a pas d'illustration « facture » : le panier de produits est celle du
+          catalogue qui évoque l'achat et la facturation (Commerce Hub). */}
       <ListeDocuments
         documents={documents}
+        imageVide="productsShoppingCart"
         messageVide="Aucun document de trésorerie référencé. Les factures sont générées par Pennylane ; elles apparaissent ici une fois importées dans ETIC Docs."
       />
     </SectionCarte>
