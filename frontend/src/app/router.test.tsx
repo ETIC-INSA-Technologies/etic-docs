@@ -23,6 +23,7 @@ import { AuditPage } from "../pages/AuditPage";
 import { DocumentsPage } from "../pages/DocumentsPage";
 import { EtudeDetailPage } from "../pages/EtudeDetailPage";
 import { LoginPage } from "../pages/LoginPage";
+import { ETUDE, JSON_ETUDE } from "../test/rendu";
 import type { Me } from "../types/api";
 
 function reponseJson(corps: unknown, status = 200): Response {
@@ -56,6 +57,10 @@ function simulerApi(me: Me | null) {
             : reponseJson({ error: { code: "unauthenticated", message: "Non authentifié." } }, 401),
         );
       }
+      // Lien profond de la carte HubSpot : une vraie étude, pour que la page
+      // se rende jusqu'au bout plutôt que sur un simulacre de liste.
+      if (url.endsWith("/etudes/42/json")) return Promise.resolve(reponseJson(JSON_ETUDE));
+      if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
       }
@@ -164,7 +169,7 @@ describe("arborescence de routes", () => {
     simulerApi(MEMBRE_MANAGE);
     rendreA("/etudes/42");
 
-    expect(await screen.findByText("Fraîcheur de la synchronisation")).toBeDefined();
+    expect(await screen.findByRole("tab", { name: "Contenu de l'étude" })).toBeDefined();
   });
 
   it("rend la page de profil à un read, sans navigation ni appel de données (AUTH-08)", async () => {
@@ -176,7 +181,7 @@ describe("arborescence de routes", () => {
     expect(screen.getByText("lecture (eticdocs.read)")).toBeDefined();
     expect(screen.getByText(/se consultent depuis la fiche transaction HubSpot/)).toBeDefined();
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(screen.queryByText("Fraîcheur de la synchronisation")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resynchroniser depuis HubSpot" })).toBeNull();
     // Aucune requête de données : seul le profil de session a été demandé.
     expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
   });

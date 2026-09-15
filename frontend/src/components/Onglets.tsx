@@ -1,0 +1,73 @@
+import { useId, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+
+export interface Onglet {
+  libelle: string;
+  contenu: ReactNode;
+}
+
+/**
+ * Onglets (motif ARIA « tabs ») : un seul onglet dans l'ordre de tabulation,
+ * flèches gauche/droite et Début/Fin pour passer de l'un à l'autre.
+ *
+ * Tous les panneaux restent MONTÉS, les inactifs sont seulement masqués : une
+ * saisie en cours dans un panneau survit au passage sur un autre onglet.
+ */
+export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: string }) {
+  const idBase = useId();
+  const [actif, setActif] = useState(0);
+  const idOnglet = (index: number) => `${idBase}-onglet-${index}`;
+  const idPanneau = (index: number) => `${idBase}-panneau-${index}`;
+
+  function clavier(evenement: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const cibles: Record<string, number> = {
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      Home: 0,
+      End: onglets.length - 1,
+    };
+    if (!(evenement.key in cibles)) return;
+    evenement.preventDefault();
+    const cible = (cibles[evenement.key] + onglets.length) % onglets.length;
+    setActif(cible);
+    document.getElementById(idOnglet(cible))?.focus();
+  }
+
+  return (
+    <>
+      <div role="tablist" aria-label={libelle} className="mb-4 flex gap-6 border-b border-line">
+        {onglets.map((onglet, index) => (
+          <button
+            key={onglet.libelle}
+            type="button"
+            role="tab"
+            id={idOnglet(index)}
+            aria-controls={idPanneau(index)}
+            aria-selected={index === actif}
+            tabIndex={index === actif ? 0 : -1}
+            onClick={() => setActif(index)}
+            onKeyDown={(evenement) => clavier(evenement, index)}
+            className={`-mb-px border-b-2 px-0.5 pt-2 pb-2.5 text-sm ${
+              index === actif
+                ? "border-accent font-medium text-ink"
+                : "border-transparent text-muted hover:text-ink"
+            }`}
+          >
+            {onglet.libelle}
+          </button>
+        ))}
+      </div>
+      {onglets.map((onglet, index) => (
+        <div
+          key={onglet.libelle}
+          role="tabpanel"
+          id={idPanneau(index)}
+          aria-labelledby={idOnglet(index)}
+          hidden={index !== actif}
+        >
+          {onglet.contenu}
+        </div>
+      ))}
+    </>
+  );
+}

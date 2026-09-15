@@ -10,48 +10,14 @@ import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
 import {
+  ETUDE,
+  JSON_ETUDE,
   MEMBRE_MANAGE,
   rendrePage,
   reponseErreur,
   reponseJson,
   simulerApi,
 } from "../test/rendu";
-
-const ETUDE = {
-  id: 42,
-  numero: "0421",
-  hubspot_deal_id: "DEAL-0421",
-  type_contrat: "CE",
-  convention_cadre_id: null,
-  created_at: "2026-09-01T10:00:00Z",
-  updated_at: "2026-09-01T10:00:00Z",
-};
-
-const JSON_ETUDE = {
-  etude_id: 42,
-  schema_version: 1,
-  payload: {
-    schema_version: 1,
-    etude: { numero: "0421", hubspot_deal_id: "DEAL-0421" },
-    synthese: { description: "Refonte du site" },
-    dates: {},
-    taux: {},
-    phases: [],
-    livrables: [],
-    elements_client: [],
-    totaux: { prix_total: 0, nb_jeh_total: 0 },
-    personnes: { intervenants: [], clients: [] },
-    sync: { updated_at: "2026-09-01T10:00:00Z", source: "admin" },
-  },
-  fraicheur: {
-    sync_at: "2026-09-01T10:00:00Z",
-    sync_source: "admin",
-    age_secondes: 120,
-    perimee: false,
-    seuil_secondes: 86400,
-  },
-  updated_at: "2026-09-01T10:00:00Z",
-};
 
 function routes(reponsePut?: () => Response): [string, (url: string, init?: RequestInit) => Response][] {
   return [
@@ -63,6 +29,12 @@ function routes(reponsePut?: () => Response): [string, (url: string, init?: Requ
     ],
     ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
   ];
+}
+
+/** L'éditeur vit dans l'onglet « JSON d'étude », masqué à l'ouverture de la page. */
+async function ouvrirEditeur() {
+  fireEvent.click(await screen.findByRole("tab", { name: "JSON d'étude" }));
+  return screen.getByRole("textbox", { name: "JSON d'étude" });
 }
 
 describe("détail d'une étude", () => {
@@ -77,7 +49,7 @@ describe("détail d'une étude", () => {
     );
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    const editeur = await screen.findByLabelText("JSON d'étude");
+    const editeur = await ouvrirEditeur();
     fireEvent.change(editeur, {
       target: { value: JSON.stringify({ ...JSON_ETUDE.payload, phases: [] }) },
     });
@@ -92,11 +64,23 @@ describe("détail d'une étude", () => {
     const simulation = simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    const editeur = await screen.findByLabelText("JSON d'étude");
+    const editeur = await ouvrirEditeur();
     fireEvent.change(editeur, { target: { value: "{ pas du json" } });
 
     expect(await screen.findByRole("alert")).toBeDefined();
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+  });
+
+  it("conserve une saisie non enregistrée quand on change d'onglet", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    fireEvent.change(await ouvrirEditeur(), { target: { value: "{}" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Contenu de l'étude" }));
+    expect(screen.queryByRole("textbox", { name: "JSON d'étude" })).toBeNull();
+
+    const editeur = (await ouvrirEditeur()) as HTMLTextAreaElement;
+    expect(editeur.value).toBe("{}");
   });
 });
 
@@ -132,5 +116,9 @@ describe("incohérences sur la page d'une étude", () => {
 
     expect(await screen.findByText("Étude incohérente avec sa transaction HubSpot")).toBeDefined();
     expect(screen.getByText(/Corrigez le nom de la transaction dans HubSpot/)).toBeDefined();
+    // La resynchronisation est ce qui lève l'incohérence une fois HubSpot corrigé :
+    // l'écran ne doit pas la bloquer.
+    const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });
+    expect((resync as HTMLButtonElement).disabled).toBe(false);
   });
 });

@@ -32,6 +32,43 @@ export const MEMBRE_MANAGE: Me = {
   origine: "admin",
 };
 
+/** Étude et JSON d'étude cohérents, pour les tests qui rendent la page d'une étude. */
+export const ETUDE = {
+  id: 42,
+  numero: "0421",
+  hubspot_deal_id: "DEAL-0421",
+  type_contrat: "CE",
+  convention_cadre_id: null,
+  created_at: "2026-09-01T10:00:00Z",
+  updated_at: "2026-09-01T10:00:00Z",
+};
+
+export const JSON_ETUDE = {
+  etude_id: 42,
+  schema_version: 1,
+  payload: {
+    schema_version: 1,
+    etude: { numero: "0421", hubspot_deal_id: "DEAL-0421" },
+    synthese: { description: "Refonte du site" },
+    dates: {},
+    taux: {},
+    phases: [],
+    livrables: [],
+    elements_client: [],
+    totaux: { prix_total: 0, nb_jeh_total: 0 },
+    personnes: { intervenants: [], clients: [] },
+    sync: { updated_at: "2026-09-01T10:00:00Z", source: "admin" },
+  },
+  fraicheur: {
+    sync_at: "2026-09-01T10:00:00Z",
+    sync_source: "admin",
+    age_secondes: 120,
+    perimee: false,
+    seuil_secondes: 86400,
+  },
+  updated_at: "2026-09-01T10:00:00Z",
+};
+
 export function reponseJson(corps: unknown, status = 200): Response {
   return new Response(JSON.stringify(corps), {
     status,
