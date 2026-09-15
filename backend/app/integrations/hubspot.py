@@ -34,11 +34,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Final, Self
 
+import httpx
+
 from app.integrations.base import (
     SERVICE_HUBSPOT,
     IntegrationError,
     appeler_json,
-    client_http,
+    client_http_partage,
     parametre_configuration,
 )
 
@@ -111,19 +113,17 @@ class HubSpotClient:
 
     Utilisation : `async with HubSpotClient() as hs: ...`. Le jeton d'app privée est lu depuis la
     configuration (`HUBSPOT_PRIVATE_APP_TOKEN`) et n'est **jamais** journalisé (NFR-02, NFR-08).
+
+    Les connexions sont **partagées** entre instances (`client_http_partage`) : HubSpot est
+    interrogé à chaque ouverture de la carte, et un pool neuf par instance faisait repayer une
+    poignée de main TCP + TLS à chaque fois. Le pool ne porte aucun en-tête d'authentification :
+    le jeton voyage avec chaque appel (`_entetes`), jamais dans le client partagé.
     """
 
     def __init__(self, *, token: str | None = None, base_url: str | None = None) -> None:
         self._token = token or str(parametre_configuration("HUBSPOT_PRIVATE_APP_TOKEN", "") or "")
         self._base_url = base_url or str(
             parametre_configuration("HUBSPOT_API_BASE", "https://api.hubapi.com")
-        )
-        self._client = client_http(
-            self._base_url,
-            headers={
-                "Authorization": f"Bearer {self._token}",
-                "Content-Type": "application/json",
-            },
         )
 
     async def __aenter__(self) -> Self:
@@ -133,7 +133,21 @@ class HubSpotClient:
         await self.aclose()
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        """Sans effet : le pool est partagé et fermé au `lifespan` (`fermer_clients_partages`).
+
+        Conservée pour que `async with HubSpotClient()` et les appelants qui ferment leur client
+        restent valides — une instance n'a rien à libérer.
+        """
+
+    @property
+    def _client(self) -> httpx.AsyncClient:
+        return client_http_partage(self._base_url)
+
+    def _entetes(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+        }
 
     # ------------------------------------------------------------------ transaction
 
@@ -151,6 +165,7 @@ class HubSpotClient:
             "GET",
             f"/crm/v3/objects/deals/{deal_id}",
             service=SERVICE_HUBSPOT,
+            headers=self._entetes(),
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
 
@@ -178,6 +193,7 @@ class HubSpotClient:
             "POST",
             "/crm/v3/objects/deals/search",
             service=SERVICE_HUBSPOT,
+            headers=self._entetes(),
             json={
                 "filterGroups": [
                     {
@@ -257,6 +273,7 @@ class HubSpotClient:
             "GET",
             f"/crm/v3/objects/companies/{entreprise_id}",
             service=SERVICE_HUBSPOT,
+            headers=self._entetes(),
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
         return EntrepriseAssociee(
@@ -276,6 +293,7 @@ class HubSpotClient:
                 "GET",
                 f"/crm/v4/objects/deals/{deal_id}/associations/{vers}",
                 service=SERVICE_HUBSPOT,
+                headers=self._entetes(),
                 params=params,
             )
             resultats.extend(page.get("results") or [])
@@ -301,6 +319,7 @@ class HubSpotClient:
                 "POST",
                 "/crm/v3/objects/contacts/batch/read",
                 service=SERVICE_HUBSPOT,
+                headers=self._entetes(),
                 json={
                     "properties": list(proprietes),
                     "inputs": [{"id": identifiant} for identifiant in lot],

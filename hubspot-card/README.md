@@ -490,8 +490,8 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
-| Contexte de l'étude | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `ecart_numero` (MET-15), `lien_admin` (HUB-05) |
-| Documents référencés | `GET /api/v1/carte/documents?hubspot_deal_id=` | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** |
+| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (§5.1.1), `lien_admin` (HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Documents référencés | champ `documents` du contexte ; `GET /api/v1/carte/documents?hubspot_deal_id=` en repli si le backend ne l'embarque pas | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur` |
 | Ouverture du liage (AUTH-05) | `POST /api/v1/carte/liaison/demarrer` | `url_liage` |
 

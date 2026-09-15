@@ -10,9 +10,10 @@ transaction par `services/numero_etude.py`, jamais saisi (MET-13), jamais modifi
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
@@ -35,6 +36,13 @@ from app.services.numero_etude import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Temps maximal accordé à la relecture de la transaction à l'ouverture de la carte, rejeux
+#: compris. La vérification de cohérence est **non levante** : passé ce délai, la carte est
+#: rendue avec les incohérences déjà connues plutôt que d'attendre un HubSpot lent — sans cette
+#: borne, un CRM en difficulté (timeouts de 10 s rejoués deux fois) immobilisait la carte
+#: au-delà de son propre délai d'abandon (15 s), et elle finissait en écran d'erreur.
+DELAI_VERIFICATION_CARTE_SECONDES: Final[float] = 4.0
 
 
 def lien_admin(etude_id: int) -> str:
@@ -219,19 +227,24 @@ async def verifier_pour_carte(
 
     Une transaction sans étude n'est relue dans HubSpot que si elle porte déjà une incohérence
     ouverte : afficher un état vide ne mérite pas un appel au CRM, lever un doublon corrigé si.
+
+    La relecture est bornée à `DELAI_VERIFICATION_CARTE_SECONDES` : au-delà, elle est
+    abandonnée comme une indisponibilité — la carte ne doit jamais attendre HubSpot plus
+    longtemps qu'elle n'attend le backend.
     """
     if etude is None and not incoherences.ouvertes_pour_transaction(db, hubspot_deal_id):
         return []
 
     client = hubspot or HubSpotClient()
     try:
-        objet = await lire_transaction(client, hubspot_deal_id)
-    except (IntegrationError, AppError) as erreur:
+        async with asyncio.timeout(DELAI_VERIFICATION_CARTE_SECONDES):
+            objet = await lire_transaction(client, hubspot_deal_id)
+    except (IntegrationError, AppError, TimeoutError) as erreur:
         logger.warning(
             "cohérence non vérifiée : transaction illisible",
             extra={
                 "hubspot_deal_id": hubspot_deal_id,
-                "code": getattr(erreur, "code", None),
+                "code": getattr(erreur, "code", "timeout"),
                 "service": getattr(erreur, "service", "hubspot"),
             },
         )

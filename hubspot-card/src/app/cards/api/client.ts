@@ -168,7 +168,11 @@ async function appeler<T>(
 }
 
 /**
- * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06).
+ * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06), **documents compris**.
+ *
+ * C'est le seul appel de l'ouverture de la carte : chaque `hubspot.fetch()` est relaye par les
+ * serveurs de HubSpot et coute a lui seul une fraction de seconde, avant meme que le backend ne
+ * reponde — enchainer deux appels doublait ce temps a chaque affichage.
  * Une transaction sans etude renvoie `200 { etude: null }` — un etat vide, pas une erreur.
  */
 export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
@@ -181,7 +185,8 @@ export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
  * Documents references pour l'etude (HUB-01, HUB-02).
  *
  * Le backend rend trois listes deja classees par famille : la carte ne trie rien et se contente
- * de les distribuer entre ses sections.
+ * de les distribuer entre ses sections. N'est appele qu'en **repli**, quand le contexte ne les
+ * embarque pas (backend anterieur a cette carte) : en regime normal, `chargerContexte` suffit.
  */
 export function chargerDocuments(
   hubspotDealId: string,

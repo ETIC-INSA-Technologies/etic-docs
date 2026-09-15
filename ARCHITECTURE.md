@@ -561,7 +561,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
-| `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
+| `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) · `GET /api/v1/carte/documents` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` | signature HubSpot + `write` | HUB-04, §5.1.1 |
 | `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | AUTH-05 |
 

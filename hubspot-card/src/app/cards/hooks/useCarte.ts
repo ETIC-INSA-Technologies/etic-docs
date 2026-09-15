@@ -1,5 +1,5 @@
 /**
- * État de la carte : chargement du contexte d'étude et des documents, resynchronisation
+ * État de la carte : chargement du contexte d'étude (documents compris), resynchronisation
  * (HUB-04) et liage de compte (AUTH-05).
  *
  * Toute la logique d'état est isolée ici pour que les composants restent purement déclaratifs.
@@ -134,7 +134,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
           return;
         }
 
-        const documentsCharges = await chargerDocuments(hubspotDealId);
+        // Les documents arrivent avec le contexte : l'ouverture tient en un aller-retour.
+        // Le second appel n'est qu'un repli, pour un backend qui ne les embarque pas encore.
+        const documentsCharges =
+          contexteCharge.documents ?? (await chargerDocuments(hubspotDealId));
         if (!actif) {
           return;
         }

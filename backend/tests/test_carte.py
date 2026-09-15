@@ -158,6 +158,78 @@ def test_hub01_hub02_documents_repartis_par_famille(
     assert ligne["etude_numero"] == "0421"
 
 
+def test_hub01_hub02_le_contexte_embarque_les_documents(
+    client,
+    entetes_carte,
+    entetes_read,
+    make_liaison,
+    make_etude,
+    make_type_document,
+    make_document,
+    transaction_hubspot,
+) -> None:
+    """L'ouverture de la carte tient en un aller-retour : `/contexte` sert aussi les documents.
+
+    Chaque `hubspot.fetch()` est relayé par HubSpot et repasse par la signature, la liaison et
+    les droits ; enchaîner `/contexte` puis `/documents` doublait ce coût à chaque ouverture.
+    Le contenu embarqué est **le même** que celui de `/documents`, route conservée.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    convention = make_type_document(code="CE", famille="contractuel")
+    facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
+    make_document(etude=etude, type_document=convention)
+    make_document(etude=etude, type_document=facture)
+
+    contexte = _get(
+        client,
+        entetes_carte,
+        entetes_read,
+        CHEMIN_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+    )
+    documents = _get(
+        client,
+        entetes_carte,
+        entetes_read,
+        CHEMIN_DOCUMENTS,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+    )
+
+    assert contexte.status_code == 200, contexte.text
+    embarques = contexte.json()["documents"]
+    assert embarques["total"] == 2
+    assert [d["type_code"] for d in embarques["contractuels"]] == ["CE"]
+    assert [d["type_code"] for d in embarques["tresorerie"]] == ["FA"]
+    assert embarques["autres"] == []
+    assert embarques == documents.json()
+
+
+def test_hub06_le_contexte_sans_etude_embarque_des_sections_vides(
+    client, entetes_carte, entetes_read, make_liaison
+) -> None:
+    """HUB-06 : même sans étude, la carte trouve ses sections dans la réponse — vides."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+
+    reponse = _get(
+        client,
+        entetes_carte,
+        entetes_read,
+        CHEMIN_CONTEXTE,
+        hubspot_deal_id="DEAL-SANS-ETUDE",
+        userId="HS-1",
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    embarques = reponse.json()["documents"]
+    assert embarques["etude_id"] is None
+    assert (embarques["contractuels"], embarques["tresorerie"], embarques["autres"]) == ([], [], [])
+    assert embarques["message"]
+
+
 def test_hub05_lien_profond_vers_l_admin(
     client, entetes_carte, entetes_read, make_liaison, make_etude, transaction_hubspot
 ) -> None:

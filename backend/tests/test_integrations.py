@@ -335,6 +335,34 @@ async def test_int01_lecture_de_la_transaction(respx_router: respx.MockRouter) -
     assert route.calls[0].request.headers["Authorization"].startswith("Bearer ")
 
 
+async def test_int01_le_client_hubspot_reutilise_ses_connexions(
+    respx_router: respx.MockRouter,
+) -> None:
+    """Deux instances partagent un pool keep-alive, et fermer l'une ne ferme pas le pool.
+
+    HubSpot est relu à chaque ouverture de la carte : un pool neuf par instance faisait payer
+    une poignée de main TCP + TLS à chaque fois. Le jeton, lui, voyage avec chaque appel et
+    ne doit pas se retrouver dans le client partagé.
+    """
+    route = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+    ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
+
+    async with HubSpotClient(token="jeton-a") as premier:
+        await premier.transaction("DEAL-1")
+        pool = premier._client
+    async with HubSpotClient(token="jeton-b") as second:
+        assert second._client is pool
+        await second.transaction("DEAL-1")
+
+    assert not pool.is_closed
+    assert "Authorization" not in pool.headers
+    assert [appel.request.headers["Authorization"] for appel in route.calls] == [
+        "Bearer jeton-a",
+        "Bearer jeton-b",
+    ]
+
+
 async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.MockRouter) -> None:
     """MET-03/INT-01 : le client HubSpot n'interprète **rien** — les libellés sortent bruts."""
     respx_router.route(

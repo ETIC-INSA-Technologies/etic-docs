@@ -58,6 +58,7 @@ CHAMPS_LUS: dict[str, tuple[str, ...]] = {
         "lien_admin",
         "permissions",
         "incoherences",
+        "documents",
         "message",
     ),
     "EtudeOut": ("id", "numero", "type_contrat"),
@@ -70,7 +71,8 @@ CHAMPS_LUS: dict[str, tuple[str, ...]] = {
     "EtudeJsonV1": ("personnes",),
     "Personnes": ("intervenants",),
     "Personne": ("hubspot_contact_id",),
-    # `GET /carte/documents` — HUB-01 (contractuels + autres) et HUB-02 (trésorerie).
+    # Documents embarqués dans `GET /carte/contexte` (et servis par `GET /carte/documents`,
+    # repli d'une carte déployée avant le backend) — HUB-01 (contractuels + autres) et HUB-02.
     "CarteDocumentsOut": ("contractuels", "tresorerie", "autres", "total", "message"),
     "DocumentOut": ("id", "nom_fichier", "statut", "lien_drive", "type_code"),
     # AUTH-05 — lien de connexion rendu à l'écran de liage.

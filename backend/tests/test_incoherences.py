@@ -136,6 +136,35 @@ def test_hubspot_indisponible_ne_leve_rien(
     assert _lignes(db)[0].levee_at is None
 
 
+def test_hubspot_lent_ne_retarde_pas_la_carte(
+    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session, monkeypatch
+):
+    """La relecture de la transaction est bornée : passé le délai, la carte est rendue avec
+    les incohérences déjà connues, comme si HubSpot était indisponible (NFR-06)."""
+    import asyncio
+    import time
+
+    from app.services import etudes
+
+    make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot("0999 - Transaction renommée")
+    _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+
+    async def _lecture_interminable(*_args, **_kwargs):
+        await asyncio.sleep(5)
+        raise AssertionError("la lecture aurait dû être abandonnée")
+
+    monkeypatch.setattr(etudes, "lire_transaction", _lecture_interminable)
+    monkeypatch.setattr(etudes, "DELAI_VERIFICATION_CARTE_SECONDES", 0.05)
+    depart = time.monotonic()
+    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+
+    assert time.monotonic() - depart < 2
+    assert reponse.status_code == 200, reponse.text
+    assert [i["nature"] for i in reponse.json()["incoherences"]] == ["numero_divergent"]
+    assert _lignes(db)[0].levee_at is None
+
+
 def test_une_carte_sans_etude_ni_incoherence_n_interroge_pas_hubspot(
     client, entetes_carte, entetes_read, transaction_hubspot
 ):

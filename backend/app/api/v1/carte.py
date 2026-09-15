@@ -22,7 +22,7 @@ from app.auth.deps import Principal, get_principal_carte
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import get_db
 from app.core.errors import forbidden, not_found
-from app.models import Document, EtudeJson
+from app.models import Document, Etude, EtudeJson
 from app.schemas.carte import (
     CarteContexteOut,
     CarteCreationEtudeIn,
@@ -90,6 +90,35 @@ def _document_out(document: Document) -> DocumentOut:
     return sortie
 
 
+def _documents_out(db: Session, hubspot_deal_id: str, etude: Etude | None) -> CarteDocumentsOut:
+    """Documents de la transaction répartis par famille (HUB-01, HUB-02).
+
+    Une transaction sans étude rend des listes vides et un message, jamais une erreur
+    (HUB-06). Le classement vient du référentiel des types : la carte n'applique aucune règle.
+    """
+    if etude is None:
+        return CarteDocumentsOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
+
+    lignes, total = documents.lister(db, etude_id=etude.id, limit=200)
+    sortie = CarteDocumentsOut(
+        hubspot_deal_id=hubspot_deal_id,
+        etude_id=etude.id,
+        total=total,
+        message=MESSAGE_SANS_DOCUMENT if total == 0 else None,
+    )
+    for ligne in lignes:
+        type_document = getattr(ligne, "type_document", None)
+        famille = None if type_document is None else type_document.famille
+        rendu = _document_out(ligne)
+        if famille == "contractuel":
+            sortie.contractuels.append(rendu)
+        elif famille == "tresorerie":
+            sortie.tresorerie.append(rendu)
+        else:
+            sortie.autres.append(rendu)
+    return sortie
+
+
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
 async def contexte(
     db: Db, principal: Carte, request: Request, hubspot_deal_id: DealId
@@ -103,6 +132,10 @@ async def contexte(
     une incohérence est ouverte ou levée ici, et journalisée. C'est la seule écriture de cette
     lecture, et elle ne la fait jamais échouer — HubSpot indisponible, les incohérences déjà
     connues sont rendues telles quelles.
+
+    La réponse **embarque les documents** (HUB-01, HUB-02) : la carte s'ouvre en un seul
+    aller-retour au lieu d'enchaîner `/contexte` puis `/documents`, chacun relayé par HubSpot
+    et chacun repassant par la signature, la liaison et les droits.
     """
     _exiger(principal, PERMISSION_READ)
 
@@ -115,6 +148,7 @@ async def contexte(
             hubspot_deal_id=hubspot_deal_id,
             permissions=_permissions_out(principal),
             incoherences=incoherences_out(db, ouvertes),
+            documents=_documents_out(db, hubspot_deal_id, None),
             message=MESSAGE_SANS_ETUDE,
         )
 
@@ -126,6 +160,7 @@ async def contexte(
         lien_admin=etudes.lien_admin(etude.id),
         permissions=_permissions_out(principal),
         incoherences=incoherences_out(db, ouvertes),
+        documents=_documents_out(db, hubspot_deal_id, etude),
         message=None if ligne is not None else "Cette étude n'a pas encore de JSON d'étude.",
     )
 
@@ -151,31 +186,15 @@ async def creer_etude(
 
 @router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
 async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteDocumentsOut:
-    """Répartition par famille : la carte n'applique aucune règle métier de classement."""
+    """Répartition par famille : la carte n'applique aucune règle métier de classement.
+
+    Même contenu que le champ `documents` de `/contexte`, que la carte lit à l'ouverture ;
+    cette route reste le repli d'une carte déployée avant le backend qui l'embarque.
+    """
     _exiger(principal, PERMISSION_READ)
 
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
-    if etude is None:
-        return CarteDocumentsOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
-
-    lignes, total = documents.lister(db, etude_id=etude.id, limit=200)
-    sortie = CarteDocumentsOut(
-        hubspot_deal_id=hubspot_deal_id,
-        etude_id=etude.id,
-        total=total,
-        message=MESSAGE_SANS_DOCUMENT if total == 0 else None,
-    )
-    for ligne in lignes:
-        type_document = getattr(ligne, "type_document", None)
-        famille = None if type_document is None else type_document.famille
-        rendu = _document_out(ligne)
-        if famille == "contractuel":
-            sortie.contractuels.append(rendu)
-        elif famille == "tresorerie":
-            sortie.tresorerie.append(rendu)
-        else:
-            sortie.autres.append(rendu)
-    return sortie
+    return _documents_out(db, hubspot_deal_id, etude)
 
 
 @router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, MET-09)")

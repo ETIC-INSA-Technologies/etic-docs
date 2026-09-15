@@ -14,6 +14,24 @@ from app.schemas.etude import EtudeJsonOut, EtudeOut
 from app.schemas.incoherence import IncoherenceOut
 
 
+class CarteDocumentsOut(BaseModel):
+    """Documents d'une transaction, prêts pour les sections de la carte (§7.1).
+
+    Répartis par famille pour que la carte n'ait aucune règle métier à appliquer :
+    « Documents d'étude » lit `contractuels` + `autres` (HUB-01), « Gestion trésorerie »
+    lit `tresorerie` (HUB-02). La famille vient du référentiel des types (`DATABASE.md`
+    §4.3), pas d'une heuristique sur le nom de fichier.
+    """
+
+    hubspot_deal_id: str
+    etude_id: int | None = None
+    contractuels: list[DocumentOut] = Field(default_factory=list)
+    tresorerie: list[DocumentOut] = Field(default_factory=list)
+    autres: list[DocumentOut] = Field(default_factory=list)
+    total: int = 0
+    message: str | None = None
+
+
 class CarteContexteOut(BaseModel):
     """Contexte affiché par la carte pour une transaction (HUB-01, HUB-03 à HUB-06)."""
 
@@ -41,25 +59,14 @@ class CarteContexteOut(BaseModel):
     #: la correction se fait dans HubSpot. Une vérification qui n'a pas pu aboutir ne lève rien.
     incoherences: list[IncoherenceOut] = Field(default_factory=list)
 
+    #: Documents de la transaction, déjà répartis par section (HUB-01, HUB-02). Embarqués ici
+    #: pour que l'ouverture de la carte tienne en **un seul** aller-retour : chaque appel
+    #: `hubspot.fetch()` est relayé par les serveurs de HubSpot et coûte à lui seul une
+    #: fraction de seconde, avant même que le backend ne réponde. Même contenu que
+    #: `GET /carte/documents`, qui reste servi.
+    documents: CarteDocumentsOut | None = None
+
     #: Message d'état vide à afficher tel quel quand `etude` est `null` (HUB-06).
-    message: str | None = None
-
-
-class CarteDocumentsOut(BaseModel):
-    """Documents d'une transaction, prêts pour les sections de la carte (§7.1).
-
-    Répartis par famille pour que la carte n'ait aucune règle métier à appliquer :
-    « Documents d'étude » lit `contractuels` + `autres` (HUB-01), « Gestion trésorerie »
-    lit `tresorerie` (HUB-02). La famille vient du référentiel des types (`DATABASE.md`
-    §4.3), pas d'une heuristique sur le nom de fichier.
-    """
-
-    hubspot_deal_id: str
-    etude_id: int | None = None
-    contractuels: list[DocumentOut] = Field(default_factory=list)
-    tresorerie: list[DocumentOut] = Field(default_factory=list)
-    autres: list[DocumentOut] = Field(default_factory=list)
-    total: int = 0
     message: str | None = None
 
 

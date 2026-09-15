@@ -127,6 +127,12 @@ export interface ContexteCarte {
    * desactivees ; la consultation reste possible.
    */
   incoherences?: Incoherence[] | null;
+  /**
+   * Documents deja repartis par section (HUB-01, HUB-02), embarques pour que l'ouverture de la
+   * carte tienne en UN aller-retour. Absent => backend anterieur : la carte se replie sur
+   * `GET /api/v1/carte/documents`.
+   */
+  documents?: DocumentsCarte | null;
   /** Message d'etat vide, a afficher tel quel quand `etude` est `null` (HUB-06). */
   message?: string | null;
 }
@@ -147,7 +153,8 @@ export interface DocumentCarte {
 }
 
 /**
- * Reponse de `GET /api/v1/carte/documents` (`CarteDocumentsOut`).
+ * Documents de la transaction (`CarteDocumentsOut`) : champ `documents` de
+ * `GET /api/v1/carte/contexte`, et reponse de `GET /api/v1/carte/documents`.
  *
  * **La repartition par famille est faite par le serveur**, a partir du referentiel des types
  * (DATABASE.md §4.3) : la carte n'applique aucune heuristique sur le nom de fichier. Section
