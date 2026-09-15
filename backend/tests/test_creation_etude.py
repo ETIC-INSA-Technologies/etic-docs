@@ -243,7 +243,7 @@ def test_une_transaction_non_conforme_est_refusee_et_tracee_hors_audit(
 
 
 def test_identifiant_en_double_refuse_et_signale(
-    client, entetes_manage, entetes_read, transaction_hubspot, make_etude, db: Session
+    client, entetes_manage, transaction_hubspot, make_etude, db: Session
 ):
     """Décision 6a : refus **et** signalement dans l'admin — le constat survit au refus."""
     detentrice = make_etude(numero="3732", hubspot_deal_id="DEAL-A")
@@ -255,7 +255,7 @@ def test_identifiant_en_double_refuse_et_signale(
     assert erreur(reponse)["code"] == "study_identifier_taken"
     assert [etude.hubspot_deal_id for etude in _etudes(db)] == ["DEAL-A"]
 
-    liste = client.get("/api/v1/incoherences", headers=entetes_read).json()
+    liste = client.get("/api/v1/incoherences", headers=entetes_manage).json()
     (incoherence,) = liste["items"]
     assert incoherence["nature"] == "identifiant_en_double"
     assert incoherence["hubspot_deal_id"] == "DEAL-B"
@@ -361,14 +361,14 @@ def test_un_read_ne_cree_pas_d_etude_depuis_la_carte(
 # --- Recherche par type (§5.1.1) ---------------------------------------------------------
 
 
-def test_les_etudes_se_filtrent_par_type_de_contrat(client, entetes_read, make_etude):
+def test_les_etudes_se_filtrent_par_type_de_contrat(client, entetes_manage, make_etude):
     """« Trier et exclure certains types lors de recherches » : ici, exclure les CC."""
     convention = make_etude(numero="4117", type_contrat="CC")
     make_etude(numero="41171", type_contrat="BC", convention_cadre=convention)
     make_etude(numero="3732", type_contrat="CE")
 
     reponse = client.get(
-        RACINE, params=[("type_contrat", "CE"), ("type_contrat", "BC")], headers=entetes_read
+        RACINE, params=[("type_contrat", "CE"), ("type_contrat", "BC")], headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text

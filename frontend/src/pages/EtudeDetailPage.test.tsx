@@ -1,18 +1,16 @@
 /**
- * Détail d'une étude — ADM-05, MET-06, MET-07, AUTH-02.
+ * Détail d'une étude — ADM-05, MET-06, MET-07.
  *
- * Deux propriétés que l'écran doit tenir et qu'aucun test ne couvrait :
- *   • un `read` consulte le JSON d'étude sans pouvoir l'éditer ;
- *   • un refus de validation du serveur (`json_schema_invalid`) est rendu champ
- *     par champ, pas résumé en un message générique — sans quoi l'utilisateur ne
- *     sait pas quoi corriger (MET-07 exige une erreur explicite).
+ * Propriété que l'écran doit tenir et qu'aucun test ne couvrait : un refus de
+ * validation du serveur (`json_schema_invalid`) est rendu champ par champ, pas
+ * résumé en un message générique — sans quoi l'utilisateur ne sait pas quoi
+ * corriger (MET-07 exige une erreur explicite).
  */
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
 import {
   MEMBRE_MANAGE,
-  MEMBRE_READ,
   rendrePage,
   reponseErreur,
   reponseJson,
@@ -68,18 +66,6 @@ function routes(reponsePut?: () => Response): [string, (url: string, init?: Requ
 }
 
 describe("détail d'une étude", () => {
-  it("laisse un read consulter le JSON sans pouvoir l'éditer (AUTH-02, ADM-05)", async () => {
-    simulerApi(MEMBRE_READ, routes());
-    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
-
-    const editeur = (await screen.findByLabelText("JSON d'étude")) as HTMLTextAreaElement;
-    expect(editeur.readOnly).toBe(true);
-    expect(screen.getAllByText(/Lecture seule/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: "Enregistrer" })).toBeNull();
-    // La resynchronisation est une écriture : elle ne lui est pas offerte non plus.
-    expect(screen.queryByRole("button", { name: /Resynchroniser/ })).toBeNull();
-  });
-
   it("rend un refus de validation champ par champ (MET-07)", async () => {
     simulerApi(
       MEMBRE_MANAGE,

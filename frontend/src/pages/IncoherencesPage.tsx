@@ -1,7 +1,5 @@
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
 import { EtatRequete } from "../components/EtatRequete";
@@ -23,14 +21,6 @@ const LIMITE = 25;
  * la carte ou resynchronisation.
  */
 export function IncoherencesPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <ListeIncoherences />
-    </RequirePermission>
-  );
-}
-
-function ListeIncoherences() {
   const [params, setParams] = useSearchParams();
   const toutes = params.get("toutes") === "1";
   const offset = Number(params.get("offset") ?? 0);

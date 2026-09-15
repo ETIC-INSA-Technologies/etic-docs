@@ -1,8 +1,4 @@
 import { useState } from "react";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
-import { useAuth } from "../auth/context";
-import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
@@ -20,14 +16,6 @@ import type { Parametre } from "../types/api";
  * Ajouter un paramètre côté backend suffit à le voir apparaître ici.
  */
 export function ParametresPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <Parametres />
-    </RequirePermission>
-  );
-}
-
-function Parametres() {
   const parametres = useParametres();
 
   return (
@@ -75,8 +63,6 @@ function Parametres() {
 }
 
 function LigneParametre({ parametre }: { parametre: Parametre }) {
-  const { hasPermission } = useAuth();
-  const peutEditer = hasPermission(PERMISSION_MANAGE);
   const enregistrement = useEnregistrerParametre();
 
   const valeurInitiale = JSON.stringify(parametre.valeur);
@@ -99,35 +85,25 @@ function LigneParametre({ parametre }: { parametre: Parametre }) {
       <Tr>
         <Td className="font-mono font-medium text-ink">{parametre.cle}</Td>
         <Td>
-          {peutEditer ? (
-            <Input
-              value={texte}
-              spellCheck={false}
-              aria-label={`Valeur de ${parametre.cle}`}
-              onChange={(e) => setTexte(e.target.value)}
-              className="font-mono"
-            />
-          ) : (
-            <span className="font-mono text-sm">{valeurInitiale}</span>
-          )}
+          <Input
+            value={texte}
+            spellCheck={false}
+            aria-label={`Valeur de ${parametre.cle}`}
+            onChange={(e) => setTexte(e.target.value)}
+            className="font-mono"
+          />
         </Td>
         <Td className="text-muted">{formaterDateHeure(parametre.updated_at)}</Td>
         <Td>
-          {peutEditer ? (
-            <Button
-              taille="sm"
-              variante="primaire"
-              disabled={!modifie || erreurLocale !== null}
-              occupe={enregistrement.isPending}
-              onClick={() =>
-                enregistrement.mutate({ cle: parametre.cle, valeur: valeurAnalysee })
-              }
-            >
-              Enregistrer
-            </Button>
-          ) : (
-            <Badge ton="neutre">Lecture seule</Badge>
-          )}
+          <Button
+            taille="sm"
+            variante="primaire"
+            disabled={!modifie || erreurLocale !== null}
+            occupe={enregistrement.isPending}
+            onClick={() => enregistrement.mutate({ cle: parametre.cle, valeur: valeurAnalysee })}
+          >
+            Enregistrer
+          </Button>
         </Td>
       </Tr>
       {(erreurLocale || enregistrement.error) && (

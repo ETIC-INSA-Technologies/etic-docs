@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { PermissionGate } from "../auth/PermissionGate";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -28,14 +25,6 @@ const LIMITE = 25;
  * qui permet d'exclure, par exemple, les conventions cadres d'une recherche.
  */
 export function EtudesPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <ListeEtudes />
-    </RequirePermission>
-  );
-}
-
-function ListeEtudes() {
   const [params, setParams] = useSearchParams();
   const [creationOuverte, setCreationOuverte] = useState(false);
 
@@ -85,18 +74,9 @@ function ListeEtudes() {
         titre="Études"
         description="Une étude ↔ une transaction HubSpot. Son identifiant est dérivé du nom et du type de contrat de la transaction — il n'est jamais saisi."
         actions={
-          <PermissionGate
-            anyOf={[PERMISSION_MANAGE]}
-            sinon={
-              <span className="text-xs text-muted">
-                La création requiert le droit eticdocs.manage.
-              </span>
-            }
-          >
-            <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
-              Créer une étude
-            </Button>
-          </PermissionGate>
+          <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
+            Créer une étude
+          </Button>
         }
       />
 

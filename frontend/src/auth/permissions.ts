@@ -1,28 +1,31 @@
 /**
- * Droits applicatifs ETIC Docs (AUTH-02).
+ * Droits applicatifs ETIC Docs (AUTH-02, AUTH-08).
  *
  * ⚠️ AVERTISSEMENT AUX CONTRIBUTEURS FUTURS — À LIRE AVANT D'UTILISER CE MODULE
  * ---------------------------------------------------------------------------
- * Tout ce qui est fondé sur ces fonctions est **PUREMENT COSMÉTIQUE**. Masquer
- * un bouton n'interdit rien : c'est un confort d'affichage, pas un contrôle
- * d'accès. **LE SERVEUR FAIT AUTORITÉ, TOUJOURS** (ARCHITECTURE.md §5.1) —
- * chaque endpoint est gardé par `require_permission` côté FastAPI et renvoie
- * 403 avec `details.required_permission`.
+ * Tout ce qui est fondé sur ces fonctions est **PUREMENT COSMÉTIQUE**. Choisir
+ * l'écran à rendre n'interdit rien : c'est un confort d'affichage, pas un
+ * contrôle d'accès. **LE SERVEUR FAIT AUTORITÉ, TOUJOURS** (ARCHITECTURE.md
+ * §5.1) — chaque endpoint de l'admin est gardé par `require_permission` côté
+ * FastAPI et renvoie 403 avec `details.required_permission`.
+ *
+ * L'admin est réservée à `eticdocs.manage` : un membre qui ne le détient pas
+ * ne voit que sa page de profil (`app/AccesAdmin.tsx`). Les écrans n'ont donc
+ * AUCUNE variante lecture seule, et ne doivent pas en réintroduire.
  *
  * Conséquences pratiques :
- *   • ne JAMAIS conditionner à `hasPermission` la sécurité d'une donnée : si
- *     une information ne doit pas être vue, elle ne doit pas être envoyée par
- *     l'API ;
- *   • une page gardée par `RequirePermission` doit malgré tout gérer un 403
- *     renvoyé par ses requêtes ;
+ *   • ne JAMAIS conditionner à ces fonctions la sécurité d'une donnée : si une
+ *     information ne doit pas être vue, elle ne doit pas être envoyée par l'API ;
+ *   • une page doit malgré tout gérer un 403 renvoyé par ses requêtes — un
+ *     droit retiré dans ETIC Members l'est dès la requête suivante ;
  *   • n'introduire aucune permission « locale » qui n'existerait pas dans
  *     ETIC Members : les droits ne sont pas stockés côté ETIC Docs.
  */
 import type { Me } from "../types/api";
 
-/** Lecture seule. */
+/** Lecture seule, depuis la carte HubSpot. N'ouvre pas l'admin. */
 export const PERMISSION_READ = "eticdocs.read";
-/** Lecture + toutes les actions d'écriture. */
+/** Lecture + toutes les actions d'écriture ; seul droit qui ouvre l'admin. */
 export const PERMISSION_MANAGE = "eticdocs.manage";
 
 /**
@@ -59,16 +62,12 @@ export function hasPermission(
   return principal.permissions?.includes(code) ?? false;
 }
 
-/** Vrai si le principal détient AU MOINS UN des codes. Liste vide = aucun droit requis. */
-export function hasAnyPermission(
-  principal: PorteurDePermissions | null | undefined,
-  codes: readonly string[],
-): boolean {
-  if (codes.length === 0) return true;
-  return codes.some((code) => hasPermission(principal, code));
+/** Vrai si le principal a accès à l'admin — c'est-à-dire détient `eticdocs.manage`. */
+export function peutAdministrer(principal: PorteurDePermissions | null | undefined): boolean {
+  return hasPermission(principal, PERMISSION_MANAGE);
 }
 
-/** Libellé lisible d'un droit, pour les messages d'accès refusé. */
+/** Libellé lisible d'un droit, pour la page de profil. */
 export function libellePermission(code: string): string {
   if (code === PERMISSION_MANAGE) return "administration (eticdocs.manage)";
   if (code === PERMISSION_READ) return "lecture (eticdocs.read)";

@@ -1,19 +1,17 @@
 /**
- * Explorateur de documents — ADM-01, ADM-02, AUTH-02.
+ * Explorateur de documents — ADM-01, ADM-02.
  *
- * Trois défauts qu'aucun test ne couvrait, et qui ont tous existé :
+ * Deux défauts qu'aucun test ne couvrait, et qui ont tous deux existé :
  *   • la pagination réécrivait l'URL sans `offset` : l'explorateur restait bloqué
  *     page 1, visible seulement au-delà de 25 documents ;
  *   • le sélecteur de type se vidait quand le référentiel était indisponible,
- *     laissant croire que le filtre était réinitialisé alors qu'il restait actif ;
- *   • le masquage des actions d'écriture pour un `read` n'était vérifié nulle part.
+ *     laissant croire que le filtre était réinitialisé alors qu'il restait actif.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { DocumentsPage } from "./DocumentsPage";
 import {
   MEMBRE_MANAGE,
-  MEMBRE_READ,
   rendrePage,
   reponseErreur,
   reponseJson,
@@ -125,18 +123,6 @@ describe("explorateur de documents", () => {
       },
       { timeout: 5000 },
     );
-  });
-
-  it("masque l'import pour un compte en lecture seule (AUTH-02)", async () => {
-    simulerApi(MEMBRE_READ, [
-      ["/types-document", () => reponseJson(TYPES)],
-      ["/api/v1/documents", pageDocuments],
-    ]);
-    rendrePage(<DocumentsPage />, "/documents");
-
-    await screen.findByText("document-1.pdf");
-    expect(screen.queryByRole("button", { name: "Importer un document" })).toBeNull();
-    expect(screen.getByText(/requiert le droit eticdocs.manage/)).toBeDefined();
   });
 
   it("propose l'import à un manage et envoie un multipart (ADM-02)", async () => {

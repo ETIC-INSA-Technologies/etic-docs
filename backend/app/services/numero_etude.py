@@ -141,8 +141,8 @@ def _erreur_nom_transaction(dealname: object, raison: str) -> AppError:
         CODE_INVALID_DEAL_NAME,
         f"Le nom de la transaction HubSpot « {nom_cite} » ne permet pas de dériver "
         f"l'identifiant de l'étude : {raison} Le nom doit commencer par les "
-        f"{LONGUEUR_NUMERO_CONVENTION} chiffres du numéro (exemple : « 3732 - Audit de "
-        "l'infrastructure »), ou, pour un bon de commande, prendre la forme « 3938 - BC 2 ». "
+        f"{LONGUEUR_NUMERO_CONVENTION} chiffres du numéro (forme « NNNN - libellé »), ou, "
+        "pour un bon de commande, prendre la forme « NNNN - BC n ». "
         "Corrigez le nom de la transaction dans HubSpot, puis réessayez.",
         400,
         details={
@@ -227,7 +227,9 @@ def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEt
             raise _erreur_type_contradictoire(
                 dealname,
                 type_valide,
-                "le nom d'un bon de commande doit prendre la forme « 3938 - BC 2 ».",
+                "le nom d'un bon de commande doit prendre la forme « NNNN - BC n », où NNNN "
+                "est le numéro de la convention cadre et n celui du bon de commande, "
+                "éventuellement suivie de « - libellé ».",
             )
         convention = forme_bc.group("convention")
         numero_bc = int(forme_bc.group("bc"))

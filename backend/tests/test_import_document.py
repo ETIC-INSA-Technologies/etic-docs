@@ -83,13 +83,13 @@ def test_int04_la_base_ne_stocke_que_la_reference(
 
 
 def test_adm02_le_document_apparait_dans_l_explorateur(
-    client, entetes_manage, entetes_read, etude_et_type, drive_simule
+    client, entetes_manage, etude_et_type, drive_simule
 ):
     """Première moitié du critère d'ADM-02 : visible dans l'explorateur (ADM-01)."""
     etude, type_document = etude_et_type
     _importer(client, entetes_manage, etude, type_document)
 
-    liste = client.get(RACINE, params={"etude": etude.id}, headers=entetes_read).json()
+    liste = client.get(RACINE, params={"etude": etude.id}, headers=entetes_manage).json()
 
     assert [ligne["nom_fichier"] for ligne in liste["items"]] == ["convention.pdf"]
     assert liste["items"][0]["type_code"] == "CE"

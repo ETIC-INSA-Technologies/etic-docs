@@ -8,20 +8,19 @@ from fastapi import APIRouter, Depends, Path, Request
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.schemas.parametre import ParametreMajIn, ParametreOut
 from app.services import parametres
 
 router = APIRouter(prefix="/parametres", tags=["parametres"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 Db = Annotated[Session, Depends(get_db)]
 
 
 @router.get("", summary="Liste les paramètres applicatifs")
-async def lister_parametres(db: Db, principal: Lecture) -> list[ParametreOut]:
+async def lister_parametres(db: Db, principal: Gestion) -> list[ParametreOut]:
     return [ParametreOut.model_validate(ligne) for ligne in parametres.lister(db)]
 
 

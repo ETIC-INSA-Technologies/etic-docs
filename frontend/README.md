@@ -26,9 +26,11 @@ npm run build      # tsc -b && vite build
 | Composants maison (aucune bibliothèque UI) | `src/components/` |
 | Configuration à l'exécution (`window.__ENV__`) | `src/env.ts`, `public/env.js`, `docker-entrypoint.sh` |
 
-**Les gardes de permission sont cosmétiques.** `RequirePermission` et `PermissionGate` masquent des
-écrans et des boutons ; ils ne protègent rien. Le serveur fait autorité, toujours — voir l'en-tête
-de `src/auth/permissions.ts`.
+**L'admin est réservée à `eticdocs.manage`.** `src/app/AccesAdmin.tsx` rend la page de profil
+(`src/pages/ProfilPage.tsx`) à tout autre membre, quelle que soit l'URL : les pages n'ont donc
+aucune variante lecture seule, et n'ont pas à tester de droit. Cette barrière est cosmétique — le
+serveur refuse (403) toute route de données de l'admin sans `manage` et fait autorité, toujours ;
+voir l'en-tête de `src/auth/permissions.ts`.
 
 ## Charte (CHA-01)
 

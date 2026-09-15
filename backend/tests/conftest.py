@@ -171,7 +171,7 @@ def respx_router() -> Iterator[respx.MockRouter]:
 
 @pytest.fixture
 def principal_read() -> Principal:
-    """Membre ne détenant que `eticdocs.read` — toute écriture doit lui être refusée."""
+    """Membre ne détenant que `eticdocs.read` — l'admin et toute écriture lui sont refusées."""
     return Principal(
         membre_id="membre-lecteur",
         email=None,

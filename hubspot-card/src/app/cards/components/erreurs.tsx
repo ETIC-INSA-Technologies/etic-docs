@@ -61,7 +61,7 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
         titre: 'Nom de transaction non conforme',
         message:
           `Le nom de la transaction${nom ? ` (« ${nom} »)` : ''} doit commencer par les quatre ` +
-          'chiffres du numéro, par exemple « 3732 - Audit », ou prendre la forme « 3938 - BC 2 » ' +
+          'chiffres du numéro (forme « NNNN - libellé »), ou prendre la forme « NNNN - BC n » ' +
           'pour un bon de commande. Corrigez le nom de la transaction dans HubSpot, puis ' +
           'rechargez la carte. Aucune étude n’a été créée ni modifiée.',
         type: 'support',

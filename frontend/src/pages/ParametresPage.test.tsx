@@ -8,7 +8,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ParametresPage } from "./ParametresPage";
-import { MEMBRE_MANAGE, MEMBRE_READ, rendrePage, reponseJson, simulerApi } from "../test/rendu";
+import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const PARAMETRE = {
   cle: "documents.statut_import_defaut",
@@ -47,14 +47,5 @@ describe("écran des paramètres", () => {
 
     expect(await screen.findByText(/JSON invalide/)).toBeDefined();
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
-  });
-
-  it("n'offre aucune écriture à un compte en lecture seule (AUTH-02)", async () => {
-    simulerApi(MEMBRE_READ, [["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
-    rendrePage(<ParametresPage />, "/parametres");
-
-    await screen.findByText(PARAMETRE.cle);
-    expect(screen.queryByLabelText(`Valeur de ${PARAMETRE.cle}`)).toBeNull();
-    expect(screen.queryByRole("button", { name: /enregistrer/i })).toBeNull();
   });
 });

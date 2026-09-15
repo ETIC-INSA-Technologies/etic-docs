@@ -1,7 +1,5 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -47,14 +45,6 @@ const LIBELLES_FILTRE: Record<(typeof CHAMPS_FILTRE)[number], { libelle: string;
  * devrait pas.
  */
 export function AuditPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_MANAGE]}>
-      <JournalAudit />
-    </RequirePermission>
-  );
-}
-
-function JournalAudit() {
   const [params, setParams] = useSearchParams();
   const [detail, setDetail] = useState<EvenementAudit | null>(null);
 

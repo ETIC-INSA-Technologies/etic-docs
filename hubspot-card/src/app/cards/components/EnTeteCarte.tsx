@@ -7,8 +7,10 @@
  * - **HUB-05** « Ouvrir l'admin » : lien profond vers `/etudes/{id}` sur `docs.etic-insa.com`.
  *
  * **AUTH-06** : « Rafraîchir la synchro » est une action d'écriture ; elle est masquée pour un
- * utilisateur `eticdocs.read`. Ce masquage est **purement cosmétique** — le backend répond 403
- * de toute façon, et c'est lui qui fait autorité.
+ * utilisateur `eticdocs.read`. **AUTH-08** : l'admin est réservée à `eticdocs.manage` — un
+ * `read` n'y verrait que sa page de profil, le lien lui est donc masqué aussi. Ces masquages
+ * sont **purement cosmétiques** — le backend répond 403 de toute façon, et c'est lui qui fait
+ * autorité.
  */
 
 import { Flex, Link, LoadingButton, Text } from '@hubspot/ui-extensions';
@@ -21,6 +23,9 @@ interface ProprietesEnTeteCarte {
   etude: EtudeCarte;
   fraicheur: Fraicheur | null | undefined;
   peutEcrire: boolean;
+  /** AUTH-08 — le compte lié détient `eticdocs.manage`. Indépendant des incohérences : une étude
+   *  incohérente reste consultable dans l'admin. */
+  peutOuvrirAdmin: boolean;
   resynchronisationEnCours: boolean;
   onResynchroniser: () => void;
 }
@@ -29,6 +34,7 @@ export function EnTeteCarte({
   etude,
   fraicheur,
   peutEcrire,
+  peutOuvrirAdmin,
   resynchronisationEnCours,
   onResynchroniser,
 }: ProprietesEnTeteCarte) {
@@ -44,23 +50,27 @@ export function EnTeteCarte({
         {libelleProvenance(fraicheur?.sync_source)}
       </Text>
 
-      <Flex direction="row" gap="small" align="center" wrap="wrap">
-        {peutEcrire ? (
-          <LoadingButton
-            variant="secondary"
-            size="xs"
-            loading={resynchronisationEnCours}
-            onClick={onResynchroniser}
-          >
-            Rafraîchir la synchro
-          </LoadingButton>
-        ) : null}
+      {peutEcrire || peutOuvrirAdmin ? (
+        <Flex direction="row" gap="small" align="center" wrap="wrap">
+          {peutEcrire ? (
+            <LoadingButton
+              variant="secondary"
+              size="xs"
+              loading={resynchronisationEnCours}
+              onClick={onResynchroniser}
+            >
+              Rafraîchir la synchro
+            </LoadingButton>
+          ) : null}
 
-        {/* HUB-05 — lien profond vers la vue de l'étude dans l'admin. */}
-        <Link href={{ url: lienAdminEtude(etude.id), external: true }}>
-          Ouvrir l’admin
-        </Link>
-      </Flex>
+          {/* HUB-05 — lien profond vers la vue de l'étude dans l'admin (AUTH-08 : `manage`). */}
+          {peutOuvrirAdmin ? (
+            <Link href={{ url: lienAdminEtude(etude.id), external: true }}>
+              Ouvrir l’admin
+            </Link>
+          ) : null}
+        </Flex>
+      ) : null}
     </Flex>
   );
 }

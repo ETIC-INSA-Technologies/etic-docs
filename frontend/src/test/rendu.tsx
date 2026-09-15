@@ -3,8 +3,11 @@
  *
  * Monte une page dans son environnement RÉEL — QueryClient neuf, contexte
  * d'authentification, data router — parce que les défauts que ces tests doivent
- * attraper (masquage des actions d'écriture, pagination, rendu d'un refus de
- * validation) vivent tous dans l'interaction entre la page, ses droits et l'URL.
+ * attraper (pagination, rendu d'un refus de validation) vivent tous dans
+ * l'interaction entre la page, sa session et l'URL.
+ *
+ * Les pages y sont rendues SANS la barrière `AccesAdmin` : l'accès lui-même est
+ * couvert par `app/router.test.tsx`, et une page ne connaît qu'un `manage`.
  * Rendre le composant nu en passant des props laisserait passer exactement ceux
  * que l'audit a trouvés.
  *
@@ -25,14 +28,6 @@ export const MEMBRE_MANAGE: Me = {
   membre_id: "m-1",
   email: "tresorier@etic-insa.com",
   permissions: ["eticdocs.read", "eticdocs.manage"],
-  is_superadmin: false,
-  origine: "admin",
-};
-
-export const MEMBRE_READ: Me = {
-  membre_id: "m-2",
-  email: "lecteur@etic-insa.com",
-  permissions: ["eticdocs.read"],
   is_superadmin: false,
   origine: "admin",
 };

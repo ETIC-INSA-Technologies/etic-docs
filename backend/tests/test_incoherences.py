@@ -90,7 +90,13 @@ def test_type_de_contrat_modifie_dans_hubspot(
 
 
 def test_levee_automatique_quand_la_transaction_est_corrigee(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session
+    client,
+    entetes_carte,
+    entetes_read,
+    entetes_manage,
+    transaction_hubspot,
+    make_etude,
+    db: Session,
 ):
     """Décision : l'incohérence disparaît dès que la cause disparaît — et c'est journalisé."""
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
@@ -105,9 +111,9 @@ def test_levee_automatique_quand_la_transaction_est_corrigee(
     (ligne,) = _lignes(db)
     assert ligne.levee_at is not None
     assert len(evenements_audit(db, action="incoherence.levee")) == 1
-    ouvertes = client.get("/api/v1/incoherences", headers=entetes_read).json()
+    ouvertes = client.get("/api/v1/incoherences", headers=entetes_manage).json()
     toutes = client.get(
-        "/api/v1/incoherences", params={"ouvertes_seulement": False}, headers=entetes_read
+        "/api/v1/incoherences", params={"ouvertes_seulement": False}, headers=entetes_manage
     ).json()
     assert ouvertes["total"] == 0
     assert toutes["items"][0]["levee_at"] is not None
@@ -240,7 +246,7 @@ def test_l_import_continue_malgre_une_incoherence(
 # --- Écran d'administration --------------------------------------------------------------
 
 
-def test_l_ecran_filtre_par_etude(client, entetes_read, make_etude, db: Session):
+def test_l_ecran_filtre_par_etude(client, entetes_manage, make_etude, db: Session):
     premiere = make_etude(numero="0421")
     seconde = make_etude(numero="0422")
     for etude in (premiere, seconde):
@@ -258,7 +264,9 @@ def test_l_ecran_filtre_par_etude(client, entetes_read, make_etude, db: Session)
         )
     db.commit()
 
-    reponse = client.get("/api/v1/incoherences", params={"etude": seconde.id}, headers=entetes_read)
+    reponse = client.get(
+        "/api/v1/incoherences", params={"etude": seconde.id}, headers=entetes_manage
+    )
 
     assert reponse.status_code == 200, reponse.text
     assert [i["etude_numero"] for i in reponse.json()["items"]] == ["0422"]

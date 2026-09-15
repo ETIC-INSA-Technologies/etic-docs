@@ -288,7 +288,8 @@ Points d'attention propres à ETIC Docs :
   reçoit alors des `401`, traduits en `502` + alerte `critical`.
 - **Prévoir `permissions: []`** : tout membre actif peut se connecter ; l'identité ne confère aucun
   droit. Les deux permissions d'ETIC Docs sont `eticdocs.manage` et `eticdocs.read` (AUTH-02), et
-  elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs.
+  elles sont **déclarées et attribuées dans ETIC Members**, jamais stockées en base ETIC Docs. Seul
+  `manage` ouvre l'admin (AUTH-08) : une session sans lui n'y lit que `/auth/me`.
 
 ### 2.3 Droits d'une requête de carte (AUTH-06)
 

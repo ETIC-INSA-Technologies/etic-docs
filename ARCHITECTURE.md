@@ -300,7 +300,7 @@ n'écrase jamais ce qu'un administrateur a modifié.
 
 ## 5. Authentification et droits
 
-### 5.1 Admin web — SSO ETIC Members (AUTH-01, AUTH-02)
+### 5.1 Admin web — SSO ETIC Members (AUTH-01, AUTH-02, AUTH-08)
 
 Contrat de référence : `docs/etic-members/AUTHENTICATION.md`. **Rien n'en est dupliqué ni deviné.**
 
@@ -392,6 +392,13 @@ permissions d'un superadministrateur sont déjà développées dans la liste —
 n'apparaît jamais). Prévoir `permissions: []` : tout membre actif peut se connecter, l'identité ne
 confère aucun droit en soi. **Le serveur fait autorité, toujours** ; les gardes côté interface sont
 cosmétiques.
+
+**L'admin est réservée à `manage` (AUTH-08).** Toutes les routes de données de l'admin (§7) sont
+gardées par `require_permission(PERMISSION_MANAGE)`, consultations comprises ; seules les routes
+`/auth/*` restent ouvertes à toute session, pour que l'interface puisse afficher son profil à un
+membre sans `manage`. `eticdocs.read` ne sert plus que la carte (§5.2). Le test structurel
+`test_auth08_aucune_route_admin_sans_garde_manage` parcourt l'arbre de dépendances de l'application
+et échoue si une route de l'admin échappe à cette garde.
 
 ### 5.2 Carte HubSpot — requêtes signées (AUTH-03 à AUTH-06)
 
@@ -533,18 +540,18 @@ Un routeur par feature, avec son `prefix`/`tags`.
 |---|---|---|
 | `GET /health` | — | DEP-01 |
 | `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
-| `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `read` | — |
+| `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
-| `GET /api/v1/incoherences` | `read` | §5.1.1 — lecture seule, **aucune** route de correction |
-| `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` | `read` / `manage` | ADM-05, MET-06/07 |
+| `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
+| `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` | `manage` | ADM-05, MET-06/07 |
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
-| `GET /api/v1/etudes/{id}/contexte` | `read` | GEN-01, AUTH-07 |
+| `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |
-| `GET /api/v1/documents?etude&type&statut` | `read` | ADM-01 |
+| `GET /api/v1/documents?etude&type&statut` | `manage` | ADM-01 |
 | `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
-| `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `read` / `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
-| `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `read` / `manage` | ADM-04 |
+| `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
+| `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` · `GET /api/v1/carte/documents` · `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | HUB-01 à HUB-06, §5.1.1 |
 
@@ -563,17 +570,18 @@ React 19 + TypeScript + **Vite**, **Tailwind CSS**, **TanStack Query v5**, `reac
 en **data router** (`createBrowserRouter`).
 
 - Arborescence de routes : `Root` (providers) → routes publiques (`/login`, `/auth/callback`) →
-  `ProtectedRoute` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque changement de
-  route : une page qui plante garde la navigation) → pages.
+  `ProtectedRoute` → `AccesAdmin` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
+  changement de route : une page qui plante garde la navigation) → pages.
 - Pages : `/etudes`, `/etudes/:id` (JSON d'étude — **lien profond de HUB-05**), `/documents`
   (explorateur ADM-01), `/types-document` (ADM-03), `/parametres` (ADM-04), `/audit` (NFR-04).
 - **Client HTTP unique** `api/client.ts` : `credentials: "include"`, parse l'enveloppe d'erreur et
   lève `ApiError { status, code, message, details }`, émet un événement global sur 401.
 - Un hook TanStack Query par ressource (`useEtudes`, `useDocuments`…) au-dessus d'un module
   `api/*.ts`. `retry: 1`, `refetchOnWindowFocus: false`.
-- `AuthContext` expose `me`, `hasPermission(code)`, `isSuperadmin`, `logout` ;
-  `<RequirePermission anyOf={[…]}>` garde une page, `<PermissionGate>` un fragment. **Cosmétique** :
-  le serveur fait autorité.
+- `AuthContext` expose `me`, `peutAdministrer`, `isSuperadmin`, `logout`. `AccesAdmin` rend la
+  page de profil (`ProfilPage` : identité, droits, déconnexion) à tout membre sans `eticdocs.manage`,
+  quelle que soit l'URL (AUTH-08) : les pages n'ont **aucune** variante lecture seule ni garde de
+  droit. **Cosmétique** : le serveur fait autorité.
 - **Types dérivés de l'OpenAPI** : `npm run gen:api` interroge `create_app().openapi()` *sans
   démarrer de serveur* et produit `src/types/openapi.gen.ts`, **commité** ; `src/types/api.ts` est
   une façade qui ré-exporte sous des noms métier. La CI régénère et exige `git diff --exit-code`,
@@ -647,8 +655,8 @@ sort sur le réseau**. Les tests visent la **couche service et l'API**, pas les 
 d'implémentation.
 
 Couverture minimale du squelette : MET-13/14 (extraction du numéro), MET-03 (mapping des rôles),
-MET-06/07 (validation et recalcul du JSON), DATA-03 (transitions de statut), AUTH-01/02
-(401 sans session, 403 en `read`), AUTH-03 (signature altérée → 401, valide → traitement),
+MET-06/07 (validation et recalcul du JSON), DATA-03 (transitions de statut), AUTH-01/02/08
+(401 sans session, 403 en `read` sur toute route de l'admin), AUTH-03 (signature altérée → 401, valide → traitement),
 AUTH-04 (rapprochement à la première requête), NFR-04 (une entrée d'audit exacte par action),
 NFR-06 (service externe indisponible → état dégradé, aucune écriture partielle), INT-06 (abstraction
 signature avec l'implémentation factice), `/health`.

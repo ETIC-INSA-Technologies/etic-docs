@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, Upload
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.models import Document
 from app.schemas.common import Paginated
@@ -17,7 +17,6 @@ from app.services import documents
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 Db = Annotated[Session, Depends(get_db)]
 
@@ -36,7 +35,7 @@ def _document_out(document: Document) -> DocumentOut:
 @router.get("", summary="Explorateur de documents (ADM-01)")
 async def lister_documents(
     db: Db,
-    principal: Lecture,
+    principal: Gestion,
     etude_id: Annotated[
         int | None, Query(alias="etude", ge=1, description="Filtre par étude (clé technique).")
     ] = None,

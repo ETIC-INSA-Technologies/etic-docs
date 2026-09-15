@@ -1,8 +1,4 @@
 import { useState } from "react";
-import { PermissionGate } from "../auth/PermissionGate";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
-import { useAuth } from "../auth/context";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
@@ -39,14 +35,6 @@ import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../types/a
  *     (`signataire`, `signataire_decideur`) n'apparaissent jamais côté front —
  *     la traduction est le monopole du backend (MET-03).
  */
-export function TypesDocumentPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <Referentiel />
-    </RequirePermission>
-  );
-}
-
 /** Formulaire de type, partagé par la création et la modification. */
 interface SaisieType {
   code: string;
@@ -64,7 +52,7 @@ const SAISIE_VIDE: SaisieType = {
   template_drive_file_id: "",
 };
 
-function Referentiel() {
+export function TypesDocumentPage() {
   // Référentiel entier, actifs ET désactivés : la page affiche l'état de chacun,
   // sans quoi une désactivation serait irréversible depuis l'interface.
   const types = useTypesDocument();
@@ -78,18 +66,9 @@ function Referentiel() {
         titre="Types de documents"
         description="Référentiel configurable : code, libellé, famille, rôle destinataire par défaut, template Drive et balises de génération."
         actions={
-          <PermissionGate
-            anyOf={[PERMISSION_MANAGE]}
-            sinon={
-              <span className="text-xs text-muted">
-                La configuration du référentiel requiert le droit eticdocs.manage.
-              </span>
-            }
-          >
-            <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
-              Nouveau type
-            </Button>
-          </PermissionGate>
+          <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
+            Nouveau type
+          </Button>
         }
       />
 
@@ -163,8 +142,6 @@ function LigneType({
   onBasculerBalises: () => void;
   onEditer: () => void;
 }) {
-  const { hasPermission } = useAuth();
-  const peutEcrire = hasPermission(PERMISSION_MANAGE);
   const modification = useModifierTypeDocument();
 
   return (
@@ -183,25 +160,19 @@ function LigneType({
           <Button taille="sm" variante="discret" onClick={onBasculerBalises}>
             {balisesOuvertes ? "Masquer les balises" : "Balises"}
           </Button>
-          {peutEcrire && (
-            <>
-              <Button taille="sm" variante="discret" onClick={onEditer}>
-                Modifier
-              </Button>
-              {/* Désactivation LOGIQUE : les documents déjà classés continuent de
-                  désigner leur type. Aucune suppression n'existe au contrat. */}
-              <Button
-                taille="sm"
-                variante="discret"
-                disabled={modification.isPending}
-                onClick={() =>
-                  modification.mutate({ id: type.id, corps: { actif: !type.actif } })
-                }
-              >
-                {type.actif ? "Désactiver" : "Réactiver"}
-              </Button>
-            </>
-          )}
+          <Button taille="sm" variante="discret" onClick={onEditer}>
+            Modifier
+          </Button>
+          {/* Désactivation LOGIQUE : les documents déjà classés continuent de
+              désigner leur type. Aucune suppression n'existe au contrat. */}
+          <Button
+            taille="sm"
+            variante="discret"
+            disabled={modification.isPending}
+            onClick={() => modification.mutate({ id: type.id, corps: { actif: !type.actif } })}
+          >
+            {type.actif ? "Désactiver" : "Réactiver"}
+          </Button>
         </div>
         {modification.error && (
           <div className="mt-2">
@@ -404,8 +375,6 @@ function ModaleType({
  * courte, et que le contrat impose un remplacement intégral.
  */
 function Balises({ typeId }: { typeId: number }) {
-  const { hasPermission } = useAuth();
-  const peutEcrire = hasPermission(PERMISSION_MANAGE);
   const balises = useBalises(typeId);
   const remplacement = useRemplacerBalises(typeId);
 
@@ -436,58 +405,41 @@ function Balises({ typeId }: { typeId: number }) {
         <EtatRequete
           chargement={balises.isPending}
           erreur={balises.error}
-          // L'état vide ne vaut qu'en lecture : en édition, la zone de saisie doit
-          // s'afficher même vide — c'est par elle qu'on ajoute la première balise.
-          vide={!peutEcrire && (balises.data?.length ?? 0) === 0}
+          // Jamais d'état vide : la zone de saisie doit s'afficher même sans
+          // balise — c'est par elle qu'on ajoute la première.
+          vide={false}
           onReessayer={() => void balises.refetch()}
           titreVide="Aucune balise définie"
-          descriptionVide="Les balises seront saisies avec le template associé au type."
           lignesSquelette={3}
         >
-          {peutEcrire ? (
-            <div className="space-y-3">
-              <Textarea
-                rows={6}
-                value={valeur}
-                spellCheck={false}
-                aria-label="Balises du type"
-                onChange={(e) => setTexte(e.target.value)}
-              />
-              <div className="flex items-center gap-2">
-                <Button
-                  variante="primaire"
-                  taille="sm"
-                  disabled={!modifie || remplacement.isPending}
-                  onClick={() => remplacement.mutate(analyserBalises(valeur))}
-                >
-                  {remplacement.isPending ? "Enregistrement…" : "Enregistrer les balises"}
+          <div className="space-y-3">
+            <Textarea
+              rows={6}
+              value={valeur}
+              spellCheck={false}
+              aria-label="Balises du type"
+              onChange={(e) => setTexte(e.target.value)}
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                variante="primaire"
+                taille="sm"
+                disabled={!modifie || remplacement.isPending}
+                onClick={() => remplacement.mutate(analyserBalises(valeur))}
+              >
+                {remplacement.isPending ? "Enregistrement…" : "Enregistrer les balises"}
+              </Button>
+              {modifie && (
+                <Button variante="discret" taille="sm" onClick={() => setTexte(null)}>
+                  Annuler
                 </Button>
-                {modifie && (
-                  <Button variante="discret" taille="sm" onClick={() => setTexte(null)}>
-                    Annuler
-                  </Button>
-                )}
-                {remplacement.isSuccess && !modifie && (
-                  <span className="text-xs text-ok">Balises enregistrées.</span>
-                )}
-              </div>
-              {remplacement.error && <ErrorState erreur={remplacement.error} compact />}
+              )}
+              {remplacement.isSuccess && !modifie && (
+                <span className="text-xs text-ok">Balises enregistrées.</span>
+              )}
             </div>
-          ) : (
-            <ul className="space-y-2">
-              {(balises.data ?? [])
-                .slice()
-                .sort((a, b) => a.ordre - b.ordre)
-                .map((balise) => (
-                  <li key={balise.id} className="rounded-md border border-line px-3 py-2">
-                    <p className="font-mono text-sm text-ink">{balise.cle}</p>
-                    {balise.description && (
-                      <p className="mt-0.5 text-xs text-muted">{balise.description}</p>
-                    )}
-                  </li>
-                ))}
-            </ul>
-          )}
+            {remplacement.error && <ErrorState erreur={remplacement.error} compact />}
+          </div>
         </EtatRequete>
       </CardBody>
     </Card>

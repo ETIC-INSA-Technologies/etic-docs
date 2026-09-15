@@ -1,9 +1,8 @@
 """Référentiel des types de documents et de leurs balises — ADM-03.
 
-Lecture ouverte à un `read`, écriture réservée à un `manage` (AUTH-02), comme partout
-ailleurs dans l'admin. **Aucune route de suppression** : un type se désactive
-(`PATCH … {"actif": false}`), il ne s'efface pas — les documents déjà classés continuent de
-désigner leur type (`DATABASE.md` §4.3).
+Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). **Aucune
+route de suppression** : un type se désactive (`PATCH … {"actif": false}`), il ne s'efface
+pas — les documents déjà classés continuent de désigner leur type (`DATABASE.md` §4.3).
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.schemas.type_document import (
     BaliseOut,
@@ -27,7 +26,6 @@ from app.services import types_document
 
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 Db = Annotated[Session, Depends(get_db)]
 IdType = Annotated[int, Path(ge=1, description="Identifiant du type de document.")]
@@ -36,7 +34,7 @@ IdType = Annotated[int, Path(ge=1, description="Identifiant du type de document.
 @router.get("", summary="Liste les types de documents")
 async def lister_types(
     db: Db,
-    principal: Lecture,
+    principal: Gestion,
     actifs_seulement: Annotated[
         bool, Query(description="N'inclure que les types actifs (écrans de saisie).")
     ] = False,
@@ -47,7 +45,7 @@ async def lister_types(
 
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")
-async def obtenir_type(db: Db, principal: Lecture, type_document_id: IdType) -> TypeDocumentOut:
+async def obtenir_type(db: Db, principal: Gestion, type_document_id: IdType) -> TypeDocumentOut:
     """Type de document et ses balises, ou 404."""
     return TypeDocumentOut.model_validate(types_document.obtenir(db, type_document_id))
 
@@ -82,7 +80,7 @@ async def modifier_type(
 
 
 @router.get("/{type_document_id}/balises", summary="Balises d'un type")
-async def lister_balises(db: Db, principal: Lecture, type_document_id: IdType) -> list[BaliseOut]:
+async def lister_balises(db: Db, principal: Gestion, type_document_id: IdType) -> list[BaliseOut]:
     """Balises définies pour ce type, dans leur ordre d'affichage (§8.3)."""
     lignes = types_document.lister_balises(db, type_document_id=type_document_id)
     return [BaliseOut.model_validate(ligne) for ligne in lignes]

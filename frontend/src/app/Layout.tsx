@@ -1,7 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/context";
 import { nomAffichage } from "../auth/nomAffichage";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { env } from "../env";
@@ -10,26 +9,21 @@ import { PageBoundary } from "./PageBoundary";
 interface EntreeNavigation {
   chemin: string;
   libelle: string;
-  /** Droits qui rendent la page utile. ⚠️ Cosmétique : masquer une entrée de
-   *  menu n'interdit pas l'URL — le serveur reste seul juge. */
-  anyOf: readonly string[];
 }
 
+/** Toutes les entrées, sans filtre : le Layout n'est rendu qu'à un `eticdocs.manage`
+ *  (`AccesAdmin`), qui a accès à chacune. */
 const NAVIGATION: EntreeNavigation[] = [
-  { chemin: "/documents", libelle: "Documents", anyOf: [PERMISSION_READ] },
-  { chemin: "/etudes", libelle: "Études", anyOf: [PERMISSION_READ] },
-  { chemin: "/incoherences", libelle: "Incohérences", anyOf: [PERMISSION_READ] },
-  { chemin: "/types-document", libelle: "Types de documents", anyOf: [PERMISSION_READ] },
-  { chemin: "/parametres", libelle: "Paramètres", anyOf: [PERMISSION_READ] },
-  { chemin: "/audit", libelle: "Journal d'audit", anyOf: [PERMISSION_MANAGE] },
+  { chemin: "/documents", libelle: "Documents" },
+  { chemin: "/etudes", libelle: "Études" },
+  { chemin: "/incoherences", libelle: "Incohérences" },
+  { chemin: "/types-document", libelle: "Types de documents" },
+  { chemin: "/parametres", libelle: "Paramètres" },
+  { chemin: "/audit", libelle: "Journal d'audit" },
 ];
 
 export function Layout() {
-  const { me, isSuperadmin, hasPermission, logout } = useAuth();
-
-  const entrees = NAVIGATION.filter(
-    (entree) => isSuperadmin || entree.anyOf.some((code) => hasPermission(code)),
-  );
+  const { me, isSuperadmin, logout } = useAuth();
 
   const libelle = nomAffichage(me);
 
@@ -48,13 +42,8 @@ export function Layout() {
           aria-label="Navigation principale"
           className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
         >
-          {entrees.length === 0 && (
-            <p className="px-3 py-2 text-xs text-muted">
-              Aucun droit ETIC Docs n'est attribué à ce compte.
-            </p>
-          )}
           <ul className="space-y-0.5">
-            {entrees.map((entree) => (
+            {NAVIGATION.map((entree) => (
               <li key={entree.chemin}>
                 <NavLink
                   to={entree.chemin}
@@ -87,11 +76,11 @@ export function Layout() {
             {me?.email && me.email !== libelle && (
               <p className="mt-0.5 text-xs break-words text-muted">{me.email}</p>
             )}
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {isSuperadmin && <Badge ton="accent">superadmin</Badge>}
-              {hasPermission(PERMISSION_MANAGE) && <Badge ton="ok">manage</Badge>}
-              {hasPermission(PERMISSION_READ) && <Badge ton="info">read</Badge>}
-            </div>
+            {isSuperadmin && (
+              <div className="mt-1.5">
+                <Badge ton="accent">superadmin</Badge>
+              </div>
+            )}
           </div>
           <Button
             taille="sm"

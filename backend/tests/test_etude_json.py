@@ -382,12 +382,12 @@ def test_met07_payload_normalise_est_json_pur() -> None:
 # --- ADM-05 : lecture ----------------------------------------------------------------------
 
 
-def test_adm05_lecture_du_json(client, entetes_manage, entetes_read, make_etude) -> None:
+def test_adm05_lecture_du_json(client, entetes_manage, make_etude) -> None:
     """ADM-05 : le JSON écrit est relu tel quel, avec sa fraîcheur (MET-08)."""
     etude = make_etude()
     _mettre(client, entetes_manage, etude.id, {"synthese": {"description": "Refonte"}})
 
-    reponse = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
+    reponse = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
@@ -397,13 +397,13 @@ def test_adm05_lecture_du_json(client, entetes_manage, entetes_read, make_etude)
 
 
 def test_adm05_etude_sans_json_et_etude_inexistante_sont_distinctes(
-    client, entetes_read, make_etude
+    client, entetes_manage, make_etude
 ) -> None:
     """ADM-05 : deux 404 différents — l'utilisateur ne doit pas chercher au mauvais endroit."""
     etude = make_etude()
 
-    sans_json = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
-    inexistante = client.get("/api/v1/etudes/999999/json", headers=entetes_read)
+    sans_json = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
+    inexistante = client.get("/api/v1/etudes/999999/json", headers=entetes_manage)
 
     assert sans_json.status_code == 404
     assert inexistante.status_code == 404

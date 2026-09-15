@@ -1,5 +1,5 @@
 /**
- * Référentiel des types de documents — ADM-03, MET-04, MET-05, AUTH-02.
+ * Référentiel des types de documents — ADM-03, MET-04, MET-05.
  *
  * Critère d'acceptation : « création, modification et désactivation d'un type ;
  * association d'un template existant du Drive ; liste des balises éditable et
@@ -9,7 +9,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { TypesDocumentPage } from "./TypesDocumentPage";
-import { MEMBRE_MANAGE, MEMBRE_READ, rendrePage, reponseJson, simulerApi } from "../test/rendu";
+import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const TYPE = {
   id: 1,
@@ -36,23 +36,13 @@ function routes(): [string, (url: string, init?: RequestInit) => Response][] {
 
 describe("référentiel des types de documents", () => {
   it("affiche le référentiel et son rôle MÉTIER (MET-04, §5.2)", async () => {
-    simulerApi(MEMBRE_READ, routes());
+    simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
 
     expect(await screen.findByText("CE")).toBeDefined();
     expect(screen.getByText("Signataire des documents légaux")).toBeDefined();
     // Le nom interne HubSpot ne sort jamais côté front (MET-03).
     expect(screen.queryByText(/signataire_decideur/)).toBeNull();
-  });
-
-  it("n'offre aucune écriture à un compte en lecture seule (AUTH-02)", async () => {
-    simulerApi(MEMBRE_READ, routes());
-    rendrePage(<TypesDocumentPage />, "/types-document");
-
-    await screen.findByText("CE");
-    expect(screen.queryByRole("button", { name: "Nouveau type" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Modifier" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Désactiver" })).toBeNull();
   });
 
   it("ne propose jamais de supprimer un type (DATABASE.md §4.3)", async () => {

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.models import EtudeJson
 from app.schemas.common import Paginated
@@ -24,7 +24,6 @@ from app.services import contexte_etude, creation_etude, etudes, etudes_json, ex
 
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 Db = Annotated[Session, Depends(get_db)]
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant technique de l'étude.")]
@@ -44,7 +43,7 @@ def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
 @router.get("", summary="Liste les études")
 async def lister_etudes(
     db: Db,
-    principal: Lecture,
+    principal: Gestion,
     numero: Annotated[str | None, Query(description="Identifiant d'étude exact.")] = None,
     hubspot_deal_id: Annotated[str | None, Query(description="Transaction HubSpot.")] = None,
     type_contrat: Annotated[
@@ -83,7 +82,7 @@ async def exporter_json(
 
 
 @router.get("/{etude_id}", summary="Détail d'une étude")
-async def obtenir_etude(db: Db, principal: Lecture, etude_id: IdEtude) -> EtudeOut:
+async def obtenir_etude(db: Db, principal: Gestion, etude_id: IdEtude) -> EtudeOut:
     return EtudeOut.model_validate(etudes.obtenir(db, etude_id))
 
 
@@ -102,7 +101,7 @@ async def creer_etude(
 
 
 @router.get("/{etude_id}/json", summary="JSON d'étude (ADM-05)")
-async def obtenir_json(db: Db, principal: Lecture, etude_id: IdEtude) -> EtudeJsonOut:
+async def obtenir_json(db: Db, principal: Gestion, etude_id: IdEtude) -> EtudeJsonOut:
     return _json_out(etudes_json.obtenir(db, etude_id))
 
 
@@ -142,7 +141,7 @@ async def resynchroniser(
 
 
 @router.get("/{etude_id}/contexte", summary="Contexte d'étude agrégé (GEN-01)")
-async def contexte(db: Db, principal: Lecture, etude_id: IdEtude) -> ContexteEtude:
+async def contexte(db: Db, principal: Gestion, etude_id: IdEtude) -> ContexteEtude:
     """Transaction, contacts, entreprise, JSON d'étude et officiers (AUTH-07).
 
     Une source externe indisponible est nommée dans `sources_indisponibles` : le contexte

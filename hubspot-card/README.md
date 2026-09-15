@@ -321,7 +321,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
 | **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact | `sections/SectionIntervenants.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
-| **HUB-05** « Ouvrir l'admin » → `docs.etic-insa.com/etudes/{id}` | `components/EnTeteCarte.tsx`, `config.ts` |
+| **HUB-05** « Ouvrir l'admin » → `docs.etic-insa.com/etudes/{id}`, masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`peutOuvrirAdmin`), `config.ts` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
 | **MET-14** Nom de transaction non conforme (`invalid_deal_name`) | `components/erreurs.tsx` |
 | **MET-15** Écart de numéro (`study_number_mismatch`), sans renumérotation | `components/erreurs.tsx`, `EticDocsCard.tsx` |

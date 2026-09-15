@@ -67,11 +67,12 @@ def test_adm04_cle_mal_formee_refusee(client, entetes_manage, cle: str) -> None:
     assert erreur(reponse)["code"] == "invalid_request"
 
 
-def test_adm04_lecture_ouverte_a_un_read(client, entetes_manage, entetes_read) -> None:
-    """ADM-04/AUTH-02 : lire les paramètres demande `read`, les écrire demande `manage`."""
+def test_adm04_consultation_reservee_a_un_manage(client, entetes_manage, entetes_read) -> None:
+    """ADM-04/AUTH-08 : l'admin est réservée à `manage`, consultation des paramètres comprise."""
     client.put("/api/v1/parametres/essai.lecture", json={"valeur": 1}, headers=entetes_manage)
 
-    assert client.get("/api/v1/parametres", headers=entetes_read).status_code == 200
+    assert client.get("/api/v1/parametres", headers=entetes_manage).status_code == 200
+    assert client.get("/api/v1/parametres", headers=entetes_read).status_code == 403
 
 
 def test_adm04_parametre_absent_vaut_le_defaut(db: Session) -> None:

@@ -216,10 +216,12 @@ async def callback(
 
 @router.get("/me", summary="Identité et droits de la session courante")
 async def me(principal: Annotated[Principal, Depends(get_principal)]) -> MeOut:
-    """Profil de la session (AUTH-01, AUTH-02).
+    """Profil de la session (AUTH-01, AUTH-08).
 
-    Les permissions servent à l'interface à masquer ce qui n'est pas permis. Ce masquage est
-    **cosmétique** : le serveur fait autorité via `require_permission`.
+    Ouvert à **tout** membre authentifié, avec ou sans droit ETIC Docs : c'est ce qui permet à
+    l'admin d'afficher sa page de profil à un membre qui n'a pas `eticdocs.manage`. L'interface
+    en déduit quel écran rendre ; ce choix est **cosmétique** — toutes les routes de données de
+    l'admin exigent `manage` via `require_permission`, et le serveur fait autorité.
     """
     return MeOut(
         membre_id=principal.membre_id,

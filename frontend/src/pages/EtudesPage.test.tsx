@@ -10,7 +10,6 @@ import { describe, expect, it } from "vitest";
 import { EtudesPage } from "./EtudesPage";
 import {
   MEMBRE_MANAGE,
-  MEMBRE_READ,
   rendrePage,
   reponseErreur,
   reponseJson,
@@ -45,7 +44,7 @@ const ETUDES = {
 
 describe("page des études", () => {
   it("affiche le type de contrat et relie un BC à sa convention cadre", async () => {
-    simulerApi(MEMBRE_READ, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
     rendrePage(<EtudesPage />, "/etudes");
 
     expect(await screen.findByText("41171")).toBeDefined();
@@ -55,7 +54,7 @@ describe("page des études", () => {
   });
 
   it("traduit le filtre de type en paramètre répétable", async () => {
-    const simulation = simulerApi(MEMBRE_READ, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
+    const simulation = simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
     rendrePage(<EtudesPage />, "/etudes");
 
     await screen.findByText("41171");
@@ -119,11 +118,4 @@ describe("page des études", () => {
     expect(await modale.findByText("Identifiant déjà attribué")).toBeDefined();
   });
 
-  it("ne propose pas la création à un compte en lecture seule (AUTH-02)", async () => {
-    simulerApi(MEMBRE_READ, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
-    rendrePage(<EtudesPage />, "/etudes");
-
-    await screen.findByText("41171");
-    expect(screen.queryByRole("button", { name: "Créer une étude" })).toBeNull();
-  });
 });

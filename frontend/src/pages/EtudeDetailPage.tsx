@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import { PermissionGate } from "../auth/PermissionGate";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
-import { useAuth } from "../auth/context";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader, Donnee } from "../components/Card";
@@ -36,14 +32,6 @@ import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
  * mettre à jour ARCHITECTURE.md §9 et la carte dans le même commit.
  */
 export function EtudeDetailPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <VueEtude />
-    </RequirePermission>
-  );
-}
-
-function VueEtude() {
   const { id = "" } = useParams();
   const etude = useEtude(id);
   const json = useEtudeJson(id);
@@ -154,19 +142,14 @@ function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
         titre="Fraîcheur de la synchronisation"
         description="Date et provenance de la dernière écriture du JSON d'étude."
         actions={
-          <PermissionGate
-            anyOf={[PERMISSION_MANAGE]}
-            sinon={<span className="text-xs text-muted">Resynchronisation réservée à manage.</span>}
+          <Button
+            variante="primaire"
+            taille="sm"
+            occupe={resync.isPending}
+            onClick={() => resync.mutate()}
           >
-            <Button
-              variante="primaire"
-              taille="sm"
-              occupe={resync.isPending}
-              onClick={() => resync.mutate()}
-            >
-              Resynchroniser depuis HubSpot
-            </Button>
-          </PermissionGate>
+            Resynchroniser depuis HubSpot
+          </Button>
         }
       />
       <CardBody className="space-y-4">
@@ -381,8 +364,6 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
 /* -- Édition contrôlée (ADM-05, MET-07) ----------------------------------- */
 
 function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
-  const { hasPermission } = useAuth();
-  const peutEditer = hasPermission(PERMISSION_MANAGE);
   const enregistrement = useEnregistrerEtudeJson(id);
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
@@ -426,29 +407,25 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
         titre="Édition contrôlée du JSON"
         description="La saisie est validée par le serveur ; les champs calculés qui lui sont envoyés sont ignorés puis recalculés."
         actions={
-          peutEditer ? (
-            <div className="flex gap-2">
-              <Button
-                taille="sm"
-                variante="secondaire"
-                disabled={!modifie || enregistrement.isPending}
-                onClick={() => setTexte(texteInitial)}
-              >
-                Annuler les modifications
-              </Button>
-              <Button
-                taille="sm"
-                variante="primaire"
-                disabled={!modifie || erreurLocale !== null}
-                occupe={enregistrement.isPending}
-                onClick={enregistrer}
-              >
-                Enregistrer
-              </Button>
-            </div>
-          ) : (
-            <Badge ton="neutre">Lecture seule — droit manage requis</Badge>
-          )
+          <div className="flex gap-2">
+            <Button
+              taille="sm"
+              variante="secondaire"
+              disabled={!modifie || enregistrement.isPending}
+              onClick={() => setTexte(texteInitial)}
+            >
+              Annuler les modifications
+            </Button>
+            <Button
+              taille="sm"
+              variante="primaire"
+              disabled={!modifie || erreurLocale !== null}
+              occupe={enregistrement.isPending}
+              onClick={enregistrer}
+            >
+              Enregistrer
+            </Button>
+          </div>
         }
       />
       <CardBody className="space-y-3">
@@ -456,7 +433,6 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           value={texte}
           rows={22}
           spellCheck={false}
-          readOnly={!peutEditer}
           aria-label="JSON d'étude"
           onChange={(e) => setTexte(e.target.value)}
         />

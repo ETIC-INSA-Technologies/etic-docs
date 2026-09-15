@@ -32,13 +32,16 @@ export interface paths {
          * Retour du SSO : vérifie le state, échange le code, ouvre la session
          * @description Vérifie le `state`, échange le code serveur-à-serveur, ouvre la session (AUTH-01).
          *
-         *     Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide n'est
-         *     même pas soumis à ETIC Members.
+         *     Le `state` est vérifié **avant** l'échange : un code présenté sans `state` valide — ou
+         *     périmé — n'est même pas soumis à ETIC Members. L'échange présente le `code_verifier` PKCE
+         *     mémorisé avec lui.
          *
          *     Quand le SSO a été lancé depuis la carte HubSpot, c'est **ici** que le liage se conclut :
          *     l'identité HubSpot déposée au login et le membre qui vient de s'authentifier sont enfin
          *     connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
-         *     HubSpot : on lui rend une page de retour, pas une redirection vers l'admin.
+         *     HubSpot : on lui rend une page de retour, pas une redirection vers l'admin. Le liage local
+         *     écrit, l'identifiant HubSpot est aussi inscrit chez ETIC Members avec le jeton du membre
+         *     (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne défait pas le liage local.
          */
         get: operations["callback_api_v1_auth_callback_get"];
         put?: never;
@@ -110,10 +113,12 @@ export interface paths {
         };
         /**
          * Identité et droits de la session courante
-         * @description Profil de la session (AUTH-01, AUTH-02).
+         * @description Profil de la session (AUTH-01, AUTH-08).
          *
-         *     Les permissions servent à l'interface à masquer ce qui n'est pas permis. Ce masquage est
-         *     **cosmétique** : le serveur fait autorité via `require_permission`.
+         *     Ouvert à **tout** membre authentifié, avec ou sans droit ETIC Docs : c'est ce qui permet à
+         *     l'admin d'afficher sa page de profil à un membre qui n'a pas `eticdocs.manage`. L'interface
+         *     en déduit quel écran rendre ; ce choix est **cosmétique** — toutes les routes de données de
+         *     l'admin exigent `manage` via `require_permission`, et le serveur fait autorité.
          */
         get: operations["me_api_v1_auth_me_get"];
         put?: never;
@@ -1205,8 +1210,8 @@ export interface components {
          * MeOut
          * @description Identité et droits de la session courante (`GET /api/v1/auth/me`).
          *
-         *     Les permissions sont servies pour que l'interface puisse masquer ce qui n'est pas
-         *     permis. Ce masquage est **cosmétique** : le serveur fait autorité, toujours, via
+         *     Les permissions sont servies pour que l'interface choisisse entre l'admin et la page de
+         *     profil (AUTH-08). Ce choix est **cosmétique** : le serveur fait autorité, toujours, via
          *     `require_permission` (`ARCHITECTURE.md` §5.1).
          */
         MeOut: {

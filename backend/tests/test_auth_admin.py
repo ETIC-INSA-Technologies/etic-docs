@@ -1,8 +1,8 @@
-"""Session admin et garde de permission — AUTH-01, AUTH-02.
+"""Session admin et garde de permission — AUTH-01, AUTH-02, AUTH-08.
 
-Deux invariants : sans session, rien ; avec une session sans droit, un `403` qui **dit
-lequel** manque. Le serveur fait autorité, toujours — les gardes d'interface sont
-cosmétiques (`ARCHITECTURE.md` §5.1).
+Trois invariants : sans session, rien ; toute route de données de l'admin exige
+`eticdocs.manage` ; un refus est un `403` qui **dit** quel droit manque. Le serveur fait
+autorité, toujours — le choix d'écran de l'interface est cosmétique (`ARCHITECTURE.md` §5.1).
 """
 
 from __future__ import annotations
@@ -11,25 +11,31 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
 from tests.aides import erreur
 
-#: Toutes les routes protégées du Lot 1 (`ARCHITECTURE.md` §7), hors carte HubSpot qui a sa
-#: propre garde (AUTH-03). `{etude}` et `{document}` sont substitués par le test.
-ROUTES_LECTURE: list[tuple[str, str, dict[str, Any]]] = [
+#: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
+#: toute session) et hors carte HubSpot qui a sa propre garde (AUTH-03). Consultations comprises :
+#: l'admin est réservée à `manage` (AUTH-08). `{etude}` et `{document}` sont substitués par le
+#: test. `test_auth08_aucune_route_admin_sans_garde_manage` garantit qu'aucune n'échappe à la garde,
+#: y compris une route ajoutée plus tard et oubliée ici.
+ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/etudes", {}),
     ("GET", "/api/v1/etudes/{etude}", {}),
     ("GET", "/api/v1/etudes/{etude}/json", {}),
     ("GET", "/api/v1/etudes/{etude}/contexte", {}),
+    ("GET", "/api/v1/incoherences", {}),
     ("GET", "/api/v1/documents", {}),
     ("GET", "/api/v1/types-document", {}),
+    ("GET", "/api/v1/types-document/1", {}),
+    ("GET", "/api/v1/types-document/1/balises", {}),
     ("GET", "/api/v1/parametres", {}),
-]
-
-ROUTES_GESTION: list[tuple[str, str, dict[str, Any]]] = [
     ("POST", "/api/v1/etudes", {"json": {"hubspot_deal_id": "DEAL-NEW"}}),
     ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}}}),
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
@@ -84,8 +90,8 @@ def _appeler(
 
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_LECTURE + ROUTES_GESTION,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE + ROUTES_GESTION],
+    ROUTES_ADMIN,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
 )
 def test_auth01_401_sans_session(
     client, contexte_routes, methode: str, gabarit: str, options: dict[str, Any]
@@ -169,18 +175,56 @@ def test_auth01_callback_refuse_un_state_absent(client) -> None:
     assert client.get("/api/v1/auth/me").status_code == 401
 
 
-# --- AUTH-02 : la garde unique ------------------------------------------------------------
+# --- AUTH-02, AUTH-08 : la garde unique, `manage` sur toute l'admin ------------------------
+
+
+PREFIXES_HORS_ADMIN = ("/api/v1/auth", "/api/v1/carte")
+
+
+def _gardes(dependant: Dependant) -> set[str]:
+    """Noms des dépendances d'une route, à toute profondeur."""
+    noms: set[str] = set()
+    for dependance in dependant.dependencies:
+        noms.add(getattr(dependance.call, "__name__", ""))
+        noms |= _gardes(dependance)
+    return noms
+
+
+def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> None:
+    """AUTH-08, **structurel** : toute route de données de l'admin dépend de la garde `manage`.
+
+    Lu dans l'arbre de dépendances de l'application réelle, pas dans une liste tenue à la main :
+    une route ajoutée demain avec une garde `read`, ou sans garde, fait échouer ce test.
+    """
+    # `iter_route_contexts` aplatit les routeurs inclus : `application.routes` ne liste plus, depuis
+    # FastAPI 0.141, que des routeurs, et chaque route n'y porte que son chemin relatif.
+    routes_admin = [
+        (contexte.path, contexte.original_route)
+        for contexte in iter_route_contexts(application.routes)
+        if isinstance(contexte.original_route, APIRoute)
+        and (contexte.path or "").startswith("/api/v1/")
+        and not (contexte.path or "").startswith(PREFIXES_HORS_ADMIN)
+    ]
+
+    assert routes_admin, "aucune route d'admin trouvée : le filtre ne voit plus l'API"
+    sans_garde = [
+        f"{sorted(route.methods)} {chemin}"
+        for chemin, route in routes_admin
+        if "require_permission_eticdocs_manage" not in _gardes(route.dependant)
+    ]
+    assert sans_garde == []
 
 
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_GESTION,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_GESTION],
+    ROUTES_ADMIN,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
 )
-def test_auth02_read_refuse_sur_toute_ecriture(
+def test_auth08_read_refuse_sur_toute_route_admin(
     client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
 ) -> None:
-    """AUTH-02 : un `read` reçoit `403` et le 403 **dit** quelle permission manque."""
+    """AUTH-08 : un `read` reçoit `403` partout dans l'admin, consultations comprises — et le
+    403 **dit** quelle permission manque."""
     reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
 
     assert reponse.status_code == 403, f"{methode} {gabarit} : {reponse.text}"
@@ -204,16 +248,28 @@ def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entete
 
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_LECTURE,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE],
+    [route for route in ROUTES_ADMIN if route[0] == "GET"],
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN if m == "GET"],
 )
-def test_auth02_read_autorise_sur_les_lectures(
-    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+def test_auth08_manage_passe_sur_les_consultations(
+    client, contexte_routes, entetes_manage, methode: str, gabarit: str, options: dict[str, Any]
 ) -> None:
-    """AUTH-02 : un `read` accède aux consultations — ni 401 ni 403."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+    """AUTH-08 : un `manage` passe la garde sur toutes les consultations — ni 401 ni 403."""
+    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_manage)
 
     assert reponse.status_code not in (401, 403), f"{methode} {gabarit} : {reponse.text}"
+
+
+def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, entetes_read) -> None:
+    """AUTH-08 : sans accès à l'admin, un `read` lit son profil et se déconnecte.
+
+    C'est ce qui permet à l'interface de lui rendre une page de profil plutôt qu'une erreur.
+    """
+    profil = client.get("/api/v1/auth/me", headers=entetes_read)
+
+    assert profil.status_code == 200
+    assert profil.json()["permissions"] == [PERMISSION_READ]
+    assert client.post("/api/v1/auth/logout", headers=entetes_read).status_code == 200
 
 
 def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, entetes_manage):
@@ -242,7 +298,7 @@ def test_auth02_permissions_vides_sont_un_etat_normal(client, entetes, contexte_
     reponse = client.get("/api/v1/etudes", headers=entetes(sans_droit))
 
     assert reponse.status_code == 403
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
 
 
 def test_auth02_superadmin_couvre_les_permissions_non_developpees(client, entetes) -> None:
@@ -402,8 +458,9 @@ def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router)
 def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
     """AUTH-02 définit `manage` comme « lecture + toutes actions ».
 
-    Sans cette implication, un compte porteur du seul `manage` écrivait sans rien voir :
-    toute la navigation de l'admin est gardée par `read`, et le menu lui apparaissait vide.
+    Un compte porteur du seul `manage` ouvre l'admin, et `/auth/me` lui sert `read` en plus :
+    sans cette implication, la carte — dont les lectures sont gardées par `read` — lui
+    masquerait ce que le serveur lui accorde.
     """
     from app.auth.deps import Principal
     from app.core.constants import PERMISSION_MANAGE

@@ -5,7 +5,7 @@ import { getMe, postLogout } from "../api/auth";
 import { ApiError, EVENEMENT_NON_AUTHENTIFIE } from "../api/client";
 import type { Me } from "../types/api";
 import { AuthContext, CLE_ME, type AuthContextValeur } from "./context";
-import { hasPermission as calculerPermission } from "./permissions";
+import { peutAdministrer } from "./permissions";
 
 /**
  * Source unique de l'identité côté front (ARCHITECTURE.md §8).
@@ -81,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       erreur: requete.error ?? null,
       estAuthentifie: me !== null,
       isSuperadmin: me?.is_superadmin ?? false,
-      hasPermission: (code: string) => calculerPermission(me, code),
+      peutAdministrer: peutAdministrer(me),
       logout,
       rafraichir,
     }),

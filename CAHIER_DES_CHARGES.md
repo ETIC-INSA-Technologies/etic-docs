@@ -95,9 +95,9 @@ Le présent cahier ne spécifie **ni les interfaces ni les workflows** du Lot 2.
 
 | Acteur | Description | Canal d'accès |
 |---|---|---|
-| Membre ETIC | Membre de l'association disposant d'un compte ETIC Members ; consulte et agit selon ses droits | Carte HubSpot, admin web |
+| Membre ETIC | Membre de l'association disposant d'un compte ETIC Members ; consulte et agit selon ses droits | Carte HubSpot ; admin web limitée à sa page de profil (AUTH-08) |
 | Administrateur ETIC Docs | Membre titulaire du droit `eticdocs.manage` | Carte HubSpot, admin web |
-| Lecteur | Membre titulaire du droit `eticdocs.read` | Carte HubSpot, admin web |
+| Lecteur | Membre titulaire du droit `eticdocs.read` | Carte HubSpot ; admin web limitée à sa page de profil (AUTH-08) |
 | Systèmes externes | HubSpot, ETIC Members, Google Drive (Lot 2 : LiveConsent) | API |
 
 ### 4.2 Authentification de l'admin web
@@ -107,7 +107,11 @@ Le présent cahier ne spécifie **ni les interfaces ni les workflows** du Lot 2.
 Le cahier ne décrit pas le protocole SSO : le contrat de référence est `docs/etic-members/AUTHENTICATION.md` ; les modalités d'appel sont tenues à jour dans `INTEGRATIONS.md`.
 
 - **AUTH-01** — Aucun contenu ni endpoint métier n'est accessible sans session SSO valide. *CA : un utilisateur non authentifié est redirigé vers le SSO ; tout appel API sans session valide reçoit 401.*
-- **AUTH-02** — Deux droits applicatifs, déclarés et attribués dans ETIC Members : **`eticdocs.manage`** (lecture + toutes actions) et **`eticdocs.read`** (lecture seule). *CA : un utilisateur `read` reçoit 403 sur toute action d'écriture ; un utilisateur `manage` peut exécuter toutes les actions ; un utilisateur sans droit ETIC Docs n'accède à aucune donnée.*
+- **AUTH-02** — Deux droits applicatifs, déclarés et attribués dans ETIC Members : **`eticdocs.manage`** (lecture + toutes actions, accès à l'admin web) et **`eticdocs.read`** (lecture seule, depuis la carte HubSpot). *CA : un utilisateur `read` reçoit 403 sur toute action d'écriture ; un utilisateur `manage` peut exécuter toutes les actions ; un utilisateur sans droit ETIC Docs n'accède à aucune donnée.*
+
+**Décision** : l'admin web est **réservée au droit `eticdocs.manage`**. Un membre authentifié qui ne le détient pas n'y dispose que d'une page de profil ; il consulte les études depuis la carte HubSpot (AUTH-06). *Justification : l'admin est l'outil de configuration et de pilotage, la carte celui du travail quotidien sur une transaction ; renoncer à une variante lecture seule de chaque écran allège l'admin et les développements du Lot 2.*
+
+- **AUTH-08** — Seul un titulaire de `eticdocs.manage` accède aux écrans et aux données de l'admin web. Tout autre membre authentifié (`eticdocs.read` ou aucun droit ETIC Docs) voit une page de profil — identité, droits ETIC Docs, déconnexion — et aucune navigation. *CA : un utilisateur `read` connecté à l'admin, quelle que soit l'URL demandée, voit la page de profil ; tout appel à une route de données de l'admin avec sa session reçoit 403 ; le profil de session et la déconnexion restent accessibles.*
 
 ### 4.3 Identité sur la carte HubSpot
 
@@ -323,7 +327,7 @@ La carte comporte trois sections : **« Documents d'étude »**, **« Gestion tr
 - **HUB-02** — **Gestion trésorerie** : liste des documents de trésorerie référencés (FA/FI/FS…), statut et liens d'ouverture. Aucune action de génération (§6.5). *CA : une FS importée via l'admin apparaît dans cette section avec son lien Drive.*
 - **HUB-03** — **Gestion intervenants** : affichage des intervenants de l'étude issus du JSON d'étude (bloc Personnes), avec lien vers la fiche contact HubSpot. *CA : les intervenants listés correspondent exactement au JSON après resynchronisation.* Le contenu au-delà de cet affichage minimal est **À trancher** (§15.2).
 - **HUB-04** — Action **« Rafraîchir la synchro »** : déclenche la resynchronisation du JSON d'étude (MET-09) et affiche la fraîcheur (date et provenance de la dernière synchronisation). *CA : après le clic, `updated_at` et la provenance sont mis à jour et affichés.*
-- **HUB-05** — Action **« Ouvrir l'admin »** : lien profond vers l'étude concernée dans `docs.etic-insa.com`. *CA : le lien ouvre directement la vue de l'étude.*
+- **HUB-05** — Action **« Ouvrir l'admin »** : lien profond vers l'étude concernée dans `docs.etic-insa.com`, proposé aux seuls titulaires de `eticdocs.manage` (AUTH-08). *CA : le lien ouvre directement la vue de l'étude ; il n'est pas proposé à un utilisateur `read`.*
 - **HUB-06** — Si la transaction n'est associée à aucune étude ETIC Docs, la carte affiche un état vide explicite (message, pas d'erreur). *CA : transaction sans étude → message explicite ; aucun appel en échec visible.*
 
 ### 7.3 Lot 2 — Hors périmètre Lot 1 — contraintes d'extensibilité
@@ -338,7 +342,7 @@ Aucune interface ni workflow de ces fonctionnalités n'est spécifié dans ce ca
  
 ## 8. Interface d'administration (`docs.etic-insa.com`)
 
-L'admin est accessible après SSO (§4.2) ; toute action d'écriture requiert `eticdocs.manage` (AUTH-02). Pages minimales du Lot 1 :
+L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticdocs.manage` (AUTH-08) : ses écrans ne connaissent donc pas de variante lecture seule. Pages minimales du Lot 1 :
 
 ### 8.1 Explorateur de documents
 
@@ -360,7 +364,7 @@ L'admin est accessible après SSO (§4.2) ; toute action d'écriture requiert `e
 
 ### 8.5 JSON d'étude
 
-- **ADM-05** — **Consultation et édition contrôlée** du JSON d'étude : validation par le schéma versionné (MET-07), champs calculés en lecture seule et recalculés (MET-06), affichage de la fraîcheur (MET-08), déclenchement de la resynchronisation (MET-09). *CA : une édition invalide est rejetée avec un message explicite ; une édition valide est persistée, recalculée et journalisée (NFR-04) ; un utilisateur `read` consulte sans pouvoir éditer.*
+- **ADM-05** — **Consultation et édition contrôlée** du JSON d'étude : validation par le schéma versionné (MET-07), champs calculés en lecture seule et recalculés (MET-06), affichage de la fraîcheur (MET-08), déclenchement de la resynchronisation (MET-09). *CA : une édition invalide est rejetée avec un message explicite ; une édition valide est persistée, recalculée et journalisée (NFR-04).*
  
 ## 9. Modèle de données et stockage
 
@@ -446,7 +450,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 
 | Domaine | Exigences | Sections |
 |---|---|---|
-| Authentification et droits | AUTH-01 à AUTH-07 | §4 |
+| Authentification et droits | AUTH-01 à AUTH-08 | §4 |
 | Règles métier et JSON d'étude | MET-01 à MET-15, GEN-01 | §5 |
 | Intégrations externes | INT-01 à INT-07 | §6 |
 | Carte HubSpot | HUB-01 à HUB-06 | §7 |
@@ -461,7 +465,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 1. Un membre ETIC ouvre la carte sur une transaction de test : son compte HubSpot est rapproché automatiquement par email (AUTH-04) ou lié via la popup SSO (AUTH-05).
 2. Il déclenche « Rafraîchir la synchro » : le JSON d'étude est resynchronisé depuis HubSpot et la fraîcheur affichée est à jour (HUB-04, MET-08, MET-09).
 3. Dans l'admin, un utilisateur `manage` importe un PDF et le rattache à l'étude : le fichier apparaît dans `ETIC Docs/Etudes/ETUDE <numéro>`, dans l'explorateur et dans la section adéquate de la carte, avec un lien Drive fonctionnel (ADM-02, INT-03, HUB-01/HUB-02).
-4. Un utilisateur `read` consulte l'ensemble mais ne peut ni importer, ni éditer le JSON, ni modifier un type (AUTH-02, 403 systématique).
+4. Un utilisateur `read` consulte l'étude depuis la carte sans pouvoir la resynchroniser ; connecté à l'admin, il ne voit que sa page de profil, et tout appel à une route de données de l'admin lui répond 403 (AUTH-02, AUTH-06, AUTH-08).
 5. Le journal d'audit contient les entrées de liage, de resynchronisation et d'import (NFR-04).
 6. HubSpot est rendu indisponible (simulation) : la carte et l'admin affichent un état dégradé explicite, sans corruption de données (NFR-06).
  

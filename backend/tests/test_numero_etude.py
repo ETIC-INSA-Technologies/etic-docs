@@ -79,10 +79,15 @@ def test_bc_identifiant_par_concatenation(
         "3938 - BC 02",
         "3938 - BC 0",
         "3938 - BC 2 Etude",
+        "3938 - BC 2 -Etude",
+        "3938 -  BC 2",
+        "3938  - BC 2 - Etude",
+        "3938\u00a0- BC 2",
     ],
 )
 def test_bc_forme_stricte_seulement(dealname: str) -> None:
-    """§5.1.1 : seule l'écriture « NNNN - BC n » est reconnue — aucune variante tolérée.
+    """§5.1.1 : seule l'écriture « NNNN - BC n » est reconnue — aucune variante tolérée,
+    pas même des espaces multiples ou insécables.
 
     `BC 02` et `BC 0` sont refusés : un zéro de tête donnerait deux identifiants à un même BC.
     """

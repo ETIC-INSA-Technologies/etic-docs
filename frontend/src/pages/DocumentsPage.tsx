@@ -1,9 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { lienDrive } from "../api/documents";
-import { PermissionGate } from "../auth/PermissionGate";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -40,14 +37,6 @@ const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
  * arrière du navigateur.
  */
 export function DocumentsPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <Explorateur />
-    </RequirePermission>
-  );
-}
-
-function Explorateur() {
   const [params, setParams] = useSearchParams();
   const [importOuvert, setImportOuvert] = useState(false);
 
@@ -105,18 +94,9 @@ function Explorateur() {
         titre="Explorateur de documents"
         description="Tous les documents stockés ou référencés, avec leur lien d'ouverture sur le Drive partagé."
         actions={
-          <PermissionGate
-            anyOf={[PERMISSION_MANAGE]}
-            sinon={
-              <span className="text-xs text-muted">
-                L'import requiert le droit eticdocs.manage.
-              </span>
-            }
-          >
-            <Button variante="primaire" onClick={() => setImportOuvert(true)}>
-              Importer un document
-            </Button>
-          </PermissionGate>
+          <Button variante="primaire" onClick={() => setImportOuvert(true)}>
+            Importer un document
+          </Button>
         }
       />
 

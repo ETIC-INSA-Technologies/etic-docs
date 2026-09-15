@@ -42,9 +42,9 @@ def _ids(reponse) -> set[int]:
 # --- ADM-01 : filtres combinables -----------------------------------------------------------
 
 
-def test_adm01_sans_filtre_tout_est_liste(client, entetes_read, catalogue) -> None:
+def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> None:
     """ADM-01 : l'explorateur sert tout par défaut, avec le total avant pagination."""
-    reponse = client.get("/api/v1/documents", headers=entetes_read)
+    reponse = client.get("/api/v1/documents", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["total"] == 4
@@ -85,7 +85,7 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_read, catalogue) -> No
     ],
 )
 def test_adm01_filtres_combinables(
-    client, entetes_read, catalogue, filtres: dict[str, str], attendus: set[str]
+    client, entetes_manage, catalogue, filtres: dict[str, str], attendus: set[str]
 ) -> None:
     """ADM-01 : `etude` / `etude_numero` / `type` / `statut` se cumulent et s'intersectent."""
     params = {
@@ -96,16 +96,16 @@ def test_adm01_filtres_combinables(
         for cle, valeur in filtres.items()
     }
 
-    reponse = client.get("/api/v1/documents", params=params, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params=params, headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert _ids(reponse) == {catalogue[cle].id for cle in attendus}  # type: ignore[attr-defined]
     assert reponse.json()["total"] == len(attendus)
 
 
-def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_read, catalogue) -> None:
+def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_manage, catalogue) -> None:
     """ADM-01 : chaque ligne porte le code du type et le numéro d'étude, pas des clés techniques."""
-    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_manage)
 
     assert reponse.status_code == 200
     document = reponse.json()["items"][0]
@@ -113,9 +113,11 @@ def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_read, ca
     assert document["etude_numero"] == "0421"
 
 
-def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(client, entetes_read, catalogue) -> None:
+def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(
+    client, entetes_manage, catalogue
+) -> None:
     """INT-04 : la base ne sert que des métadonnées ; le lien Drive est déduit de l'identifiant."""
-    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_manage)
 
     document = reponse.json()["items"][0]
     assert document["lien_drive"].startswith("https://drive.google.com/open?id=")
@@ -123,25 +125,25 @@ def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(client, entetes_read, 
     assert "contenu" not in document
 
 
-def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_read, catalogue):
+def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_manage, catalogue):
     """ADM-01 : une faute de frappe dans un filtre doit se voir, pas produire un vide trompeur."""
-    reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_manage)
 
     assert reponse.status_code == 422
     assert erreur(reponse)["code"] == "validation_error"
 
 
-def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_read, catalogue) -> None:
+def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_manage, catalogue) -> None:
     """ADM-01/MET-13 : `etude_numero` est un numéro à 4 chiffres, pas un texte libre."""
-    reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_manage)
 
     assert reponse.status_code == 422
 
 
-def test_adm01_pagination(client, entetes_read, catalogue) -> None:
+def test_adm01_pagination(client, entetes_manage, catalogue) -> None:
     """ADM-01 : `total` est le total **avant** découpage — seul chiffre non déductible."""
     reponse = client.get(
-        "/api/v1/documents", params={"limit": 2, "offset": 1}, headers=entetes_read
+        "/api/v1/documents", params={"limit": 2, "offset": 1}, headers=entetes_manage
     )
 
     charge = reponse.json()
@@ -215,7 +217,7 @@ def test_document_inexistant_donne_404(client, entetes_manage) -> None:
 
 
 def test_adm01_filtre_par_identifiant_de_bon_de_commande(
-    client, entetes_read, make_etude, make_document
+    client, entetes_manage, make_etude, make_document
 ):
     """§5.1.1 : un BC a un identifiant de 5 chiffres ou plus — l'explorateur doit le filtrer."""
     convention = make_etude(numero="4117", type_contrat="CC")
@@ -224,7 +226,7 @@ def test_adm01_filtre_par_identifiant_de_bon_de_commande(
     make_document(etude=convention, nom_fichier="cadre.pdf")
 
     reponse = client.get(
-        "/api/v1/documents", params={"etude_numero": "41171"}, headers=entetes_read
+        "/api/v1/documents", params={"etude_numero": "41171"}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text

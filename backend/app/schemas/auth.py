@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 class MeOut(BaseModel):
     """Identité et droits de la session courante (`GET /api/v1/auth/me`).
 
-    Les permissions sont servies pour que l'interface puisse masquer ce qui n'est pas
-    permis. Ce masquage est **cosmétique** : le serveur fait autorité, toujours, via
+    Les permissions sont servies pour que l'interface choisisse entre l'admin et la page de
+    profil (AUTH-08). Ce choix est **cosmétique** : le serveur fait autorité, toujours, via
     `require_permission` (`ARCHITECTURE.md` §5.1).
     """
 

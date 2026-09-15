@@ -35,12 +35,14 @@ def _creation(**remplacements: Any) -> dict[str, Any]:
 # --- Lecture (ADM-03, MET-04) -----------------------------------------------------------
 
 
-def test_adm03_la_lecture_du_referentiel_liste_les_types(client, entetes_read, make_type_document):
+def test_adm03_la_lecture_du_referentiel_liste_les_types(
+    client, entetes_manage, make_type_document
+):
     """MET-04 : les types configurés sont visibles — c'est ce que l'admin affiche."""
     make_type_document(code="FA", libelle="Facture d'acompte", famille="tresorerie")
     make_type_document(code="CE", libelle="Convention d'étude")
 
-    reponse = client.get(RACINE, headers=entetes_read)
+    reponse = client.get(RACINE, headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
@@ -52,20 +54,20 @@ def test_adm03_la_lecture_du_referentiel_liste_les_types(client, entetes_read, m
 
 
 def test_adm03_les_types_desactives_restent_visibles_en_administration(
-    client, entetes_read, make_type_document
+    client, entetes_manage, make_type_document
 ):
     """Une désactivation ne doit pas être irréversible depuis l'interface."""
     make_type_document(code="OLD", actif=False)
 
-    tous = client.get(RACINE, headers=entetes_read).json()
-    actifs = client.get(RACINE, params={"actifs_seulement": True}, headers=entetes_read).json()
+    tous = client.get(RACINE, headers=entetes_manage).json()
+    actifs = client.get(RACINE, params={"actifs_seulement": True}, headers=entetes_manage).json()
 
     assert [ligne["code"] for ligne in tous] == ["OLD"]
     assert actifs == []
 
 
-def test_adm03_un_type_inconnu_repond_404(client, entetes_read):
-    reponse = client.get(f"{RACINE}/999999", headers=entetes_read)
+def test_adm03_un_type_inconnu_repond_404(client, entetes_manage):
+    reponse = client.get(f"{RACINE}/999999", headers=entetes_manage)
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"
@@ -215,7 +217,7 @@ def test_adm03_le_code_n_est_pas_modifiable(client, entetes_manage, make_type_do
 
 
 def test_adm03_les_balises_sont_editables_et_persistees(
-    client, entetes_manage, entetes_read, make_type_document, db: Session
+    client, entetes_manage, make_type_document, db: Session
 ):
     """ADM-03 : « liste des balises éditable et persistée » — et l'édition est journalisée."""
     type_document = make_type_document(code="CE")
@@ -229,7 +231,7 @@ def test_adm03_les_balises_sont_editables_et_persistees(
     ecriture = client.put(
         f"{RACINE}/{type_document.id}/balises", headers=entetes_manage, json=charge
     )
-    lecture = client.get(f"{RACINE}/{type_document.id}/balises", headers=entetes_read)
+    lecture = client.get(f"{RACINE}/{type_document.id}/balises", headers=entetes_manage)
 
     assert ecriture.status_code == 200, ecriture.text
     # Tri par `ordre` : c'est l'ordre d'affichage saisi par l'administrateur qui fait foi.
@@ -276,9 +278,9 @@ def test_adm03_deux_balises_de_meme_cle_sont_refusees(
     assert list(evenements_audit(db)) == []
 
 
-def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_read):
+def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_manage):
     """404 plutôt qu'une liste vide : « type inexistant » et « type sans balise » diffèrent."""
-    reponse = client.get(f"{RACINE}/999999/balises", headers=entetes_read)
+    reponse = client.get(f"{RACINE}/999999/balises", headers=entetes_manage)
 
     assert reponse.status_code == 404
 
@@ -298,7 +300,7 @@ def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_read)
 def test_adm03_un_read_ne_modifie_pas_le_referentiel(
     client, entetes_read, make_type_document, db: Session, methode, gabarit, options
 ):
-    """AUTH-02 : la lecture du référentiel n'emporte pas le droit de l'administrer."""
+    """AUTH-02 : un `read` n'administre pas le référentiel — refus sans aucune écriture."""
     type_document = make_type_document(code="CE")
 
     reponse = client.request(

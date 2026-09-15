@@ -45,7 +45,7 @@ def _texte(corps: Any) -> str:
 
 def test_gen01_contexte_complet_et_type(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     sources_externes,
     contacts_hubspot,
@@ -59,7 +59,7 @@ def test_gen01_contexte_complet_et_type(
     entreprise_hubspot("E-9", proprietes={"name": "Cliente SAS", "city": "Lyon"})
     officiers_annuaire(PRESIDENT, SECRETAIRE, TRESORIER)
 
-    reponse = _contexte(client, entetes_read, etude.id)
+    reponse = _contexte(client, entetes_manage, etude.id)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
@@ -73,7 +73,7 @@ def test_gen01_contexte_complet_et_type(
 
 
 def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
-    client, entetes_read, make_etude, sources_externes, contacts_hubspot
+    client, entetes_manage, make_etude, sources_externes, contacts_hubspot
 ):
     """§5.2 : `signataire` côté HubSpot est le **client**, `signataire_decideur` le signataire.
 
@@ -84,7 +84,7 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
     sources_externes()
     contacts_hubspot(CONTACTS)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     par_contact = {
         (contact["hubspot_contact_id"], contact["role_metier"]) for contact in corps["contacts"]
@@ -101,14 +101,14 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
 
 
 def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
-    client, entetes_read, make_etude, sources_externes, officiers_annuaire
+    client, entetes_manage, make_etude, sources_externes, officiers_annuaire
 ):
     """AUTH-07 : un poste non pourvu est un état normal de l'annuaire."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     officiers_annuaire(PRESIDENT, None, TRESORIER)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert corps["officiers"]["secretaire_general"] is None
     assert corps["sources_indisponibles"] == []
@@ -120,7 +120,7 @@ def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
 )
 def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -140,7 +140,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
     entreprise_hubspot()
     officiers_annuaire(PRESIDENT, statut_http=503 if source_en_panne == "annuaire" else None)
 
-    reponse = _contexte(client, entetes_read, etude.id)
+    reponse = _contexte(client, entetes_manage, etude.id)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
@@ -154,7 +154,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
 
 def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -168,7 +168,7 @@ def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     entreprise_hubspot()
     officiers_annuaire(statut_http=503)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert sorted(corps["sources_indisponibles"]) == ["annuaire", "hubspot"]
     assert corps["etude"]["numero"] == "0421"
@@ -193,19 +193,19 @@ def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
 
 
 def test_gen01_une_etude_sans_json_donne_un_contexte_sans_json(
-    client, entetes_read, make_etude, sources_externes
+    client, entetes_manage, make_etude, sources_externes
 ):
     """`null` explicite plutôt qu'un JSON vide inventé."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert corps["json_etude"] is None
 
 
-def test_gen01_une_etude_inexistante_repond_404(client, entetes_read):
-    reponse = _contexte(client, entetes_read, 999999)
+def test_gen01_une_etude_inexistante_repond_404(client, entetes_manage):
+    reponse = _contexte(client, entetes_manage, 999999)
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"

@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
+import { AccesAdmin } from "./app/AccesAdmin";
 import { ErreurRoutage } from "./app/ErreurRoutage";
 import { Layout } from "./app/Layout";
 import { ProtectedRoute } from "./app/ProtectedRoute";
@@ -21,8 +22,11 @@ import { TypesDocumentPage } from "./pages/TypesDocumentPage";
  * dans le data router. Voir ARCHITECTURE.md §8.
  *
  * Arborescence imposée par le contrat :
- *   Root (providers) → routes publiques → ProtectedRoute → Layout →
- *   PageBoundary (dans le Layout) → pages.
+ *   Root (providers) → routes publiques → ProtectedRoute → AccesAdmin →
+ *   Layout → PageBoundary (dans le Layout) → pages.
+ *
+ * `AccesAdmin` rend la page de profil à tout membre sans `eticdocs.manage`
+ * (AUTH-08) : aucune page ci-dessous n'a donc de variante lecture seule.
  */
 export const router = createBrowserRouter([
   {
@@ -39,20 +43,26 @@ export const router = createBrowserRouter([
         element: <ProtectedRoute />,
         children: [
           {
-            element: <Layout />,
+            /* -- Réservé à `eticdocs.manage`, profil pour les autres (AUTH-08) -- */
+            element: <AccesAdmin />,
             children: [
-              { index: true, element: <Navigate to="/documents" replace /> },
-              { path: "documents", element: <DocumentsPage /> },
-              { path: "etudes", element: <EtudesPage /> },
-              // HUB-05 — cible du lien profond de la carte HubSpot
-              // (`ADMIN_BASE_URL/etudes/{id}`). Chemin CONTRACTUEL : le
-              // renommer casse la carte. Voir ARCHITECTURE.md §9.
-              { path: "etudes/:id", element: <EtudeDetailPage /> },
-              { path: "incoherences", element: <IncoherencesPage /> },
-              { path: "types-document", element: <TypesDocumentPage /> },
-              { path: "parametres", element: <ParametresPage /> },
-              { path: "audit", element: <AuditPage /> },
-              { path: "*", element: <NotFoundPage /> },
+              {
+                element: <Layout />,
+                children: [
+                  { index: true, element: <Navigate to="/documents" replace /> },
+                  { path: "documents", element: <DocumentsPage /> },
+                  { path: "etudes", element: <EtudesPage /> },
+                  // HUB-05 — cible du lien profond de la carte HubSpot
+                  // (`ADMIN_BASE_URL/etudes/{id}`). Chemin CONTRACTUEL : le
+                  // renommer casse la carte. Voir ARCHITECTURE.md §9.
+                  { path: "etudes/:id", element: <EtudeDetailPage /> },
+                  { path: "incoherences", element: <IncoherencesPage /> },
+                  { path: "types-document", element: <TypesDocumentPage /> },
+                  { path: "parametres", element: <ParametresPage /> },
+                  { path: "audit", element: <AuditPage /> },
+                  { path: "*", element: <NotFoundPage /> },
+                ],
+              },
             ],
           },
         ],
