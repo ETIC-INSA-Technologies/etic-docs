@@ -2,12 +2,14 @@
  * Bandeau des incohérences entre l'étude et sa transaction HubSpot (cahier §5.1.1).
  *
  * Affiché tant qu'une incohérence est ouverte : identifiant en double, transaction renommée,
- * type de contrat contradictoire. Le texte vient du serveur et dit quoi corriger **dans
- * HubSpot** — ETIC Docs ne renumérote jamais une étude, et la carte n'offre donc aucun bouton
- * de correction. L'incohérence disparaît d'elle-même au rechargement qui suit la correction.
+ * type de contrat contradictoire. Le texte vient du serveur et dit quoi corriger. Quand HubSpot
+ * est déjà juste, le serveur propose aussi une **correction** — faire suivre l'étude (identifiant,
+ * type de contrat) ou la rattacher à cette transaction — dont il rédige le libellé : la carte se
+ * contente d'afficher le bouton. Sinon, l'incohérence disparaît au rechargement qui suit la
+ * correction de la transaction.
  */
 
-import { Alert, Flex } from '@hubspot/ui-extensions';
+import { Alert, Flex, LoadingButton } from '@hubspot/ui-extensions';
 
 import type { Incoherence } from '../api/types.ts';
 
@@ -17,11 +19,23 @@ const TITRES: Record<string, string> = {
   type_contradictoire: 'Type de contrat incohérent',
 };
 
+interface ProprietesBandeauIncoherences {
+  incoherences: Incoherence[];
+  /**
+   * Correction proposée par le serveur. AUTH-06 : c'est une écriture, l'appelant passe `null`
+   * sans `eticdocs.write`.
+   */
+  correction?: { libelle: string } | null;
+  correctionEnCours?: boolean;
+  onCorriger?: () => void;
+}
+
 export function BandeauIncoherences({
   incoherences,
-}: {
-  incoherences: Incoherence[];
-}) {
+  correction = null,
+  correctionEnCours = false,
+  onCorriger,
+}: ProprietesBandeauIncoherences) {
   if (incoherences.length === 0) {
     return null;
   }
@@ -40,6 +54,16 @@ export function BandeauIncoherences({
             'L’étude ne correspond plus à cette transaction. Corrigez la transaction dans HubSpot, puis rechargez la carte.'}
         </Alert>
       ))}
+      {correction && onCorriger ? (
+        <LoadingButton
+          variant="primary"
+          size="sm"
+          loading={correctionEnCours}
+          onClick={onCorriger}
+        >
+          {correction.libelle}
+        </LoadingButton>
+      ) : null}
     </Flex>
   );
 }

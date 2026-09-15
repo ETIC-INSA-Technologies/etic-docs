@@ -13,8 +13,8 @@ NatureIncoherence = Literal["identifiant_en_double", "numero_divergent", "type_c
 class IncoherenceOut(BaseModel):
     """Incohérence constatée entre une étude et sa transaction HubSpot.
 
-    `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : c'est la seule
-    correction possible, ETIC Docs ne renumérote jamais une étude.
+    `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : ETIC Docs ne
+    renumérote jamais une étude.
     """
 
     id: int

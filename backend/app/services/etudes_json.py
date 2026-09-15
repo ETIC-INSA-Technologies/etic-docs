@@ -15,6 +15,7 @@ et n'est pas devinée ici.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -289,6 +290,11 @@ async def resynchroniser(
     etude = etudes.obtenir(db, etude_id)
 
     client = hubspot or HubSpotClient()
+    # Les contacts sont lus **en même temps** que la transaction : les deux lectures sont
+    # indépendantes, et les enchaîner faisait attendre l'une derrière l'autre à chaque
+    # « Rafraîchir la synchro ». Si le contrôle de cohérence refuse, la lecture des contacts est
+    # abandonnée sans effet — ce n'est qu'une lecture.
+    lecture_contacts = asyncio.ensure_future(client.contacts_associes(etude.hubspot_deal_id))
     try:
         objet = (
             transaction
@@ -311,8 +317,13 @@ async def resynchroniser(
                 extra={"etude_id": etude.id, "natures": [ecart.nature for ecart in ecarts]},
             )
             raise ecarts[0].erreur
-        contacts = await client.contacts_associes(etude.hubspot_deal_id)
+        contacts = await lecture_contacts
     finally:
+        if not lecture_contacts.done():
+            lecture_contacts.cancel()
+        # Attendue dans tous les cas : une tâche abandonnée dont l'exception n'est jamais relue
+        # finit en avertissement « Task exception was never retrieved » dans les logs.
+        await asyncio.gather(lecture_contacts, return_exceptions=True)
         if hubspot is None:
             await client.aclose()
 

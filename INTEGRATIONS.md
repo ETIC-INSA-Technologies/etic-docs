@@ -182,7 +182,11 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
     Aucune → `framework_agreement_unresolved` (`introuvable`) ; plusieurs → même code (`ambigue`).
   - **Aucune renumérotation, jamais** : un renommage ou un changement de type après création devient
     une incohérence (`incoherences`, écran de l'admin, bandeau de la carte), levée d'elle-même dès que
-    la transaction est corrigée dans HubSpot.
+    la transaction est corrigée dans HubSpot. Si HubSpot est déjà juste, l'étude peut **le suivre**
+    depuis la carte : `POST /api/v1/carte/aligner-etude` redérive identifiant, type et convention
+    cadre de la transaction ; `POST /api/v1/carte/rattacher-etude` rattache l'étude à la transaction
+    affichée quand la sienne est supprimée (404), fusionnée (HubSpot rend la transaction survivante,
+    sous un autre `id`) ou renommée. Le dossier Drive suit (`files.update`, `supportsAllDrives`).
 
   Une vérification des transactions existantes (nom et `type_de_contrat` renseigné) est à mener
   avant la mise en service.

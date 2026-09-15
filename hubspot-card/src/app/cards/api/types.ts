@@ -108,6 +108,22 @@ export interface Incoherence {
   message?: string | null;
 }
 
+/** Actions de correction connues de la carte (`CorrectionOut.action`), et leur route. */
+export const ROUTES_CORRECTION: Record<string, string> = {
+  aligner_etude: '/aligner-etude',
+  rattacher_etude: '/rattacher-etude',
+};
+
+/**
+ * Correction proposee sous le bandeau d'incoherence (`CorrectionOut`, §5.1.1) : HubSpot est
+ * juste, l'etude le suit. Le serveur choisit l'action et redige le libelle du bouton ; une
+ * action inconnue de cette carte n'affiche rien.
+ */
+export interface CorrectionCarte {
+  action?: string | null;
+  libelle?: string | null;
+}
+
 /** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=` (`CarteContexteOut`). */
 export interface ContexteCarte {
   hubspot_deal_id?: string | null;
@@ -127,6 +143,8 @@ export interface ContexteCarte {
    * desactivees ; la consultation reste possible.
    */
   incoherences?: Incoherence[] | null;
+  /** Correction proposee pour lever les incoherences depuis la carte. Absent => aucune. */
+  correction?: CorrectionCarte | null;
   /**
    * Documents deja repartis par section (HUB-01, HUB-02), embarques pour que l'ouverture de la
    * carte tienne en UN aller-retour. Absent => backend anterieur : la carte se replie sur
@@ -174,6 +192,12 @@ export type ResultatResynchronisation = JsonEtude;
 
 /** Reponse de `POST /api/v1/carte/etudes` (`EtudeOut`, §5.1.1). */
 export type EtudeCreee = EtudeCarte;
+
+/**
+ * Reponse de `POST /api/v1/carte/aligner-etude` et `POST /api/v1/carte/rattacher-etude`
+ * (`EtudeOut`, §5.1.1).
+ */
+export type EtudeCorrigee = EtudeCarte;
 
 /**
  * Reponse de `POST /api/v1/carte/liaison/demarrer` (`CarteLiageOut`, AUTH-05).

@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.constants import INCOHERENCE_IDENTIFIANT_EN_DOUBLE
-from app.core.errors import AppError, not_found
+from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import IntegrationError
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, Incoherence
@@ -211,6 +211,54 @@ def constat_doublon(
     )
 
 
+async def transaction_revendique(client: HubSpotClient, etude: Etude) -> bool:
+    """Vrai si la transaction de l'étude **désigne toujours** son identifiant.
+
+    Faux si elle a disparu de HubSpot, si elle a été fusionnée dans une autre (HubSpot rend
+    alors la transaction survivante, sous un autre identifiant) ou si son nom et son type ne
+    dérivent plus cet identifiant. Toute autre lecture ratée est levée : « je ne sais pas »
+    ne libère pas une étude.
+    """
+    try:
+        objet = await lire_transaction(client, etude.hubspot_deal_id)
+    except AppError as erreur:
+        if erreur.code == CODE_NOT_FOUND:
+            return False
+        raise
+    if str(objet.get("id") or etude.hubspot_deal_id) != etude.hubspot_deal_id:
+        return False
+    proprietes = proprietes_transaction(objet)
+    try:
+        identifiant = deriver_identifiant(
+            proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
+        )
+    except AppError:
+        return False
+    return identifiant.numero == etude.numero
+
+
+async def _completer_doublon(
+    db: Session, client: HubSpotClient, doublon: incoherences.Constat
+) -> incoherences.Constat:
+    """Précise si l'étude qui détient l'identifiant est encore revendiquée par sa transaction.
+
+    Si elle ne l'est plus, l'étude peut être rattachée à la transaction affichée
+    (`services/alignement_hubspot.py`). Une lecture ratée laisse la question ouverte.
+    """
+    detenteur = db.get(Etude, doublon.etude_id) if doublon.etude_id is not None else None
+    if detenteur is None:
+        return doublon
+    try:
+        revendique = await transaction_revendique(client, detenteur)
+    except (IntegrationError, AppError):
+        return doublon
+    return incoherences.Constat(
+        nature=doublon.nature,
+        etude_id=doublon.etude_id,
+        details={**doublon.details, "detenteur_revendique": revendique},
+    )
+
+
 async def verifier_pour_carte(
     db: Session,
     *,
@@ -227,6 +275,8 @@ async def verifier_pour_carte(
 
     Une transaction sans étude n'est relue dans HubSpot que si elle porte déjà une incohérence
     ouverte : afficher un état vide ne mérite pas un appel au CRM, lever un doublon corrigé si.
+    Un doublon qui persiste fait aussi relire la transaction de l'étude détentrice, pour savoir
+    si l'étude peut être rattachée à la transaction affichée.
 
     La relecture est bornée à `DELAI_VERIFICATION_CARTE_SECONDES` : au-delà, elle est
     abandonnée comme une indisponibilité — la carte ne doit jamais attendre HubSpot plus
@@ -236,9 +286,14 @@ async def verifier_pour_carte(
         return []
 
     client = hubspot or HubSpotClient()
+    doublon: incoherences.Constat | None = None
     try:
         async with asyncio.timeout(DELAI_VERIFICATION_CARTE_SECONDES):
             objet = await lire_transaction(client, hubspot_deal_id)
+            if etude is None:
+                doublon = constat_doublon(db, hubspot_deal_id, objet)
+                if doublon is not None:
+                    doublon = await _completer_doublon(db, client, doublon)
     except (IntegrationError, AppError, TimeoutError) as erreur:
         logger.warning(
             "cohérence non vérifiée : transaction illisible",
@@ -261,7 +316,6 @@ async def verifier_pour_carte(
             constats=constats_etude(etude, objet),
             request=request,
         )
-    doublon = constat_doublon(db, hubspot_deal_id, objet)
     return incoherences.synchroniser(
         db,
         hubspot_deal_id=hubspot_deal_id,

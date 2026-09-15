@@ -127,7 +127,10 @@ le serveur lit le nom et le type de contrat dans HubSpot et crée au besoin la c
 bon de commande. Une incohérence entre l'étude et sa transaction (identifiant en double, transaction
 renommée, type de contrat contradictoire) s'affiche en bandeau d'erreur : la carte reste lisible,
 ses actions d'écriture disparaissent, et le bandeau s'efface au rechargement qui suit la correction
-dans HubSpot. Aucune renumérotation n'est proposée, ni ici ni dans l'admin.
+dans HubSpot. Aucune renumérotation n'est proposée, ni ici ni dans l'admin. Quand HubSpot est déjà juste,
+le serveur propose sous le bandeau une correction (`correction` du contexte) : renuméroter l'étude,
+changer son type, ou la rattacher à cette transaction — bouton libellé par le serveur, visible avec
+`eticdocs.write`.
 
 **Depuis** : « Rafraîchir la synchro » (HUB-04) n'est plus un stub — elle resynchronise réellement
 le bloc Personnes depuis HubSpot et met la fraîcheur à jour (MET-09). Un renommage de la transaction
@@ -197,6 +200,30 @@ backend** : côté utilisateur, les deux produisent le même « ETIC Docs indisp
 
 > Rappel de lecture des traces : un `warn` sur un 4xx est **attendu** (refus métier, compte non
 > lié). Seul un `error` — 5xx ou requête injoignable — signale une panne.
+
+## Diagnostic — la carte est lente
+
+Le temps d'affichage additionne trois coûts : le chargement de l'extension par HubSpot, le relais
+de chaque `hubspot.fetch()` par les serveurs de HubSpot, et le traitement par l'API. Les deux
+derniers sont mesurés.
+
+- **Côté carte** : tout appel de plus de 1,5 s produit un `warn` « lent » dans les traces de l'app
+  privée (même emplacement que ci-dessus). Il donne la durée vue par la carte, le chronométrage du
+  serveur et l'identifiant de requête.
+- **Côté serveur** : chaque réponse de la carte porte l'en-tête `Server-Timing`, et les logs du
+  conteneur `api` une ligne `carte.chronometrage`, étape par étape :
+
+| Étape | Ce qu'elle couvre |
+|---|---|
+| `signature` | Vérification de la signature HubSpot v3 |
+| `liaison` | Résolution du compte lié, en base (rapprochement automatique la première fois) |
+| `droits` | `/authz/permissions` d'ETIC Members, en cache 30 s par membre |
+| `coherence` | Relecture de la transaction dans HubSpot (bornée à 4 s), puis mise à jour des incohérences |
+| `lecture` | Étude, JSON d'étude et documents, en base |
+| `total` | Du début de la vérification de signature à la fin du traitement |
+
+Lecture : si la durée vue par la carte dépasse largement le `total` du serveur, le temps se perd
+dans le relais HubSpot, hors de portée de l'API. Sinon, l'étape la plus longue désigne la cause.
 
 ---
 
@@ -492,7 +519,9 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 |---|---|---|
 | Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (§5.1.1), `lien_admin` (HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
 | Documents référencés | champ `documents` du contexte ; `GET /api/v1/carte/documents?hubspot_deal_id=` en repli si le backend ne l'embarque pas | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** |
-| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur` |
+| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur`, `payload` — appliqués tels quels, sans relire le contexte |
+| Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | statut seulement — le contexte est relu |
+| Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/aligner-etude` · `POST /api/v1/carte/rattacher-etude` | statut seulement — le contexte est relu ; route choisie par `correction.action` |
 | Ouverture du liage (AUTH-05) | `POST /api/v1/carte/liaison/demarrer` | `url_liage` |
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée

@@ -7,6 +7,8 @@ d'état vide explicite — la carte affiche une invitation, pas une erreur rouge
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.schemas.document import DocumentOut
@@ -30,6 +32,19 @@ class CarteDocumentsOut(BaseModel):
     autres: list[DocumentOut] = Field(default_factory=list)
     total: int = 0
     message: str | None = None
+
+
+class CorrectionOut(BaseModel):
+    """Correction d'incohérence qu'un utilisateur `eticdocs.write` peut déclencher (§5.1.1).
+
+    L'étude reprend ce que porte HubSpot — elle ne le contredit jamais. `libelle` est le texte
+    du bouton, rédigé par le serveur.
+    """
+
+    #: `aligner_etude` → `POST /carte/aligner-etude` ;
+    #: `rattacher_etude` → `POST /carte/rattacher-etude`.
+    action: Literal["aligner_etude", "rattacher_etude"]
+    libelle: str
 
 
 class CarteContexteOut(BaseModel):
@@ -56,8 +71,13 @@ class CarteContexteOut(BaseModel):
     #: Incohérences **ouvertes** entre ETIC Docs et cette transaction (§5.1.1, MET-15) :
     #: identifiant en double, transaction renommée, type de contrat contradictoire. Tant que la
     #: liste n'est pas vide, la carte affiche un bandeau et désactive ses actions d'écriture ;
-    #: la correction se fait dans HubSpot. Une vérification qui n'a pas pu aboutir ne lève rien.
+    #: la correction se fait dans HubSpot, ou par la `correction` proposée. Une vérification qui
+    #: n'a pas pu aboutir ne lève rien.
     incoherences: list[IncoherenceOut] = Field(default_factory=list)
+
+    #: Correction proposée quand HubSpot est juste et que l'étude doit le suivre : identifiant ou
+    #: type de contrat à reprendre, ou étude à rattacher à cette transaction. `null` sinon.
+    correction: CorrectionOut | None = None
 
     #: Documents de la transaction, déjà répartis par section (HUB-01, HUB-02). Embarqués ici
     #: pour que l'ouverture de la carte tienne en **un seul** aller-retour : chaque appel
@@ -78,6 +98,15 @@ class CarteResynchronisationIn(BaseModel):
 
 class CarteCreationEtudeIn(BaseModel):
     """Création de l'étude de la transaction affichée, depuis la carte (§5.1.1)."""
+
+    hubspot_deal_id: str = Field(min_length=1, max_length=128)
+
+
+class CarteCorrectionIn(BaseModel):
+    """Correction d'une incohérence depuis la carte : alignement ou rattachement (§5.1.1).
+
+    Seul l'identifiant de transaction est transmis : ce que l'étude adopte est relu dans HubSpot.
+    """
 
     hubspot_deal_id: str = Field(min_length=1, max_length=128)
 

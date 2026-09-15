@@ -53,7 +53,7 @@ from app.services.numero_etude import (
 logger = logging.getLogger(__name__)
 
 
-def _deja_creee(etude: Etude) -> AppError:
+def deja_creee(etude: Etude) -> AppError:
     return AppError(
         CODE_STUDY_ALREADY_EXISTS,
         f"Cette transaction est déjà rattachée à l'étude {etude.numero}.",
@@ -157,7 +157,7 @@ async def _inserer(
     return etude
 
 
-async def _convention_cadre(
+async def convention_cadre(
     db: Session,
     client: HubSpotClient,
     *,
@@ -165,7 +165,11 @@ async def _convention_cadre(
     principal: Principal,
     request: Any,
 ) -> Etude:
-    """Étude de la convention cadre d'un BC — existante, ou créée depuis HubSpot (§5.1.1)."""
+    """Étude de la convention cadre d'un BC — existante, ou créée depuis HubSpot (§5.1.1).
+
+    Partagée avec l'alignement d'une étude devenue bon de commande
+    (`services/alignement_hubspot.py`).
+    """
     existante = etudes.chercher_par_numero(db, identifiant.numero_convention)
     if existante is not None:
         if existante.type_contrat != TYPE_CONTRAT_CC:
@@ -244,7 +248,7 @@ async def creer(
     """Crée l'étude d'une transaction HubSpot (§5.1.1). Voir la docstring du module."""
     existante = etudes.chercher_par_deal(db, hubspot_deal_id)
     if existante is not None:
-        raise _deja_creee(existante)
+        raise deja_creee(existante)
 
     client = hubspot or HubSpotClient()
     try:
@@ -292,7 +296,7 @@ async def creer(
         )
 
         convention = (
-            await _convention_cadre(
+            await convention_cadre(
                 db, client, identifiant=identifiant, principal=principal, request=request
             )
             if identifiant.est_bc

@@ -279,7 +279,8 @@ async def importer(
     La resynchronisation **ne conditionne pas** l'import (décision §15.6) : HubSpot
     indisponible, ou étude incohérente avec sa transaction, l'import se poursuit et la
     resynchronisation sautée est journalisée. Le travail documentaire ne dépend pas du CRM, et
-    le dossier Drive est désigné par l'identifiant **en base**, que rien ne modifie.
+    le dossier Drive est désigné par l'identifiant **en base**, qui ne change que par un
+    alignement explicite — lequel renomme le dossier avec lui.
 
     Ordre des opérations, et le compromis qu'il porte : tout ce qui peut refuser l'import
     (étude, type, statut) est vérifié **avant** le téléversement, pour ne pas laisser un

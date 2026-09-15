@@ -94,6 +94,8 @@ const LIBELLES_ACTION: Record<string, string> = {
   "compte.liage": "Liage de compte",
   "parametre.modification": "Modification de paramètre",
   "etude.creation": "Création d'étude",
+  "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
+  "etude.rattachement": "Rattachement à une transaction",
   "incoherence.detection": "Incohérence détectée",
   "incoherence.levee": "Incohérence levée",
 };

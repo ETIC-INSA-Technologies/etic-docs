@@ -12,27 +12,38 @@ simplement pas encore d'étude.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.v1.incoherences import incoherences_out
 from app.auth.deps import Principal, get_principal_carte
+from app.core import chronometrage
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import get_db
 from app.core.errors import forbidden, not_found
-from app.models import Document, Etude, EtudeJson
+from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     CarteContexteOut,
+    CarteCorrectionIn,
     CarteCreationEtudeIn,
     CarteDocumentsOut,
     CarteLiageOut,
     CarteResynchronisationIn,
+    CorrectionOut,
 )
 from app.schemas.document import DocumentOut
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.services import creation_etude, documents, etudes, etudes_json, liaisons_compte
+from app.services import (
+    alignement_hubspot,
+    creation_etude,
+    documents,
+    etudes,
+    etudes_json,
+    liaisons_compte,
+)
 
 router = APIRouter(prefix="/carte", tags=["carte"])
 
@@ -119,9 +130,18 @@ def _documents_out(db: Session, hubspot_deal_id: str, etude: Etude | None) -> Ca
     return sortie
 
 
+def _correction_out(
+    db: Session, etude: Etude | None, ouvertes: Sequence[Incoherence]
+) -> CorrectionOut | None:
+    correction = alignement_hubspot.proposer_correction(db, etude=etude, ouvertes=ouvertes)
+    if correction is None:
+        return None
+    return CorrectionOut(action=correction.action, libelle=correction.libelle)  # type: ignore[arg-type]
+
+
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
 async def contexte(
-    db: Db, principal: Carte, request: Request, hubspot_deal_id: DealId
+    db: Db, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> CarteContexteOut:
     """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
 
@@ -140,29 +160,38 @@ async def contexte(
     _exiger(principal, PERMISSION_READ)
 
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
-    ouvertes = await etudes.verifier_pour_carte(
-        db, hubspot_deal_id=hubspot_deal_id, etude=etude, request=request
-    )
-    if etude is None:
-        return CarteContexteOut(
-            hubspot_deal_id=hubspot_deal_id,
-            permissions=_permissions_out(principal),
-            incoherences=incoherences_out(db, ouvertes),
-            documents=_documents_out(db, hubspot_deal_id, None),
-            message=MESSAGE_SANS_ETUDE,
+    with chronometrage.mesurer(request, "coherence"):
+        ouvertes = await etudes.verifier_pour_carte(
+            db, hubspot_deal_id=hubspot_deal_id, etude=etude, request=request
         )
 
-    ligne = etudes_json.chercher(db, etude.id)
-    return CarteContexteOut(
-        hubspot_deal_id=hubspot_deal_id,
-        etude=EtudeOut.model_validate(etude),
-        json_etude=None if ligne is None else _json_out(ligne),
-        lien_admin=etudes.lien_admin(etude.id),
-        permissions=_permissions_out(principal),
-        incoherences=incoherences_out(db, ouvertes),
-        documents=_documents_out(db, hubspot_deal_id, etude),
-        message=None if ligne is not None else "Cette étude n'a pas encore de JSON d'étude.",
-    )
+    with chronometrage.mesurer(request, "lecture"):
+        if etude is None:
+            sortie = CarteContexteOut(
+                hubspot_deal_id=hubspot_deal_id,
+                permissions=_permissions_out(principal),
+                incoherences=incoherences_out(db, ouvertes),
+                correction=_correction_out(db, etude, ouvertes),
+                documents=_documents_out(db, hubspot_deal_id, None),
+                message=MESSAGE_SANS_ETUDE,
+            )
+        else:
+            ligne = etudes_json.chercher(db, etude.id)
+            sortie = CarteContexteOut(
+                hubspot_deal_id=hubspot_deal_id,
+                etude=EtudeOut.model_validate(etude),
+                json_etude=None if ligne is None else _json_out(ligne),
+                lien_admin=etudes.lien_admin(etude.id),
+                permissions=_permissions_out(principal),
+                incoherences=incoherences_out(db, ouvertes),
+                correction=_correction_out(db, etude, ouvertes),
+                documents=_documents_out(db, hubspot_deal_id, etude),
+                message=None
+                if ligne is not None
+                else "Cette étude n'a pas encore de JSON d'étude.",
+            )
+    chronometrage.publier(request, response, route="contexte")
+    return sortie
 
 
 @router.post(
@@ -171,21 +200,25 @@ async def contexte(
     summary="Crée l'étude de la transaction affichée (§5.1.1)",
 )
 async def creer_etude(
-    db: Db, principal: Carte, request: Request, donnees: CarteCreationEtudeIn
+    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCreationEtudeIn
 ) -> EtudeOut:
     """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.write` requis.
 
     Même service que l'admin : nom, type de contrat et identifiant sont lus dans HubSpot.
     """
     _exiger(principal, PERMISSION_WRITE)
-    etude = await creation_etude.creer(
-        db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
-    )
+    with chronometrage.mesurer(request, "creation"):
+        etude = await creation_etude.creer(
+            db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
+        )
+    chronometrage.publier(request, response, route="etudes")
     return EtudeOut.model_validate(etude)
 
 
 @router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
-async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> CarteDocumentsOut:
+async def documents_carte(
+    db: Db, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+) -> CarteDocumentsOut:
     """Répartition par famille : la carte n'applique aucune règle métier de classement.
 
     Même contenu que le champ `documents` de `/contexte`, que la carte lit à l'ouverture ;
@@ -193,13 +226,19 @@ async def documents_carte(db: Db, principal: Carte, hubspot_deal_id: DealId) -> 
     """
     _exiger(principal, PERMISSION_READ)
 
-    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
-    return _documents_out(db, hubspot_deal_id, etude)
+    with chronometrage.mesurer(request, "lecture"):
+        sortie = _documents_out(db, hubspot_deal_id, etudes.chercher_par_deal(db, hubspot_deal_id))
+    chronometrage.publier(request, response, route="documents")
+    return sortie
 
 
 @router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, MET-09)")
 async def resynchroniser(
-    db: Db, principal: Carte, request: Request, donnees: CarteResynchronisationIn
+    db: Db,
+    principal: Carte,
+    request: Request,
+    response: Response,
+    donnees: CarteResynchronisationIn,
 ) -> EtudeJsonOut:
     """Resynchronise le JSON d'étude depuis HubSpot et rend la fraîcheur à jour (MET-09).
 
@@ -217,10 +256,62 @@ async def resynchroniser(
         # et rendrait AUTH-02 et HUB-06 indiscernables côté carte.
         raise not_found(MESSAGE_SANS_ETUDE, hubspot_deal_id=donnees.hubspot_deal_id)
 
-    ligne = await etudes_json.resynchroniser(
-        db, etude_id=etude.id, principal=principal, request=request
-    )
+    with chronometrage.mesurer(request, "resynchronisation"):
+        ligne = await etudes_json.resynchroniser(
+            db, etude_id=etude.id, principal=principal, request=request
+        )
+    chronometrage.publier(request, response, route="resynchroniser")
     return _json_out(ligne)
+
+
+@router.post(
+    "/aligner-etude",
+    summary="Aligne l'étude sur sa transaction HubSpot : identifiant, type de contrat (§5.1.1)",
+)
+async def aligner_etude(
+    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCorrectionIn
+) -> EtudeOut:
+    """Lève une incohérence en faisant reprendre à l'étude ce que porte sa transaction.
+
+    `eticdocs.write` requis, comme toute écriture de la carte : HubSpot est souvent mal renseigné
+    à la création, et la correction doit rester à portée de qui suit l'étude. Rien n'est transmis
+    par la carte hormis la transaction : identifiant, type et convention cadre sont relus dans
+    HubSpot. Proposée par `CarteContexteOut.correction`.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+
+    etude = etudes.chercher_par_deal(db, donnees.hubspot_deal_id)
+    if etude is None:
+        raise not_found(MESSAGE_SANS_ETUDE, hubspot_deal_id=donnees.hubspot_deal_id)
+
+    with chronometrage.mesurer(request, "alignement"):
+        etude = await alignement_hubspot.aligner_etude(
+            db, etude_id=etude.id, principal=principal, request=request
+        )
+    chronometrage.publier(request, response, route="aligner-etude")
+    return EtudeOut.model_validate(etude)
+
+
+@router.post(
+    "/rattacher-etude",
+    summary="Rattache à cette transaction l'étude dont elle dérive l'identifiant (§5.1.1)",
+)
+async def rattacher_etude(
+    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCorrectionIn
+) -> EtudeOut:
+    """Résout un identifiant en double quand la transaction de l'étude ne la désigne plus.
+
+    `eticdocs.write` requis. Refusé tant que l'autre transaction revendique l'étude : c'est alors
+    à HubSpot de trancher. Proposée par `CarteContexteOut.correction`.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+
+    with chronometrage.mesurer(request, "rattachement"):
+        etude = await alignement_hubspot.rattacher_etude(
+            db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
+        )
+    chronometrage.publier(request, response, route="rattacher-etude")
+    return EtudeOut.model_validate(etude)
 
 
 @router.post(

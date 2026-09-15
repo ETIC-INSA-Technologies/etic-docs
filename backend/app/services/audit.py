@@ -59,6 +59,10 @@ ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
 #: Création d'une étude (cahier §5.1.1), y compris la CC créée automatiquement avec un BC.
 ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
+#: Identité d'une étude (identifiant, type de contrat, convention cadre) alignée sur sa
+#: transaction HubSpot, et étude rattachée à une autre transaction (cahier §5.1.1).
+ACTION_ETUDE_ALIGNEMENT_HUBSPOT: Final[str] = "etude.alignement_hubspot"
+ACTION_ETUDE_RATTACHEMENT: Final[str] = "etude.rattachement"
 #: Détection et levée d'une incohérence étude ↔ transaction (cahier §5.1.1).
 ACTION_INCOHERENCE_DETECTION: Final[str] = "incoherence.detection"
 ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
@@ -77,6 +81,8 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_COMPTE_LIAGE,
     ACTION_PARAMETRE_MODIFICATION,
     ACTION_ETUDE_CREATION,
+    ACTION_ETUDE_ALIGNEMENT_HUBSPOT,
+    ACTION_ETUDE_RATTACHEMENT,
     ACTION_INCOHERENCE_DETECTION,
     ACTION_INCOHERENCE_LEVEE,
 )

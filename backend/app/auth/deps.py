@@ -30,6 +30,7 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from app.core.chronometrage import mesurer
 from app.core.config import get_settings
 from app.core.constants import IMPLICATIONS_PERMISSIONS
 from app.core.db import get_db
@@ -430,8 +431,9 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
        sinon `account_link_required` (401) et la carte propose la popup SSO (AUTH-05) ;
     4. résolution des droits du **compte ETIC Members lié** (AUTH-06).
     """
-    await verifier_requete_carte(request)
-    identite = extraire_identite_hubspot(request)
+    with mesurer(request, "signature"):
+        await verifier_requete_carte(request)
+        identite = extraire_identite_hubspot(request)
 
     if mode_mock_actif():
         # La signature reste vérifiée ci-dessus : le mode mock ne court-circuite que la
@@ -453,13 +455,15 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
                 hubspot_user_id=identite.hubspot_user_id,
             )
 
-    liaison = await resoudre_liaison(
-        db,
-        hubspot_user_id=identite.hubspot_user_id,
-        email=identite.email,
-        request=request,
-    )
-    permissions, is_superadmin = await resoudre_droits_carte(liaison.membre_id)
+    with mesurer(request, "liaison"):
+        liaison = await resoudre_liaison(
+            db,
+            hubspot_user_id=identite.hubspot_user_id,
+            email=identite.email,
+            request=request,
+        )
+    with mesurer(request, "droits"):
+        permissions, is_superadmin = await resoudre_droits_carte(liaison.membre_id)
     return Principal(
         membre_id=liaison.membre_id,
         # L'e-mail n'est pas persisté (NFR-05) : il ne remonte pas de la liaison.

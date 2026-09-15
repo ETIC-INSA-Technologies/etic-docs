@@ -230,6 +230,38 @@ def test_hub06_le_contexte_sans_etude_embarque_des_sections_vides(
     assert embarques["message"]
 
 
+def test_le_contexte_publie_son_chronometrage(
+    client, entetes_carte, entetes_read, make_liaison, make_etude, transaction_hubspot, caplog
+) -> None:
+    """Diagnostic de latence : chaque étape du traitement est mesurée et publiée.
+
+    La carte relit `Server-Timing` quand un appel est lent : l'écart avec sa propre mesure est
+    le coût du relais HubSpot, que le serveur ne voit pas.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    with caplog.at_level("INFO", logger="app.core.chronometrage"):
+        reponse = _get(
+            client,
+            entetes_carte,
+            entetes_read,
+            CHEMIN_CONTEXTE,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            userId="HS-1",
+        )
+
+    assert reponse.status_code == 200, reponse.text
+    etapes = {
+        mesure.split(";")[0].strip() for mesure in reponse.headers["Server-Timing"].split(",")
+    }
+    assert {"signature", "coherence", "lecture", "total"} <= etapes
+    (releve,) = [r for r in caplog.records if r.getMessage() == "carte.chronometrage"]
+    assert releve.route == "contexte"
+    assert set(releve.etapes_ms) == etapes
+
+
 def test_hub05_lien_profond_vers_l_admin(
     client, entetes_carte, entetes_read, make_liaison, make_etude, transaction_hubspot
 ) -> None:

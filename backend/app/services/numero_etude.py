@@ -28,9 +28,10 @@ Trois échecs sont possibles, et aucun n'est silencieux :
 - **§5.1.1** — `type_de_contrat` absent ou inconnu : `invalid_contract_type` (400) ; type et nom
   contradictoires : `contract_type_mismatch` (409) ;
 - **MET-15** — l'identifiant dérivé diffère de celui de l'étude existante : **aucune
-  renumérotation**, jamais. La correction se fait dans HubSpot, en renommant la transaction ;
-  l'écart est constaté par `constater_ecarts` et suivi comme incohérence
-  (`services/incoherences.py`).
+  renumérotation automatique**. L'écart est constaté par `constater_ecarts` et suivi comme
+  incohérence (`services/incoherences.py`) ; il se corrige dans HubSpot, ou, si HubSpot est
+  juste, par un alignement explicite de l'étude (`services/alignement_hubspot.py`), qui
+  redérive l'identifiant par ce module.
 """
 
 from __future__ import annotations
@@ -308,8 +309,8 @@ def constater_ecarts(
                     "Le type de contrat de la transaction HubSpot "
                     f"({LIBELLES_TYPE_CONTRAT[identifiant.type_contrat]}) ne correspond plus à "
                     f"celui de l'étude enregistrée ({LIBELLES_TYPE_CONTRAT[type_en_base]}). "
-                    "ETIC Docs ne modifie jamais une étude existante : corrigez le type de "
-                    "contrat dans HubSpot.",
+                    "Si HubSpot est juste, alignez l'étude sur ce type depuis la carte "
+                    "HubSpot ; sinon, corrigez le type de contrat dans HubSpot.",
                     409,
                     details={
                         "type_en_base": type_en_base,
@@ -332,9 +333,9 @@ def constater_ecarts(
                     CODE_STUDY_NUMBER_MISMATCH,
                     f"Le nom de la transaction HubSpot « {_citer(dealname)} » désigne désormais "
                     f"l'identifiant {identifiant.numero}, alors que l'étude enregistrée porte "
-                    f"l'identifiant {numero_en_base}. ETIC Docs ne renumérote jamais une étude : "
-                    "ses dossiers Drive et ses documents restent rattachés. Corrigez le nom de "
-                    "la transaction dans HubSpot.",
+                    f"l'identifiant {numero_en_base}. Si HubSpot est juste, renumérotez l'étude "
+                    "depuis la carte HubSpot ; sinon, corrigez le nom de la transaction dans "
+                    "HubSpot.",
                     409,
                     details={
                         "numero_en_base": numero_en_base,

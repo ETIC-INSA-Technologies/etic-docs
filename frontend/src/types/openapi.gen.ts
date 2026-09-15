@@ -129,6 +129,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/aligner-etude": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aligne l'étude sur sa transaction HubSpot : identifiant, type de contrat (§5.1.1)
+         * @description Lève une incohérence en faisant reprendre à l'étude ce que porte sa transaction.
+         *
+         *     `eticdocs.write` requis, comme toute écriture de la carte : HubSpot est souvent mal renseigné
+         *     à la création, et la correction doit rester à portée de qui suit l'étude. Rien n'est transmis
+         *     par la carte hormis la transaction : identifiant, type et convention cadre sont relus dans
+         *     HubSpot. Proposée par `CarteContexteOut.correction`.
+         */
+        post: operations["aligner_etude_api_v1_carte_aligner_etude_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/contexte": {
         parameters: {
             query?: never;
@@ -147,6 +172,10 @@ export interface paths {
          *     une incohérence est ouverte ou levée ici, et journalisée. C'est la seule écriture de cette
          *     lecture, et elle ne la fait jamais échouer — HubSpot indisponible, les incohérences déjà
          *     connues sont rendues telles quelles.
+         *
+         *     La réponse **embarque les documents** (HUB-01, HUB-02) : la carte s'ouvre en un seul
+         *     aller-retour au lieu d'enchaîner `/contexte` puis `/documents`, chacun relayé par HubSpot
+         *     et chacun repassant par la signature, la liaison et les droits.
          */
         get: operations["contexte_api_v1_carte_contexte_get"];
         put?: never;
@@ -167,6 +196,9 @@ export interface paths {
         /**
          * Documents de la transaction, par section (HUB-01, HUB-02)
          * @description Répartition par famille : la carte n'applique aucune règle métier de classement.
+         *
+         *     Même contenu que le champ `documents` de `/contexte`, que la carte lit à l'ouverture ;
+         *     cette route reste le repli d'une carte déployée avant le backend qui l'embarque.
          */
         get: operations["documents_carte_api_v1_carte_documents_get"];
         put?: never;
@@ -222,6 +254,29 @@ export interface paths {
          *     liage (`auth/liage_carte.py`).
          */
         post: operations["demarrer_liaison_api_v1_carte_liaison_demarrer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/rattacher-etude": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rattache à cette transaction l'étude dont elle dérive l'identifiant (§5.1.1)
+         * @description Résout un identifiant en double quand la transaction de l'étude ne la désigne plus.
+         *
+         *     `eticdocs.write` requis. Refusé tant que l'autre transaction revendique l'étude : c'est alors
+         *     à HubSpot de trancher. Proposée par `CarteContexteOut.correction`.
+         */
+        post: operations["rattacher_etude_api_v1_carte_rattacher_etude_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -652,6 +707,8 @@ export interface components {
          * @description Contexte affiché par la carte pour une transaction (HUB-01, HUB-03 à HUB-06).
          */
         CarteContexteOut: {
+            correction?: components["schemas"]["CorrectionOut"] | null;
+            documents?: components["schemas"]["CarteDocumentsOut"] | null;
             etude?: components["schemas"]["EtudeOut"] | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
@@ -664,6 +721,16 @@ export interface components {
             message?: string | null;
             /** Permissions */
             permissions?: string[];
+        };
+        /**
+         * CarteCorrectionIn
+         * @description Correction d'une incohérence depuis la carte : alignement ou rattachement (§5.1.1).
+         *
+         *     Seul l'identifiant de transaction est transmis : ce que l'étude adopte est relu dans HubSpot.
+         */
+        CarteCorrectionIn: {
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
         };
         /**
          * CarteCreationEtudeIn
@@ -761,6 +828,22 @@ export interface components {
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
             transaction?: components["schemas"]["TransactionHubSpot"] | null;
+        };
+        /**
+         * CorrectionOut
+         * @description Correction d'incohérence qu'un utilisateur `eticdocs.write` peut déclencher (§5.1.1).
+         *
+         *     L'étude reprend ce que porte HubSpot — elle ne le contredit jamais. `libelle` est le texte
+         *     du bouton, rédigé par le serveur.
+         */
+        CorrectionOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "aligner_etude" | "rattacher_etude";
+            /** Libelle */
+            libelle: string;
         };
         /**
          * Dates
@@ -1154,8 +1237,8 @@ export interface components {
          * IncoherenceOut
          * @description Incohérence constatée entre une étude et sa transaction HubSpot.
          *
-         *     `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : c'est la seule
-         *     correction possible, ETIC Docs ne renumérote jamais une étude.
+         *     `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : ETIC Docs ne
+         *     renumérote jamais une étude.
          */
         IncoherenceOut: {
             /** Details */
@@ -1603,12 +1686,14 @@ export type SchemaBaliseOut = components['schemas']['BaliseOut'];
 export type SchemaBalisesRemplacementIn = components['schemas']['BalisesRemplacementIn'];
 export type SchemaBodyImporterDocumentApiV1DocumentsPost = components['schemas']['Body_importer_document_api_v1_documents_post'];
 export type SchemaCarteContexteOut = components['schemas']['CarteContexteOut'];
+export type SchemaCarteCorrectionIn = components['schemas']['CarteCorrectionIn'];
 export type SchemaCarteCreationEtudeIn = components['schemas']['CarteCreationEtudeIn'];
 export type SchemaCarteDocumentsOut = components['schemas']['CarteDocumentsOut'];
 export type SchemaCarteLiageOut = components['schemas']['CarteLiageOut'];
 export type SchemaCarteResynchronisationIn = components['schemas']['CarteResynchronisationIn'];
 export type SchemaContactHubSpot = components['schemas']['ContactHubSpot'];
 export type SchemaContexteEtude = components['schemas']['ContexteEtude'];
+export type SchemaCorrectionOut = components['schemas']['CorrectionOut'];
 export type SchemaDates = components['schemas']['Dates'];
 export type SchemaDocumentOut = components['schemas']['DocumentOut'];
 export type SchemaDocumentStatutIn = components['schemas']['DocumentStatutIn'];
@@ -2042,6 +2127,84 @@ export interface operations {
             };
         };
     };
+    aligner_etude_api_v1_carte_aligner_etude_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CarteCorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtudeOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     contexte_api_v1_carte_contexte_get: {
         parameters: {
             query: {
@@ -2290,6 +2453,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteLiageOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rattacher_etude_api_v1_carte_rattacher_etude_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CarteCorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtudeOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

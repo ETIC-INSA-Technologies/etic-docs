@@ -120,14 +120,14 @@ Unité de travail (§5.1 et §5.1.1 du cahier). Une étude ↔ une transaction H
 | `id` | `bigint` | PK, identity | Identifiant technique |
 | `numero` | `text` | `NOT NULL`, `UNIQUE`, `CHECK` de forme selon le type (voir ci-dessous) | Identifiant d'étude (MET-01), dérivé du nom et du type de contrat de la transaction (MET-13, §5.1.1) : `3732` (CE), `4117` (CC), `41171` (BC 1 de la CC 4117). Stocké en `text` pour préserver les zéros de tête |
 | `hubspot_deal_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant de la transaction HubSpot (MET-02) |
-| `type_contrat` | `text` | `NOT NULL`, `CHECK (type_contrat IN ('CE','CC','BC'))` | Valeur de la propriété HubSpot `type_de_contrat` à la création. Tri et exclusion par type dans les recherches |
+| `type_contrat` | `text` | `NOT NULL`, `CHECK (type_contrat IN ('CE','CC','BC'))` | Valeur de la propriété HubSpot `type_de_contrat` à la création, ou au dernier alignement sur HubSpot (§5.1.1 du cahier). Tri et exclusion par type dans les recherches |
 | `convention_cadre_id` | `bigint` | `NULL`, FK → `etudes(id)` `ON DELETE RESTRICT` ; `CHECK ((type_contrat = 'BC') = (convention_cadre_id IS NOT NULL))` | Pour un BC, l'étude de sa convention cadre ; nul pour une CE ou une CC |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
 `CHECK` de forme de `numero` (`ck_etudes_numero_format`) : `(type_contrat IN ('CE','CC') AND numero ~ '^[0-9]{4}$') OR (type_contrat = 'BC' AND numero ~ '^[0-9]{4}[1-9][0-9]*$')`.
 
-La **source d'attribution** de `numero` est tranchée (§15.1 et §15.6 du cahier, MET-13) : l'identifiant est **dérivé** du nom (`dealname`) et du type de contrat (`type_de_contrat`) de la transaction HubSpot. Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit sa forme (rejet des noms non conformes, MET-14). L'identifiant n'est **jamais** modifié après création, même en cas de renommage de la transaction (MET-15) : l'écart est suivi dans `incoherences` (§4.9) et se corrige dans HubSpot.
+La **source d'attribution** de `numero` est tranchée (§15.1 et §15.6 du cahier, MET-13) : l'identifiant est **dérivé** du nom (`dealname`) et du type de contrat (`type_de_contrat`) de la transaction HubSpot. Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit sa forme (rejet des noms non conformes, MET-14). L'identifiant n'est **jamais** modifié automatiquement, même en cas de renommage de la transaction (MET-15) : l'écart est suivi dans `incoherences` (§4.9) et se corrige dans HubSpot, ou, si HubSpot est juste, par un alignement explicite qui **redérive** l'identifiant (§5.1.1 du cahier) — jamais par saisie. `hubspot_deal_id` ne change que par rattachement explicite, quand la transaction d'origine ne désigne plus l'étude.
 
 ### 4.2 `etudes_json`
 
@@ -217,7 +217,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `incoherence.detection`, `incoherence.levee` |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `incoherence.detection`, `incoherence.levee` |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
@@ -237,7 +237,7 @@ Paramètres applicatifs persistés (ADM-04).
 
 ### 4.9 `incoherences`
 
-Écarts constatés entre une étude et sa transaction HubSpot (§5.1.1 du cahier). Une ligne par **épisode** : ouverte à la détection, `levee_at` renseigné quand la cause disparaît. Une ligne levée n'est jamais rouverte — une nouvelle détection ouvre un nouvel épisode. ETIC Docs ne corrige jamais une incohérence : la correction se fait dans HubSpot.
+Écarts constatés entre une étude et sa transaction HubSpot (§5.1.1 du cahier). Une ligne par **épisode** : ouverte à la détection, `levee_at` renseigné quand la cause disparaît. Une ligne levée n'est jamais rouverte — une nouvelle détection ouvre un nouvel épisode. La correction se fait dans HubSpot — quand HubSpot est déjà juste, l'étude peut en outre être alignée sur sa transaction ou rattachée à une autre (§5.1.1 du cahier), ce qui lève l'épisode.
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|

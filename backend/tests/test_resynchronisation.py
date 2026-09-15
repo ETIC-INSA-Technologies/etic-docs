@@ -12,10 +12,16 @@ ferait perdre un devis à chaque synchronisation — d'où le test dédié.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
+import pytest
 from sqlalchemy.orm import Session
 
+from app.auth.deps import Principal
+from app.core.errors import AppError
+from app.integrations.base import IntegrationError
+from app.services import etudes_json
 from tests.aides import chemin_avec_params, erreur, evenements_audit
 
 CHEMIN_ADMIN = "/api/v1/etudes/{etude_id}/resynchroniser"
@@ -256,3 +262,65 @@ def test_hub06_une_transaction_sans_etude_repond_404_et_non_403(
 
     assert reponse.status_code == 404, reponse.text
     assert erreur(reponse)["code"] == "not_found"
+
+
+# --- Performance : lectures HubSpot en parallèle ------------------------------------------
+
+
+class _HubSpotSynchronise:
+    """Faux client dont la transaction ne répond **qu'une fois les contacts demandés**.
+
+    Une resynchronisation qui enchaînerait les deux lectures resterait bloquée sur la
+    transaction jusqu'au délai de garde : c'est ce qui prouve qu'elles partent ensemble.
+    """
+
+    def __init__(self, *, dealname: str = "0421 - Transaction", contacts_en_panne: bool = False):
+        self.contacts_demandes = asyncio.Event()
+        self.dealname = dealname
+        self.contacts_en_panne = contacts_en_panne
+
+    async def transaction(self, deal_id: str, **_options) -> dict:
+        await asyncio.wait_for(self.contacts_demandes.wait(), timeout=1)
+        return {"id": deal_id, "properties": {"dealname": self.dealname, "type_de_contrat": "CE"}}
+
+    async def contacts_associes(self, deal_id: str, **_options) -> list:
+        self.contacts_demandes.set()
+        if self.contacts_en_panne:
+            raise IntegrationError("hubspot", "http_503", "Panne simulée.", 503)
+        return []
+
+
+_PRINCIPAL = Principal(
+    membre_id="M-1",
+    email=None,
+    permissions=frozenset({"eticdocs.write"}),
+    is_superadmin=False,
+    origine="carte",
+)
+
+
+async def test_transaction_et_contacts_sont_lus_en_parallele(make_etude, db: Session) -> None:
+    """« Rafraîchir la synchro » n'attend pas la transaction pour demander les contacts."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    ligne = await etudes_json.resynchroniser(
+        db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
+    )
+
+    assert ligne.sync_source == "hubspot"
+
+
+async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
+    make_etude, db: Session
+) -> None:
+    """Transaction renommée : le refus de cohérence l'emporte sur la panne des contacts,
+    lus pour rien — l'appelant voit l'écart à corriger, pas une indisponibilité."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    hubspot = _HubSpotSynchronise(dealname="0999 - Transaction renommée", contacts_en_panne=True)
+
+    with pytest.raises(AppError) as capture:
+        await etudes_json.resynchroniser(
+            db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=hubspot
+        )
+
+    assert capture.value.code == "study_number_mismatch"

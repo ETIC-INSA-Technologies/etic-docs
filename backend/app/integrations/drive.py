@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,8 @@ from app.integrations.base import (
     parametre_configuration,
     timeout_externe,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Scope OAuth du compte de service (voir l'avertissement « moindre privilège » ci-dessus).
 SCOPES_DRIVE: Final[tuple[str, ...]] = ("https://www.googleapis.com/auth/drive",)
@@ -195,6 +198,52 @@ class DriveClient:
             parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
             return await self._dossier(parent, nom)
 
+    async def renommer_dossier_etude(
+        self, *, ancien_numero: str, ancien_type: str, nouveau_numero: str, nouveau_type: str
+    ) -> str | None:
+        """Renomme le dossier d'une étude alignée sur sa transaction HubSpot (§5.1.1).
+
+        Le dossier est désigné par son nom (`3732 - CE`) : sans ce renommage, le premier import
+        qui suit un alignement créerait un second dossier (`3732 - CC`, `3733 - CE`) à côté des
+        documents déjà déposés. Rend l'identifiant du dossier renommé, ou `None` s'il n'y avait
+        rien à renommer — aucun dossier à l'ancien nom (jamais d'import), ou un dossier au nouveau
+        nom déjà présent, qu'on ne double pas d'un homonyme : ce cas est journalisé pour reprise
+        manuelle.
+        """
+        ancien_nom = nom_dossier_etude(ancien_numero, ancien_type)
+        nouveau_nom = nom_dossier_etude(nouveau_numero, nouveau_type)
+        async with self._verrou:
+            parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
+            dossier_id = await self._chercher_dossier(parent, ancien_nom)
+            if dossier_id is None:
+                return None
+            if await self._chercher_dossier(parent, nouveau_nom) is not None:
+                logger.warning(
+                    "dossier d'étude non renommé : le nouveau nom existe déjà",
+                    extra={"ancien_nom": ancien_nom, "nouveau_nom": nouveau_nom},
+                )
+                return None
+
+            _, http_error = _charger_google()
+
+            def _renommer() -> dict[str, Any]:
+                return (
+                    self._service()
+                    .files()
+                    .update(
+                        fileId=dossier_id,
+                        body={"name": nouveau_nom},
+                        fields="id, name",
+                        supportsAllDrives=True,
+                    )
+                    .execute(num_retries=self._max_retries)
+                )
+
+            await self._appeler(_renommer, http_error, f"renommer dossier {ancien_nom}")
+            del self._cache_dossiers[(parent, ancien_nom)]
+            self._cache_dossiers[(parent, nouveau_nom)] = dossier_id
+            return dossier_id
+
     async def dossier_templates(self) -> str:
         """Identifiant du dossier `Templates`, créé s'il n'existe pas (INT-03, ADM-03)."""
         async with self._verrou:
@@ -315,6 +364,31 @@ class DriveClient:
           réparti (table de verrous PostgreSQL) serait la réponse ; il n'est pas justifié par le
           volume d'imports du Lot 1.
         """
+        existant = await self._chercher_dossier(parent_id, nom)
+        if existant is not None:
+            return existant
+
+        _, http_error = _charger_google()
+
+        def _creer() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .create(
+                    body={"name": nom, "mimeType": MIME_DOSSIER, "parents": [parent_id]},
+                    fields="id, name",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        cree = await self._appeler(_creer, http_error, f"creer dossier {nom}")
+        identifiant = str(cree["id"])
+        self._cache_dossiers[(parent_id, nom)] = identifiant
+        return identifiant
+
+    async def _chercher_dossier(self, parent_id: str, nom: str) -> str | None:
+        """Sous-dossier existant par son nom, ou `None` — **ne crée rien**. Mémorisé s'il existe."""
         cle = (parent_id, nom)
         if cle in self._cache_dossiers:
             return self._cache_dossiers[cle]
@@ -343,25 +417,9 @@ class DriveClient:
 
         page = await self._appeler(_chercher, http_error, f"resoudre dossier {nom}")
         existants = page.get("files") or []
-        if existants:
-            identifiant = str(existants[0]["id"])
-            self._cache_dossiers[cle] = identifiant
-            return identifiant
-
-        def _creer() -> dict[str, Any]:
-            return (
-                self._service()
-                .files()
-                .create(
-                    body={"name": nom, "mimeType": MIME_DOSSIER, "parents": [parent_id]},
-                    fields="id, name",
-                    supportsAllDrives=True,
-                )
-                .execute(num_retries=self._max_retries)
-            )
-
-        cree = await self._appeler(_creer, http_error, f"creer dossier {nom}")
-        identifiant = str(cree["id"])
+        if not existants:
+            return None
+        identifiant = str(existants[0]["id"])
         self._cache_dossiers[cle] = identifiant
         return identifiant
 

@@ -2,8 +2,9 @@
 
 Trois natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
 l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
-MET-15), un type de contrat **contradictoire**. Toutes se corrigent **dans HubSpot** : ETIC Docs
-ne renumérote jamais et ne modifie jamais le type d'une étude existante.
+MET-15), un type de contrat **contradictoire**. Elles se corrigent **dans HubSpot** — ou, quand
+HubSpot est déjà juste, en faisant **suivre l'étude** sur une action explicite de la carte
+(`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
 
 Cycle de vie d'une incohérence, porté par ce module seul :
 
@@ -120,13 +121,21 @@ def lister(
 def message(incoherence: Incoherence) -> str:
     """Message affiché à l'utilisateur — rédigé à la lecture, pour pouvoir évoluer.
 
-    Le message dit **quoi corriger dans HubSpot** : c'est la seule correction possible.
+    Le message dit **quoi corriger dans HubSpot** — ou, pour un type de contrat que HubSpot porte
+    déjà correctement, que l'étude peut s'aligner dessus.
     """
     details = incoherence.details or {}
     nom = details.get("dealname")
     nom_cite = f" « {nom} »" if nom else ""
 
     if incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
+        if details.get("detenteur_revendique") is False:
+            return (
+                f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, "
+                "attribué à une étude dont la transaction ne la désigne plus (supprimée, "
+                "fusionnée ou renommée dans HubSpot). Si l'étude correspond à cette transaction, "
+                "rattachez-la depuis la carte HubSpot."
+            )
         return (
             f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, déjà "
             "attribué à l'étude d'une autre transaction. Corrigez le nom de l'une des deux "
@@ -143,7 +152,8 @@ def message(incoherence: Incoherence) -> str:
         return (
             f"Le nom de la transaction{nom_cite} désigne l'identifiant {derive}, alors que "
             f"l'étude enregistrée porte l'identifiant {details.get('numero_en_base', '?')}. "
-            "Corrigez le nom de la transaction dans HubSpot."
+            "Si HubSpot est juste, renumérotez l'étude depuis la carte HubSpot ; sinon, corrigez "
+            "le nom de la transaction dans HubSpot."
         )
     type_hubspot = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
     type_en_base = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_en_base")), "?")
@@ -155,9 +165,10 @@ def message(incoherence: Incoherence) -> str:
         )
     return (
         f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) ne correspond plus à "
-        f"celui de l'étude enregistrée ({type_en_base}). Corrigez le type de contrat dans "
-        "HubSpot."
+        f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
+        "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
     )
+
 
 
 # --- Écriture ---------------------------------------------------------------------------

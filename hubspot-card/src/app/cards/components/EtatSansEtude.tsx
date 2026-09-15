@@ -21,6 +21,11 @@ interface ProprietesEtatSansEtude {
   erreurCreation: ErreurApi | null;
   incoherences: Incoherence[];
   onCreer: () => void;
+  /** §5.1.1 — rattachement proposé quand l'étude de cet identifiant a perdu sa transaction. */
+  correction: { libelle: string } | null;
+  correctionEnCours: boolean;
+  erreurCorrection: ErreurApi | null;
+  onCorriger: () => void;
 }
 
 export function EtatSansEtude({
@@ -29,10 +34,20 @@ export function EtatSansEtude({
   erreurCreation,
   incoherences,
   onCreer,
+  correction,
+  correctionEnCours,
+  erreurCorrection,
+  onCorriger,
 }: ProprietesEtatSansEtude) {
   return (
     <Flex direction="column" gap="small">
-      <BandeauIncoherences incoherences={incoherences} />
+      <BandeauIncoherences
+        incoherences={incoherences}
+        correction={correction}
+        correctionEnCours={correctionEnCours}
+        onCorriger={onCorriger}
+      />
+      {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
       <EmptyState
         title="Aucune étude ETIC Docs"

@@ -52,9 +52,13 @@ PLAFOND_RETRY_AFTER_SECONDES: Final[float] = 60.0
 
 #: Durée pendant laquelle une connexion inactive du pool est gardée ouverte. Le défaut de httpx
 #: (5 s) est plus court que l'intervalle entre deux clics d'un utilisateur : chaque appel
-#: repayait une poignée de main TCP + TLS. 30 s reste sous le délai d'inactivité des proxys
-#: usuels (Traefik : 180 s), qui ne ferment donc pas la connexion sous nos pieds.
-KEEPALIVE_SECONDES: Final[float] = 30.0
+#: repayait une poignée de main TCP + TLS. Dimensionnée sur l'usage réel de la carte HubSpot,
+#: ouverte à quelques minutes d'intervalle et non en rafale : à 30 s, presque chaque ouverture
+#: retrouvait un pool vide vers HubSpot et vers ETIC Members. 150 s reste sous le délai
+#: d'inactivité de Traefik (180 s), devant ETIC Members. Si un tiers ferme malgré tout une
+#: connexion, httpx l'écarte à la reprise, et un échec au moment exact de l'envoi est une erreur
+#: réseau, rejouée par `appeler_json`.
+KEEPALIVE_SECONDES: Final[float] = 150.0
 
 #: Noms de service utilisés dans les logs et dans `IntegrationError.service` (NFR-08).
 SERVICE_HUBSPOT: Final[str] = "hubspot"

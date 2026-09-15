@@ -47,6 +47,8 @@ ROUTES_CARTE = (
     ("/api/v1/carte/resynchroniser", "post"),
     ("/api/v1/carte/liaison/demarrer", "post"),
     ("/api/v1/carte/etudes", "post"),
+    ("/api/v1/carte/aligner-etude", "post"),
+    ("/api/v1/carte/rattacher-etude", "post"),
 )
 
 #: Champs réellement lus par la carte, schéma OpenAPI par schéma OpenAPI.
@@ -58,12 +60,15 @@ CHAMPS_LUS: dict[str, tuple[str, ...]] = {
         "lien_admin",
         "permissions",
         "incoherences",
+        "correction",
         "documents",
         "message",
     ),
     "EtudeOut": ("id", "numero", "type_contrat"),
     # §5.1.1 — bandeau d'incohérence : la carte affiche le message rédigé par le serveur.
     "IncoherenceOut": ("id", "nature", "message"),
+    # Correction proposée sous le bandeau : l'action choisit la route, le libellé le bouton.
+    "CorrectionOut": ("action", "libelle"),
     # HUB-04 — fraîcheur affichée en en-tête : date **et** provenance (MET-08).
     "EtudeJsonOut": ("fraicheur", "payload"),
     "FraicheurOut": ("sync_at", "sync_source", "perimee"),

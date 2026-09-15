@@ -20,6 +20,7 @@ import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
   type DocumentsCarte,
+  type EtudeCorrigee,
   type EtudeCreee,
   type EnveloppeErreur,
   type LiageCarte,
@@ -52,6 +53,31 @@ export class ErreurApi extends Error {
 
 /** Timeout par requete. `hubspot.fetch` plafonne a 120 000 ms ; le defaut du SDK est 15 000 ms. */
 const TIMEOUT_MS = 15_000;
+
+/**
+ * Au-dela de cette duree, un appel est journalise comme lent, avec le chronometrage du serveur
+ * (`Server-Timing`) et son `X-Request-ID`. L'ecart entre la duree vue ici et le `total` du
+ * serveur est le cout du relais HubSpot : c'est ce qui permet de savoir ou chercher.
+ */
+const SEUIL_APPEL_LENT_MS = 1_500;
+
+function journaliserSiLent(
+  methode: Methode,
+  chemin: string,
+  debut: number,
+  reponse: Response,
+): void {
+  const duree = Date.now() - debut;
+  if (duree < SEUIL_APPEL_LENT_MS) {
+    return;
+  }
+  // Lecture defensive : rien ne garantit que le relais HubSpot transmette ces en-tetes.
+  const serveur = reponse.headers?.get?.('server-timing') ?? 'non transmis';
+  const correlation = reponse.headers?.get?.('x-request-id') ?? 'non transmis';
+  logger.warn(
+    `[ETIC Docs] ${methode} ${chemin} lent : ${duree} ms vus par la carte ; serveur : ${serveur} ; requete ${correlation}`,
+  );
+}
 
 type Methode = 'GET' | 'POST';
 
@@ -108,12 +134,14 @@ async function appeler<T>(
   const { methode = 'GET', corps, parametres } = options;
 
   let reponse: Response;
+  const debut = Date.now();
   try {
     reponse = await hubspot.fetch(construireUrl(chemin, parametres), {
       method: methode,
       timeout: TIMEOUT_MS,
       ...(corps ? { body: corps } : {}),
     });
+    journaliserSiLent(methode, chemin, debut, reponse);
   } catch (cause) {
     // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
     // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
@@ -214,6 +242,23 @@ export function resynchroniser(
  */
 export function creerEtude(hubspotDealId: string): Promise<EtudeCreee> {
   return appeler<EtudeCreee>('/etudes', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Applique la correction proposee par le serveur (§5.1.1) : aligner l'etude sur sa transaction,
+ * ou la rattacher a celle-ci. Action d'ecriture.
+ *
+ * Seul l'identifiant de transaction est envoye : ce que l'etude adopte est relu dans HubSpot par
+ * le serveur, jamais choisi par la carte.
+ */
+export function appliquerCorrection(
+  route: string,
+  hubspotDealId: string,
+): Promise<EtudeCorrigee> {
+  return appeler<EtudeCorrigee>(route, {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });

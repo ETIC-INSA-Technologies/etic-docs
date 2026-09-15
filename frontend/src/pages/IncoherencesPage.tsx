@@ -15,10 +15,10 @@ const LIMITE = 25;
 /**
  * Incohérences entre les études et leurs transactions HubSpot (cahier §5.1.1).
  *
- * Écran en LECTURE SEULE, et c'est la décision : ETIC Docs ne renumérote jamais
- * une étude et ne corrige rien. Chaque ligne dit quoi corriger DANS HUBSPOT ;
- * l'incohérence disparaît d'elle-même à la vérification suivante — ouverture de
- * la carte ou resynchronisation.
+ * Écran en LECTURE SEULE : chaque ligne dit quoi corriger DANS HUBSPOT, ou, si
+ * HubSpot est juste, que l'étude peut le suivre — correction proposée sur la
+ * carte HubSpot de la transaction. L'incohérence disparaît d'elle-même à la
+ * vérification suivante — ouverture de la carte ou resynchronisation.
  */
 export function IncoherencesPage() {
   const [params, setParams] = useSearchParams();

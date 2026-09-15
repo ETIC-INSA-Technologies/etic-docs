@@ -69,8 +69,8 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
       };
     }
 
-    // MET-15 — écart apparu après renommage. Signalé, jamais corrigé : la correction se fait
-    // uniquement dans HubSpot (§5.1.1).
+    // MET-15 — écart apparu après renommage. Jamais corrigé automatiquement : on corrige HubSpot,
+    // ou, s'il est juste, on renumérote l'étude depuis le bandeau (§5.1.1).
     case CODE_STUDY_NUMBER_MISMATCH: {
       const enBase = texteDetail(erreur.details, 'numero_en_base');
       const derive = texteDetail(erreur.details, 'numero_derive');
@@ -83,8 +83,8 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
         message:
           'Le nom de la transaction a changé et ne correspond plus à l’étude enregistrée.' +
           precision +
-          ' ETIC Docs ne renumérote jamais une étude : corrigez le nom de la transaction dans ' +
-          'HubSpot, puis rechargez la carte.',
+          ' Si HubSpot est juste, renumérotez l’étude depuis le bandeau de la carte ; sinon, ' +
+          'corrigez le nom de la transaction dans HubSpot, puis rechargez la carte.',
         type: 'support',
         reessayable: true,
       };

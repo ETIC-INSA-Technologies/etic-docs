@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   ErreurApi,
+  appliquerCorrection,
   chargerContexte,
   creerEtude,
   chargerDocuments,
@@ -19,6 +20,7 @@ import {
 import {
   CODE_ACCOUNT_LINK_REQUIRED,
   CODE_REPONSE_ILLISIBLE,
+  ROUTES_CORRECTION,
   type ContexteCarte,
   type DocumentCarte,
   type Incoherence,
@@ -55,6 +57,15 @@ export interface EtatCarte {
   /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
   erreurCreation: ErreurApi | null;
   /**
+   * §5.1.1 — correction proposée par le serveur (aligner l'étude sur HubSpot, ou la rattacher à
+   * cette transaction), `null` si aucune ou si son action est inconnue de cette carte.
+   */
+  correction: { route: string; libelle: string } | null;
+  /** Vrai pendant l'application de la correction. */
+  correctionEnCours: boolean;
+  /** Échec de la dernière correction, affiché sous le bandeau d'incohérence. */
+  erreurCorrection: ErreurApi | null;
+  /**
    * AUTH-06 — l'UI masque les actions d'écriture quand le compte lié n'a pas `eticdocs.write`.
    * Purement cosmétique : le serveur fait autorité et répond 403 de toute façon.
    * **Défaut fermé** : permissions inconnues ⇒ actions masquées.
@@ -72,6 +83,7 @@ export interface EtatCarte {
   recharger: () => void;
   lancerResynchronisation: () => void;
   lancerCreation: () => void;
+  lancerCorrection: () => void;
   finaliserLiaison: () => void;
 }
 
@@ -102,6 +114,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     useState<ErreurApi | null>(null);
   const [creationEnCours, setCreationEnCours] = useState(false);
   const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
+  const [correctionEnCours, setCorrectionEnCours] = useState(false);
+  const [erreurCorrection, setErreurCorrection] = useState<ErreurApi | null>(
+    null,
+  );
 
   /**
    * Jeton de rechargement : l'incrémenter relance l'effet de chargement. C'est l'unique
@@ -182,6 +198,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     setStatut('chargement');
     setErreur(null);
     setErreurResynchronisation(null);
+    setErreurCorrection(null);
     relancerChargement();
   }, [relancerChargement]);
 
@@ -190,10 +207,16 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       setResynchronisationEnCours(true);
       setErreurResynchronisation(null);
       try {
-        await resynchroniser(hubspotDealId);
-        // On relit le contexte plutôt que de faire confiance à une fraîcheur optimiste :
-        // HUB-04 exige d'afficher la fraîcheur réelle — date ET provenance (MET-08).
-        relancerChargement();
+        const jsonEtude = await resynchroniser(hubspotDealId);
+        // La réponse EST le JSON persisté, fraîcheur réelle comprise — date ET provenance
+        // (HUB-04, MET-08) : rien d'optimiste à l'appliquer tel quel. Relire tout le contexte
+        // coûtait un aller-retour de plus, et une relecture de la transaction dans HubSpot,
+        // pour ne rien apprendre : une resynchronisation acceptée ne touche ni aux documents
+        // ni aux droits, et n'est possible que sans incohérence ouverte (le serveur refuse
+        // sinon, et la carte masque le bouton).
+        setContexte((courant) =>
+          courant ? { ...courant, json_etude: jsonEtude } : courant,
+        );
       } catch (cause) {
         // L'échec d'une resynchronisation n'efface pas ce qui est déjà affiché : la carte reste
         // lisible et signale l'incident au-dessus des sections (NFR-06, MET-14, MET-15).
@@ -202,7 +225,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         setResynchronisationEnCours(false);
       }
     })();
-  }, [hubspotDealId, relancerChargement]);
+  }, [hubspotDealId]);
 
   /**
    * §5.1.1 — crée l'étude de la transaction depuis l'état vide, puis relit le contexte.
@@ -225,6 +248,39 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       }
     })();
   }, [hubspotDealId, relancerChargement]);
+
+  const correction = useMemo(() => {
+    const proposee = contexte?.correction;
+    const route = ROUTES_CORRECTION[proposee?.action ?? ''];
+    return route && proposee?.libelle
+      ? { route, libelle: proposee.libelle }
+      : null;
+  }, [contexte]);
+
+  /**
+   * §5.1.1 — applique la correction proposée (l'étude suit HubSpot), puis relit le contexte :
+   * l'incohérence levée, le bandeau disparaît et les écritures se débloquent.
+   *
+   * Un refus (identifiant pris entre-temps, convention cadre introuvable…) est affiché sous le
+   * bandeau avec la conduite à tenir, sans rien effacer.
+   */
+  const lancerCorrection = useCallback(() => {
+    if (!correction) {
+      return;
+    }
+    void (async () => {
+      setCorrectionEnCours(true);
+      setErreurCorrection(null);
+      try {
+        await appliquerCorrection(correction.route, hubspotDealId);
+        relancerChargement();
+      } catch (cause) {
+        setErreurCorrection(normaliser(cause));
+      } finally {
+        setCorrectionEnCours(false);
+      }
+    })();
+  }, [correction, hubspotDealId, relancerChargement]);
 
   /**
    * AUTH-05 — demande au backend le lien de connexion à faire ouvrir.
@@ -304,6 +360,9 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     ecrituresBloquees: incoherences.length > 0,
     creationEnCours,
     erreurCreation,
+    correction,
+    correctionEnCours,
+    erreurCorrection,
     peutEcrire,
     peutAdministrer,
     liageRequis,
@@ -313,6 +372,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     recharger,
     lancerResynchronisation,
     lancerCreation,
+    lancerCorrection,
     finaliserLiaison,
   };
 }

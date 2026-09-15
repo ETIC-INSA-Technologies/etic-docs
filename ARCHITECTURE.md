@@ -345,7 +345,7 @@ cookie copié avant ne rouvre rien. Statut : seul `active` passe, `alumni` et `d
 refusés comme côté carte (`verifier_statut_membre`).
 
 Transport : un client HTTP **partagé** par base d'URL (`integrations/base.py::client_http_partage`,
-keep-alive 30 s, fermé au `lifespan`) ; identifiants d'application passés à chaque appel, jamais
+keep-alive 150 s — la carte est ouverte à quelques minutes d'intervalle, pas en rafale —, fermé au `lifespan`, partagé aussi par HubSpot) ; identifiants d'application passés à chaque appel, jamais
 portés par le client. Les appels qui bloquent une requête utilisateur ont un **budget** de 8 s,
 nouvelles tentatives comprises : un `Retry-After` long rend un 502 immédiat. HTTPS exigé hors
 `dev` pour `ETIC_MEMBERS_API` et `ETIC_MEMBERS_AUTHORIZE_URL` (garde de démarrage).
@@ -562,7 +562,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) · `GET /api/v1/carte/documents` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
-| `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` | signature HubSpot + `write` | HUB-04, §5.1.1 |
+| `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/aligner-etude` · `POST /api/v1/carte/rattacher-etude` | signature HubSpot + `write` | HUB-04, §5.1.1 |
 | `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | AUTH-05 |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).

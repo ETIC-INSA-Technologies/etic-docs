@@ -62,6 +62,9 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     ecrituresBloquees,
     creationEnCours,
     erreurCreation,
+    correction,
+    correctionEnCours,
+    erreurCorrection,
     peutEcrire,
     peutAdministrer,
     liageRequis,
@@ -69,6 +72,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     recharger,
     lancerResynchronisation,
     lancerCreation,
+    lancerCorrection,
     finaliserLiaison,
   } = useCarte(hubspotDealId);
 
@@ -98,6 +102,10 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         erreurCreation={erreurCreation}
         incoherences={incoherences}
         onCreer={lancerCreation}
+        correction={peutEcrire ? correction : null}
+        correctionEnCours={correctionEnCours}
+        erreurCorrection={erreurCorrection}
+        onCorriger={lancerCorrection}
       />
     );
   }
@@ -116,10 +124,17 @@ function CarteEticDocs({ context }: ProprietesExtension) {
       />
 
       {/*
-       * §5.1.1, MET-15 — incohérences ouvertes entre l'étude et sa transaction. Signalées,
-       * jamais corrigées par la carte : ETIC Docs ne renumérote pas une étude.
+       * §5.1.1, MET-15 — incohérences ouvertes entre l'étude et sa transaction. Quand HubSpot
+       * est juste, le serveur propose de faire suivre l'étude. `peutEcrire` seul, sans
+       * `ecrituresBloquees` : c'est précisément l'action qui les débloque.
        */}
-      <BandeauIncoherences incoherences={incoherences} />
+      <BandeauIncoherences
+        incoherences={incoherences}
+        correction={peutEcrire ? correction : null}
+        correctionEnCours={correctionEnCours}
+        onCorriger={lancerCorrection}
+      />
+      {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
 
       {/* L'échec d'une resynchronisation est signalé sans effacer ce qui est déjà affiché. */}
       {erreurResynchronisation ? (

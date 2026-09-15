@@ -1,8 +1,8 @@
 """Incohérences entre les études et leurs transactions HubSpot — cahier §5.1.1.
 
-Écran d'administration en **lecture seule** : une incohérence ne se corrige pas dans ETIC Docs
-mais dans HubSpot, et se lève d'elle-même à la vérification suivante (synchronisation,
-ouverture de la carte). Aucune route d'écriture n'existe ici.
+Écran d'administration en **lecture seule** : une incohérence se corrige dans HubSpot, et se
+lève d'elle-même à la vérification suivante (synchronisation, ouverture de la carte). Aucune
+route d'écriture n'existe ici — l'alignement ou le rattachement d'une étude se font depuis la carte.
 """
 
 from __future__ import annotations

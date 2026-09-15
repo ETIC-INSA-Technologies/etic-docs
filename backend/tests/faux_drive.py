@@ -104,6 +104,17 @@ class _FauxFichiers:
         self._service.fichiers.append(fichier)
         return _Requete(self._service, fichier)
 
+    def update(self, **kw: Any) -> _Requete:
+        """Renommage d'un dossier : seul usage de `files().update` par le client."""
+        self._service.appels.append(("update", kw))
+        identifiant = kw.get("fileId")
+        nom = str((kw.get("body") or {}).get("name"))
+        for (parent, ancien), valeur in list(self._service.dossiers.items()):
+            if valeur == identifiant:
+                del self._service.dossiers[(parent, ancien)]
+                self._service.dossiers[(parent, nom)] = valeur
+        return _Requete(self._service, {"id": identifiant, "name": nom})
+
 
 def erreur_http(status: int) -> BaseException:
     """`HttpError` telle que `googleapiclient` la lève — pour exercer sa traduction."""

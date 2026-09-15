@@ -5,7 +5,8 @@ Décisions vérifiées ici :
 - une incohérence est **détectée** à l'ouverture de la carte, à la resynchronisation et à la
   création refusée ; elle est **listée** dans l'admin et **signalée** sur la carte ;
 - elle se **lève d'elle-même** quand la cause disparaît — renommage corrigé dans HubSpot ;
-- ETIC Docs **ne renumérote jamais** : l'étude, son JSON et son dossier Drive ne bougent pas ;
+- ETIC Docs **ne renumérote jamais d'office** : l'étude, son JSON et son dossier Drive ne
+  bougent pas (l'alignement explicite est couvert par `tests/test_alignement_hubspot.py`) ;
 - tant qu'elle persiste, la resynchronisation est **refusée**, mais l'import continue ;
 - une vérification qui n'aboutit pas (HubSpot indisponible) **ne lève rien**.
 """
