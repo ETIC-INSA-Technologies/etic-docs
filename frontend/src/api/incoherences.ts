@@ -14,6 +14,8 @@ export function listerIncoherences(filtres: FiltresIncoherences, signal?: AbortS
     ouvertes_seulement: filtres.ouvertes_seulement,
     etude: filtres.etude,
     hubspot_deal_id: filtres.hubspot_deal_id,
+    tri: filtres.tri,
+    sens: filtres.sens,
     limit: filtres.limit,
     offset: filtres.offset,
   });

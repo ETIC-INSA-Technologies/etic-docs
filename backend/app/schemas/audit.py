@@ -15,6 +15,10 @@ from pydantic import BaseModel, ConfigDict
 
 ActeurType = Literal["membre", "systeme"]
 
+#: Clés de tri du journal (`?tri=`). Miroir de `services.audit.TRIS` — un test garde les deux
+#: alignés. `horodatage` est le tri par défaut, du plus récent au plus ancien.
+TriAudit = Literal["horodatage", "acteur_id", "action", "cible_type", "cible_id"]
+
 
 class EvenementAuditOut(BaseModel):
     """Une entrée du journal (`DATABASE.md` §4.7)."""

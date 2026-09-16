@@ -1,13 +1,20 @@
 import { useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
+import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select, Textarea } from "../components/Field";
 import { Modal } from "../components/Modal";
+import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
+import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
+import { useColonnes } from "../hooks/useColonnes";
+import { useParametresListe } from "../hooks/useParametresListe";
+import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import {
   useBalises,
   useCreerTypeDocument,
@@ -22,6 +29,8 @@ import {
   libelleRole,
 } from "../lib/libelles";
 import { analyserBalises } from "../lib/balises";
+import { estActivationLigne } from "../lib/ligne";
+import { formaterDateHeure } from "../lib/format";
 import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../types/api";
 
 /**
@@ -34,6 +43,9 @@ import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../types/a
  *   • le rôle destinataire est un rôle MÉTIER (§5.2). Les noms internes HubSpot
  *     (`signataire`, `signataire_decideur`) n'apparaissent jamais côté front —
  *     la traduction est le monopole du backend (MET-03).
+ *
+ * Le référentiel n'est pas paginé (une dizaine de types) : tri et recherche se
+ * font côté navigateur, sur la liste complète.
  */
 /** Formulaire de type, partagé par la création et la modification. */
 interface SaisieType {
@@ -52,19 +64,116 @@ const SAISIE_VIDE: SaisieType = {
   template_drive_file_id: "",
 };
 
+/** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type. */
+const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "actif", "updated_at"] as const;
+type TriTypes = (typeof CLES_TRI)[number];
+
+const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
+  code: (type) => type.code,
+  libelle: (type) => type.libelle.toLocaleLowerCase("fr-FR"),
+  famille: (type) => libelleFamille(type.famille),
+  role_destinataire: (type) => libelleRole(type.role_destinataire),
+  actif: (type) => (type.actif ? 0 : 1),
+  updated_at: (type) => type.updated_at,
+};
+
+/** Une colonne facultative — le code, lui, est toujours là. */
+interface Colonne {
+  cle: string;
+  libelle: string;
+  tri?: TriTypes;
+  rendu: (type: TypeDocument) => ReactNode;
+  classe?: string;
+}
+
+const COLONNES: Colonne[] = [
+  { cle: "libelle", libelle: "Libellé", tri: "libelle", rendu: (type) => type.libelle },
+  { cle: "famille", libelle: "Famille", tri: "famille", rendu: (type) => libelleFamille(type.famille) },
+  {
+    cle: "role_destinataire",
+    libelle: "Rôle destinataire",
+    tri: "role_destinataire",
+    // §5.2 : rôle MÉTIER. Le nom interne HubSpot n'apparaît jamais côté front.
+    rendu: (type) => libelleRole(type.role_destinataire),
+  },
+  {
+    cle: "template",
+    libelle: "Template Drive",
+    rendu: (type) => type.template_drive_file_id ?? "aucun",
+    classe: "font-mono text-xs text-muted",
+  },
+  {
+    cle: "etat",
+    libelle: "État",
+    tri: "actif",
+    rendu: (type) =>
+      type.actif ? <Badge ton="ok">Actif</Badge> : <Badge ton="neutre">Désactivé</Badge>,
+  },
+  {
+    cle: "updated_at",
+    libelle: "Modifié le",
+    tri: "updated_at",
+    rendu: (type) => formaterDateHeure(type.updated_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+];
+
+const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
+const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
+const VISIBLES_PAR_DEFAUT = ["libelle", "famille", "role_destinataire", "template", "etat"];
+
+function correspond(type: TypeDocument, recherche: string): boolean {
+  const aiguille = recherche.trim().toLocaleLowerCase("fr-FR");
+  if (aiguille === "") return true;
+  return [type.code, type.libelle, libelleFamille(type.famille), libelleRole(type.role_destinataire)]
+    .join(" ")
+    .toLocaleLowerCase("fr-FR")
+    .includes(aiguille);
+}
+
 export function TypesDocumentPage() {
   // Référentiel entier, actifs ET désactivés : la page affiche l'état de chacun,
   // sans quoi une désactivation serait irréversible depuis l'interface.
   const types = useTypesDocument();
+  const liste = useParametresListe(CLES_TRI, { tri: "code", sens: "asc" });
+  const rechercheUrl = liste.params.get("recherche") ?? "";
+  const [recherche, setRecherche] = useRechercheUrl(rechercheUrl, (valeur) =>
+    liste.definirFiltre("recherche", valeur),
+  );
   const [typeSelectionne, setTypeSelectionne] = useState<number | null>(null);
   const [creationOuverte, setCreationOuverte] = useState(false);
   const [typeEnEdition, setTypeEnEdition] = useState<TypeDocument | null>(null);
+
+  const { preferences, basculer, reordonner } = useColonnes(
+    "types-document",
+    TOUTES_CLES,
+    VISIBLES_PAR_DEFAUT,
+  );
+  const colonnesActives = preferences.ordre
+    .filter((cle) => preferences.visibles.includes(cle))
+    .map((cle) => COLONNE_PAR_CLE.get(cle))
+    .filter((colonne): colonne is Colonne => colonne !== undefined);
+
+  const valeur = VALEUR_TRI[liste.tri];
+  const sens = liste.sens === "asc" ? 1 : -1;
+  const lignes = (types.data ?? [])
+    .filter((type) => correspond(type, rechercheUrl))
+    .sort((a, b) => {
+      const va = valeur(a);
+      const vb = valeur(b);
+      const ordre =
+        typeof va === "number" && typeof vb === "number"
+          ? va - vb
+          : String(va).localeCompare(String(vb), "fr-FR");
+      // Départage par code, pour un ordre stable à valeurs égales.
+      return sens * ordre || a.code.localeCompare(b.code, "fr-FR");
+    });
 
   return (
     <>
       <PageHeader
         titre="Types de documents"
-        description="Référentiel configurable : code, libellé, famille, rôle destinataire par défaut, template Drive et balises de génération."
+        description="Référentiel configurable : code, libellé, famille, rôle destinataire par défaut, template Drive et balises de génération. Un clic sur une ligne ouvre le type en modification."
         actions={
           <Button variante="primaire" onClick={() => setCreationOuverte(true)}>
             Nouveau type
@@ -72,33 +181,90 @@ export function TypesDocumentPage() {
         }
       />
 
+      <OutilsListe
+        total={types.data ? lignes.length : undefined}
+        nombre={lignes.length}
+        sansPagination
+        filtres={
+          <>
+            <div className="w-60">
+              <Field libelle="Rechercher" invisible>
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="search"
+                    value={recherche}
+                    placeholder="Rechercher un type…"
+                    autoComplete="off"
+                    onChange={(e) => setRecherche(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            {rechercheUrl !== "" && (
+              <Button
+                variante="discret"
+                taille="sm"
+                onClick={() => {
+                  setRecherche("");
+                  liste.reinitialiserFiltres();
+                }}
+              >
+                Réinitialiser
+              </Button>
+            )}
+          </>
+        }
+      >
+        <SelecteurColonnes
+          ordre={preferences.ordre}
+          visibles={preferences.visibles}
+          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
+          onBasculer={basculer}
+          onReordonner={reordonner}
+        />
+      </OutilsListe>
+
       <Card>
         <EtatRequete
           chargement={types.isPending}
           erreur={types.error}
-          vide={(types.data?.length ?? 0) === 0}
+          vide={lignes.length === 0}
           onReessayer={() => void types.refetch()}
-          titreVide="Référentiel vide"
-          descriptionVide="Aucun type de document n'est enregistré. Le référentiel en contient six par défaut : CE, CC, BC, FA, FI et FS."
+          titreVide={rechercheUrl !== "" ? "Aucun type pour cette recherche" : "Référentiel vide"}
+          descriptionVide={
+            rechercheUrl !== ""
+              ? "Aucun code, libellé, famille ou rôle ne contient ce texte."
+              : "Aucun type de document n'est enregistré. Le référentiel en contient six par défaut : CE, CC, BC, FA, FI et FS."
+          }
           lignesSquelette={6}
         >
           <Table>
             <thead>
               <tr>
-                <Th>Code</Th>
-                <Th>Libellé</Th>
-                <Th>Famille</Th>
-                <Th>Rôle destinataire</Th>
-                <Th>Template Drive</Th>
-                <Th>État</Th>
+                <EnTeteTriable libelle="Code" cle="code" etat={liste} onTrier={liste.trierPar} />
+                {colonnesActives.map((colonne) =>
+                  colonne.tri ? (
+                    <EnTeteTriable
+                      key={colonne.cle}
+                      libelle={colonne.libelle}
+                      cle={colonne.tri}
+                      etat={liste}
+                      onTrier={liste.trierPar}
+                    />
+                  ) : (
+                    <Th key={colonne.cle}>{colonne.libelle}</Th>
+                  ),
+                )}
                 <Th />
               </tr>
             </thead>
             <tbody>
-              {(types.data ?? []).map((type) => (
+              {lignes.map((type) => (
                 <LigneType
                   key={type.id}
                   type={type}
+                  colonnes={colonnesActives}
                   balisesOuvertes={typeSelectionne === type.id}
                   onBasculerBalises={() =>
                     setTypeSelectionne((actuel) => (actuel === type.id ? null : type.id))
@@ -133,35 +299,36 @@ export function TypesDocumentPage() {
 
 function LigneType({
   type,
+  colonnes,
   balisesOuvertes,
   onBasculerBalises,
   onEditer,
 }: {
   type: TypeDocument;
+  colonnes: Colonne[];
   balisesOuvertes: boolean;
   onBasculerBalises: () => void;
   onEditer: () => void;
 }) {
   const modification = useModifierTypeDocument();
 
+  function editer(evenement: MouseEvent<HTMLTableRowElement>) {
+    if (!estActivationLigne(evenement)) return;
+    onEditer();
+  }
+
   return (
-    <Tr>
+    <Tr onClick={editer} title="Modifier le type">
       <Td className="font-mono font-medium text-ink">{type.code}</Td>
-      <Td>{type.libelle}</Td>
-      <Td>{libelleFamille(type.famille)}</Td>
-      {/* §5.2 : rôle MÉTIER. Le nom interne HubSpot n'apparaît jamais côté front. */}
-      <Td>{libelleRole(type.role_destinataire)}</Td>
-      <Td className="font-mono text-xs text-muted">{type.template_drive_file_id ?? "aucun"}</Td>
-      <Td>
-        {type.actif ? <Badge ton="ok">Actif</Badge> : <Badge ton="neutre">Désactivé</Badge>}
-      </Td>
+      {colonnes.map((colonne) => (
+        <Td key={colonne.cle} className={colonne.classe}>
+          {colonne.rendu(type)}
+        </Td>
+      ))}
       <Td>
         <div className="flex flex-wrap justify-end gap-1">
           <Button taille="sm" variante="discret" onClick={onBasculerBalises}>
             {balisesOuvertes ? "Masquer les balises" : "Balises"}
-          </Button>
-          <Button taille="sm" variante="discret" onClick={onEditer}>
-            Modifier
           </Button>
           {/* Désactivation LOGIQUE : les documents déjà classés continuent de
               désigner leur type. Aucune suppression n'existe au contrat. */}

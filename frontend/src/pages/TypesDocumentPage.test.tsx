@@ -91,7 +91,8 @@ describe("référentiel des types de documents", () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Modifier" }));
+    // Pas de bouton « Modifier » : c'est la ligne elle-même qui ouvre le type.
+    fireEvent.click(await screen.findByText("CE"));
     const modale = within(screen.getByRole("dialog"));
 
     expect((modale.getByLabelText("Code") as HTMLInputElement).disabled).toBe(true);

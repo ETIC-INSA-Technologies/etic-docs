@@ -22,16 +22,20 @@ const ETIQUETTE = "mb-1 block text-xs font-medium text-muted";
 export function Field({
   libelle,
   indice,
+  invisible = false,
   children,
 }: {
   libelle: ReactNode;
   indice?: ReactNode;
+  /** Étiquette réservée aux technologies d'assistance : pour un filtre en ligne dont le
+   *  `placeholder` dit déjà tout à l'écran. */
+  invisible?: boolean;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
   return (
     <div className="min-w-0">
-      <label htmlFor={id} className={ETIQUETTE}>
+      <label htmlFor={id} className={invisible ? "sr-only" : ETIQUETTE}>
         {libelle}
       </label>
       {children(id)}

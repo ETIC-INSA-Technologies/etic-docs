@@ -160,3 +160,7 @@ tmp/
 
 # Réglages locaux Claude Code (chemins propres à la machine)
 .claude/settings.local.json
+
+# Sorties du serveur MCP Playwright (captures, traces, sessions de navigation)
+.playwright-mcp/
+.playwright/

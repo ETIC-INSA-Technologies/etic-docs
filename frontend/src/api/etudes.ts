@@ -19,6 +19,9 @@ export function listerEtudes(filtres: FiltresEtudes, signal?: AbortSignal) {
     numero: filtres.numero,
     hubspot_deal_id: filtres.hubspot_deal_id,
     type_contrat: filtres.type_contrat ?? undefined,
+    recherche: filtres.recherche,
+    tri: filtres.tri,
+    sens: filtres.sens,
     limit: filtres.limit,
     offset: filtres.offset,
   });

@@ -487,7 +487,7 @@ export interface paths {
         };
         /**
          * Incohérences entre études et transactions HubSpot (§5.1.1)
-         * @description Les plus récentes d'abord. Chaque message dit quoi corriger dans HubSpot.
+         * @description Les plus récentes d'abord par défaut. Chaque message dit quoi corriger dans HubSpot.
          */
         get: operations["lister_incoherences_api_v1_incoherences_get"];
         put?: never;
@@ -1751,6 +1751,10 @@ export interface operations {
                 acteur_id?: string | null;
                 /** @description Suivi de bout en bout d'une requête (NFR-08). */
                 correlation_id?: string | null;
+                /** @description Colonne de tri. */
+                tri?: "horodatage" | "acteur_id" | "action" | "cible_type" | "cible_id";
+                /** @description Sens du tri. */
+                sens?: "asc" | "desc";
                 limit?: number;
                 offset?: number;
             };
@@ -2678,6 +2682,12 @@ export interface operations {
                 type?: string | null;
                 /** @description Filtre par statut. */
                 statut?: ("brouillon" | "envoye" | "signe") | null;
+                /** @description Saisie libre sur le nom de fichier. */
+                recherche?: string | null;
+                /** @description Colonne de tri. */
+                tri?: "nom_fichier" | "etude_numero" | "type_code" | "statut" | "created_at" | "updated_at";
+                /** @description Sens du tri. */
+                sens?: "asc" | "desc";
                 limit?: number;
                 offset?: number;
             };
@@ -2919,6 +2929,12 @@ export interface operations {
                 hubspot_deal_id?: string | null;
                 /** @description Types de contrat à inclure (répétable) : exclut les autres. */
                 type_contrat?: ("CE" | "CC" | "BC")[] | null;
+                /** @description Saisie libre : début d'identifiant d'étude ou fragment de transaction. */
+                recherche?: string | null;
+                /** @description Colonne de tri. */
+                tri?: "numero" | "type_contrat" | "hubspot_deal_id" | "created_at" | "updated_at";
+                /** @description Sens du tri. */
+                sens?: "asc" | "desc";
                 limit?: number;
                 offset?: number;
             };
@@ -3544,6 +3560,10 @@ export interface operations {
                 ouvertes_seulement?: boolean;
                 etude?: number | null;
                 hubspot_deal_id?: string | null;
+                /** @description Colonne de tri. */
+                tri?: "detectee_at" | "nature" | "etude_numero" | "hubspot_deal_id" | "levee_at";
+                /** @description Sens du tri. */
+                sens?: "asc" | "desc";
                 limit?: number;
                 offset?: number;
             };

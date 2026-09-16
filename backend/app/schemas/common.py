@@ -11,9 +11,14 @@ la *decrit*, afin que le front en derive ses types et branche sa logique sur `er
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+#: Sens d'un tri de liste (`?tri=…&sens=…`). Les cles de tri, elles, sont propres a chaque
+#: liste et declarees dans son schema (`TriEtudes`, `TriAudit`...) : le front en derive les
+#: en-tetes de colonne triables, sans rien deviner.
+SensTri = Literal["asc", "desc"]
 
 
 # Syntaxe generique PEP 695 (Python 3.12), supportee par Pydantic v2 : `Paginated[EtudeOut]`

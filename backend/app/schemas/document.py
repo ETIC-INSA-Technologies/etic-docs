@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
+#: Clés de tri de l'explorateur (`?tri=`). Miroir de `services.documents.TRIS`. `etude_numero`
+#: et `type_code` trient sur les libellés affichés, pas sur les clés techniques.
+TriDocuments = Literal[
+    "nom_fichier", "etude_numero", "type_code", "statut", "created_at", "updated_at"
+]
+
 
 class DocumentOut(BaseModel):
     """Un document référencé — métadonnées seules, jamais de contenu (INT-04)."""

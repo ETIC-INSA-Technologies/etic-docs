@@ -37,6 +37,9 @@ export type OkResponse = S["OkResponse"];
  */
 export type Paginated<T> = Omit<S["Paginated_EtudeOut_"], "items"> & { items: T[] };
 
+/** Sens d'un tri de liste (`?sens=`), commun à toutes les listes paginées. */
+export type SensTri = NonNullable<ParamsEtudes["sens"]>;
+
 /* -- Authentification ----------------------------------------------------- */
 
 export type Me = S["MeOut"];
@@ -58,6 +61,8 @@ export type SyncSource = Fraicheur["sync_source"];
 export type ElementEtude = S["Livrable"] | S["ElementClient"];
 export type ContexteEtude = S["ContexteEtude"];
 export type ParamsEtudes = Query<"lister_etudes_api_v1_etudes_get">;
+/** Colonnes triables de la liste des études (`?tri=`), telles que le serveur les accepte. */
+export type TriEtudes = NonNullable<ParamsEtudes["tri"]>;
 /** CE (convention d'étude), CC (convention cadre), BC (bon de commande) — cahier §5.1.1. */
 export type TypeContrat = Etude["type_contrat"];
 export type EtudeCreation = S["EtudeCreationIn"];
@@ -67,6 +72,7 @@ export type EtudeCreation = S["EtudeCreationIn"];
 export type Incoherence = S["IncoherenceOut"];
 export type NatureIncoherence = Incoherence["nature"];
 export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
+export type TriIncoherences = NonNullable<ParamsIncoherences["tri"]>;
 
 /* -- Documents ------------------------------------------------------------ */
 
@@ -74,6 +80,7 @@ export type Document = S["DocumentOut"];
 export type StatutDocument = Document["statut"];
 export type DocumentStatutEcriture = S["DocumentStatutIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
+export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
 
 /* -- Référentiel ---------------------------------------------------------- */
 
@@ -93,3 +100,4 @@ export type Parametre = S["ParametreOut"];
 export type ParametreEcriture = S["ParametreMajIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
+export type TriAudit = NonNullable<ParamsAudit["tri"]>;

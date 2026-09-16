@@ -240,6 +240,13 @@ Codes métier stables (anglais, machine) :
 modèle d'enveloppe d'erreur **déclaré dans l'OpenAPI** (`responses=` à l'inclusion des routeurs) —
 le front branche sa logique sur `error.code`, donc un code renommé casse la compilation du front.
 
+Toute liste paginée accepte en outre `?tri=<clé>&sens=asc|desc`. Les clés sont un `Literal` du
+schéma de la liste (`TriEtudes`, `TriDocuments`, `TriIncoherences`, `TriAudit`), miroir de la
+table `TRIS` de son service — un test garde les deux alignés — et `services/tri.py` traduit la
+paire en `ORDER BY` (valeurs absentes en fin de liste, identifiant en départage). Le front dérive
+de ces `Literal` ses en-têtes de colonne triables. Études et documents acceptent aussi une saisie
+libre `?recherche=` (jokers `%`/`_` neutralisés).
+
 ### 3.4 `core/logging.py` — observabilité (NFR-08)
 
 Logs **structurés JSON**, niveau configurable. `correlation_id` porté par un `ContextVar`, posé par

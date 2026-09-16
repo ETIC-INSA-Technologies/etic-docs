@@ -26,6 +26,8 @@ export function listerEvenementsAudit(filtres: FiltresAudit, signal?: AbortSigna
     cible_id: filtres.cible_id,
     acteur_id: filtres.acteur_id,
     correlation_id: filtres.correlation_id,
+    tri: filtres.tri,
+    sens: filtres.sens,
     limit: filtres.limit,
     offset: filtres.offset,
   });

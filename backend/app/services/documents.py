@@ -32,6 +32,7 @@ from app.services import (
     statuts_document,
     types_document,
 )
+from app.services.tri import motif_recherche, ordonner
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,26 @@ def lien_drive(drive_file_id: str) -> str:
     return drive_lien_fichier(str(drive_file_id))
 
 
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.document.TriDocuments`. Les deux
+#: clés dénormalisées trient sur la table jointe (voir `_JOINTURES_TRI`).
+TRIS: Final[dict[str, tuple[Any, ...]]] = {
+    "nom_fichier": (Document.nom_fichier,),
+    "etude_numero": (Etude.numero,),
+    "type_code": (TypeDocument.code,),
+    "statut": (Document.statut,),
+    "created_at": (Document.created_at,),
+    "updated_at": (Document.updated_at,),
+}
+
+#: Relation à joindre pour trier sur un libellé affiché plutôt que sur une clé technique.
+#: `joinedload` (chargement) et `join` (tri) sont deux choses : le premier pose un alias
+#: que `ORDER BY` ne voit pas.
+_JOINTURES_TRI: Final[dict[str, Any]] = {
+    "etude_numero": Document.etude,
+    "type_code": Document.type_document,
+}
+
+
 def _filtrer(
     requete: Select[Any],
     *,
@@ -109,6 +130,7 @@ def _filtrer(
     type_document_id: int | None,
     type_code: str | None,
     statut: str | None,
+    recherche: str | None,
 ) -> Select[Any]:
     """Filtres **combinables** de l'explorateur (ADM-01).
 
@@ -137,6 +159,11 @@ def _filtrer(
         )
     if statut:
         requete = requete.where(Document.statut == statut)
+    if recherche:
+        # Saisie libre sur le nom de fichier : c'est ce qu'un membre voit dans le Drive.
+        requete = requete.where(
+            Document.nom_fichier.ilike(motif_recherche(recherche.strip()), escape="\\")
+        )
     return requete
 
 
@@ -148,6 +175,9 @@ def lister(
     type_document_id: int | None = None,
     type_code: str | None = None,
     statut: str | None = None,
+    recherche: str | None = None,
+    tri: str = "created_at",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[Document], int]:
@@ -165,14 +195,17 @@ def lister(
         "type_document_id": type_document_id,
         "type_code": type_code,
         "statut": statut,
+        "recherche": recherche,
     }
     total = db.scalar(_filtrer(select(func.count()).select_from(Document), **filtres))
+    requete = _filtrer(select(Document), **filtres)
+    if tri in _JOINTURES_TRI:
+        requete = requete.join(_JOINTURES_TRI[tri])
     requete = (
-        _filtrer(select(Document), **filtres)
         # `joinedload` : le code du type et le numéro d'étude sont affichés sur chaque ligne ;
         # sans eux, une liste de 50 documents déclencherait 100 requêtes supplémentaires.
-        .options(joinedload(Document.type_document), joinedload(Document.etude))
-        .order_by(Document.created_at.desc(), Document.id.desc())
+        requete.options(joinedload(Document.type_document), joinedload(Document.etude))
+        .order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Document.id))
         .limit(limit)
         .offset(offset)
     )

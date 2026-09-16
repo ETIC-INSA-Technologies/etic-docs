@@ -18,8 +18,8 @@ from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.models import Etude, Incoherence
-from app.schemas.common import Paginated
-from app.schemas.incoherence import IncoherenceOut
+from app.schemas.common import Paginated, SensTri
+from app.schemas.incoherence import IncoherenceOut, TriIncoherences
 from app.services import incoherences
 
 router = APIRouter(prefix="/incoherences", tags=["incoherences"])
@@ -62,15 +62,19 @@ async def lister_incoherences(
     ] = True,
     etude_id: Annotated[int | None, Query(alias="etude", ge=1)] = None,
     hubspot_deal_id: Annotated[str | None, Query(max_length=128)] = None,
+    tri: Annotated[TriIncoherences, Query(description="Colonne de tri.")] = "detectee_at",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[IncoherenceOut]:
-    """Les plus récentes d'abord. Chaque message dit quoi corriger dans HubSpot."""
+    """Les plus récentes d'abord par défaut. Chaque message dit quoi corriger dans HubSpot."""
     lignes, total = incoherences.lister(
         db,
         ouvertes_seulement=ouvertes_seulement,
         etude_id=etude_id,
         hubspot_deal_id=hubspot_deal_id,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )

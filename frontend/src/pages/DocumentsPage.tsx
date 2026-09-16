@@ -1,25 +1,32 @@
-import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { lienDrive } from "../api/documents";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, FieldAction, Input, Select } from "../components/Field";
+import { Field, Input, Select } from "../components/Field";
+import { IconeExterne } from "../components/Icones";
 import { Modal } from "../components/Modal";
+import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
+import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { ErrorState } from "../components/ErrorState";
+import { useColonnes } from "../hooks/useColonnes";
 import { useDocuments, useImporterDocument } from "../hooks/useDocuments";
 import { useEtudes } from "../hooks/useEtudes";
+import { useParametresListe } from "../hooks/useParametresListe";
+import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { useTypesDocument } from "../hooks/useTypesDocument";
+import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
 import type { FiltresDocuments } from "../api/documents";
-import type { Document, StatutDocument } from "../types/api";
-
-const LIMITE = 25;
+import type { Document, StatutDocument, TriDocuments } from "../types/api";
 
 /**
  * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
@@ -28,43 +35,124 @@ const LIMITE = 25;
  */
 const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
 
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
+const CLES_TRI: readonly TriDocuments[] = [
+  "nom_fichier",
+  "etude_numero",
+  "type_code",
+  "statut",
+  "created_at",
+  "updated_at",
+];
+
+/** Une colonne facultative de l'explorateur — le nom de fichier, lui, est toujours là. */
+interface Colonne {
+  cle: string;
+  libelle: string;
+  /** Clé de tri serveur ; absente, l'en-tête n'est pas cliquable. */
+  tri?: TriDocuments;
+  rendu: (document: Document) => ReactNode;
+  classe?: string;
+}
+
+const COLONNES: Colonne[] = [
+  {
+    cle: "etude",
+    libelle: "Étude",
+    tri: "etude_numero",
+    // Le numéro métier est dénormalisé sur la ligne (`etude_numero`) : afficher la clé
+    // technique n'aurait aucun sens pour un membre. Le lien, lui, reste sur l'identifiant,
+    // qui est ce que la route `/etudes/:id` attend.
+    rendu: (document) => (
+      <Link to={`/etudes/${document.etude_id}`}>
+        {document.etude_numero ?? `#${document.etude_id}`}
+      </Link>
+    ),
+  },
+  {
+    cle: "type",
+    libelle: "Type",
+    tri: "type_code",
+    rendu: (document) => document.type_code ?? `#${document.type_document_id}`,
+  },
+  {
+    cle: "statut",
+    libelle: "Statut",
+    tri: "statut",
+    rendu: (document) => (
+      <Badge ton={tonStatut(document.statut)}>{libelleStatut(document.statut)}</Badge>
+    ),
+  },
+  {
+    cle: "created_at",
+    libelle: "Référencé le",
+    tri: "created_at",
+    rendu: (document) => formaterDateHeure(document.created_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+  {
+    cle: "updated_at",
+    libelle: "Modifié le",
+    tri: "updated_at",
+    rendu: (document) => formaterDateHeure(document.updated_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+  {
+    cle: "drive_file_id",
+    libelle: "Identifiant Drive",
+    rendu: (document) => <span className="font-mono text-xs text-muted">{document.drive_file_id}</span>,
+  },
+];
+
+const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
+const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
+// Par défaut : où est le document (étude), ce qu'il est (type), où il en est (statut) et
+// depuis quand (référencé le). La date de modification et l'identifiant Drive sont à la
+// demande.
+const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
+
 /**
  * ADM-01 — Explorateur de TOUS les documents référencés, filtrable par étude,
- * type et statut, filtres COMBINABLES.
+ * type et statut, filtres COMBINABLES, triable par en-tête de colonne.
  *
- * Les filtres vivent dans l'URL (`useSearchParams`) et non dans un état local :
- * une vue filtrée est ainsi partageable, rechargeable et survit au retour
- * arrière du navigateur.
+ * Les filtres, le tri et la page vivent dans l'URL (`useParametresListe`) et non
+ * dans un état local : une vue filtrée est ainsi partageable, rechargeable et
+ * survit au retour arrière du navigateur.
+ *
+ * Un clic sur une ligne ouvre le fichier sur le Drive partagé (INT-04 : le
+ * contenu n'est jamais servi par l'API) — sans bouton « Ouvrir ».
  */
 export function DocumentsPage() {
-  const [params, setParams] = useSearchParams();
+  const liste = useParametresListe(CLES_TRI, { tri: "created_at", sens: "desc", limit: 25 });
+  const { params } = liste;
   const [importOuvert, setImportOuvert] = useState(false);
 
   // Saisie de l'utilisateur, telle qu'elle vit dans l'URL : des chaînes.
-  const saisie = useMemo(
-    () => ({
-      etude: params.get("etude") ?? "",
-      type: params.get("type") ?? "",
-      statut: (params.get("statut") ?? "") as StatutDocument | "",
-      offset: Number(params.get("offset") ?? 0),
-    }),
-    [params],
+  const saisie = {
+    etude: params.get("etude") ?? "",
+    type: params.get("type") ?? "",
+    statut: (params.get("statut") ?? "") as StatutDocument | "",
+    recherche: params.get("recherche") ?? "",
+  };
+  const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
+    liste.definirFiltre("recherche", valeur),
   );
 
   // Traduction vers les paramètres RÉELS de `GET /api/v1/documents`. L'interface
   // filtre par IDENTIFIANT d'étude (MET-13, cahier §5.1.1) : c'est ainsi que les membres
   // désignent une étude. Une saisie incomplète est ignorée plutôt qu'envoyée
   // telle quelle, qui reviendrait en 422 au lieu d'une liste vide lisible.
-  const filtres = useMemo<FiltresDocuments>(() => {
-    const numero = saisie.etude.trim();
-    return {
-      etude_numero: MOTIF_IDENTIFIANT_ETUDE.test(numero) ? numero : undefined,
-      type: saisie.type === "" ? undefined : saisie.type,
-      statut: saisie.statut === "" ? undefined : saisie.statut,
-      limit: LIMITE,
-      offset: saisie.offset,
-    };
-  }, [saisie]);
+  const numero = saisie.etude.trim();
+  const filtres: FiltresDocuments = {
+    etude_numero: MOTIF_IDENTIFIANT_ETUDE.test(numero) ? numero : undefined,
+    type: saisie.type === "" ? undefined : saisie.type,
+    statut: saisie.statut === "" ? undefined : saisie.statut,
+    recherche: saisie.recherche === "" ? undefined : saisie.recherche,
+    tri: liste.tri,
+    sens: liste.sens,
+    limit: liste.limit,
+    offset: liste.offset,
+  };
 
   const documents = useDocuments(filtres);
   // Le référentiel alimente le sélecteur de type. S'il est indisponible, le
@@ -73,26 +161,29 @@ export function DocumentsPage() {
   const types = useTypesDocument({ actifs_seulement: true });
   const referentielIndisponible = types.isError;
 
-  function majFiltre(cle: string, valeur: string) {
-    const suivant = new URLSearchParams(params);
-    if (valeur === "") suivant.delete(cle);
-    else suivant.set(cle, valeur);
-    // Tout changement de FILTRE ramène en première page : rester à l'offset 42
-    // sur un résultat de 3 lignes afficherait un tableau vide trompeur. La garde
-    // est indispensable : cette fonction est aussi l'unique callback de la
-    // pagination, et sans elle « Suivant » réécrivait l'URL sans `offset` —
-    // l'explorateur restait bloqué page 1, visible dès 26 documents.
-    if (cle !== "offset") suivant.delete("offset");
-    setParams(suivant, { replace: true });
-  }
+  const { preferences, basculer, reordonner } = useColonnes(
+    "documents",
+    TOUTES_CLES,
+    VISIBLES_PAR_DEFAUT,
+  );
+  const colonnesActives = preferences.ordre
+    .filter((cle) => preferences.visibles.includes(cle))
+    .map((cle) => COLONNE_PAR_CLE.get(cle))
+    .filter((colonne): colonne is Colonne => colonne !== undefined);
 
-  const filtresActifs = saisie.etude !== "" || saisie.type !== "" || saisie.statut !== "";
+  const filtresActifs =
+    saisie.etude !== "" || saisie.type !== "" || saisie.statut !== "" || saisie.recherche !== "";
+
+  function reinitialiser() {
+    setRecherche("");
+    liste.reinitialiserFiltres();
+  }
 
   return (
     <>
       <PageHeader
         titre="Explorateur de documents"
-        description="Tous les documents stockés ou référencés, avec leur lien d'ouverture sur le Drive partagé."
+        description="Tous les documents stockés ou référencés. Un clic sur une ligne ouvre le fichier sur le Drive partagé."
         actions={
           <Button variante="primaire" onClick={() => setImportOuvert(true)}>
             Importer un document
@@ -100,87 +191,110 @@ export function DocumentsPage() {
         }
       />
 
-      <Card className="mb-4">
-        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Filtre par `?etude_numero=` : l'identifiant dérivé du nom
-              de la transaction HubSpot (MET-13), seul identifiant d'étude que
-              les membres manipulent. Le filtre ne part qu'une fois l'identifiant complet
-              saisis, pour ne pas enchaîner des requêtes sur une saisie partielle. */}
-          <Field libelle="Étude" indice="Identifiant de l'étude, ex. 3732 ou 41171">
-            {(id) => (
-              <Input
-                id={id}
-                value={saisie.etude}
-                inputMode="numeric"
-                maxLength={8}
-                placeholder="0421"
-                onChange={(e) => majFiltre("etude", e.target.value)}
-              />
+      <OutilsListe
+        total={documents.data?.total}
+        offset={liste.offset}
+        nombre={documents.data?.items.length ?? 0}
+        limit={liste.limit}
+        onChangerLimit={liste.definirLimit}
+        filtres={
+          <>
+            <div className="w-60">
+              <Field libelle="Rechercher" invisible>
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="search"
+                    value={recherche}
+                    placeholder="Rechercher un fichier…"
+                    autoComplete="off"
+                    onChange={(e) => setRecherche(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            {/* Filtre par `?etude_numero=` : l'identifiant dérivé du nom de la transaction
+                HubSpot (MET-13), seul identifiant d'étude que les membres manipulent. Il ne
+                part qu'une fois complet, pour ne pas enchaîner des requêtes sur une saisie
+                partielle. */}
+            <div className="w-32">
+              <Field libelle="Étude" invisible>
+                {(id) => (
+                  <Input
+                    id={id}
+                    value={saisie.etude}
+                    inputMode="numeric"
+                    maxLength={8}
+                    placeholder="Étude (0421)"
+                    title="Identifiant de l'étude, ex. 3732 ou 41171"
+                    onChange={(e) => liste.definirFiltre("etude", e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            <div className="w-52">
+              <Field libelle="Type de document" invisible>
+                {(id) =>
+                  referentielIndisponible ? (
+                    <Input
+                      id={id}
+                      value={saisie.type}
+                      placeholder="Code du type (CE, FA…)"
+                      title="Référentiel indisponible : saisissez le code du type."
+                      spellCheck={false}
+                      onChange={(e) => liste.definirFiltre("type", e.target.value)}
+                    />
+                  ) : (
+                    <Select
+                      id={id}
+                      value={saisie.type}
+                      onChange={(e) => liste.definirFiltre("type", e.target.value)}
+                    >
+                      <option value="">Tous les types</option>
+                      {(types.data ?? []).map((type) => (
+                        <option key={type.id} value={type.code}>
+                          {type.code} — {type.libelle}
+                        </option>
+                      ))}
+                    </Select>
+                  )
+                }
+              </Field>
+            </div>
+            <div className="w-40">
+              <Field libelle="Statut" invisible>
+                {(id) => (
+                  <Select
+                    id={id}
+                    value={saisie.statut}
+                    onChange={(e) => liste.definirFiltre("statut", e.target.value)}
+                  >
+                    <option value="">Tous les statuts</option>
+                    {STATUTS_DOCUMENT.map((statut) => (
+                      <option key={statut} value={statut}>
+                        {libelleStatut(statut)}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </div>
+            {filtresActifs && (
+              <Button variante="discret" taille="sm" onClick={reinitialiser}>
+                Réinitialiser
+              </Button>
             )}
-          </Field>
-
-          <Field
-            libelle="Type de document"
-            indice={
-              referentielIndisponible
-                ? "Référentiel indisponible : saisissez le code du type (CE, FA…)."
-                : undefined
-            }
-          >
-            {(id) =>
-              referentielIndisponible ? (
-                <Input
-                  id={id}
-                  value={saisie.type}
-                  placeholder="CE"
-                  spellCheck={false}
-                  onChange={(e) => majFiltre("type", e.target.value)}
-                />
-              ) : (
-                <Select
-                  id={id}
-                  value={saisie.type}
-                  onChange={(e) => majFiltre("type", e.target.value)}
-                >
-                  <option value="">Tous les types</option>
-                  {(types.data ?? []).map((type) => (
-                    <option key={type.id} value={type.code}>
-                      {type.code} — {type.libelle}
-                    </option>
-                  ))}
-                </Select>
-              )
-            }
-          </Field>
-
-          <Field libelle="Statut">
-            {(id) => (
-              <Select
-                id={id}
-                value={saisie.statut}
-                onChange={(e) => majFiltre("statut", e.target.value)}
-              >
-                <option value="">Tous les statuts</option>
-                {STATUTS_DOCUMENT.map((statut) => (
-                  <option key={statut} value={statut}>
-                    {libelleStatut(statut)}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-
-          <FieldAction>
-            <Button
-              variante="secondaire"
-              disabled={!filtresActifs}
-              onClick={() => setParams(new URLSearchParams(), { replace: true })}
-            >
-              Réinitialiser les filtres
-            </Button>
-          </FieldAction>
-        </div>
-      </Card>
+          </>
+        }
+      >
+        <SelecteurColonnes
+          ordre={preferences.ordre}
+          visibles={preferences.visibles}
+          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
+          onBasculer={basculer}
+          onReordonner={reordonner}
+        />
+      </OutilsListe>
 
       <Card>
         <EtatRequete
@@ -191,7 +305,7 @@ export function DocumentsPage() {
           titreVide={filtresActifs ? "Aucun document pour ces filtres" : "Aucun document référencé"}
           descriptionVide={
             filtresActifs
-              ? "Aucun document ne correspond à la combinaison étude / type / statut choisie."
+              ? "Aucun document ne correspond à la combinaison recherche / étude / type / statut choisie."
               : "Les documents apparaîtront ici dès qu'un premier fichier sera importé et rattaché à une étude."
           }
           lignesSquelette={6}
@@ -199,26 +313,39 @@ export function DocumentsPage() {
           <Table>
             <thead>
               <tr>
-                <Th>Fichier</Th>
-                <Th>Étude</Th>
-                <Th>Type</Th>
-                <Th>Statut</Th>
-                <Th>Référencé le</Th>
-                <Th>Drive</Th>
+                <EnTeteTriable
+                  libelle="Fichier"
+                  cle="nom_fichier"
+                  etat={liste}
+                  onTrier={liste.trierPar}
+                />
+                {colonnesActives.map((colonne) =>
+                  colonne.tri ? (
+                    <EnTeteTriable
+                      key={colonne.cle}
+                      libelle={colonne.libelle}
+                      cle={colonne.tri}
+                      etat={liste}
+                      onTrier={liste.trierPar}
+                    />
+                  ) : (
+                    <Th key={colonne.cle}>{colonne.libelle}</Th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
               {(documents.data?.items ?? []).map((document) => (
-                <LigneDocument key={document.id} document={document} />
+                <LigneDocument key={document.id} document={document} colonnes={colonnesActives} />
               ))}
             </tbody>
           </Table>
 
           <Pagination
             total={documents.data?.total ?? 0}
-            limit={documents.data?.limit ?? LIMITE}
-            offset={documents.data?.offset ?? 0}
-            onChangerOffset={(offset) => majFiltre("offset", String(offset))}
+            limit={liste.limit}
+            offset={liste.offset}
+            onChangerOffset={liste.definirOffset}
           />
         </EtatRequete>
       </Card>
@@ -233,48 +360,39 @@ export function DocumentsPage() {
 }
 
 /**
- * Une ligne de l'explorateur.
- *
- * Deux choix imposés par le contrat d'API :
- *   • la colonne « Étude » affiche l'IDENTIFIANT — `DocumentOut` ne porte pas
- *     le numéro d'étude, et l'afficher exigerait une requête par ligne (le
- *     N+1 que l'explorateur doit éviter, ADM-01) ;
- *   • le lien Drive vient de `lien_drive`, jamais d'une URL reconstruite : le
- *     champ est nullable au contrat, et un lien absent se dit.
+ * Une ligne de l'explorateur. Un clic dessus ouvre le fichier sur le Drive
+ * partagé, dans un autre onglet ; le lien vient de `lien_drive`, jamais d'une
+ * URL reconstruite — le champ est nullable au contrat, et un lien absent se dit
+ * à côté du nom, la ligne n'étant alors pas cliquable.
  */
-function LigneDocument({ document }: { document: Document }) {
+function LigneDocument({ document, colonnes }: { document: Document; colonnes: Colonne[] }) {
   const lien = lienDrive(document);
+
+  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>) {
+    if (!lien || !estActivationLigne(evenement)) return;
+    window.open(lien, "_blank", "noopener,noreferrer");
+  }
+
   return (
-    <Tr>
-      <Td className="font-medium text-ink">{document.nom_fichier}</Td>
-      <Td>
-        {/* Le numéro métier est dénormalisé sur la ligne (`etude_numero`) : afficher
-            la clé technique n'aurait aucun sens pour un membre. Le lien, lui, reste
-            sur l'identifiant, qui est ce que route `/etudes/:id` attend. */}
-        <Link to={`/etudes/${document.etude_id}`}>
-          {document.etude_numero ?? `#${document.etude_id}`}
-        </Link>
+    <Tr onClick={lien ? ouvrir : undefined} title={lien ? "Ouvrir sur le Drive" : undefined}>
+      <Td className="font-medium text-ink">
+        <span className="inline-flex items-center gap-1.5">
+          {document.nom_fichier}
+          {lien ? (
+            <IconeExterne className="text-muted" />
+          ) : (
+            <span className="text-xs font-normal text-muted">(lien indisponible)</span>
+          )}
+        </span>
       </Td>
-      <Td>{document.type_code ?? `#${document.type_document_id}`}</Td>
-      <Td>
-        <Badge ton={tonStatut(document.statut)}>{libelleStatut(document.statut)}</Badge>
-      </Td>
-      <Td className="text-muted">{formaterDateHeure(document.created_at)}</Td>
-      <Td>
-        {/* INT-04 : le contenu n'est jamais servi par l'API, on ouvre le
-            fichier sur le Drive partagé. */}
-        {lien ? (
-          <a href={lien} target="_blank" rel="noreferrer noopener">
-            Ouvrir
-          </a>
-        ) : (
-          <span className="text-xs text-muted">Lien indisponible</span>
-        )}
-      </Td>
+      {colonnes.map((colonne) => (
+        <Td key={colonne.cle} className={colonne.classe}>
+          {colonne.rendu(document)}
+        </Td>
+      ))}
     </Tr>
   );
 }
-
 
 /**
  * ADM-02 — Import d'un document non généré par ETIC Docs.

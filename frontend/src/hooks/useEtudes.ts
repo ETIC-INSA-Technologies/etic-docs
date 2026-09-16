@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
   creerEtude,
@@ -21,6 +21,9 @@ export function useEtudes(filtres: FiltresEtudes) {
   return useQuery<Paginated<Etude>, ApiError>({
     queryKey: clesEtudes.liste(filtres),
     queryFn: ({ signal }) => listerEtudes(filtres, signal),
+    // Tri, filtre ou changement de page : la page précédente reste affichée jusqu'à
+    // l'arrivée de la suivante, plutôt qu'un squelette à chaque clic d'en-tête.
+    placeholderData: keepPreviousData,
   });
 }
 

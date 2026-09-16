@@ -36,6 +36,16 @@ from app.core.constants import ACTEUR_TYPES
 from app.core.errors import invalid_request
 from app.core.logging import get_correlation_id
 from app.models import EvenementAudit
+from app.services.tri import ordonner
+
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.audit.TriAudit`.
+TRIS: Final[dict[str, tuple[Any, ...]]] = {
+    "horodatage": (EvenementAudit.horodatage,),
+    "acteur_id": (EvenementAudit.acteur_id,),
+    "action": (EvenementAudit.action,),
+    "cible_type": (EvenementAudit.cible_type, EvenementAudit.cible_id),
+    "cible_id": (EvenementAudit.cible_id,),
+}
 
 if TYPE_CHECKING:
     # Import différé volontaire : `auth/liaison.py` journalise le liage de compte et importe
@@ -328,10 +338,12 @@ def lister(
     cible_id: str | None = None,
     acteur_id: str | None = None,
     correlation_id: str | None = None,
+    tri: str = "horodatage",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[EvenementAudit], int]:
-    """Journal filtré, du plus récent au plus ancien, et total avant pagination.
+    """Journal filtré, du plus récent au plus ancien par défaut, et total avant pagination.
 
     Les filtres `cible_type`/`cible_id` s'appuient sur `ix_evenements_audit_cible`,
     `correlation_id` sur `ix_evenements_audit_correlation_id` (`DATABASE.md` §5) : suivre
@@ -346,10 +358,10 @@ def lister(
     }
     total = db.scalar(_filtrer(select(func.count()).select_from(EvenementAudit), **filtres))
     requete = _filtrer(select(EvenementAudit), **filtres)
-    # `id` en second critère : deux entrées peuvent partager l'horodatage à la microseconde
+    # `id` en départage : deux entrées peuvent partager l'horodatage à la microseconde
     # près dans une même transaction, et une pagination instable ferait sauter des lignes.
     requete = (
-        requete.order_by(EvenementAudit.horodatage.desc(), EvenementAudit.id.desc())
+        requete.order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=EvenementAudit.id))
         .limit(limit)
         .offset(offset)
     )

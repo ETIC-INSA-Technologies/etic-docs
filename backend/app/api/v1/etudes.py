@@ -16,9 +16,16 @@ from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.models import EtudeJson
-from app.schemas.common import Paginated
+from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
-from app.schemas.etude import EtudeCreationIn, EtudeJsonIn, EtudeJsonOut, EtudeOut, TypeContrat
+from app.schemas.etude import (
+    EtudeCreationIn,
+    EtudeJsonIn,
+    EtudeJsonOut,
+    EtudeOut,
+    TriEtudes,
+    TypeContrat,
+)
 from app.schemas.export import ExportEtudesJson
 from app.services import contexte_etude, creation_etude, etudes, etudes_json, export_json
 
@@ -54,6 +61,15 @@ async def lister_etudes(
         list[TypeContrat] | None,
         Query(description="Types de contrat à inclure (répétable) : exclut les autres."),
     ] = None,
+    recherche: Annotated[
+        str | None,
+        Query(
+            max_length=128,
+            description="Saisie libre : début d'identifiant d'étude ou fragment de transaction.",
+        ),
+    ] = None,
+    tri: Annotated[TriEtudes, Query(description="Colonne de tri.")] = "numero",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[EtudeOut]:
@@ -62,6 +78,9 @@ async def lister_etudes(
         numero=numero,
         hubspot_deal_id=hubspot_deal_id,
         types_contrat=type_contrat,
+        recherche=recherche,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )

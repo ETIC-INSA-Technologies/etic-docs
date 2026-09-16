@@ -1,21 +1,95 @@
-import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, FieldAction, Input } from "../components/Field";
+import { Field, Input } from "../components/Field";
 import { Modal } from "../components/Modal";
+import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
+import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
+import { useColonnes } from "../hooks/useColonnes";
 import { useCreerEtude, useEtudes } from "../hooks/useEtudes";
+import { useParametresListe } from "../hooks/useParametresListe";
+import { useRechercheUrl } from "../hooks/useRechercheUrl";
+import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
-import type { TypeContrat } from "../types/api";
+import type { FiltresEtudes } from "../api/etudes";
+import type { Etude, TriEtudes, TypeContrat } from "../types/api";
 
-const LIMITE = 25;
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
+const CLES_TRI: readonly TriEtudes[] = [
+  "numero",
+  "type_contrat",
+  "hubspot_deal_id",
+  "created_at",
+  "updated_at",
+];
+
+/** Une colonne facultative de la liste — l'identifiant, lui, est toujours là. */
+interface Colonne {
+  cle: string;
+  libelle: string;
+  tri?: TriEtudes;
+  rendu: (etude: Etude) => ReactNode;
+  classe?: string;
+}
+
+const COLONNES: Colonne[] = [
+  {
+    cle: "type_contrat",
+    libelle: "Type",
+    tri: "type_contrat",
+    rendu: (etude) => (
+      <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
+        {libelleTypeContrat(etude.type_contrat)}
+      </Badge>
+    ),
+  },
+  {
+    cle: "convention_cadre",
+    libelle: "Convention cadre",
+    // Dérivée de la ligne (4 premiers chiffres du BC) : rien à trier côté serveur.
+    rendu: (etude) =>
+      etude.convention_cadre_id ? (
+        <Link to={`/etudes/${etude.convention_cadre_id}`}>{etude.numero.slice(0, 4)}</Link>
+      ) : (
+        <span className="text-muted">—</span>
+      ),
+  },
+  {
+    cle: "hubspot_deal_id",
+    libelle: "Transaction HubSpot",
+    tri: "hubspot_deal_id",
+    rendu: (etude) => etude.hubspot_deal_id,
+    classe: "font-mono text-xs text-muted",
+  },
+  {
+    cle: "created_at",
+    libelle: "Créée le",
+    tri: "created_at",
+    rendu: (etude) => formaterDateHeure(etude.created_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+  {
+    cle: "updated_at",
+    libelle: "Modifiée le",
+    tri: "updated_at",
+    rendu: (etude) => formaterDateHeure(etude.updated_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+];
+
+const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
+const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
+const VISIBLES_PAR_DEFAUT = ["type_contrat", "convention_cadre", "hubspot_deal_id", "created_at"];
 
 /**
  * Études — une étude ↔ une transaction HubSpot (cahier §5.1, §5.1.1).
@@ -23,41 +97,47 @@ const LIMITE = 25;
  * Trois types de contrat : convention d'étude (CE), convention cadre (CC) et
  * bon de commande (BC). Le filtre de type INCLUT les types cochés : c'est ce
  * qui permet d'exclure, par exemple, les conventions cadres d'une recherche.
+ *
+ * Un clic sur une ligne ouvre l'étude ; les liens internes (convention cadre)
+ * gardent leur cible propre.
  */
 export function EtudesPage() {
-  const [params, setParams] = useSearchParams();
+  const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limit: 25 });
+  const { params } = liste;
   const [creationOuverte, setCreationOuverte] = useState(false);
+  const naviguer = useNavigate();
 
-  const saisie = useMemo(
-    () => ({
-      numero: params.get("numero") ?? "",
-      types: params.getAll("type_contrat") as TypeContrat[],
-      offset: Number(params.get("offset") ?? 0),
-    }),
-    [params],
+  const saisie = {
+    types: params.getAll("type_contrat") as TypeContrat[],
+    recherche: params.get("recherche") ?? "",
+  };
+  const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
+    liste.definirFiltre("recherche", valeur),
   );
 
-  const filtres = useMemo(
-    () => ({
-      numero: saisie.numero.trim() === "" ? undefined : saisie.numero.trim(),
-      type_contrat: saisie.types.length > 0 ? saisie.types : undefined,
-      offset: saisie.offset,
-      limit: LIMITE,
-    }),
-    [saisie],
-  );
+  const filtres: FiltresEtudes = {
+    recherche: saisie.recherche === "" ? undefined : saisie.recherche,
+    type_contrat: saisie.types.length > 0 ? saisie.types : undefined,
+    tri: liste.tri,
+    sens: liste.sens,
+    limit: liste.limit,
+    offset: liste.offset,
+  };
 
   const etudes = useEtudes(filtres);
 
-  function majParams(modifier: (suivant: URLSearchParams) => void, garderOffset = false) {
-    const suivant = new URLSearchParams(params);
-    modifier(suivant);
-    if (!garderOffset) suivant.delete("offset");
-    setParams(suivant, { replace: true });
-  }
+  const { preferences, basculer, reordonner } = useColonnes(
+    "etudes",
+    TOUTES_CLES,
+    VISIBLES_PAR_DEFAUT,
+  );
+  const colonnesActives = preferences.ordre
+    .filter((cle) => preferences.visibles.includes(cle))
+    .map((cle) => COLONNE_PAR_CLE.get(cle))
+    .filter((colonne): colonne is Colonne => colonne !== undefined);
 
   function basculerType(type: TypeContrat) {
-    majParams((suivant) => {
+    liste.modifier((suivant) => {
       const actifs = new Set(suivant.getAll("type_contrat"));
       if (actifs.has(type)) actifs.delete(type);
       else actifs.add(type);
@@ -66,7 +146,17 @@ export function EtudesPage() {
     });
   }
 
-  const filtresActifs = saisie.numero !== "" || saisie.types.length > 0;
+  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: Etude) {
+    if (!estActivationLigne(evenement)) return;
+    naviguer(`/etudes/${etude.id}`);
+  }
+
+  const filtresActifs = saisie.recherche !== "" || saisie.types.length > 0;
+
+  function reinitialiser() {
+    setRecherche("");
+    liste.reinitialiserFiltres();
+  }
 
   return (
     <>
@@ -80,30 +170,31 @@ export function EtudesPage() {
         }
       />
 
-      <Card className="mb-4">
-        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field libelle="Identifiant d'étude">
-            {(id) => (
-              <Input
-                id={id}
-                value={saisie.numero}
-                inputMode="numeric"
-                placeholder="3732"
-                onChange={(e) =>
-                  majParams((suivant) => {
-                    if (e.target.value === "") suivant.delete("numero");
-                    else suivant.set("numero", e.target.value);
-                  })
-                }
-              />
-            )}
-          </Field>
-
-          <div className="min-w-0 lg:col-span-2">
-            <span className="mb-1 block text-xs font-medium text-muted">Types de contrat</span>
-            <div className="flex h-9 flex-wrap items-center gap-3">
+      <OutilsListe
+        total={etudes.data?.total}
+        offset={liste.offset}
+        nombre={etudes.data?.items.length ?? 0}
+        limit={liste.limit}
+        onChangerLimit={liste.definirLimit}
+        filtres={
+          <>
+            <div className="w-64">
+              <Field libelle="Rechercher" invisible>
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="search"
+                    value={recherche}
+                    placeholder="Rechercher une étude…"
+                    autoComplete="off"
+                    onChange={(e) => setRecherche(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            <div className="flex h-9 flex-wrap items-center gap-3 px-1">
               {TYPES_CONTRAT.map((type) => (
-                <label key={type} className="flex items-center gap-1.5 text-sm text-ink">
+                <label key={type} className="flex items-center gap-1.5 text-sm text-ink select-none">
                   <input
                     type="checkbox"
                     checked={saisie.types.includes(type)}
@@ -113,19 +204,22 @@ export function EtudesPage() {
                 </label>
               ))}
             </div>
-          </div>
-
-          <FieldAction>
-            <Button
-              variante="secondaire"
-              disabled={!filtresActifs}
-              onClick={() => setParams(new URLSearchParams(), { replace: true })}
-            >
-              Réinitialiser les filtres
-            </Button>
-          </FieldAction>
-        </div>
-      </Card>
+            {filtresActifs && (
+              <Button variante="discret" taille="sm" onClick={reinitialiser}>
+                Réinitialiser
+              </Button>
+            )}
+          </>
+        }
+      >
+        <SelecteurColonnes
+          ordre={preferences.ordre}
+          visibles={preferences.visibles}
+          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
+          onBasculer={basculer}
+          onReordonner={reordonner}
+        />
+      </OutilsListe>
 
       <Card>
         <EtatRequete
@@ -140,37 +234,36 @@ export function EtudesPage() {
           <Table>
             <thead>
               <tr>
-                <Th>Identifiant</Th>
-                <Th>Type</Th>
-                <Th>Convention cadre</Th>
-                <Th>Transaction HubSpot</Th>
-                <Th>Créée le</Th>
-                <Th />
+                <EnTeteTriable
+                  libelle="Identifiant"
+                  cle="numero"
+                  etat={liste}
+                  onTrier={liste.trierPar}
+                />
+                {colonnesActives.map((colonne) =>
+                  colonne.tri ? (
+                    <EnTeteTriable
+                      key={colonne.cle}
+                      libelle={colonne.libelle}
+                      cle={colonne.tri}
+                      etat={liste}
+                      onTrier={liste.trierPar}
+                    />
+                  ) : (
+                    <Th key={colonne.cle}>{colonne.libelle}</Th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
               {(etudes.data?.items ?? []).map((etude) => (
-                <Tr key={etude.id}>
+                <Tr key={etude.id} onClick={(evenement) => ouvrir(evenement, etude)}>
                   <Td className="font-mono font-medium text-ink">{etude.numero}</Td>
-                  <Td>
-                    <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
-                      {libelleTypeContrat(etude.type_contrat)}
-                    </Badge>
-                  </Td>
-                  <Td>
-                    {etude.convention_cadre_id ? (
-                      <Link to={`/etudes/${etude.convention_cadre_id}`}>
-                        {etude.numero.slice(0, 4)}
-                      </Link>
-                    ) : (
-                      <span className="text-muted">—</span>
-                    )}
-                  </Td>
-                  <Td className="font-mono text-xs text-muted">{etude.hubspot_deal_id}</Td>
-                  <Td className="text-muted">{formaterDateHeure(etude.created_at)}</Td>
-                  <Td>
-                    <Link to={`/etudes/${etude.id}`}>Ouvrir</Link>
-                  </Td>
+                  {colonnesActives.map((colonne) => (
+                    <Td key={colonne.cle} className={colonne.classe}>
+                      {colonne.rendu(etude)}
+                    </Td>
+                  ))}
                 </Tr>
               ))}
             </tbody>
@@ -178,11 +271,9 @@ export function EtudesPage() {
 
           <Pagination
             total={etudes.data?.total ?? 0}
-            limit={etudes.data?.limit ?? LIMITE}
-            offset={etudes.data?.offset ?? 0}
-            onChangerOffset={(offset) =>
-              majParams((suivant) => suivant.set("offset", String(offset)), true)
-            }
+            limit={liste.limit}
+            offset={liste.offset}
+            onChangerOffset={liste.definirOffset}
           />
         </EtatRequete>
       </Card>

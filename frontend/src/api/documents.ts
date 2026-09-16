@@ -25,6 +25,9 @@ export function listerDocuments(filtres: FiltresDocuments, signal?: AbortSignal)
     etude_numero: filtres.etude_numero,
     type: filtres.type,
     statut: filtres.statut,
+    recherche: filtres.recherche,
+    tri: filtres.tri,
+    sens: filtres.sens,
     limit: filtres.limit,
     offset: filtres.offset,
   });

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { listerEvenementsAudit, type FiltresAudit } from "../api/audit";
 import type { ApiError } from "../api/client";
 import type { EvenementAudit, Paginated } from "../types/api";
@@ -13,5 +13,8 @@ export function useAudit(filtres: FiltresAudit) {
   return useQuery<Paginated<EvenementAudit>, ApiError>({
     queryKey: clesAudit.liste(filtres),
     queryFn: ({ signal }) => listerEvenementsAudit(filtres, signal),
+    // Tri, filtre ou changement de page : la page précédente reste affichée jusqu'à
+    // l'arrivée de la suivante, plutôt qu'un squelette à chaque clic d'en-tête.
+    placeholderData: keepPreviousData,
   });
 }

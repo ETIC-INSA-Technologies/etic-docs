@@ -34,6 +34,7 @@ from app.services.numero_etude import (
     constater_ecarts,
     deriver_identifiant,
 )
+from app.services.tri import motif_recherche, ordonner
 
 logger = logging.getLogger(__name__)
 
@@ -55,12 +56,23 @@ def lien_admin(etude_id: int) -> str:
     return f"{base}/etudes/{etude_id}"
 
 
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.etude.TriEtudes`.
+TRIS: Final[dict[str, tuple[Any, ...]]] = {
+    "numero": (Etude.numero,),
+    "type_contrat": (Etude.type_contrat, Etude.numero),
+    "hubspot_deal_id": (Etude.hubspot_deal_id,),
+    "created_at": (Etude.created_at,),
+    "updated_at": (Etude.updated_at,),
+}
+
+
 def _filtrer(
     requete: Select[Any],
     *,
     numero: str | None,
     hubspot_deal_id: str | None,
     types_contrat: Sequence[str] | None,
+    recherche: str | None,
 ) -> Select[Any]:
     if numero:
         requete = requete.where(Etude.numero == numero)
@@ -69,6 +81,14 @@ def _filtrer(
     if types_contrat:
         # Tri et exclusion par type de contrat (§5.1.1) : « CE et BC » exclut les CC.
         requete = requete.where(Etude.type_contrat.in_(list(types_contrat)))
+    if recherche:
+        # Saisie libre : un début d'identifiant (`41` trouve 4117 et 41171) ou un fragment
+        # de l'identifiant de transaction — les deux façons dont un membre désigne une étude.
+        saisie = recherche.strip()
+        requete = requete.where(
+            Etude.numero.ilike(motif_recherche(saisie, prefixe=True), escape="\\")
+            | Etude.hubspot_deal_id.ilike(motif_recherche(saisie), escape="\\")
+        )
     return requete
 
 
@@ -78,24 +98,29 @@ def lister(
     numero: str | None = None,
     hubspot_deal_id: str | None = None,
     types_contrat: Sequence[str] | None = None,
+    recherche: str | None = None,
+    tri: str = "numero",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[Etude], int]:
     """Études filtrées et total avant pagination.
 
-    Tri par identifiant décroissant, **lexicographique** : les 4 chiffres de tête (zéros compris)
-    ordonnent les études récentes en premier, et un bon de commande (`41171`) se range juste à
-    côté de sa convention cadre (`4117`) plutôt qu'en tête des identifiants les plus longs.
+    Tri par défaut par identifiant décroissant, **lexicographique** : les 4 chiffres de tête
+    (zéros compris) ordonnent les études récentes en premier, et un bon de commande (`41171`)
+    se range juste à côté de sa convention cadre (`4117`) plutôt qu'en tête des identifiants
+    les plus longs.
     """
     filtres = {
         "numero": numero,
         "hubspot_deal_id": hubspot_deal_id,
         "types_contrat": types_contrat,
+        "recherche": recherche,
     }
     total = db.scalar(_filtrer(select(func.count()).select_from(Etude), **filtres))
     requete = (
         _filtrer(select(Etude), **filtres)
-        .order_by(Etude.numero.desc(), Etude.id.desc())
+        .order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Etude.id))
         .limit(limit)
         .offset(offset)
     )

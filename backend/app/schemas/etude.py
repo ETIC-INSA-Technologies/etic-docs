@@ -17,6 +17,9 @@ from app.schemas.etude_json import EtudeJsonV1, SyncSource
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
 TypeContrat = Literal["CE", "CC", "BC"]
 
+#: Clés de tri de la liste des études (`?tri=`). Miroir de `services.etudes.TRIS`.
+TriEtudes = Literal["numero", "type_contrat", "hubspot_deal_id", "created_at", "updated_at"]
+
 
 class EtudeOut(BaseModel):
     """Une étude telle qu'exposée par l'API."""

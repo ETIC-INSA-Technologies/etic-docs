@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session
 from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
-from app.schemas.audit import EvenementAuditOut
-from app.schemas.common import Paginated
+from app.schemas.audit import EvenementAuditOut, TriAudit
+from app.schemas.common import Paginated, SensTri
 from app.services import audit
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -51,6 +51,8 @@ async def lister_evenements(
         str | None,
         Query(max_length=128, description="Suivi de bout en bout d'une requête (NFR-08)."),
     ] = None,
+    tri: Annotated[TriAudit, Query(description="Colonne de tri.")] = "horodatage",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[EvenementAuditOut]:
@@ -61,6 +63,8 @@ async def lister_evenements(
         cible_id=cible_id,
         acteur_id=acteur_id,
         correlation_id=correlation_id,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )

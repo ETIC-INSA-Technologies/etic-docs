@@ -11,8 +11,8 @@ from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
 from app.core.db import get_db
 from app.models import Document
-from app.schemas.common import Paginated
-from app.schemas.document import DocumentOut, DocumentStatutIn, StatutDocument
+from app.schemas.common import Paginated, SensTri
+from app.schemas.document import DocumentOut, DocumentStatutIn, StatutDocument, TriDocuments
 from app.services import documents
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -52,6 +52,11 @@ async def lister_documents(
         Query(alias="type", max_length=20, description="Filtre par code de type (`CE`, `FA`…)."),
     ] = None,
     statut: Annotated[StatutDocument | None, Query(description="Filtre par statut.")] = None,
+    recherche: Annotated[
+        str | None, Query(max_length=255, description="Saisie libre sur le nom de fichier.")
+    ] = None,
+    tri: Annotated[TriDocuments, Query(description="Colonne de tri.")] = "created_at",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[DocumentOut]:
@@ -62,6 +67,9 @@ async def lister_documents(
         etude_numero=etude_numero,
         type_code=type_code,
         statut=statut,
+        recherche=recherche,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )

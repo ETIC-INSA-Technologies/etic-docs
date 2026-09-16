@@ -1,0 +1,225 @@
+"""Tri et recherche des listes paginées — études, documents, incohérences, journal d'audit.
+
+Le contrat (`Literal` des schémas) et les services (tables `TRIS`) déclarent chacun les clés
+de tri ; le premier test garde les deux alignés, les autres vérifient qu'une clé triée l'est
+réellement, que les valeurs absentes vont en fin de liste et qu'une clé inconnue est refusée
+plutôt qu'ignorée.
+"""
+
+from __future__ import annotations
+
+from typing import get_args
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.models import Incoherence
+from app.schemas.audit import TriAudit
+from app.schemas.document import TriDocuments
+from app.schemas.etude import TriEtudes
+from app.schemas.incoherence import TriIncoherences
+from app.services import audit, documents, etudes, incoherences
+from app.services.tri import motif_recherche
+from tests.aides import erreur
+
+
+def _numeros(reponse) -> list[str]:
+    return [item["numero"] for item in reponse.json()["items"]]
+
+
+@pytest.mark.parametrize(
+    ("contrat", "service"),
+    [
+        (TriAudit, audit.TRIS),
+        (TriEtudes, etudes.TRIS),
+        (TriDocuments, documents.TRIS),
+        (TriIncoherences, incoherences.TRIS),
+    ],
+    ids=["audit", "etudes", "documents", "incoherences"],
+)
+def test_les_cles_du_contrat_et_du_service_sont_les_memes(contrat, service) -> None:
+    """Une clé exposée par l'OpenAPI sans colonne derrière lèverait un `KeyError` en prod."""
+    assert set(get_args(contrat)) == set(service)
+
+
+def test_motif_de_recherche_neutralise_les_jokers() -> None:
+    assert motif_recherche("100%") == "%100\\%%"
+    assert motif_recherche("a_b", prefixe=True) == "a\\_b%"
+
+
+# --- Études -------------------------------------------------------------------------------
+
+
+def test_etudes_triees_par_identifiant_croissant(client, entetes_manage, make_etude) -> None:
+    for numero in ("4117", "0421", "41171"):
+        make_etude(numero=numero)
+
+    reponse = client.get(
+        "/api/v1/etudes", params={"tri": "numero", "sens": "asc"}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _numeros(reponse) == ["0421", "4117", "41171"]
+
+
+def test_etudes_tri_par_defaut_inchange(client, entetes_manage, make_etude) -> None:
+    """Sans paramètre, l'ordre historique reste : identifiant décroissant, lexicographique."""
+    for numero in ("0421", "41171", "4117"):
+        make_etude(numero=numero)
+
+    reponse = client.get("/api/v1/etudes", headers=entetes_manage)
+
+    assert _numeros(reponse) == ["41171", "4117", "0421"]
+
+
+def test_etudes_cle_de_tri_inconnue_refusee(client, entetes_manage) -> None:
+    reponse = client.get("/api/v1/etudes", params={"tri": "couleur"}, headers=entetes_manage)
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["code"] == "validation_error"
+
+
+def test_etudes_recherche_par_debut_d_identifiant_ou_transaction(
+    client, entetes_manage, make_etude
+) -> None:
+    make_etude(numero="4117", hubspot_deal_id="1001")
+    make_etude(numero="41171", hubspot_deal_id="2002")
+    make_etude(numero="0421", hubspot_deal_id="3003")
+
+    par_numero = client.get("/api/v1/etudes", params={"recherche": "41"}, headers=entetes_manage)
+    par_deal = client.get("/api/v1/etudes", params={"recherche": "300"}, headers=entetes_manage)
+
+    assert sorted(_numeros(par_numero)) == ["4117", "41171"]
+    assert _numeros(par_deal) == ["0421"]
+
+
+# --- Documents ----------------------------------------------------------------------------
+
+
+def test_documents_tries_par_nom_de_fichier(client, entetes_manage, make_document) -> None:
+    for nom in ("c.pdf", "a.pdf", "b.pdf"):
+        make_document(nom_fichier=nom)
+
+    reponse = client.get(
+        "/api/v1/documents", params={"tri": "nom_fichier", "sens": "asc"}, headers=entetes_manage
+    )
+
+    assert [item["nom_fichier"] for item in reponse.json()["items"]] == ["a.pdf", "b.pdf", "c.pdf"]
+
+
+def test_documents_tries_par_code_de_type_via_la_jointure(
+    client, entetes_manage, make_type_document, make_document
+) -> None:
+    facture = make_type_document(code="FA")
+    convention = make_type_document(code="CE")
+    make_document(type_document=facture)
+    make_document(type_document=convention)
+
+    reponse = client.get(
+        "/api/v1/documents", params={"tri": "type_code", "sens": "asc"}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [item["type_code"] for item in reponse.json()["items"]] == ["CE", "FA"]
+    assert reponse.json()["total"] == 2
+
+
+def test_documents_recherche_sur_le_nom_de_fichier(client, entetes_manage, make_document) -> None:
+    make_document(nom_fichier="Convention 0421.pdf")
+    make_document(nom_fichier="Facture 12.pdf")
+
+    reponse = client.get(
+        "/api/v1/documents", params={"recherche": "convention"}, headers=entetes_manage
+    )
+
+    assert [item["nom_fichier"] for item in reponse.json()["items"]] == ["Convention 0421.pdf"]
+
+
+# --- Incohérences -------------------------------------------------------------------------
+
+
+def test_incoherences_triees_par_etude_les_orphelines_en_dernier(
+    client, entetes_manage, make_etude, db: Session
+) -> None:
+    """Jointure externe : une incohérence sans étude ne disparaît pas, elle ferme la liste."""
+    tardive = make_etude(numero="4117")
+    precoce = make_etude(numero="0421")
+    db.add_all(
+        [
+            Incoherence(nature="numero_divergent", hubspot_deal_id="D-1", etude_id=tardive.id),
+            Incoherence(nature="identifiant_en_double", hubspot_deal_id="D-2", etude_id=None),
+            Incoherence(nature="numero_divergent", hubspot_deal_id="D-3", etude_id=precoce.id),
+        ]
+    )
+    db.commit()
+
+    reponse = client.get(
+        "/api/v1/incoherences",
+        params={"tri": "etude_numero", "sens": "asc"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [item["etude_numero"] for item in reponse.json()["items"]] == ["0421", "4117", None]
+
+
+# --- Journal d'audit ----------------------------------------------------------------------
+
+
+def test_audit_trie_par_action_croissante(client, entetes_manage, make_document) -> None:
+    document = make_document()
+    client.patch(
+        f"/api/v1/documents/{document.id}/statut", json={"statut": "envoye"}, headers=entetes_manage
+    )
+    client.put(
+        "/api/v1/parametres/taux.frais_gestion", json={"valeur": 0.05}, headers=entetes_manage
+    )
+
+    reponse = client.get(
+        "/api/v1/audit", params={"tri": "action", "sens": "asc"}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    actions = [item["action"] for item in reponse.json()["items"]]
+    assert actions == sorted(actions)
+    assert len(actions) >= 2
+
+
+def test_audit_cle_de_tri_inconnue_refusee(client, entetes_manage) -> None:
+    reponse = client.get("/api/v1/audit", params={"tri": "details"}, headers=entetes_manage)
+
+    assert reponse.status_code == 422
+
+
+def test_documents_filtre_et_tri_sur_la_meme_table_jointe(
+    client, entetes_manage, catalogue_tri
+) -> None:
+    """Le filtre passe par une sous-requête sur la table que le tri joint : les deux se cumulent
+    sans que la sous-requête soit corrélée à la jointure (ce qui viderait son `FROM`)."""
+    par_etude = client.get(
+        "/api/v1/documents",
+        params={"etude_numero": "0421", "tri": "etude_numero", "sens": "asc"},
+        headers=entetes_manage,
+    )
+    par_type = client.get(
+        "/api/v1/documents",
+        params={"type": "FA", "tri": "type_code", "sens": "desc", "etude_numero": "0421"},
+        headers=entetes_manage,
+    )
+
+    assert par_etude.status_code == 200, par_etude.text
+    assert {item["etude_numero"] for item in par_etude.json()["items"]} == {"0421"}
+    assert par_etude.json()["total"] == 2
+    assert par_type.status_code == 200, par_type.text
+    assert [item["type_code"] for item in par_type.json()["items"]] == ["FA"]
+
+
+@pytest.fixture
+def catalogue_tri(make_etude, make_type_document, make_document) -> None:
+    etude_a = make_etude(numero="0421")
+    etude_b = make_etude(numero="0422")
+    convention = make_type_document(code="CE")
+    facture = make_type_document(code="FA")
+    make_document(etude=etude_a, type_document=convention)
+    make_document(etude=etude_a, type_document=facture)
+    make_document(etude=etude_b, type_document=convention)

@@ -9,4 +9,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  // jsdom garde `localStorage` d'un test à l'autre : une colonne masquée par un test
+  // (préférences de colonnes) ne doit pas l'être encore au suivant.
+  localStorage.clear();
 });

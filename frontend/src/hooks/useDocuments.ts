@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
   changerStatutDocument,
@@ -16,6 +16,9 @@ export function useDocuments(filtres: FiltresDocuments) {
   return useQuery<Paginated<Document>, ApiError>({
     queryKey: clesDocuments.liste(filtres),
     queryFn: ({ signal }) => listerDocuments(filtres, signal),
+    // Tri, filtre ou changement de page : la page précédente reste affichée jusqu'à
+    // l'arrivée de la suivante, plutôt qu'un squelette à chaque clic d'en-tête.
+    placeholderData: keepPreviousData,
   });
 }
 

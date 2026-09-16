@@ -43,9 +43,10 @@ from app.core.constants import (
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
-from app.models import Incoherence
+from app.models import Etude, Incoherence
 from app.services import audit
 from app.services.numero_etude import LIBELLES_TYPE_CONTRAT, Ecart
+from app.services.tri import ordonner
 
 logger = logging.getLogger(__name__)
 
@@ -88,16 +89,30 @@ def ouvertes_pour_transaction(db: Session, hubspot_deal_id: str) -> Sequence[Inc
     )
 
 
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.incoherence.TriIncoherences`.
+#: `etude_numero` trie sur l'étude rattachée (jointure externe : une incohérence peut n'en
+#: avoir aucune, elle va alors en fin de liste).
+TRIS: dict[str, tuple[Any, ...]] = {
+    "detectee_at": (Incoherence.detectee_at,),
+    "nature": (Incoherence.nature, Incoherence.detectee_at),
+    "etude_numero": (Etude.numero,),
+    "hubspot_deal_id": (Incoherence.hubspot_deal_id,),
+    "levee_at": (Incoherence.levee_at,),
+}
+
+
 def lister(
     db: Session,
     *,
     ouvertes_seulement: bool = True,
     etude_id: int | None = None,
     hubspot_deal_id: str | None = None,
+    tri: str = "detectee_at",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[Incoherence], int]:
-    """Incohérences filtrées, les plus récentes d'abord, et total avant pagination."""
+    """Incohérences filtrées, les plus récentes d'abord par défaut, et total avant pagination."""
     requete = select(Incoherence)
     if ouvertes_seulement:
         requete = requete.where(Incoherence.levee_at.is_(None))
@@ -106,9 +121,11 @@ def lister(
     if hubspot_deal_id:
         requete = requete.where(Incoherence.hubspot_deal_id == hubspot_deal_id)
     total = db.scalar(select(func.count()).select_from(requete.subquery()))
+    if tri == "etude_numero":
+        requete = requete.outerjoin(Etude, Etude.id == Incoherence.etude_id)
     lignes = (
         db.execute(
-            requete.order_by(Incoherence.detectee_at.desc(), Incoherence.id.desc())
+            requete.order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Incoherence.id))
             .limit(limit)
             .offset(offset)
         )
@@ -168,7 +185,6 @@ def message(incoherence: Incoherence) -> str:
         f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
         "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
     )
-
 
 
 # --- Écriture ---------------------------------------------------------------------------

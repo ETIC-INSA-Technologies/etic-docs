@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field
 
 NatureIncoherence = Literal["identifiant_en_double", "numero_divergent", "type_contradictoire"]
 
+#: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.
+TriIncoherences = Literal["detectee_at", "nature", "etude_numero", "hubspot_deal_id", "levee_at"]
+
 
 class IncoherenceOut(BaseModel):
     """Incohérence constatée entre une étude et sa transaction HubSpot.
