@@ -48,10 +48,12 @@ export const JSON_ETUDE = {
   schema_version: 1,
   payload: {
     schema_version: 1,
-    etude: { numero: "0421", hubspot_deal_id: "DEAL-0421" },
-    synthese: { description: "Refonte du site" },
-    dates: {},
-    taux: {},
+    etude: { numero: "0421", hubspot_deal_id: "DEAL-0421", type_contrat: "CE" },
+    // Champs optionnels à `null`, comme le serveur les renvoie : un `model_dump`
+    // Pydantic sérialise TOUS les champs, pas seulement ceux qui sont renseignés.
+    synthese: { description: "Refonte du site", objectifs: null, limites: null },
+    dates: { signature: null, fin_etude: null },
+    taux: { frais_gestion: null, eco_participation: null },
     phases: [],
     livrables: [],
     elements_client: [],

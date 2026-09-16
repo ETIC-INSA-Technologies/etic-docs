@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { Badge } from "../components/Badge";
@@ -422,6 +422,34 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
 
 /* -- Édition contrôlée (ADM-05, MET-07) ----------------------------------- */
 
+/**
+ * Chemins des feuilles qui diffèrent entre deux valeurs JSON
+ * (`etude.type_contrat`, `phases.0.titre`). Comparaison structurelle : une
+ * égalité de référence court-circuite la descente, ce que le partage de
+ * structure de react-query rend fréquent.
+ */
+function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
+  if (Object.is(a, b)) return [];
+
+  const estObjet = (valeur: unknown) => valeur !== null && typeof valeur === "object";
+  if (!estObjet(a) || !estObjet(b) || Array.isArray(a) !== Array.isArray(b)) {
+    // Feuille, ou changement de forme : on s'arrête là plutôt que d'énumérer
+    // tout un sous-arbre remplacé. `?? null` : le serveur renvoie CHAQUE champ
+    // optionnel à `null`, donc supprimer une ligne `"objectifs": null` n'est pas
+    // une modification — sans cette normalisation, l'éditeur la signalerait comme
+    // une saisie refusée.
+    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+      ? []
+      : [prefixe || "(racine)"];
+  }
+
+  const objetA = a as Record<string, unknown>;
+  const objetB = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(objetA), ...Object.keys(objetB)])].flatMap((cle) =>
+    cheminsDivergents(objetA[cle], objetB[cle], prefixe ? `${prefixe}.${cle}` : cle),
+  );
+}
+
 function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
   const enregistrement = useEnregistrerEtudeJson(id);
 
@@ -455,16 +483,39 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     }
   }, [texte, modifie]);
 
+  // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que
+  // l'utilisateur a saisi de ce que le serveur a réécrit tout seul.
+  const avantEnvoi = useRef<unknown>(null);
+
   function enregistrer() {
     if (erreurLocale) return;
+    avantEnvoi.current = json.payload;
     enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>);
   }
+
+  /**
+   * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus :
+   * bloc `etude` (MET-13), métadonnées de synchronisation (MET-08), version de
+   * schéma et champs calculés (MET-06). Sans ce retour, l'enregistrement réussit
+   * et la saisie disparaît sans un mot — l'édition passe pour cassée.
+   *
+   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » :
+   * `sync.updated_at` change à CHAQUE écriture, et le recalcul d'un `prix_phase`
+   * consécutif à un `nb_jeh` saisi n'est pas une saisie refusée.
+   */
+  const champsReecrits = useMemo(() => {
+    const envoye = enregistrement.variables;
+    const renvoye = enregistrement.data?.payload;
+    if (!enregistrement.isSuccess || !envoye || !renvoye || avantEnvoi.current === null) return [];
+    const saisis = new Set(cheminsDivergents(avantEnvoi.current, envoye));
+    return cheminsDivergents(envoye, renvoye).filter((chemin) => saisis.has(chemin));
+  }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data]);
 
   return (
     <Card>
       <CardHeader
         titre="Édition contrôlée du JSON"
-        description="La saisie est validée par le serveur ; les champs calculés qui lui sont envoyés sont ignorés puis recalculés."
+        description="La saisie est validée par le serveur. Le bloc « etude », les métadonnées de synchronisation, la version de schéma et les champs calculés sont réécrits par le serveur : les modifier ici n'a aucun effet."
         actions={
           <div className="flex gap-2">
             <Button
@@ -504,10 +555,34 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 
         {enregistrement.error && <RejetValidation erreur={enregistrement.error} />}
 
-        {enregistrement.isSuccess && !modifie && (
+        {enregistrement.isSuccess && !modifie && champsReecrits.length === 0 && (
           <p className="text-sm text-ok">
             JSON enregistré, revalidé et recalculé par le serveur. L'action est journalisée.
           </p>
+        )}
+
+        {/* L'enregistrement a bien eu lieu — mais une partie de la saisie n'a pas
+            été retenue, et c'est précisément ce que l'éditeur doit dire. */}
+        {enregistrement.isSuccess && !modifie && champsReecrits.length > 0 && (
+          <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-4 py-3">
+            <p className="text-sm text-ink">
+              JSON enregistré, mais la saisie de ces champs n'a pas été retenue telle quelle :
+            </p>
+            <ul className="mt-2 space-y-0.5 font-mono text-xs text-ink">
+              {champsReecrits.map((chemin) => (
+                <li key={chemin}>{chemin}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-muted">
+              Le bloc <code>etude</code> appartient à la transaction HubSpot : il se corrige
+              dans HubSpot, puis en appliquant la correction proposée sur la carte HubSpot de
+              la transaction — la resynchronisation, elle, refuse une étude qui ne correspond
+              plus à la sienne. Les métadonnées <code>sync</code> et <code>schema_version</code>{" "}
+              sont posées à chaque écriture, et <code>prix_phase</code>, <code>prix_total</code>{" "}
+              et <code>nb_jeh_total</code> sont recalculés depuis <code>nb_jeh</code> et{" "}
+              <code>prix_jeh</code>.
+            </p>
+          </div>
         )}
 
         {modifie && !erreurLocale && (

@@ -71,6 +71,68 @@ describe("détail d'une étude", () => {
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
 
+  /**
+   * Réponse d'un PUT tel que le serveur la produit : le payload persisté, avec
+   * un `sync.updated_at` neuf à CHAQUE écriture. C'est ce nouvel horodatage qui
+   * fait que l'éditeur se réaligne sur le serveur — et donc qui rend visible (ou
+   * non) ce que le serveur a réécrit.
+   */
+  function reponseEnregistrement(payload: Record<string, unknown>) {
+    return reponseJson({
+      ...JSON_ETUDE,
+      payload: { ...payload, sync: { updated_at: "2026-09-02T11:00:00Z", source: "admin" } },
+    });
+  }
+
+  it("nomme les champs que le serveur a réécrits au lieu de les perdre en silence", async () => {
+    // MET-13 : le bloc `etude` est recopié depuis la base à chaque écriture, donc
+    // un `type_contrat` saisi ici est ignoré. Sans ce retour, l'enregistrement
+    // réussit, la saisie disparaît, et l'édition passe pour cassée.
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes(() => reponseEnregistrement(JSON_ETUDE.payload)),
+    );
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const editeur = await ouvrirEditeur();
+    fireEvent.change(editeur, {
+      target: {
+        value: JSON.stringify({
+          ...JSON_ETUDE.payload,
+          etude: { ...JSON_ETUDE.payload.etude, type_contrat: "CC" },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    expect(await screen.findByText("etude.type_contrat")).toBeDefined();
+  });
+
+  it("ne signale pas une ligne optionnelle supprimée comme une saisie refusée", async () => {
+    // Le serveur renvoie chaque champ optionnel à `null` : supprimer la ligne
+    // `"objectifs": null` ne change rien, et le signaler ferait crier au loup à
+    // chaque enregistrement.
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes(() => reponseEnregistrement(JSON_ETUDE.payload)),
+    );
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const editeur = await ouvrirEditeur();
+    fireEvent.change(editeur, {
+      target: {
+        value: JSON.stringify({
+          ...JSON_ETUDE.payload,
+          synthese: { description: "Refonte du site" },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    expect(await screen.findByText(/JSON enregistré, revalidé/)).toBeDefined();
+    expect(screen.queryByText("synthese.objectifs")).toBeNull();
+  });
+
   it("conserve une saisie non enregistrée quand on change d'onglet", async () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
