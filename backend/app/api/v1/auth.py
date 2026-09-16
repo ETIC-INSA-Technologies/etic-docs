@@ -125,9 +125,12 @@ def _destination_apres_connexion(chemin: str | None) -> str:
 )
 async def login(
     request: Request,
-    suivant: Annotated[str | None, Query(description="Chemin relatif de retour.")] = None,
+    suivant: Annotated[
+        str | None, Query(max_length=2048, description="Chemin relatif de retour.")
+    ] = None,
     liage: Annotated[
-        str | None, Query(description="Jeton de liage émis par la carte HubSpot (AUTH-05).")
+        str | None,
+        Query(max_length=1024, description="Jeton de liage émis par la carte HubSpot (AUTH-05)."),
     ] = None,
 ) -> RedirectResponse:
     """302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01).
@@ -158,8 +161,10 @@ async def login(
 async def callback(
     request: Request,
     db: SessionDb,
-    code: Annotated[str, Query(description="Code d'autorisation à usage unique.")],
-    state: Annotated[str | None, Query(description="Anti-CSRF émis au login.")] = None,
+    code: Annotated[str, Query(max_length=2048, description="Code d'autorisation à usage unique.")],
+    state: Annotated[
+        str | None, Query(max_length=256, description="Anti-CSRF émis au login.")
+    ] = None,
 ) -> Response:
     """Vérifie le `state`, échange le code serveur-à-serveur, ouvre la session (AUTH-01).
 

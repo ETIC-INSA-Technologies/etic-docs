@@ -567,10 +567,12 @@ Un routeur par feature, avec son `prefix`/`tags`.
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
-Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413),
-`CorrelationIdMiddleware`, `SessionMiddleware`, CORS **restreint** aux origines du front,
-en-têtes de sécurité (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-`Referrer-Policy: no-referrer`). `/docs`, `/redoc`, `/openapi.json` **désactivés si `APP_ENV=prod`**.
+Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413 ;
+1 Mo, 25 Mo sur le seul `POST /api/v1/documents`), `CorrelationIdMiddleware`,
+`SessionMiddleware`, CORS **restreint** aux origines du front, en-têtes de sécurité
+(`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, CSP). HSTS est posé par l'application : le Traefik de Dokploy
+redirige HTTP → HTTPS mais n'envoie pas cet en-tête. `/docs`, `/redoc`, `/openapi.json` **désactivés si `APP_ENV=prod`**.
 
 ---
 

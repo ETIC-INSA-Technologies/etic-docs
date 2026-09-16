@@ -9,7 +9,6 @@ que les métadonnées (INT-04) — **aucun contenu binaire n'entre en base**.
 from __future__ import annotations
 
 import logging
-import mimetypes
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
@@ -45,11 +44,47 @@ logger = logging.getLogger(__name__)
 #: question est tranchée, la décision remplace le paramètre sans migration de schéma.
 CLE_STATUT_IMPORT: Final[str] = "documents.statut_import_defaut"
 
-#: Type MIME de repli quand le navigateur n'en déclare pas. Générique à dessein : deviner
-#: « application/pdf » sur un fichier quelconque ferait mentir la fiche Drive.
-MIME_PAR_DEFAUT: Final[str] = "application/octet-stream"
-
 _LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
+
+_SIGNATURE_PDF: Final[tuple[bytes, ...]] = (b"%PDF-",)
+#: OOXML (docx/xlsx/pptx) et OpenDocument (odt/ods/odp) sont des archives ZIP.
+_SIGNATURE_ZIP: Final[tuple[bytes, ...]] = (b"PK\x03\x04",)
+#: Formats Office 97-2003 : conteneur OLE2.
+_SIGNATURE_OLE2: Final[tuple[bytes, ...]] = (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)
+_SIGNATURE_PNG: Final[tuple[bytes, ...]] = (b"\x89PNG\r\n\x1a\n",)
+_SIGNATURE_JPEG: Final[tuple[bytes, ...]] = (b"\xff\xd8\xff",)
+
+#: Formats acceptés à l'import (ADM-02) : extension → (type MIME, signatures binaires admises).
+#:
+#: Liste blanche, pas liste noire : HTML, SVG, scripts ou exécutables n'ont rien à faire dans
+#: le dossier d'une étude. Le type MIME est **déduit de l'extension côté serveur** — celui
+#: déclaré par le navigateur n'est qu'une affirmation du client — et le début du contenu doit
+#: porter la signature du format annoncé : un HTML renommé `.pdf` est refusé. Le fichier n'est
+#: jamais servi par ETIC Docs (lien Drive, INT-04) ; ce contrôle protège le Drive partagé et
+#: ceux qui y ouvrent les fichiers.
+FORMATS_IMPORT: Final[dict[str, tuple[str, tuple[bytes, ...]]]] = {
+    ".pdf": ("application/pdf", _SIGNATURE_PDF),
+    ".docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        _SIGNATURE_ZIP,
+    ),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _SIGNATURE_ZIP),
+    ".pptx": (
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _SIGNATURE_ZIP,
+    ),
+    ".odt": ("application/vnd.oasis.opendocument.text", _SIGNATURE_ZIP),
+    ".ods": ("application/vnd.oasis.opendocument.spreadsheet", _SIGNATURE_ZIP),
+    ".odp": ("application/vnd.oasis.opendocument.presentation", _SIGNATURE_ZIP),
+    ".doc": ("application/msword", _SIGNATURE_OLE2),
+    ".xls": ("application/vnd.ms-excel", _SIGNATURE_OLE2),
+    ".ppt": ("application/vnd.ms-powerpoint", _SIGNATURE_OLE2),
+    ".png": ("image/png", _SIGNATURE_PNG),
+    ".jpg": ("image/jpeg", _SIGNATURE_JPEG),
+    ".jpeg": ("image/jpeg", _SIGNATURE_JPEG),
+}
+
+_OCTETS_SIGNATURE: Final[int] = max(len(s) for _, sigs in FORMATS_IMPORT.values() for s in sigs)
 
 
 def lien_drive(drive_file_id: str) -> str:
@@ -203,12 +238,32 @@ def _nom_fichier_sur(nom: str | None) -> str:
     return base[:_LONGUEUR_MAX_NOM_FICHIER]
 
 
-def _type_mime(nom_fichier: str, declare: str | None) -> str:
-    """Type MIME déclaré par le client, deviné depuis l'extension à défaut."""
-    if declare and declare != MIME_PAR_DEFAUT:
-        return declare
-    devine, _ = mimetypes.guess_type(nom_fichier)
-    return devine or MIME_PAR_DEFAUT
+def type_mime_controle(nom_fichier: str, flux: BinaryIO) -> str:
+    """Type MIME d'un fichier importé, **établi par le serveur** — sinon `400 invalid_request`.
+
+    L'extension doit figurer dans `FORMATS_IMPORT` et les premiers octets porter la signature
+    du format. Le flux est rembobiné : le téléversement le relit depuis le début.
+    """
+    extension = PurePosixPath(nom_fichier).suffix.lower()
+    format_attendu = FORMATS_IMPORT.get(extension)
+    if format_attendu is None:
+        raise invalid_request(
+            "Format de fichier non accepté. Formats admis : "
+            + ", ".join(sorted(ext.lstrip(".") for ext in FORMATS_IMPORT))
+            + ".",
+            raison="format_non_accepte",
+            extension=extension or None,
+        )
+    mime, signatures = format_attendu
+    debut = flux.read(_OCTETS_SIGNATURE)
+    flux.seek(0)
+    if not any(debut.startswith(signature) for signature in signatures):
+        raise invalid_request(
+            f"Le contenu du fichier ne correspond pas à son extension « {extension} ».",
+            raison="contenu_incoherent",
+            extension=extension,
+        )
+    return mime
 
 
 def statut_import_par_defaut(db: Session) -> str:
@@ -261,7 +316,6 @@ async def importer(
     type_document_id: int,
     nom_fichier: str | None,
     flux: BinaryIO,
-    mime_type: str | None = None,
     statut: str | None = None,
     principal: Principal,
     drive: DriveClient | None = None,
@@ -304,6 +358,7 @@ async def importer(
         else statut_import_par_defaut(db)
     )
     nom = _nom_fichier_sur(nom_fichier)
+    type_mime = type_mime_controle(nom, flux)
 
     # Avant toute autre écriture : une incohérence constatée ici est validée hors de la
     # transaction de l'import (`incoherences.consigner_avant_refus`), ce qui suppose que rien
@@ -319,7 +374,7 @@ async def importer(
         etude.type_contrat,
         nom=nom,
         flux=flux,
-        mime_type=_type_mime(nom, mime_type),
+        mime_type=type_mime,
     )
 
     document = Document(

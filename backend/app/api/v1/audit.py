@@ -35,13 +35,21 @@ async def lister_evenements(
     db: Db,
     principal: Gestion,
     action: Annotated[
-        str | None, Query(description="Action exacte (`document.import`, `json.edition`…).")
+        str | None,
+        Query(max_length=100, description="Action exacte (`document.import`, `json.edition`…)."),
     ] = None,
-    cible_type: Annotated[str | None, Query(description="Type d'entité visée.")] = None,
-    cible_id: Annotated[str | None, Query(description="Identifiant de la cible.")] = None,
-    acteur_id: Annotated[str | None, Query(description="`membre_id` de l'acteur.")] = None,
+    cible_type: Annotated[
+        str | None, Query(max_length=100, description="Type d'entité visée.")
+    ] = None,
+    cible_id: Annotated[
+        str | None, Query(max_length=128, description="Identifiant de la cible.")
+    ] = None,
+    acteur_id: Annotated[
+        str | None, Query(max_length=128, description="`membre_id` de l'acteur.")
+    ] = None,
     correlation_id: Annotated[
-        str | None, Query(description="Suivi de bout en bout d'une requête (NFR-08).")
+        str | None,
+        Query(max_length=128, description="Suivi de bout en bout d'une requête (NFR-08)."),
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,

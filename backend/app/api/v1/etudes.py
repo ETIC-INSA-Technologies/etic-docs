@@ -44,8 +44,12 @@ def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
 async def lister_etudes(
     db: Db,
     principal: Gestion,
-    numero: Annotated[str | None, Query(description="Identifiant d'étude exact.")] = None,
-    hubspot_deal_id: Annotated[str | None, Query(description="Transaction HubSpot.")] = None,
+    numero: Annotated[
+        str | None, Query(max_length=32, description="Identifiant d'étude exact.")
+    ] = None,
+    hubspot_deal_id: Annotated[
+        str | None, Query(max_length=128, description="Transaction HubSpot.")
+    ] = None,
     type_contrat: Annotated[
         list[TypeContrat] | None,
         Query(description="Types de contrat à inclure (répétable) : exclut les autres."),

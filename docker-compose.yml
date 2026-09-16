@@ -152,6 +152,11 @@ services:
     env_file:
       - path: .env
         required: true
+    # Seule exception à la règle ci-dessus : un `.env` sans APP_ENV ne doit pas faire tourner
+    # la production en `dev`, qui désactive les gardes de démarrage et le cookie `Secure`
+    # (constaté en production). Même défaut que le service `frontend`.
+    environment:
+      APP_ENV: ${APP_ENV:-prod}
     ports:
       # Boucle locale uniquement : le reverse proxy du VPS route
       # docs.etic-insa.com/api/* et /health vers ce port.

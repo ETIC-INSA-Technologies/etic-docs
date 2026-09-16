@@ -48,7 +48,8 @@ async def lister_documents(
         ),
     ] = None,
     type_code: Annotated[
-        str | None, Query(alias="type", description="Filtre par code de type (`CE`, `FA`…).")
+        str | None,
+        Query(alias="type", max_length=20, description="Filtre par code de type (`CE`, `FA`…)."),
     ] = None,
     statut: Annotated[StatutDocument | None, Query(description="Filtre par statut.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -100,7 +101,6 @@ async def importer_document(
         type_document_id=type_document_id,
         nom_fichier=fichier.filename,
         flux=fichier.file,
-        mime_type=fichier.content_type,
         statut=statut,
         principal=principal,
         request=request,

@@ -391,6 +391,8 @@ function FormulaireImport({
             <input
               id={id}
               type="file"
+              // Confort seulement : la liste blanche fait foi côté serveur (FORMATS_IMPORT).
+              accept=".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.doc,.xls,.ppt,.png,.jpg,.jpeg"
               className="w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-canvas file:px-3 file:py-1.5 file:text-sm file:text-ink"
               onChange={(e) => setFichier(e.target.files?.[0] ?? null)}
             />

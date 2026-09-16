@@ -290,3 +290,71 @@ def test_nfr06_drive_indisponible_ne_reference_rien(
     assert corps["details"]["service"] == "drive"
     assert client.get(RACINE, headers=entetes_manage).json()["total"] == 0
     assert list(evenements_audit(db)) == []
+
+
+# --- Contrôle du format (liste blanche, type établi par le serveur) ----------------------
+
+
+@pytest.mark.parametrize(
+    ("nom", "contenu"),
+    [
+        ("page.html", b"<html><script>alert(1)</script></html>"),
+        ("image.svg", b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'),
+        ("sans_extension", b"%PDF-1.7"),
+    ],
+)
+def test_adm02_un_format_hors_liste_blanche_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_et_type, drive_simule, nom: str, contenu: bytes
+):
+    """HTML, SVG ou fichier sans extension : refusés avant tout dépôt Drive."""
+    etude, type_document = etude_et_type
+
+    reponse = client.post(
+        RACINE,
+        headers=entetes_manage,
+        files={"fichier": (nom, contenu, "application/pdf")},
+        data={"etude_id": etude.id, "type_document_id": type_document.id},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "format_non_accepte"
+    assert drive_simule.fichiers == []
+
+
+@pytest.mark.parametrize("nom", ["facture.pdf", "photo.jpg", "rapport.docx"])
+def test_adm02_un_contenu_deguise_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_et_type, drive_simule, nom: str
+):
+    """Un HTML renommé et déclaré sous un type de confiance ne passe pas : le contenu fait foi."""
+    etude, type_document = etude_et_type
+
+    reponse = client.post(
+        RACINE,
+        headers=entetes_manage,
+        files={"fichier": (nom, b"<html><script>alert(1)</script></html>", "image/jpeg")},
+        data={"etude_id": etude.id, "type_document_id": type_document.id},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "contenu_incoherent"
+    assert drive_simule.fichiers == []
+
+
+def test_adm02_le_type_mime_declare_par_le_client_est_ignore(
+    client, entetes_manage, etude_et_type, drive_simule
+):
+    """Le type transmis au Drive est déduit de l'extension vérifiée, jamais recopié du client."""
+    etude, type_document = etude_et_type
+
+    reponse = client.post(
+        RACINE,
+        headers=entetes_manage,
+        files={"fichier": ("convention.pdf", CONTENU, "text/html")},
+        data={"etude_id": etude.id, "type_document_id": type_document.id},
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    televersements = [
+        appel for appel in drive_simule.parametres("create") if appel.get("media_body") is not None
+    ]
+    assert televersements[-1]["media_body"].mimetype() == "application/pdf"

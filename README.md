@@ -101,6 +101,8 @@ $EDITOR .env          # remplacer TOUTES les valeurs CHANGEME_…
                       # ET, section 2, basculer DATABASE_URL / DATABASE_URL_OWNER
                       # sur les lignes « DEV » (hôte `postgres`) : les valeurs
                       # actives visent ETIC Data, l'instance de production
+                      # ET, sur un poste, APP_ENV=dev et `,http://localhost:5173`
+                      # ajouté à CORS_ORIGINS (le fichier vise la production)
 
 # 2. Démarrage de la stack, base incluse (migrations et seed joués par le conteneur api)
 docker compose --profile dev up -d --build

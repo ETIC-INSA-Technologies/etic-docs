@@ -46,10 +46,21 @@ VERSION_API: Final[str] = "0.1.0"
 
 NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
 
-# Plafond de taille du corps de requete (413). Dimensionne pour l'import manuel de documents
-# (ADM-02) : les PDF de conventions et de factures d'ETIC restent tres en deca. Un plafond
-# genereux n'est pas un plafond : sans lui, un seul upload peut saturer la RAM du VPS mutualise.
-TAILLE_MAX_CORPS_OCTETS: Final[int] = 25 * 1024 * 1024
+# Plafonds de taille du corps de requete (413). Le cas general est du JSON d'administration
+# (JSON d'etude, parametres, balises) : quelques Ko, 1 Mo laisse deux ordres de grandeur de marge.
+# Seul l'import manuel de documents (ADM-02) recoit davantage — les PDF de conventions et de
+# factures d'ETIC restent tres en deca de 25 Mo. Un plafond genereux partout ne serait pas un
+# plafond : n'importe quelle route JSON accepterait alors 25 Mo a parser en memoire.
+TAILLE_MAX_CORPS_OCTETS: Final[int] = 1024 * 1024
+TAILLE_MAX_IMPORT_OCTETS: Final[int] = 25 * 1024 * 1024
+#: Routes `(methode, chemin)` autorisees au plafond d'import. Chemin exact : `redirect_slashes`
+#: renvoie la variante avec slash final sur celle-ci, sans en lire le corps.
+ROUTES_IMPORT: Final[frozenset[tuple[str, str]]] = frozenset({("POST", "/api/v1/documents")})
+
+# HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie pas cet en-tete (constate en
+# production). Pose sans condition : un navigateur l'ignore sur une reponse HTTP, donc sans effet
+# en developpement local.
+EN_TETE_HSTS: Final[str] = "max-age=31536000; includeSubDomains"
 
 _CHEMINS_DOCUMENTATION: Final[tuple[str, ...]] = ("/docs", "/redoc", "/openapi.json")
 
@@ -64,7 +75,9 @@ Backend d'**ETIC Docs** — centralisation des documents d'etudes de la Junior-E
 
 
 class LimiteTailleCorpsMiddleware:
-    """Refuse les corps de requete au-dela de `taille_max` (413).
+    """Refuse les corps de requete au-dela du plafond de la route (413).
+
+    `taille_max` partout, `taille_max_import` sur les seules `ROUTES_IMPORT`.
 
     Deux niveaux :
 
@@ -77,22 +90,31 @@ class LimiteTailleCorpsMiddleware:
     s'applique. C'est sans consequence, puisque rien n'est alors mis en memoire.
     """
 
-    def __init__(self, app: ASGIApp, taille_max: int = TAILLE_MAX_CORPS_OCTETS) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        taille_max: int = TAILLE_MAX_CORPS_OCTETS,
+        taille_max_import: int = TAILLE_MAX_IMPORT_OCTETS,
+    ) -> None:
         self.app = app
         self.taille_max = taille_max
+        self.taille_max_import = taille_max_import
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        route = (scope.get("method", ""), scope.get("path", ""))
+        taille_max = self.taille_max_import if route in ROUTES_IMPORT else self.taille_max
+
         annoncee = Headers(scope=scope).get("content-length")
-        if annoncee is not None and annoncee.isdigit() and int(annoncee) > self.taille_max:
+        if annoncee is not None and annoncee.isdigit() and int(annoncee) > taille_max:
             reponse = reponse_erreur(
                 CODE_PAYLOAD_TOO_LARGE,
-                self._message(),
+                self._message(taille_max),
                 413,
-                {"taille_max_octets": self.taille_max},
+                {"taille_max_octets": taille_max},
             )
             await reponse(scope, receive, send)
             return
@@ -104,21 +126,22 @@ class LimiteTailleCorpsMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 recu += len(message.get("body", b""))
-                if recu > self.taille_max:
+                if recu > taille_max:
                     raise AppError(
                         CODE_PAYLOAD_TOO_LARGE,
-                        self._message(),
+                        self._message(taille_max),
                         413,
-                        {"taille_max_octets": self.taille_max},
+                        {"taille_max_octets": taille_max},
                     )
             return message
 
         await self.app(scope, receive_limite, send)
 
-    def _message(self) -> str:
+    @staticmethod
+    def _message(taille_max: int) -> str:
         return (
             f"Le corps de la requete depasse la taille maximale autorisee "
-            f"({self.taille_max // (1024 * 1024)} Mo)."
+            f"({taille_max // (1024 * 1024)} Mo)."
         )
 
 
@@ -141,6 +164,7 @@ class EntetesSecuriteMiddleware:
         async def send_avec_entetes(message: Message) -> None:
             if message["type"] == "http.response.start":
                 entetes = MutableHeaders(scope=message)
+                entetes.setdefault("Strict-Transport-Security", EN_TETE_HSTS)
                 entetes.setdefault("X-Content-Type-Options", "nosniff")
                 entetes.setdefault("X-Frame-Options", "DENY")
                 entetes.setdefault("Referrer-Policy", "no-referrer")
@@ -238,7 +262,7 @@ def create_app() -> FastAPI:
     # garantit qu'une reponse 500 remonte a travers CORS, correlation et en-tetes de securite
     # (voir sa docstring). Il ne modifie pas l'ordre relatif impose par §7.
     app.add_middleware(FiletExceptionsMiddleware)
-    app.add_middleware(LimiteTailleCorpsMiddleware, taille_max=TAILLE_MAX_CORPS_OCTETS)
+    app.add_middleware(LimiteTailleCorpsMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         SessionMiddleware,
