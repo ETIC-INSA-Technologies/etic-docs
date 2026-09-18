@@ -219,8 +219,11 @@ class AnnuaireClient:
             "offset": offset,
         }
         brut = await self._get("/members", {c: v for c, v in params.items() if v is not None})
+        items = brut.get("items") or []
+        if not isinstance(items, list) or not all(isinstance(m, dict) for m in items):
+            raise _hors_contrat("/members", "`items` n'est pas une liste d'objets")
         return PageMembres(
-            items=tuple(brut.get("items") or ()),
+            items=tuple(items),
             total=int(brut.get("total") or 0),
             limit=int(brut.get("limit") or limit),
             offset=int(brut.get("offset") or offset),
@@ -306,9 +309,13 @@ class AnnuaireClient:
         `429 + Retry-After` et les `5xx` sont rejoués par `appeler_json` ; les `401`/`403`/`422`
         ne le sont **jamais** : ce sont des défauts de configuration ou de requête, qu'un rejeu
         ne corrigerait pas et qui doivent remonter tels quels à l'exploitant.
+
+        Toute route de l'annuaire répond par un **objet** JSON (§3 du contrat). Un autre corps
+        (liste, chaîne, corps vide) est une réponse hors contrat : `invalid_response`, traitée
+        comme une indisponibilité (NFR-06), et non un `AttributeError` qui répondrait `500`.
         """
         try:
-            return await appeler_json(
+            brut = await appeler_json(
                 self._client,
                 "GET",
                 f"{CHEMIN_ANNUAIRE}{chemin}",
@@ -317,6 +324,18 @@ class AnnuaireClient:
             )
         except IntegrationError as exc:
             raise _preciser(exc, chemin) from exc
+        if not isinstance(brut, dict):
+            raise _hors_contrat(chemin, f"objet JSON attendu, {type(brut).__name__} reçu")
+        return brut
+
+
+def _hors_contrat(chemin: str, raison: str) -> IntegrationError:
+    """Réponse annuaire lisible mais hors contrat — message pour les journaux seulement."""
+    return IntegrationError(
+        SERVICE_ANNUAIRE,
+        "invalid_response",
+        f"Réponse hors contrat (annuaire {chemin}) : {raison}.",
+    )
 
 
 _MESSAGES_ANNUAIRE: Final[dict[int, str]] = {

@@ -17,9 +17,15 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from tests import VARIABLES
 from tests.aides import erreur, evenements_audit
+from tests.faux_drive import erreur_http
 
 RACINE = "/api/v1/types-document"
+
+#: Racine de l'arborescence Drive dans la suite : le Drive partagé lui-même, faute de
+#: `GOOGLE_DRIVE_ROOT_FOLDER_ID` (voir `DriveClient.__init__`).
+RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
 
 
 def _creation(**remplacements: Any) -> dict[str, Any]:
@@ -145,14 +151,17 @@ def test_adm03_modification_partielle_ne_touche_pas_le_reste(
     assert corps["code"] == "CE"
 
 
-def test_adm03_association_d_un_template_drive(client, entetes_manage, make_type_document):
+def test_adm03_association_d_un_template_drive(
+    client, entetes_manage, make_type_document, drive_simule
+):
     """ADM-03 : « association d'un template existant du Drive » — puis détachement."""
     type_document = make_type_document(code="CE")
+    template = drive_simule.deposer_template("Convention d'étude", racine=RACINE_DRIVE)
 
     associe = client.patch(
         f"{RACINE}/{type_document.id}",
         headers=entetes_manage,
-        json={"template_drive_file_id": "1AbCdEf"},
+        json={"template_drive_file_id": template},
     )
     detache = client.patch(
         f"{RACINE}/{type_document.id}",
@@ -160,9 +169,125 @@ def test_adm03_association_d_un_template_drive(client, entetes_manage, make_type
         json={"template_drive_file_id": None},
     )
 
-    assert associe.json()["template_drive_file_id"] == "1AbCdEf"
+    assert associe.status_code == 200, associe.text
+    assert associe.json()["template_drive_file_id"] == template
     # `null` explicite ≠ champ absent : le détachement doit être exprimable.
     assert detache.json()["template_drive_file_id"] is None
+
+
+def test_adm03_le_template_est_verifie_a_la_creation(client, entetes_manage, drive_simule):
+    """Création avec template : le fichier est lu dans le Drive partagé avant l'écriture."""
+    template = drive_simule.deposer_template("Facture", racine=RACINE_DRIVE)
+
+    reponse = client.post(
+        RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=template)
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    assert [appel["fileId"] for appel in drive_simule.parametres("get")] == [template]
+
+
+@pytest.mark.parametrize(
+    ("preparer", "raison"),
+    [
+        pytest.param(lambda drive: "IDENTIFIANT-INVENTE", "template_introuvable", id="inconnu"),
+        pytest.param(
+            lambda drive: drive.deposer_template("Ancien", racine=RACINE_DRIVE, corbeille=True),
+            "template_a_la_corbeille",
+            id="corbeille",
+        ),
+        pytest.param(
+            lambda drive: drive.ajouter_fichier(
+                "Hors Templates", parents=(drive.dossier(RACINE_DRIVE, "Etudes"),)
+            ),
+            "template_hors_dossier_templates",
+            id="hors_templates",
+        ),
+        pytest.param(
+            lambda drive: drive.dossier(drive.dossier(RACINE_DRIVE, "Templates"), "Archives"),
+            "template_n_est_pas_un_fichier",
+            id="dossier",
+        ),
+    ],
+)
+@pytest.mark.parametrize("operation", ["creation", "modification"])
+def test_adm03_un_template_inutilisable_est_refuse_en_422(
+    client,
+    entetes_manage,
+    make_type_document,
+    drive_simule,
+    db: Session,
+    preparer,
+    raison: str,
+    operation: str,
+):
+    """ADM-03 : le template est « un fichier de `ETIC Docs/Templates` ». Un identifiant libre
+    jamais vérifié aurait laissé la génération du Lot 2 échouer bien plus tard, loin de la
+    saisie fautive. Refus explicite, et rien n'est écrit."""
+    identifiant = preparer(drive_simule)
+    if operation == "creation":
+        reponse = client.post(
+            RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=identifiant)
+        )
+    else:
+        type_document = make_type_document(code="CE")
+        reponse = client.patch(
+            f"{RACINE}/{type_document.id}",
+            headers=entetes_manage,
+            json={"template_drive_file_id": identifiant},
+        )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "validation_error"
+    assert corps["details"]["errors"][0]["loc"] == ["body", "template_drive_file_id"]
+    assert corps["details"]["errors"][0]["type"] == raison
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_drive_indisponible_a_la_verification_du_template_repond_502(
+    client, entetes_manage, drive_simule, db: Session
+):
+    """NFR-06 : la vérification dépend de Drive — sa panne est un `502 service=drive`."""
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.post(
+        RACINE, headers=entetes_manage, json=_creation(template_drive_file_id="QUELCONQUE")
+    )
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_un_template_inchange_n_est_pas_reverifie(
+    client, entetes_manage, make_type_document, drive_simule, db: Session
+):
+    """L'écran renvoie tout le formulaire : renommer un type ne doit pas dépendre de Drive."""
+    type_document = make_type_document(code="CE")
+    type_document.template_drive_file_id = "TEMPLATE-EXISTANT"
+    db.commit()
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"libelle": "Convention", "template_drive_file_id": "TEMPLATE-EXISTANT"},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert drive_simule.parametres("get") == []
+
+
+def test_adm03_le_dossier_templates_est_cree_a_la_premiere_verification(
+    client, entetes_manage, drive_simule
+):
+    """INT-03 : `ETIC Docs/Templates` existe dès qu'un template est associé."""
+    template = drive_simule.ajouter_fichier("Orphelin", parents=("AILLEURS",))
+
+    client.post(RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=template))
+
+    assert (RACINE_DRIVE, "Templates") in drive_simule.dossiers
 
 
 def test_adm03_desactivation_logique_journalisee(

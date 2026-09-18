@@ -66,6 +66,10 @@ export type TriEtudes = NonNullable<ParamsEtudes["tri"]>;
 /** CE (convention d'étude), CC (convention cadre), BC (bon de commande) — cahier §5.1.1. */
 export type TypeContrat = Etude["type_contrat"];
 export type EtudeCreation = S["EtudeCreationIn"];
+/** Intervenants cités par les JSON d'étude, nommés depuis HubSpot : options du filtre
+ *  `intervenant` de la liste des études. */
+export type IntervenantsConnus = S["IntervenantsConnus"];
+export type IntervenantConnu = S["IntervenantConnu"];
 
 /* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
 
@@ -98,6 +102,7 @@ export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get"
 
 export type Parametre = S["ParametreOut"];
 export type ParametreEcriture = S["ParametreMajIn"];
+export type ParametreCreation = S["ParametreCreationIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;

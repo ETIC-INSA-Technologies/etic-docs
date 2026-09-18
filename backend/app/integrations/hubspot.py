@@ -190,8 +190,9 @@ class HubSpotClient:
 
         `POST /crm/v3/objects/deals/search` est une **lecture** malgré le verbe (le corps porte
         les filtres) : couverte par `crm.objects.deals.read`, sans scope supplémentaire (INT-02).
-        Non rejouée par le socle d'appel, comme tout `POST` — sans conséquence ici, puisqu'elle
-        ne modifie rien.
+        Rejouée comme un `GET` par `appeler_json` (timeout, `429`, `5xx`) : c'est une lecture,
+        donc idempotente, et le rejeu est sans risque. Seul un appel qui consomme quelque chose
+        côté serveur doit passer `rejouable=False` — ce client n'en émet aucun.
         """
         reponse = await appeler_json(
             self._client,
@@ -285,6 +286,15 @@ class HubSpotClient:
             entreprise_id=str(objet.get("id", entreprise_id)),
             proprietes=dict(objet.get("properties") or {}),
         )
+
+    async def contacts(
+        self, ids: list[str], *, proprietes: tuple[str, ...] = PROPRIETES_CONTACT
+    ) -> dict[str, dict[str, Any]]:
+        """Propriétés de contacts désignés par leur identifiant, indexées par identifiant.
+
+        Un contact inconnu de HubSpot (supprimé, fusionné) est simplement absent du résultat.
+        """
+        return await self._lire_contacts(ids, proprietes) if ids else {}
 
     # ------------------------------------------------------------------ interne
 

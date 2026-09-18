@@ -49,7 +49,7 @@ from app.core.errors import (
     AppError,
     not_found,
 )
-from app.integrations.drive import DriveClient
+from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, Incoherence
 from app.services import audit, creation_etude, etudes, etudes_json, incoherences
@@ -250,13 +250,18 @@ async def _suivre_sur_drive(
     db: Session, drive: DriveClient | None, *, etude: Etude, avant: _Identite
 ) -> str | None:
     """Renomme le dossier Drive de l'étude. Sans document, il n'existe pas : Drive n'est pas
-    sollicité, et l'alignement ne dépend pas de sa disponibilité."""
+    sollicité, et l'alignement ne dépend pas de sa disponibilité.
+
+    Par le client **partagé** (`client_drive_partage`), celui des imports : c'est son cache de
+    dossiers que le renommage doit mettre à jour. Renommé par un client à part, le dossier
+    resterait connu de ce cache sous son ancien nom, et une nouvelle étude reprenant
+    l'identifiant libéré verserait ses documents dans le dossier d'une autre."""
     nb_documents = db.scalar(
         select(func.count()).select_from(Document).where(Document.etude_id == etude.id)
     )
     if not nb_documents:
         return None
-    return await (drive or DriveClient()).renommer_dossier_etude(
+    return await (drive or client_drive_partage()).renommer_dossier_etude(
         ancien_numero=avant.numero,
         ancien_type=avant.type_contrat,
         nouveau_numero=etude.numero,

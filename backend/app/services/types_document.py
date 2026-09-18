@@ -17,7 +17,10 @@ Trois invariants tiennent tout le module :
   refuserait la suppression même par SQL direct (`DATABASE.md` §4.3) : l'historique des
   documents déjà classés reste lisible ;
 - toute modification est journalisée (`type.modification`, NFR-04), y compris l'édition des
-  balises — c'est la même surface d'administration.
+  balises — c'est la même surface d'administration ;
+- un template associé est **un fichier de `ETIC Docs/Templates`** (ADM-03, INT-03), vérifié
+  dans le Drive partagé avant toute écriture — jamais un identifiant libre que la génération
+  du Lot 2 découvrirait invalide bien après la saisie.
 
 Le Lot 1 ne stocke que la **définition** des balises ; leur résolution vers le contexte
 GEN-01 relève du Lot 2 (§8.3). Rien ici n'anticipe cette sémantique.
@@ -34,7 +37,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.auth.deps import Principal
 from app.core.db import conflit_si_doublon
-from app.core.errors import invalid_request, not_found
+from app.core.errors import CODE_VALIDATION_ERROR, AppError, invalid_request, not_found
+from app.integrations.drive import MIME_DOSSIER, DriveClient, client_drive_partage
 from app.models import Balise, TypeDocument
 from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
 from app.services import audit
@@ -58,6 +62,61 @@ def _normaliser_code(code: str) -> str:
     if not normalise:
         raise invalid_request("Le code d'un type de document ne peut pas être vide.", code=code)
     return normalise
+
+
+def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
+    """`422` sur le champ `template_drive_file_id`, dans la forme des erreurs de validation.
+
+    Même code et même enveloppe (`details.errors[].loc/type/msg`) que le rejet d'un corps
+    invalide : l'écran signale le champ fautif sans traitement particulier.
+    """
+    return AppError(
+        CODE_VALIDATION_ERROR,
+        message,
+        422,
+        {
+            "errors": [{"loc": ["body", "template_drive_file_id"], "type": raison, "msg": message}],
+            "template_drive_file_id": file_id,
+        },
+    )
+
+
+async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -> None:
+    """Vérifie qu'un template est un fichier utilisable de `ETIC Docs/Templates` (ADM-03).
+
+    Refus `422` explicite si le fichier est inconnu du Drive partagé (identifiant faux, ou
+    hors de portée du compte de service, INT-05), à la corbeille, s'il s'agit d'un dossier,
+    ou s'il n'est pas **directement** dans `Templates` — l'emplacement que le cahier donne aux
+    templates (ADM-03, INT-03, glossaire). Le dossier `Templates` est créé s'il n'existe pas :
+    il fait partie de l'arborescence imposée. Drive indisponible : `IntegrationError`, donc
+    `502 service=drive` (NFR-06), comme ailleurs.
+    """
+    client = drive or client_drive_partage()
+    fichier = await client.fichier(file_id)
+    if fichier is None:
+        raise _template_refuse(
+            "Template introuvable dans le Drive partagé « ETIC Docs » : vérifiez l'identifiant.",
+            raison="template_introuvable",
+            file_id=file_id,
+        )
+    if fichier.corbeille:
+        raise _template_refuse(
+            "Ce template est dans la corbeille du Drive : restaurez-le ou choisissez-en un autre.",
+            raison="template_a_la_corbeille",
+            file_id=file_id,
+        )
+    if fichier.mime_type == MIME_DOSSIER:
+        raise _template_refuse(
+            "Cet identifiant désigne un dossier : un template est un fichier.",
+            raison="template_n_est_pas_un_fichier",
+            file_id=file_id,
+        )
+    if await client.dossier_templates() not in fichier.parents:
+        raise _template_refuse(
+            "Un template doit être rangé dans le dossier « Templates » du Drive « ETIC Docs ».",
+            raison="template_hors_dossier_templates",
+            file_id=file_id,
+        )
 
 
 def _journaliser(
@@ -116,18 +175,22 @@ def chercher_par_code(db: Session, code: str) -> TypeDocument | None:
     ).scalar_one_or_none()
 
 
-def creer(
+async def creer(
     db: Session,
     *,
     donnees: TypeDocumentCreationIn,
     principal: Principal,
+    drive: DriveClient | None = None,
     request: Any = None,
 ) -> TypeDocument:
     """Crée un type de document (ADM-03).
 
-    Séquence : permission (garde du routeur) → écriture en transaction → audit. Le doublon
-    de code est refusé en `409` par `conflit_si_doublon`, jamais en `500`.
+    Séquence : permission (garde du routeur) → vérification du template dans Drive, s'il y en
+    a un → écriture en transaction → audit. Le doublon de code est refusé en `409` par
+    `conflit_si_doublon`, jamais en `500`.
     """
+    if donnees.template_drive_file_id:
+        await verifier_template(donnees.template_drive_file_id, drive=drive)
     type_document = TypeDocument(
         code=_normaliser_code(donnees.code),
         libelle=donnees.libelle,
@@ -152,12 +215,13 @@ def creer(
     return type_document
 
 
-def modifier(
+async def modifier(
     db: Session,
     *,
     type_document_id: int,
     donnees: TypeDocumentMajIn,
     principal: Principal,
+    drive: DriveClient | None = None,
     request: Any = None,
 ) -> TypeDocument:
     """Modifie un type de document, dont sa désactivation logique (ADM-03).
@@ -170,6 +234,10 @@ def modifier(
     `code` n'est pas modifiable (absent du schéma d'entrée) : le changer romprait la lecture
     des documents déjà classés, qui désignent leur type par son code dans l'explorateur et
     la carte.
+
+    Le template n'est vérifié dans Drive que s'il **change** : l'écran renvoie tout le
+    formulaire, et renommer un type ne doit ni dépendre de la disponibilité de Drive ni
+    échouer parce qu'un template déjà associé a été déplacé depuis.
     """
     type_document = obtenir(db, type_document_id)
     champs = donnees.model_dump(exclude_unset=True)
@@ -177,6 +245,9 @@ def modifier(
         raise invalid_request("Aucune modification demandée.", type_document_id=type_document_id)
 
     avant = {champ: getattr(type_document, champ) for champ in champs}
+    template = champs.get("template_drive_file_id")
+    if template and template != avant["template_drive_file_id"]:
+        await verifier_template(template, drive=drive)
     modifies = sorted(champ for champ, valeur in champs.items() if avant[champ] != valeur)
     for champ, valeur in champs.items():
         setattr(type_document, champ, valeur)

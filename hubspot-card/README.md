@@ -121,16 +121,21 @@ données**. Quatre écarts séparaient la carte de son API ; tous sont corrigés
 4. **contrat** — `api/types.ts` décrivait des champs que l'API n'a jamais servis (fraîcheur,
    intervenants, familles de documents). Le miroir est aligné et tenu par un test de contrat.
 
+Un cinquième écart, côté backend, est la **cause probable du blocage actuel** : la vérification
+de la signature v3 ne décodait pas l'URI comme HubSpot le fait avant de signer (voir « Signature
+v3 : l'URI signée est décodée » ci-dessous). Son correctif est en cours dans le dépôt ; il faut le
+**redéployer avant de revérifier la chaîne de données**.
+
 **Création d'étude et incohérences (cahier §5.1.1)** : l'état vide (HUB-06) porte le bouton
 **« Créer l'étude »** pour un gestionnaire — la carte n'envoie que l'identifiant de la transaction,
 le serveur lit le nom et le type de contrat dans HubSpot et crée au besoin la convention cadre d'un
 bon de commande. Une incohérence entre l'étude et sa transaction (identifiant en double, transaction
 renommée, type de contrat contradictoire) s'affiche en bandeau d'erreur : la carte reste lisible,
 ses actions d'écriture disparaissent, et le bandeau s'efface au rechargement qui suit la correction
-dans HubSpot. Aucune renumérotation n'est proposée, ni ici ni dans l'admin. Quand HubSpot est déjà juste,
-le serveur propose sous le bandeau une correction (`correction` du contexte) : renuméroter l'étude,
-changer son type, ou la rattacher à cette transaction — bouton libellé par le serveur, visible avec
-`eticdocs.write`.
+dans HubSpot. Rien n'est jamais corrigé sans action de l'utilisateur : quand HubSpot est déjà juste,
+le serveur propose sous le bandeau une correction (`correction` du contexte) — renuméroter l'étude,
+changer son type, ou la rattacher à cette transaction —, bouton libellé par le serveur, visible avec
+`eticdocs.write`. L'étude reprend alors ce que porte HubSpot ; elle ne le contredit jamais.
 
 **Depuis** : « Rafraîchir la synchro » (HUB-04) n'est plus un stub — elle resynchronise réellement
 le bloc Personnes depuis HubSpot et met la fraîcheur à jour (MET-09). Un renommage de la transaction
@@ -149,29 +154,67 @@ Le tableau ci-dessous le traduit en cause et en correction.
 
 | Titre affiché par la carte | Code backend | Cause | Correction |
 |---|---|---|---|
-| **Session non reconnue** | `unauthenticated`, `details.raison = signature_absente` / `signature_invalide` / `horodatage_*` | **Signature v3 rejetée.** `HUBSPOT_APP_SECRET` absent ou faux côté backend (c'est le **secret client** de l'app privée, pas le jeton d'accès), ou reverse proxy qui n'écrase pas `X-Forwarded-Proto` / `X-Forwarded-Host` — l'URI reconstruite diffère alors de l'URI signée. | Action humaine n°2 ; pour le proxy, `INTEGRATIONS.md` §1.3. |
+| **Session non reconnue** | `unauthenticated`, `details.raison = signature_absente` / `signature_invalide` / `horodatage_*` | **Signature v3 rejetée.** Backend qui ne décode pas l'URI avant de la signer (ci-dessous — cause probable de l'état actuel), `HUBSPOT_APP_SECRET` absent ou faux côté backend (c'est le **secret client** de l'app privée, pas le jeton d'accès), ou reverse proxy qui n'écrase pas `X-Forwarded-Proto` / `X-Forwarded-Host` — l'URI reconstruite diffère alors de l'URI signée. | Redéployer le backend corrigé ; action humaine n°2 ; pour le proxy, `INTEGRATIONS.md` §1.3. |
 | **Session non reconnue** | `unauthenticated`, `details.raison = identite_hubspot_absente` | **Signature valide, identité introuvable.** Le backend lit `userId` / `portalId` / `userEmail` dans la query string ; un backend antérieur au 2026-09-06 cherchait `hubspot_user_id`. | Redéployer un backend à jour. Ne **jamais** ajouter de repli sur un en-tête ou sur le corps (`INTEGRATIONS.md` §1.4). |
-| **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
+| **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). Le message affiché est neutre ; la cause technique est dans les traces (ci-dessous). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
+| **ETIC Docs indisponible** | `internal_error`, `rate_limited` | Erreur interne du backend, ou trop de requêtes simultanées. | Logs du conteneur `api` ; réessayer. |
 | **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte (voir « Liage de compte » ci-dessous). |
+| **Liaison de compte à revoir** | `account_link_stale` (409) | La liaison désigne un membre qu'ETIC Members ne connaît plus (supprimé). Ni une panne — la carte ne propose pas de réessayer — ni un liage à faire : un nouveau liage est refusé tant que l'ancienne liaison existe. La carte invite à écrire au contact de support de l'app. | Un administrateur ETIC Docs retire la liaison orpheline ; l'utilisateur refait ensuite le liage depuis la carte. |
 | **Compte ETIC Members désactivé** / **Compte ancien membre** | `account_disabled`, `account_alumni` | Le compte lié est `disabled` ou `alumni` dans l'annuaire : ETIC Docs n'applique aucun droit à un compte inactif (AUTH-06). | Statut du membre, côté ETIC Members. |
 | **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` (lecture) ou `eticdocs.write` (création, resynchronisation). | Droits côté ETIC Members (AUTH-06). |
 | **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. | Renommer la transaction (« 0421 - … »). |
-| **Écart de numéro d'étude** | `study_number_mismatch` | MET-15 — la transaction a été renommée. | Administrateur ETIC Docs ; jamais corrigé automatiquement. |
+| **Transaction renommée** | `study_number_mismatch` ; bandeau d'incohérence `numero_divergent` | MET-15 — la transaction a été renommée et ne désigne plus l'identifiant de l'étude. | Si HubSpot est juste : bouton de correction sous le bandeau (renuméroter l'étude, `eticdocs.write`). Sinon : corriger le nom de la transaction dans HubSpot, puis recharger. Jamais corrigé sans action de l'utilisateur. |
+| **Opération refusée** | `conflict`, `invalid_request`, `validation_error`, `json_schema_invalid`, `invalid_status_transition`, `payload_too_large` | Refus du serveur sans écran dédié : la carte affiche le message rédigé par le serveur et invite à écrire au support s'il persiste. La carte n'envoyant que l'identifiant de la transaction, ces refus signalent un état inattendu des données. | Lire `error.message` et `error.details` dans les logs du conteneur `api`. |
+
+**États sans erreur, mais sans action.** Sur une transaction sans étude, l'état « Aucune étude
+ETIC Docs » dit pourquoi le bouton « Créer l'étude » manque :
+
+| Texte affiché | Cause | Conduite |
+|---|---|---|
+| « La création d'une étude est réservée aux gestionnaires ETIC Docs. » | Le compte lié n'a pas `eticdocs.write`. | Droits côté ETIC Members. |
+| « La création est suspendue tant que l'incohérence signalée ci-dessus n'est pas levée… » | Le compte a `eticdocs.write`, mais une incohérence est ouverte (identifiant déjà attribué, type contradictoire) : aucune écriture tant qu'elle court. | Appliquer la correction proposée si elle est affichée, sinon corriger la transaction dans HubSpot et recharger. |
+
+**Liste de documents incomplète.** La carte reçoit au plus 200 documents, les plus récents
+(`documents.tronque` et `documents.total` dans la réponse). Au-delà, un avis dit combien sont
+affichés sur combien, avec un lien vers l'étude dans l'admin pour un compte `eticdocs.manage`.
+
+### Signature v3 : l'URI signée est décodée
+
+HubSpot calcule la signature v3 sur l'URI **après avoir décodé** certains caractères
+percent-encodés : `%3A` `%2F` `%3F` `%40` `%21` `%24` `%27` `%28` `%29` `%2A` `%2C` `%3B`
+(documentation HubSpot « Validating requests »). Le backend doit appliquer le même décodage
+avant de recalculer la signature. Or `hubspot.fetch()` ajoute `userEmail=…%40etic-insa.com` à
+**chaque** appel : un backend qui signe la query string brute rejette donc toutes les requêtes de
+la carte, liage compris, en `401 signature_invalide`. C'est la **cause probable** de la ligne
+« Chaîne de données » ⛔ ci-dessus.
+
+Le correctif est en cours côté backend (`app/auth/hubspot_signature.py`). **Le redéployer avant
+de revérifier la chaîne de données** : tant qu'il n'est pas en production, une « Session non
+reconnue » ne dit rien des autres causes du tableau.
 
 ### Liage de compte (AUTH-05) — ce qui se passe réellement
 
 Une requête de carte et une session de navigateur ne se rencontrent jamais : `hubspot.fetch()`
 est relayé par les serveurs de HubSpot, **sans cookie**. Le liage passe donc par un jeton :
 
-1. l'écran de liage demande un lien au backend (`POST /carte/liaison/demarrer`, **signé**) : le
-   jeton rendu scelle l'identité HubSpot que la signature vient d'établir ;
-2. l'utilisateur ouvre ce lien **dans un onglet** — le SSO n'est pas embarquable en iframe ;
-3. au retour du SSO, le backend tient enfin les deux moitiés et écrit la liaison, puis affiche
-   une page « Compte lié » ;
-4. de retour sur la fiche, « J'ai lié mon compte » recharge la carte. C'est le backend qui dit
-   si le liage a pris — la carte ne le suppose jamais.
+1. l'écran de liage (`EtatLiageRequis.tsx`) demande un lien au backend
+   (`POST /carte/liaison/demarrer`, **signé**). Le backend enregistre l'identité HubSpot que la
+   signature vient d'établir — identifiant et e-mail HubSpot — et rend un lien dont le jeton ne
+   porte qu'un nonce : rien de personnel dans l'URL ;
+2. l'utilisateur ouvre ce lien **dans un onglet** (`Link` externe) — le SSO n'est pas
+   embarquable en iframe. L'ouverture consomme le jeton : il ne sert qu'une fois, garanti par
+   la base ;
+3. au retour du SSO, l'onglet affiche une **page de confirmation** : l'utilisateur HubSpot à
+   lier (son e-mail, l'identifiant en complément) et le compte ETIC Members connecté. **Rien
+   n'est lié** avant le bouton « Lier » ; « Annuler » abandonne. Ne confirmer que si l'on vient
+   de lancer le liage soi-même : un lien transmis par quelqu'un d'autre lierait **son** compte
+   HubSpot au vôtre ;
+4. après « Lier », l'onglet affiche « Compte lié » ; de retour sur la fiche, « J'ai lié mon
+   compte » recharge la carte. C'est le backend qui dit si le liage a pris — la carte ne le
+   suppose jamais.
 
-Le jeton vaut 15 minutes et ne sert qu'une fois. Un lien périmé se remplace en rouvrant la fiche.
+Le lien vaut 5 minutes et ne sert qu'une fois ; la page de confirmation reste valable
+10 minutes. Un lien périmé ou déjà ouvert se remplace en rouvrant la fiche.
 
 ### Où lire la cause technique
 
@@ -249,7 +292,7 @@ hubspot-card/
         SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lot 2)
         EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
         ListeDocuments.tsx              # table partagée HUB-01 / HUB-02
-        EtatLiageRequis.tsx             # popup SSO (AUTH-05)
+        EtatLiageRequis.tsx             # liage SSO dans un onglet (AUTH-05)
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
       sections/
         SectionDocumentsEtude.tsx       # HUB-01
@@ -306,7 +349,7 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 
 | Ce que fait la carte | Exemple à consulter | Ce qu'il apporte |
 |---|---|---|
-| **AUTH-05** — popup SSO de liage (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` | L'usage de référence d'`openIframeModal` : `uri`, `height`, `width`, `title`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe**. À vérifier sur la page de login ETIC Members. |
+| **AUTH-05** — liage SSO dans un onglet (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` — **contre-exemple** | L'usage de référence d'`openIframeModal`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe** : c'est le cas du SSO ETIC Members (`frame-ancestors 'none'`, Google, session en `localStorage`). La carte ouvre donc le lien de liage dans un onglet (`Link` externe) et n'utilise pas `openIframeModal`. |
 | **HUB-01 / HUB-02** — tables de documents (`components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
 | **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
@@ -348,11 +391,13 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
 | **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact | `sections/SectionIntervenants.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
-| **HUB-05** « Ouvrir l'admin » → `docs.etic-insa.com/etudes/{id}`, masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`peutOuvrirAdmin`), `hooks/useCarte.ts` (`peutAdministrer`), `config.ts` |
+| **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine), masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx`, `hooks/useCarte.ts` (`peutAdministrer`) |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
 | **MET-14** Nom de transaction non conforme (`invalid_deal_name`) | `components/erreurs.tsx` |
-| **MET-15** Écart de numéro (`study_number_mismatch`), sans renumérotation | `components/erreurs.tsx`, `EticDocsCard.tsx` |
-| **AUTH-05** Popup SSO de liage (`account_link_required`) | `components/EtatLiageRequis.tsx` |
+| **MET-15** Transaction renommée (`study_number_mismatch`) : correction proposée si HubSpot est juste, jamais appliquée sans action de l'utilisateur | `components/erreurs.tsx`, `components/BandeauIncoherences.tsx`, `EticDocsCard.tsx` |
+| **AUTH-06** Liaison orpheline (`account_link_stale`) : écran dédié, contact de support | `components/erreurs.tsx`, `config.ts` (`CONTACT_SUPPORT`) |
+| Liste de documents bornée : avis explicite, lien vers l'admin (`manage`) | `components/AvisDocumentsTronques.tsx` |
+| **AUTH-05** Liage SSO dans un onglet, confirmé sur une page du backend (`account_link_required`) | `components/EtatLiageRequis.tsx` |
 | **AUTH-06** Masquage cosmétique des actions d'écriture | `hooks/useCarte.ts` (`peutEcrire`) |
 | **NFR-06** État dégradé lisible, jamais d'écran vide | `components/erreurs.tsx` |
 | **NFR-06** Pannes tracées pour le diagnostic (`logger` du SDK) | `api/client.ts`, `hooks/useCarte.ts` |
@@ -408,14 +453,14 @@ traitées comme des **préfixes** ; les jokers ne sont pas supportés et `localh
 ```json
 "permittedUrls": {
   "fetch":  ["https://docs.etic-insa.com/api/v1/carte/"],
-  "iframe": ["https://docs.etic-insa.com/api/v1/auth/", "https://admin.etic-insa.com/"],
+  "iframe": [],
   "img":    []
 }
 ```
 
-`iframe` est requis par la popup SSO d'AUTH-05 (`openIframeModal`). Le domaine ETIC Members
-(`admin.etic-insa.com`) y est déclaré **par prudence**, la documentation HubSpot ne précisant pas
-si la vérification porte aussi sur les redirections. **À confirmer** au premier test de liage.
+`iframe` est vide : la carte n'ouvre aucune iframe. Le liage d'AUTH-05 passe par un onglet du
+navigateur (`Link` externe), que `permittedUrls` ne contrôle pas — le SSO ETIC Members refuse
+d'être embarqué, et `openIframeModal` n'aurait affiché qu'une page vide.
 
 > Ces URL doivent rester **strictement cohérentes** avec `src/app/cards/config.ts`. Toute
 > modification de l'une impose la modification de l'autre **dans le même commit**.
@@ -440,8 +485,8 @@ prochain geste est le **redéploiement du backend** portant la correction d'iden
 | 5 | Vérifier les **libellés d'association** du portail (§5.2) : `signataire` (= Client), `intervenant`, `signataire_decideur` (= Signataire), `payeur`. | ⬜ | ⚠ Noms internes trompeurs ; une confusion enverrait les documents contractuels au mauvais contact. |
 | 6 | Vérifier la **convention de nommage** des transactions existantes (4 chiffres en tête). | ⬜ | Risque 14.7, MET-14 — une transaction non conforme est refusée. |
 | 7 | Poser la carte dans les vues de transaction (étape 7 ci-dessus). | ✅ | La carte n'apparaît pas d'elle-même. Posée en **colonne de droite**. |
-| 8 | Vérifier le format du lien de fiche contact généré (`/contacts/{portalId}/record/0-1/{id}`). | ⬜ | HUB-03 — HubSpot a fait évoluer ce format. |
-| 9 | Vérifier que **`responsable.dsi@etic-insa.com`** est bien l'adresse à afficher aux utilisateurs de l'app, et qu'elle est relevée. | ⬜ | C'est le seul contact que voit un administrateur du portail en cas de problème avec la carte. Déclaré dans `app-hsmeta.json` (`config.support.supportEmail`). |
+| 8 | Vérifier le format du lien de fiche contact généré (`/contacts/{portalId}/record/0-1/{id}`). | ⬜ | HUB-03 — c'est le format actuel documenté par HubSpot (l'ancien était `/contacts/{portalId}/contact/{id}`) ; reste à le constater sur le portail ETIC. |
+| 9 | Vérifier que **`responsable.dsi@etic-insa.com`** est bien l'adresse à afficher aux utilisateurs de l'app, et qu'elle est relevée. | ⬜ | C'est le seul contact que voit un administrateur du portail en cas de problème avec la carte. Déclaré dans `app-hsmeta.json` (`config.support.supportEmail`) **et** affiché par la carte (`config.ts`, `CONTACT_SUPPORT` : liaison à revoir, refus persistant) — les deux se modifient ensemble. |
 
 **Contact de support déclaré** — `src/app/app-hsmeta.json` :
 
@@ -518,7 +563,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
 | Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (§5.1.1), `lien_admin` (HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
-| Documents référencés | champ `documents` du contexte ; `GET /api/v1/carte/documents?hubspot_deal_id=` en repli si le backend ne l'embarque pas | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** |
+| Documents référencés | champ `documents` du contexte ; `GET /api/v1/carte/documents?hubspot_deal_id=` en repli si le backend ne l'embarque pas | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; `tronque` et `total` quand la liste est bornée |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur`, `payload` — appliqués tels quels, sans relire le contexte |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | statut seulement — le contexte est relu |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/aligner-etude` · `POST /api/v1/carte/rattacher-etude` | statut seulement — le contexte est relu ; route choisie par `correction.action` |
@@ -526,9 +571,15 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée
 séparément et ne peut pas dériver ses types comme le fait l'admin web. Un miroir dérive — c'est
-arrivé, sans qu'aucune suite ne le signale. Le garde-fou vit côté backend,
-`tests/test_contrat_carte.py` : il échoue si un champ lu ici disparaît du contrat. Les deux
-fichiers se modifient **dans le même commit**.
+arrivé deux fois, sans qu'aucune suite ne le signale (champs jamais servis, puis `lien_admin`
+servi mais ignoré). Le garde-fou vit côté backend, `tests/test_contrat_carte.py`, et **lit les
+sources de la carte** : `api/client.ts` (routes, méthodes, paramètres de requête, corps),
+`api/types.ts` (chaque champ confronté au schéma OpenAPI de la réponse : présence, nullabilité,
+type de base), `components/erreurs.tsx` (chaque code du backend a un écran ou un repli déclaré),
+`config.ts` et `app-hsmeta.json` (base des appels dans `permittedUrls.fetch`). Il échoue aussi
+sur un champ déclaré dans `types.ts` et lu nulle part. Toute modification de ces fichiers se
+vérifie par `python -m pytest -q tests/test_contrat_carte.py` depuis `backend/`, dans le même
+commit.
 
 HubSpot relaie ces requêtes depuis ses serveurs, y appose la **signature v3**
 (`X-HubSpot-Signature-v3`, `X-HubSpot-Request-Timestamp`) et l'identité de l'utilisateur

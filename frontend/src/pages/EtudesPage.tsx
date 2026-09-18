@@ -15,14 +15,14 @@ import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { useColonnes } from "../hooks/useColonnes";
-import { useCreerEtude, useEtudes } from "../hooks/useEtudes";
-import { useParametresListe } from "../hooks/useParametresListe";
+import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
 import type { FiltresEtudes } from "../api/etudes";
-import type { Etude, TriEtudes, TypeContrat } from "../types/api";
+import type { Etude, IntervenantConnu, TriEtudes, TypeContrat } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriEtudes[] = [
@@ -97,6 +97,22 @@ const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
 const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "hubspot_deal_id", "created_at"];
 
+/** Une date de l'URL n'est envoyée que bien formée (`AAAA-MM-JJ`) : une valeur retouchée à
+ *  la main reviendrait en 422, et le champ de date l'afficherait vide. */
+const MOTIF_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+function dateUrl(valeur: string | null): string {
+  return valeur !== null && MOTIF_DATE.test(valeur) ? valeur : "";
+}
+
+/** Paramètres d'URL des filtres sur le JSON d'étude — les noms du contrat. */
+const CLES_PERIODES = ["signature_du", "signature_au", "fin_etude_du", "fin_etude_au"] as const;
+type ClePeriode = (typeof CLES_PERIODES)[number];
+
+function libelleIntervenant(intervenant: IntervenantConnu): string {
+  return intervenant.nom ?? `Contact HubSpot ${intervenant.hubspot_contact_id}`;
+}
+
 /**
  * Études — une étude ↔ une transaction HubSpot (cahier §5.1, §5.1.1).
  *
@@ -117,14 +133,26 @@ export function EtudesPage() {
   const saisie = {
     type: (params.get("type_contrat") ?? "") as TypeContrat | "",
     recherche: params.get("recherche") ?? "",
+    intervenant: params.get("intervenant") ?? "",
+    periodes: Object.fromEntries(
+      CLES_PERIODES.map((cle) => [cle, dateUrl(params.get(cle))]),
+    ) as Record<ClePeriode, string>,
   };
   const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
     liste.definirFiltre("recherche", valeur),
   );
 
+  // Dates et intervenant portent sur le JSON d'étude, et s'appuient sur ses index : dates
+  // signées et de fin détenues par HubSpot, intervenant désigné par son identifiant de
+  // contact — choisi par son nom dans la liste, jamais saisi.
   const filtres: FiltresEtudes = {
     recherche: saisie.recherche === "" ? undefined : saisie.recherche,
     type_contrat: saisie.type === "" ? undefined : [saisie.type],
+    intervenant: saisie.intervenant === "" ? undefined : saisie.intervenant,
+    signature_du: saisie.periodes.signature_du || undefined,
+    signature_au: saisie.periodes.signature_au || undefined,
+    fin_etude_du: saisie.periodes.fin_etude_du || undefined,
+    fin_etude_au: saisie.periodes.fin_etude_au || undefined,
     tri: liste.tri,
     sens: liste.sens,
     limit: liste.limit,
@@ -132,6 +160,15 @@ export function EtudesPage() {
   };
 
   const etudes = useEtudes(filtres);
+  useRecadrerPage(liste, etudes.isPlaceholderData ? undefined : etudes.data);
+  const intervenants = useIntervenants();
+  const optionsIntervenants = intervenants.data?.items ?? [];
+  const nomsIndisponibles = (intervenants.data?.sources_indisponibles ?? []).length > 0;
+  // Un intervenant de l'URL absent de la liste (lien ancien, liste pas encore chargée ou
+  // indisponible) reste affiché : le menu ne doit pas dire « Tous » pendant qu'il filtre.
+  const intervenantHorsListe =
+    saisie.intervenant !== "" &&
+    !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
 
   const { preferences, basculer, reordonner } = useColonnes(
     "etudes",
@@ -148,7 +185,11 @@ export function EtudesPage() {
     naviguer(`/etudes/${etude.id}`);
   }
 
-  const filtresActifs = saisie.recherche !== "" || saisie.type !== "";
+  const filtresActifs =
+    saisie.recherche !== "" ||
+    saisie.type !== "" ||
+    saisie.intervenant !== "" ||
+    CLES_PERIODES.some((cle) => saisie.periodes[cle] !== "");
 
   function reinitialiser() {
     setRecherche("");
@@ -207,6 +248,51 @@ export function EtudesPage() {
                 )}
               </Field>
             </div>
+            <div className="w-56">
+              <Field libelle="Intervenant" invisible>
+                {(id) => (
+                  <Select
+                    id={id}
+                    value={saisie.intervenant}
+                    title={
+                      nomsIndisponibles
+                        ? "HubSpot n'a pas répondu : les intervenants sont listés sans leur nom."
+                        : undefined
+                    }
+                    onChange={(e) => liste.definirFiltre("intervenant", e.target.value)}
+                  >
+                    <option value="">Tous les intervenants</option>
+                    {optionsIntervenants.map((intervenant) => (
+                      <option
+                        key={intervenant.hubspot_contact_id}
+                        value={intervenant.hubspot_contact_id}
+                      >
+                        {libelleIntervenant(intervenant)} ({intervenant.nb_etudes})
+                      </option>
+                    ))}
+                    {intervenantHorsListe && (
+                      <option value={saisie.intervenant}>
+                        {`Contact HubSpot ${saisie.intervenant}`}
+                      </option>
+                    )}
+                  </Select>
+                )}
+              </Field>
+            </div>
+            <Periode
+              libelle="Signée"
+              du={saisie.periodes.signature_du}
+              au={saisie.periodes.signature_au}
+              onDu={(valeur) => liste.definirFiltre("signature_du", valeur)}
+              onAu={(valeur) => liste.definirFiltre("signature_au", valeur)}
+            />
+            <Periode
+              libelle="Fin d'étude"
+              du={saisie.periodes.fin_etude_du}
+              au={saisie.periodes.fin_etude_au}
+              onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
+              onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
+            />
             {filtresActifs && (
               <Button variante="discret" taille="sm" onClick={reinitialiser}>
                 Réinitialiser
@@ -231,7 +317,11 @@ export function EtudesPage() {
           vide={(etudes.data?.items.length ?? 0) === 0}
           onReessayer={() => void etudes.refetch()}
           titreVide={filtresActifs ? "Aucune étude pour ces filtres" : "Aucune étude enregistrée"}
-          descriptionVide="Une étude se crée depuis la carte HubSpot de sa transaction, ou ici à partir de l'identifiant de la transaction."
+          descriptionVide={
+            filtresActifs
+              ? "Les filtres de dates et d'intervenant ne retiennent que les études pour lesquelles ces informations sont connues."
+              : "Une étude se crée depuis la carte HubSpot de sa transaction, ou ici à partir de l'identifiant de la transaction."
+          }
           lignesSquelette={6}
         >
           <Table>
@@ -283,6 +373,63 @@ export function EtudesPage() {
 
       <ModaleCreation ouvert={creationOuverte} onFermer={() => setCreationOuverte(false)} />
     </>
+  );
+}
+
+/**
+ * Période d'une date du JSON d'étude, bornes incluses. Une borne seule suffit (« signée
+ * depuis le… »). Une période inversée est signalée : elle ne peut rien trouver.
+ */
+function Periode({
+  libelle,
+  du,
+  au,
+  onDu,
+  onAu,
+}: {
+  libelle: string;
+  du: string;
+  au: string;
+  onDu: (valeur: string) => void;
+  onAu: (valeur: string) => void;
+}) {
+  const inversee = du !== "" && au !== "" && du > au;
+  return (
+    <fieldset className="flex items-center gap-1.5">
+      <legend className="float-left mr-1 text-xs text-muted">{libelle}</legend>
+      <div className="w-36">
+        <Field libelle={`${libelle} du`} invisible>
+          {(id) => (
+            <Input
+              id={id}
+              type="date"
+              value={du}
+              max={au || undefined}
+              aria-invalid={inversee || undefined}
+              className={inversee ? "border-danger" : ""}
+              onChange={(e) => onDu(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+      <span className="text-xs text-muted">au</span>
+      <div className="w-36">
+        <Field libelle={`${libelle} au`} invisible>
+          {(id) => (
+            <Input
+              id={id}
+              type="date"
+              value={au}
+              min={du || undefined}
+              aria-invalid={inversee || undefined}
+              className={inversee ? "border-danger" : ""}
+              title={inversee ? "La fin de la période précède son début." : undefined}
+              onChange={(e) => onAu(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+    </fieldset>
   );
 }
 

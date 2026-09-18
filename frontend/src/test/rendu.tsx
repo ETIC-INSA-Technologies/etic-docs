@@ -22,7 +22,7 @@ import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { creerQueryClient } from "../lib/queryClient";
-import type { Me } from "../types/api";
+import type { Etude, EtudeJson, Me } from "../types/api";
 
 export const MEMBRE_MANAGE: Me = {
   membre_id: "m-1",
@@ -32,23 +32,31 @@ export const MEMBRE_MANAGE: Me = {
   origine: "admin",
 };
 
-/** Étude et JSON d'étude cohérents, pour les tests qui rendent la page d'une étude. */
+/** Étude et JSON d'étude cohérents, pour les tests qui rendent la page d'une étude.
+ *  `satisfies` les confronte au contrat généré : un champ ajouté ou renommé côté API
+ *  casse la compilation ici au lieu de laisser les tests tourner sur une forme périmée. */
 export const ETUDE = {
   id: 42,
   numero: "0421",
   hubspot_deal_id: "DEAL-0421",
   type_contrat: "CE",
+  titre: "Site vitrine",
   convention_cadre_id: null,
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
-};
+} satisfies Etude;
 
 export const JSON_ETUDE = {
   etude_id: 42,
   schema_version: 1,
   payload: {
     schema_version: 1,
-    etude: { numero: "0421", hubspot_deal_id: "DEAL-0421", type_contrat: "CE" },
+    etude: {
+      numero: "0421",
+      hubspot_deal_id: "DEAL-0421",
+      type_contrat: "CE",
+      titre: "Site vitrine",
+    },
     // Champs optionnels à `null`, comme le serveur les renvoie : un `model_dump`
     // Pydantic sérialise TOUS les champs, pas seulement ceux qui sont renseignés.
     synthese: { description: "Refonte du site", objectifs: null, limites: null },
@@ -70,7 +78,7 @@ export const JSON_ETUDE = {
     seuil_secondes: 86400,
   },
   updated_at: "2026-09-01T10:00:00Z",
-};
+} satisfies EtudeJson;
 
 export function reponseJson(corps: unknown, status = 200): Response {
   return new Response(JSON.stringify(corps), {

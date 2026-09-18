@@ -15,15 +15,15 @@ import { Skeleton } from "../components/Skeleton";
  * délibéré (ARCHITECTURE.md §5.1) : ne rien lire ici depuis l'URL, ne rien
  * stocker dans le navigateur.
  *
- * Cette page ne fait que constater la session fraîchement ouverte et rebasculer
- * vers la page demandée.
+ * Le backend n'y renvoie qu'en cas d'échec (`?error=<code>`) : une connexion
+ * réussie est redirigée directement vers le chemin demandé au login (`suivant`).
+ * Atteinte sans erreur, la page constate la session et ouvre les documents.
  */
 export function AuthCallbackPage() {
   const [params] = useSearchParams();
   const { me, chargement, rafraichir } = useAuth();
 
   const echec = params.get("error");
-  const retour = params.get("retour");
 
   useEffect(() => {
     if (!echec) rafraichir();
@@ -59,5 +59,5 @@ export function AuthCallbackPage() {
     );
   }
 
-  return <Navigate to={me ? (retour ?? "/documents") : "/login"} replace />;
+  return <Navigate to={me ? "/documents" : "/login"} replace />;
 }

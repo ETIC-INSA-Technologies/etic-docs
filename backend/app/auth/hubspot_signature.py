@@ -18,6 +18,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Final
@@ -111,8 +112,45 @@ def verifier_signature_v3(
         )
 
 
+#: Caractères que HubSpot **décode** dans l'URI avant de la signer (documentation éditeur
+#: « Validating requests », signature v3) — ceux-là et aucun autre : `%20`, `%25` ou `%2B`
+#: restent encodés. Clés en majuscules, l'encodage reçu étant comparé après `.upper()`.
+_DECODAGE_URI_SIGNEE: Final[dict[str, str]] = {
+    "%3A": ":",
+    "%2F": "/",
+    "%3F": "?",
+    "%40": "@",
+    "%21": "!",
+    "%24": "$",
+    "%27": "'",
+    "%28": "(",
+    "%29": ")",
+    "%2A": "*",
+    "%2C": ",",
+    "%3B": ";",
+}
+_MOTIF_ENCODAGE: Final = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def decoder_comme_hubspot(texte: str) -> str:
+    """Décode dans `texte` les seuls caractères que HubSpot décode avant de signer.
+
+    **Une seule passe** : un `%2540` reste `%2540` (le `%25` n'est pas décodé, et le résultat
+    d'un remplacement n'est jamais relu). Insensible à la casse : `%2f` vaut `%2F`.
+    """
+    return _MOTIF_ENCODAGE.sub(
+        lambda m: _DECODAGE_URI_SIGNEE.get(m.group(0).upper(), m.group(0)), texte
+    )
+
+
 def uri_signee(request: Request) -> str:
     """URL absolue telle que HubSpot l'a signée (schéma, hôte, chemin, query string).
+
+    HubSpot signe l'URI **après décodage** de `%3A %2F %3F %40 %21 %24 %27 %28 %29 %2A %2C
+    %3B` : la query string reçue — que `hubspot.fetch()` enrichit toujours de
+    `userEmail=…%40…` — est donc décodée de la même façon (`decoder_comme_hubspot`). Signer la
+    query brute rendait **toutes** les requêtes de la carte invalides. Le chemin, lui, arrive
+    déjà décodé par le serveur ASGI.
 
     Derrière le reverse proxy du VPS (`ARCHITECTURE.md` §12), l'application voit `http` et
     l'hôte interne : la reconstruction honore `X-Forwarded-Proto` / `X-Forwarded-Host`. Ces
@@ -127,7 +165,7 @@ def uri_signee(request: Request) -> str:
     )
     chemin = request.url.path
     if request.url.query:
-        chemin = f"{chemin}?{request.url.query}"
+        chemin = f"{chemin}?{decoder_comme_hubspot(request.url.query)}"
     return f"{protocole}://{hote}{chemin}"
 
 
@@ -192,7 +230,8 @@ class IdentiteHubSpot:
     hubspot_user_id: str
     portal_id: str | None = None
     #: E-mail HubSpot de l'utilisateur, utilisé **transitoirement** pour le rapprochement
-    #: automatique (AUTH-04) et **jamais persisté** (NFR-05).
+    #: automatique (AUTH-04), jamais persisté par lui (NFR-05). Seul le liage explicite le
+    #: garde, quelques minutes, pour sa page de confirmation (`jetons_liage`, AUTH-05).
     email: str | None = None
 
 

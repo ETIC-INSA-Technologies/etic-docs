@@ -15,6 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field
 FamilleDocument = Literal["contractuel", "tresorerie", "autre"]
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
 
+_DESCRIPTION_TEMPLATE = (
+    "Identifiant Drive d'un fichier du dossier « Templates » du Drive partagé « ETIC Docs », "
+    "vérifié à l'écriture (422 s'il est introuvable, à la corbeille ou rangé ailleurs)."
+)
+
 
 class BaliseOut(BaseModel):
     """Définition d'une balise de template (Lot 1 : définition seule, §8.3)."""
@@ -77,7 +82,9 @@ class TypeDocumentCreationIn(BaseModel):
     libelle: str = Field(min_length=1, max_length=200)
     famille: FamilleDocument
     role_destinataire: RoleMetier
-    template_drive_file_id: str | None = Field(default=None, max_length=128)
+    template_drive_file_id: str | None = Field(
+        default=None, max_length=128, description=_DESCRIPTION_TEMPLATE
+    )
 
 
 class TypeDocumentMajIn(BaseModel):
@@ -93,5 +100,7 @@ class TypeDocumentMajIn(BaseModel):
     libelle: str | None = Field(default=None, min_length=1, max_length=200)
     famille: FamilleDocument | None = None
     role_destinataire: RoleMetier | None = None
-    template_drive_file_id: str | None = Field(default=None, max_length=128)
+    template_drive_file_id: str | None = Field(
+        default=None, max_length=128, description=_DESCRIPTION_TEMPLATE
+    )
     actif: bool | None = None

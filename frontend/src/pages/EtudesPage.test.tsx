@@ -126,5 +126,157 @@ describe("page des études", () => {
 
     expect(await modale.findByText("Identifiant déjà attribué")).toBeDefined();
   });
+});
 
+const INTERVENANTS = {
+  items: [
+    { hubspot_contact_id: "102", nom: "Adam Durand", nb_etudes: 2 },
+    { hubspot_contact_id: "101", nom: "Zoé Martin", nb_etudes: 1 },
+  ],
+  sources_indisponibles: [],
+};
+
+/** Appels de la LISTE des études (pas ceux des options du filtre). */
+function appelsListe(simulation: { appels: { url: string }[] }) {
+  return simulation.appels
+    .map((appel) => appel.url)
+    .filter((url) => url.includes("/api/v1/etudes") && !url.includes("/intervenants"));
+}
+
+describe("filtres de dates et d'intervenant de la liste des études", () => {
+  it("relit les filtres de l'URL et les envoie tels que le contrat les nomme", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson(INTERVENANTS)],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    rendrePage(
+      <EtudesPage />,
+      "/etudes?signature_du=2026-01-01&signature_au=2026-06-30" +
+        "&fin_etude_au=2026-12-31&intervenant=101",
+    );
+
+    await screen.findByText("41171");
+    const url = new URL(appelsListe(simulation).at(-1) ?? "", "http://test");
+    expect(url.searchParams.get("signature_du")).toBe("2026-01-01");
+    expect(url.searchParams.get("signature_au")).toBe("2026-06-30");
+    expect(url.searchParams.get("fin_etude_au")).toBe("2026-12-31");
+    expect(url.searchParams.get("fin_etude_du")).toBeNull();
+    expect(url.searchParams.get("intervenant")).toBe("101");
+
+    expect((screen.getByLabelText("Signée du") as HTMLInputElement).value).toBe("2026-01-01");
+    expect((screen.getByLabelText("Fin d'étude au") as HTMLInputElement).value).toBe("2026-12-31");
+    // L'intervenant est montré par son nom, une fois la liste chargée.
+    await waitFor(() => {
+      const menu = screen.getByLabelText("Intervenant") as HTMLSelectElement;
+      expect(menu.value).toBe("101");
+      expect(menu.selectedOptions[0]?.textContent).toContain("Zoé Martin");
+    });
+    expect(screen.getByRole("button", { name: "Réinitialiser" })).toBeDefined();
+  });
+
+  it("choisit un intervenant par son nom et envoie son identifiant de contact", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson(INTERVENANTS)],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    const { router } = rendrePage(<EtudesPage />, "/etudes?offset=25");
+
+    await screen.findByRole("option", { name: /Adam Durand/ });
+    fireEvent.change(screen.getByLabelText("Intervenant"), { target: { value: "102" } });
+
+    await waitFor(() =>
+      expect(
+        appelsListe(simulation).some(
+          (url) => url.includes("intervenant=102") && !url.includes("offset=25"),
+        ),
+      ).toBe(true),
+    );
+    // Persisté dans l'URL, comme les autres filtres.
+    expect(router.state.location.search).toContain("intervenant=102");
+  });
+
+  it("pose une période de fin d'étude depuis les champs de date", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson(INTERVENANTS)],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    const { router } = rendrePage(<EtudesPage />, "/etudes");
+
+    await screen.findByText("41171");
+    fireEvent.change(screen.getByLabelText("Fin d'étude du"), { target: { value: "2026-09-01" } });
+
+    await waitFor(() =>
+      expect(appelsListe(simulation).some((url) => url.includes("fin_etude_du=2026-09-01"))).toBe(
+        true,
+      ),
+    );
+    expect(router.state.location.search).toContain("fin_etude_du=2026-09-01");
+  });
+
+  it("n'envoie pas une date mal formée retouchée dans l'URL", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson(INTERVENANTS)],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    rendrePage(<EtudesPage />, "/etudes?signature_du=01/09/2026");
+
+    await screen.findByText("41171");
+    expect(appelsListe(simulation).some((url) => url.includes("signature_du"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "Réinitialiser" })).toBeNull();
+  });
+
+  it("liste les intervenants sans nom quand HubSpot n'a pas répondu", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/api/v1/etudes/intervenants",
+        () =>
+          reponseJson({
+            items: [{ hubspot_contact_id: "101", nom: null, nb_etudes: 1 }],
+            sources_indisponibles: ["hubspot"],
+          }),
+      ],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    rendrePage(<EtudesPage />, "/etudes");
+
+    expect(await screen.findByRole("option", { name: /Contact HubSpot 101/ })).toBeDefined();
+    expect(screen.getByLabelText("Intervenant").getAttribute("title")).toMatch(/sans leur nom/);
+  });
+
+  it("montre l'intervenant filtré même absent de la liste des options", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson({ items: [], sources_indisponibles: [] })],
+      ["/api/v1/etudes", () => reponseJson(ETUDES)],
+    ]);
+    rendrePage(<EtudesPage />, "/etudes?intervenant=999");
+
+    await screen.findByText("41171");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Intervenant") as HTMLSelectElement).value).toBe("999"),
+    );
+  });
+
+  it("revient à la dernière page quand l'offset dépasse le total", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/etudes/intervenants", () => reponseJson(INTERVENANTS)],
+      [
+        "/api/v1/etudes",
+        (url) => {
+          const offset = Number(new URL(url, "http://test").searchParams.get("offset") ?? 0);
+          return reponseJson({
+            items: offset >= 30 ? [] : ETUDES.items,
+            total: 30,
+            limit: 25,
+            offset,
+          });
+        },
+      ],
+    ]);
+    rendrePage(<EtudesPage />, "/etudes?offset=100");
+
+    await waitFor(() =>
+      expect(appelsListe(simulation).some((url) => url.includes("offset=25"))).toBe(true),
+    );
+    expect(await screen.findByText("41171")).toBeDefined();
+  });
 });

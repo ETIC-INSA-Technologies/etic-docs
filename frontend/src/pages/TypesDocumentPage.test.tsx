@@ -116,4 +116,50 @@ describe("référentiel des types de documents", () => {
       ).toBe(true),
     );
   });
+
+  it("désactive l'enregistrement des balises une fois la liste enregistrée, même saisie sans espaces", async () => {
+    // Le serveur renvoie `cle = description` ; une saisie `cle=description`
+    // désigne la même balise et ne doit pas laisser « Enregistrer » actif.
+    let stockees: { cle: string; description: string | null; ordre: number }[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises",
+        (_url, init) => {
+          if (init?.method === "PUT") {
+            stockees = (JSON.parse(String(init.body)) as { balises: typeof stockees }).balises;
+          }
+          return reponseJson(
+            stockees.map((balise, index) => ({
+              ...balise,
+              id: index + 1,
+              type_document_id: 1,
+              created_at: "2026-08-15T00:00:00Z",
+            })),
+          );
+        },
+      ],
+      ...routes().slice(1),
+    ]);
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Balises" }));
+    const zone = await screen.findByLabelText("Balises du type");
+    const bouton = screen.getByRole("button", {
+      name: "Enregistrer les balises",
+    }) as HTMLButtonElement;
+    fireEvent.change(zone, { target: { value: "client_nom=Nom du client\nnumero_etude" } });
+    expect(bouton.disabled).toBe(false);
+    fireEvent.click(bouton);
+
+    expect(await screen.findByText("Balises enregistrées.")).toBeDefined();
+    expect(bouton.disabled).toBe(true);
+    expect(stockees).toEqual([
+      { cle: "client_nom", description: "Nom du client", ordre: 0 },
+      { cle: "numero_etude", description: null, ordre: 1 },
+    ]);
+
+    // Une vraie modification, elle, réactive le bouton.
+    fireEvent.change(zone, { target: { value: "client_nom=Autre\nnumero_etude" } });
+    expect(bouton.disabled).toBe(false);
+  });
 });

@@ -1,8 +1,12 @@
 """Gardes FastAPI d'ETIC Docs (AUTH-01 à AUTH-06).
 
-`require_permission` est la **dépendance de garde unique** : aucune route n'est jamais
-protégée « à la main » dans un handler. **Le serveur fait autorité, toujours** — les gardes
-côté interface sont cosmétiques.
+`require_permission` est la **dépendance de garde unique** des routes de l'admin : aucune
+n'y est protégée « à la main » dans un handler. **Une exception, délibérée** : les routes de la
+carte (`api/v1/carte.py`) sont gardées par `get_principal_carte` — qui porte la vérification de
+signature — puis contrôlent la permission par `_exiger(principal, …)` en tête de handler,
+pour ne pas vérifier la signature deux fois. Les deux formes sont contrôlées structurellement
+(`tests/test_auth_admin.py`). **Le serveur fait autorité, toujours** — les gardes côté
+interface sont cosmétiques.
 
 Deux origines d'identité, une seule notion de droits :
 
@@ -27,13 +31,12 @@ from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
 from fastapi import Depends
-from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.chronometrage import mesurer
 from app.core.config import get_settings
 from app.core.constants import IMPLICATIONS_PERMISSIONS
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
     CODE_ACCOUNT_DISABLED,
@@ -61,10 +64,6 @@ from .session import SessionOuverte
 
 logger = logging.getLogger(__name__)
 
-#: Session par requête (`core/db.py`), injectée sans valeur par défaut afin que les gardes
-#: restent appelables directement — `get_principal_carte(request, db)` — dans les tests.
-SessionDb = Annotated[Session, Depends(get_db)]
-
 MESSAGE_NON_AUTHENTIFIE: Final = "Authentification requise."
 MESSAGE_SESSION_EXPIREE: Final = "Votre session a expiré. Reconnectez-vous."
 MESSAGE_PERMISSION: Final = "Permission insuffisante."
@@ -76,7 +75,7 @@ MESSAGE_COMPTE_ALUMNI: Final = (
     "n'est plus ouvert."
 )
 
-#: En-têtes du mode `AUTH_MODE=mock` — **impossible en production** (`mode_mock_actif`).
+#: En-têtes du mode `AUTH_MODE=mock` — **impossible hors `dev`** (`mode_mock_actif`).
 EN_TETE_MOCK_MEMBRE: Final = "X-Mock-Membre-Id"
 EN_TETE_MOCK_EMAIL: Final = "X-Mock-Email"
 EN_TETE_MOCK_PERMISSIONS: Final = "X-Mock-Permissions"
@@ -89,18 +88,19 @@ _VRAI: Final = frozenset({"1", "true", "vrai", "yes", "oui", "on"})
 def mode_mock_actif() -> bool:
     """Vrai si `AUTH_MODE=mock` (`ARCHITECTURE.md` §3.2).
 
-    Second verrou derrière `check_startup_configuration` (NFR-01) : le mode `mock` est
-    **impossible en production**, y compris si la garde de démarrage était contournée (import
-    du module sans passer par le `lifespan`, par exemple). Il ne désactive jamais la
-    vérification de signature HubSpot — voir `hubspot_signature`.
+    Second verrou derrière `check_startup_configuration` (NFR-01), sur la **même règle**
+    (`Settings.mode_mock_interdit`) : le mode `mock` est **impossible hors `dev`** — `staging`
+    compris —, y compris si la garde de démarrage était contournée (import du module sans
+    passer par le `lifespan`, par exemple). Il ne désactive jamais la vérification de
+    signature HubSpot — voir `hubspot_signature`.
     """
     settings = get_settings()
     if settings.AUTH_MODE != "mock":
         return False
-    if settings.est_production:
+    if settings.mode_mock_interdit:
         raise RuntimeError(
-            "AUTH_MODE=mock est interdit avec APP_ENV=prod (NFR-01) : "
-            "aucun contournement d'authentification en production."
+            f"AUTH_MODE=mock est interdit avec APP_ENV={settings.APP_ENV} (NFR-01) : "
+            "aucun contournement d'authentification hors développement."
         )
     return True
 
@@ -177,7 +177,7 @@ def _principal_depuis_introspection(introspection: Introspection) -> Principal:
 
 
 # --------------------------------------------------------------------------------------
-# Mode mock — tests uniquement, impossible en production (NFR-01)
+# Mode mock — tests et poste de développement uniquement, impossible hors `dev` (NFR-01)
 # --------------------------------------------------------------------------------------
 
 
@@ -428,7 +428,7 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     1. vérification de la **signature v3** — avant tout traitement métier (NFR-01) ;
     2. extraction de l'identité HubSpot par le point unique du module de signature ;
     3. résolution de la liaison : liaison connue, sinon rapprochement automatique (AUTH-04),
-       sinon `account_link_required` (401) et la carte propose la popup SSO (AUTH-05) ;
+       sinon `account_link_required` (401) et la carte propose le liage SSO (AUTH-05) ;
     4. résolution des droits du **compte ETIC Members lié** (AUTH-06).
     """
     with mesurer(request, "signature"):

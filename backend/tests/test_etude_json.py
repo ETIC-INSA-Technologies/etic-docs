@@ -8,6 +8,7 @@ cas (relecture d'une version, payload non-objet).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -559,3 +560,158 @@ def test_met06_une_valeur_calculee_de_type_invalide_est_ignoree_et_non_rejetee(
     charge = reponse.json()["payload"]
     assert charge["totaux"] == {"prix_total": 1600.0, "nb_jeh_total": 4}
     assert charge["phases"][0]["prix_phase"] == 1600.0
+
+
+def test_met10_le_seuil_de_fraicheur_vient_des_parametres(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """`seuil.fraicheur_heures` (ADM-04) règle le seuil : il n'était lu nulle part, figé à 24 h."""
+    from datetime import UTC, datetime, timedelta
+
+    reglage = client.put(
+        "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 1}, headers=entetes_manage
+    )
+    assert reglage.status_code == 200, reglage.text
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _mettre(client, entetes_manage, etude.id, {})
+    db.expire_all()
+    ligne = _ligne(db, etude.id)
+    ligne.sync_at = datetime.now(UTC) - timedelta(hours=2)
+    db.commit()
+
+    fraicheur = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()[
+        "fraicheur"
+    ]
+
+    assert fraicheur["seuil_secondes"] == 3600
+    assert fraicheur["perimee"] is True
+
+
+def test_met10_sans_parametre_le_seuil_est_de_24_heures(client, entetes_manage, make_etude) -> None:
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
+
+    assert fraicheur["seuil_secondes"] == 24 * 3600
+
+
+def test_met10_un_seuil_illisible_en_base_retombe_sur_24_heures(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """Refusé à l'écriture par l'API ; une valeur écrite hors API ne doit rien casser."""
+    from app.models import Parametre
+
+    db.add(Parametre(cle="seuil.fraicheur_heures", valeur="vingt-quatre"))
+    db.commit()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
+
+    assert fraicheur["seuil_secondes"] == 24 * 3600
+
+
+# --- MET-07 : versionnement — un ajout optionnel reste en v1 -------------------------------
+
+#: JSON d'étude v1 **tel que l'écrivait la première version publiée** (`28170fb`) : ni
+#: `etude.type_contrat`, ni `etude.titre`, ni bloc `transaction`. Des lignes de cette forme
+#: existent en base ; la v1 actuelle doit les relire sans migration de données.
+PAYLOAD_V1_INITIAL: dict[str, Any] = {
+    "schema_version": 1,
+    "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+    "synthese": {"description": "Refonte", "objectifs": None, "limites": None},
+    "dates": {"signature": "2026-01-07", "fin_etude": "2026-03-31"},
+    "taux": {"frais_gestion": None, "eco_participation": None},
+    "phases": [
+        {
+            "numero": 1,
+            "titre": "Cadrage",
+            "description": None,
+            "nb_jeh": 4,
+            "prix_jeh": 400.0,
+            "prix_phase": 1600.0,
+            "date_debut": None,
+            "date_fin": None,
+        }
+    ],
+    "livrables": [],
+    "elements_client": [],
+    "totaux": {"prix_total": 1600.0, "nb_jeh_total": 4},
+    "personnes": {"intervenants": [{"hubspot_contact_id": "C-2"}], "clients": []},
+    "sync": {"updated_at": "2026-08-20T10:00:00+00:00", "source": "hubspot"},
+}
+
+#: Forme de `e015023` : `type_contrat` ajouté, pas encore `titre` ni `transaction`.
+PAYLOAD_V1_AVEC_TYPE: dict[str, Any] = {
+    **PAYLOAD_V1_INITIAL,
+    "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421", "type_contrat": "CE"},
+}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(PAYLOAD_V1_INITIAL, id="v1_initiale"),
+        pytest.param(PAYLOAD_V1_AVEC_TYPE, id="v1_avec_type_contrat"),
+    ],
+)
+def test_met07_un_json_v1_d_avant_les_ajouts_reste_lisible(payload: dict[str, Any]) -> None:
+    """Procédure amendée (`schemas/etude_json/__init__.py`) : un ajout **optionnel avec valeur
+    par défaut** reste dans la même version. Preuve : les payloads v1 écrits avant `titre` et
+    `transaction` se relisent, les nouveaux champs prenant leur défaut."""
+    modele = valider_payload(payload, version=1)
+
+    assert modele.etude.titre is None
+    assert modele.transaction.montant is None
+    assert modele.totaux.prix_total == 1600.0
+    assert payload_normalise(modele)["transaction"] == {
+        "montant": None,
+        "montant_frais_gestion": None,
+        "montant_eco_participation": None,
+    }
+
+
+def test_met07_un_json_v1_d_avant_les_ajouts_est_servi_et_editable(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """De bout en bout : une ligne ancienne est relue par l'API, puis réécrite sans migration."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    db.add(
+        EtudeJson(
+            etude_id=etude.id,
+            payload=PAYLOAD_V1_INITIAL,
+            schema_version=1,
+            sync_source="hubspot",
+            sync_at=datetime(2026, 8, 20, 10, tzinfo=UTC),
+        )
+    )
+    db.commit()
+
+    lecture = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
+    edition = _mettre(
+        client, entetes_manage, etude.id, {**lecture.json()["payload"], "livrables": []}
+    )
+
+    assert lecture.status_code == 200, lecture.text
+    assert lecture.json()["payload"]["transaction"]["montant"] is None
+    assert edition.status_code == 200, edition.text
+    assert _ligne(db, etude.id).payload["etude"]["type_contrat"] == "CE"
+
+
+def test_met07_les_champs_requis_de_la_v1_publiee_sont_figes() -> None:
+    """Garde-fou de la procédure : rendre un champ **requis** dans une version publiée casse
+    la relecture des payloads déjà écrits — c'est un changement cassant, qui impose une
+    nouvelle version. Ce test échoue si quelqu'un le fait en place."""
+    from app.schemas.etude_json import EtudeJsonV1, EtudeRef, Personne, Phase, SyncMeta
+
+    requis = {
+        modele.__name__: {nom for nom, champ in modele.model_fields.items() if champ.is_required()}
+        for modele in (EtudeJsonV1, EtudeRef, Phase, Personne, SyncMeta)
+    }
+
+    assert requis == {
+        "EtudeJsonV1": {"etude", "sync"},
+        "EtudeRef": {"numero", "hubspot_deal_id"},
+        "Phase": {"numero", "titre", "nb_jeh"},
+        "Personne": {"hubspot_contact_id"},
+        "SyncMeta": {"updated_at", "source"},
+    }

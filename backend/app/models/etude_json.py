@@ -50,10 +50,14 @@ class EtudeJson(TimestampMixin, Base):
     #: filtres et migrations de schéma sans parcourir les payloads (MET-07).
     schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False, index=True)
 
-    #: Provenance de la dernière écriture (MET-08).
+    #: Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le
+    #: JSON n'a été écrit que par une édition. Une édition conserve la valeur en place.
     sync_source: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
-    #: Horodatage de la dernière synchronisation ou édition (MET-08).
+    #: Horodatage de la dernière synchronisation HubSpot (MET-08, MET-10) — **pas** de la
+    #: dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données
+    #: HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute
+    #: synchronisation : il porte l'heure de cette création (`sync_source = 'admin'`).
     sync_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
 
     etude: Mapped[Etude] = relationship("Etude", back_populates="json_etude")

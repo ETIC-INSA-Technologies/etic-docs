@@ -65,6 +65,10 @@ ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
 # (`auth/hubspot_signature.py::uri_signee`), donc les falsifier ne peut que FAIRE ECHOUER une
 # verification, jamais la faire reussir. Le jour ou le proxy expose une IP stable, la restreindre
 # est une amelioration a faire.
+# Pas de `--no-access-log` : l'application n'a pas de log de requete propre, et le log d'acces
+# d'uvicorn est le seul qui dise quelle route a repondu quoi. `create_app()` le fait passer par le
+# formatter JSON de `app/core/logging.py`, qui en masque les valeurs de query string (`code` et
+# `state` du retour SSO, `userEmail` des appels de la carte) — en local comme dans cette image.
 CMD ["uvicorn", "app.main:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--forwarded-allow-ips", "*"]

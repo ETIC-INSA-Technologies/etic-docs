@@ -36,16 +36,64 @@ export interface paths {
          *     périmé — n'est même pas soumis à ETIC Members. L'échange présente le `code_verifier` PKCE
          *     mémorisé avec lui.
          *
-         *     Quand le SSO a été lancé depuis la carte HubSpot, c'est **ici** que le liage se conclut :
-         *     l'identité HubSpot déposée au login et le membre qui vient de s'authentifier sont enfin
-         *     connus au même endroit (AUTH-05). L'utilisateur est alors dans un onglet ouvert depuis
-         *     HubSpot : on lui rend une page de retour, pas une redirection vers l'admin. Le liage local
-         *     écrit, l'identifiant HubSpot est aussi inscrit chez ETIC Members avec le jeton du membre
-         *     (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne défait pas le liage local.
+         *     Quand le SSO a été lancé depuis la carte HubSpot, l'identité HubSpot déposée au login et
+         *     le membre qui vient de s'authentifier sont enfin connus au même endroit (AUTH-05). Rien
+         *     n'est lié pour autant : l'onglet affiche la **page de confirmation**, et seul son bouton
+         *     « Lier » (`POST /auth/liage/confirmer`) écrit la liaison.
          */
         get: operations["callback_api_v1_auth_callback_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/liage/annuler": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Annule le liage de compte demandé depuis la carte HubSpot
+         * @description Bouton « Annuler » de la page de confirmation : le liage en attente est oublié.
+         *
+         *     Sans jeton de confirmation : annuler ne donne rien à personne, et un liage oublié se
+         *     relance depuis la carte. La demande est supprimée — e-mail HubSpot compris ; la session
+         *     ETIC Docs ouverte par le SSO, elle, reste ouverte.
+         */
+        post: operations["annuler_liage_api_v1_auth_liage_annuler_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/liage/confirmer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirme le liage de compte demandé depuis la carte HubSpot
+         * @description Bouton « Lier » de la page de confirmation : **seul** point qui écrit la liaison.
+         *
+         *     Exige le jeton de confirmation de la page (anti-CSRF, en plus de `SameSite=Lax`) et la
+         *     session ouverte au callback : le membre lié est celui de cette session, jamais une valeur
+         *     du formulaire. Le liage local écrit, l'identifiant HubSpot est aussi inscrit chez ETIC
+         *     Members avec le jeton du membre (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne
+         *     défait pas le liage local.
+         */
+        post: operations["confirmer_liage_api_v1_auth_liage_confirmer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -64,8 +112,9 @@ export interface paths {
          * @description 302 vers ETIC Members avec un `state` anti-CSRF (AUTH-01).
          *
          *     `liage` est présent quand l'utilisateur arrive depuis la carte HubSpot : le jeton est
-         *     vérifié ici et l'identité HubSpot qu'il scelle est déposée dans la session, où le
-         *     callback ira la chercher une fois le membre connu (AUTH-05, `auth/liage_carte.py`).
+         *     vérifié et sa ligne **réclamée** ici — usage unique, garanti par la base —, et la référence
+         *     de cette ligne est déposée dans la session, où le callback ira la chercher une fois le
+         *     membre connu (AUTH-05, `auth/liage_carte.py`).
          */
         get: operations["login_api_v1_auth_login_get"];
         put?: never;
@@ -247,7 +296,8 @@ export interface paths {
          *     **Pas gardé par `get_principal_carte`** : cette garde lève `account_link_required` quand
          *     la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. La
          *     signature, elle, est vérifiée — c'est elle, et rien d'autre, qui fixe l'identité HubSpot
-         *     scellée dans le jeton (AUTH-03).
+         *     enregistrée côté serveur avec le jeton (table `jetons_liage`, AUTH-03) ; le jeton ne porte
+         *     qu'un nonce.
          *
          *     Aucune session n'est requise, et pour cause : une requête `hubspot.fetch()` est relayée
          *     par les serveurs de HubSpot et ne porte aucun cookie. C'est tout l'objet du jeton de
@@ -322,7 +372,8 @@ export interface paths {
         put?: never;
         /**
          * Importe un document et le rattache à une étude (ADM-02, multipart)
-         * @description Dépose le fichier dans `Etudes/ETUDE <numéro>` (INT-03) et le référence (INT-04).
+         * @description Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
+         *     `41171 - BC1` — et le référence (INT-04).
          *
          *     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
          *     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
@@ -386,6 +437,29 @@ export interface paths {
         };
         /** Exporte en masse les JSON d'étude (MET-12) */
         get: operations["exporter_json_api_v1_etudes_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/etudes/intervenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Intervenants cités par les JSON d'étude
+         * @description Options du filtre `intervenant` de la liste : identifiant de contact et nom HubSpot.
+         *
+         *     HubSpot indisponible, la liste est servie sans les noms et le signale dans
+         *     `sources_indisponibles` plutôt que d'échouer.
+         */
+        get: operations["lister_intervenants_api_v1_etudes_intervenants_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -508,7 +582,12 @@ export interface paths {
         /** Liste les paramètres applicatifs */
         get: operations["lister_parametres_api_v1_parametres_get"];
         put?: never;
-        post?: never;
+        /**
+         * Crée un paramètre, 409 si la clé existe déjà (ADM-04)
+         * @description Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
+         *     formée : 400 ; valeur non admise d'une clé connue : 422. Journalisée (NFR-04).
+         */
+        post: operations["creer_parametre_api_v1_parametres_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -526,7 +605,8 @@ export interface paths {
         /**
          * Crée ou met à jour un paramètre (ADM-04)
          * @description `PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
-         *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04).
+         *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04). Valeur non admise d'une clé
+         *     connue (`documents.statut_import_defaut`, `seuil.fraicheur_heures`) : 422.
          */
         put: operations["definir_parametre_api_v1_parametres__cle__put"];
         post?: never;
@@ -552,6 +632,9 @@ export interface paths {
         /**
          * Crée un type de document
          * @description Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
+         *
+         *     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
+         *     Drive indisponible → 502.
          */
         post: operations["creer_type_api_v1_types_document_post"];
         delete?: never;
@@ -580,7 +663,8 @@ export interface paths {
         /**
          * Modifie un type de document
          * @description Modification partielle (MET-05). La désactivation est logique (`actif=false`),
-         *     jamais une suppression — voir DATABASE.md §4.3.
+         *     jamais une suppression — voir DATABASE.md §4.3. Un nouveau template est vérifié comme à
+         *     la création.
          */
         patch: operations["modifier_type_api_v1_types_document__type_document_id__patch"];
         trace?: never;
@@ -624,6 +708,10 @@ export interface paths {
          *     Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
          *     Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
          *     L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
+         *
+         *     Route publique : ni environnement ni version dans la reponse. Les sondes de
+         *     `docker-compose.yml` et du `Dockerfile` ne lisent que le code HTTP ; la version reste
+         *     dans le journal de demarrage.
          */
         get: operations["health_health_get"];
         put?: never;
@@ -684,6 +772,14 @@ export interface components {
         BalisesRemplacementIn: {
             /** Balises */
             balises?: components["schemas"]["BaliseIn"][];
+        };
+        /** Body_confirmer_liage_api_v1_auth_liage_confirmer_post */
+        Body_confirmer_liage_api_v1_auth_liage_confirmer_post: {
+            /**
+             * Jeton Confirmation
+             * @description Jeton de la page de confirmation.
+             */
+            jeton_confirmation?: string | null;
         };
         /** Body_importer_document_api_v1_documents_post */
         Body_importer_document_api_v1_documents_post: {
@@ -767,6 +863,11 @@ export interface components {
             total: number;
             /** Tresorerie */
             tresorerie?: components["schemas"]["DocumentOut"][];
+            /**
+             * Tronque
+             * @default false
+             */
+            tronque: boolean;
         };
         /**
          * CarteLiageOut
@@ -1224,23 +1325,16 @@ export interface components {
         /**
          * HealthOut
          * @description Reponse de `GET /health` (DEP-01).
+         *
+         *     Sonde publique : rien d'autre que « vivant ». L'environnement et la version n'y figurent
+         *     pas — ils n'aident qu'a cibler une attaque, et aucune sonde ne les lit.
          */
         HealthOut: {
-            /**
-             * Env
-             * @description Environnement declare (`dev` | `staging` | `prod`).
-             */
-            env: string;
             /**
              * Status
              * @description `ok` lorsque le processus repond.
              */
             status: string;
-            /**
-             * Version
-             * @description Version de l'API.
-             */
-            version: string;
         };
         /**
          * IncoherenceOut
@@ -1281,6 +1375,28 @@ export interface components {
              * Format: date-time
              */
             verifiee_at: string;
+        };
+        /**
+         * IntervenantConnu
+         * @description Un intervenant cité par au moins un JSON d'étude — option du filtre de la liste.
+         */
+        IntervenantConnu: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Etudes */
+            nb_etudes: number;
+            /** Nom */
+            nom?: string | null;
+        };
+        /**
+         * IntervenantsConnus
+         * @description Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier).
+         */
+        IntervenantsConnus: {
+            /** Items */
+            items: components["schemas"]["IntervenantConnu"][];
+            /** Sources Indisponibles */
+            sources_indisponibles?: string[];
         };
         /**
          * Livrable
@@ -1329,14 +1445,22 @@ export interface components {
         /**
          * Officier
          * @description Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
+         *
+         *     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
+         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) sert les
+         *     accords de la génération (« le président » / « la présidente », Lot 2) ; `nom_affiche`
+         *     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
          */
         Officier: {
+            /** Genre */
+            genre?: string | null;
             /** Membre Id */
             membre_id?: string | null;
             /** Nom */
             nom?: string | null;
-            /** Poste */
-            poste?: string | null;
+            /** Nom Affiche */
+            nom_affiche?: string | null;
+            poste?: components["schemas"]["PosteAnnuaire"] | null;
             /** Prenom */
             prenom?: string | null;
         };
@@ -1444,6 +1568,22 @@ export interface components {
             total: number;
         };
         /**
+         * ParametreCreationIn
+         * @description Création **stricte** d'un paramètre (ADM-04) : `409` si la clé existe déjà.
+         *
+         *     La clé suit la même règle que dans le chemin de `PUT` (minuscules, chiffres et « _ »,
+         *     segments séparés par des points) ; une clé mal formée est refusée en `400`.
+         */
+        ParametreCreationIn: {
+            /**
+             * Cle
+             * @description Clé du paramètre.
+             */
+            cle: string;
+            /** Valeur */
+            valeur?: unknown;
+        };
+        /**
          * ParametreMajIn
          * @description Écriture d'un paramètre (ADM-04) — la clé vient du chemin, jamais du corps.
          *
@@ -1524,13 +1664,37 @@ export interface components {
             titre: string;
         };
         /**
+         * PosteAnnuaire
+         * @description Poste tenu sur l'année de mandat — `ExtPositionBrief` d'ETIC Members (AUTH-07).
+         *
+         *     ETIC Members le sert en **objet** `{code, name, category, is_board}` (`DIRECTORY_API.md` §2),
+         *     jamais en chaîne : c'est ce modèle, champ pour champ, sous les noms français du contexte.
+         *     Les quatre champs sont requis, comme côté ETIC Members : un poste incomplet est une réponse
+         *     hors contrat, traitée en indisponibilité de l'annuaire (NFR-06), pas complétée à l'aveugle.
+         */
+        PosteAnnuaire: {
+            /** Categorie */
+            categorie: string;
+            /** Code */
+            code: string;
+            /** Libelle */
+            libelle: string;
+            /** Membre Du Ca */
+            membre_du_ca: boolean;
+        };
+        /**
          * SyncMeta
          * @description Métadonnées de fraîcheur (MET-08).
          *
          *     Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
          *     d'appliquer la règle de fraîcheur avant une action sensible (MET-10, risque 14.4).
-         *     `services/etudes_json.py` les renseigne à chaque écriture ; elles sont dénormalisées
-         *     dans les colonnes `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+         *     `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
+         *     `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+         *
+         *     Elles datent la **dernière synchronisation HubSpot** : une resynchronisation les pose
+         *     (`source = "hubspot"`), une édition les **conserve**. Seul un JSON créé par l'admin avant
+         *     toute synchronisation porte `source = "admin"` et la date de sa création. La date de la
+         *     dernière écriture, elle, est `etudes_json.updated_at`.
          */
         SyncMeta: {
             /**
@@ -1643,7 +1807,10 @@ export interface components {
              * @enum {string}
              */
             role_destinataire: "client" | "intervenant" | "signataire" | "payeur";
-            /** Template Drive File Id */
+            /**
+             * Template Drive File Id
+             * @description Identifiant Drive d'un fichier du dossier « Templates » du Drive partagé « ETIC Docs », vérifié à l'écriture (422 s'il est introuvable, à la corbeille ou rangé ailleurs).
+             */
             template_drive_file_id?: string | null;
         };
         /**
@@ -1663,7 +1830,10 @@ export interface components {
             libelle?: string | null;
             /** Role Destinataire */
             role_destinataire?: ("client" | "intervenant" | "signataire" | "payeur") | null;
-            /** Template Drive File Id */
+            /**
+             * Template Drive File Id
+             * @description Identifiant Drive d'un fichier du dossier « Templates » du Drive partagé « ETIC Docs », vérifié à l'écriture (422 s'il est introuvable, à la corbeille ou rangé ailleurs).
+             */
             template_drive_file_id?: string | null;
         };
         /**
@@ -1714,6 +1884,7 @@ export interface components {
 export type SchemaBaliseIn = components['schemas']['BaliseIn'];
 export type SchemaBaliseOut = components['schemas']['BaliseOut'];
 export type SchemaBalisesRemplacementIn = components['schemas']['BalisesRemplacementIn'];
+export type SchemaBodyConfirmerLiageApiV1AuthLiageConfirmerPost = components['schemas']['Body_confirmer_liage_api_v1_auth_liage_confirmer_post'];
 export type SchemaBodyImporterDocumentApiV1DocumentsPost = components['schemas']['Body_importer_document_api_v1_documents_post'];
 export type SchemaCarteContexteOut = components['schemas']['CarteContexteOut'];
 export type SchemaCarteCorrectionIn = components['schemas']['CarteCorrectionIn'];
@@ -1744,6 +1915,8 @@ export type SchemaExportEtudesJson = components['schemas']['ExportEtudesJson'];
 export type SchemaFraicheurOut = components['schemas']['FraicheurOut'];
 export type SchemaHealthOut = components['schemas']['HealthOut'];
 export type SchemaIncoherenceOut = components['schemas']['IncoherenceOut'];
+export type SchemaIntervenantConnu = components['schemas']['IntervenantConnu'];
+export type SchemaIntervenantsConnus = components['schemas']['IntervenantsConnus'];
 export type SchemaLivrable = components['schemas']['Livrable'];
 export type SchemaMeOut = components['schemas']['MeOut'];
 export type SchemaOfficier = components['schemas']['Officier'];
@@ -1753,11 +1926,13 @@ export type SchemaPaginatedDocumentOut = components['schemas']['Paginated_Docume
 export type SchemaPaginatedEtudeOut = components['schemas']['Paginated_EtudeOut_'];
 export type SchemaPaginatedEvenementAuditOut = components['schemas']['Paginated_EvenementAuditOut_'];
 export type SchemaPaginatedIncoherenceOut = components['schemas']['Paginated_IncoherenceOut_'];
+export type SchemaParametreCreationIn = components['schemas']['ParametreCreationIn'];
 export type SchemaParametreMajIn = components['schemas']['ParametreMajIn'];
 export type SchemaParametreOut = components['schemas']['ParametreOut'];
 export type SchemaPersonne = components['schemas']['Personne'];
 export type SchemaPersonnes = components['schemas']['Personnes'];
 export type SchemaPhase = components['schemas']['Phase'];
+export type SchemaPosteAnnuaire = components['schemas']['PosteAnnuaire'];
 export type SchemaSyncMeta = components['schemas']['SyncMeta'];
 export type SchemaSynthese = components['schemas']['Synthese'];
 export type SchemaTaux = components['schemas']['Taux'];
@@ -1933,6 +2108,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    annuler_liage_api_v1_auth_liage_annuler_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    confirmer_liage_api_v1_auth_liage_confirmer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_confirmer_liage_api_v1_auth_liage_confirmer_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -2962,6 +3289,16 @@ export interface operations {
                 type_contrat?: ("CE" | "CC" | "BC")[] | null;
                 /** @description Saisie libre : début d'identifiant d'étude ou fragment de transaction. */
                 recherche?: string | null;
+                /** @description Signée ce jour-là ou après (date HubSpot). */
+                signature_du?: string | null;
+                /** @description Signée ce jour-là ou avant (date HubSpot). */
+                signature_au?: string | null;
+                /** @description Fin d'étude ce jour-là ou après (date HubSpot). */
+                fin_etude_du?: string | null;
+                /** @description Fin d'étude ce jour-là ou avant (date HubSpot). */
+                fin_etude_au?: string | null;
+                /** @description Identifiant de contact HubSpot exact d'un intervenant (voir `GET /etudes/intervenants`). */
+                intervenant?: string | null;
                 /** @description Colonne de tri. */
                 tri?: "numero" | "type_contrat" | "hubspot_deal_id" | "created_at" | "updated_at";
                 /** @description Sens du tri. */
@@ -3137,6 +3474,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportEtudesJson"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_intervenants_api_v1_etudes_intervenants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntervenantsConnus"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -3685,6 +4096,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParametreOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    creer_parametre_api_v1_parametres_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParametreCreationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParametreOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

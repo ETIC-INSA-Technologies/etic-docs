@@ -1,9 +1,11 @@
 /**
  * Rendu des erreurs de la carte.
  *
- * Règle NFR-06 : **aucun écran vide, aucune erreur brute**. Chaque code d'erreur métier du
- * backend (ARCHITECTURE.md §3.3) a ici un rendu explicite en français, avec la conduite à tenir.
- * Un code inconnu retombe sur un état dégradé lisible plutôt que sur un message technique.
+ * Règle NFR-06 : **aucun écran vide, aucune erreur brute**. Chaque code d'erreur du backend
+ * (ARCHITECTURE.md §3.3) a ici un traitement : un rendu dédié en français avec la conduite à
+ * tenir, ou l'un des deux replis génériques déclarés plus bas. `tests/test_contrat_carte.py`
+ * échoue si un code du backend n'a ni l'un ni l'autre. Une réponse illisible ou un code inconnu
+ * retombe sur un état dégradé neutre : jamais le message technique d'une exception.
  *
  * C'est le **seul** endroit où sont rédigés les messages d'erreur de la carte : un libellé
  * n'existe qu'une fois, et les états MET-14 / MET-15 / AUTH-05 / NFR-06 ne peuvent pas diverger
@@ -17,19 +19,53 @@ import {
   CODE_ACCOUNT_ALUMNI,
   CODE_ACCOUNT_DISABLED,
   CODE_ACCOUNT_LINK_REQUIRED,
+  CODE_ACCOUNT_LINK_STALE,
+  CODE_CONFLICT,
   CODE_CONTRACT_TYPE_MISMATCH,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
+  CODE_INTERNAL_ERROR,
   CODE_INVALID_CONTRACT_TYPE,
+  CODE_INVALID_REQUEST,
+  CODE_INVALID_STATUS_TRANSITION,
   CODE_FORBIDDEN,
   CODE_INVALID_DEAL_NAME,
+  CODE_JSON_SCHEMA_INVALID,
   CODE_NOT_FOUND,
   CODE_NOT_IMPLEMENTED,
+  CODE_PAYLOAD_TOO_LARGE,
+  CODE_RATE_LIMITED,
   CODE_STUDY_ALREADY_EXISTS,
   CODE_STUDY_IDENTIFIER_TAKEN,
   CODE_STUDY_NUMBER_MISMATCH,
   CODE_UNAUTHENTICATED,
+  CODE_VALIDATION_ERROR,
 } from '../api/types.ts';
+import { CONTACT_SUPPORT } from '../config.ts';
+
+/**
+ * Refus du serveur sans écran dédié : la requête a été lue et rejetée, et le message que le
+ * serveur rédige pour l'utilisateur suffit. La carte n'envoie que l'identifiant de la
+ * transaction : ces refus signalent un état inattendu des données plutôt qu'une saisie à
+ * corriger, d'où le renvoi vers le support.
+ */
+const CODES_REFUS_SANS_ECRAN: readonly string[] = [
+  CODE_CONFLICT,
+  CODE_INVALID_REQUEST,
+  CODE_VALIDATION_ERROR,
+  CODE_JSON_SCHEMA_INVALID,
+  CODE_INVALID_STATUS_TRANSITION,
+  CODE_PAYLOAD_TOO_LARGE,
+];
+
+/** Pannes ou saturation d'ETIC Docs lui-même : rien à corriger, seulement à réessayer. */
+const CODES_PANNE_SANS_ECRAN: readonly string[] = [
+  CODE_INTERNAL_ERROR,
+  CODE_RATE_LIMITED,
+];
+
+const MESSAGE_INDISPONIBLE =
+  'La carte n’a pas pu joindre ETIC Docs. Réessayez dans quelques instants.';
 
 function texteDetail(
   details: Record<string, unknown> | null,
@@ -69,8 +105,8 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
       };
     }
 
-    // MET-15 — écart apparu après renommage. Jamais corrigé automatiquement : on corrige HubSpot,
-    // ou, s'il est juste, on renumérote l'étude depuis le bandeau (§5.1.1).
+    // MET-15 — écart apparu après renommage. Jamais corrigé sans action de l'utilisateur : on
+    // corrige HubSpot, ou, s'il est juste, on renumérote l'étude depuis le bandeau (§5.1.1).
     case CODE_STUDY_NUMBER_MISMATCH: {
       const enBase = texteDetail(erreur.details, 'numero_en_base');
       const derive = texteDetail(erreur.details, 'numero_derive');
@@ -145,6 +181,21 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
         message:
           'Votre utilisateur HubSpot n’est associé à aucun compte ETIC Members. Liez votre ' +
           'compte pour accéder aux documents de l’étude.',
+        type: 'lock',
+        reessayable: false,
+      };
+
+    // AUTH-06 — la liaison désigne un membre qu'ETIC Members ne connaît plus. Ni une panne (un
+    // rechargement ne changerait rien) ni un liage à faire : un nouveau liage serait refusé tant
+    // que l'ancienne liaison existe. Seul un administrateur peut la retirer.
+    case CODE_ACCOUNT_LINK_STALE:
+      return {
+        titre: 'Liaison de compte à revoir',
+        message:
+          'Votre utilisateur HubSpot est lié à un compte ETIC Members qui n’existe plus : ' +
+          'ETIC Docs ne peut pas vous attribuer de droits. Un administrateur ETIC Docs doit ' +
+          `retirer cette liaison ; écrivez à ${CONTACT_SUPPORT} en indiquant votre adresse ` +
+          'HubSpot. Vous pourrez ensuite lier votre compte depuis cette carte.',
         type: 'lock',
         reessayable: false,
       };
@@ -226,15 +277,40 @@ export function presenterErreur(erreur: ErreurApi): Presentation {
     }
 
     default:
-      return {
-        titre: 'ETIC Docs indisponible',
-        message:
-          erreur.message ||
-          'La carte n’a pas pu joindre ETIC Docs. Réessayez dans quelques instants.',
-        type: 'error',
-        reessayable: true,
-      };
+      break;
   }
+
+  if (CODES_REFUS_SANS_ECRAN.includes(erreur.code)) {
+    return {
+      titre: 'Opération refusée',
+      message:
+        (erreur.message ||
+          'ETIC Docs a refusé l’opération et n’a rien modifié.') +
+        ` Si le problème persiste après rechargement, écrivez à ${CONTACT_SUPPORT}.`,
+      type: 'support',
+      reessayable: true,
+    };
+  }
+
+  if (CODES_PANNE_SANS_ECRAN.includes(erreur.code)) {
+    return {
+      titre: 'ETIC Docs indisponible',
+      message:
+        'ETIC Docs n’a pas pu traiter la demande. Réessayez dans quelques instants.',
+      type: 'error',
+      reessayable: true,
+    };
+  }
+
+  // Réponse illisible, service injoignable ou code inconnu de cette carte : le message porté
+  // par l'erreur n'est pas affiché — il peut être technique. La cause est déjà journalisée par
+  // `api/client.ts`.
+  return {
+    titre: 'ETIC Docs indisponible',
+    message: MESSAGE_INDISPONIBLE,
+    type: 'error',
+    reessayable: true,
+  };
 }
 
 interface ProprietesEtatErreur {

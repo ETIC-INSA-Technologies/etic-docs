@@ -1,21 +1,36 @@
 # =============================================================================
 # ETIC Docs — intégration continue (DEP-02, ARCHITECTURE.md §11)
 # =============================================================================
-# Quatre jobs, tous BLOQUANTS. Aucun `continue-on-error`, aucun `|| true` :
+# Six jobs, tous BLOQUANTS. Aucun `continue-on-error`, aucun `|| true` :
 # un contrôle qu'on peut ignorer n'est pas un contrôle.
 #
-#   1. backend       — ruff check + ruff format --check + pytest -n auto
-#   2. api-contract  — régénère openapi.gen.ts, exige `git diff --exit-code`,
-#                      puis `tsc -b`. C'est ce job qui transforme un champ
-#                      Pydantic renommé en erreur de compilation plutôt qu'en
-#                      `undefined` au runtime.
-#   3. security      — pip-audit (arbre résolu figé, pas de lockfile côté backend)
-#                      + npm audit --audit-level=high
-#   4. frontend      — oxlint + tsc -b (+ vitest si le script existe)
+#   1.     backend      — ruff check + ruff format --check + pytest -n auto
+#   2.     api-contract — régénère openapi.gen.ts, exige `git diff --exit-code`,
+#                         puis `tsc -b`. C'est ce job qui transforme un champ
+#                         Pydantic renommé en erreur de compilation plutôt qu'en
+#                         `undefined` au runtime.
+#   3.     security     — pip-audit (arbre résolu figé, pas de lockfile côté backend)
+#                         + npm audit --audit-level=high (front et carte)
+#   3 bis. carte        — eslint + tsc + prettier de la carte HubSpot
+#   4.     frontend     — oxlint + vitest + `npm run build` (tsc -b + vite build)
+#   5.     migrations   — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
+#                         contraintes, index et immuabilité de l'audit vérifiés
 #
-# Ces quatre jobs sont à déclarer comme « required status checks » sur la
-# branche `main` : sans cela, DEP-02 (« un échec bloque la livraison ») n'est
-# pas réellement satisfait — voir README.md § « Actions de configuration ».
+# Ces six jobs sont à déclarer comme « required status checks » sur la branche
+# `main` : sans cela, DEP-02 (« un échec bloque la livraison ») n'est pas
+# réellement satisfait — voir README.md § « Actions de configuration ». GitHub
+# les connaît par leur `name:` affiché, à reprendre à l'identique :
+#
+#   1 · Backend (ruff + pytest)
+#   2 · Contrat d'API (openapi.gen.ts + tsc)
+#   3 · Vulnérabilités (pip-audit + npm audit)
+#   3 bis · Carte HubSpot (eslint + tsc)
+#   4 · Frontend (oxlint + vitest + build)
+#   5 · Migrations PostgreSQL (upgrade + downgrade)
+#
+# Renommer un job change le nom du contrôle : le contrôle obligatoire déclaré
+# sous l'ancien nom attendrait alors indéfiniment. Tout renommage se reporte le
+# même jour dans les réglages de la branche.
 # =============================================================================
 
 name: CI
@@ -68,10 +83,11 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -e "./backend[dev]"
 
       - name: ruff check
-        run: ruff check backend
+        # `.github/scripts` : outillage Python de la CI (job 5), soumis aux mêmes règles.
+        run: ruff check backend .github/scripts
 
       - name: ruff format --check
-        run: ruff format --check backend
+        run: ruff format --check backend .github/scripts
 
       - name: pytest
         working-directory: backend
@@ -224,11 +240,17 @@ jobs:
         run: npm run format:check
 
   # ---------------------------------------------------------------------------
-  # 4. Frontend — lint et types
+  # 4. Frontend — lint, tests et build de production
   # ---------------------------------------------------------------------------
+  # `npm run build` = `tsc -b && vite build`, la commande même de
+  # `frontend/Dockerfile` : un import que Vite ne sait pas résoudre, ou une
+  # erreur de types, casse la CI plutôt que le build de l'image au déploiement.
   frontend:
-    name: 4 · Frontend (oxlint + tsc)
+    name: 4 · Frontend (oxlint + vitest + build)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v7
 
@@ -239,19 +261,97 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Installer le frontend
-        working-directory: frontend
         run: npm ci
 
       - name: oxlint
-        working-directory: frontend
         run: npx --no-install oxlint
 
-      - name: tsc -b
-        working-directory: frontend
-        run: npx --no-install tsc -b
-
       - name: vitest
-        working-directory: frontend
-        # `--if-present` : le job reste vert tant que le script `test` n'est
-        # pas défini, mais exécute la suite dès qu'elle existe.
-        run: npm test --if-present
+        run: npm test
+
+      - name: build (tsc -b + vite build)
+        run: npm run build
+
+  # ---------------------------------------------------------------------------
+  # 5. Migrations — exercées sur PostgreSQL, pas seulement sur SQLite
+  # ---------------------------------------------------------------------------
+  # Le job 1 crée le schéma par `create_all` sur SQLite : aucune migration n'y
+  # est jouée, et ni les index écrits en SQL brut de `0001_initial` ni le
+  # REVOKE qui rend `evenements_audit` immuable (NFR-04, DATABASE.md §9) n'y
+  # existent. Ce job les exerce sur la même majeure que la production
+  # (ETIC Data : `postgres:18`, docs/etic-data/README.md), avec le même
+  # découpage de rôles : un propriétaire NON superutilisateur migre, le rôle
+  # applicatif `eticdocs_app` existe avant la première migration.
+  #
+  # Séquence : upgrade head → contrôles → seed (deux passes : idempotent) →
+  # downgrade base → schéma vide → upgrade head → contrôles. Un `downgrade`
+  # cassé se découvre ici, pas le jour où on en a besoin.
+  migrations:
+    name: 5 · Migrations PostgreSQL (upgrade + downgrade)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          # Superutilisateur de l'instance jetable : il ne sert qu'à provisionner,
+          # comme `etic_admin` sur ETIC Data. Mots de passe sans valeur hors du job.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-ci
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres -q"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres-ci@localhost:5432/postgres
+      # Mêmes variables et même préférence que l'entrypoint de l'image : Alembic
+      # migre avec DATABASE_URL_OWNER, le seed tourne avec DATABASE_URL.
+      DATABASE_URL_OWNER: postgresql+psycopg://eticdocs_owner:owner-ci@localhost:5432/eticdocs
+      DATABASE_URL: postgresql+psycopg://eticdocs_app:app-ci@localhost:5432/eticdocs
+      APP_ENV: dev
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Installer le backend
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      - name: Provisionner la base et les rôles (comme ETIC Data)
+        run: python ../.github/scripts/migrations_postgres.py provisionner
+
+      - name: Une seule tête de révision
+        # `alembic heads` en liste une par ligne : deux lignes = deux têtes à fusionner.
+        run: test "$(alembic heads | wc -l)" -eq 1 || { alembic heads; exit 1; }
+
+      - name: alembic upgrade head
+        run: alembic upgrade head
+
+      - name: Contraintes, index et immuabilité de l'audit
+        run: python ../.github/scripts/migrations_postgres.py verifier-tete
+
+      - name: Seed idempotent (deux passes, rôle applicatif)
+        run: python -m seeds.seed && python -m seeds.seed
+
+      - name: alembic downgrade base
+        run: alembic downgrade base
+
+      - name: Schéma vide après downgrade
+        run: python ../.github/scripts/migrations_postgres.py verifier-vide
+
+      - name: alembic upgrade head (rejeu)
+        run: alembic upgrade head
+
+      - name: Contraintes, index et immuabilité de l'audit (rejeu)
+        run: python ../.github/scripts/migrations_postgres.py verifier-tete

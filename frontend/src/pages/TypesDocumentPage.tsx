@@ -28,7 +28,7 @@ import {
   libelleFamille,
   libelleRole,
 } from "../lib/libelles";
-import { analyserBalises } from "../lib/balises";
+import { analyserBalises, memesBalises } from "../lib/balises";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../types/api";
@@ -560,7 +560,10 @@ function Balises({ typeId }: { typeId: number }) {
   }
 
   const valeur = texte ?? texteInitial;
-  const modifie = valeur !== texteInitial;
+  // Comparaison des balises ANALYSÉES, pas du texte : `cle=desc` et
+  // `cle = desc` sont la même balise, et « Enregistrer » ne doit pas rester
+  // actif sur une liste que le serveur vient d'enregistrer.
+  const modifie = !memesBalises(analyserBalises(valeur), balises.data ?? []);
 
   return (
     <Card>

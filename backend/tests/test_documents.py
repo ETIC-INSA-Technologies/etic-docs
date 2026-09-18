@@ -231,3 +231,48 @@ def test_adm01_filtre_par_identifiant_de_bon_de_commande(
 
     assert reponse.status_code == 200, reponse.text
     assert [ligne["nom_fichier"] for ligne in reponse.json()["items"]] == ["bon.pdf"]
+
+
+def test_data03_deux_transitions_concurrentes_n_en_appliquent_qu_une(
+    catalogue, db: Session, principal_manage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deux `brouillon → envoye` simultanés : un seul passe, une seule entrée d'audit.
+
+    La course est rejouée de façon déterministe : l'autre requête écrit `envoye` **entre** la
+    lecture du statut et l'écriture de celle-ci. Sans mise à jour conditionnelle, la seconde
+    transition, validée contre un statut périmé, passait aussi — deux audits `document.statut`
+    pour un seul changement réel, et un `envoye → envoye` que la machine à états interdit.
+    """
+    from sqlalchemy import update
+
+    from app.core.errors import AppError
+    from app.models import Document
+    from app.services import documents, statuts_document
+
+    document = catalogue["a_ce_brouillon"]
+    verifier = statuts_document.verifier_transition
+
+    def verifier_puis_perdre_la_course(*, depuis: str, vers: str) -> str:
+        arrivee = verifier(depuis=depuis, vers=vers)
+        # La requête concurrente valide la même transition, sans passer par l'ORM.
+        db.execute(
+            update(Document.__table__)
+            .where(Document.__table__.c.id == document.id)  # type: ignore[attr-defined]
+            .values(statut=arrivee)
+        )
+        return arrivee
+
+    monkeypatch.setattr(statuts_document, "verifier_transition", verifier_puis_perdre_la_course)
+
+    with pytest.raises(AppError) as capture:
+        documents.changer_statut(
+            db,
+            document_id=document.id,  # type: ignore[attr-defined]
+            statut="envoye",
+            principal=principal_manage,
+        )
+
+    assert capture.value.http_status == 409
+    assert capture.value.code == "invalid_status_transition"
+    assert capture.value.details["statut_actuel"] == "envoye"
+    assert list(evenements_audit(db, action="document.statut")) == []

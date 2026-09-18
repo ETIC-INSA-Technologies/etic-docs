@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import engine
 from app.models import Parametre, TypeDocument
-from app.services import documents
+from app.services import documents, etudes_json, parametres
 from seeds.seed import executer_seed
 
 
@@ -30,20 +30,28 @@ def test_met04_le_seed_cree_les_six_types_du_referentiel(db: Session) -> None:
     assert sorted(resultat["types_document_crees"]) == sorted(codes)
 
 
-def test_adm04_le_seed_pose_le_parametre_dont_le_socle_depend(db: Session) -> None:
-    """ADM-04 / §15.3 : le statut à l'import est **paramétrable**, donc il doit exister.
+def test_adm04_le_seed_pose_les_parametres_dont_le_socle_depend(db: Session) -> None:
+    """ADM-04 / §15.3, MET-10 : le statut à l'import et le seuil de fraîcheur sont
+    **paramétrables**, donc ils doivent exister.
 
-    Sans lui, la page Paramètres afficherait « Aucun paramètre enregistré » sur une base neuve et
+    Sans eux, la page Paramètres afficherait « Aucun paramètre enregistré » sur une base neuve et
     le critère d'ADM-04 — « modifier au moins un paramètre persisté » — ne serait démontrable que
-    par un appel hors interface.
+    par un appel hors interface. Le seuil posé est celui du repli du code (24 h) : le seed rend
+    le réglage visible sans en changer l'effet.
     """
     resultat = _seeder()
 
     db.expire_all()
-    parametre = db.get(Parametre, documents.CLE_STATUT_IMPORT)
-    assert parametre is not None
-    assert parametre.valeur == "brouillon"
-    assert resultat["parametres_crees"] == [documents.CLE_STATUT_IMPORT]
+    statut = db.get(Parametre, parametres.CLE_STATUT_IMPORT)
+    assert statut is not None
+    assert statut.valeur == "brouillon"
+    seuil = db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
+    assert seuil is not None
+    assert seuil.valeur * 3600 == etudes_json.SEUIL_FRAICHEUR_SECONDES
+    assert resultat["parametres_crees"] == [
+        parametres.CLE_STATUT_IMPORT,
+        parametres.CLE_SEUIL_FRAICHEUR_HEURES,
+    ]
 
 
 def test_le_seed_est_idempotent_et_n_ecrase_jamais_une_valeur_administree(db: Session) -> None:

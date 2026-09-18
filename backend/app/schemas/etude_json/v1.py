@@ -288,10 +288,17 @@ class SyncMeta(_Bloc):
 
     Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
     d'appliquer la règle de fraîcheur avant une action sensible (MET-10, risque 14.4).
-    `services/etudes_json.py` les renseigne à chaque écriture ; elles sont dénormalisées
-    dans les colonnes `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+    `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
+    `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+
+    Elles datent la **dernière synchronisation HubSpot** : une resynchronisation les pose
+    (`source = "hubspot"`), une édition les **conserve**. Seul un JSON créé par l'admin avant
+    toute synchronisation porte `source = "admin"` et la date de sa création. La date de la
+    dernière écriture, elle, est `etudes_json.updated_at`.
     """
 
+    #: Horodatage de la dernière synchronisation HubSpot (nom conservé pour la compatibilité
+    #: des payloads v1 : ce n'est pas la date de la dernière écriture).
     updated_at: datetime
     source: SyncSource
 

@@ -6,18 +6,24 @@
  * qu'une UI Extension est compilee separement du backend et ne peut pas deriver ses types de
  * l'OpenAPI comme le fait l'admin web (ARCHITECTURE.md §8).
  *
- * **Un miroir derive.** C'est arrive, et aucune suite ne l'a signale : la carte lisait des champs
- * que l'API n'a jamais servis. Le garde-fou est cote backend, `tests/test_contrat_carte.py` :
- * il echoue si un champ decrit ici disparait du contrat. Toute modification de ce fichier va
- * donc **de pair** avec ce test, dans le meme commit.
+ * **Un miroir derive.** C'est arrive deux fois sans qu'aucune suite ne le signale : la carte a lu
+ * des champs que l'API n'a jamais servis, puis ignore `lien_admin`, servi et declare. Le garde-fou
+ * est cote backend, `tests/test_contrat_carte.py` : il **lit ce fichier**, `client.ts` et
+ * `components/erreurs.tsx`, et confronte chaque champ (presence, nullabilite, type de base), chaque
+ * route, parametre et corps, et chaque code d'erreur au contrat servi. Il echoue aussi sur un
+ * champ declare ici et lu nulle part : ce fichier ne decrit **que** ce que la carte lit.
  *
  * Regle de lecture appliquee partout dans la carte : **tout champ est lu defensivement**. Un
  * champ absent ou nul degrade l'affichage (mention « non renseigne », section vide explicite),
  * il ne casse jamais le rendu — NFR-06 exige un etat degrade lisible, jamais un ecran vide.
  */
 
-/** Codes d'erreur metier stables du backend (ARCHITECTURE.md §3.3). */
+/**
+ * Codes d'erreur stables du backend (ARCHITECTURE.md §3.3). Tous ont un traitement dans
+ * `components/erreurs.tsx` : un ecran dedie, ou un repli generique declare.
+ */
 export const CODE_ACCOUNT_LINK_REQUIRED = 'account_link_required';
+export const CODE_ACCOUNT_LINK_STALE = 'account_link_stale';
 export const CODE_ACCOUNT_DISABLED = 'account_disabled';
 export const CODE_ACCOUNT_ALUMNI = 'account_alumni';
 export const CODE_INVALID_DEAL_NAME = 'invalid_deal_name';
@@ -33,6 +39,14 @@ export const CODE_FORBIDDEN = 'forbidden';
 export const CODE_UNAUTHENTICATED = 'unauthenticated';
 export const CODE_NOT_IMPLEMENTED = 'not_implemented';
 export const CODE_NOT_FOUND = 'not_found';
+export const CODE_CONFLICT = 'conflict';
+export const CODE_INVALID_REQUEST = 'invalid_request';
+export const CODE_VALIDATION_ERROR = 'validation_error';
+export const CODE_JSON_SCHEMA_INVALID = 'json_schema_invalid';
+export const CODE_INVALID_STATUS_TRANSITION = 'invalid_status_transition';
+export const CODE_PAYLOAD_TOO_LARGE = 'payload_too_large';
+export const CODE_RATE_LIMITED = 'rate_limited';
+export const CODE_INTERNAL_ERROR = 'internal_error';
 /** Code local : la reponse n'a pas pu etre lue (reseau, JSON invalide, proxy HubSpot). */
 export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';
 
@@ -52,20 +66,12 @@ export interface EnveloppeErreur {
 export interface Fraicheur {
   sync_at?: string | null;
   sync_source?: string | null;
-  age_secondes?: number | null;
-  /** `true` si l'age depasse le seuil de fraicheur applique (MET-10). */
-  perimee?: boolean | null;
 }
 
 /** Etude rattachee a la transaction (`EtudeOut`). */
 export interface EtudeCarte {
-  /** Identifiant interne ETIC Docs — cible du lien profond HUB-05. */
-  id: number | string;
   /** Identifiant derive du nom et du type de contrat (§5.1.1) : `3732`, `4117`, `41171`. */
   numero?: string | null;
-  hubspot_deal_id?: string | null;
-  /** `CE` (convention d'etude), `CC` (convention cadre) ou `BC` (bon de commande). */
-  type_contrat?: string | null;
 }
 
 /** Personne du bloc Personnes du JSON d'etude (`Personne`, MET-11, NFR-05). */
@@ -80,7 +86,6 @@ export interface PersonneEtude {
 /** Bloc Personnes du JSON d'etude (`Personnes`, §5.4.5). */
 export interface PersonnesEtude {
   intervenants?: PersonneEtude[] | null;
-  clients?: PersonneEtude[] | null;
 }
 
 /**
@@ -126,11 +131,14 @@ export interface CorrectionCarte {
 
 /** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=` (`CarteContexteOut`). */
 export interface ContexteCarte {
-  hubspot_deal_id?: string | null;
   /** `null` : la transaction n'est associee a aucune etude ETIC Docs (HUB-06). */
   etude?: EtudeCarte | null;
   /** `null` : l'etude n'a pas encore de JSON, ou il n'y a pas d'etude. */
   json_etude?: JsonEtude | null;
+  /**
+   * Lien profond vers l'etude dans l'admin (HUB-05), construit par le serveur depuis
+   * `ADMIN_BASE_URL` : la carte ne connait pas le domaine de l'admin. `null` sans etude.
+   */
   lien_admin?: string | null;
   /**
    * Droits du compte ETIC Members associe (AUTH-06). Sert UNIQUEMENT a masquer les actions
@@ -151,8 +159,6 @@ export interface ContexteCarte {
    * `GET /api/v1/carte/documents`.
    */
   documents?: DocumentsCarte | null;
-  /** Message d'etat vide, a afficher tel quel quand `etude` est `null` (HUB-06). */
-  message?: string | null;
 }
 
 /** Statut de document (DATA-03, valeurs stockees en ASCII sans accent). */
@@ -167,7 +173,6 @@ export interface DocumentCarte {
   statut?: StatutDocument | string | null;
   /** Lien d'ouverture Drive (INT-04). `null` => pas de lien affiche, pas d'erreur. */
   lien_drive?: string | null;
-  etude_numero?: string | null;
 }
 
 /**
@@ -183,8 +188,13 @@ export interface DocumentsCarte {
   contractuels?: DocumentCarte[] | null;
   tresorerie?: DocumentCarte[] | null;
   autres?: DocumentCarte[] | null;
+  /** Nombre de documents references pour l'etude, avant la limite d'affichage. */
   total?: number | null;
-  message?: string | null;
+  /**
+   * `true` : les listes ne portent que les documents les plus recents, pas les `total`. La carte
+   * le signale et renvoie vers l'admin plutot que de presenter une liste coupee comme complete.
+   */
+  tronque?: boolean | null;
 }
 
 /** Reponse de `POST /api/v1/carte/resynchroniser` (`EtudeJsonOut`, HUB-04, MET-09). */

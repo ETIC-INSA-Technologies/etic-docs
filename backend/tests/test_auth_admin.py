@@ -7,16 +7,21 @@ autorité, toujours — le choix d'écran de l'interface est cosmétique (`ARCHI
 
 from __future__ import annotations
 
-from typing import Any
+import ast
+import inspect
+import textwrap
+from typing import Annotated, Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.testclient import TestClient
 
-from app.auth.deps import Principal
+from app.api.v1.carte import _exiger
+from app.auth.deps import Principal, get_principal_carte, mode_mock_actif
+from app.core.config import get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from tests.aides import erreur
 
@@ -213,6 +218,153 @@ def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> No
         if "require_permission_eticdocs_manage" not in _gardes(route.dependant)
     ]
     assert sans_garde == []
+
+
+#: Principal d'une route de carte factice (garde-fou du contrôle structurel) — au niveau du
+#: module : sous `from __future__ import annotations`, FastAPI ne résout pas un alias local.
+PrincipalCarteFactice = Annotated[Principal, Depends(get_principal_carte)]
+
+#: Méthodes d'écriture : sur la carte, elles exigent `eticdocs.write`.
+METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+#: Routes de la carte **volontairement** hors de `get_principal_carte`, avec leur raison. Toute
+#: autre exception fait échouer le test : elle doit être ajoutée ici, justifiée, en revue.
+CARTE_SANS_PRINCIPAL = {
+    # Ouvre le liage : la garde lèverait `account_link_required`, précisément le cas à
+    # résoudre. La signature y est vérifiée par le service (`liaisons_compte.demarrer_liage`).
+    "/api/v1/carte/liaison/demarrer",
+}
+
+
+def _controle_en_tete(handler: Any) -> tuple[str, str] | None:
+    """`(fonction, permission)` du contrôle placé en **première instruction** du handler.
+
+    Lu dans l'AST du handler : `_exiger(principal, PERMISSION_WRITE)` n'est pas une dépendance
+    FastAPI, `_gardes` ne le voit pas. Exiger la première instruction (docstring exceptée), et
+    non « un appel quelque part », c'est exiger qu'aucun traitement ne le précède.
+    """
+    arbre = ast.parse(textwrap.dedent(inspect.getsource(handler)))
+    fonction = arbre.body[0]
+    assert isinstance(fonction, ast.FunctionDef | ast.AsyncFunctionDef)
+    corps = [
+        instruction
+        for instruction in fonction.body
+        if not (isinstance(instruction, ast.Expr) and isinstance(instruction.value, ast.Constant))
+    ]
+    if not corps:
+        return None
+    premiere = corps[0]
+    if not (
+        isinstance(premiere, ast.Expr)
+        and isinstance(premiere.value, ast.Call)
+        and isinstance(premiere.value.func, ast.Name)
+        and len(premiere.value.args) == 2
+        and isinstance(premiere.value.args[1], ast.Name)
+    ):
+        return None
+    return premiere.value.func.id, premiere.value.args[1].id
+
+
+def _ecarts_carte(application: FastAPI) -> list[str]:
+    """Routes de la carte sans garde conforme — vide si tout est gardé."""
+    routes_carte = [
+        (contexte.path, contexte.original_route)
+        for contexte in iter_route_contexts(application.routes)
+        if isinstance(contexte.original_route, APIRoute)
+        and (contexte.path or "").startswith("/api/v1/carte")
+    ]
+    assert routes_carte, "aucune route de carte trouvée : le filtre ne voit plus l'API"
+
+    ecarts: list[str] = []
+    for chemin, route in routes_carte:
+        if chemin in CARTE_SANS_PRINCIPAL:
+            continue
+        libelle = f"{sorted(route.methods)} {chemin}"
+        gardes = _gardes(route.dependant)
+        if "get_principal_carte" not in gardes and "resoudre_principal" not in gardes:
+            ecarts.append(f"{libelle} : principal non résolu par la garde de la carte")
+            continue
+
+        ecriture = bool(route.methods & METHODES_ECRITURE)
+        admises = {"PERMISSION_WRITE"} if ecriture else {"PERMISSION_READ", "PERMISSION_WRITE"}
+        gardes_admises = {"require_permission_eticdocs_write", "require_permission_eticdocs_manage"}
+        if not ecriture:
+            gardes_admises.add("require_permission_eticdocs_read")
+        if gardes & gardes_admises:
+            continue
+        controle = _controle_en_tete(route.endpoint)
+        if controle is None or controle[0] != "_exiger" or controle[1] not in admises:
+            ecarts.append(f"{libelle} : aucun `_exiger({'|'.join(sorted(admises))})` en tête")
+    return ecarts
+
+
+def test_auth08_aucune_route_de_carte_sans_garde(application: FastAPI) -> None:
+    """AUTH-06/AUTH-08, **structurel** : toute route de la carte résout son principal par
+    `get_principal_carte` (signature vérifiée), et contrôle sa permission **avant** tout
+    traitement — `write` pour une écriture, au moins `read` pour une consultation.
+
+    Le contrôle de la carte est un appel `_exiger(…)` en tête de handler, pas une dépendance
+    (voir `api/v1/carte.py::_exiger`) : il est donc lu dans le code source. Une garde
+    `require_permission(write|manage)` en dépendance est acceptée aussi. Une route d'écriture
+    ajoutée demain sans l'un ou l'autre fait échouer ce test.
+    """
+    assert _ecarts_carte(application) == []
+
+
+def test_auth08_le_controle_structurel_voit_une_route_de_carte_non_gardee() -> None:
+    """Garde-fou du test précédent, sur une application factice : une écriture de carte qui ne
+    contrôle que `read`, ou rien, ou une route qui ne résout pas le principal, est détectée."""
+    routeur = APIRouter(prefix="/api/v1/carte")
+
+    @routeur.post("/ecriture-sans-controle")
+    async def ecriture_sans_controle(principal: PrincipalCarteFactice) -> None:
+        return None
+
+    @routeur.post("/ecriture-controlee-en-lecture")
+    async def ecriture_controlee_en_lecture(principal: PrincipalCarteFactice) -> None:
+        _exiger(principal, PERMISSION_READ)
+
+    @routeur.get("/sans-principal")
+    async def sans_principal() -> None:
+        return None
+
+    @routeur.post("/ecriture-gardee")
+    async def ecriture_gardee(principal: PrincipalCarteFactice) -> None:
+        """Seule route conforme."""
+        _exiger(principal, PERMISSION_WRITE)
+
+    factice = FastAPI()
+    factice.include_router(routeur)
+
+    ecarts = _ecarts_carte(factice)
+
+    assert len(ecarts) == 3
+    assert not any("ecriture-gardee" in ecart for ecart in ecarts)
+
+
+def test_auth08_le_controle_structurel_de_la_carte_voit_une_ecriture_sans_garde() -> None:
+    """Garde-fou du test précédent : il détecte bien une écriture qui ne contrôle rien, ou
+    qui ne contrôle que `read`, ou qui contrôle trop tard."""
+
+    async def sans_controle(principal: Principal) -> None:
+        """Docstring : ignorée."""
+        return None
+
+    async def controle_read(principal: Principal) -> None:
+        _exiger(principal, PERMISSION_READ)
+
+    async def controle_tardif(principal: Principal) -> None:
+        principal.a_permission(PERMISSION_READ)
+        _exiger(principal, PERMISSION_WRITE)
+
+    async def controle_write(principal: Principal) -> None:
+        """Docstring : ignorée."""
+        _exiger(principal, PERMISSION_WRITE)
+
+    assert _controle_en_tete(sans_controle) is None
+    assert _controle_en_tete(controle_read) == ("_exiger", "PERMISSION_READ")
+    assert _controle_en_tete(controle_tardif) is None
+    assert _controle_en_tete(controle_write) == ("_exiger", "PERMISSION_WRITE")
 
 
 @pytest.mark.parametrize("identite", ["entetes_read", "entetes_write"])
@@ -524,3 +676,22 @@ def test_auth02_permissions_effectives(detenues: set[str], effectives: set[str])
 
     assert principal.permissions_effectives == effectives
     assert all(principal.a_permission(code) for code in effectives)
+
+
+# --- NFR-01 : le mode `mock` n'existe qu'en développement -----------------------------------
+
+
+@pytest.mark.parametrize("environnement", ["staging", "prod"])
+def test_nfr01_mode_mock_actif_leve_hors_developpement(
+    monkeypatch: pytest.MonkeyPatch, environnement: str
+) -> None:
+    """NFR-01 : second verrou, aligné sur la garde de démarrage — `staging` compris.
+
+    Si la garde de démarrage était contournée, une recette exposée ne doit pas pour autant
+    accepter les en-têtes de simulation.
+    """
+    monkeypatch.setenv("APP_ENV", environnement)
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match=f"APP_ENV={environnement}"):
+        mode_mock_actif()

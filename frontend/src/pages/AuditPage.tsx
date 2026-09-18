@@ -221,7 +221,7 @@ export function AuditPage() {
                           <IconeChevron
                             taille={14}
                             className={`shrink-0 transition-transform ${
-                              ouverte ? "rotate-90 text-accent" : "text-muted"
+                              ouverte ? "rotate-90 text-accent-fort" : "text-muted"
                             }`}
                           />
                           {formaterDateHeure(evenement.horodatage)}

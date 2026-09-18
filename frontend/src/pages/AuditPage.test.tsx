@@ -51,6 +51,11 @@ describe("journal d'audit", () => {
     fireEvent.click(ligne!);
     expect(screen.getByText(/"apres": "envoye"/)).toBeDefined();
     expect(ligne!.getAttribute("aria-expanded")).toBe("true");
+    // Chevron de la ligne ouverte en accent foncé : l'orange seul tombe sous
+    // les 3:1 exigés d'une icône porteuse d'état.
+    const chevron = ligne!.querySelector("svg");
+    expect(chevron?.getAttribute("class")?.split(/\s+/)).toContain("text-accent-fort");
+    expect(chevron?.getAttribute("class")?.split(/\s+/)).not.toContain("text-accent");
 
     // Déplier une autre ligne referme la première.
     fireEvent.click(screen.getByText("Incohérence levée").closest("tr")!);

@@ -11,19 +11,26 @@ transaction par `services/numero_etude.py`, jamais saisi (MET-13), jamais modifi
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
 from typing import Any, Final
 
-from sqlalchemy import Select, func, select
+import sqlalchemy as sa
+from sqlalchemy import ColumnElement, Select, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.constants import INCOHERENCE_IDENTIFIANT_EN_DOUBLE
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
-from app.integrations.base import IntegrationError
+from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import HubSpotClient
-from app.models import Etude, Incoherence
+from app.models import Etude, EtudeJson, Incoherence
+from app.schemas.etude import IntervenantConnu, IntervenantsConnus
 from app.services import incoherences
 
 # Import nominatif et minimal : une recherche « qui dérive un identifiant d'étude ? » doit
@@ -44,6 +51,13 @@ logger = logging.getLogger(__name__)
 #: borne, un CRM en difficulté (timeouts de 10 s rejoués deux fois) immobilisait la carte
 #: au-delà de son propre délai d'abandon (15 s), et elle finissait en écran d'erreur.
 DELAI_VERIFICATION_CARTE_SECONDES: Final[float] = 4.0
+
+#: Temps maximal accordé à la lecture des noms d'intervenants : au-delà, la liste du filtre
+#: est servie par identifiant plutôt que de faire attendre la page des études.
+DELAI_NOMS_INTERVENANTS_SECONDES: Final[float] = 5.0
+
+#: Propriétés de contact lues pour nommer un intervenant — rien de plus (minimisation).
+PROPRIETES_NOM_CONTACT: Final[tuple[str, ...]] = ("firstname", "lastname")
 
 
 def lien_admin(etude_id: int) -> str:
@@ -66,6 +80,80 @@ TRIS: Final[dict[str, tuple[Any, ...]]] = {
 }
 
 
+# --- Filtres adossés aux index du JSON d'étude ----------------------------------------------
+
+
+def _date_json(cle: str) -> ColumnElement[str]:
+    """`(payload -> 'dates') ->> '<cle>'` — **l'expression même** des index de la migration 0001.
+
+    PostgreSQL n'utilise un index d'expression que si la requête porte la même expression :
+    les clés sont donc écrites en littéraux SQL (`literal_column`) et non en paramètres liés.
+    Un `payload -> $1 ->> $2` ne correspondrait plus à l'index dès qu'un plan générique serait
+    retenu. SQLite (≥ 3.38) connaît les mêmes opérateurs : les tests exécutent l'expression
+    indexée elle-même, pas une imitation.
+    """
+    return EtudeJson.payload.op("->")(sa.literal_column("'dates'")).op("->>", return_type=sa.Text)(
+        sa.literal_column(f"'{cle}'")
+    )
+
+
+#: Date de signature et date de fin d'étude, **détenues par HubSpot** (bloc `dates`), servies
+#: par `ix_etudes_json_date_signature` et `ix_etudes_json_date_fin`. Chaînes ISO `AAAA-MM-JJ` :
+#: l'ordre lexicographique est l'ordre chronologique, les bornes se comparent en texte.
+DATE_SIGNATURE: Final[ColumnElement[str]] = _date_json("signature")
+DATE_FIN_ETUDE: Final[ColumnElement[str]] = _date_json("fin_etude")
+
+
+def contient_intervenant(hubspot_contact_id: str) -> ColumnElement[bool]:
+    """`payload @> '{"personnes":{"intervenants":[{"hubspot_contact_id":"…"}]}}'::jsonb`.
+
+    Le containment `@>` est l'opérateur que sert l'index GIN `jsonb_path_ops`
+    (`ix_etudes_json_payload`), sur un identifiant de contact **exact**.
+    """
+    motif = {"personnes": {"intervenants": [{"hubspot_contact_id": hubspot_contact_id}]}}
+    return EtudeJson.payload.op("@>", return_type=sa.Boolean)(
+        sa.cast(sa.literal(json.dumps(motif)), JSONB)
+    )
+
+
+def _intervenant_sqlite(hubspot_contact_id: str) -> ColumnElement[bool]:
+    """Équivalent SQLite de `contient_intervenant` (tests) : `@>` n'y existe pas."""
+    return sa.text(
+        "EXISTS (SELECT 1 FROM json_each(etudes_json.payload, '$.personnes.intervenants') "
+        "AS intervenant WHERE json_extract(intervenant.value, '$.hubspot_contact_id') "
+        "= :hubspot_contact_id)"
+    ).bindparams(hubspot_contact_id=hubspot_contact_id)
+
+
+@dataclass(frozen=True, slots=True)
+class FiltresJson:
+    """Filtres de la liste des études qui portent sur le JSON d'étude (bornes incluses)."""
+
+    signature_du: date | None = None
+    signature_au: date | None = None
+    fin_etude_du: date | None = None
+    fin_etude_au: date | None = None
+    intervenant: str | None = None
+
+    def conditions(self, dialecte: str) -> list[ColumnElement[bool]]:
+        conditions: list[ColumnElement[bool]] = []
+        for expression, du, au in (
+            (DATE_SIGNATURE, self.signature_du, self.signature_au),
+            (DATE_FIN_ETUDE, self.fin_etude_du, self.fin_etude_au),
+        ):
+            if du is not None:
+                conditions.append(expression >= du.isoformat())
+            if au is not None:
+                conditions.append(expression <= au.isoformat())
+        if self.intervenant:
+            conditions.append(
+                contient_intervenant(self.intervenant)
+                if dialecte == "postgresql"
+                else _intervenant_sqlite(self.intervenant)
+            )
+        return conditions
+
+
 def _filtrer(
     requete: Select[Any],
     *,
@@ -73,6 +161,7 @@ def _filtrer(
     hubspot_deal_id: str | None,
     types_contrat: Sequence[str] | None,
     recherche: str | None,
+    conditions_json: Sequence[ColumnElement[bool]] = (),
 ) -> Select[Any]:
     if numero:
         requete = requete.where(Etude.numero == numero)
@@ -89,6 +178,10 @@ def _filtrer(
             Etude.numero.ilike(motif_recherche(saisie, prefixe=True), escape="\\")
             | Etude.hubspot_deal_id.ilike(motif_recherche(saisie), escape="\\")
         )
+    if conditions_json:
+        # Jointure 1 ↔ 1 : une étude sans JSON n'a ni date ni intervenant, elle est écartée
+        # dès qu'un de ces filtres est posé.
+        requete = requete.join(EtudeJson, EtudeJson.etude_id == Etude.id).where(*conditions_json)
     return requete
 
 
@@ -99,6 +192,7 @@ def lister(
     hubspot_deal_id: str | None = None,
     types_contrat: Sequence[str] | None = None,
     recherche: str | None = None,
+    filtres_json: FiltresJson | None = None,
     tri: str = "numero",
     sens: str = "desc",
     limit: int = 50,
@@ -111,11 +205,13 @@ def lister(
     se range juste à côté de sa convention cadre (`4117`) plutôt qu'en tête des identifiants
     les plus longs.
     """
+    dialecte = db.get_bind().dialect.name
     filtres = {
         "numero": numero,
         "hubspot_deal_id": hubspot_deal_id,
         "types_contrat": types_contrat,
         "recherche": recherche,
+        "conditions_json": [] if filtres_json is None else filtres_json.conditions(dialecte),
     }
     total = db.scalar(_filtrer(select(func.count()).select_from(Etude), **filtres))
     requete = (
@@ -125,6 +221,72 @@ def lister(
         .offset(offset)
     )
     return db.execute(requete).scalars().all(), int(total or 0)
+
+
+def _ids_intervenants(db: Session) -> Counter[str]:
+    """Identifiants de contact des intervenants, avec le nombre d'études qui les citent."""
+    listes = db.execute(select(EtudeJson.payload["personnes"]["intervenants"])).scalars()
+    compte: Counter[str] = Counter()
+    for liste in listes:
+        if not isinstance(liste, list):
+            continue
+        ids = {
+            str(personne["hubspot_contact_id"])
+            for personne in liste
+            if isinstance(personne, dict) and personne.get("hubspot_contact_id")
+        }
+        compte.update(ids)
+    return compte
+
+
+def _nom_contact(proprietes: dict[str, Any] | None) -> str | None:
+    if not proprietes:
+        return None
+    morceaux = (str(proprietes.get(cle) or "").strip() for cle in PROPRIETES_NOM_CONTACT)
+    return " ".join(morceau for morceau in morceaux if morceau) or None
+
+
+async def intervenants_connus(
+    db: Session, *, hubspot: HubSpotClient | None = None
+) -> IntervenantsConnus:
+    """Intervenants cités par les JSON d'étude, nommés depuis HubSpot — options du filtre.
+
+    Le filtre de la liste porte sur un identifiant de contact exact (index GIN) ; un membre ne
+    connaît pas cet identifiant, il choisit donc un nom dans cette liste. Les noms sont **lus**
+    à chaque appel et jamais stockés : le JSON d'étude ne conserve que l'identifiant (NFR-05).
+    HubSpot indisponible ou lent, la liste est servie sans les noms et le dit (NFR-06).
+    """
+    compte = _ids_intervenants(db)
+    noms: dict[str, dict[str, Any]] = {}
+    indisponibles: list[str] = []
+    if compte:
+        client = hubspot or HubSpotClient()
+        try:
+            async with asyncio.timeout(DELAI_NOMS_INTERVENANTS_SECONDES):
+                noms = await client.contacts(list(compte), proprietes=PROPRIETES_NOM_CONTACT)
+        except (IntegrationError, TimeoutError) as erreur:
+            logger.warning(
+                "noms des intervenants non lus",
+                extra={
+                    "code": getattr(erreur, "code", "timeout"),
+                    "service": getattr(erreur, "service", SERVICE_HUBSPOT),
+                },
+            )
+            indisponibles.append(SERVICE_HUBSPOT)
+        finally:
+            if hubspot is None:
+                await client.aclose()
+
+    items = [
+        IntervenantConnu(
+            hubspot_contact_id=contact_id, nom=_nom_contact(noms.get(contact_id)), nb_etudes=nb
+        )
+        for contact_id, nb in compte.items()
+    ]
+    items.sort(
+        key=lambda item: (item.nom is None, (item.nom or "").casefold(), item.hubspot_contact_id)
+    )
+    return IntervenantsConnus(items=items, sources_indisponibles=indisponibles)
 
 
 def obtenir(db: Session, etude_id: int) -> Etude:

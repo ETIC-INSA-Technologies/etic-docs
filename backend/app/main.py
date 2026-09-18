@@ -140,7 +140,7 @@ class LimiteTailleCorpsMiddleware:
     @staticmethod
     def _message(taille_max: int) -> str:
         return (
-            f"Le corps de la requete depasse la taille maximale autorisee "
+            "Les données envoyées dépassent la taille maximale autorisée "
             f"({taille_max // (1024 * 1024)} Mo)."
         )
 
@@ -301,8 +301,12 @@ def create_app() -> FastAPI:
         Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
         Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
         L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
+
+        Route publique : ni environnement ni version dans la reponse. Les sondes de
+        `docker-compose.yml` et du `Dockerfile` ne lisent que le code HTTP ; la version reste
+        dans le journal de demarrage.
         """
-        return HealthOut(status="ok", env=settings.APP_ENV, version=VERSION_API)
+        return HealthOut(status="ok")
 
     # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe.
     app.include_router(api_v1, responses=REPONSES_ERREUR)

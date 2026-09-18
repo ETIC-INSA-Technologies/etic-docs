@@ -8,6 +8,9 @@ contexte à 200) : si la réponse était celle du métier, c'est que la garde au
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import time
 
@@ -337,3 +340,79 @@ def test_auth03_aucune_ecriture_sur_signature_refusee(
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
     assert list(evenements_audit(db)) == []
+
+
+# --- URI signée : décodage exigé par HubSpot (« Validating requests », v3) ------------------
+
+
+def _signature_hubspot_a_la_main(*, methode: str, uri: str, horodatage: str) -> str:
+    """Signature v3 calculée **sans aucune aide de la suite** : ni `signer_v3`, ni
+    `chemin_avec_params`. `uri` est écrite à la main, telle que HubSpot la signe."""
+    base = f"{methode}{uri}{horodatage}".encode()
+    return base64.b64encode(
+        hmac.new(SECRET_HUBSPOT.encode(), base, hashlib.sha256).digest()
+    ).decode()
+
+
+def test_auth03_uri_signee_decodee_comme_le_fait_hubspot(
+    client, transaction_hubspot, droits_carte, make_liaison, make_etude
+) -> None:
+    """AUTH-03 : HubSpot signe l'URI **après** avoir décodé `%40`, `%3A`, `%2F`… ; le backend
+    doit reconstruire la même chaîne.
+
+    `hubspot.fetch()` ajoute `userEmail=…%40…` à **chaque** appel de la carte : sans ce
+    décodage, toutes ses requêtes répondaient `401`. La signature attendue est calculée à la
+    main sur l'URI décodée — surtout pas avec l'aide de signature de la suite, qui dériverait
+    avec le code qu'elle vérifie. `%2f` en minuscules : la casse de l'encodage n'est pas fixée.
+    """
+    transaction_hubspot()
+    droits_carte("M-1", permissions=(PERMISSION_READ,))
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    emise = (
+        "/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1"
+        "&userEmail=clara.dupont%40etic-insa.com&origine=a%3Ab%2fc%2A%28x%29%21%24%27%2C%3B%3F"
+        "&espace=a%20b"
+    )
+    signee = (
+        f"{BASE_TEST}/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1"
+        "&userEmail=clara.dupont@etic-insa.com&origine=a:b/c*(x)!$',;?"
+        "&espace=a%20b"
+    )
+    horodatage = str(int(time.time() * 1000))
+    entetes = {
+        EN_TETE_SIGNATURE_V3: _signature_hubspot_a_la_main(
+            methode="GET", uri=signee, horodatage=horodatage
+        ),
+        EN_TETE_HORODATAGE: horodatage,
+    }
+
+    reponse = client.get(emise, headers=entetes)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etude"]["numero"] == "0421"
+
+
+def test_auth03_signature_calculee_sur_l_uri_brute_refusee(
+    client, make_liaison, make_etude
+) -> None:
+    """AUTH-03 : une signature calculée sur l'URI **encodée** n'est pas celle de HubSpot."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    make_etude(hubspot_deal_id="DEAL-0421")
+    emise = (
+        "/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1"
+        "&userEmail=clara.dupont%40etic-insa.com"
+    )
+    horodatage = str(int(time.time() * 1000))
+    entetes = {
+        EN_TETE_SIGNATURE_V3: _signature_hubspot_a_la_main(
+            methode="GET", uri=f"{BASE_TEST}{emise}", horodatage=horodatage
+        ),
+        EN_TETE_HORODATAGE: horodatage,
+    }
+
+    reponse = client.get(emise, headers=entetes)
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "signature_invalide"

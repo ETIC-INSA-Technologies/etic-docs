@@ -115,3 +115,28 @@ def test_nfr02_aucun_secret_n_apparait_dans_le_message_de_refus(
         check_startup_configuration(get_settings())
 
     assert "court" not in str(capture.value).replace("trop court", "")
+
+
+@pytest.mark.parametrize("environnement", ["staging", "prod"])
+def test_nfr01_mode_mock_refuse_hors_developpement(
+    monkeypatch: pytest.MonkeyPatch, environnement: str
+) -> None:
+    """NFR-01 : `AUTH_MODE=mock` n'est admis qu'en `dev` — la suite de tests tourne en `dev`.
+
+    Une recette exposée (`staging`) en mode `mock` donnerait `manage` à quiconque envoie les
+    en-têtes de simulation : le refus ne peut pas se limiter à la production.
+    """
+    _appliquer(monkeypatch, APP_ENV=environnement, AUTH_MODE="mock")
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "AUTH_MODE" in str(capture.value)
+    assert f"APP_ENV={environnement}" in str(capture.value)
+
+
+def test_nfr01_mode_mock_admis_en_developpement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NFR-01 : en `dev`, le mode `mock` reste disponible (tests, vérification locale)."""
+    _appliquer(monkeypatch, APP_ENV="dev", AUTH_MODE="mock", CORS_ORIGINS="http://localhost:5173")
+
+    check_startup_configuration(get_settings())

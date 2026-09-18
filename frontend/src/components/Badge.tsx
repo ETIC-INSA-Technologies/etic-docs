@@ -4,7 +4,8 @@ export type TonBadge = "neutre" | "accent" | "ok" | "warn" | "danger" | "info";
 
 const TONS: Record<TonBadge, string> = {
   neutre: "bg-canvas text-muted border-line",
-  accent: "bg-accent/10 text-accent border-accent/30",
+  // Texte `accent-fort` : l'orange lui-même tombe à 2,3:1 sur ce fond.
+  accent: "bg-accent/10 text-accent-fort border-accent/30",
   ok: "bg-ok/10 text-ok border-ok/30",
   warn: "bg-warn/10 text-warn border-warn/30",
   danger: "bg-danger/10 text-danger border-danger/30",

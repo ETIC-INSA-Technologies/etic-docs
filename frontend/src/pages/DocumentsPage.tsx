@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { lienDrive } from "../api/documents";
+import { estIdentifiantEtude } from "../api/etudes";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -18,22 +19,15 @@ import { Table, Td, Th, Tr } from "../components/Table";
 import { ErrorState } from "../components/ErrorState";
 import { useColonnes } from "../hooks/useColonnes";
 import { useDocuments, useImporterDocument } from "../hooks/useDocuments";
-import { useEtudes } from "../hooks/useEtudes";
-import { useParametresListe } from "../hooks/useParametresListe";
+import { useEtudeParNumero } from "../hooks/useEtudes";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { useTypesDocument } from "../hooks/useTypesDocument";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
 import type { FiltresDocuments } from "../api/documents";
-import type { Document, StatutDocument, TriDocuments } from "../types/api";
-
-/**
- * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
- * une CC, numéro de CC suivi du numéro de bon de commande pour un BC (`41171`).
- * Miroir du contrôle serveur : une saisie incomplète n'est pas envoyée.
- */
-const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
+import type { Document, StatutDocument, TriDocuments, TypeDocument } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriDocuments[] = [
@@ -111,6 +105,14 @@ const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]
 // demande.
 const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
 
+/** Types proposés au FILTRE : les actifs d'abord, puis les désactivés — signalés comme
+ *  tels —, chacun par code. */
+function ordonnerTypesFiltre(types: TypeDocument[]): TypeDocument[] {
+  return [...types].sort(
+    (a, b) => Number(b.actif) - Number(a.actif) || a.code.localeCompare(b.code),
+  );
+}
+
 /**
  * ADM-01 — Explorateur de TOUS les documents référencés, filtrable par étude,
  * type et statut, filtres COMBINABLES, triable par en-tête de colonne.
@@ -140,11 +142,14 @@ export function DocumentsPage() {
 
   // Traduction vers les paramètres RÉELS de `GET /api/v1/documents`. L'interface
   // filtre par IDENTIFIANT d'étude (MET-13, cahier §5.1.1) : c'est ainsi que les membres
-  // désignent une étude. Une saisie incomplète est ignorée plutôt qu'envoyée
-  // telle quelle, qui reviendrait en 422 au lieu d'une liste vide lisible.
+  // désignent une étude. Une saisie incomplète n'est pas envoyée — elle reviendrait en
+  // 422 — et le champ la signale comme invalide : la liste n'est alors PAS filtrée par
+  // étude, et l'écran ne doit pas le laisser croire.
   const numero = saisie.etude.trim();
+  const etudeValide = estIdentifiantEtude(numero);
+  const etudeInvalide = numero !== "" && !etudeValide;
   const filtres: FiltresDocuments = {
-    etude_numero: MOTIF_IDENTIFIANT_ETUDE.test(numero) ? numero : undefined,
+    etude_numero: etudeValide ? numero : undefined,
     type: saisie.type === "" ? undefined : saisie.type,
     statut: saisie.statut === "" ? undefined : saisie.statut,
     recherche: saisie.recherche === "" ? undefined : saisie.recherche,
@@ -155,11 +160,18 @@ export function DocumentsPage() {
   };
 
   const documents = useDocuments(filtres);
-  // Le référentiel alimente le sélecteur de type. S'il est indisponible, le
-  // filtre retombe sur une saisie libre du code — le `select` vide laisserait
-  // croire à un filtre réinitialisé alors que `?type=CE` reste actif côté requête.
-  const types = useTypesDocument({ actifs_seulement: true });
+  useRecadrerPage(liste, documents.isPlaceholderData ? undefined : documents.data);
+  // Le référentiel COMPLET alimente le sélecteur de type : les documents d'un type
+  // désactivé restent à retrouver (seul l'import se limite aux types actifs). S'il est
+  // indisponible, le filtre retombe sur une saisie libre du code — le `select` vide
+  // laisserait croire à un filtre réinitialisé alors que `?type=CE` reste actif.
+  const types = useTypesDocument();
   const referentielIndisponible = types.isError;
+  const optionsTypes = ordonnerTypesFiltre(types.data ?? []);
+  // Un `?type=` que le référentiel ne connaît pas (lien ancien, code supprimé) reste
+  // affiché tel quel : le menu ne doit pas montrer « Tous les types » pendant qu'il filtre.
+  const typeHorsReferentiel =
+    saisie.type !== "" && types.isSuccess && !optionsTypes.some((t) => t.code === saisie.type);
 
   const { preferences, basculer, reordonner } = useColonnes(
     "documents",
@@ -171,8 +183,9 @@ export function DocumentsPage() {
     .map((cle) => COLONNE_PAR_CLE.get(cle))
     .filter((colonne): colonne is Colonne => colonne !== undefined);
 
+  // Seuls les filtres réellement envoyés comptent : un identifiant incomplet n'en est pas un.
   const filtresActifs =
-    saisie.etude !== "" || saisie.type !== "" || saisie.statut !== "" || saisie.recherche !== "";
+    etudeValide || saisie.type !== "" || saisie.statut !== "" || saisie.recherche !== "";
 
   function reinitialiser() {
     setRecherche("");
@@ -217,20 +230,30 @@ export function DocumentsPage() {
                 HubSpot (MET-13), seul identifiant d'étude que les membres manipulent. Il ne
                 part qu'une fois complet, pour ne pas enchaîner des requêtes sur une saisie
                 partielle. */}
-            <div className="w-32">
-              <Field libelle="Étude" invisible>
-                {(id) => (
-                  <Input
-                    id={id}
-                    value={saisie.etude}
-                    inputMode="numeric"
-                    maxLength={8}
-                    placeholder="Étude (0421)"
-                    title="Identifiant de l'étude, ex. 3732 ou 41171"
-                    onChange={(e) => liste.definirFiltre("etude", e.target.value)}
-                  />
-                )}
-              </Field>
+            <div className="flex items-center gap-2">
+              <div className="w-32">
+                <Field libelle="Étude" invisible>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      value={saisie.etude}
+                      inputMode="numeric"
+                      maxLength={8}
+                      placeholder="Étude (0421)"
+                      title="Identifiant de l'étude, ex. 3732 ou 41171"
+                      aria-invalid={etudeInvalide || undefined}
+                      aria-describedby={etudeInvalide ? "filtre-etude-invalide" : undefined}
+                      className={etudeInvalide ? "border-danger focus:border-danger" : ""}
+                      onChange={(e) => liste.definirFiltre("etude", e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              {etudeInvalide && (
+                <span id="filtre-etude-invalide" className="text-xs text-danger">
+                  Identifiant incomplet : filtre non appliqué
+                </span>
+              )}
             </div>
             <div className="w-52">
               <Field libelle="Type de document" invisible>
@@ -251,11 +274,15 @@ export function DocumentsPage() {
                       onChange={(e) => liste.definirFiltre("type", e.target.value)}
                     >
                       <option value="">Tous les types</option>
-                      {(types.data ?? []).map((type) => (
+                      {optionsTypes.map((type) => (
                         <option key={type.id} value={type.code}>
                           {type.code} — {type.libelle}
+                          {type.actif ? "" : " (désactivé)"}
                         </option>
                       ))}
+                      {typeHorsReferentiel && (
+                        <option value={saisie.type}>{saisie.type} (type inconnu)</option>
+                      )}
                     </Select>
                   )
                 }
@@ -279,7 +306,7 @@ export function DocumentsPage() {
                 )}
               </Field>
             </div>
-            {filtresActifs && (
+            {(filtresActifs || etudeInvalide) && (
               <Button variante="discret" taille="sm" onClick={reinitialiser}>
                 Réinitialiser
               </Button>
@@ -423,15 +450,29 @@ function FormulaireImport({
   // `actifs_seulement` : un type désactivé ne doit plus recevoir de nouveaux
   // documents — le backend le refuse, l'interface ne le propose donc pas.
   const types = useTypesDocument({ actifs_seulement: true });
-  const etudes = useEtudes({
-    numero: MOTIF_IDENTIFIANT_ETUDE.test(numero.trim()) ? numero.trim() : undefined,
-    limit: 1,
-  });
-  const etude = etudes.data?.items[0] ?? null;
+  // L'étude désignée est celle qui porte EXACTEMENT l'identifiant saisi, résolue pour
+  // cette saisie-là : ni « la première étude » quand la saisie est incomplète, ni l'étude
+  // de la saisie précédente pendant la frappe.
+  const saisieNumero = numero.trim();
+  const numeroValide = estIdentifiantEtude(saisieNumero);
+  const recherche = useEtudeParNumero(saisieNumero);
+  const etude = numeroValide && recherche.isSuccess ? recherche.data : null;
   const importation = useImporterDocument();
 
-  const numeroValide = MOTIF_IDENTIFIANT_ETUDE.test(numero.trim());
   const pret = fichier !== null && typeId !== "" && etude !== null;
+
+  function indiceEtude(): string {
+    if (saisieNumero === "") {
+      return "Identifiant de l'étude, tel qu'il figure en tête du nom de la transaction (3732, ou 41171 pour le BC 1 de la convention cadre 4117).";
+    }
+    if (!numeroValide) {
+      return "Identifiant incomplet ou invalide : 4 chiffres, suivis du numéro de bon de commande pour un BC.";
+    }
+    if (recherche.isError) return "Impossible de vérifier cet identifiant pour le moment.";
+    if (!recherche.isSuccess) return "Recherche de l'étude…";
+    if (etude === null) return "Aucune étude ne porte ce numéro.";
+    return `Étude ${etude.numero} — transaction ${etude.hubspot_deal_id}`;
+  }
 
   function envoyer() {
     if (!fichier || !etude) return;
@@ -469,20 +510,12 @@ function FormulaireImport({
       }
     >
       <div className="grid gap-3">
-        <Field
-          libelle="Étude de rattachement"
-          indice={
-            numeroValide && !etudes.isPending && etude === null
-              ? "Aucune étude ne porte ce numéro."
-              : etude
-                ? `Étude ${etude.numero} — transaction ${etude.hubspot_deal_id}`
-                : "Identifiant de l'étude, tel qu'il figure en tête du nom de la transaction (3732, ou 41171 pour le BC 1 de la convention cadre 4117)."
-          }
-        >
+        <Field libelle="Étude de rattachement" indice={indiceEtude()}>
           {(id) => (
             <Input
               id={id}
               value={numero}
+              aria-invalid={(saisieNumero !== "" && !numeroValide) || undefined}
               inputMode="numeric"
               maxLength={8}
               placeholder="0421"

@@ -50,13 +50,40 @@ class EntrepriseHubSpot(BaseModel):
     proprietes: dict[str, Any] = Field(default_factory=dict)
 
 
+class PosteAnnuaire(BaseModel):
+    """Poste tenu sur l'année de mandat — `ExtPositionBrief` d'ETIC Members (AUTH-07).
+
+    ETIC Members le sert en **objet** `{code, name, category, is_board}` (`DIRECTORY_API.md` §2),
+    jamais en chaîne : c'est ce modèle, champ pour champ, sous les noms français du contexte.
+    Les quatre champs sont requis, comme côté ETIC Members : un poste incomplet est une réponse
+    hors contrat, traitée en indisponibilité de l'annuaire (NFR-06), pas complétée à l'aveugle.
+    """
+
+    #: `code` — identifiant stable du poste (`president`, `respo_dsi`…).
+    code: str
+    #: `name` — libellé affichable, tel que saisi dans ETIC Members.
+    libelle: str
+    #: `category` — `president`, `secretary_general`, `treasurer`, `board`, `member` ou `other`.
+    categorie: str
+    #: `is_board` — le poste siège au conseil d'administration.
+    membre_du_ca: bool
+
+
 class Officier(BaseModel):
-    """Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07)."""
+    """Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
+
+    Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
+    `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) sert les
+    accords de la génération (« le président » / « la présidente », Lot 2) ; `nom_affiche`
+    est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
+    """
 
     membre_id: str | None = None
     prenom: str | None = None
     nom: str | None = None
-    poste: str | None = None
+    nom_affiche: str | None = None
+    genre: str | None = None
+    poste: PosteAnnuaire | None = None
 
 
 class OfficiersAnnuaire(BaseModel):

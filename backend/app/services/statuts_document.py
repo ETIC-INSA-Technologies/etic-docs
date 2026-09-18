@@ -137,23 +137,33 @@ def verifier_transition(*, depuis: str, vers: str) -> str:
     arrivee = exiger_statut_connu(vers, champ="statut_demande")
 
     if arrivee not in TRANSITIONS[origine]:
-        possibles = sorted(TRANSITIONS[origine])
-        detail = (
-            f"depuis « {LIBELLES_STATUT[origine]} », seul(s) « "
-            + " », « ".join(LIBELLES_STATUT[s] for s in possibles)
-            + " » est/sont possible(s)."
-            if possibles
-            else f"« {LIBELLES_STATUT[origine]} » est un état final."
-        )
-        raise AppError(
-            CODE_INVALID_STATUS_TRANSITION,
-            f"Transition de statut refusée : « {LIBELLES_STATUT[origine]} » → "
-            f"« {LIBELLES_STATUT[arrivee]} » — {detail}",
-            409,
-            details={
-                "statut_actuel": origine,
-                "statut_demande": arrivee,
-                "transitions_possibles": possibles,
-            },
-        )
+        raise refus_transition(depuis=origine, vers=arrivee)
     return arrivee
+
+
+def refus_transition(*, depuis: str, vers: str, prefixe: str = "") -> AppError:
+    """`invalid_status_transition` (409) de `depuis` vers `vers`, statuts supposés connus.
+
+    Exposée pour le cas où la transition, admissible à la lecture, ne l'est plus à l'écriture
+    parce qu'une requête concurrente a changé le statut entre-temps (`documents.changer_statut`) :
+    même code et mêmes détails, calculés sur le statut **réel**.
+    """
+    possibles = sorted(TRANSITIONS[depuis])
+    detail = (
+        f"depuis « {LIBELLES_STATUT[depuis]} », seul(s) « "
+        + " », « ".join(LIBELLES_STATUT[s] for s in possibles)
+        + " » est/sont possible(s)."
+        if possibles
+        else f"« {LIBELLES_STATUT[depuis]} » est un état final."
+    )
+    return AppError(
+        CODE_INVALID_STATUS_TRANSITION,
+        f"{prefixe}Transition de statut refusée : « {LIBELLES_STATUT[depuis]} » → "
+        f"« {LIBELLES_STATUT[vers]} » — {detail}",
+        409,
+        details={
+            "statut_actuel": depuis,
+            "statut_demande": vers,
+            "transitions_possibles": possibles,
+        },
+    )

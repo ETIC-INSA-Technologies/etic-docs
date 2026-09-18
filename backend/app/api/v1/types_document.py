@@ -10,11 +10,10 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, status
-from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.schemas.type_document import (
     BaliseOut,
     BalisesRemplacementIn,
@@ -27,13 +26,12 @@ from app.services import types_document
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
 IdType = Annotated[int, Path(ge=1, description="Identifiant du type de document.")]
 
 
 @router.get("", summary="Liste les types de documents")
 async def lister_types(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     actifs_seulement: Annotated[
         bool, Query(description="N'inclure que les types actifs (écrans de saisie).")
@@ -45,31 +43,37 @@ async def lister_types(
 
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")
-async def obtenir_type(db: Db, principal: Gestion, type_document_id: IdType) -> TypeDocumentOut:
+async def obtenir_type(
+    db: SessionDb, principal: Gestion, type_document_id: IdType
+) -> TypeDocumentOut:
     """Type de document et ses balises, ou 404."""
     return TypeDocumentOut.model_validate(types_document.obtenir(db, type_document_id))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Crée un type de document")
 async def creer_type(
-    db: Db, principal: Gestion, request: Request, donnees: TypeDocumentCreationIn
+    db: SessionDb, principal: Gestion, request: Request, donnees: TypeDocumentCreationIn
 ) -> TypeDocumentOut:
-    """Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409."""
-    ligne = types_document.creer(db, donnees=donnees, principal=principal, request=request)
+    """Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
+
+    Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
+    Drive indisponible → 502."""
+    ligne = await types_document.creer(db, donnees=donnees, principal=principal, request=request)
     return TypeDocumentOut.model_validate(ligne)
 
 
 @router.patch("/{type_document_id}", summary="Modifie un type de document")
 async def modifier_type(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     type_document_id: IdType,
     donnees: TypeDocumentMajIn,
 ) -> TypeDocumentOut:
     """Modification partielle (MET-05). La désactivation est logique (`actif=false`),
-    jamais une suppression — voir DATABASE.md §4.3."""
-    ligne = types_document.modifier(
+    jamais une suppression — voir DATABASE.md §4.3. Un nouveau template est vérifié comme à
+    la création."""
+    ligne = await types_document.modifier(
         db,
         type_document_id=type_document_id,
         donnees=donnees,
@@ -80,7 +84,9 @@ async def modifier_type(
 
 
 @router.get("/{type_document_id}/balises", summary="Balises d'un type")
-async def lister_balises(db: Db, principal: Gestion, type_document_id: IdType) -> list[BaliseOut]:
+async def lister_balises(
+    db: SessionDb, principal: Gestion, type_document_id: IdType
+) -> list[BaliseOut]:
     """Balises définies pour ce type, dans leur ordre d'affichage (§8.3)."""
     lignes = types_document.lister_balises(db, type_document_id=type_document_id)
     return [BaliseOut.model_validate(ligne) for ligne in lignes]
@@ -88,7 +94,7 @@ async def lister_balises(db: Db, principal: Gestion, type_document_id: IdType) -
 
 @router.put("/{type_document_id}/balises", summary="Remplace les balises d'un type")
 async def remplacer_balises(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     type_document_id: IdType,

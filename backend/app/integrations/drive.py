@@ -12,7 +12,9 @@ INT-03/04/05, NFR-03, NFR-07. Ce module :
 - borne chaque appel par le timeout et les retries communs (`EXTERNAL_TIMEOUT_SECONDS`,
   `EXTERNAL_MAX_RETRIES`) — les quotas Drive sont un risque identifié (§14.3) ;
 - **minimise les appels** : les identifiants de dossiers résolus sont mis en cache mémoire, et les
-  métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04).
+  métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04). Ce cache et
+  le verrou de création de dossiers n'ont d'effet que sur un client **partagé par le processus** :
+  `client_drive_partage()`, et non un `DriveClient()` neuf par requête.
 
 **Moindre privilège (INT-05, NFR-03) — configuration humaine à faire côté Google :**
 
@@ -93,6 +95,8 @@ class FichierDrive:
     taille: int | None = None
     parents: tuple[str, ...] = ()
     modifie_le: str | None = None
+    #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
+    corbeille: bool = False
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
@@ -106,6 +110,7 @@ class FichierDrive:
             taille=int(taille) if taille is not None else None,
             parents=tuple(brut.get("parents") or ()),
             modifie_le=brut.get("modifiedTime"),
+            corbeille=bool(brut.get("trashed", False)),
         )
 
 
@@ -156,6 +161,10 @@ class DriveClient:
     Le client est réutilisable et sûr vis-à-vis des threads : `googleapiclient` s'appuie sur
     `httplib2`, dont les objets `Http` ne sont **pas** thread-safe ; un service est donc construit
     **par thread** de l'exécuteur (`asyncio.to_thread`).
+
+    En production, passer par `client_drive_partage()` : le cache de dossiers et le verrou sont
+    portés par l'instance, et un client neuf par requête n'en garderait aucun effet. Instancier
+    directement reste utile aux tests et aux configurations explicites.
     """
 
     def __init__(
@@ -340,6 +349,35 @@ class DriveClient:
                 break
         return fichiers
 
+    async def fichier(self, file_id: str) -> FichierDrive | None:
+        """Métadonnées d'un fichier du Drive partagé par son identifiant, ou `None` (ADM-03).
+
+        `None` sur `404` : identifiant faux, ou fichier hors de portée du compte de service —
+        membre du **seul** Drive partagé (INT-05), il ne voit rien d'autre. C'est une réponse
+        exploitable, pas une panne ; toute autre erreur reste une `IntegrationError`.
+        """
+        _, http_error = _charger_google()
+
+        def _lire() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .get(
+                    fileId=file_id,
+                    fields=f"{_CHAMPS_FICHIER}, trashed",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        try:
+            brut = await self._appeler(_lire, http_error, "lire un fichier")
+        except IntegrationError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return FichierDrive.depuis_api(brut)
+
     def lien_fichier(self, file_id: str) -> str:
         """Voir `lien_fichier` (module) — exposé aussi sur le client pour l'ergonomie d'appel."""
         return lien_fichier(file_id)
@@ -356,13 +394,16 @@ class DriveClient:
           supprimé. Mettre à la corbeille un dossier d'étude est un acte d'administration
           exceptionnel — l'invalider automatiquement supposerait de re-vérifier son existence à
           chaque import, c'est-à-dire de payer un appel Drive par document (§14.3) ;
-        - le verrou est un `asyncio.Lock` **d'instance** : il sérialise les créations concurrentes
-          dans un worker, pas entre deux workers. Deux imports simultanés sur une étude dont le
-          dossier n'existe pas encore peuvent donc créer deux `0421 - CE` — Drive autorise les
-          homonymes. Les documents restent référencés par leur identifiant de fichier (INT-04) :
-          aucun n'est perdu, mais un dossier en double demande une reprise manuelle. Un verrou
-          réparti (table de verrous PostgreSQL) serait la réponse ; il n'est pas justifié par le
-          volume d'imports du Lot 1.
+        - le verrou est un `asyncio.Lock` **d'instance**, partagé par tout le processus via
+          `client_drive_partage()`. Ce qu'il **garantit** : dans un worker, deux imports
+          simultanés sur une étude dont le dossier n'existe pas encore n'en créent qu'un — le
+          second attend, puis trouve le dossier en cache. Ce qu'il **ne garantit pas** : l'exclusion
+          entre deux workers (processus uvicorn distincts), qui ont chacun leur client, leur cache
+          et leur verrou ; deux imports tombant sur deux workers peuvent encore créer deux
+          `0421 - CE` — Drive autorise les homonymes. Les documents restent référencés par leur
+          identifiant de fichier (INT-04) : aucun n'est perdu, mais un dossier en double demande
+          une reprise manuelle. Un verrou réparti (verrou consultatif PostgreSQL) serait la
+          réponse ; il n'est pas justifié par le volume d'imports du Lot 1.
         """
         existant = await self._chercher_dossier(parent_id, nom)
         if existant is not None:
@@ -437,9 +478,21 @@ class DriveClient:
         from google.oauth2 import service_account
         from googleapiclient.discovery import build
 
-        identifiants = service_account.Credentials.from_service_account_info(
-            self._identifiants_service_account(), scopes=list(SCOPES_DRIVE)
-        )
+        try:
+            identifiants = service_account.Credentials.from_service_account_info(
+                self._identifiants_service_account(), scopes=list(SCOPES_DRIVE)
+            )
+        except ValueError as exc:
+            # Clé privée illisible (`ValueError` nu de `cryptography`) ou champ manquant
+            # (`MalformedError`, qui en dérive aussi) : une erreur de configuration du service
+            # Drive, donc un `502 service=drive` (NFR-06) — pas un `500` anonyme. Le message
+            # d'origine n'est pas repris : il pourrait citer un fragment de la clé (NFR-02).
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                "GOOGLE_SERVICE_ACCOUNT_JSON ne décrit pas une clé de compte de service "
+                f"exploitable ({type(exc).__name__}).",
+            ) from exc
         # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
         # d'entrée, et un appel Drive sans timeout violerait NFR-07 au même titre qu'un appel HTTP.
         transport = google_auth_httplib2.AuthorizedHttp(
@@ -523,6 +576,34 @@ class DriveClient:
             raise IntegrationError(
                 SERVICE_DRIVE, "timeout", f"Délai dépassé ou erreur réseau Drive ({libelle})."
             ) from exc
+
+
+#: Client partagé par le processus — voir `client_drive_partage`.
+_client_partage: DriveClient | None = None
+
+
+def client_drive_partage() -> DriveClient:
+    """Le client Drive **du processus**, créé au premier appel (INT-03, §14.3).
+
+    Un client par processus, et non par requête : c'est lui qui porte le cache des dossiers
+    résolus et le verrou qui sérialise leur création (voir `DriveClient._dossier` pour ce que
+    ce verrou garantit, et ce qu'il ne garantit pas entre plusieurs workers). Paresseux : la
+    configuration est lue au premier usage, pas à l'import du module.
+    """
+    global _client_partage
+    if _client_partage is None:
+        _client_partage = DriveClient()
+    return _client_partage
+
+
+def reinitialiser_client_drive() -> None:
+    """Oublie le client partagé — entre deux tests (`ARCHITECTURE.md` §11).
+
+    Indispensable à la suite : le verrou d'un client se lie à la boucle d'événements qui l'a
+    utilisé, et chaque test en ouvre une nouvelle ; la configuration peut aussi changer.
+    """
+    global _client_partage
+    _client_partage = None
 
 
 def _erreurs_transport() -> tuple[type[BaseException], ...]:

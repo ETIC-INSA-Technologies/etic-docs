@@ -128,24 +128,7 @@ describe("explorateur de documents", () => {
   it("propose l'import à un manage et envoie un multipart (ADM-02)", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", () => reponseJson(TYPES)],
-      [
-        "/api/v1/etudes",
-        () =>
-          reponseJson({
-            items: [
-              {
-                id: 7,
-                numero: "0421",
-                hubspot_deal_id: "DEAL-0421",
-                created_at: "2026-09-01T10:00:00Z",
-                updated_at: "2026-09-01T10:00:00Z",
-              },
-            ],
-            total: 1,
-            limit: 1,
-            offset: 0,
-          }),
-      ],
+      ["/api/v1/etudes", etudesParNumero],
       [
         "/api/v1/documents",
         (url, init) => (init?.method === "POST" ? reponseJson(document(99), 201) : pageDocuments(url)),
@@ -153,18 +136,12 @@ describe("explorateur de documents", () => {
     ]);
     rendrePage(<DocumentsPage />, "/documents");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Importer un document" }));
-    // Le libellé « Type de document » existe aussi dans les filtres : on reste
-    // à l'intérieur de la boîte de dialogue.
-    const modale = within(screen.getByRole("dialog"));
+    const modale = await ouvrirImport();
     fireEvent.change(modale.getByLabelText("Étude de rattachement"), {
       target: { value: "0421" },
     });
     await modale.findByText(/Étude 0421/);
-    fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
-    fireEvent.change(modale.getByLabelText("Fichier"), {
-      target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
-    });
+    remplirTypeEtFichier(modale);
     fireEvent.click(modale.getByRole("button", { name: "Importer" }));
 
     await waitFor(() =>
@@ -174,5 +151,257 @@ describe("explorateur de documents", () => {
         ),
       ).toBe(true),
     );
+  });
+});
+
+/** Deux études distinctes : le faux `/etudes` répond selon le `numero` demandé, comme le
+ *  serveur — et, SANS `numero`, rend la première étude venue, comme le serveur aussi. */
+type EtudeMinimale = { id: number; numero: string; hubspot_deal_id: string };
+const ETUDES_PAR_NUMERO: Record<string, EtudeMinimale> = {
+  "0421": { id: 7, numero: "0421", hubspot_deal_id: "DEAL-0421" },
+  "0422": { id: 8, numero: "0422", hubspot_deal_id: "DEAL-0422" },
+};
+
+function etudesParNumero(url: string) {
+  const numero = new URL(url, "http://test").searchParams.get("numero");
+  const trouvee = numero === null ? ETUDES_PAR_NUMERO["0421"] : ETUDES_PAR_NUMERO[numero];
+  const items = trouvee
+    ? [
+        {
+          ...trouvee,
+          type_contrat: "CE",
+          titre: null,
+          convention_cadre_id: null,
+          created_at: "2026-09-01T10:00:00Z",
+          updated_at: "2026-09-01T10:00:00Z",
+        },
+      ]
+    : [];
+  return reponseJson({ items, total: items.length, limit: 1, offset: 0 });
+}
+
+async function ouvrirImport() {
+  fireEvent.click(await screen.findByRole("button", { name: "Importer un document" }));
+  // Le libellé « Type de document » existe aussi dans les filtres : on reste
+  // à l'intérieur de la boîte de dialogue.
+  return within(screen.getByRole("dialog"));
+}
+
+function remplirTypeEtFichier(modale: ReturnType<typeof within>) {
+  fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
+  fireEvent.change(modale.getByLabelText("Fichier"), {
+    target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
+  });
+}
+
+function boutonImporter(modale: ReturnType<typeof within>) {
+  return modale.getByRole("button", { name: "Importer" }) as HTMLButtonElement;
+}
+
+function appelsEtudes(simulation: { appels: { url: string }[] }) {
+  return simulation.appels.filter((appel) => appel.url.includes("/api/v1/etudes"));
+}
+
+describe("import : l'étude visée est exactement celle saisie", () => {
+  it("ne cherche aucune étude et n'autorise pas l'import tant que le numéro est vide", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await waitFor(() => expect(modale.getAllByRole("option").length).toBeGreaterThan(1));
+    remplirTypeEtFichier(modale);
+
+    expect(boutonImporter(modale).disabled).toBe(true);
+    expect(modale.queryByText(/Étude 0421/)).toBeNull();
+    expect(appelsEtudes(simulation)).toEqual([]);
+  });
+
+  it("ne cherche aucune étude pour un numéro incomplet et le signale", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    remplirTypeEtFichier(modale);
+    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "042" } });
+
+    expect(await modale.findByText(/Identifiant incomplet ou invalide/)).toBeDefined();
+    const champ = modale.getByLabelText("Étude de rattachement");
+    expect(champ.getAttribute("aria-invalid")).toBe("true");
+    expect(boutonImporter(modale).disabled).toBe(true);
+    expect(appelsEtudes(simulation)).toEqual([]);
+  });
+
+  it("suit le numéro saisi : 0421 puis 0422 importe dans 0422, jamais dans 0421", async () => {
+    const corps: FormData[] = [];
+    let repondre0422: (() => void) | null = null;
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/etudes",
+        (url) => {
+          if (!url.includes("numero=0422")) return etudesParNumero(url);
+          // La réponse pour 0422 se fait attendre : pendant ce temps, rien de 0421 ne doit
+          // rester à l'écran ni permettre l'import.
+          return new Promise<Response>((resoudre) => {
+            repondre0422 = () => resoudre(etudesParNumero(url));
+          }) as unknown as Response;
+        },
+      ],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "POST") {
+            corps.push(init.body as FormData);
+            return reponseJson(document(99), 201);
+          }
+          return pageDocuments(url);
+        },
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    remplirTypeEtFichier(modale);
+    const champ = modale.getByLabelText("Étude de rattachement");
+    fireEvent.change(champ, { target: { value: "0421" } });
+    await modale.findByText(/Étude 0421 — transaction DEAL-0421/);
+    expect(boutonImporter(modale).disabled).toBe(false);
+
+    fireEvent.change(champ, { target: { value: "0422" } });
+    expect(await modale.findByText("Recherche de l'étude…")).toBeDefined();
+    expect(modale.queryByText(/Étude 0421/)).toBeNull();
+    expect(boutonImporter(modale).disabled).toBe(true);
+
+    await waitFor(() => expect(repondre0422).not.toBeNull());
+    repondre0422!();
+    await modale.findByText(/Étude 0422 — transaction DEAL-0422/);
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("etude_id")).toBe("8");
+    expect(appelsEtudes(simulation).every((appel) => appel.url.includes("numero="))).toBe(true);
+  });
+
+  it("refuse une étude dont le numéro ne correspond pas exactement à la saisie", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      // Serveur qui ignorerait le filtre : il rend 0421 quel que soit le numéro demandé.
+      ["/api/v1/etudes", () => etudesParNumero("/api/v1/etudes?numero=0421")],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    remplirTypeEtFichier(modale);
+    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0422" } });
+
+    expect(await modale.findByText("Aucune étude ne porte ce numéro.")).toBeDefined();
+    expect(boutonImporter(modale).disabled).toBe(true);
+  });
+});
+
+const TYPE_DESACTIVE = {
+  ...TYPES[0],
+  id: 2,
+  code: "FA",
+  libelle: "Facture",
+  famille: "financier",
+  actif: false,
+};
+
+/** Référentiel complet pour le filtre, actifs seuls pour l'import — comme le serveur. */
+function typesSelonRequete(url: string) {
+  return reponseJson(
+    url.includes("actifs_seulement=true") ? TYPES : [...TYPES, TYPE_DESACTIVE],
+  );
+}
+
+describe("filtres de l'explorateur", () => {
+  it("signale un identifiant d'étude incomplet et ne prétend pas filtrer", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", () => reponseJson({ items: [], total: 0, limit: 25, offset: 0 })],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?etude=042");
+
+    expect(await screen.findByText(/Identifiant incomplet : filtre non appliqué/)).toBeDefined();
+    expect(screen.getByLabelText("Étude").getAttribute("aria-invalid")).toBe("true");
+    // Rien n'est filtré : l'état vide ne parle pas de filtres.
+    expect(await screen.findByText("Aucun document référencé")).toBeDefined();
+    expect(screen.queryByText("Aucun document pour ces filtres")).toBeNull();
+    expect(simulation.appels.some((appel) => appel.url.includes("etude_numero"))).toBe(false);
+    // La saisie reste effaçable d'un clic.
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Étude") as HTMLInputElement).value).toBe(""),
+    );
+  });
+
+  it("propose au filtre les types désactivés, signalés, et garde un filtre sur l'un d'eux", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", typesSelonRequete],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?type=FA");
+
+    await waitFor(() => {
+      const menu = screen.getByLabelText("Type de document") as HTMLSelectElement;
+      expect(menu.value).toBe("FA");
+      expect(menu.selectedOptions[0]?.textContent).toBe("FA — Facture (désactivé)");
+    });
+    expect(
+      simulation.appels.some(
+        (appel) => appel.url.includes("/api/v1/documents") && appel.url.includes("type=FA"),
+      ),
+    ).toBe(true);
+
+    // L'import, lui, ne propose que les types actifs.
+    const modale = await ouvrirImport();
+    await waitFor(() => expect(modale.getAllByRole("option")).toHaveLength(2));
+    expect(modale.queryByRole("option", { name: /Facture/ })).toBeNull();
+  });
+
+  it("garde visible un type de l'URL absent du référentiel", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", typesSelonRequete],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?type=ZZ");
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Type de document") as HTMLSelectElement).value).toBe("ZZ"),
+    );
+  });
+
+  it("revient à la dernière page quand l'offset dépasse le total", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        (url) => {
+          const offset = Number(new URL(url, "http://test").searchParams.get("offset") ?? 0);
+          return offset >= 30
+            ? reponseJson({ items: [], total: 30, limit: 25, offset })
+            : pageDocuments(url);
+        },
+      ],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?offset=100");
+
+    expect(await screen.findByText("document-26.pdf")).toBeDefined();
+    expect(router.state.location.search).toBe("?offset=25");
+    expect(
+      simulation.appels.some(
+        (appel) => appel.url.includes("/api/v1/documents") && appel.url.includes("offset=25"),
+      ),
+    ).toBe(true);
   });
 });

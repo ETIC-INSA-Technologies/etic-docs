@@ -132,19 +132,19 @@ def not_found(message: str = "Ressource introuvable.", **details: Any) -> AppErr
 
 
 def conflict(
-    message: str = "Conflit avec l'etat actuel de la ressource.", **details: Any
+    message: str = "Conflit avec l'état actuel de la ressource.", **details: Any
 ) -> AppError:
     """409 — violation d'unicite ou de coherence (MET-01, MET-15, DATA-03)."""
     return AppError(CODE_CONFLICT, message, 409, details)
 
 
-def invalid_request(message: str = "Requete invalide.", **details: Any) -> AppError:
+def invalid_request(message: str = "Requête invalide.", **details: Any) -> AppError:
     """400 — requete recevable mais inexploitable (parametres incoherents entre eux)."""
     return AppError(CODE_INVALID_REQUEST, message, 400, details)
 
 
 def not_implemented(
-    message: str = "Fonctionnalite non disponible dans ce lot.", **details: Any
+    message: str = "Fonctionnalité non disponible pour le moment.", **details: Any
 ) -> AppError:
     """501 — endpoint stub (`ARCHITECTURE.md` §1.1).
 
@@ -154,7 +154,7 @@ def not_implemented(
 
 
 def external_service_unavailable(
-    message: str = "Un service externe est momentanement indisponible.", **details: Any
+    message: str = "Un service externe est momentanément indisponible.", **details: Any
 ) -> AppError:
     """502 — traduction au bord d'une `IntegrationError` (NFR-06, `ARCHITECTURE.md` §6).
 
@@ -213,7 +213,7 @@ _CODES_PAR_STATUT: Final[dict[int, str]] = {
 }
 
 _MESSAGE_INTERNE: Final[str] = (
-    "Une erreur interne est survenue. L'incident a ete journalise ; reessayez ulterieurement."
+    "Une erreur interne est survenue. L'incident a été journalisé ; réessayez ultérieurement."
 )
 
 
@@ -344,7 +344,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return reponse_erreur(
             CODE_VALIDATION_ERROR,
-            "Les donnees envoyees sont invalides.",
+            "Les données envoyées sont invalides.",
             422,
             details,
         )
@@ -354,7 +354,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         code = _CODES_PAR_STATUT.get(exc.status_code, CODE_INTERNAL_ERROR)
         # `detail` n'est repris que s'il s'agit d'une chaine : les details structures de
         # bibliotheques tierces peuvent contenir des internes qu'on ne veut pas exposer.
-        message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requete refusee."
+        message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requête refusée."
         if exc.status_code >= 500:
             message = _MESSAGE_INTERNE
             logger.error(

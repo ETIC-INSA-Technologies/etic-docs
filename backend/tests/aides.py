@@ -30,22 +30,52 @@ RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
 # --- Signature v3 HubSpot (AUTH-03) -----------------------------------------------------
 
 
+#: Encodages que HubSpot décode dans l'URI avant de signer (documentation éditeur
+#: « Validating requests », v3), recopiés de la documentation et non du backend.
+_DECODES_PAR_HUBSPOT: tuple[tuple[str, str], ...] = (
+    ("%3A", ":"),
+    ("%2F", "/"),
+    ("%3F", "?"),
+    ("%40", "@"),
+    ("%21", "!"),
+    ("%24", "$"),
+    ("%27", "'"),
+    ("%28", "("),
+    ("%29", ")"),
+    ("%2A", "*"),
+    ("%2C", ","),
+    ("%3B", ";"),
+)
+
+
+def uri_comme_hubspot(uri: str) -> str:
+    """URI telle que HubSpot la signe : les douze encodages de la documentation décodés,
+    en majuscules comme en minuscules. Aucun remplacement ne produit de `%` : l'ordre des
+    remplacements est donc sans effet."""
+    for encode, caractere in _DECODES_PAR_HUBSPOT:
+        uri = uri.replace(encode, caractere).replace(encode.lower(), caractere)
+    return uri
+
+
 def signer_v3(*, methode: str, uri: str, corps: bytes, horodatage: str, secret: str) -> str:
-    """`base64(HMAC-SHA256(secret, methode + uri + corps + horodatage))`.
+    """`base64(HMAC-SHA256(secret, methode + uri + corps + horodatage))`, **comme HubSpot** :
+    `uri` est l'URI émise, décodée ici (`uri_comme_hubspot`) avant d'être signée.
 
     Réimplémenté ici à partir du **contrat** (`ARCHITECTURE.md` §5.2) plutôt qu'importé de
     `app.auth.hubspot_signature` : un test qui signerait avec le code qu'il vérifie
-    passerait encore si les deux dérivaient ensemble.
+    passerait encore si les deux dérivaient ensemble. Le décodage en fait partie — l'omettre
+    des deux côtés rendait la suite aveugle à l'erreur qui faisait refuser toute la carte.
     """
-    base = methode.upper().encode() + uri.encode() + corps + horodatage.encode()
+    base = methode.upper().encode() + uri_comme_hubspot(uri).encode() + corps + horodatage.encode()
     return base64.b64encode(hmac.new(secret.encode(), base, hashlib.sha256).digest()).decode()
 
 
 def chemin_avec_params(chemin: str, **params: str | None) -> str:
     """Chemin + query string, encodés **une seule fois**.
 
-    La signature v3 porte sur l'URI telle qu'elle part sur le réseau : construire l'URL et la
-    chaîne signée depuis la même fonction est ce qui garantit qu'elles ne divergent pas.
+    La signature v3 porte sur l'URI telle qu'elle part sur le réseau (au décodage de HubSpot
+    près, appliqué par `signer_v3`) : construire l'URL et la chaîne signée depuis la même
+    fonction est ce qui garantit qu'elles ne divergent pas.
     """
     query = urlencode({cle: valeur for cle, valeur in params.items() if valeur is not None})
     return f"{chemin}?{query}" if query else chemin

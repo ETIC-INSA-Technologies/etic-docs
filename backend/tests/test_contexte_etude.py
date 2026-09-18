@@ -12,6 +12,7 @@ Le second axe est NFR-06 : une source indisponible dégrade le contexte, elle ne
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import pytest
@@ -20,9 +21,53 @@ from tests.aides import erreur
 
 CHEMIN = "/api/v1/etudes/{etude_id}/contexte"
 
-PRESIDENT = {"id": 12, "first_name": "Alex", "last_name": "Martin", "position": "Président"}
-SECRETAIRE = {"id": 13, "first_name": "Sam", "last_name": "Durand", "position": "SG"}
-TRESORIER = {"id": 14, "first_name": "Noa", "last_name": "Petit", "position": "Trésorier"}
+
+def _dirigeant(
+    membre_id: str, prenom: str, nom: str, genre: str, code: str, libelle: str, categorie: str
+) -> dict[str, Any]:
+    """Un siège tel que le sert `GET /directory/officers` avec les champs demandés (AUTH-07).
+
+    Forme **exacte** du contrat d'ETIC Members (`ExtDirectoryMember`, `ExtPositionBrief`) :
+    `id` UUID, et `position` **objet** `{code, name, category, is_board}` — jamais une chaîne.
+    Les valeurs reprennent celles des tests d'ETIC Members (`test_ext_directory.py`).
+    """
+    return {
+        "id": membre_id,
+        "first_name": prenom,
+        "last_name": nom,
+        "display_name": f"{prenom} {nom}",
+        "gender": genre,
+        "position": {"code": code, "name": libelle, "category": categorie, "is_board": True},
+    }
+
+
+PRESIDENT = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0001",
+    "Paul",
+    "Prez",
+    "male",
+    "president",
+    "Président",
+    "president",
+)
+SECRETAIRE = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0002",
+    "Sarah",
+    "Sec",
+    "female",
+    "sg",
+    "Secrétaire générale",
+    "secretary_general",
+)
+TRESORIER = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0003",
+    "Noa",
+    "Petit",
+    "female",
+    "tresorier",
+    "Trésorière",
+    "treasurer",
+)
 
 #: Libellés d'association **bruts** tels que HubSpot les sert (§5.2). Rappel du piège :
 #: `signataire` désigne le *client*, et le signataire des documents porte `signataire_decideur`.
@@ -66,8 +111,17 @@ def test_gen01_contexte_complet_et_type(
     assert corps["etude"]["numero"] == "0421"
     assert corps["transaction"]["dealname"] == "0421 - Transaction"
     assert corps["entreprise"]["nom"] == "Cliente SAS"
-    assert corps["officiers"]["president"]["prenom"] == "Alex"
-    assert corps["officiers"]["tresorier"]["membre_id"] == "14"
+    president = corps["officiers"]["president"]
+    assert president["prenom"] == "Paul"
+    assert president["nom_affiche"] == "Paul Prez"
+    assert president["genre"] == "male"
+    assert president["poste"] == {
+        "code": "president",
+        "libelle": "Président",
+        "categorie": "president",
+        "membre_du_ca": True,
+    }
+    assert corps["officiers"]["tresorier"]["membre_id"] == TRESORIER["id"]
     assert corps["sources_indisponibles"] == []
     assert corps["genere_le"]
 
@@ -172,6 +226,41 @@ def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
 
     assert sorted(corps["sources_indisponibles"]) == ["annuaire", "hubspot"]
     assert corps["etude"]["numero"] == "0421"
+
+
+@pytest.mark.parametrize(
+    "siege",
+    [
+        # L'ancienne hypothèse d'ETIC Docs : un poste en chaîne. Non conforme au contrat.
+        pytest.param({**PRESIDENT, "position": "Président"}, id="poste_en_chaine"),
+        pytest.param({**PRESIDENT, "position": {"code": "president"}}, id="poste_incomplet"),
+        pytest.param("Paul Prez", id="siege_qui_n_est_pas_un_objet"),
+    ],
+)
+def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
+    client, entetes_manage, make_etude, sources_externes, officiers_annuaire, caplog, siege
+):
+    """C2 : une réponse d'annuaire hors contrat faisait répondre `500` au contexte entier.
+
+    Elle est traitée comme une **indisponibilité** de l'annuaire (NFR-06) : contexte servi,
+    officiers vides, source nommée dans `sources_indisponibles`, incident journalisé. Surtout
+    pas un siège « vacant » inventé à partir d'une réponse illisible.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
+    officiers_annuaire(siege, SECRETAIRE, TRESORIER)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.contexte_etude"):
+        reponse = _contexte(client, entetes_manage, etude.id)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["sources_indisponibles"] == ["annuaire"]
+    assert corps["officiers"] == {"president": None, "secretaire_general": None, "tresorier": None}
+    assert corps["transaction"]["dealname"] == "0421 - Transaction"
+    (journal,) = [r for r in caplog.records if "annuaire" in r.getMessage()]
+    assert journal.service == "annuaire"
+    assert journal.code == "invalid_response"
 
 
 def test_gen01_le_json_d_etude_est_joint_quand_il_existe(

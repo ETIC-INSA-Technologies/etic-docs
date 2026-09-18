@@ -48,11 +48,13 @@ class OkResponse(BaseModel):
 
 
 class HealthOut(BaseModel):
-    """Reponse de `GET /health` (DEP-01)."""
+    """Reponse de `GET /health` (DEP-01).
+
+    Sonde publique : rien d'autre que « vivant ». L'environnement et la version n'y figurent
+    pas — ils n'aident qu'a cibler une attaque, et aucune sonde ne les lit.
+    """
 
     status: str = Field(description="`ok` lorsque le processus repond.")
-    env: str = Field(description="Environnement declare (`dev` | `staging` | `prod`).")
-    version: str = Field(description="Version de l'API.")
 
 
 class ErrorBody(BaseModel):

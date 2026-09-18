@@ -146,10 +146,11 @@ async function appeler<T>(
     // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
     // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
     //
-    // Trace via le `logger` du SDK : l'utilisateur voit un message lisible, l'administrateur
-    // retrouve la cause technique dans la fiche de l'app privee
-    // (app.hubspot.com/private-apps/{portalId}/{appId}). Sans cette trace, une URL absente de
-    // `permittedUrls.fetch` et une panne du backend sont indiscernables cote support.
+    // La cause technique (message de `hubspot.fetch`, en anglais et parfois porteur de l'URL)
+    // ne va **qu'au `logger`** du SDK : l'administrateur la retrouve dans la console et dans la
+    // fiche de l'app privee (app.hubspot.com/private-apps/{portalId}/{appId}) ; l'utilisateur
+    // ne voit qu'un message neutre. Sans cette trace, une URL absente de `permittedUrls.fetch`
+    // et une panne du backend sont indiscernables cote support.
     logger.error(
       `[ETIC Docs] ${methode} ${chemin} injoignable : ${
         cause instanceof Error ? cause.message : String(cause)
@@ -158,9 +159,7 @@ async function appeler<T>(
     throw new ErreurApi(
       0,
       CODE_REPONSE_ILLISIBLE,
-      cause instanceof Error
-        ? cause.message
-        : 'Le service ETIC Docs est injoignable.',
+      'Le service ETIC Docs est injoignable.',
       null,
     );
   }

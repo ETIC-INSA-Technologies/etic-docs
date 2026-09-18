@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, UploadFile, status
-from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.models import Document
 from app.schemas.common import Paginated, SensTri
 from app.schemas.document import DocumentOut, DocumentStatutIn, StatutDocument, TriDocuments
@@ -18,7 +17,6 @@ from app.services import documents
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
 
 
 def _document_out(document: Document) -> DocumentOut:
@@ -34,7 +32,7 @@ def _document_out(document: Document) -> DocumentOut:
 
 @router.get("", summary="Explorateur de documents (ADM-01)")
 async def lister_documents(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     etude_id: Annotated[
         int | None, Query(alias="etude", ge=1, description="Filtre par étude (clé technique).")
@@ -87,7 +85,7 @@ async def lister_documents(
     summary="Importe un document et le rattache à une étude (ADM-02, multipart)",
 )
 async def importer_document(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     fichier: Annotated[UploadFile, File(description="Fichier à déposer sur le Drive.")],
@@ -98,7 +96,8 @@ async def importer_document(
         Form(description="Statut à l'import ; à défaut, celui des paramètres applicatifs."),
     ] = None,
 ) -> DocumentOut:
-    """Dépose le fichier dans `Etudes/ETUDE <numéro>` (INT-03) et le référence (INT-04).
+    """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
+    `41171 - BC1` — et le référence (INT-04).
 
     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
@@ -118,7 +117,7 @@ async def importer_document(
 
 @router.patch("/{document_id}/statut", summary="Change le statut d'un document (DATA-03)")
 async def changer_statut(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     document_id: Annotated[int, Path(ge=1)],

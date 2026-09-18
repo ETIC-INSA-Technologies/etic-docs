@@ -4,8 +4,8 @@ Assemble, pour une étude, tout ce que la génération de documents du Lot 2 dev
 dans un template : la **transaction** HubSpot, ses **contacts avec leurs rôles métier**
 (§5.2), l'**entreprise** associée (INT-01), le **JSON d'étude** et les **officiers** de
 l'annuaire ETIC Members (AUTH-07). Le contrat de sortie est `schemas/contexte.py`, écrit
-avant l'agrégation et inchangé depuis : le référentiel des balises (ADM-03) se définit
-contre lui.
+avant l'agrégation : le référentiel des balises (ADM-03) se définit contre lui. Seul le poste
+des officiers y a changé, pour suivre la forme réelle de l'annuaire (objet, non chaîne).
 
 Deux règles gouvernent l'implémentation :
 
@@ -13,6 +13,9 @@ Deux règles gouvernent l'implémentation :
   elle est nommée dans `sources_indisponibles` et ses champs restent nuls. Aucune valeur
   par défaut n'est inventée — un nom de président par défaut finirait imprimé dans une
   convention signée.
+- **Contrat d'ETIC Members** — les officiers sont lus dans la forme exacte de l'annuaire
+  (`DIRECTORY_API.md`, `ExtDirectoryMember`) ; une réponse qui s'en écarte est traitée comme une
+  **indisponibilité** de l'annuaire (NFR-06), jamais comme un `500` ni comme un siège vacant.
 - **MET-03** — les libellés d'association HubSpot sont traduits **exclusivement** par
   `services/roles_hubspot.py`. Le nom interne `signataire` désigne le *client* et le
   signataire des documents porte `signataire_decideur` : aucun de ces noms n'apparaît ici.
@@ -28,6 +31,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.integrations.annuaire import AnnuaireClient, Officiers
@@ -40,6 +44,7 @@ from app.schemas.contexte import (
     EntrepriseHubSpot,
     Officier,
     OfficiersAnnuaire,
+    PosteAnnuaire,
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut
@@ -48,28 +53,61 @@ from app.services import etudes, etudes_json, roles_hubspot
 logger = logging.getLogger(__name__)
 
 
-def _officier(brut: dict[str, Any] | None) -> Officier | None:
+def _poste(brut: Any) -> PosteAnnuaire | None:
+    """`position` de l'annuaire : `{code, name, category, is_board}`, ou `null` sans mandat."""
+    if brut is None:
+        return None
+    if not isinstance(brut, dict):
+        raise ValueError("`position` doit être un objet {code, name, category, is_board}")
+    return PosteAnnuaire(
+        code=brut.get("code"),
+        libelle=brut.get("name"),
+        categorie=brut.get("category"),
+        membre_du_ca=brut.get("is_board"),
+    )
+
+
+def _officier(brut: Any) -> Officier | None:
     """Traduit un membre de l'annuaire en officier du contexte (AUTH-07).
 
-    Un siège vacant vaut `None` — c'est une valeur **normale**, pas une erreur. Les clés
-    lues sont celles de `DIRECTORY_API.md` ; aucune n'est inventée.
+    Un siège vacant vaut `None` — c'est une valeur **normale**, pas une erreur. Les clés lues
+    sont celles de `CHAMPS_OFFICIERS`, dans la forme de `ExtDirectoryMember` ; aucune n'est
+    inventée. Un siège qui n'est ni `null` ni un objet, ou un champ hors contrat, lève
+    `ValueError` (dont `ValidationError`) : ce n'est pas un siège vacant.
     """
-    if not isinstance(brut, dict):
+    if brut is None:
         return None
+    if not isinstance(brut, dict):
+        raise ValueError("un siège d'officier doit être un membre ou `null`")
     return Officier(
         membre_id=None if brut.get("id") is None else str(brut["id"]),
         prenom=brut.get("first_name"),
         nom=brut.get("last_name"),
-        poste=brut.get("position"),
+        nom_affiche=brut.get("display_name"),
+        genre=brut.get("gender"),
+        poste=_poste(brut.get("position")),
     )
 
 
 def _officiers(brut: Officiers) -> OfficiersAnnuaire:
-    return OfficiersAnnuaire(
-        president=_officier(brut.president),
-        secretaire_general=_officier(brut.secretary_general),
-        tresorier=_officier(brut.treasurer),
-    )
+    """Les trois sièges d'AUTH-07 — `IntegrationError` si la réponse sort du contrat.
+
+    Une réponse mal formée n'est pas une erreur du contexte : c'est l'annuaire qui ne tient pas
+    son contrat, exactement comme s'il ne répondait pas. Elle suit donc le chemin de
+    l'indisponibilité (NFR-06) au lieu de faire répondre `500` au contexte entier.
+    """
+    try:
+        return OfficiersAnnuaire(
+            president=_officier(brut.president),
+            secretaire_general=_officier(brut.secretary_general),
+            tresorier=_officier(brut.treasurer),
+        )
+    except (ValidationError, ValueError) as exc:
+        raise IntegrationError(
+            SERVICE_ANNUAIRE,
+            "invalid_response",
+            "Réponse de GET /directory/officers hors contrat (DIRECTORY_API.md).",
+        ) from exc
 
 
 def _contacts(bruts: list[ContactAssocie]) -> list[ContactHubSpot]:

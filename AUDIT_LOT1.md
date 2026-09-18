@@ -1047,3 +1047,47 @@ clés d'officiers restent alignés sur le dépôt frère.
    `directory.contact` (sans lui, tout utilisateur HubSpot inconnu reçoit `502`), `directory.link`.
 4. Dokploy : routage `/api` sans retrait du préfixe, écrasement des `X-Forwarded-*` ; rôle minimal du
    compte de service Drive ; `\dp evenements_audit` sur ETIC Data ; cinq jobs déclarés obligatoires.
+
+### 10.8 Suites données (2026-09-18)
+
+Les constats des §10.3 à §10.5 sont conservés ci-dessus ; leur état est ici. Contrôles après
+travaux : **811 tests backend**, **128 tests front**, `ruff` et formatage propres, typecheck, lint et
+build du front et de la carte propres, `openapi.gen.ts` régénéré.
+
+**Arbitrages de Lino** : HubSpot fait foi sur `dates` et `transaction`, sans reprise des dates
+saisies auparavant ; la date de signature est `date_signature` ; ajout optionnel = même version du
+JSON (procédure amendée) ; liage confirmé sur une page dédiée, jeton à usage unique en base ;
+filtres DATA-02 sur la liste des études ; modifications minimales du cahier autorisées.
+
+| Écart | État | Où |
+|---|---|---|
+| C1 signature v3 | **corrigé** — décodage des 12 séquences avant HMAC ; tests signés indépendamment du backend. **À confirmer sur le portail après redéploiement.** | `auth/hubspot_signature.py`, `tests/aides.py` |
+| C2 `position` | **corrigé** — objet `PosteAnnuaire` calqué sur ETIC Members ; réponse hors contrat → annuaire indisponible, pas 500 | `schemas/contexte.py`, `integrations/annuaire.py` |
+| C3 commit après réponse | **corrigé** — alias unique `SessionDb` en `scope="function"` | `core/db.py`, `tests/test_transaction_requete.py` |
+| C4 dates incohérentes | **corrigé** (commit `be27e17`) | `services/etudes_json.py` |
+| M20 import mauvaise étude | **corrigé** — requête seulement sur identifiant valide, correspondance exacte | `hooks/useEtudes.ts`, `DocumentsPage.tsx` |
+| M21 détournement du liage | **corrigé** — page de confirmation (CSRF, CSP), jeton à usage unique en base (`jetons_liage`, migration 0006), 5 min, e-mail HubSpot gardé côté serveur | `auth/**`, `api/v1/auth.py` |
+| M22 §15.5 | **tranché** (cahier §5.4.4, §15.5) ; textes de l'admin et d'`INTEGRATIONS.md` alignés | |
+| M23 logs d'accès | **corrigé** — valeurs de query string masquées ; `httpx` en WARNING | `core/logging.py` |
+| M24 effacement RGPD | **corrigé** — HubSpot d'abord ; données conservées recensées | `DATABASE.md` §10 |
+| M25 DATA-02 | **corrigé** — filtres signature, fin, intervenant sur la liste des études, expressions identiques aux index (test) ; CA du cahier ajusté | `services/etudes.py`, `EtudesPage.tsx` |
+| M26 `lien_admin` | **corrigé** ; test de contrat de la carte dérivé de `types.ts` et `client.ts` | `hubspot-card/`, `tests/test_contrat_carte.py` |
+| M27 mode mock | **corrigé** — refusé hors `dev` | `core/config.py`, `auth/deps.py` |
+| Mineurs §10.5 | **traités** — sauf l'onglet actif (`Onglets.tsx`, soulignement 2,6:1, doublé du gras) laissé tel quel | |
+
+Ajouts hors constats : route `POST /api/v1/parametres` (création stricte, 409) ; job CI
+**migrations PostgreSQL 18** (contraintes, index, `REVOKE` réellement éprouvés) et build du front ;
+messages d'erreur génériques rédigés pour l'utilisateur et balayés par un test ; client Drive unique
+par processus, y compris au renommage d'un dossier.
+
+**Reste hors dépôt** (§10.7 inchangé, plus) :
+
+1. Redéployer, puis jouer la recette §13.2 sur le portail — la ligne « Chaîne de données » de
+   `hubspot-card/README.md` reste ⛔ jusque-là.
+2. Déclarer comme contrôles obligatoires sur `main` les **six** jobs listés dans l'en-tête de
+   `ci.yml` (le job Frontend a changé de nom).
+3. Dokploy : vérifier que le journal d'accès de Traefik est désactivé (il écrirait les query
+   strings en clair).
+4. Confirmer l'adresse de support `responsable.dsi@etic-insa.com`, désormais affichée par la carte.
+5. DEP-03 : compte rendu de restauration.
+6. Déclaration de l'application `eticdocs`, de ses permissions et de ses scopes dans ETIC Members.

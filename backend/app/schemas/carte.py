@@ -30,7 +30,12 @@ class CarteDocumentsOut(BaseModel):
     contractuels: list[DocumentOut] = Field(default_factory=list)
     tresorerie: list[DocumentOut] = Field(default_factory=list)
     autres: list[DocumentOut] = Field(default_factory=list)
+    #: Nombre de documents référencés pour l'étude, **avant** la limite d'affichage.
     total: int = 0
+    #: Vrai quand les trois listes ne portent qu'une partie des `total` documents : la carte n'en
+    #: reçoit qu'un nombre borné, les plus récents. Elle le signale et renvoie vers l'admin plutôt
+    #: que de présenter une liste coupée comme complète.
+    tronque: bool = False
     message: str | None = None
 
 

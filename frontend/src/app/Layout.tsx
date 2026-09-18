@@ -48,7 +48,7 @@ export function Layout() {
                   className={({ isActive }) =>
                     `block rounded-md px-3 py-2 text-sm no-underline ${
                       isActive
-                        ? "bg-accent/10 font-medium text-accent"
+                        ? "bg-accent/10 font-medium text-accent-fort"
                         : "text-ink hover:bg-canvas"
                     }`
                   }

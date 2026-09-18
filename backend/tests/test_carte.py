@@ -84,6 +84,7 @@ def test_hub06_documents_sans_etude_etat_vide_explicite(
         "tresorerie": [],
         "autres": [],
         "total": 0,
+        "tronque": False,
         "message": charge["message"],
     }
     assert charge["message"]
@@ -205,7 +206,60 @@ def test_hub01_hub02_le_contexte_embarque_les_documents(
     assert [d["type_code"] for d in embarques["contractuels"]] == ["CE"]
     assert [d["type_code"] for d in embarques["tresorerie"]] == ["FA"]
     assert embarques["autres"] == []
+    assert embarques["tronque"] is False
     assert embarques == documents.json()
+
+
+def test_hub01_une_liste_coupee_se_dit_coupee(
+    client,
+    entetes_carte,
+    entetes_read,
+    make_liaison,
+    make_etude,
+    make_type_document,
+    make_document,
+    monkeypatch,
+) -> None:
+    """Au-delà de la limite, la carte reçoit `tronque` : une liste coupée ne se dit pas complète.
+
+    Les documents rendus sont les plus récents ; `total` reste le compte réel, pour que la carte
+    puisse dire combien lui échappent et renvoyer vers l'admin.
+    """
+    from app.api.v1 import carte as module_carte
+
+    monkeypatch.setattr(module_carte, "LIMITE_DOCUMENTS_CARTE", 2)
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    convention = make_type_document(code="CE", famille="contractuel")
+    for _ in range(3):
+        make_document(etude=etude, type_document=convention)
+
+    reponse = _get(
+        client,
+        entetes_carte,
+        entetes_read,
+        CHEMIN_DOCUMENTS,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert charge["total"] == 3
+    assert len(charge["contractuels"]) == 2
+    assert charge["tronque"] is True
+
+    monkeypatch.setattr(module_carte, "LIMITE_DOCUMENTS_CARTE", 3)
+    entiere = _get(
+        client,
+        entetes_carte,
+        entetes_read,
+        CHEMIN_DOCUMENTS,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+    ).json()
+    assert len(entiere["contractuels"]) == 3
+    assert entiere["tronque"] is False
 
 
 def test_hub06_le_contexte_sans_etude_embarque_des_sections_vides(

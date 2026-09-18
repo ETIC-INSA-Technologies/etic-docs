@@ -35,9 +35,10 @@ choix se fait sur une question simple : *peut-on livrer sans trancher à la plac
 Quand la réponse est non, l'endpoint répond `501` et cite la question (c'était le cas de la création
 d'étude, jusqu'à l'arbitrage de §15.6). Quand elle est oui,
 le point devient **paramétrable** ou est livré sur son **périmètre déjà tranché** : le statut des
-documents importés est un paramètre applicatif (§15.3), et la resynchronisation écrit le seul
-périmètre que le cahier fixe déjà — le bloc Personnes — en laissant intact ce qui est saisi ici
-(§15.5).
+documents importés est un paramètre applicatif (§15.3), et la resynchronisation écrit le
+périmètre que la décision partielle de §15.5 (2026-09-18) confie à HubSpot — bloc Personnes,
+identité de l'étude, montants et dates de la transaction — en laissant intact ce qui est saisi ici
+(phases, livrables, synthèse, taux).
 
 | Zone | État attendu |
 |---|---|
@@ -52,7 +53,7 @@ périmètre que le cahier fixe déjà — le bloc Personnes — en laissant inta
 | `services/parametres.py` (ADM-04), `services/export_json.py` (MET-12) | **Réel** |
 | `services/types_document.py` — CRUD référentiel (ADM-03) | **Réel + testé** — désactivation logique, aucune suppression |
 | `services/contexte_etude.py` (GEN-01) | **Réel + testé** — sources externes indépendantes, état dégradé nommé |
-| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — périmètre tranché (bloc Personnes) ; `§15.5` reste ouvert sur les autres propriétés de transaction |
+| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — périmètre tranché le 2026-09-18 (§15.5 partiellement tranchée) : bloc Personnes, identité, blocs `transaction` et `dates` ; la répartition du reste est à confirmer |
 | `services/documents.py` — import (ADM-02) | **Réel + testé** — `§15.3` traité par un **paramètre** (statut à l'import), pas par un blocage |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
 | `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation ; aucune correction dans ETIC Docs |
@@ -255,6 +256,14 @@ injecté dans chaque enregistrement de log **et** dans `evenements_audit.correla
 Les erreurs d'intégration portent le nom du service externe (`service="hubspot"`).
 **Jamais** de jeton ni de secret journalisé.
 
+Le formatter masque les `extra` à clé sensible **et les valeurs de toute query string** citée dans
+une ligne (message, trace, `extra` textuel) : `?code=***&state=***`. C'est ce qui rend sûr le log
+d'accès d'uvicorn, conservé faute de log de requête applicatif — il écrirait sinon le `code` et le
+`state` du retour SSO et le `userEmail` de chaque appel de la carte (NFR-05). `configure_logging`,
+appelée par `create_app()`, y fait passer `uvicorn.access` dans tous les modes de lancement, et
+ramène `httpx`/`httpcore` à `WARNING` (leur ligne `INFO` cite l'URL de chaque appel sortant, dont la
+recherche d'annuaire par e-mail). Tests : `tests/test_logging.py`.
+
 ### 3.5 `core/db.py`
 
 `engine`, `SessionLocal`, `get_db()` (session par requête, commit en fin de requête, rollback sur
@@ -364,7 +373,8 @@ Docs, jamais une déconnexion) ; `403 member_disabled` à l'échange → 403 « 
 `403 application_revoked` et tout autre `401`/`403` → 502 et alerte `critical` ; `server_misconfigured` → 502 et alerte `critical`,
 session conservée ; `429`/`5xx` → rejoués puis 502, session conservée.
 
-Liage depuis la carte (AUTH-05) : la liaison locale écrite, le callback inscrit l'identifiant
+Liage depuis la carte (AUTH-05) : la liaison locale écrite par `POST /auth/liage/confirmer`
+(bouton « Lier » de la page de confirmation, §5.2), la même requête inscrit l'identifiant
 d'utilisateur HubSpot sur la fiche du membre (`PATCH /api/ext/v1/me`, avec **son** jeton d'accès,
 scope `eticmembers.directory.link`). Au mieux : un `409`, `403` ou `401` est journalisé et ne défait
 pas le liage local.
@@ -431,7 +441,8 @@ async def get_principal_carte(request: Request, db: Session) -> Principal: ...
 
 `get_principal_carte` : (1) vérifie la signature ; (2) résout le `hubspot_user_id` ; (3) cherche la
 `liaison_compte` ; (4) à défaut, tente le **rapprochement par email** (AUTH-04) via l'annuaire
-(`hubspot_id` ou `email`) et persiste la liaison, `methode="rapprochement_email"` ; (5) à défaut,
+(`hubspot_id` ou `email`) et persiste la liaison, `methode="rapprochement_hubspot_id"` ou
+`"rapprochement_email"` selon le critère qui l'a établie ; (5) à défaut,
 lève `account_link_required` (401) — la carte propose alors le liage SSO (AUTH-05, liage
 `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
 lectures de la carte exigent `eticdocs.read`, ses écritures (création d'étude, resynchronisation, et
@@ -478,13 +489,28 @@ Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at
 > signée, relayée par les serveurs de HubSpot et donc **sans cookie** ; le membre ETIC Members
 > n'existe que dans la session ouverte par le SSO, dans le navigateur. Aucune requête ne porte
 > les deux, et faire dépendre le liage d'un cookie sur une requête signée donne un `401` par
-> construction. Le pont est un jeton signé, court (15 min), émis par `POST
+> construction. Le pont est un jeton signé, court (5 min), émis par `POST
 > /carte/liaison/demarrer` — donc sur une requête **dont la signature a déjà fixé l'identité
-> HubSpot** —, déposé dans la session par `/auth/login?liage=…`, et **consommé** par
-> `/auth/callback`, où le membre vient d'être authentifié : c'est là, et seulement là, que la
-> liaison est écrite (`auth/liage_carte.py`). La clé de session est retirée à la consommation ;
-> rejouer un aller-retour SSO ne relie rien. Le callback rend alors une page de retour au lieu
-> de rediriger vers l'admin : l'utilisateur est dans un onglet ouvert depuis HubSpot.
+> HubSpot**. Cette identité, e-mail HubSpot compris, est enregistrée dans une ligne
+> `jetons_liage` (`DATABASE.md` §4.11) ; le jeton ne porte qu'un nonce de 128 bits. Le parcours
+> (`auth/liage_carte.py`, orchestré par `services/liaisons_compte.py`) :
+>
+> 1. `/auth/login?liage=…` vérifie le jeton et **réclame** sa ligne par un `UPDATE`
+>    conditionnel : usage unique garanti par la base, sur tous les workers et après un
+>    redémarrage. Le cookie ne reçoit que la référence de la ligne ;
+> 2. `/auth/callback` ouvre la session puis affiche une **page de confirmation** (et non une
+>    redirection vers l'admin : l'utilisateur est dans un onglet ouvert depuis HubSpot) — e-mail
+>    et identifiant HubSpot relus dans la ligne, compte ETIC Members connecté, boutons « Lier »
+>    et « Annuler ». Rien n'est encore écrit ;
+> 3. `POST /auth/liage/confirmer` (jeton anti-CSRF de la page, CSP propre) supprime la ligne
+>    puis écrit la liaison `methode="sso"` et appelle `PATCH /me` ; `POST /auth/liage/annuler`
+>    supprime la ligne sans rien lier.
+>
+> La confirmation n'est pas décorative : le jeton est un porteur, et sans elle, un lien transmis
+> par un tiers liait son compte HubSpot au compte ETIC Members de celui qui l'ouvrait. L'e-mail
+> HubSpot — qu'on reconnaît, là où un identifiant numérique ne dit rien — ne voyage ni dans
+> l'URL ni dans le cookie, et disparaît avec la ligne : confirmation, annulation, abandon, ou
+> purge des lignes échues à chaque écriture sur la table.
 
 > **Décision — le liage s'ouvre dans un onglet, jamais dans une iframe (AUTH-05).** Le SSO
 > ETIC Members n'est pas embarquable : ETIC Members sert `frame-ancestors 'none'`, Google refuse
@@ -535,7 +561,7 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | Module | Rôle | Exigences |
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
-| `integrations/drive.py` | `DriveClient` : `dossier_etude(numero)` (crée `ETIC Docs/Etudes/ETUDE <numéro>` si absent), `televerser`, `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
+| `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. Champs demandés au minimum via `fields=`. | AUTH-07 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans le Lot 1.** | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
@@ -656,8 +682,10 @@ Le journal est **consultable** par un `manage` et **non modifiable via l'API** �
 niveau des droits PostgreSQL (`eticdocs_app` : `INSERT`/`SELECT` seuls sur `evenements_audit`,
 `DATABASE.md` §9).
 
-**RGPD (NFR-05)** : minimisation stricte. L'email de rapprochement n'est **pas persisté** ; les
-permissions ne sont pas stockées. Procédure d'effacement : `DATABASE.md` §10.
+**RGPD (NFR-05)** : minimisation stricte. L'email de rapprochement n'est **ni persisté ni
+journalisé** (query strings masquées, §3.4) ; les permissions ne sont pas stockées. Procédure
+d'effacement — qui commence dans HubSpot, source du bloc Personnes — et données conservées malgré
+elle (journal d'audit, journaux, dumps) : `DATABASE.md` §10.
 
 ---
 
@@ -682,7 +710,8 @@ signature avec l'implémentation factice), `/health`.
 
 **Frontend** — `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
-**CI (GitHub Actions)** — cinq jobs qui **bloquent** (DEP-02) :
+**CI (GitHub Actions)** — six jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
+obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
 2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` + `tsc -b` ;
 3. **vulnérabilités** : `pip-audit` sur l'arbre résolu figé (`pip freeze --exclude-editable` : le
@@ -690,7 +719,14 @@ signature avec l'implémentation factice), `/health`.
    --audit-level=high` sur les deux arbres front — toute exception documentée en commentaire avec
    sa justification d'atteignabilité ;
    3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check` ;
-4. **front admin** : `vitest`, `oxlint` + `tsc -b`.
+4. **front admin** : `oxlint`, `vitest`, puis `npm run build` (`tsc -b` + `vite build`, la commande
+   même du `Dockerfile`) ;
+5. **migrations** : sur un service `postgres:18` (majeure d'ETIC Data) provisionné comme ETIC Data
+   (propriétaire non superutilisateur, rôle `eticdocs_app` créé d'avance), `alembic upgrade head`,
+   contrôle des contraintes et index de `0001` dans le catalogue, tentative réelle
+   d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` avec le rôle applicatif (doit échouer),
+   seed deux fois, `alembic downgrade base` (schéma vide exigé), puis `upgrade head` et contrôles
+   rejoués (`.github/scripts/migrations_postgres.py`).
 
 ## 12. Déploiement
 

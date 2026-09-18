@@ -15,11 +15,10 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.schemas.audit import EvenementAuditOut, TriAudit
 from app.schemas.common import Paginated, SensTri
 from app.services import audit
@@ -27,12 +26,11 @@ from app.services import audit
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
 
 
 @router.get("", summary="Consulte le journal d'audit (NFR-04)")
 async def lister_evenements(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     action: Annotated[
         str | None,

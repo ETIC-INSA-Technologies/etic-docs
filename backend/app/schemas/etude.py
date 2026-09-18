@@ -100,3 +100,23 @@ class EtudeJsonIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     payload: dict[str, Any]
+
+
+class IntervenantConnu(BaseModel):
+    """Un intervenant cité par au moins un JSON d'étude — option du filtre de la liste."""
+
+    hubspot_contact_id: str
+    #: Prénom et nom lus dans HubSpot au moment de la requête, jamais stockés ; `null` si le
+    #: contact est introuvable ou si HubSpot n'a pas répondu (`sources_indisponibles`).
+    nom: str | None = None
+    #: Nombre d'études dont il est intervenant.
+    nb_etudes: int
+
+
+class IntervenantsConnus(BaseModel):
+    """Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier)."""
+
+    items: list[IntervenantConnu]
+    #: `["hubspot"]` quand les noms n'ont pas pu être lus : la liste reste servie, par
+    #: identifiant, plutôt que d'échouer en bloc.
+    sources_indisponibles: list[str] = Field(default_factory=list)

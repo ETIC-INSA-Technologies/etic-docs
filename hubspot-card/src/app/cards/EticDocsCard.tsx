@@ -22,6 +22,7 @@
 import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
 
 import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
+import { AvisDocumentsTronques } from './components/AvisDocumentsTronques.tsx';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
@@ -54,6 +55,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     contexte,
     documentsEtude,
     documentsTresorerie,
+    documentsTronques,
     intervenants,
     erreur,
     resynchronisationEnCours,
@@ -97,7 +99,8 @@ function CarteEticDocs({ context }: ProprietesExtension) {
   if (!contexte?.etude) {
     return (
       <EtatSansEtude
-        peutCreer={peutEcrire && !ecrituresBloquees}
+        peutEcrire={peutEcrire}
+        ecrituresBloquees={ecrituresBloquees}
         creationEnCours={creationEnCours}
         erreurCreation={erreurCreation}
         incoherences={incoherences}
@@ -110,11 +113,15 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     );
   }
 
+  // HUB-05 — lien servi par l'API, montré aux seuls comptes `manage` (AUTH-08).
+  const lienAdmin = peutAdministrer ? (contexte.lien_admin ?? null) : null;
+
   return (
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
         fraicheur={contexte.json_etude?.fraicheur}
+        lienAdmin={lienAdmin}
         // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
         // n'offre plus d'écriture : la correction se fait dans HubSpot.
         peutEcrire={peutEcrire && !ecrituresBloquees}
@@ -139,6 +146,14 @@ function CarteEticDocs({ context }: ProprietesExtension) {
       {/* L'échec d'une resynchronisation est signalé sans effacer ce qui est déjà affiché. */}
       {erreurResynchronisation ? (
         <AlerteErreur erreur={erreurResynchronisation} />
+      ) : null}
+
+      {documentsTronques ? (
+        <AvisDocumentsTronques
+          affiches={documentsTronques.affiches}
+          total={documentsTronques.total}
+          lienAdmin={lienAdmin}
+        />
       ) : null}
 
       <SectionDocumentsEtude

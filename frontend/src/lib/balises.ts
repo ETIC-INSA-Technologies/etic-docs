@@ -1,4 +1,4 @@
-import type { BaliseEcriture } from "../types/api";
+import type { Balise, BaliseEcriture } from "../types/api";
 
 /**
  * Saisie textuelle des balises d'un type (ADM-03, §8.3) → liste ordonnée.
@@ -25,4 +25,32 @@ export function analyserBalises(texte: string): BaliseEcriture[] {
       const description = separateur === -1 ? "" : ligne.slice(separateur + 1).trim();
       return { cle, description: description || null, ordre: index };
     });
+}
+
+/**
+ * Vrai si la saisie, une fois analysée, désigne exactement les balises déjà
+ * enregistrées — même clés, mêmes descriptions, même ordre.
+ *
+ * Comparer le TEXTE ne suffit pas : `cle=desc` et `cle = desc` sont la même
+ * balise, et le serveur les enregistre à l'identique (clé débarrassée de ses
+ * espaces ; description déjà rognée par `analyserBalises`). Seul l'ordre relatif
+ * compte : le serveur trie par `ordre`, dont les valeurs peuvent présenter des
+ * trous si la liste a été écrite par un autre client.
+ */
+export function memesBalises(saisie: BaliseEcriture[], enregistrees: Balise[]): boolean {
+  const cible = enregistrees
+    .slice()
+    .sort((a, b) => a.ordre - b.ordre || a.cle.localeCompare(b.cle))
+    .map((balise) => ({
+      cle: balise.cle.trim(),
+      description: balise.description?.trim() || null,
+    }));
+  return (
+    saisie.length === cible.length &&
+    saisie.every(
+      (balise, index) =>
+        balise.cle === cible[index].cle &&
+        (balise.description ?? null) === cible[index].description,
+    )
+  );
 }

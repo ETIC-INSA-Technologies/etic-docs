@@ -144,7 +144,8 @@ class Settings(BaseSettings):
     EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
 
     # --- Mode d'authentification -----------------------------------------------------------
-    # `mock` est reserve aux tests et refuse en prod par la garde de demarrage (NFR-01).
+    # `mock` est reserve aux tests et au poste de developpement : refuse hors `APP_ENV=dev` par
+    # la garde de demarrage (NFR-01), `staging` compris.
     AUTH_MODE: ModeAuth = "etic_members"
 
     @field_validator("LOG_LEVEL", mode="before")
@@ -182,6 +183,16 @@ class Settings(BaseSettings):
     @property
     def est_dev(self) -> bool:
         return self.APP_ENV == "dev"
+
+    @property
+    def mode_mock_interdit(self) -> bool:
+        """Vrai si `AUTH_MODE=mock` est demande hors `dev` — **seule** regle, lue par les deux
+        verrous (`check_startup_configuration`, `auth.deps.mode_mock_actif`).
+
+        Seul `dev` l'admet (la suite de tests tourne en `dev`) : une recette `staging` exposee
+        en mode `mock` donnerait `manage` a quiconque envoie les en-tetes de simulation.
+        """
+        return self.AUTH_MODE == "mock" and not self.est_dev
 
     @property
     def cookie_https_uniquement(self) -> bool:
@@ -236,8 +247,9 @@ def check_startup_configuration(settings: Settings) -> None:
     Appelee dans le lifespan AVANT que l'app serve la moindre requete (NFR-02).
     Une API qui repond « healthy » avec des sessions forgeables est le pire mode de panne.
 
-    Verifie aussi (NFR-01) qu'aucun mode de contournement d'authentification n'est actif en
-    production : `AUTH_MODE=mock` avec `APP_ENV=prod` est refuse categoriquement.
+    Verifie aussi (NFR-01) qu'aucun mode de contournement d'authentification n'est actif hors
+    developpement : `AUTH_MODE=mock` avec `APP_ENV=staging` ou `prod` est refuse
+    categoriquement.
 
     Tous les problemes sont collectes puis signales **en une seule fois** : corriger un
     deploiement variable par variable, redemarrage apres redemarrage, est une perte de temps
@@ -245,12 +257,12 @@ def check_startup_configuration(settings: Settings) -> None:
     """
     problemes: list[str] = []
 
-    # 1. Aucun mode de contournement en production (NFR-01).
-    if settings.est_production and settings.AUTH_MODE != "etic_members":
+    # 1. Aucun mode de contournement hors developpement (NFR-01) — `staging` compris.
+    if settings.mode_mock_interdit:
         problemes.append(
-            f"AUTH_MODE={settings.AUTH_MODE!r} est interdit avec APP_ENV=prod : le mode 'mock' "
-            "contourne l'authentification ETIC Members et est reserve aux tests (NFR-01). "
-            "Definir AUTH_MODE=etic_members."
+            f"AUTH_MODE={settings.AUTH_MODE!r} est interdit avec APP_ENV={settings.APP_ENV} : le "
+            "mode 'mock' contourne l'authentification ETIC Members et est reserve aux tests et "
+            "au developpement local (APP_ENV=dev, NFR-01). Definir AUTH_MODE=etic_members."
         )
 
     # 2. Secrets requis.
@@ -259,7 +271,7 @@ def check_startup_configuration(settings: Settings) -> None:
         # Compromis assume : en mode `mock` (suite de tests, ARCHITECTURE.md §11) il n'existe
         # aucune session ETIC Members reelle a proteger, et `create_app()` signe alors le cookie
         # avec un secret aleatoire par processus. Exiger SESSION_SECRET n'ajouterait aucune
-        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse en prod.
+        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse hors dev.
         requis.extend(_SECRETS_TOUJOURS_REQUIS)
     if not settings.est_dev:
         requis.extend(_SECRETS_REQUIS_HORS_DEV)

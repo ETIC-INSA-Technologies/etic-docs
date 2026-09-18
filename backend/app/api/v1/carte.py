@@ -22,7 +22,7 @@ from app.api.v1.incoherences import incoherences_out
 from app.auth.deps import Principal, get_principal_carte
 from app.core import chronometrage
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.core.errors import forbidden, not_found
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
@@ -48,12 +48,15 @@ from app.services import (
 router = APIRouter(prefix="/carte", tags=["carte"])
 
 Carte = Annotated[Principal, Depends(get_principal_carte)]
-Db = Annotated[Session, Depends(get_db)]
 DealId = Annotated[str, Query(min_length=1, max_length=128, description="Transaction HubSpot.")]
 
 MESSAGE_SANS_ETUDE = "Aucune étude ETIC Docs n'est encore rattachée à cette transaction."
 MESSAGE_SANS_DOCUMENT = "Aucun document n'est encore référencé pour cette étude."
 MESSAGE_PERMISSION_CARTE = "Permission insuffisante."
+
+#: Documents rendus à la carte, au plus : les plus récents d'abord. Au-delà, la réponse porte
+#: `tronque` et la carte renvoie vers l'admin, qui pagine.
+LIMITE_DOCUMENTS_CARTE = 200
 
 
 def _exiger(principal: Principal, code: str) -> None:
@@ -110,11 +113,12 @@ def _documents_out(db: Session, hubspot_deal_id: str, etude: Etude | None) -> Ca
     if etude is None:
         return CarteDocumentsOut(hubspot_deal_id=hubspot_deal_id, message=MESSAGE_SANS_ETUDE)
 
-    lignes, total = documents.lister(db, etude_id=etude.id, limit=200)
+    lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
     sortie = CarteDocumentsOut(
         hubspot_deal_id=hubspot_deal_id,
         etude_id=etude.id,
         total=total,
+        tronque=total > len(lignes),
         message=MESSAGE_SANS_DOCUMENT if total == 0 else None,
     )
     for ligne in lignes:
@@ -141,7 +145,7 @@ def _correction_out(
 
 @router.get("/contexte", summary="Contexte de la carte pour une transaction (HUB-01/05/06)")
 async def contexte(
-    db: Db, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> CarteContexteOut:
     """État vide explicite si la transaction n'a pas d'étude (HUB-06), jamais une erreur.
 
@@ -200,7 +204,11 @@ async def contexte(
     summary="Crée l'étude de la transaction affichée (§5.1.1)",
 )
 async def creer_etude(
-    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCreationEtudeIn
+    db: SessionDb,
+    principal: Carte,
+    request: Request,
+    response: Response,
+    donnees: CarteCreationEtudeIn,
 ) -> EtudeOut:
     """Création depuis l'état vide de la carte (HUB-06) — `eticdocs.write` requis.
 
@@ -217,7 +225,7 @@ async def creer_etude(
 
 @router.get("/documents", summary="Documents de la transaction, par section (HUB-01, HUB-02)")
 async def documents_carte(
-    db: Db, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
 ) -> CarteDocumentsOut:
     """Répartition par famille : la carte n'applique aucune règle métier de classement.
 
@@ -234,7 +242,7 @@ async def documents_carte(
 
 @router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, MET-09)")
 async def resynchroniser(
-    db: Db,
+    db: SessionDb,
     principal: Carte,
     request: Request,
     response: Response,
@@ -269,7 +277,11 @@ async def resynchroniser(
     summary="Aligne l'étude sur sa transaction HubSpot : identifiant, type de contrat (§5.1.1)",
 )
 async def aligner_etude(
-    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCorrectionIn
+    db: SessionDb,
+    principal: Carte,
+    request: Request,
+    response: Response,
+    donnees: CarteCorrectionIn,
 ) -> EtudeOut:
     """Lève une incohérence en faisant reprendre à l'étude ce que porte sa transaction.
 
@@ -297,7 +309,11 @@ async def aligner_etude(
     summary="Rattache à cette transaction l'étude dont elle dérive l'identifiant (§5.1.1)",
 )
 async def rattacher_etude(
-    db: Db, principal: Carte, request: Request, response: Response, donnees: CarteCorrectionIn
+    db: SessionDb,
+    principal: Carte,
+    request: Request,
+    response: Response,
+    donnees: CarteCorrectionIn,
 ) -> EtudeOut:
     """Résout un identifiant en double quand la transaction de l'étude ne la désigne plus.
 
@@ -324,7 +340,8 @@ async def demarrer_liaison(request: Request) -> CarteLiageOut:
     **Pas gardé par `get_principal_carte`** : cette garde lève `account_link_required` quand
     la liaison manque, c'est-à-dire exactement le cas que cet endpoint sert à résoudre. La
     signature, elle, est vérifiée — c'est elle, et rien d'autre, qui fixe l'identité HubSpot
-    scellée dans le jeton (AUTH-03).
+    enregistrée côté serveur avec le jeton (table `jetons_liage`, AUTH-03) ; le jeton ne porte
+    qu'un nonce.
 
     Aucune session n'est requise, et pour cause : une requête `hubspot.fetch()` est relayée
     par les serveurs de HubSpot et ne porte aucun cookie. C'est tout l'objet du jeton de

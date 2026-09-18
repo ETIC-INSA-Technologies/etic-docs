@@ -6,6 +6,9 @@
  * dans HubSpot par le serveur, la carte n'envoie que l'identifiant de la transaction. Un refus
  * (nom ou type de contrat à corriger, identifiant déjà attribué) s'affiche ici avec la conduite
  * à tenir.
+ *
+ * Sans le bouton, la carte dit **pourquoi** : droit d'écriture absent, ou création suspendue par
+ * une incohérence ouverte — deux situations qui n'appellent pas la même démarche.
  */
 
 import { EmptyState, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
@@ -16,7 +19,10 @@ import { BandeauIncoherences } from './BandeauIncoherences.tsx';
 import { AlerteErreur } from './erreurs.tsx';
 
 interface ProprietesEtatSansEtude {
-  peutCreer: boolean;
+  /** AUTH-06 — le compte lié détient `eticdocs.write`. */
+  peutEcrire: boolean;
+  /** §5.1.1 — une incohérence est ouverte : aucune écriture tant qu'elle n'est pas levée. */
+  ecrituresBloquees: boolean;
   creationEnCours: boolean;
   erreurCreation: ErreurApi | null;
   incoherences: Incoherence[];
@@ -29,7 +35,8 @@ interface ProprietesEtatSansEtude {
 }
 
 export function EtatSansEtude({
-  peutCreer,
+  peutEcrire,
+  ecrituresBloquees,
   creationEnCours,
   erreurCreation,
   incoherences,
@@ -39,6 +46,7 @@ export function EtatSansEtude({
   erreurCorrection,
   onCorriger,
 }: ProprietesEtatSansEtude) {
+  const peutCreer = peutEcrire && !ecrituresBloquees;
   return (
     <Flex direction="column" gap="small">
       <BandeauIncoherences
@@ -65,6 +73,12 @@ export function EtatSansEtude({
           >
             Créer l’étude
           </LoadingButton>
+        ) : peutEcrire ? (
+          <Text variant="microcopy">
+            {correction
+              ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
+              : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
+          </Text>
         ) : (
           <Text variant="microcopy">
             La création d’une étude est réservée aux gestionnaires ETIC Docs.

@@ -9,7 +9,8 @@ Ce module fournit :
   de chaque route coûte plusieurs secondes, et rien dans l'app n'est mutable entre deux
   tests ;
 - l'isolation entre tests : tables vidées et **états globaux purgés** (cache de settings,
-  cache d'introspection SSO, cache des dirigeants, fournisseur de signature factice) ;
+  cache d'introspection SSO, cache des dirigeants, client Drive partagé, fournisseur de
+  signature factice) ;
 - des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`) :
   un test lisible ne construit pas ses lignes à la main ;
 - les identités (`principal_read`, `principal_write`, `principal_manage`) et leurs en-têtes, plus
@@ -41,7 +42,7 @@ from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WR
 from app.core.db import SessionLocal, engine
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
-from app.integrations.drive import DriveClient
+from app.integrations.drive import DriveClient, reinitialiser_client_drive
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
@@ -70,6 +71,7 @@ def _purger_etats_globaux() -> None:
     vider_cache_introspection()
     vider_cache_droits()
     vider_cache_officiers()
+    reinitialiser_client_drive()
     FOURNISSEUR_SIGNATURE.reinitialiser()
     set_correlation_id(None)
 

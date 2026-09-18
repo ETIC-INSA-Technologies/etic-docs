@@ -13,14 +13,14 @@ from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth.deps import Principal
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, invalid_request, not_found
 from app.integrations.base import IntegrationError
-from app.integrations.drive import DriveClient
+from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.drive import lien_fichier as drive_lien_fichier
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, TypeDocument
@@ -43,7 +43,8 @@ logger = logging.getLogger(__name__)
 #: CAHIER_DES_CHARGES.md §15. En attendant l'arbitrage, la valeur est **paramétrable** au
 #: lieu d'être devinée : l'association la règle depuis l'écran Paramètres, et le jour où la
 #: question est tranchée, la décision remplace le paramètre sans migration de schéma.
-CLE_STATUT_IMPORT: Final[str] = "documents.statut_import_defaut"
+#: Déclarée dans `services/parametres.py`, qui en valide la valeur à l'écriture.
+CLE_STATUT_IMPORT: Final[str] = parametres.CLE_STATUT_IMPORT
 
 _LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
 
@@ -234,12 +235,37 @@ def changer_statut(
     transaction → audit `document.statut` (NFR-04). La transition est vérifiée **avant**
     toute écriture : un refus ne laisse aucune trace, une acceptation en laisse exactement
     une.
+
+    **Concurrence** : l'écriture est une mise à jour **conditionnelle**
+    (`UPDATE … WHERE id = :id AND statut = :lu`), pas une affectation. Deux `brouillon → envoye`
+    simultanés lisent tous deux `brouillon` ; sous PostgreSQL (`READ COMMITTED`), le second
+    `UPDATE` attend le verrou de ligne posé par le premier, réévalue sa condition sur la ligne
+    validée, n'y trouve plus `brouillon` et ne touche rien — il répond `409` sans audit. Même
+    garantie sous SQLite (tests), qui sérialise les écritures. Un `SELECT … FOR UPDATE` aurait
+    le même effet sous PostgreSQL mais aucun sous SQLite, où il est ignoré : la condition
+    d'écriture se teste partout.
     """
     document = obtenir(db, document_id)
     ancien = document.statut
 
-    document.statut = statuts_document.verifier_transition(depuis=ancien, vers=statut)
-    db.flush()
+    nouveau = statuts_document.verifier_transition(depuis=ancien, vers=statut)
+    resultat = db.execute(
+        update(Document)
+        .where(Document.id == document_id, Document.statut == ancien)
+        .values(statut=nouveau)
+    )
+    if resultat.rowcount != 1:  # type: ignore[attr-defined]
+        # Perdu la course : le statut a changé depuis la lecture. Refus sur le statut réel.
+        db.refresh(document)
+        logger.info(
+            "transition de statut concurrente refusée",
+            extra={"document_id": document_id, "statut_lu": ancien, "statut_reel": document.statut},
+        )
+        raise statuts_document.refus_transition(
+            depuis=document.statut,
+            vers=nouveau,
+            prefixe="Le statut de ce document vient d'être modifié par ailleurs. ",
+        )
 
     audit.enregistrer_membre(
         db,
@@ -308,8 +334,9 @@ def statut_import_par_defaut(db: Session) -> str:
     """
     valeur = parametres.valeur(db, CLE_STATUT_IMPORT, statuts_document.statut_initial())
     if not statuts_document.statut_connu(valeur):
-        # Un paramètre mal saisi ne doit pas bloquer les imports ni écrire un statut hors
-        # domaine que le `CHECK` refuserait en 500.
+        # Refusée à l'écriture depuis `PUT /parametres` ; ne subsiste qu'une valeur antérieure
+        # à cette validation ou écrite hors API. Elle ne doit ni bloquer les imports ni écrire
+        # un statut hors domaine que le `CHECK` refuserait en 500.
         logger.warning(
             "statut d'import paramétré inconnu, repli sur le statut initial",
             extra={"cle": CLE_STATUT_IMPORT, "statut_parametre": valeur},
@@ -400,8 +427,10 @@ async def importer(
         db, etude_id=etude.id, principal=principal, hubspot=hubspot, request=request
     )
 
-    # Le client Drive ne détient pas de connexion persistante : rien à refermer.
-    client = drive or DriveClient()
+    # Client **du processus** : son cache de dossiers et son verrou évitent, dans un worker, que
+    # deux imports simultanés créent deux dossiers homonymes (voir `DriveClient._dossier`). Il
+    # ne détient pas de connexion persistante : rien à refermer.
+    client = drive or client_drive_partage()
     fichier = await client.televerser_dans_etude(
         etude.numero,
         etude.type_contrat,

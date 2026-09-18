@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { SensTri } from "../types/api";
 
@@ -115,4 +116,29 @@ export function useParametresListe<K extends string>(
     modifier,
     reinitialiserFiltres,
   };
+}
+
+/**
+ * Ramène à la dernière page quand l'offset de l'URL dépasse le total : un lien partagé
+ * vers la page 5 d'une liste qui n'en compte plus que deux, ou une suppression qui vide
+ * la dernière page, afficheraient sinon « aucun élément » sans pagination pour revenir.
+ *
+ * `page` doit être la réponse RÉELLE de la requête courante, pas une donnée conservée
+ * d'une requête précédente (`isPlaceholderData`) : son total ne vaudrait pas pour l'offset
+ * affiché.
+ */
+export function useRecadrerPage(
+  liste: { offset: number; limit: number; definirOffset: (offset: number) => void },
+  page: { total: number; items: readonly unknown[] } | undefined,
+) {
+  const horsLimites =
+    page !== undefined && page.items.length === 0 && page.total > 0 && liste.offset >= page.total;
+  const derniere = page ? Math.floor((page.total - 1) / liste.limit) * liste.limit : 0;
+
+  // `definirOffset` change à chaque rendu : l'effet ne doit dépendre que de la décision.
+  const definir = useRef(liste.definirOffset);
+  definir.current = liste.definirOffset;
+  useEffect(() => {
+    if (horsLimites) definir.current(derniere);
+  }, [horsLimites, derniere]);
 }

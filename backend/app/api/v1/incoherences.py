@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal, require_permission
 from app.core.constants import PERMISSION_MANAGE
-from app.core.db import get_db
+from app.core.db import SessionDb
 from app.models import Etude, Incoherence
 from app.schemas.common import Paginated, SensTri
 from app.schemas.incoherence import IncoherenceOut, TriIncoherences
@@ -25,7 +25,6 @@ from app.services import incoherences
 router = APIRouter(prefix="/incoherences", tags=["incoherences"])
 
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
 
 
 def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:
@@ -55,7 +54,7 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
 
 @router.get("", summary="Incohérences entre études et transactions HubSpot (§5.1.1)")
 async def lister_incoherences(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     ouvertes_seulement: Annotated[
         bool, Query(description="N'inclure que les incohérences non levées.")

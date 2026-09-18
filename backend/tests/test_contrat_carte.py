@@ -3,106 +3,320 @@
 **Pourquoi ce fichier existe.** La carte est compilée séparément du backend et ne peut pas
 dériver ses types de l'OpenAPI comme le fait l'admin web (`ARCHITECTURE.md` §8) : elle en tient
 un miroir écrit à la main, `hubspot-card/src/app/cards/api/types.ts`. Un miroir dérive — c'est
-exactement ce qui s'était produit, et personne ne l'a vu passer : les suites étaient vertes
-pendant que la carte lisait des champs que l'API n'a jamais servis.
+arrivé deux fois sans qu'aucune suite ne bronche : la carte a lu des champs que l'API n'a jamais
+servis, puis a ignoré `lien_admin`, servi et déclaré, pour reconstruire le lien de l'admin depuis
+un domaine en dur.
 
-Ce test rend la dérive **bruyante** : supprimer ou renommer côté serveur un champ que la carte
-lit fait échouer la suite backend, dans le commit qui le fait. Il ne remplace pas la relecture
-du miroir — il garantit seulement qu'une divergence ne peut plus rester silencieuse.
+**Ce que ce test lit.** Rien n'est recopié ici : tout est tiré des sources de la carte.
 
-Règle d'entretien : toute modification de ce fichier va **de pair** avec `types.ts`. Si un champ
-disparaît légitimement, il disparaît des deux côtés dans le même commit.
+- `api/client.ts` : chaque appel `appeler<T>(chemin, { methode, parametres, corps })` donne la
+  route, la méthode, les paramètres de requête, les clés du corps et le type de réponse attendu.
+  Les routes de correction viennent de `ROUTES_CORRECTION` (`api/types.ts`).
+- `api/types.ts` : les interfaces, confrontées **champ par champ** au schéma OpenAPI de la
+  réponse, récursivement — présence, nullabilité et type de base.
+- `components/erreurs.tsx` : les codes d'erreur traités (`case CODE_…`) et ceux qui retombent
+  **explicitement** sur un rendu générique (`CODES_…_SANS_ECRAN`).
+- `config.ts` et `app-hsmeta.json` : la base des appels et `permittedUrls.fetch`.
+
+**Ce qu'il garantit.** Il échoue si la carte :
+
+- appelle une route, une méthode, un paramètre ou une clé de corps que l'API ne connaît pas, ou
+  omet un paramètre obligatoire ;
+- déclare un champ que l'API ne sert pas, le croit non nul quand l'API peut l'omettre, ou lui
+  prête un autre type de base ;
+- déclare un champ qu'elle ne lit nulle part (c'était le cas de `lien_admin`) ;
+- branche un code d'erreur inconnu du backend, ou laisse un code du backend sans traitement ni
+  repli déclaré.
+
+**Limite assumée.** « Lu nulle part » se vérifie par nom (`.champ` hors de `types.ts`) : un
+champ homonyme lu sur un autre objet suffit à le satisfaire. C'est le prix d'une vérification
+sans compilateur TypeScript ; elle attrape le cas réel, un champ que plus aucun code ne touche.
+
+Règle d'entretien : toute modification de `types.ts`, `client.ts` ou `erreurs.tsx` se vérifie ici,
+dans le même commit.
 """
 
 from __future__ import annotations
 
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 from fastapi import FastAPI
 
-from app.core.errors import (
-    CODE_ACCOUNT_ALUMNI,
-    CODE_ACCOUNT_DISABLED,
-    CODE_ACCOUNT_LINK_REQUIRED,
-    CODE_CONTRACT_TYPE_MISMATCH,
-    CODE_EXTERNAL_SERVICE_UNAVAILABLE,
-    CODE_FORBIDDEN,
-    CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
-    CODE_INVALID_CONTRACT_TYPE,
-    CODE_INVALID_DEAL_NAME,
-    CODE_NOT_FOUND,
-    CODE_NOT_IMPLEMENTED,
-    CODE_STUDY_ALREADY_EXISTS,
-    CODE_STUDY_IDENTIFIER_TAKEN,
-    CODE_STUDY_NUMBER_MISMATCH,
-    CODE_UNAUTHENTICATED,
-)
+from app.core import errors
+from app.integrations import base as integrations_base
 
-#: Routes appelées par `api/client.ts`. Les renommer casse la carte en production sans qu'aucune
-#: compilation ne bronche : la carte construit ses URL à partir de chaînes.
-ROUTES_CARTE = (
-    ("/api/v1/carte/contexte", "get"),
-    ("/api/v1/carte/documents", "get"),
-    ("/api/v1/carte/resynchroniser", "post"),
-    ("/api/v1/carte/liaison/demarrer", "post"),
-    ("/api/v1/carte/etudes", "post"),
-    ("/api/v1/carte/aligner-etude", "post"),
-    ("/api/v1/carte/rattacher-etude", "post"),
-)
+#: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
+#: la carte (extraite par `git archive`) et vérifier qu'il en aurait vu les défauts.
+RACINE_CARTE = Path(__file__).resolve().parents[2] / "hubspot-card" / "src" / "app"
 
-#: Champs réellement lus par la carte, schéma OpenAPI par schéma OpenAPI.
-CHAMPS_LUS: dict[str, tuple[str, ...]] = {
-    # `GET /carte/contexte`
-    "CarteContexteOut": (
-        "etude",
-        "json_etude",
-        "lien_admin",
-        "permissions",
-        "incoherences",
-        "correction",
-        "documents",
-        "message",
-    ),
-    "EtudeOut": ("id", "numero", "type_contrat"),
-    # §5.1.1 — bandeau d'incohérence : la carte affiche le message rédigé par le serveur.
-    "IncoherenceOut": ("id", "nature", "message"),
-    # Correction proposée sous le bandeau : l'action choisit la route, le libellé le bouton.
-    "CorrectionOut": ("action", "libelle"),
-    # HUB-04 — fraîcheur affichée en en-tête : date **et** provenance (MET-08).
-    "EtudeJsonOut": ("fraicheur", "payload"),
-    "FraicheurOut": ("sync_at", "sync_source", "perimee"),
-    # HUB-03 — intervenants, lus dans le JSON d'étude (NFR-05 : rien d'autre que l'identifiant).
-    "EtudeJsonV1": ("personnes",),
-    "Personnes": ("intervenants",),
-    "Personne": ("hubspot_contact_id",),
-    # Documents embarqués dans `GET /carte/contexte` (et servis par `GET /carte/documents`,
-    # repli d'une carte déployée avant le backend) — HUB-01 (contractuels + autres) et HUB-02.
-    "CarteDocumentsOut": ("contractuels", "tresorerie", "autres", "total", "message"),
-    "DocumentOut": ("id", "nom_fichier", "statut", "lien_drive", "type_code"),
-    # AUTH-05 — lien de connexion rendu à l'écran de liage.
-    "CarteLiageOut": ("url_liage",),
-}
+#: Codes produits par la carte elle-même, jamais par le backend.
+CODES_LOCAUX_CARTE = frozenset({"reponse_illisible"})
 
-#: Codes d'erreur sur lesquels la carte branche un écran dédié (`components/erreurs.tsx`).
-#: Ils sont recopiés littéralement dans `api/types.ts` : ce sont des chaînes des deux côtés.
-CODES_AFFICHES = (
-    CODE_ACCOUNT_LINK_REQUIRED,
-    CODE_ACCOUNT_DISABLED,
-    CODE_ACCOUNT_ALUMNI,
-    CODE_FORBIDDEN,
-    CODE_UNAUTHENTICATED,
-    CODE_INVALID_DEAL_NAME,
-    CODE_STUDY_NUMBER_MISMATCH,
-    CODE_EXTERNAL_SERVICE_UNAVAILABLE,
-    CODE_NOT_FOUND,
-    CODE_NOT_IMPLEMENTED,
-    CODE_INVALID_CONTRACT_TYPE,
-    CODE_CONTRACT_TYPE_MISMATCH,
-    CODE_STUDY_IDENTIFIER_TAKEN,
-    CODE_STUDY_ALREADY_EXISTS,
-    CODE_FRAMEWORK_AGREEMENT_UNRESOLVED,
-)
+
+# --------------------------------------------------------------------------------------------
+# Lecture des sources TypeScript — volontairement minimale : la carte suit un style régulier
+# (`prettier`), et ce test échoue bruyamment plutôt que de deviner s'il ne reconnaît pas une forme.
+# --------------------------------------------------------------------------------------------
+
+
+def _source(chemin: str) -> str:
+    return (RACINE_CARTE / chemin).read_text(encoding="utf-8")
+
+
+def _sans_commentaires(source: str) -> str:
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    return re.sub(r"^\s*//.*$", "", source, flags=re.M)
+
+
+def _bloc(source: str, ouvrant: int) -> str:
+    """Contenu entre l'accolade (ou le crochet) en `ouvrant` et sa fermante."""
+    paires = {"{": "}", "[": "]", "(": ")", "<": ">"}
+    pile = [paires[source[ouvrant]]]
+    for i in range(ouvrant + 1, len(source)):
+        car = source[i]
+        if car in "{[(":
+            pile.append(paires[car])
+        elif car in "}])" and car == pile[-1]:
+            pile.pop()
+            if not pile:
+                return source[ouvrant + 1 : i]
+    raise AssertionError(f"bloc non fermé à la position {ouvrant}")
+
+
+def _decouper(texte: str, separateur: str) -> list[str]:
+    """Découpe au premier niveau (hors accolades, crochets, chevrons, parenthèses)."""
+    morceaux, profondeur, courant = [], 0, []
+    for car in texte:
+        if car in "{[(<":
+            profondeur += 1
+        elif car in "}])>":
+            profondeur -= 1
+        if car == separateur and profondeur == 0:
+            morceaux.append("".join(courant))
+            courant = []
+        else:
+            courant.append(car)
+    morceaux.append("".join(courant))
+    return [m.strip() for m in morceaux if m.strip()]
+
+
+@dataclass(frozen=True)
+class ChampTs:
+    nom: str
+    optionnel: bool
+    type_ts: str
+
+
+@dataclass
+class TypesCarte:
+    interfaces: dict[str, list[ChampTs]] = field(default_factory=dict)
+    alias: dict[str, str] = field(default_factory=dict)
+    constantes: dict[str, str] = field(default_factory=dict)
+    routes_correction: dict[str, str] = field(default_factory=dict)
+
+
+def _champs(corps: str) -> list[ChampTs]:
+    champs = []
+    for declaration in _decouper(corps, ";"):
+        trouve = re.fullmatch(r"(\w+)(\??)\s*:\s*(.+)", declaration, flags=re.S)
+        assert trouve, f"déclaration de champ illisible : {declaration!r}"
+        champs.append(ChampTs(trouve[1], bool(trouve[2]), " ".join(trouve[3].split())))
+    return champs
+
+
+def lire_types() -> TypesCarte:
+    source = _sans_commentaires(_source("cards/api/types.ts"))
+    types = TypesCarte()
+    for trouve in re.finditer(r"export interface (\w+)\s*\{", source):
+        types.interfaces[trouve[1]] = _champs(_bloc(source, trouve.end() - 1))
+    for trouve in re.finditer(r"export type (\w+)\s*=\s*([^;]+);", source):
+        types.alias[trouve[1]] = " ".join(trouve[2].split())
+    for trouve in re.finditer(r"export const (CODE_\w+)\s*=\s*'([^']+)'", source):
+        types.constantes[trouve[1]] = trouve[2]
+    routes = re.search(r"export const ROUTES_CORRECTION[^=]*=\s*\{", source)
+    assert routes, "ROUTES_CORRECTION introuvable dans types.ts"
+    types.routes_correction = dict(
+        re.findall(r"(\w+)\s*:\s*'([^']+)'", _bloc(source, routes.end() - 1))
+    )
+    return types
+
+
+@dataclass(frozen=True)
+class AppelCarte:
+    fonction: str
+    chemin: str
+    methode: str
+    type_reponse: str
+    parametres: frozenset[str]
+    corps: frozenset[str] | None
+
+
+def _cles(objet: str) -> frozenset[str]:
+    return frozenset(re.findall(r"(\w+)\s*:", objet))
+
+
+def lire_appels(types: TypesCarte) -> list[AppelCarte]:
+    """Appels réseau de `client.ts` : un par `appeler<T>(…)`."""
+    source = _sans_commentaires(_source("cards/api/client.ts"))
+    appels = []
+    for trouve in re.finditer(r"export function (\w+)\([^)]*\)[^{]*\{", source):
+        corps_fonction = _bloc(source, trouve.end() - 1)
+        appel = re.search(r"appeler<(\w+)>\(", corps_fonction)
+        if appel is None:
+            continue
+        arguments = _decouper(_bloc(corps_fonction, appel.end() - 1), ",")
+        chemin, options = arguments[0], (arguments[1] if len(arguments) > 1 else "{}")
+        methode = re.search(r"methode\s*:\s*'(\w+)'", options)
+        parametres = re.search(r"parametres\s*:\s*\{", options)
+        corps = re.search(r"corps\s*:\s*\{", options)
+        if chemin.startswith("'"):
+            chemins = [chemin.strip("'")]
+        else:
+            # Seul chemin dynamique admis : la route de correction choisie par le serveur.
+            assert trouve[1] == "appliquerCorrection", f"{trouve[1]} : chemin non littéral"
+            chemins = sorted(types.routes_correction.values())
+        for un_chemin in chemins:
+            appels.append(
+                AppelCarte(
+                    fonction=trouve[1],
+                    chemin=un_chemin,
+                    methode=(methode[1] if methode else "GET").lower(),
+                    type_reponse=appel[1],
+                    parametres=_cles(_bloc(options, parametres.end() - 1))
+                    if parametres
+                    else frozenset(),
+                    corps=_cles(_bloc(options, corps.end() - 1)) if corps else None,
+                )
+            )
+    assert appels, "aucun appel `appeler<T>(…)` trouvé dans client.ts"
+    return appels
+
+
+def _base_api_carte() -> str:
+    trouve = re.search(r"BASE_API_CARTE\s*=\s*'([^']+)'", _source("cards/config.ts"))
+    assert trouve, "BASE_API_CARTE introuvable dans config.ts"
+    return trouve[1]
+
+
+# --------------------------------------------------------------------------------------------
+# Confrontation d'un type TypeScript à un schéma OpenAPI
+# --------------------------------------------------------------------------------------------
+
+
+class Confrontation:
+    """Compare un type de la carte au schéma servi et accumule les écarts, lisibles."""
+
+    def __init__(self, openapi: dict[str, Any], types: TypesCarte) -> None:
+        self.schemas = openapi["components"]["schemas"]
+        self.types = types
+        self.ecarts: list[str] = []
+        self.interfaces_vues: set[str] = set()
+
+    def _resoudre(self, schema: dict[str, Any]) -> dict[str, Any]:
+        while "$ref" in schema:
+            schema = self.schemas[schema["$ref"].rsplit("/", 1)[-1]]
+        return schema
+
+    def _alternatives_oa(self, schema: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        schema = self._resoudre(schema)
+        variantes = schema.get("anyOf") or schema.get("oneOf") or [schema]
+        resolues = [self._resoudre(v) for v in variantes]
+        nullable = any(v.get("type") == "null" for v in resolues)
+        return [v for v in resolues if v.get("type") != "null"], nullable
+
+    def _alternatives_ts(self, type_ts: str) -> list[str]:
+        alternatives = []
+        for alternative in _decouper(type_ts, "|"):
+            if alternative in self.types.alias:
+                alternatives.extend(self._alternatives_ts(self.types.alias[alternative]))
+            else:
+                alternatives.append(alternative)
+        return alternatives
+
+    @staticmethod
+    def _type_oa(schema: dict[str, Any]) -> str:
+        if "type" in schema:
+            return str(schema["type"])
+        if "properties" in schema:
+            return "object"
+        return "inconnu"
+
+    def _accepte(self, alternatives: list[str], schema: dict[str, Any], chemin: str) -> bool:
+        """Vrai si l'une des alternatives TypeScript accepte toute valeur de `schema`."""
+        type_oa = self._type_oa(schema)
+        if type_oa in ("integer", "number"):
+            return "number" in alternatives
+        if type_oa == "boolean":
+            return "boolean" in alternatives
+        if type_oa == "string":
+            if "string" in alternatives:
+                return True
+            litteraux = {a.strip("'") for a in alternatives if a.startswith("'")}
+            valeurs = set(schema.get("enum", [])) | (
+                {schema["const"]} if "const" in schema else set()
+            )
+            return bool(valeurs) and valeurs <= litteraux
+        if type_oa == "array":
+            for alternative in alternatives:
+                if alternative.endswith("[]"):
+                    interne = alternative[:-2].strip("()")
+                    self.comparer(interne, schema.get("items", {}), f"{chemin}[]")
+                    return True
+            return False
+        if type_oa == "object":
+            if not schema.get("properties"):
+                return any(a.startswith("Record<") for a in alternatives)
+            for alternative in alternatives:
+                if alternative in self.types.interfaces or alternative.startswith("{"):
+                    self._comparer_objet(alternative, schema, chemin)
+                    return True
+            return False
+        self.ecarts.append(f"{chemin} : schéma OpenAPI sans type exploitable ({schema})")
+        return True
+
+    def _comparer_objet(self, type_ts: str, schema: dict[str, Any], chemin: str) -> None:
+        if type_ts.startswith("{"):
+            champs = _champs(_bloc(type_ts, 0))
+        else:
+            champs = self.types.interfaces[type_ts]
+            self.interfaces_vues.add(type_ts)
+        proprietes = schema.get("properties", {})
+        requis = set(schema.get("required", []))
+        for champ in champs:
+            ici = f"{chemin}.{champ.nom}"
+            if champ.nom not in proprietes:
+                self.ecarts.append(f"{ici} : lu par la carte, absent du contrat servi")
+                continue
+            _, nullable = self._alternatives_oa(proprietes[champ.nom])
+            alternatives = self._alternatives_ts(champ.type_ts)
+            tolere_absence = champ.optionnel or {"null", "undefined"} & set(alternatives)
+            if (nullable or champ.nom not in requis) and not tolere_absence:
+                self.ecarts.append(
+                    f"{ici} : l'API peut l'omettre ou le rendre nul, la carte le déclare "
+                    f"toujours présent ({champ.type_ts})"
+                )
+            self.comparer(champ.type_ts, proprietes[champ.nom], ici)
+
+    def comparer(self, type_ts: str, schema: dict[str, Any], chemin: str) -> None:
+        alternatives = [a for a in self._alternatives_ts(type_ts) if a not in ("null", "undefined")]
+        variantes, _ = self._alternatives_oa(schema)
+        for variante in variantes:
+            if not self._accepte(alternatives, variante, chemin):
+                self.ecarts.append(
+                    f"{chemin} : l'API sert un {self._type_oa(variante)}, la carte attend "
+                    f"`{type_ts}`"
+                )
+
+
+# --------------------------------------------------------------------------------------------
+# Fixtures
+# --------------------------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -111,28 +325,211 @@ def openapi(application: FastAPI) -> dict[str, Any]:
     return application.openapi()
 
 
-@pytest.mark.parametrize(("chemin", "methode"), ROUTES_CARTE, ids=[r[0] for r in ROUTES_CARTE])
-def test_les_routes_de_la_carte_existent(openapi, chemin: str, methode: str) -> None:
-    """Une route renommée casse la carte en silence : elle construit ses URL par chaînes."""
-    assert methode in openapi["paths"].get(chemin, {}), f"{methode.upper()} {chemin} absent"
+@pytest.fixture
+def types_carte() -> TypesCarte:
+    return lire_types()
 
 
-@pytest.mark.parametrize("schema", sorted(CHAMPS_LUS), ids=sorted(CHAMPS_LUS))
-def test_les_champs_lus_par_la_carte_sont_servis(openapi, schema: str) -> None:
-    """Chaque champ lu par `api/types.ts` existe dans le contrat servi."""
-    composants = openapi["components"]["schemas"]
-    assert schema in composants, f"schéma {schema} absent du contrat"
-
-    proprietes = set(composants[schema].get("properties", {}))
-    manquants = sorted(set(CHAMPS_LUS[schema]) - proprietes)
-    assert not manquants, f"{schema} : champs lus par la carte et absents du contrat : {manquants}"
+@pytest.fixture
+def appels(types_carte: TypesCarte) -> list[AppelCarte]:
+    return lire_appels(types_carte)
 
 
-def test_les_codes_d_erreur_affiches_par_la_carte_existent() -> None:
-    """Les codes branchés par la carte restent des constantes du backend.
+def _operation(openapi: dict[str, Any], appel: AppelCarte) -> dict[str, Any]:
+    chemin = urlparse(_base_api_carte()).path.rstrip("/") + appel.chemin
+    operation = openapi["paths"].get(chemin, {}).get(appel.methode)
+    assert operation is not None, (
+        f"{appel.fonction} : {appel.methode.upper()} {chemin} absent du contrat servi"
+    )
+    return operation
 
-    La carte ne branche jamais sur un message — seulement sur `error.code` (`ARCHITECTURE.md`
-    §3.3). Ce test vaut donc pour l'ensemble de ses écrans d'erreur.
+
+def _schema_succes(operation: dict[str, Any]) -> dict[str, Any]:
+    for statut in ("200", "201"):
+        if statut in operation["responses"]:
+            return operation["responses"][statut]["content"]["application/json"]["schema"]
+    raise AssertionError("aucune réponse 200/201 déclarée")
+
+
+# --------------------------------------------------------------------------------------------
+# Routes, méthodes, paramètres, corps
+# --------------------------------------------------------------------------------------------
+
+
+def test_la_carte_n_appelle_que_des_routes_servies(openapi, appels) -> None:
+    """Chemin et méthode : la carte construit ses URL par chaînes, aucun compilateur ne veille."""
+    for appel in appels:
+        _operation(openapi, appel)
+
+
+def test_les_parametres_de_requete_de_la_carte_sont_ceux_de_l_api(openapi, appels) -> None:
+    ecarts = []
+    for appel in appels:
+        operation = _operation(openapi, appel)
+        declares = {p["name"]: p for p in operation.get("parameters", []) if p["in"] == "query"}
+        requis = {nom for nom, p in declares.items() if p.get("required")}
+        if inconnus := appel.parametres - set(declares):
+            ecarts.append(f"{appel.fonction} : paramètres inconnus de l'API {sorted(inconnus)}")
+        if manquants := requis - appel.parametres:
+            ecarts.append(f"{appel.fonction} : paramètres obligatoires omis {sorted(manquants)}")
+    assert not ecarts, "\n".join(ecarts)
+
+
+def test_les_corps_envoyes_par_la_carte_sont_ceux_de_l_api(openapi, appels) -> None:
+    schemas = openapi["components"]["schemas"]
+    ecarts = []
+    for appel in appels:
+        operation = _operation(openapi, appel)
+        corps_attendu = operation.get("requestBody")
+        if corps_attendu is None:
+            if appel.corps:
+                ecarts.append(f"{appel.fonction} : corps {sorted(appel.corps)} sans objet")
+            continue
+        schema = corps_attendu["content"]["application/json"]["schema"]
+        schema = schemas[schema["$ref"].rsplit("/", 1)[-1]] if "$ref" in schema else schema
+        if appel.corps is None:
+            if corps_attendu.get("required"):
+                ecarts.append(f"{appel.fonction} : corps obligatoire non envoyé")
+            continue
+        if inconnues := appel.corps - set(schema.get("properties", {})):
+            ecarts.append(f"{appel.fonction} : clés de corps inconnues {sorted(inconnues)}")
+        if manquantes := set(schema.get("required", [])) - appel.corps:
+            ecarts.append(
+                f"{appel.fonction} : clés de corps obligatoires omises {sorted(manquantes)}"
+            )
+    assert not ecarts, "\n".join(ecarts)
+
+
+def test_les_actions_de_correction_connues_de_la_carte_sont_celles_de_l_api(
+    openapi, types_carte
+) -> None:
+    """Une action que la carte ne connaît pas n'affiche rien : les deux listes doivent coïncider."""
+    action = openapi["components"]["schemas"]["CorrectionOut"]["properties"]["action"]
+    assert set(types_carte.routes_correction) == set(action["enum"])
+
+
+def test_la_base_des_appels_est_autorisee_par_l_app(appels) -> None:
+    """`hubspot.fetch()` refuse (403) toute URL hors de `permittedUrls.fetch`."""
+    manifeste = json.loads(_source("app-hsmeta.json"))
+    autorisees = manifeste["config"]["permittedUrls"]["fetch"]
+    base = _base_api_carte()
+    for appel in appels:
+        url = base + appel.chemin
+        assert any(url.startswith(prefixe) for prefixe in autorisees), (
+            f"{url} hors de permittedUrls.fetch {autorisees}"
+        )
+
+
+# --------------------------------------------------------------------------------------------
+# Réponses : champs, nullabilité, types de base
+# --------------------------------------------------------------------------------------------
+
+
+def test_les_types_de_la_carte_correspondent_aux_reponses_servies(
+    openapi, types_carte, appels
+) -> None:
+    """Chaque champ déclaré par `types.ts` existe, avec une nullabilité et un type compatibles."""
+    confrontation = Confrontation(openapi, types_carte)
+    for appel in appels:
+        confrontation.comparer(
+            appel.type_reponse,
+            _schema_succes(_operation(openapi, appel)),
+            f"{appel.fonction}→{appel.type_reponse}",
+        )
+    # Enveloppe d'erreur : lue par `client.ts` sur toute réponse non `ok`.
+    confrontation.comparer(
+        "EnveloppeErreur", {"$ref": "#/components/schemas/ErrorEnvelope"}, "EnveloppeErreur"
+    )
+    assert not confrontation.ecarts, "\n".join(confrontation.ecarts)
+
+
+def test_types_ts_ne_decrit_que_des_reponses_de_l_api(openapi, types_carte, appels) -> None:
+    """Une interface qu'aucune réponse n'atteint échappe à la confrontation : hors contrat."""
+    confrontation = Confrontation(openapi, types_carte)
+    for appel in appels:
+        confrontation.comparer(appel.type_reponse, _schema_succes(_operation(openapi, appel)), "")
+    confrontation.comparer("EnveloppeErreur", {"$ref": "#/components/schemas/ErrorEnvelope"}, "")
+    orphelines = set(types_carte.interfaces) - confrontation.interfaces_vues
+    assert not orphelines, f"interfaces de types.ts hors contrat : {sorted(orphelines)}"
+
+
+def test_chaque_champ_declare_est_lu_par_la_carte(types_carte) -> None:
+    """Un champ déclaré mais jamais lu est un contrat mort — `lien_admin` l'a été.
+
+    Servi, déclaré, testé côté backend, il n'était lu par aucun composant : la carte reconstruisait
+    le lien depuis un domaine en dur. Ce test l'aurait signalé.
     """
-    assert all(isinstance(code, str) and code for code in CODES_AFFICHES)
-    assert len(set(CODES_AFFICHES)) == len(CODES_AFFICHES)
+    lecteurs = "\n".join(
+        chemin.read_text(encoding="utf-8")
+        for chemin in sorted((RACINE_CARTE / "cards").rglob("*.ts*"))
+        if "node_modules" not in chemin.parts and chemin.name != "types.ts"
+    )
+    lecteurs = _sans_commentaires(lecteurs)
+    morts = sorted(
+        f"{interface}.{champ.nom}"
+        for interface, champs in types_carte.interfaces.items()
+        for champ in champs
+        if not re.search(rf"\.{champ.nom}\b", lecteurs)
+    )
+    assert not morts, f"champs déclarés dans types.ts et lus nulle part : {morts}"
+
+
+# --------------------------------------------------------------------------------------------
+# Codes d'erreur
+# --------------------------------------------------------------------------------------------
+
+
+def _codes_backend() -> set[str]:
+    """Tous les codes que l'API peut émettre : constantes `CODE_*` de `core/errors.py`.
+
+    C'est l'ensemble **atteignable par les routes de la carte**, et non une approximation par
+    excès : elles traversent la limite de taille (413), la validation (422), le filet (500), les
+    gardes de signature, de liaison et de droits (401, 403, 409), les intégrations (502) et les
+    services métier. Un code réservé à l'admin qui y entrerait un jour serait déjà traité.
+    """
+    codes = {
+        valeur
+        for nom, valeur in vars(errors).items()
+        if nom.startswith("CODE_") and isinstance(valeur, str)
+    }
+    # Traduction des `IntegrationError` : doit rester l'un des codes ci-dessus.
+    assert integrations_base.CODE_SERVICE_INDISPONIBLE in codes
+    return codes
+
+
+def _codes_de_la_carte(types_carte: TypesCarte) -> tuple[set[str], set[str]]:
+    """(codes traités par un écran dédié, codes renvoyés explicitement au rendu générique)."""
+    source = _sans_commentaires(_source("cards/components/erreurs.tsx"))
+    valeur = types_carte.constantes
+
+    traites = set()
+    for nom in re.findall(r"case (CODE_\w+)\s*:", source):
+        assert nom in valeur, f"erreurs.tsx : {nom} n'est pas une constante de types.ts"
+        traites.add(valeur[nom])
+
+    replis = set()
+    listes = re.findall(r"const CODES_\w+_SANS_ECRAN[^=]*=\s*\[([^\]]*)\]", source)
+    assert listes, "erreurs.tsx : aucune liste de repli CODES_…_SANS_ECRAN"
+    for liste in listes:
+        for nom in re.findall(r"CODE_\w+", liste):
+            assert nom in valeur, f"erreurs.tsx : {nom} n'est pas une constante de types.ts"
+            replis.add(valeur[nom])
+    return traites, replis
+
+
+def test_les_codes_d_erreur_de_la_carte_existent_cote_backend(types_carte) -> None:
+    """La carte branche sur `error.code` : un code qu'elle attend doit pouvoir arriver."""
+    inconnus = set(types_carte.constantes.values()) - _codes_backend() - CODES_LOCAUX_CARTE
+    assert not inconnus, f"codes de la carte inconnus du backend : {sorted(inconnus)}"
+
+
+def test_chaque_code_du_backend_a_un_traitement_dans_la_carte(types_carte) -> None:
+    """Sans écran ni repli déclaré, un code finirait en « ETIC Docs indisponible » — une panne
+    affichée pour ce qui n'en est pas une (c'était le cas de `account_link_stale`).
+    """
+    traites, replis = _codes_de_la_carte(types_carte)
+    assert not traites & replis, f"codes à la fois traités et en repli : {sorted(traites & replis)}"
+    sans_traitement = _codes_backend() - traites - replis
+    assert not sans_traitement, (
+        f"codes du backend sans écran ni repli déclaré dans erreurs.tsx : {sorted(sans_traitement)}"
+    )

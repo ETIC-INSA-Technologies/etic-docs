@@ -268,7 +268,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
 - **MET-08** — Chaque JSON porte des **métadonnées de fraîcheur** : `updated_at` et provenance de la dernière synchronisation. *CA : ces métadonnées sont présentes et mises à jour à chaque synchronisation ou édition.*
 - **MET-09** — Le socle expose une opération de **resynchronisation** du JSON avec HubSpot (données de la transaction, contacts et associations concernés), déclenchable depuis la carte (HUB-04) et l'admin (ADM-05). *CA : après resynchronisation, les données issues de HubSpot et les métadonnées de fraîcheur sont à jour ; l'opération est journalisée (NFR-04).*
 - **MET-10** — **Règle de fraîcheur** — **Hors périmètre Lot 1 — contrainte d'extensibilité** pour ses cas d'usage : avant toute **action sensible** (génération de document, envoi en signature — Lot 2), le JSON est resynchronisé ou revalidé avec HubSpot. Le Lot 1 fournit le mécanisme (MET-09) sous forme réutilisable ; le Lot 2 devra l'invoquer systématiquement. *CA (Lot 1) : le contrôle de fraîcheur est disponible comme service dédié et testé.*
-- **À trancher** (§15.5) — répartition champ par champ entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs. **À trancher** (§15.7) — resynchronisation automatique périodique en complément de l'action manuelle.
+- **Partiellement tranché** (§15.5, 2026-09-18) — bloc Personnes, identité de l'étude, montants et dates de la transaction sont synchronisés depuis HubSpot, qui fait foi ; phases, livrables, synthèse et taux sont saisis dans ETIC Docs ; la répartition du reste est à confirmer. **À trancher** (§15.7) — resynchronisation automatique périodique en complément de l'action manuelle.
 
 #### 5.4.5 Personnes
 
@@ -395,7 +395,7 @@ L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticd
 | Événement d'audit | Traçabilité | Horodatage, acteur, action, cible (NFR-04) |
 
 - **DATA-01** — Le JSON d'étude est stocké en **JSONB** et validé à l'écriture par le schéma Pydantic versionné (MET-07). *CA : aucune écriture ne peut contourner la validation via l'API.*
-- **DATA-02** — Des **index** couvrent les champs de recherche : numéro d'étude, dates, intervenants. *CA : les index figurent dans les migrations Alembic ; les filtres de l'explorateur (ADM-01) s'appuient dessus.*
+- **DATA-02** — Des **index** couvrent les champs de recherche : numéro d'étude, dates, intervenants. *CA : les index figurent dans les migrations Alembic ; les filtres de la **liste des études** (période de signature, période de fin, intervenant) s'appuient dessus.*
 - **DATA-03** — Statuts de document : `brouillon`, `envoyé`, `signé` (INT-06), extensibles ; les transitions sont contrôlées par une machine à états. Au Lot 1, le changement de statut est **manuel**, depuis l'admin, et réservé à `eticdocs.manage` ; il sera automatisé au Lot 2 (§3.2). *CA : toute transition invalide est rejetée.*
 
 ### 9.3 Stockage Drive
@@ -474,7 +474,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 
 1. Un membre ETIC ouvre la carte sur une transaction de test : son compte HubSpot est rapproché automatiquement par email (AUTH-04) ou lié via la popup SSO (AUTH-05).
 2. Il déclenche « Rafraîchir la synchro » : le JSON d'étude est resynchronisé depuis HubSpot et la fraîcheur affichée est à jour (HUB-04, MET-08, MET-09).
-3. Dans l'admin, un utilisateur `manage` importe un PDF et le rattache à l'étude : le fichier apparaît dans `ETIC Docs/Etudes/ETUDE <numéro>`, dans l'explorateur et dans la section adéquate de la carte, avec un lien Drive fonctionnel (ADM-02, INT-03, HUB-01/HUB-02).
+3. Dans l'admin, un utilisateur `manage` importe un PDF et le rattache à l'étude : le fichier apparaît dans le dossier de l'étude nommé selon §5.1.1 (ex. `ETIC Docs/Etudes/0421 - CE`), dans l'explorateur et dans la section adéquate de la carte, avec un lien Drive fonctionnel (ADM-02, INT-03, HUB-01/HUB-02).
 4. Un utilisateur `write` crée une étude depuis l'état vide de la carte d'une autre transaction de test et la resynchronise ; la carte ne lui propose pas « Ouvrir l'admin ». Connecté à l'admin, il ne voit que sa page de profil, et tout appel à une route de données de l'admin lui répond 403 (AUTH-02, AUTH-06, AUTH-08, HUB-05).
 5. Un utilisateur `read` consulte l'étude depuis la carte sans pouvoir la créer ni la resynchroniser ; connecté à l'admin, il ne voit que sa page de profil, et tout appel à une route de données de l'admin lui répond 403 (AUTH-02, AUTH-06, AUTH-08).
 6. Le journal d'audit contient les entrées de liage, de resynchronisation et d'import (NFR-04).
@@ -499,7 +499,7 @@ Le Lot 1 est accepté quand : (1) chaque exigence du cahier satisfait son critè
 | 15.2 | Contenu Lot 1 des sections « Gestion trésorerie » et « Gestion intervenants » au-delà de l'affichage minimal (HUB-02, HUB-03) | Affichage seul ; ajout d'indicateurs simples (compteurs, fraîcheur) |
 | 15.3 | **Statut des documents importés** manuellement (ADM-02, DATA-03) | Statut dédié `importé` ; réutilisation de `brouillon`/`signé` selon la nature déclarée à l'import |
 | 15.4 | Comportement de la carte pour un utilisateur HubSpot **sans compte ETIC Members** (liage refusé ou échoué) (§4.3) | Carte bloquée avec message explicite ; lecture minimale sans compte (déconseillée) |
-| 15.5 | **Répartition champ par champ** du JSON d'étude entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs (§5.4.4) | A minima : bloc Personnes, données de transaction et **numéro d'étude** (dérivé du `dealname`, MET-13) synchronisés ; phases, livrables et synthèse saisis — à confirmer champ par champ |
+| 15.5 | **Répartition champ par champ** du JSON d'étude entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs (§5.4.4) — **partiellement tranchée** (2026-09-18) | **Décision (2026-09-18)** : bloc Personnes, identité de l'étude (numéro, type, titre), montants de la transaction (`amount`, frais de gestion, éco-participation) et dates (`date_signature`, `date_de_fin`) sont synchronisés depuis HubSpot, qui fait foi ; ils se corrigent dans HubSpot. Phases, livrables, synthèse et taux restent saisis dans ETIC Docs — la répartition du reste est à confirmer. |
 | 15.6 | ~~Procédure de **création d'une étude** et de rattachement à sa transaction (§5.1)~~ — **tranchée** (2026-09-13) | **Décision** : création depuis la carte par un `write` et depuis l'admin par un `manage` ; trois types de contrat (CE, CC, BC) lus dans `type_de_contrat` ; identifiant à 5 chiffres ou plus pour un BC ; création automatique de la CC d'un BC ; incohérences listées et signalées, corrigées uniquement dans HubSpot. Création automatique : Lot 2. Voir §5.1.1. |
 | 15.7 | **Resynchronisation automatique** périodique du JSON, en complément de l'action manuelle (§5.4.4) | Aucune (manuel seulement) ; tâche planifiée (quotidienne par exemple) |
 | 15.8 | Valeurs par défaut des **taux** (frais de gestion, éco-participation) et leur lieu de configuration | Page Paramètres (ADM-04) ; saisie à chaque étude |

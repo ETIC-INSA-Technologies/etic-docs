@@ -34,7 +34,10 @@ date de consultation, parce qu'ils peuvent changer sans nous prévenir.
   L'admin et la carte affichent un état dégradé explicite ; **aucune écriture partielle** n'est
   laissée derrière.
 - **Aucun secret dans les logs** (NFR-08) : ni jeton, ni secret d'application, ni clé de service.
-  Les erreurs d'intégration sont journalisées avec `service="…"` et le `correlation_id`.
+  Les erreurs d'intégration sont journalisées avec `service="…"` et le `correlation_id`. Les valeurs
+  de query string sont masquées dans toute ligne de log (`core/logging.py`) : le `code` et le `state`
+  du retour SSO, le `userEmail` que `hubspot.fetch()` ajoute à chaque appel, la recherche d'annuaire
+  par e-mail n'y apparaissent jamais en clair.
 - **Aucun secret côté navigateur** : ni `ETIC_APP_SECRET`, ni `HUBSPOT_PRIVATE_APP_TOKEN`, ni
   `GOOGLE_SERVICE_ACCOUNT_JSON`. Le front admin et la carte HubSpot ne parlent qu'à l'API ETIC Docs.
 
@@ -80,7 +83,7 @@ Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin identifié ; minimisation RGPD (NFR-05). |
 | `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 2** (§7.3). À demander à ce moment-là, pas avant. |
 | `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé par le Lot 1 ; l'identité des membres vient d'ETIC Members. |
-| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas** : elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne. Ils ne redeviendront nécessaires que si §15.5 tranche en faveur de la reprise de propriétés de transaction dont l'affichage exige leur définition. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
+| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §15.5, décision du 2026-09-18) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé (étape du pipeline, par exemple) doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
 *Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope qui ne
 soit utilisé par le Lot 1.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
@@ -100,6 +103,7 @@ consultée le **2026-08-15**) :
 | En-tête de signature | `X-HubSpot-Signature-v3` |
 | En-tête d'horodatage | `X-HubSpot-Request-Timestamp` |
 | Chaîne signée | `requestMethod + requestUri + requestBody + timestamp` (concaténation UTF-8) |
+| Décodage de `requestUri` avant HMAC | HubSpot signe l'URI **après décodage** de ces 12 séquences, et d'elles seules : `%3A` `%2F` `%3F` `%40` `%21` `%24` `%27` `%28` `%29` `%2A` `%2C` `%3B` (insensible à la casse, une seule passe — `%20`, `%25`, `%2B` restent encodés, `%2540` reste `%2540`). La query string reçue doit être décodée de même avant de recalculer la signature : `hubspot.fetch()` ajoute `userEmail=…%40…` à **chaque** appel, et signer la query brute rejette toutes les requêtes de la carte (`hubspot_signature.py::decoder_comme_hubspot`) |
 | Algorithme | `base64(HMAC-SHA256(client_secret, chaîne))` |
 | Fenêtre de rejeu | rejeter si l'horodatage a plus de **5 minutes** (300 000 ms) |
 
@@ -190,6 +194,31 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
 
   Une vérification des transactions existantes (nom et `type_de_contrat` renseigné) est à mener
   avant la mise en service.
+
+- **Propriétés de transaction lues** (`PROPRIETES_TRANSACTION`, `integrations/hubspot.py`), et les
+  noms des intervenants (dernière ligne). Toute
+  propriété ajoutée est une donnée de plus copiée hors du CRM (NFR-05). **HubSpot fait foi** sur
+  celles que la resynchronisation écrit (cahier §15.5, décision du 2026-09-18) : elles se corrigent
+  dans HubSpot, puis se resynchronisent ; l'éditeur JSON de l'admin conserve leur valeur en place.
+
+  | Propriété HubSpot | Sens | Écrite dans |
+  |---|---|---|
+  | `dealname` | nom de la transaction | identifiant d'étude et `etudes.titre` (dérivés, §5.1.1), bloc `etude` du JSON |
+  | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
+  | `amount` | montant de la transaction (€) | `transaction.montant` |
+  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion` |
+  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation` |
+  | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
+  | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
+  | `dealstage` | étape du pipeline | nulle part : tracée dans l'empreinte d'audit de `json.resynchronisation`, en attendant que la répartition du reste soit arbitrée |
+  | `hs_object_id`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), jamais persistées |
+  | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
+
+  Une propriété vide **vide** le champ correspondant à la resynchronisation suivante ; une valeur
+  illisible (montant non numérique, date mal formée) le laisse vide et est journalisée, sans bloquer
+  le reste. Une fin d'étude antérieure à la signature vide les deux dates : rien ne dit laquelle est
+  fausse. **Date de signature** : deux propriétés coexistent dans le portail ; **`date_signature`
+  fait foi** (tranché par Lino le 2026-09-18, §6 n° 8). `date_de_signature_de_la_ce` n'est pas lue.
 
 ---
 
@@ -359,7 +388,7 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 
 | Scope | Statut pour ETIC Docs | Justification |
 |---|---|---|
-| `eticmembers.directory.link` | **Requis** | Ouvre `PATCH /api/ext/v1/me`, appelé au retour du liage de carte (AUTH-05) avec le jeton du membre pour inscrire son identifiant d'utilisateur HubSpot dans l'annuaire. C'est ce qui rend le rapprochement par `hubspot_id` réel pour les liaisons à venir. Sans lui : `403` journalisé, le liage local aboutit quand même — comme pour un `409` (valeur déjà renseignée ou prise), un `403 member_disabled` ou un `401` (jeton révoqué entre l'échange et l'appel : déconnexion d'ETIC Members, SSO désactivé). |
+| `eticmembers.directory.link` | **Requis** | Ouvre `PATCH /api/ext/v1/me`, appelé quand le membre confirme le liage de carte (bouton « Lier » de la page de confirmation, AUTH-05) avec le jeton de sa session pour inscrire son identifiant d'utilisateur HubSpot dans l'annuaire. C'est ce qui rend le rapprochement par `hubspot_id` réel pour les liaisons à venir. Sans lui : `403` journalisé, le liage local aboutit quand même — comme pour un `409` (valeur déjà renseignée ou prise), un `403 member_disabled` ou un `401` (jeton révoqué entre l'échange et l'appel : déconnexion d'ETIC Members, SSO désactivé). |
 | `eticmembers.authz.read` | **Requis** | Ouvre `GET /api/ext/v1/authz/permissions`, **seule** source des droits d'une requête de carte (AUTH-06) : une requête `hubspot.fetch()` est signée mais ne porte ni cookie ni jeton utilisateur, alors que le `membre_id` est connu par la liaison. Sans ce scope, la route répond `403` et **toute** requête de carte échoue en `502` — il n'y a aucun repli. |
 
 Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
@@ -402,9 +431,10 @@ sur la base d'une identité non vérifiée.
 ```
 ETIC Docs/                           (racine du Drive partagé)
 └── ETIC Docs TEMPORARY/             ← `GOOGLE_DRIVE_ROOT_FOLDER_ID`, provisoire
-    ├── Etudes/
-    │   ├── ETUDE 0421/              ← un dossier par étude, numéro à 4 chiffres
-    │   └── ETUDE 0422/
+    ├── Etudes/                      ← dossiers à plat, un par étude, nommés d'après l'identifiant
+    │   ├── 0421 - CE/               ← convention d'étude
+    │   ├── 4117 - CC/               ← convention cadre
+    │   └── 41171 - BC1/             ← bon de commande n° 1 de la convention cadre 4117
     └── Templates/                   ← templates associés aux types de documents (ADM-03)
 ```
 
@@ -414,9 +444,13 @@ Vider `GOOGLE_DRIVE_ROOT_FOLDER_ID` remet `Etudes/` et `Templates/` directement 
 c'est la cible. Les documents déjà déposés gardent alors leur identifiant Drive : un déplacement à
 la main dans Drive suffit, il ne casse aucun lien.
 
-`DriveClient.dossier_etude(numero)` crée `Etudes/ETUDE <numéro>` sous cette racine si le dossier est
-absent et renvoie son identifiant. Le nom du dossier suit exactement cette forme : `ETUDE`, une espace, le
-numéro à 4 chiffres.
+`DriveClient.dossier_etude(numero, type_contrat)` crée le dossier de l'étude sous `Etudes/` s'il est
+absent et renvoie son identifiant. Son nom vient de `nom_dossier_etude` (cahier §5.1.1, qui amende
+INT-03) : l'identifiant d'étude, ` - `, puis le type de contrat — `3732 - CE`, `4117 - CC` — ou, pour
+un bon de commande, `BC` suivi de son numéro (`41171 - BC1`, `411712 - BC12`). L'identifiant ouvre
+toujours le nom : une recherche Drive sur `41171` retrouve le dossier quel que soit son type. Quand
+une étude est alignée sur sa transaction (§1.5), le dossier est renommé plutôt que doublé
+(`renommer_dossier_etude`).
 
 **Répartition des responsabilités (INT-04)** : PostgreSQL porte les **métadonnées et références**
 (identifiant Drive, type, étude, statut) ; le Drive porte les **fichiers**. Le modèle `documents`
@@ -501,11 +535,12 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 |---|---|---|---|
 | ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
-| 3 | Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non | À l'implémentation de MET-09 (§15.5) | §1.2 |
+| ~~3~~ | ~~Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non~~ — **tranché** : non demandés ; la resynchronisation livrée lit des valeurs brutes (libellés d'association, montants, dates, valeurs internes de `type_de_contrat`) | Fait (2026-09-18) | §1.2, §1.5 |
 | 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**). Depuis que chaque liage SSO l'inscrit (`PATCH /me`, §2.4), le champ se remplit de lui-même : à réévaluer une fois les membres actifs liés | Début de projet | §2.4 |
-| 5 | Rôle exact du compte de service sur le Drive partagé, et scope OAuth Drive retenu | Paramétrage Google | §3.2 |
-| 6 | Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64 | À l'implémentation de `drive.py` | `.env.example` §6 |
+| 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive` | Paramétrage Google | §3.2 |
+| ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
 | 7 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
+| ~~8~~ | ~~Propriété qui fait foi pour la date de signature : `date_signature` ou `date_de_signature_de_la_ce`, qui coexistent dans le portail~~ — **tranché par Lino** : `date_signature` ; `date_de_signature_de_la_ce` n'est pas lue | Fait (2026-09-18) | §1.5 — `PROPRIETES_TRANSACTION`, `_PROPRIETES_DATES` |
 
 ---
 
@@ -515,3 +550,5 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 |---|---|
 | 2026-08-15 | Version initiale — Lot 1 : HubSpot (dispositif, scopes, signature v3, point à confirmer sur l'identité), ETIC Members (SSO, annuaire, scopes), Google Drive, abstraction signature, non-intégration Pennylane |
 | 2026-09-14 | Contrat ETIC Members `AUTHENTICATION.md` 2.0.0 : URL d'autorisation unique, PKCE, `state` à durée de vie courte, erreurs traduites sur le code amont, limites de débit, rotation du secret, `PATCH /me` au liage et scope `eticmembers.directory.link` |
+| 2026-09-18 | §1.5 : propriétés de transaction lues et écrites (décision partielle de §15.5 : HubSpot fait foi sur l'identité, le bloc Personnes, les montants et les dates) ; §1.2 : la resynchronisation écrit aussi `transaction` et `dates`, toujours sans `crm.schemas.*` ; §3.1 : nommage des dossiers d'étude de §5.1.1 (`0421 - CE`, `41171 - BC1`) ; §6 : points 3 et 6 tranchés, scope Drive décidé, point 8 ajouté |
+| 2026-09-18 | §6 : point 8 tranché par Lino (`date_signature` fait foi) ; §1.5 : lecture de `firstname` / `lastname` des intervenants par `GET /api/v1/etudes/intervenants`, sans stockage |

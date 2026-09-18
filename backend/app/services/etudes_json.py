@@ -13,6 +13,14 @@ depuis HubSpot ferait perdre un devis à la première synchronisation.
 
 Les blocs détenus par HubSpot ne s'éditent pas : une édition (ADM-05) conserve leur valeur en
 place, exactement comme le bloc `etude`. Ils se corrigent dans HubSpot, puis se resynchronisent.
+
+**Fraîcheur (MET-08, MET-10).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
+la **dernière lecture de HubSpot**, pas la dernière écriture : une édition les conserve tels
+quels. Sans quoi une simple correction de synthèse ferait paraître « à jour » une étude dont
+les données HubSpot sont périmées. La date de la dernière écriture reste lisible dans
+`etudes_json.updated_at` et dans l'audit. Seule exception : un JSON créé par l'admin avant
+toute synchronisation porte `source = "admin"` et la date de sa création — il n'a rien lu de
+HubSpot, et sa provenance le dit.
 """
 
 from __future__ import annotations
@@ -26,7 +34,7 @@ from typing import Any, Final
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.auth.deps import Principal
 from app.core.errors import not_found
@@ -41,7 +49,7 @@ from app.schemas.etude_json import (
     payload_normalise,
     valider_payload,
 )
-from app.services import audit, etudes, incoherences, roles_hubspot
+from app.services import audit, etudes, incoherences, parametres, roles_hubspot
 from app.services.numero_etude import PROPRIETE_TYPE_CONTRAT, deriver_identifiant
 
 logger = logging.getLogger(__name__)
@@ -49,8 +57,9 @@ logger = logging.getLogger(__name__)
 SOURCE_ADMIN: Final[str] = "admin"
 SOURCE_HUBSPOT: Final[str] = "hubspot"
 
-#: Seuil de fraîcheur par défaut (MET-10) : 24 h. Le Lot 1 fournit le mécanisme ; le Lot 2
-#: l'invoquera avant toute action sensible (génération, envoi en signature).
+#: Seuil de fraîcheur **par défaut** (MET-10) : 24 h, réglable par le paramètre
+#: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`). Le Lot 1 fournit le
+#: mécanisme ; le Lot 2 l'invoquera avant toute action sensible (génération, envoi en signature).
 #:
 #: TODO(Lot 1 — §15.7) : la resynchronisation automatique périodique n'est pas tranchée
 #: (aucune, ou tâche planifiée) ; voir CAHIER_DES_CHARGES.md §15. Tant qu'elle n'existe pas,
@@ -104,15 +113,40 @@ def modele_valide(ligne: EtudeJson) -> EtudeJsonV1:
     return valider_payload(ligne.payload, version=ligne.schema_version)
 
 
-def fraicheur(
-    ligne: EtudeJson, *, seuil_secondes: float = SEUIL_FRAICHEUR_SECONDES
-) -> FraicheurOut:
+def seuil_fraicheur_secondes(db: Session | None) -> float:
+    """Seuil de péremption en secondes : le paramètre `seuil.fraicheur_heures`, sinon 24 h.
+
+    Une valeur illisible en base (écrite hors API : `PUT /parametres` la refuse) est journalisée
+    et remplacée par le défaut — le contrôle de fraîcheur ne doit pas tomber en panne pour un
+    réglage.
+    """
+    if db is None:
+        return SEUIL_FRAICHEUR_SECONDES
+    heures = parametres.valeur(db, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
+    if heures is None:
+        return SEUIL_FRAICHEUR_SECONDES
+    if not parametres.seuil_heures_valide(heures):
+        logger.warning(
+            "seuil de fraîcheur paramétré illisible, repli sur 24 h",
+            extra={"cle": parametres.CLE_SEUIL_FRAICHEUR_HEURES},
+        )
+        return SEUIL_FRAICHEUR_SECONDES
+    return float(heures) * 3600.0
+
+
+def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> FraicheurOut:
     """Fraîcheur du JSON (MET-08) et verdict de péremption (MET-10).
 
     Service dédié et sans effet de bord : le Lot 2 l'invoquera avant toute action sensible
     (génération de document, envoi en signature — risque 14.4), la carte l'affiche (HUB-04)
     et l'admin aussi (ADM-05).
+
+    L'âge est celui de la **dernière synchronisation HubSpot** (`sync_at`, qu'une édition ne
+    fait pas avancer). Sans `seuil_secondes` explicite, le seuil est lu dans les paramètres par
+    la session de la ligne (`seuil_fraicheur_secondes`) : les appelants n'ont pas à la passer.
     """
+    if seuil_secondes is None:
+        seuil_secondes = seuil_fraicheur_secondes(object_session(ligne))
     sync_at = ligne.sync_at
     if sync_at.tzinfo is None:
         # SQLite restitue des horodatages naïfs ; la base de production est en `timestamptz`
@@ -171,9 +205,14 @@ def _persister(
         payload = _conserver_blocs_hubspot(payload, ligne)
     charge = _appliquer_identite_serveur(payload, etude)
     # Métadonnées de fraîcheur (MET-08) posées par le serveur : une provenance déclarée par
-    # le client ne prouverait rien.
-    horodatage = datetime.now(UTC)
-    charge["sync"] = {"updated_at": horodatage.isoformat(), "source": source}
+    # le client ne prouverait rien. Elles datent la dernière lecture de HubSpot : une édition
+    # conserve celles de la ligne (voir la docstring du module).
+    if source != SOURCE_HUBSPOT and ligne is not None:
+        horodatage, source_sync = ligne.sync_at, ligne.sync_source
+        charge["sync"] = ligne.payload.get("sync")
+    else:
+        horodatage, source_sync = datetime.now(UTC), source
+        charge["sync"] = {"updated_at": horodatage.isoformat(), "source": source}
     charge["schema_version"] = SCHEMA_VERSION_COURANTE
 
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
@@ -186,7 +225,7 @@ def _persister(
 
     ligne.payload = charge_normalisee
     ligne.schema_version = SCHEMA_VERSION_COURANTE
-    ligne.sync_source = source
+    ligne.sync_source = source_sync
     ligne.sync_at = horodatage
     db.flush()
     return ligne, modele, creation

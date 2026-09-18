@@ -6,9 +6,9 @@ Deux étages, qui ne se confondent pas :
   `httponly=True`, `same_site="lax"`, `https_only` hors `dev`). Il est **signé, pas chiffré** :
   tout ce qu'il contient se lit par un simple décodage base64. Il ne porte donc que des valeurs
   sans portée hors de ce navigateur — le `state` et le `code_verifier` PKCE de l'aller-retour
-  SSO, le chemin de retour, l'identité HubSpot d'un liage en cours — et la **clé opaque** de la
-  session serveur. Le `code_verifier` n'a de valeur qu'avec le code d'autorisation, et ce code
-  ne s'échange que par ce backend, avec le secret d'application ;
+  SSO, le chemin de retour, la référence (`jetons_liage.id`) d'un liage en cours — et la **clé
+  opaque** de la session serveur. Le `code_verifier` n'a de valeur qu'avec le code
+  d'autorisation, et ce code ne s'échange que par ce backend, avec le secret d'application ;
 - la **session serveur** (table `sessions_admin`), qui garde le jeton d'accès et le jeton de
   rafraîchissement ETIC Members, chiffrés au repos. `AUTHENTICATION.md` v2.0 §3.3 et §6 : « les
   deux, côté serveur uniquement », dans une session « opaque côté serveur ».
@@ -64,10 +64,12 @@ CLE_REDIRECT_URI: Final = "sso_redirect_uri"
 CLE_CODE_VERIFIER: Final = "sso_code_verifier"
 CLE_DEBUT_FLUX: Final = "sso_debut"
 CLE_SUIVANT: Final = "sso_suivant"
-#: Identité HubSpot déposée par `/auth/login?liage=…`, consommée au callback (AUTH-05).
-#: Elle survit volontairement à `ouvrir_session` : c'est *après* l'ouverture de session, quand
-#: le membre est enfin connu, que le liage peut être écrit.
-CLE_LIAGE: Final = "liage_hubspot_user_id"
+#: Liage de carte en attente (AUTH-05) : référence de la ligne `jetons_liage` réclamée par
+#: `/auth/login?liage=…`, horodatage, jeton de confirmation — **jamais** l'identité HubSpot ni
+#: son e-mail, qui restent en base (`auth/liage_carte.py`). Il survit volontairement à
+#: `ouvrir_session` : c'est *après* l'ouverture de session, quand le membre est enfin connu,
+#: qu'il peut être confirmé.
+CLE_LIAGE: Final = "liage_carte"
 
 #: Entropie du `state` anti-CSRF et de la clé de session (256 bits).
 OCTETS_STATE: Final = 32
@@ -80,6 +82,13 @@ OCTETS_CODE_VERIFIER: Final = 64
 #: complétion de profil d'ETIC Members (§3.2) : quelques minutes, pas davantage. Au-delà, un
 #: `state` resté dans un cookie ne vaut plus rien.
 DUREE_FLUX_SSO_SECONDES: Final = 10 * 60
+
+#: Durée de vie d'un liage en attente dans la session : l'aller-retour SSO puis la lecture de la
+#: page de confirmation. Au-delà, il est ignoré et l'utilisateur relance le liage depuis la carte.
+DUREE_LIAGE_EN_ATTENTE_SECONDES: Final = DUREE_FLUX_SSO_SECONDES
+
+#: Entropie du jeton de confirmation du liage (anti-CSRF du formulaire « Lier »).
+OCTETS_CONFIRMATION_LIAGE: Final = 32
 
 #: Durée **maximale** d'une session, cookie compris. Volontairement courte au regard des 30 jours
 #: qu'autorise le jeton de rafraîchissement : elle borne la durée pendant laquelle un poste laissé
@@ -255,26 +264,96 @@ def ouvrir_session(request: Request, jeton: JetonSSO) -> SessionOuverte:
 # --------------------------------------------------------------------------------------
 
 
-def memoriser_liage(request: Request, hubspot_user_id: str) -> None:
-    """Dépose l'identité HubSpot du jeton de liage dans la session, le temps du SSO.
+def memoriser_liage(request: Request, jeton_id: int) -> None:
+    """Dépose la référence du liage réclamé dans la session, le temps du SSO.
 
     Écrase une tentative précédente : comme pour le `state`, un seul liage est en cours à la
-    fois dans un navigateur donné.
+    fois dans un navigateur donné — l'appelant a déjà clos la précédente
+    (`services/liaisons_compte.py::abandonner_liage`).
     """
-    _cookie(request)[CLE_LIAGE] = hubspot_user_id
+    _cookie(request)[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(time.time())}
 
 
-def consommer_liage(request: Request) -> str | None:
-    """Retire et retourne l'identité HubSpot déposée au login, ou `None`.
+def liage_demande(request: Request) -> bool:
+    """Vrai si un liage de carte est en cours dans ce navigateur — valable ou non."""
+    return session_disponible(request) and CLE_LIAGE in request.session
 
-    **Usage unique** : la clé est retirée que le liage aboutisse ou non. Un échec (conflit
-    d'association) se rejoue depuis la carte, qui émettra un nouveau jeton — rejouer le même
-    aller-retour SSO ne doit pas réécrire une liaison à l'insu de l'utilisateur.
+
+def abandonner_liage(request: Request) -> int | None:
+    """Retire le liage en cours du cookie ; rend la référence de sa ligne, s'il y en avait une.
+
+    Le cookie seulement : la ligne `jetons_liage` — et l'e-mail qu'elle garde — se supprime
+    par `services/liaisons_compte.py::abandonner_liage`, que les routes appellent (tout
+    `/auth/login`, tout échec du retour SSO, l'annulation) : un liage laissé en session ne doit
+    pas ressurgir à une connexion ultérieure.
     """
     if not session_disponible(request):
         return None
-    valeur = request.session.pop(CLE_LIAGE, None)
-    return str(valeur) if valeur else None
+    liage = request.session.pop(CLE_LIAGE, None)
+    jeton_id = liage.get("jeton_id") if isinstance(liage, dict) else None
+    return jeton_id if isinstance(jeton_id, int) and not isinstance(jeton_id, bool) else None
+
+
+def _liage_valable(request: Request) -> dict[str, Any] | None:
+    """Liage en cours, s'il est bien formé et non échu ; sinon retiré, et `None`."""
+    if not session_disponible(request):
+        return None
+    liage = request.session.get(CLE_LIAGE)
+    if (
+        not isinstance(liage, dict)
+        or not isinstance(liage.get("jeton_id"), int)
+        or not isinstance(liage.get("debut"), int)
+        or not 0 <= time.time() - liage["debut"] <= DUREE_LIAGE_EN_ATTENTE_SECONDES
+    ):
+        request.session.pop(CLE_LIAGE, None)
+        return None
+    return liage
+
+
+def preparer_confirmation_liage(request: Request) -> tuple[int, str] | None:
+    """`(jeton_id, jeton_de_confirmation)` du liage en cours, ou `None` s'il n'y en a pas ou
+    plus.
+
+    Le jeton de confirmation est l'anti-CSRF du formulaire « Lier » : aléatoire, mémorisé en
+    session, vérifié en temps constant (`confirmer_liage`). Il s'ajoute à `SameSite=Lax`, qui
+    empêche déjà un formulaire d'un autre site d'emporter le cookie.
+    """
+    liage = _liage_valable(request)
+    if liage is None:
+        return None
+    jeton = secrets.token_urlsafe(OCTETS_CONFIRMATION_LIAGE)
+    request.session[CLE_LIAGE] = {**liage, "confirmation": jeton, "confirme": False}
+    return int(liage["jeton_id"]), jeton
+
+
+def confirmer_liage(request: Request, jeton: str | None) -> bool:
+    """Enregistre la confirmation explicite du liage en cours ; `False` si elle est invalide.
+
+    Un jeton absent, faux ou présenté sans page de confirmation préalable doit **abandonner**
+    le liage — il ne se retente pas avec un autre jeton : c'est à l'appelant de le faire,
+    ligne comprise (`services/liaisons_compte.py::confirmer_liage`).
+    """
+    liage = _liage_valable(request)
+    attendu = liage.get("confirmation") if liage else None
+    if not attendu or not jeton or not secrets.compare_digest(str(attendu), str(jeton)):
+        return False
+    request.session[CLE_LIAGE] = {**liage, "confirme": True}
+    return True
+
+
+def consommer_liage(request: Request) -> int | None:
+    """Retire du cookie et retourne la référence d'un liage **confirmé**, ou `None`.
+
+    **Usage unique** : la clé est retirée que le liage aboutisse ou non. Un liage non confirmé
+    (`confirmer_liage`) ne rend rien : aucune liaison ne s'écrit sans le « Lier » explicite de
+    la page de confirmation. Un échec (conflit d'association) se rejoue depuis la carte, qui
+    émettra un nouveau jeton.
+    """
+    liage = _liage_valable(request)
+    abandonner_liage(request)
+    if liage is None or liage.get("confirme") is not True:
+        return None
+    return int(liage["jeton_id"])
 
 
 # --------------------------------------------------------------------------------------

@@ -11,14 +11,15 @@ from tests.aides import erreur
 
 
 def test_dep01_health_repond_200(client: TestClient) -> None:
-    """DEP-01 : `GET /health` répond 200 sans toucher ni base ni service externe."""
+    """DEP-01 : `GET /health` répond 200 sans toucher ni base ni service externe.
+
+    Sonde publique : elle ne dit rien d'autre que « vivant » — ni l'environnement, ni la
+    version, qui n'aident qu'à cibler une attaque.
+    """
     reponse = client.get("/health")
 
     assert reponse.status_code == 200
-    charge = reponse.json()
-    assert charge["status"] == "ok"
-    assert charge["env"] == "dev"
-    assert charge["version"]
+    assert reponse.json() == {"status": "ok"}
 
 
 def test_dep01_health_hors_prefixe_de_version(client: TestClient) -> None:

@@ -37,6 +37,11 @@ export interface EtatCarte {
   documentsEtude: DocumentCarte[];
   /** HUB-02 — documents de tresorerie, meme source de classement (referentiel des types). */
   documentsTresorerie: DocumentCarte[];
+  /**
+   * Le serveur n'a rendu qu'une partie des documents (les plus recents) : combien sont affiches,
+   * sur combien. `null` quand la liste est complete.
+   */
+  documentsTronques: { affiches: number; total: number } | null;
   /** HUB-03 — intervenants du bloc Personnes du JSON d'etude (MET-11). */
   intervenants: PersonneEtude[];
   erreur: ErreurApi | null;
@@ -87,16 +92,26 @@ export interface EtatCarte {
   finaliserLiaison: () => void;
 }
 
-/** Toute défaillance devient une `ErreurApi` : la carte n'affiche jamais d'erreur brute (NFR-06). */
+/**
+ * Toute défaillance devient une `ErreurApi` : la carte n'affiche jamais d'erreur brute (NFR-06).
+ * Une exception qui n'en est pas une est un défaut de la carte : sa cause va au `logger`, jamais
+ * à l'écran.
+ */
 function normaliser(cause: unknown): ErreurApi {
-  return cause instanceof ErreurApi
-    ? cause
-    : new ErreurApi(
-        0,
-        CODE_REPONSE_ILLISIBLE,
-        'Erreur inattendue de la carte.',
-        null,
-      );
+  if (cause instanceof ErreurApi) {
+    return cause;
+  }
+  logger.error(
+    `[ETIC Docs] erreur inattendue de la carte : ${
+      cause instanceof Error ? cause.message : String(cause)
+    }`,
+  );
+  return new ErreurApi(
+    0,
+    CODE_REPONSE_ILLISIBLE,
+    'Erreur inattendue de la carte.',
+    null,
+  );
 }
 
 export function useCarte(hubspotDealId: string): EtatCarte {
@@ -106,6 +121,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   const [documentsTresorerie, setDocumentsTresorerie] = useState<
     DocumentCarte[]
   >([]);
+  const [documentsTronques, setDocumentsTronques] = useState<{
+    affiches: number;
+    total: number;
+  } | null>(null);
   const [urlLiage, setUrlLiage] = useState<string | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const [resynchronisationEnCours, setResynchronisationEnCours] =
@@ -146,6 +165,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         if (!contexteCharge.etude) {
           setDocumentsEtude([]);
           setDocumentsTresorerie([]);
+          setDocumentsTronques(null);
           setStatut('pret');
           return;
         }
@@ -159,11 +179,24 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         }
         // HUB-01 = contractuels + autres, HUB-02 = trésorerie. Le classement vient du
         // référentiel des types, côté serveur : la carte ne le refait pas.
-        setDocumentsEtude([
+        const etude = [
           ...(documentsCharges.contractuels ?? []),
           ...(documentsCharges.autres ?? []),
-        ]);
-        setDocumentsTresorerie(documentsCharges.tresorerie ?? []);
+        ];
+        const tresorerie = documentsCharges.tresorerie ?? [];
+        setDocumentsEtude(etude);
+        setDocumentsTresorerie(tresorerie);
+        // Liste bornée côté serveur : la dire incomplète plutôt que la laisser passer pour
+        // complète. Sans `total` lisible, le compte affiché tient lieu de total.
+        const affiches = etude.length + tresorerie.length;
+        setDocumentsTronques(
+          documentsCharges.tronque
+            ? {
+                affiches,
+                total: Math.max(documentsCharges.total ?? affiches, affiches),
+              }
+            : null,
+        );
         setStatut('pret');
       } catch (cause) {
         if (!actif) {
@@ -172,6 +205,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         setContexte(null);
         setDocumentsEtude([]);
         setDocumentsTresorerie([]);
+        setDocumentsTronques(null);
         setErreur(normaliser(cause));
         setStatut('erreur');
       }
@@ -352,6 +386,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     contexte,
     documentsEtude,
     documentsTresorerie,
+    documentsTronques,
     intervenants,
     erreur,
     resynchronisationEnCours,

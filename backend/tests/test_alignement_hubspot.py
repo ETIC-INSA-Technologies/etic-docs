@@ -190,6 +190,50 @@ def test_le_dossier_drive_suit_l_etude_et_sert_aux_imports_suivants(
     assert entree.details["dossier_drive_renomme"]
 
 
+def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
+    client,
+    aligner,
+    entetes_manage,
+    transaction_hubspot,
+    make_etude,
+    make_type_document,
+    drive_simule,
+):
+    """Le renommage passe par le client Drive **partagé** : c'est lui qui garde en cache les
+    dossiers déjà résolus. Renommé par un client à part, le dossier resterait connu du cache
+    sous son ancien nom, et une nouvelle étude reprenant cet identifiant verserait ses
+    documents dans le dossier d'une autre."""
+    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
+    type_document = make_type_document(code="CC")
+    route = transaction_hubspot("4117 - EDF", type_contrat="CE")
+
+    def _importer(etude_id: int):
+        return client.post(
+            "/api/v1/documents",
+            headers=entetes_manage,
+            files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
+            data={"etude_id": etude_id, "type_document_id": type_document.id},
+        )
+
+    assert _importer(etude.id).status_code == 201
+    route.side_effect = None
+    transaction_hubspot("4118 - EDF", type_contrat="CC")
+    assert aligner("DEAL-4117").status_code == 200
+    dossier_renomme = next(
+        identifiant for (_, nom), identifiant in drive_simule.dossiers.items() if nom == "4118 - CC"
+    )
+
+    successeur = make_etude(numero="4117", hubspot_deal_id="DEAL-4117-BIS", type_contrat="CE")
+    assert _importer(successeur.id).status_code == 201
+
+    crees = [
+        a["body"]["name"] for a in drive_simule.parametres("create") if "mimeType" in a["body"]
+    ]
+    assert crees.count("4117 - CE") == 2
+    dernier_fichier = drive_simule.fichiers[-1]
+    assert dossier_renomme not in dernier_fichier["parents"]
+
+
 def test_sans_document_drive_n_est_pas_sollicite(
     aligner, transaction_hubspot, make_etude, drive_simule
 ):

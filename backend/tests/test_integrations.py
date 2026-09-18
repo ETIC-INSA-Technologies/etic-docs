@@ -430,6 +430,23 @@ async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter
     )
 
 
+async def test_nfr07_les_post_de_lecture_hubspot_sont_rejoues(
+    respx_router: respx.MockRouter, regler_rejeu
+) -> None:
+    """`deals/search` et `contacts/batch/read` sont des **lectures** : idempotentes, donc
+    rejouées comme un `GET`. Leur docstring affirmait l'inverse (« non rejouée… comme tout
+    `POST` ») ; c'est le comportement réel, et voulu, qui est figé ici."""
+    regler_rejeu(1)
+    recherche = respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/search"
+    ).mock(side_effect=[httpx.Response(503), httpx.Response(200, json={"results": []})])
+
+    async with HubSpotClient(token="jeton", base_url=BASE_HUBSPOT) as hubspot:
+        assert await hubspot.chercher_transactions(jeton_nom="3938", type_contrat="CC") == []
+
+    assert recherche.call_count == 2
+
+
 # --- NFR-06 : une indisponibilité par service, au niveau du client -------------------------
 #
 # Les tests ci-dessus portent sur un service fictif (`essai`) : ils prouvent le socle d'appel,
@@ -471,6 +488,62 @@ async def test_nfr06_panne_de_l_annuaire_identifiee_par_son_service(
             await annuaire.officiers()
 
     assert capture.value.service == "annuaire"
+
+
+@pytest.mark.parametrize("corps", [[], ["president"], "texte", 42, None], ids=repr)
+@pytest.mark.parametrize(
+    ("chemin", "appel"),
+    [
+        ("/officers", lambda annuaire: annuaire.officiers()),
+        ("/members", lambda annuaire: annuaire.membres()),
+        ("/members/M-1", lambda annuaire: annuaire.membre("M-1")),
+        ("/reference", lambda annuaire: annuaire.reference()),
+    ],
+    ids=["officiers", "membres", "membre", "reference"],
+)
+async def test_nfr06_une_reponse_d_annuaire_qui_n_est_pas_un_objet_est_une_defaillance(
+    respx_router: respx.MockRouter, regler_rejeu, chemin, appel, corps
+) -> None:
+    """Un `200` dont le corps n'est pas un objet JSON : l'annuaire ne tient pas son contrat.
+
+    Lu tel quel, il faisait lever `AttributeError` (`brut.get` sur une liste) et répondre `500`
+    au lieu de la dégradation prévue pour une panne d'annuaire (NFR-06).
+    """
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_ANNUAIRE + chemin).mock(
+        return_value=httpx.Response(200, json=corps)
+    )
+
+    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
+        with pytest.raises(IntegrationError) as capture:
+            await appel(annuaire)
+
+    assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
+
+
+@pytest.mark.parametrize("items", [{"id": "M-1"}, ["M-1"]], ids=["objet", "liste_de_chaines"])
+async def test_une_page_de_membres_sans_liste_d_objets_est_une_defaillance(
+    respx_router: respx.MockRouter, regler_rejeu, items
+) -> None:
+    """`items` qui n'est pas une liste d'objets : `tuple()` aurait tiré les clés d'un objet, en
+    silence, comme s'il s'agissait de membres, et le rapprochement aurait fait `.get` sur une
+    chaîne."""
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
+    ).mock(return_value=httpx.Response(200, json={"items": items, "total": 1}))
+
+    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
+        with pytest.raises(IntegrationError) as capture:
+            await annuaire.membres()
+
+    assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
 
 
 def test_nfr06_une_integration_error_non_traduite_sort_en_502(client, entetes_read) -> None:

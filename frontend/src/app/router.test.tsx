@@ -214,4 +214,15 @@ describe("arborescence de routes", () => {
 
     await waitFor(() => expect(screen.getByText("Journal d'audit")).toBeDefined());
   });
+
+  it("écrit le lien actif en accent foncé : l'orange seul n'atteint pas 4,5:1 sur son fond", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/documents");
+
+    const actif = await screen.findByRole("link", { name: "Documents" });
+    expect(actif.getAttribute("aria-current")).toBe("page");
+    const classes = actif.className.split(/\s+/);
+    expect(classes).toContain("text-accent-fort");
+    expect(classes).not.toContain("text-accent");
+  });
 });

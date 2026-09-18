@@ -8,7 +8,7 @@ Trois invariants portés ici :
    `DATABASE.md` §9) — l'absence d'endpoint est une politique, les droits sont une barrière.
 
 2. **`flush` sans `commit`.** L'entrée rejoint la transaction de l'appelant, ouverte par
-   `core/db.py::get_db` et validée en fin de requête. Une mutation annulée (exception,
+   `core/db.py::get_db` et validée avant l'envoi de la réponse. Une mutation annulée (exception,
    rollback) annule donc aussi son entrée d'audit : un journal qui affirmerait un import
    qui n'a pas eu lieu serait pire que pas de journal du tout. Corollaire : le `flush`
    remonte immédiatement une violation de contrainte, à l'endroit du code qui l'a causée.

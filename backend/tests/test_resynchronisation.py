@@ -440,3 +440,73 @@ async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
         )
 
     assert capture.value.code == "study_number_mismatch"
+
+
+# --- Fraîcheur et édition (MET-08, MET-10) --------------------------------------------------
+
+
+def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
+    client, entetes_manage, make_etude, sources_externes, db: Session
+):
+    """La fraîcheur date la dernière lecture de HubSpot, pas la dernière écriture.
+
+    Une édition ne relit rien du CRM : si elle avançait `sync_at`, une étude périmée
+    paraîtrait « à jour » après une simple correction de synthèse, et le contrôle de fraîcheur
+    exigé avant toute action sensible (MET-10) laisserait passer une donnée HubSpot périmée.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import EtudeJson
+
+    etude = _preparer(client, entetes_manage, make_etude)
+    sources_externes()
+    assert _resynchroniser(client, entetes_manage, etude.id).status_code == 200
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    vieillie = datetime.now(UTC) - timedelta(seconds=etudes_json.SEUIL_FRAICHEUR_SECONDES + 60)
+    ligne.sync_at = vieillie
+    ligne.payload = {
+        **ligne.payload,
+        "sync": {"updated_at": vieillie.isoformat(), "source": "hubspot"},
+    }
+    db.commit()
+    avant = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+
+    edition = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        headers=entetes_manage,
+        json={"payload": {**avant["payload"], "synthese": {"description": "Corrigée"}}},
+    )
+
+    assert edition.status_code == 200, edition.text
+    corps = edition.json()
+    assert corps["payload"]["synthese"]["description"] == "Corrigée"
+    assert corps["fraicheur"]["sync_source"] == "hubspot"
+    assert corps["fraicheur"]["sync_at"] == avant["fraicheur"]["sync_at"]
+    assert corps["payload"]["sync"] == avant["payload"]["sync"]
+    assert corps["fraicheur"]["perimee"] is True
+    # L'édition reste datée : `updated_at` de la ligne, et l'audit.
+    assert corps["updated_at"] >= avant["updated_at"]
+    assert len(evenements_audit(db, action="json.edition")) == 1
+
+
+def test_met08_la_resynchronisation_suivante_rafraichit_la_fraicheur(
+    client, entetes_manage, make_etude, sources_externes, db: Session
+):
+    """Seule une lecture de HubSpot remet la fraîcheur à zéro."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import EtudeJson
+
+    etude = _preparer(client, entetes_manage, make_etude)
+    sources_externes()
+    _resynchroniser(client, entetes_manage, etude.id)
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    ligne.sync_at = datetime.now(UTC) - timedelta(days=3)
+    db.commit()
+
+    corps = _resynchroniser(client, entetes_manage, etude.id).json()
+
+    assert corps["fraicheur"]["perimee"] is False
+    assert corps["fraicheur"]["age_secondes"] < 60
