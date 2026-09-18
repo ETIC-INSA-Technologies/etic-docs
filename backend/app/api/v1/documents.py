@@ -11,23 +11,34 @@ from app.core.constants import PERMISSION_MANAGE
 from app.core.db import SessionDb
 from app.models import Document
 from app.schemas.common import Paginated, SensTri
-from app.schemas.document import DocumentOut, DocumentStatutIn, StatutDocument, TriDocuments
-from app.services import documents
+from app.schemas.document import (
+    DocumentGestionOut,
+    DocumentOut,
+    DocumentStatutIn,
+    StatutDocument,
+    TriDocuments,
+)
+from app.services import documents, statuts_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 
 
-def _document_out(document: Document) -> DocumentOut:
-    """Ajoute le lien Drive, le code du type et le numéro d'étude (HUB-01, ADM-01)."""
-    sortie = DocumentOut.model_validate(document)
-    sortie.lien_drive = documents.lien_drive(document.drive_file_id)
+def _document_out(document: Document) -> DocumentGestionOut:
+    """Ajoute le lien Drive, le code du type et le numéro d'étude (HUB-01, ADM-01), ainsi que
+    les transitions admissibles depuis le statut courant (DATA-03)."""
     type_document = getattr(document, "type_document", None)
-    sortie.type_code = type_document.code if type_document is not None else None
     etude = getattr(document, "etude", None)
-    sortie.etude_numero = etude.numero if etude is not None else None
-    return sortie
+    return DocumentGestionOut(
+        **DocumentOut.model_validate(document).model_dump()
+        | {
+            "lien_drive": documents.lien_drive(document.drive_file_id),
+            "type_code": type_document.code if type_document is not None else None,
+            "etude_numero": etude.numero if etude is not None else None,
+            "transitions_possibles": list(statuts_document.transitions_possibles(document.statut)),
+        }
+    )
 
 
 @router.get("", summary="Explorateur de documents (ADM-01)")
@@ -57,7 +68,7 @@ async def lister_documents(
     sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Paginated[DocumentOut]:
+) -> Paginated[DocumentGestionOut]:
     """Les trois filtres sont **combinables** (critère d'acceptation ADM-01)."""
     lignes, total = documents.lister(
         db,
@@ -71,7 +82,7 @@ async def lister_documents(
         limit=limit,
         offset=offset,
     )
-    return Paginated[DocumentOut](
+    return Paginated[DocumentGestionOut](
         items=[_document_out(ligne) for ligne in lignes],
         total=total,
         limit=limit,
@@ -95,7 +106,7 @@ async def importer_document(
         StatutDocument | None,
         Form(description="Statut à l'import ; à défaut, celui des paramètres applicatifs."),
     ] = None,
-) -> DocumentOut:
+) -> DocumentGestionOut:
     """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
     `41171 - BC1` — et le référence (INT-04).
 
@@ -122,7 +133,7 @@ async def changer_statut(
     request: Request,
     document_id: Annotated[int, Path(ge=1)],
     donnees: DocumentStatutIn,
-) -> DocumentOut:
+) -> DocumentGestionOut:
     """Transitions contrôlées par la machine à états ; refus → `invalid_status_transition`."""
     document = documents.changer_statut(
         db,

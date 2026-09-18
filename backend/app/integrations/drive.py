@@ -81,7 +81,7 @@ SOUS_DOSSIER_TEMPLATES: Final[str] = "Templates"
 TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
 
 #: Champs demandés à Drive — le strict nécessaire (moins de données, réponses plus légères).
-_CHAMPS_FICHIER: Final[str] = "id, name, mimeType, webViewLink, size, parents, modifiedTime"
+_CHAMPS_FICHIER: Final[str] = "id, name, mimeType, parents"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,25 +91,17 @@ class FichierDrive:
     id: str
     nom: str
     mime_type: str
-    lien: str
-    taille: int | None = None
     parents: tuple[str, ...] = ()
-    modifie_le: str | None = None
     #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
     corbeille: bool = False
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
-        identifiant = str(brut.get("id", ""))
-        taille = brut.get("size")
         return cls(
-            id=identifiant,
+            id=str(brut.get("id", "")),
             nom=str(brut.get("name", "")),
             mime_type=str(brut.get("mimeType", "")),
-            lien=str(brut.get("webViewLink") or lien_fichier(identifiant)),
-            taille=int(taille) if taille is not None else None,
             parents=tuple(brut.get("parents") or ()),
-            modifie_le=brut.get("modifiedTime"),
             corbeille=bool(brut.get("trashed", False)),
         )
 
@@ -377,10 +369,6 @@ class DriveClient:
                 return None
             raise
         return FichierDrive.depuis_api(brut)
-
-    def lien_fichier(self, file_id: str) -> str:
-        """Voir `lien_fichier` (module) — exposé aussi sur le client pour l'ergonomie d'appel."""
-        return lien_fichier(file_id)
 
     # ------------------------------------------------------------------ interne
 

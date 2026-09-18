@@ -297,14 +297,6 @@ def obtenir(db: Session, etude_id: int) -> Etude:
     return etude
 
 
-def obtenir_par_numero(db: Session, numero: str) -> Etude:
-    """Étude par identifiant (`3732`, `41171`), ou 404 explicite."""
-    etude = db.execute(select(Etude).where(Etude.numero == numero)).scalar_one_or_none()
-    if etude is None:
-        raise not_found("Étude introuvable.", numero=numero)
-    return etude
-
-
 def chercher_par_deal(db: Session, hubspot_deal_id: str) -> Etude | None:
     """Étude d'une transaction HubSpot, ou `None` — **ne lève pas** (HUB-06).
 

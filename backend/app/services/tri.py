@@ -17,13 +17,10 @@ Deux règles valent pour toutes les listes :
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy import ColumnElement, nulls_last
 from sqlalchemy.sql.expression import UnaryExpression
-
-#: Sens d'un tri — miroir de `schemas.common.SensTri`.
-Sens = Literal["asc", "desc"]
 
 #: Colonnes ORM à trier, dans l'ordre, pour une clé de tri.
 Colonnes = Sequence[ColumnElement[Any]]

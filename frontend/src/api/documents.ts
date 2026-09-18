@@ -1,4 +1,4 @@
-/** Explorateur de documents (ADM-01), import (ADM-02, stub), statut (DATA-03). */
+/** Explorateur de documents (ADM-01), import (ADM-02) et statut (DATA-03). */
 import type {
   Document,
   DocumentStatutEcriture,
@@ -41,7 +41,7 @@ export function changerStatutDocument(id: number, statut: StatutDocument) {
   return api.patch<Document>(`/api/v1/documents/${id}/statut`, corps);
 }
 
-/** ADM-02 — stub backend au Lot 1 (§15.3, statut à l'import non tranché). */
+/** ADM-02 — le statut à l'import est fixé par un paramètre applicatif (§15.3). */
 export function importerDocument(formulaire: FormData) {
   return api.post<Document>("/api/v1/documents", undefined, { bodyBrut: formulaire });
 }

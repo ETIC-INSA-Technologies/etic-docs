@@ -496,10 +496,8 @@ async def test_nfr06_panne_de_l_annuaire_identifiee_par_son_service(
     [
         ("/officers", lambda annuaire: annuaire.officiers()),
         ("/members", lambda annuaire: annuaire.membres()),
-        ("/members/M-1", lambda annuaire: annuaire.membre("M-1")),
-        ("/reference", lambda annuaire: annuaire.reference()),
     ],
-    ids=["officiers", "membres", "membre", "reference"],
+    ids=["officiers", "membres"],
 )
 async def test_nfr06_une_reponse_d_annuaire_qui_n_est_pas_un_objet_est_une_defaillance(
     respx_router: respx.MockRouter, regler_rejeu, chemin, appel, corps

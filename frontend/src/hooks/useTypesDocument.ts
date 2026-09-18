@@ -16,7 +16,7 @@ import type {
   TypeDocumentMaj,
 } from "../types/api";
 
-export const clesTypesDocument = {
+const clesTypesDocument = {
   liste: (params: ParamsTypesDocument) => ["types-document", "liste", params] as const,
   balises: (typeId: number) => ["types-document", "balises", typeId] as const,
 };

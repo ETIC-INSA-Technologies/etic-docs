@@ -167,8 +167,27 @@ def test_data03_transition_valide_par_l_api(client, entetes_manage, catalogue, d
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["statut"] == "envoye"
+    # La réponse porte les transitions depuis le NOUVEAU statut : l'admin s'en sert telle quelle.
+    assert reponse.json()["transitions_possibles"] == ["signe"]
     db.expire_all()
     assert db.get(type(document), document.id).statut == "envoye"  # type: ignore[attr-defined]
+
+
+def test_data03_l_explorateur_expose_les_transitions_admissibles(
+    client, entetes_manage, catalogue, make_document
+) -> None:
+    """DATA-03 : chaque document listé porte les statuts atteignables depuis le sien.
+
+    L'admin ne propose que ces transitions-là, sans recopier la machine à états ; `signe`,
+    état final, n'en porte aucune.
+    """
+    make_document(etude=catalogue["etude_b"], type_document=catalogue["fa"], statut="signe")
+
+    reponse = client.get("/api/v1/documents", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    par_statut = {item["statut"]: item["transitions_possibles"] for item in reponse.json()["items"]}
+    assert par_statut == {"brouillon": ["envoye"], "envoye": ["signe"], "signe": []}
 
 
 def test_data03_transition_refusee_par_l_api(client, entetes_manage, catalogue, db) -> None:

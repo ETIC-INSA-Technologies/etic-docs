@@ -35,11 +35,11 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.db import SessionLocal
-from app.core.errors import AppError, conflict
+from app.core.errors import CODE_ACCOUNT_LINK_REQUIRED, AppError, conflict
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.models import LiaisonCompte
-from app.services.audit import ACTION_COMPTE_LIAGE
+from app.services.audit import ACTION_COMPTE_LIAGE, CIBLE_LIAISON_COMPTE
 from app.services.audit import enregistrer as enregistrer_audit
 
 logger = logging.getLogger(__name__)
@@ -55,12 +55,6 @@ METHODE_PAR_CRITERE: Final[dict[str, str]] = {
     "hubspot_id": METHODE_RAPPROCHEMENT_HUBSPOT_ID,
     "email": METHODE_RAPPROCHEMENT_EMAIL,
 }
-
-#: Vocabulaire d'action stable de l'audit (`DATABASE.md` §4.7).
-#: Vocabulaire d'audit partagé (`DATABASE.md` §4.7) : importé, jamais redéclaré — deux
-#: littéraux finiraient par diverger et l'écran d'audit filtrerait sur un seul des deux.
-ACTION_LIAGE: Final = ACTION_COMPTE_LIAGE
-CIBLE_LIAISON: Final = "liaison_compte"
 
 MESSAGE_LIAGE_REQUIS: Final = (
     "Aucun compte ETIC Members n'est associé à votre utilisateur HubSpot. "
@@ -119,8 +113,8 @@ def _creer(
         db,
         acteur_type="membre",
         acteur_id=membre_id,
-        action=ACTION_LIAGE,
-        cible_type=CIBLE_LIAISON,
+        action=ACTION_COMPTE_LIAGE,
+        cible_type=CIBLE_LIAISON_COMPTE,
         cible_id=str(liaison.id),
         # `critere` documente *comment* la correspondance a été établie ; l'e-mail utilisé
         # n'y figure jamais (NFR-05).
@@ -141,7 +135,7 @@ def _creer(
 def erreur_liage_requis(hubspot_user_id: str) -> AppError:
     """`account_link_required` (401, AUTH-05) — la carte proposera le liage par le SSO."""
     return AppError(
-        "account_link_required",
+        CODE_ACCOUNT_LINK_REQUIRED,
         MESSAGE_LIAGE_REQUIS,
         http_status=401,
         details={"hubspot_user_id": hubspot_user_id},

@@ -3,7 +3,7 @@ import type { ApiError } from "../api/client";
 import { listerIncoherences, type FiltresIncoherences } from "../api/incoherences";
 import type { Incoherence, Paginated } from "../types/api";
 
-export const clesIncoherences = {
+const clesIncoherences = {
   liste: (filtres: FiltresIncoherences) => ["incoherences", "liste", filtres] as const,
 };
 

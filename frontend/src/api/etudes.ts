@@ -1,6 +1,5 @@
 /** Études et JSON d'étude (ARCHITECTURE.md §7 ; ADM-05, MET-06/07/08/09). */
 import type {
-  ContexteEtude,
   Etude,
   EtudeCreation,
   EtudeJson,
@@ -24,7 +23,7 @@ export type FiltresEtudes = ParamsEtudes;
  * Miroir du contrôle serveur : une saisie qui ne s'y conforme pas n'est jamais
  * envoyée comme filtre.
  */
-export const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
+const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
 
 export function estIdentifiantEtude(saisie: string): boolean {
   return MOTIF_IDENTIFIANT_ETUDE.test(saisie);
@@ -96,11 +95,4 @@ export function enregistrerEtudeJson(id: string, payload: Record<string, unknown
 /** MET-09 — refusée en 409 tant que l'étude est incohérente avec sa transaction. */
 export function resynchroniserEtude(id: string) {
   return api.post<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/resynchroniser`);
-}
-
-/** GEN-01 — contexte agrégé ; une source indisponible est nommée, jamais inventée. */
-export function getContexteEtude(id: string, signal?: AbortSignal) {
-  return api.get<ContexteEtude>(`/api/v1/etudes/${encodeURIComponent(id)}/contexte`, {
-    signal,
-  });
 }

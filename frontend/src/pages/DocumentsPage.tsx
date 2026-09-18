@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { lienDrive } from "../api/documents";
 import { estIdentifiantEtude } from "../api/etudes";
@@ -18,7 +19,11 @@ import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { ErrorState } from "../components/ErrorState";
 import { useColonnes } from "../hooks/useColonnes";
-import { useDocuments, useImporterDocument } from "../hooks/useDocuments";
+import {
+  useChangerStatutDocument,
+  useDocuments,
+  useImporterDocument,
+} from "../hooks/useDocuments";
 import { useEtudeParNumero } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useRechercheUrl } from "../hooks/useRechercheUrl";
@@ -105,6 +110,16 @@ const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]
 // demande.
 const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
 
+/** Fermeture neutralisée (envoi en cours) : une référence stable, pour que la boîte de
+ *  dialogue ne réinstalle pas ses écouteurs à chaque rendu. */
+const IGNORER = () => {};
+
+/** Changement de statut en attente de confirmation : le document tel qu'il était affiché. */
+interface DemandeStatut {
+  document: Document;
+  vers: StatutDocument;
+}
+
 /** Types proposés au FILTRE : les actifs d'abord, puis les désactivés — signalés comme
  *  tels —, chacun par code. */
 function ordonnerTypesFiltre(types: TypeDocument[]): TypeDocument[] {
@@ -123,11 +138,16 @@ function ordonnerTypesFiltre(types: TypeDocument[]): TypeDocument[] {
  *
  * Un clic sur une ligne ouvre le fichier sur le Drive partagé (INT-04 : le
  * contenu n'est jamais servi par l'API) — sans bouton « Ouvrir ».
+ *
+ * DATA-03 — chaque ligne propose les changements de statut que le serveur déclare
+ * admissibles (`transitions_possibles`), et eux seuls, derrière une confirmation.
  */
 export function DocumentsPage() {
   const liste = useParametresListe(CLES_TRI, { tri: "created_at", sens: "desc", limit: 25 });
   const { params } = liste;
   const [importOuvert, setImportOuvert] = useState(false);
+  const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
+  const [statutChange, setStatutChange] = useState<Document | null>(null);
 
   // Saisie de l'utilisateur, telle qu'elle vit dans l'URL : des chaînes.
   const saisie = {
@@ -190,6 +210,11 @@ export function DocumentsPage() {
   function reinitialiser() {
     setRecherche("");
     liste.reinitialiserFiltres();
+  }
+
+  function demanderStatut(document: Document, vers: StatutDocument) {
+    setStatutChange(null);
+    setDemandeStatut({ document, vers });
   }
 
   return (
@@ -323,6 +348,21 @@ export function DocumentsPage() {
         />
       </OutilsListe>
 
+      {statutChange && (
+        <div
+          role="status"
+          className="mb-3 flex items-center justify-between gap-3 rounded-md border border-ok/30 bg-ok/5 px-4 py-2 text-sm text-ok"
+        >
+          <span>
+            « {statutChange.nom_fichier} » est passé au statut « {libelleStatut(statutChange.statut)} ».
+            Le changement est journalisé.
+          </span>
+          <Button taille="sm" variante="discret" onClick={() => setStatutChange(null)}>
+            Masquer
+          </Button>
+        </div>
+      )}
+
       <Card>
         <EtatRequete
           chargement={documents.isPending}
@@ -359,11 +399,17 @@ export function DocumentsPage() {
                     <Th key={colonne.cle}>{colonne.libelle}</Th>
                   ),
                 )}
+                <Th />
               </tr>
             </thead>
             <tbody>
               {(documents.data?.items ?? []).map((document) => (
-                <LigneDocument key={document.id} document={document} colonnes={colonnesActives} />
+                <LigneDocument
+                  key={document.id}
+                  document={document}
+                  colonnes={colonnesActives}
+                  onChangerStatut={(vers) => demanderStatut(document, vers)}
+                />
               ))}
             </tbody>
           </Table>
@@ -382,6 +428,20 @@ export function DocumentsPage() {
         onFermer={() => setImportOuvert(false)}
         numeroEtudePrerempli={saisie.etude}
       />
+
+      {/* Montée à chaque demande : l'état de la mutation (erreur d'une tentative
+          précédente) ne survit pas d'un document à l'autre. */}
+      {demandeStatut && (
+        <ModaleStatut
+          key={`${demandeStatut.document.id}-${demandeStatut.vers}`}
+          demande={demandeStatut}
+          onFermer={() => setDemandeStatut(null)}
+          onApplique={(document) => {
+            setDemandeStatut(null);
+            setStatutChange(document);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -391,8 +451,20 @@ export function DocumentsPage() {
  * partagé, dans un autre onglet ; le lien vient de `lien_drive`, jamais d'une
  * URL reconstruite — le champ est nullable au contrat, et un lien absent se dit
  * à côté du nom, la ligne n'étant alors pas cliquable.
+ *
+ * Les boutons de statut viennent de `transitions_possibles`, calculé par le
+ * serveur : l'interface ne recopie pas la machine à états. Un document signé
+ * (état final) n'en porte aucun.
  */
-function LigneDocument({ document, colonnes }: { document: Document; colonnes: Colonne[] }) {
+function LigneDocument({
+  document,
+  colonnes,
+  onChangerStatut,
+}: {
+  document: Document;
+  colonnes: Colonne[];
+  onChangerStatut: (vers: StatutDocument) => void;
+}) {
   const lien = lienDrive(document);
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>) {
@@ -417,7 +489,119 @@ function LigneDocument({ document, colonnes }: { document: Document; colonnes: C
           {colonne.rendu(document)}
         </Td>
       ))}
+      <Td>
+        <div className="flex flex-wrap justify-end gap-1">
+          {document.transitions_possibles.map((vers) => (
+            <Button
+              key={vers}
+              taille="sm"
+              variante="discret"
+              className="whitespace-nowrap"
+              onClick={() => onChangerStatut(vers)}
+            >
+              Passer à « {libelleStatut(vers)} »
+            </Button>
+          ))}
+        </div>
+      </Td>
     </Tr>
+  );
+}
+
+/**
+ * DATA-03 — Confirmation d'un changement de statut. Le passage à « Signé » n'est
+ * pas anodin : le statut atteste l'état contractuel réel du document.
+ *
+ * Un 409 dit que la transition n'est plus admissible — refusée, ou le statut a
+ * changé entre-temps (autre onglet, autre membre). Réessayer à l'identique
+ * échouerait : la boîte propose de recharger la liste, qui affichera le statut
+ * réel et les seuls changements encore possibles.
+ */
+function ModaleStatut({
+  demande,
+  onFermer,
+  onApplique,
+}: {
+  demande: DemandeStatut;
+  onFermer: () => void;
+  onApplique: (document: Document) => void;
+}) {
+  const { document, vers } = demande;
+  const changement = useChangerStatutDocument();
+  const queryClient = useQueryClient();
+  const conflit = changement.error?.status === 409;
+
+  function confirmer() {
+    changement.mutate({ id: document.id, statut: vers }, { onSuccess: onApplique });
+  }
+
+  function recharger() {
+    void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    onFermer();
+  }
+
+  return (
+    <Modal
+      ouvert
+      titre={`Passer au statut « ${libelleStatut(vers)} » ?`}
+      description="Le changement est journalisé et ne peut pas être annulé depuis l'admin."
+      // Pas de fermeture pendant l'envoi : le résultat doit s'afficher ici.
+      onFermer={changement.isPending ? IGNORER : onFermer}
+      actions={
+        conflit ? (
+          <>
+            <Button variante="secondaire" onClick={onFermer}>
+              Fermer
+            </Button>
+            <Button variante="primaire" onClick={recharger}>
+              Recharger la liste
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variante="secondaire" disabled={changement.isPending} onClick={onFermer}>
+              Annuler
+            </Button>
+            <Button variante="primaire" occupe={changement.isPending} onClick={confirmer}>
+              Confirmer
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="grid gap-3">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          <dt className="text-muted">Fichier</dt>
+          <dd className="min-w-0 break-words font-medium">{document.nom_fichier}</dd>
+          <dt className="text-muted">Étude</dt>
+          <dd>{document.etude_numero ?? `#${document.etude_id}`}</dd>
+          <dt className="text-muted">Statut</dt>
+          <dd className="flex items-center gap-2">
+            <Badge ton={tonStatut(document.statut)}>{libelleStatut(document.statut)}</Badge>
+            <span aria-hidden="true" className="text-muted">
+              →
+            </span>
+            <span className="sr-only">vers</span>
+            <Badge ton={tonStatut(vers)}>{libelleStatut(vers)}</Badge>
+          </dd>
+        </dl>
+
+        {vers === "signe" && (
+          <p className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-ink">
+            « Signé » atteste que le document a été signé par toutes les parties. Ne
+            l'appliquez qu'une fois la version signée en main.
+          </p>
+        )}
+
+        {changement.error && <ErrorState erreur={changement.error} compact />}
+        {conflit && (
+          <p className="text-muted">
+            La liste affichée n'est peut-être plus à jour : rechargez-la pour voir le statut
+            actuel du document et les changements encore possibles.
+          </p>
+        )}
+      </div>
+    </Modal>
   );
 }
 

@@ -28,7 +28,7 @@ import {
 } from '../api/types.ts';
 import { PERMISSION_MANAGE, PERMISSION_WRITE } from '../config.ts';
 
-export type StatutCarte = 'chargement' | 'pret' | 'erreur';
+type StatutCarte = 'chargement' | 'pret' | 'erreur';
 
 export interface EtatCarte {
   statut: StatutCarte;

@@ -8,6 +8,7 @@ import { DocumentsPage } from "./DocumentsPage";
 import { EtudesPage } from "./EtudesPage";
 import { IncoherencesPage } from "./IncoherencesPage";
 import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
+import type { Document } from "../types/api";
 
 const ETUDE = {
   id: 1,
@@ -31,7 +32,8 @@ const DOCUMENT = {
   lien_drive: "https://drive.google.com/open?id=drive-5",
   type_code: "CE",
   etude_numero: "4117",
-};
+  transitions_possibles: ["envoye"],
+} satisfies Document;
 
 const INCOHERENCE = {
   id: 7,

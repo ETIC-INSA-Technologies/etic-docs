@@ -3,7 +3,7 @@ import type { ApiError } from "../api/client";
 import { creerParametre, enregistrerParametre, listerParametres } from "../api/parametres";
 import type { Parametre } from "../types/api";
 
-export const clesParametres = {
+const clesParametres = {
   liste: () => ["parametres", "liste"] as const,
 };
 

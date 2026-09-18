@@ -87,7 +87,7 @@ interface Presentation {
 }
 
 /** Traduit une erreur backend en message actionnable. */
-export function presenterErreur(erreur: ErreurApi): Presentation {
+function presenterErreur(erreur: ErreurApi): Presentation {
   switch (erreur.code) {
     // MET-14 — le nom de la transaction ne permet pas de dériver l'identifiant d'étude.
     // La carte n'a rien à corriger : elle invite à corriger le NOM DE LA TRANSACTION.

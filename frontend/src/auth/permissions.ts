@@ -21,7 +21,6 @@
  *   • n'introduire aucune permission « locale » qui n'existerait pas dans
  *     ETIC Members : les droits ne sont pas stockés côté ETIC Docs.
  */
-import type { Me } from "../types/api";
 
 /*
  * Trois droits cumulatifs : `manage` ⇒ `write` ⇒ `read`. Le serveur sert la
@@ -83,4 +82,3 @@ export function libellePermission(code: string): string {
   return code;
 }
 
-export type { Me };

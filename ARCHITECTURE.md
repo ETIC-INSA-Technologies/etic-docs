@@ -561,7 +561,7 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | Module | Rôle | Exigences |
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
-| `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
+| `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template) ; lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. Champs demandés au minimum via `fields=`. | AUTH-07 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans le Lot 1.** | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |

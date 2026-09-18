@@ -13,7 +13,7 @@ import {
 } from "../api/etudes";
 import type { Etude, EtudeJson, IntervenantsConnus, Paginated } from "../types/api";
 
-export const clesEtudes = {
+const clesEtudes = {
   liste: (filtres: FiltresEtudes) => ["etudes", "liste", filtres] as const,
   parNumero: (numero: string) => ["etudes", "numero", numero] as const,
   intervenants: () => ["etudes", "intervenants"] as const,

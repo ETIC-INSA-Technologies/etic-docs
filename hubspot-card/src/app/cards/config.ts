@@ -42,17 +42,17 @@ export const CONTACT_SUPPORT = 'responsable.dsi@etic-insa.com';
 
 /**
  * Droits applicatifs ETIC Members (AUTH-02, ARCHITECTURE.md §3.6), cumulatifs :
- * `manage` ⇒ `write` ⇒ `read`. Le backend sert la liste deja developpee.
+ * `manage` ⇒ `write` ⇒ `read`. Le backend sert la liste deja developpee. `read` n'a pas de
+ * constante : la carte ne masque rien sur ce droit, le backend refuse la lecture sans lui.
  */
 export const PERMISSION_MANAGE = 'eticdocs.manage';
 export const PERMISSION_WRITE = 'eticdocs.write';
-export const PERMISSION_READ = 'eticdocs.read';
 
 /**
  * Identifiant de type d'objet HubSpot des contacts, utilise pour construire le lien vers la
  * fiche contact depuis la section « Gestion intervenants » (HUB-03).
  */
-export const OBJECT_TYPE_ID_CONTACT = '0-1';
+const OBJECT_TYPE_ID_CONTACT = '0-1';
 
 /**
  * Lien profond vers une fiche contact HubSpot (HUB-03).

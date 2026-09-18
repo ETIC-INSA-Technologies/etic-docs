@@ -8,7 +8,7 @@ import {
 } from "../api/documents";
 import type { Document, Paginated, StatutDocument } from "../types/api";
 
-export const clesDocuments = {
+const clesDocuments = {
   liste: (filtres: FiltresDocuments) => ["documents", "liste", filtres] as const,
 };
 
@@ -23,7 +23,8 @@ export function useDocuments(filtres: FiltresDocuments) {
 }
 
 /** DATA-03 — la transition est validée par le backend ; un refus revient en
- *  409 `invalid_status_transition` et s'affiche tel quel. */
+ *  409 `invalid_status_transition`. Succès : la liste est relue, pour que le
+ *  nouveau statut ET les transitions qu'il ouvre s'affichent. */
 export function useChangerStatutDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, { id: number; statut: StatutDocument }>({
@@ -34,7 +35,7 @@ export function useChangerStatutDocument() {
   });
 }
 
-/** ADM-02 — stub backend au Lot 1 (§15.3). */
+/** ADM-02 — le statut à l'import est fixé par un paramètre applicatif (§15.3). */
 export function useImporterDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, FormData>({

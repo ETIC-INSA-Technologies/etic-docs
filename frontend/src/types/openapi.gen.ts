@@ -961,6 +961,53 @@ export interface components {
             signature?: string | null;
         };
         /**
+         * DocumentGestionOut
+         * @description Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03).
+         *
+         *     Ajoute les statuts atteignables depuis le statut courant, pour que l'admin ne propose que
+         *     des transitions admissibles **sans recopier** la machine à états : la table reste en un
+         *     seul endroit (`services/statuts_document.py::TRANSITIONS`). Le serveur revérifie de toute
+         *     façon chaque transition à l'écriture (409 `invalid_status_transition`).
+         *
+         *     Sous-classe plutôt que champ de `DocumentOut` : la carte HubSpot sert aussi `DocumentOut`
+         *     et ne change pas de statut ; le champ y serait vide ou nul, donc trompeur.
+         */
+        DocumentGestionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Drive File Id */
+            drive_file_id: string;
+            /** Etude Id */
+            etude_id: number;
+            /** Etude Numero */
+            etude_numero?: string | null;
+            /** Id */
+            id: number;
+            /** Lien Drive */
+            lien_drive?: string | null;
+            /** Nom Fichier */
+            nom_fichier: string;
+            /**
+             * Statut
+             * @enum {string}
+             */
+            statut: "brouillon" | "envoye" | "signe";
+            /** Transitions Possibles */
+            transitions_possibles: ("brouillon" | "envoye" | "signe")[];
+            /** Type Code */
+            type_code?: string | null;
+            /** Type Document Id */
+            type_document_id: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * DocumentOut
          * @description Un document référencé — métadonnées seules, jamais de contenu (INT-04).
          */
@@ -1487,10 +1534,10 @@ export interface components {
              */
             ok: boolean;
         };
-        /** Paginated[DocumentOut] */
-        Paginated_DocumentOut_: {
+        /** Paginated[DocumentGestionOut] */
+        Paginated_DocumentGestionOut_: {
             /** Items */
-            items: components["schemas"]["DocumentOut"][];
+            items: components["schemas"]["DocumentGestionOut"][];
             /**
              * Limit
              * @description Taille de page demandee.
@@ -1896,6 +1943,7 @@ export type SchemaContactHubSpot = components['schemas']['ContactHubSpot'];
 export type SchemaContexteEtude = components['schemas']['ContexteEtude'];
 export type SchemaCorrectionOut = components['schemas']['CorrectionOut'];
 export type SchemaDates = components['schemas']['Dates'];
+export type SchemaDocumentGestionOut = components['schemas']['DocumentGestionOut'];
 export type SchemaDocumentOut = components['schemas']['DocumentOut'];
 export type SchemaDocumentStatutIn = components['schemas']['DocumentStatutIn'];
 export type SchemaElementClient = components['schemas']['ElementClient'];
@@ -1922,7 +1970,7 @@ export type SchemaMeOut = components['schemas']['MeOut'];
 export type SchemaOfficier = components['schemas']['Officier'];
 export type SchemaOfficiersAnnuaire = components['schemas']['OfficiersAnnuaire'];
 export type SchemaOkResponse = components['schemas']['OkResponse'];
-export type SchemaPaginatedDocumentOut = components['schemas']['Paginated_DocumentOut_'];
+export type SchemaPaginatedDocumentGestionOut = components['schemas']['Paginated_DocumentGestionOut_'];
 export type SchemaPaginatedEtudeOut = components['schemas']['Paginated_EtudeOut_'];
 export type SchemaPaginatedEvenementAuditOut = components['schemas']['Paginated_EvenementAuditOut_'];
 export type SchemaPaginatedIncoherenceOut = components['schemas']['Paginated_IncoherenceOut_'];
@@ -3061,7 +3109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Paginated_DocumentOut_"];
+                    "application/json": components["schemas"]["Paginated_DocumentGestionOut_"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -3139,7 +3187,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentOut"];
+                    "application/json": components["schemas"]["DocumentGestionOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -3219,7 +3267,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentOut"];
+                    "application/json": components["schemas"]["DocumentGestionOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

@@ -92,8 +92,8 @@ _OCTETS_SIGNATURE: Final[int] = max(len(s) for _, sigs in FORMATS_IMPORT.values(
 def lien_drive(drive_file_id: str) -> str:
     """Lien d'ouverture d'un fichier du Drive partagé (HUB-01, ADM-01, INT-04).
 
-    Déduit de l'identifiant plutôt qu'obtenu par `DriveClient.lien_fichier` : lister 50
-    documents déclencherait 50 appels Drive, pour un lien que l'identifiant suffit à
+    Déduit de l'identifiant plutôt que lu dans les métadonnées Drive (`webViewLink`) : lister
+    50 documents déclencherait 50 appels Drive, pour un lien que l'identifiant suffit à
     construire. Les quotas de l'API Google sont un risque identifié (14.3) et les
     métadonnées doivent être servies depuis PostgreSQL (INT-04).
 

@@ -3,7 +3,7 @@ import { listerEvenementsAudit, type FiltresAudit } from "../api/audit";
 import type { ApiError } from "../api/client";
 import type { EvenementAudit, Paginated } from "../types/api";
 
-export const clesAudit = {
+const clesAudit = {
   liste: (filtres: FiltresAudit) => ["audit", "liste", filtres] as const,
 };
 

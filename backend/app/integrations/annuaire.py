@@ -230,28 +230,6 @@ class AnnuaireClient:
             _brut=brut,
         )
 
-    async def membre(
-        self,
-        membre_id: str,
-        *,
-        champs: tuple[str, ...] = CHAMPS_RAPPROCHEMENT,
-        mandate_year: str | int | None = None,
-    ) -> dict[str, Any] | None:
-        """Un membre par son identifiant (§3.3) — typiquement le `member_id` de l'introspection SSO.
-
-        Renvoie `None` si l'annuaire ne connaît pas l'identifiant (`404`) : c'est une réponse
-        exploitable, pas une panne de service.
-        """
-        params: dict[str, Any] = {"fields": ",".join(champs)}
-        if mandate_year is not None:
-            params["mandate_year"] = str(mandate_year)
-        try:
-            return await self._get(f"/members/{membre_id}", params)
-        except IntegrationError as exc:
-            if exc.status == 404:
-                return None
-            raise
-
     # ------------------------------------------------------------------ rapprochement AUTH-04
     #
     # `status="all"` dans les deux recherches ci-dessous : un membre **désactivé** ou **ancien**
@@ -294,12 +272,6 @@ class AnnuaireClient:
             if str(membre.get("email") or "").strip().lower() == cible
         ]
         return correspondances[0] if len(correspondances) == 1 else None
-
-    # ------------------------------------------------------------------ référentiels
-
-    async def reference(self) -> dict[str, Any]:
-        """Vocabulaires contrôlés des filtres (§3.4) : pôles, postes, catégories, statuts."""
-        return await self._get("/reference", {})
 
     # ------------------------------------------------------------------ interne
 

@@ -47,7 +47,7 @@ from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, SECRET_HUBSPOT
-from tests.aides import chemin_avec_params, signer_v3
+from tests.aides import signer_v3
 from tests.faux_drive import FauxServiceDrive
 
 # --------------------------------------------------------------------------------------
@@ -589,12 +589,6 @@ def droits_carte(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
         )
 
     return _installer
-
-
-@pytest.fixture
-def chemin_carte() -> Callable[..., str]:
-    """Construit un chemin de la carte avec sa query string encodée une seule fois."""
-    return chemin_avec_params
 
 
 # --------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """JSON d'étude — schéma Pydantic **versionné** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
-symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `recalculer()`.
+symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
 `v1` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
@@ -79,7 +79,6 @@ from app.schemas.etude_json.v1 import (
     Taux,
     Totaux,
     Transaction,
-    appliquer_calculs,
     arrondir_montant,
 )
 
@@ -174,17 +173,6 @@ def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV1:
     return valide  # type: ignore[return-value]
 
 
-def recalculer(modele: EtudeJsonV1) -> EtudeJsonV1:
-    """Réapplique les champs calculés (MET-06) et retourne le modèle.
-
-    Redondant après `valider_payload()` — qui recalcule déjà — mais nécessaire dès qu'on
-    modifie un modèle en mémoire (ajout d'une phase par la resynchronisation, par exemple)
-    avant de le persister.
-    """
-    appliquer_calculs(modele)
-    return modele
-
-
 def payload_normalise(modele: EtudeJsonV1) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
@@ -215,7 +203,6 @@ __all__ = [
     "Transaction",
     "arrondir_montant",
     "payload_normalise",
-    "recalculer",
     "valider_payload",
     "version_du_payload",
 ]

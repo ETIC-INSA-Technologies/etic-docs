@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
@@ -45,22 +45,20 @@ class DocumentOut(BaseModel):
     etude_numero: str | None = None
 
 
-class DocumentImportIn(BaseModel):
-    """Métadonnées accompagnant l'import manuel d'un fichier (ADM-02, multipart).
+class DocumentGestionOut(DocumentOut):
+    """Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03).
 
-    Le fichier lui-même arrive en `UploadFile`, hors de ce modèle.
+    Ajoute les statuts atteignables depuis le statut courant, pour que l'admin ne propose que
+    des transitions admissibles **sans recopier** la machine à états : la table reste en un
+    seul endroit (`services/statuts_document.py::TRANSITIONS`). Le serveur revérifie de toute
+    façon chaque transition à l'écriture (409 `invalid_status_transition`).
+
+    Sous-classe plutôt que champ de `DocumentOut` : la carte HubSpot sert aussi `DocumentOut`
+    et ne change pas de statut ; le champ y serait vide ou nul, donc trompeur.
     """
 
-    model_config = ConfigDict(extra="forbid")
-
-    etude_id: int = Field(ge=1)
-    type_document_id: int = Field(ge=1)
-
-    #: Statut à l'import. Absent, le serveur applique le paramètre applicatif
-    #: `documents.statut_import_defaut` (ADM-04), dont le défaut est le statut initial de la
-    #: machine à états. Le statut « métier » des documents importés reste ouvert (§15.3) :
-    #: il est **paramétrable** plutôt que deviné, cf. `services/documents.py`.
-    statut: StatutDocument | None = None
+    #: Statuts d'arrivée admissibles, triés ; vide pour un état final (`signe`).
+    transitions_possibles: list[StatutDocument]
 
 
 class DocumentStatutIn(BaseModel):

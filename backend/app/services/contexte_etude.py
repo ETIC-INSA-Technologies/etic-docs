@@ -164,7 +164,6 @@ async def agreger(
     etude_id: int,
     hubspot: HubSpotClient | None = None,
     annuaire: AnnuaireClient | None = None,
-    request: Any = None,
 ) -> ContexteEtude:
     """Agrège le contexte complet d'une étude (GEN-01).
 

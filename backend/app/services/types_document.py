@@ -164,17 +164,6 @@ def obtenir(db: Session, type_document_id: int) -> TypeDocument:
     return type_document
 
 
-def chercher_par_code(db: Session, code: str) -> TypeDocument | None:
-    """Type de document par code (`CE`, `FA`, …), ou `None` — **ne lève pas**.
-
-    Utilisé par les appelants qui savent quoi faire d'une absence (import : 400 citant le
-    code fourni), plutôt que d'imposer un 404 qui désignerait la mauvaise ressource.
-    """
-    return db.execute(
-        select(TypeDocument).where(TypeDocument.code == _normaliser_code(code))
-    ).scalar_one_or_none()
-
-
 async def creer(
     db: Session,
     *,

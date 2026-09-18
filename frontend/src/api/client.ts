@@ -22,7 +22,7 @@ export const EVENEMENT_NON_AUTHENTIFIE = "eticdocs:non-authentifie";
 
 /**
  * Erreur applicative normalisée. `code` est la chaîne machine STABLE de
- * l'enveloppe backend (`forbidden`, `json_schema_invalid`, `not_implemented`,
+ * l'enveloppe backend (`forbidden`, `json_schema_invalid`,
  * `external_service_unavailable`…) : c'est sur elle que l'interface branche
  * ses états dégradés, jamais sur le texte du message.
  */
@@ -42,11 +42,6 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
     this.details = details;
-  }
-
-  /** Vrai pour un endpoint encore stubbé côté backend (501, ARCHITECTURE.md §1.1). */
-  get estAVenir(): boolean {
-    return this.code === "not_implemented" || this.status === 501;
   }
 
   /** Vrai quand HubSpot / le Drive / ETIC Members est indisponible (NFR-06). */
@@ -69,7 +64,7 @@ export const CODE_RESEAU = "network_error";
  * NFR-06 refuse. La valeur est confortable : elle protège d'un blocage, pas
  * d'une requête lente. La carte HubSpot pose la même borne de son côté.
  */
-export const DELAI_MAX_REQUETE_MS = 30_000;
+const DELAI_MAX_REQUETE_MS = 30_000;
 
 /** Signal combinant l'annulation de l'appelant (react-query) et le délai maximal. */
 function signalAvecDelai(signal: AbortSignal | null | undefined): AbortSignal | undefined {

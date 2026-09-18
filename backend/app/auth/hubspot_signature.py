@@ -242,8 +242,6 @@ class IdentiteHubSpot:
 PARAM_USER_ID: Final = "userId"
 PARAM_PORTAL_ID: Final = "portalId"
 PARAM_EMAIL: Final = "userEmail"
-#: Ajouté par HubSpot lui aussi ; non exploité (l'app est identifiée par son secret).
-PARAM_APP_ID: Final = "appId"
 
 
 def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:

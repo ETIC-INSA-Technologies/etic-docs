@@ -1,5 +1,5 @@
 /**
- * Explorateur de documents — ADM-01, ADM-02.
+ * Explorateur de documents — ADM-01, ADM-02, DATA-03.
  *
  * Deux défauts qu'aucun test ne couvrait, et qui ont tous deux existé :
  *   • la pagination réécrivait l'URL sans `offset` : l'explorateur restait bloqué
@@ -19,7 +19,7 @@ import {
 } from "../test/rendu";
 import type { Document } from "../types/api";
 
-function document(id: number): Document {
+function document(id: number, surcharge: Partial<Document> = {}): Document {
   return {
     id,
     etude_id: 7,
@@ -32,6 +32,8 @@ function document(id: number): Document {
     lien_drive: `https://drive.google.com/open?id=drive-${id}`,
     type_code: "CE",
     etude_numero: "0421",
+    transitions_possibles: ["envoye"],
+    ...surcharge,
   };
 }
 
@@ -403,5 +405,145 @@ describe("filtres de l'explorateur", () => {
         (appel) => appel.url.includes("/api/v1/documents") && appel.url.includes("offset=25"),
       ),
     ).toBe(true);
+  });
+});
+
+/** Un document par statut, chacun avec les transitions que le serveur déclare admissibles. */
+const PAR_STATUT: Document[] = [
+  document(1, { statut: "brouillon", transitions_possibles: ["envoye"] }),
+  document(2, { statut: "envoye", transitions_possibles: ["signe"] }),
+  document(3, { statut: "signe", transitions_possibles: [] }),
+];
+
+interface AppelStatut {
+  url: string;
+  corps: unknown;
+}
+
+/** Faux `/api/v1/documents` : la liste en GET, `reponsePatch` pour un changement de statut. */
+function documentsAvecStatut(appels: AppelStatut[], reponsePatch: () => Response) {
+  return (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      appels.push({ url, corps: JSON.parse(String(init.body)) });
+      return reponsePatch();
+    }
+    return reponseJson({ items: PAR_STATUT, total: PAR_STATUT.length, limit: 25, offset: 0 });
+  };
+}
+
+function lecturesListe(simulation: { appels: { url: string; methode: string }[] }) {
+  return simulation.appels.filter(
+    (appel) => appel.methode === "GET" && appel.url.includes("/api/v1/documents"),
+  ).length;
+}
+
+function ligneDe(nomFichier: string) {
+  return within(screen.getByText(nomFichier).closest("tr")!);
+}
+
+describe("changement de statut d'un document", () => {
+  it("ne propose que les transitions admissibles depuis le statut courant", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", documentsAvecStatut([], () => reponseJson(document(1)))],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    const boutonsDe = (nom: string) =>
+      ligneDe(nom)
+        .queryAllByRole("button")
+        .map((bouton) => bouton.textContent);
+
+    expect(boutonsDe("document-1.pdf")).toEqual(["Passer à « Envoyé »"]);
+    expect(boutonsDe("document-2.pdf")).toEqual(["Passer à « Signé »"]);
+    // État final : aucune action de statut.
+    expect(boutonsDe("document-3.pdf")).toEqual([]);
+  });
+
+  it("demande confirmation, envoie le PATCH, confirme le succès et relit la liste", async () => {
+    const appels: AppelStatut[] = [];
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecStatut(appels, () =>
+          reponseJson(document(2, { statut: "signe", transitions_possibles: [] })),
+        ),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-2.pdf");
+    fireEvent.click(ligneDe("document-2.pdf").getByRole("button", { name: /Signé/ }));
+
+    // Rien n'est envoyé avant la confirmation ; le passage à « Signé » est signalé.
+    const modale = within(screen.getByRole("dialog"));
+    expect(modale.getByText(/signé par toutes les parties/)).toBeDefined();
+    expect(appels).toEqual([]);
+
+    const lecturesAvant = lecturesListe(simulation);
+    fireEvent.click(modale.getByRole("button", { name: "Confirmer" }));
+
+    await waitFor(() => expect(appels).toHaveLength(1));
+    expect(appels[0]?.url).toContain("/api/v1/documents/2/statut");
+    expect(appels[0]?.corps).toEqual({ statut: "signe" });
+
+    const succes = await screen.findByRole("status");
+    expect(succes.textContent).toContain("« document-2.pdf » est passé au statut « Signé »");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
+  });
+
+  it("n'envoie rien quand on annule", async () => {
+    const appels: AppelStatut[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/documents", documentsAvecStatut(appels, () => reponseJson(document(1)))],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: /Envoyé/ }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Annuler" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(appels).toEqual([]);
+  });
+
+  it("affiche un 409 et propose de recharger la liste", async () => {
+    const appels: AppelStatut[] = [];
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      [
+        "/api/v1/documents",
+        documentsAvecStatut(appels, () =>
+          reponseErreur("invalid_status_transition", 409, {
+            statut_actuel: "envoye",
+            statut_demande: "envoye",
+            transitions_possibles: ["signe"],
+          }),
+        ),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("document-1.pdf");
+    fireEvent.click(ligneDe("document-1.pdf").getByRole("button", { name: /Envoyé/ }));
+    const modale = within(screen.getByRole("dialog"));
+    fireEvent.click(modale.getByRole("button", { name: "Confirmer" }));
+
+    expect(await modale.findByText("Changement de statut refusé")).toBeDefined();
+    expect(modale.getByText(/code : invalid_status_transition/)).toBeDefined();
+    // Réessayer à l'identique échouerait : la boîte propose de recharger, pas de confirmer.
+    expect(modale.queryByRole("button", { name: "Confirmer" })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    const lecturesAvant = lecturesListe(simulation);
+    fireEvent.click(modale.getByRole("button", { name: "Recharger la liste" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
+    expect(appels).toHaveLength(1);
   });
 });

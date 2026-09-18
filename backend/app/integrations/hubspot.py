@@ -38,7 +38,6 @@ import httpx
 
 from app.integrations.base import (
     SERVICE_HUBSPOT,
-    IntegrationError,
     appeler_json,
     client_http_partage,
     parametre_configuration,
@@ -101,7 +100,6 @@ class ContactAssocie:
 
     contact_id: str
     libelles: tuple[str, ...]
-    types_association: tuple[dict[str, Any], ...] = ()
     proprietes: dict[str, Any] = field(default_factory=dict)
 
 
@@ -255,7 +253,6 @@ class HubSpotClient:
                 ContactAssocie(
                     contact_id=contact_id,
                     libelles=libelles,
-                    types_association=types,
                     proprietes=proprietes_par_id.get(contact_id, {}),
                 )
             )
@@ -343,13 +340,3 @@ class HubSpotClient:
             for objet in reponse.get("results") or []:
                 par_id[str(objet.get("id"))] = dict(objet.get("properties") or {})
         return par_id
-
-
-def erreur_transaction_absente(deal_id: str) -> IntegrationError:
-    """Erreur normalisée quand HubSpot ne connaît pas la transaction (utilitaire des services)."""
-    return IntegrationError(
-        SERVICE_HUBSPOT,
-        "not_found",
-        f"Transaction HubSpot introuvable : {deal_id}.",
-        404,
-    )

@@ -9,7 +9,7 @@
 
 /** Copie de `_MOTIF_CLE` et `_LONGUEUR_MAX_CLE` (`backend/app/services/parametres.py`) :
  *  `snake_case`, segments éventuellement séparés par des points (`taux.frais_gestion`). */
-export const MOTIF_CLE_PARAMETRE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+const MOTIF_CLE_PARAMETRE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 export const LONGUEUR_MAX_CLE_PARAMETRE = 80;
 
 /** Vrai si le serveur acceptera cette clé. */

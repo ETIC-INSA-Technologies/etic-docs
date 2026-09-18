@@ -293,6 +293,9 @@ hubspot-card/
         EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
         ListeDocuments.tsx              # table partagée HUB-01 / HUB-02
         EtatLiageRequis.tsx             # liage SSO dans un onglet (AUTH-05)
+        EtatSansEtude.tsx               # transaction sans étude (HUB-06) + « Créer l'étude »
+        BandeauIncoherences.tsx         # incohérences étude ↔ transaction (§5.1.1)
+        AvisDocumentsTronques.tsx       # liste de documents bornée
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
       sections/
         SectionDocumentsEtude.tsx       # HUB-01
@@ -501,7 +504,7 @@ Les trois autres champs prévus par HubSpot sont **facultatifs** et volontaireme
 publique de support), et `supportPhone` doit commencer par `+`. Ils s'ajoutent au même endroit le
 jour où ces ressources existent.
 
-Les secrets (#3, #4) sont fournis **par variables d'environnement** au backend et ne doivent
+Les secrets (#2, #3) sont fournis **par variables d'environnement** au backend et ne doivent
 jamais être écrits dans ce dossier : une UI Extension est du code public côté navigateur.
 La carte ne détient **aucune clé d'API** — c'est tout l'intérêt de `hubspot.fetch()`.
 
@@ -611,8 +614,9 @@ Ce que des tests attraperaient ici, et que ni `tsc` ni `eslint` n'attrapent :
   jamais casser le rendu — c'est une promesse qu'aucun type ne garantit à l'exécution.
 
 Le gabarit à reprendre est celui de l'exemple : `vitest.config.ts`, `jsdom`, et les fichiers
-`__test__/` à côté du code testé. Rien n'a été mis en place ici faute d'arbitrage sur la place de
-la carte dans la CI (`ARCHITECTURE.md` §11 ne couvre que le backend et le frontend).
+`__test__/` à côté du code testé. La CI couvre déjà la carte (job « 3 bis · Carte HubSpot » :
+eslint, prettier, tsc) et sa jonction avec l'API (`backend/tests/test_contrat_carte.py`), mais
+aucun test de rendu n'existe encore.
 
 ---
 

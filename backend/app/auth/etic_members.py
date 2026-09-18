@@ -209,7 +209,6 @@ MESSAGE_CONFIG_APPLICATION: Final = (
 )
 #: Codes d'erreur amont (`error.code` de l'enveloppe, §7).
 CODE_AMONT_INVALID_GRANT: Final = "invalid_grant"
-CODE_AMONT_INVALID_REQUEST: Final = "invalid_request"
 CODE_AMONT_SERVER_MISCONFIGURED: Final = "server_misconfigured"
 CODE_AMONT_MEMBER_DISABLED: Final = "member_disabled"
 CODE_AMONT_APPLICATION_REVOKED: Final = "application_revoked"
@@ -694,12 +693,6 @@ class EticMembersClient:
             return droits
 
         return await _une_seule_fois(_droits_en_vol, membre_id, appel)
-
-    @staticmethod
-    def vider_cache() -> None:
-        """Alias des purges de cache du module (confort pour les tests)."""
-        vider_cache_introspection()
-        vider_cache_droits()
 
     # -- Annuaire ------------------------------------------------------------------
 

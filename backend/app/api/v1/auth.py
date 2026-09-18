@@ -186,11 +186,9 @@ def _chemin_de_retour(suivant: str | None) -> str | None:
     `/auth/login?suivant=…` un tremplin de phishing sur un domaine de confiance. `//` est
     rejeté aussi — `//evil.example` est une URL protocol-relative, pas un chemin.
 
-    Le chemin est mémorisé **tel quel**, sans base : c'est le callback qui l'absolutise. La
-    version précédente rangeait en session une URL déjà absolue puis la repassait dans ce
-    contrôle, qui exige un `/` initial — la destination était donc systématiquement perdue et
-    tout le monde revenait sur la racine, y compris depuis un lien profond de la carte
-    (HUB-05).
+    Le chemin est mémorisé **tel quel**, sans base : c'est le callback qui l'absolutise. Une URL
+    déjà absolue échouerait à ce contrôle, qui exige un `/` initial, et la destination — un lien
+    profond de la carte, par exemple (HUB-05) — serait perdue.
     """
     if not suivant or not suivant.startswith("/") or suivant.startswith("//"):
         return None

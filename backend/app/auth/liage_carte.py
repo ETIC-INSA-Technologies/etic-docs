@@ -34,10 +34,10 @@ inscrivait son `hubspot_id` sur la fiche de la victime. La page de confirmation 
 être lié, et à quel compte, avant que rien ne soit écrit : d'où l'e-mail HubSpot, qu'on
 reconnaît, là où un identifiant numérique ne dit rien à personne.
 
-**Pourquoi en base.** L'usage unique tenait dans un registre en mémoire du processus : perdu à
-chaque redémarrage, propre à chaque worker. La réclamation est maintenant un `UPDATE`
-conditionnel (`consomme_at IS NULL`), que la base n'accorde qu'une fois, et le nonce est
-`UNIQUE` — même principe que les codes SSO d'ETIC Members (`sso_authorization_codes`).
+**Pourquoi en base.** L'usage unique doit survivre à un redémarrage et valoir pour tous les
+workers : la réclamation est un `UPDATE` conditionnel (`consomme_at IS NULL`), que la base
+n'accorde qu'une fois, et le nonce est `UNIQUE` — même principe que les codes SSO d'ETIC
+Members (`sso_authorization_codes`).
 
 **Ce qui ne sort jamais de la base.** L'e-mail HubSpot : ni dans le lien, ni dans le cookie, ni
 dans un journal. Il est effacé avec la ligne — à la confirmation, à l'annulation, à l'abandon, ou
