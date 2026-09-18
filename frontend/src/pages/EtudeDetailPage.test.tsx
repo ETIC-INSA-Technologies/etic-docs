@@ -38,6 +38,30 @@ async function ouvrirEditeur() {
 }
 
 describe("détail d'une étude", () => {
+  it("affiche le montant de la transaction à côté du prix total calculé", async () => {
+    // Cas de l'étude 3732 : aucune phase saisie, donc un prix total calculé à
+    // 0 €, alors que la transaction HubSpot porte 13 790 €.
+    const json = {
+      ...JSON_ETUDE,
+      payload: {
+        ...JSON_ETUDE.payload,
+        transaction: { montant: 13790, montant_frais_gestion: 1360, montant_eco_participation: 130 },
+        dates: { signature: "2026-01-07", fin_etude: "2026-04-29" },
+      },
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+      ["/json", () => reponseJson(json)],
+      ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+    ]);
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const montant = await screen.findByText("Montant de la transaction");
+    expect(montant.parentElement?.textContent).toMatch(/13\s790/);
+    expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/0,00/);
+    expect(screen.getByText("Frais de gestion facturés").parentElement?.textContent).toMatch(/1\s360/);
+  });
+
   it("rend un refus de validation champ par champ (MET-07)", async () => {
     simulerApi(
       MEMBRE_MANAGE,

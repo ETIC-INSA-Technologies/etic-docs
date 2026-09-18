@@ -100,7 +100,7 @@ export function EtudeDetailPage() {
         </div>
       ) : resync.isSuccess ? (
         <p className="mb-4 text-sm text-ok">
-          Synchronisation effectuée : les personnes et la fraîcheur sont à jour.
+          Synchronisation effectuée : montants, dates et personnes sont à jour.
         </p>
       ) : null}
 
@@ -178,6 +178,7 @@ function ContenuEtude({ json }: { json: EtudeJson }) {
       </div>
       <div className="min-w-0 space-y-4">
         <Fraicheur json={json} />
+        <Transaction payload={payload} />
         <Taux payload={payload} />
         <Personnes payload={payload} />
       </div>
@@ -185,19 +186,24 @@ function ContenuEtude({ json }: { json: EtudeJson }) {
   );
 }
 
-/** MET-06 — prix total et JEH sont calculés par le serveur ; l'indice le dit. */
+/**
+ * Montant de la transaction (HubSpot) à côté du prix total (calculé depuis les
+ * phases) : ce sont deux chiffres distincts, et un devis sans phases afficherait
+ * 0 € seul — lu comme le montant de l'étude alors que HubSpot en porte un autre.
+ */
 function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
-      <dl className="grid gap-4 px-4 py-4 sm:grid-cols-2 xl:grid-cols-4 [&_dd]:text-xl [&_dd]:font-semibold">
-        <Donnee libelle="Prix total" indice="calculé — somme des prix de phases">
+      <dl className="grid gap-4 px-4 py-4 sm:grid-cols-3 [&_dd]:text-xl [&_dd]:font-semibold">
+        <Donnee libelle="Montant de la transaction" indice="HubSpot — frais inclus">
+          {formaterEuros(payload.transaction?.montant)}
+        </Donnee>
+        <Donnee libelle="Prix total des phases" indice="calculé — somme des prix de phases">
           {formaterEuros(payload.totaux?.prix_total)}
         </Donnee>
         <Donnee libelle="Nombre total de JEH" indice="calculé — somme des JEH des phases">
           {formaterNombre(payload.totaux?.nb_jeh_total)}
         </Donnee>
-        <Donnee libelle="Date de signature">{formaterDate(payload.dates?.signature)}</Donnee>
-        <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
       </dl>
     </Card>
   );
@@ -357,8 +363,30 @@ function Fraicheur({ json }: { json: EtudeJson }) {
         <Donnee libelle="Version du schéma">{formaterNombre(json.schema_version)}</Donnee>
       </dl>
       <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        La resynchronisation met à jour les personnes et l'identité de l'étude. Phases, livrables
-        et synthèse saisis ici ne sont pas modifiés.
+        La resynchronisation met à jour l'identité de l'étude, les montants, les dates et les
+        personnes. Phases, livrables, synthèse et taux saisis ici ne sont pas modifiés.
+      </p>
+    </Card>
+  );
+}
+
+/** Montants et dates recopiés de la transaction : ils se corrigent dans HubSpot. */
+function Transaction({ payload }: { payload: EtudeJsonPayload }) {
+  return (
+    <Card>
+      <CardHeader titre="Transaction" actions={<Badge ton="accent">HubSpot</Badge>} />
+      <dl className="grid grid-cols-2 gap-4 px-4 py-4">
+        <Donnee libelle="Frais de gestion facturés">
+          {formaterEuros(payload.transaction?.montant_frais_gestion)}
+        </Donnee>
+        <Donnee libelle="Éco-participation facturée">
+          {formaterEuros(payload.transaction?.montant_eco_participation)}
+        </Donnee>
+        <Donnee libelle="Date de signature">{formaterDate(payload.dates?.signature)}</Donnee>
+        <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
+      </dl>
+      <p className="border-t border-line px-4 py-3 text-xs text-muted">
+        Recopiés depuis la transaction à chaque synchronisation : ils se corrigent dans HubSpot.
       </p>
     </Card>
   );
@@ -515,7 +543,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     <Card>
       <CardHeader
         titre="Édition contrôlée du JSON"
-        description="La saisie est validée par le serveur. Le bloc « etude », les métadonnées de synchronisation, la version de schéma et les champs calculés sont réécrits par le serveur : les modifier ici n'a aucun effet."
+        description="La saisie est validée par le serveur. Les blocs « etude », « transaction » et « dates », les métadonnées de synchronisation, la version de schéma et les champs calculés sont réécrits par le serveur : les modifier ici n'a aucun effet."
         actions={
           <div className="flex gap-2">
             <Button
@@ -577,7 +605,8 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
               Le bloc <code>etude</code> appartient à la transaction HubSpot : il se corrige
               dans HubSpot, puis en appliquant la correction proposée sur la carte HubSpot de
               la transaction — la resynchronisation, elle, refuse une étude qui ne correspond
-              plus à la sienne. Les métadonnées <code>sync</code> et <code>schema_version</code>{" "}
+              plus à la sienne. Les blocs <code>transaction</code> et <code>dates</code> se
+              corrigent aussi dans HubSpot, puis se resynchronisent. Les métadonnées <code>sync</code> et <code>schema_version</code>{" "}
               sont posées à chaque écriture, et <code>prix_phase</code>, <code>prix_total</code>{" "}
               et <code>nb_jeh_total</code> sont recalculés depuis <code>nb_jeh</code> et{" "}
               <code>prix_jeh</code>.

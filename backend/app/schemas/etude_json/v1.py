@@ -141,6 +141,9 @@ class EtudeRef(_Bloc):
     #: Type de contrat (§5.1.1). Optionnel pour rester lisible sur les JSON écrits avant son
     #: introduction : le serveur le renseigne à chaque écriture, comme les deux champs précédents.
     type_contrat: Literal["CE", "CC", "BC"] | None = None
+    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`).
+    #: Détenu par le serveur comme les champs précédents, et optionnel pour la même raison.
+    titre: str | None = None
 
 
 class Synthese(_Bloc):
@@ -153,7 +156,12 @@ class Synthese(_Bloc):
 
 
 class Dates(_Bloc):
-    """Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5)."""
+    """Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
+
+    **Détenues par HubSpot** (propriétés de transaction `date_signature` et `date_de_fin`) :
+    `services/etudes_json.py` les réécrit à chaque resynchronisation et conserve les valeurs
+    en place lors d'une édition — elles se corrigent dans HubSpot, pas dans l'éditeur JSON.
+    """
 
     signature: DateISO | None = None
     fin_etude: DateISO | None = None
@@ -163,6 +171,27 @@ class Dates(_Bloc):
         if self.signature and self.fin_etude and self.fin_etude < self.signature:
             raise ValueError("la date de fin d'étude précède la date de signature")
         return self
+
+
+class Transaction(_Bloc):
+    """Données financières de la transaction HubSpot, en euros (§15.5).
+
+    **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
+    conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
+    les phases (MET-06) : le montant signé et le total du devis peuvent diverger, et c'est
+    justement ce qu'il faut pouvoir constater.
+
+    Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
+    bloquer la synchronisation des autres blocs. `None` quand HubSpot n'a pas de valeur —
+    une convention cadre n'a pas de montant (§5.1.1).
+    """
+
+    #: Montant de la transaction (`amount`) : honoraires, frais de gestion et éco-participation.
+    montant: float | None = None
+    #: Frais de gestion facturés (`frais_de_gestion`) — un montant, pas le taux de `taux`.
+    montant_frais_gestion: float | None = None
+    #: Éco-participation facturée (`eco_participation`) — un montant, pas le taux de `taux`.
+    montant_eco_participation: float | None = None
 
 
 class Taux(_Bloc):
@@ -277,6 +306,7 @@ class EtudeJsonV1(_Bloc):
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
+    transaction: Transaction = Field(default_factory=Transaction)
     dates: Dates = Field(default_factory=Dates)
     taux: Taux = Field(default_factory=Taux)
     phases: list[Phase] = Field(default_factory=list)

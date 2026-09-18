@@ -848,6 +848,10 @@ export interface components {
         /**
          * Dates
          * @description Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
+         *
+         *     **Détenues par HubSpot** (propriétés de transaction `date_signature` et `date_de_fin`) :
+         *     `services/etudes_json.py` les réécrit à chaque resynchronisation et conserve les valeurs
+         *     en place lors d'une édition — elles se corrigent dans HubSpot, pas dans l'éditeur JSON.
          */
         Dates: {
             /** Fin Etude */
@@ -1047,6 +1051,7 @@ export interface components {
             synthese?: components["schemas"]["Synthese"];
             taux?: components["schemas"]["Taux"];
             totaux?: components["schemas"]["Totaux"];
+            transaction?: components["schemas"]["Transaction"];
         };
         /**
          * EtudeOut
@@ -1066,6 +1071,8 @@ export interface components {
             id: number;
             /** Numero */
             numero: string;
+            /** Titre */
+            titre?: string | null;
             /**
              * Type Contrat
              * @enum {string}
@@ -1092,6 +1099,8 @@ export interface components {
             hubspot_deal_id: string;
             /** Numero */
             numero: string;
+            /** Titre */
+            titre?: string | null;
             /** Type Contrat */
             type_contrat?: ("CE" | "CC" | "BC") | null;
         };
@@ -1581,6 +1590,27 @@ export interface components {
             prix_total: number;
         };
         /**
+         * Transaction
+         * @description Données financières de la transaction HubSpot, en euros (§15.5).
+         *
+         *     **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
+         *     conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
+         *     les phases (MET-06) : le montant signé et le total du devis peuvent diverger, et c'est
+         *     justement ce qu'il faut pouvoir constater.
+         *
+         *     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
+         *     bloquer la synchronisation des autres blocs. `None` quand HubSpot n'a pas de valeur —
+         *     une convention cadre n'a pas de montant (§5.1.1).
+         */
+        Transaction: {
+            /** Montant */
+            montant?: number | null;
+            /** Montant Eco Participation */
+            montant_eco_participation?: number | null;
+            /** Montant Frais Gestion */
+            montant_frais_gestion?: number | null;
+        };
+        /**
          * TransactionHubSpot
          * @description Transaction HubSpot rattachée à l'étude (INT-01).
          */
@@ -1732,6 +1762,7 @@ export type SchemaSyncMeta = components['schemas']['SyncMeta'];
 export type SchemaSynthese = components['schemas']['Synthese'];
 export type SchemaTaux = components['schemas']['Taux'];
 export type SchemaTotaux = components['schemas']['Totaux'];
+export type SchemaTransaction = components['schemas']['Transaction'];
 export type SchemaTransactionHubSpot = components['schemas']['TransactionHubSpot'];
 export type SchemaTypeDocumentCreationIn = components['schemas']['TypeDocumentCreationIn'];
 export type SchemaTypeDocumentMajIn = components['schemas']['TypeDocumentMajIn'];

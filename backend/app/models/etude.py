@@ -50,6 +50,11 @@ class Etude(TimestampMixin, Base):
     #: Permet de trier et d'exclure certains types dans les recherches.
     type_contrat: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
 
+    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`),
+    #: repris de HubSpot à chaque resynchronisation. Libellé d'affichage seulement : `None` tant
+    #: que l'étude n'a pas été resynchronisée, ou si le nom ne porte que l'identifiant.
+    titre: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+
     #: Pour un BC : l'étude de sa convention cadre. `ON DELETE RESTRICT` : une CC qui encadre
     #: des BC ne disparaît pas sous eux.
     convention_cadre_id: Mapped[int | None] = mapped_column(

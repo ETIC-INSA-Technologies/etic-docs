@@ -23,6 +23,7 @@ const ETUDES = {
       numero: "4117",
       hubspot_deal_id: "DEAL-CC",
       type_contrat: "CC",
+      titre: "EDF",
       convention_cadre_id: null,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
@@ -32,6 +33,7 @@ const ETUDES = {
       numero: "41171",
       hubspot_deal_id: "DEAL-BC",
       type_contrat: "BC",
+      titre: null,
       convention_cadre_id: 1,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
@@ -43,30 +45,37 @@ const ETUDES = {
 };
 
 describe("page des études", () => {
-  it("affiche le type de contrat et relie un BC à sa convention cadre", async () => {
+  it("affiche par défaut le titre et le type de contrat, sans la convention cadre", async () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
     rendrePage(<EtudesPage />, "/etudes");
 
     expect(await screen.findByText("41171")).toBeDefined();
+    expect(screen.getByRole("columnheader", { name: "Titre" })).toBeDefined();
+    expect(screen.getByText("EDF")).toBeDefined();
     expect(screen.getAllByText("Bon de commande").length).toBeGreaterThan(1);
+    expect(screen.queryByRole("columnheader", { name: "Convention cadre" })).toBeNull();
+  });
+
+  it("relie un BC à sa convention cadre une fois la colonne activée", async () => {
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
+    rendrePage(<EtudesPage />, "/etudes");
+
+    await screen.findByText("41171");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Convention cadre" }));
+
     const lien = screen.getByRole("link", { name: "4117" });
     expect(lien.getAttribute("href")).toBe("/etudes/1");
   });
 
-  it("traduit le filtre de type en paramètre répétable", async () => {
+  it("traduit le menu de type en paramètre `type_contrat`", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
     rendrePage(<EtudesPage />, "/etudes");
 
     await screen.findByText("41171");
-    fireEvent.click(screen.getByLabelText("Convention d'étude"));
-    fireEvent.click(screen.getByLabelText("Bon de commande"));
+    fireEvent.change(screen.getByLabelText("Type de contrat"), { target: { value: "BC" } });
 
     await waitFor(() =>
-      expect(
-        simulation.appels.some(
-          (appel) => appel.url.includes("type_contrat=CE") && appel.url.includes("type_contrat=BC"),
-        ),
-      ).toBe(true),
+      expect(simulation.appels.some((appel) => appel.url.includes("type_contrat=BC"))).toBe(true),
     );
   });
 

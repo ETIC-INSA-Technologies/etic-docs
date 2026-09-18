@@ -70,6 +70,26 @@ def test_bc_identifiant_par_concatenation(
 
 
 @pytest.mark.parametrize(
+    ("dealname", "type_contrat", "titre"),
+    [
+        ("4123 - BC 3 - Refonte du site", "BC", "Refonte du site"),
+        ("4123 - BC 3 - Lot 2 - Recette", "BC", "Lot 2 - Recette"),
+        ("4123 - BC 3", "BC", None),
+        ("3732 - Audit de l'infrastructure", "CE", "Audit de l'infrastructure"),
+        ("  4117 - EDF  ", "CC", "EDF"),
+        ("0421Refonte", "CE", "Refonte"),
+        ("3732", "CE", None),
+        ("3732 - ", "CE", None),
+    ],
+)
+def test_titre_sans_prefixe_d_identifiant(
+    dealname: str, type_contrat: str, titre: str | None
+) -> None:
+    """Le titre affiché est le nom de la transaction privé de son identifiant."""
+    assert deriver_identifiant(dealname, type_contrat).titre == titre
+
+
+@pytest.mark.parametrize(
     "dealname",
     [
         "3938-BC 2",

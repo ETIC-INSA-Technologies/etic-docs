@@ -6,7 +6,7 @@ les métadonnées de fraîcheur sont à jour ; l'opération est journalisée ».
 associations ».
 
 Le point le plus important de ce fichier n'est pas ce qui est écrit, c'est ce qui ne l'est
-**pas** : phases, livrables et synthèse sont saisis dans ETIC Docs. Les écraser depuis HubSpot
+**pas** : phases, livrables, synthèse et taux sont saisis dans ETIC Docs. Les écraser depuis HubSpot
 ferait perdre un devis à chaque synchronisation — d'où le test dédié.
 """
 
@@ -143,7 +143,123 @@ def test_nfr04_la_resynchronisation_est_journalisee(
     assert entree.details["nb_contacts_associes"] == 4
 
 
+def test_les_montants_et_les_dates_viennent_de_la_transaction(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
+):
+    """§15.5 : montant, frais, éco-participation et dates sont lus dans HubSpot.
+
+    Cas réel de l'étude 3732 : le JSON annonçait 0 € — le seul montant du payload était le
+    total **calculé** des phases, encore vides — alors que la transaction en porte 13 790 €.
+    """
+    etude = _preparer(client, entetes_manage, make_etude, PAYLOAD_SAISI)
+    transaction_hubspot(
+        proprietes={
+            "amount": "13790",
+            "frais_de_gestion": "1360",
+            "eco_participation": "130.0",
+            "date_signature": "2026-01-07",
+            "date_de_fin": "2026-04-29",
+        }
+    )
+    contacts_hubspot(CONTACTS)
+
+    payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
+
+    assert payload["transaction"] == {
+        "montant": 13790.0,
+        "montant_frais_gestion": 1360.0,
+        "montant_eco_participation": 130.0,
+    }
+    assert payload["dates"] == {"signature": "2026-01-07", "fin_etude": "2026-04-29"}
+    # Le total du devis reste calculé depuis les phases (MET-06), indépendamment du montant.
+    assert payload["totaux"]["prix_total"] == 1600.0
+    (entree,) = evenements_audit(db, action="json.resynchronisation")
+    assert entree.details["montant_transaction"] == 13790.0
+
+    # Une édition ultérieure conserve ce que HubSpot a fourni, quoi qu'elle envoie.
+    edite = dict(payload, transaction={"montant": 0}, dates={"signature": None})
+    reponse = client.put(
+        f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage, json={"payload": edite}
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["payload"]["transaction"]["montant"] == 13790.0
+    assert reponse.json()["payload"]["dates"]["signature"] == "2026-01-07"
+
+
+def test_une_propriete_vide_ou_illisible_laisse_le_champ_vide(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+):
+    """Une convention cadre n'a pas de montant ; une valeur inattendue ne bloque rien."""
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(
+        proprietes={
+            "amount": "",
+            "frais_de_gestion": "n/a",
+            "date_signature": "07/01/2026",
+            "date_de_fin": "2026-04-29T00:00:00.000Z",
+        }
+    )
+    contacts_hubspot(CONTACTS)
+
+    reponse = _resynchroniser(client, entetes_manage, etude.id)
+
+    assert reponse.status_code == 200, reponse.text
+    payload = reponse.json()["payload"]
+    assert payload["transaction"] == {
+        "montant": None,
+        "montant_frais_gestion": None,
+        "montant_eco_participation": None,
+    }
+    assert payload["dates"] == {"signature": None, "fin_etude": "2026-04-29"}
+
+
+def test_des_dates_incoherentes_dans_hubspot_ne_bloquent_pas_la_synchronisation(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+):
+    """Fin avant signature : les dates restent vides, le reste du JSON se synchronise.
+
+    L'éditeur conserve les blocs détenus par HubSpot : un refus en bloc ne laisserait aucun
+    moyen de synchroniser les personnes avant la correction de la transaction.
+    """
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(
+        proprietes={"amount": "1200", "date_signature": "2026-05-01", "date_de_fin": "2026-04-01"}
+    )
+    contacts_hubspot(CONTACTS)
+
+    reponse = _resynchroniser(client, entetes_manage, etude.id)
+
+    assert reponse.status_code == 200, reponse.text
+    payload = reponse.json()["payload"]
+    assert payload["dates"] == {"signature": None, "fin_etude": None}
+    assert payload["transaction"]["montant"] == 1200.0
+    assert [p["hubspot_contact_id"] for p in payload["personnes"]["clients"]] == ["C-1"]
+
+
 # --- Renommage de transaction (MET-15) ---------------------------------------------------
+
+
+def test_le_titre_suit_le_nom_de_la_transaction(
+    client, entetes_manage, make_etude, sources_externes, db: Session
+):
+    """Le libellé après l'identifiant n'est pas un écart : il est repris tel que HubSpot le porte,
+    sur l'étude (liste) comme dans le bloc `etude` du JSON — et survit à une édition du JSON."""
+    etude = _preparer(client, entetes_manage, make_etude)
+    sources_externes("0421 - Refonte du site vitrine")
+
+    reponse = _resynchroniser(client, entetes_manage, etude.id)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["payload"]["etude"]["titre"] == "Refonte du site vitrine"
+    db.expire_all()
+    assert db.get(type(etude), etude.id).titre == "Refonte du site vitrine"
+
+    edition = client.put(
+        f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage, json={"payload": PAYLOAD_SAISI}
+    )
+    assert edition.json()["payload"]["etude"]["titre"] == "Refonte du site vitrine"
+    liste = client.get("/api/v1/etudes", headers=entetes_manage).json()["items"]
+    assert [ligne["titre"] for ligne in liste] == ["Refonte du site vitrine"]
 
 
 def test_met15_un_renommage_signale_l_ecart_sans_renumeroter(

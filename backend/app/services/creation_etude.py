@@ -126,6 +126,7 @@ async def _inserer(
         numero=identifiant.numero,
         hubspot_deal_id=hubspot_deal_id,
         type_contrat=identifiant.type_contrat,
+        titre=identifiant.titre,
         convention_cadre_id=None if convention_cadre is None else convention_cadre.id,
     )
     db.add(etude)

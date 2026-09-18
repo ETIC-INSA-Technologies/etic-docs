@@ -228,6 +228,7 @@ async def _appliquer_identite(
 
     etude.numero = identifiant.numero
     etude.type_contrat = identifiant.type_contrat
+    etude.titre = identifiant.titre
     etude.convention_cadre_id = convention_id
     with conflit_si_doublon(
         "Cet identifiant vient d'être attribué à une autre étude.", numero=identifiant.numero

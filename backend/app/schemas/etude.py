@@ -33,6 +33,8 @@ class EtudeOut(BaseModel):
     hubspot_deal_id: str
     #: Type de contrat : convention d'étude, convention cadre ou bon de commande (§5.1.1).
     type_contrat: TypeContrat
+    #: Nom de la transaction privé de son identifiant, à la dernière resynchronisation.
+    titre: str | None = None
     #: Pour un bon de commande, l'étude de sa convention cadre ; `null` sinon.
     convention_cadre_id: int | None = None
     created_at: datetime

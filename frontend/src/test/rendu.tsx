@@ -52,6 +52,7 @@ export const JSON_ETUDE = {
     // Champs optionnels à `null`, comme le serveur les renvoie : un `model_dump`
     // Pydantic sérialise TOUS les champs, pas seulement ceux qui sont renseignés.
     synthese: { description: "Refonte du site", objectifs: null, limites: null },
+    transaction: { montant: null, montant_frais_gestion: null, montant_eco_participation: null },
     dates: { signature: null, fin_etude: null },
     taux: { frais_gestion: null, eco_participation: null },
     phases: [],

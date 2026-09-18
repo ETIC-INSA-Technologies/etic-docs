@@ -294,7 +294,8 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
     « transaction cohérente avec l'étude `0421` de type CE », et un test qui veut un écart passe
     le nom ou le type qu'il veut. `transactions` permet de décrire plusieurs transactions
     distinctes dans un même test (`{deal_id: (dealname, type_contrat)}`). Mocké au niveau HTTP,
-    comme le reste : c'est le vrai client HubSpot qui est exercé.
+    comme le reste : c'est le vrai client HubSpot qui est exercé. `proprietes` complète ou
+    remplace les autres propriétés rendues (montants, dates).
     """
 
     def _installer(
@@ -303,6 +304,7 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
         type_contrat: str | None = "CE",
         statut_http: int | None = None,
         transactions: dict[str, tuple[str, str | None]] | None = None,
+        proprietes: dict[str, str] | None = None,
     ) -> respx.Route:
         route = respx_router.route(
             method="GET", host=HOTE_HUBSPOT, path__startswith=CHEMIN_TRANSACTION_HUBSPOT
@@ -320,8 +322,9 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
                 chiffres = "".join(c for c in deal_id if c.isdigit())[-4:]
                 nom = dealname if dealname is not None else f"{chiffres or '0000'} - Transaction"
                 type_deal = type_contrat
-            proprietes = {"dealname": nom, "type_de_contrat": type_deal, "amount": "1600"}
-            return httpx.Response(200, json={"id": deal_id, "properties": proprietes})
+            rendues = {"dealname": nom, "type_de_contrat": type_deal, "amount": "1600"}
+            rendues.update(proprietes or {})
+            return httpx.Response(200, json={"id": deal_id, "properties": rendues})
 
         return route.mock(side_effect=_repondre)
 

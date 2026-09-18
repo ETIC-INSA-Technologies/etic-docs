@@ -72,11 +72,15 @@ LIBELLES_TYPE_CONTRAT: Final[dict[str, str]] = {
 #: ` - <libellé>`. Les espaces de tête et de fin sont retirés avant comparaison, comme pour
 #: les autres noms ; rien d'autre n'est toléré (§5.1.1).
 _MOTIF_NOM_BC: Final[re.Pattern[str]] = re.compile(
-    r"\A(?P<convention>[0-9]{4}) - BC (?P<bc>[1-9][0-9]*)(?: - .*)?\Z", re.DOTALL
+    r"\A(?P<convention>[0-9]{4}) - BC (?P<bc>[1-9][0-9]*)(?: - (?P<titre>.*))?\Z", re.DOTALL
 )
 #: Indice d'un nom « qui ressemble » à un BC sans en respecter la forme stricte. Sert
 #: uniquement à refuser un type CE/CC dont le nom porte manifestement un numéro de BC.
 _MOTIF_MENTION_BC: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}\s*-?\s*BC\s*[0-9]")
+
+#: Séparateur entre l'identifiant d'une CE ou d'une CC et son libellé (`3732 - Audit`) : la
+#: forme n'est pas imposée à ces noms, d'où un tiret et des espaces facultatifs.
+_MOTIF_SEPARATEUR_TITRE: Final[re.Pattern[str]] = re.compile(r"\A\s*-?\s*")
 
 #: Le nom de transaction est réinjecté dans un message d'erreur : on le borne pour ne pas
 #: renvoyer une charge arbitraire au client ni polluer les journaux.
@@ -108,6 +112,9 @@ class IdentifiantEtude:
     numero_convention: str
     #: Numéro du bon de commande pour un BC, `None` sinon.
     numero_bc: int | None = None
+    #: Nom de la transaction sans son préfixe d'identifiant (`4123 - BC 3 - Refonte` →
+    #: `Refonte`), `None` s'il ne reste rien. Libellé d'affichage : n'entre pas dans l'identifiant.
+    titre: str | None = None
 
     @property
     def est_bc(self) -> bool:
@@ -192,6 +199,12 @@ def lire_type_contrat(valeur: object) -> str:
     )
 
 
+def _titre(reste: str | None) -> str | None:
+    """Libellé restant après l'identifiant, ou `None` s'il est vide."""
+    titre = (reste or "").strip()
+    return titre or None
+
+
 def est_numero_valide(numero: object, type_contrat: str | None = None) -> bool:
     """Vrai si `numero` est un identifiant canonique — pour un type donné, s'il est fourni."""
     if not isinstance(numero, str):
@@ -239,6 +252,7 @@ def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEt
             type_contrat=type_valide,
             numero_convention=convention,
             numero_bc=numero_bc,
+            titre=_titre(forme_bc.group("titre")),
         )
 
     if forme_bc is not None or _MOTIF_MENTION_BC.match(nom):
@@ -261,7 +275,12 @@ def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEt
             f"ses {LONGUEUR_NUMERO_CONVENTION} premiers caractères « {candidat} » ne sont pas "
             f"{LONGUEUR_NUMERO_CONVENTION} chiffres.",
         )
-    return IdentifiantEtude(numero=candidat, type_contrat=type_valide, numero_convention=candidat)
+    return IdentifiantEtude(
+        numero=candidat,
+        type_contrat=type_valide,
+        numero_convention=candidat,
+        titre=_titre(_MOTIF_SEPARATEUR_TITRE.sub("", nom[LONGUEUR_NUMERO_CONVENTION:])),
+    )
 
 
 def constater_ecarts(

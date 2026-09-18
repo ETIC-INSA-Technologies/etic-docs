@@ -7,7 +7,7 @@ import { Card } from "../components/Card";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input } from "../components/Field";
+import { Field, Input, Select } from "../components/Field";
 import { Modal } from "../components/Modal";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
@@ -43,6 +43,12 @@ interface Colonne {
 }
 
 const COLONNES: Colonne[] = [
+  {
+    cle: "titre",
+    libelle: "Titre",
+    // Nom de la transaction sans son identifiant, repris à chaque resynchronisation.
+    rendu: (etude) => etude.titre ?? <span className="text-muted">—</span>,
+  },
   {
     cle: "type_contrat",
     libelle: "Type",
@@ -89,14 +95,15 @@ const COLONNES: Colonne[] = [
 
 const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
 const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
-const VISIBLES_PAR_DEFAUT = ["type_contrat", "convention_cadre", "hubspot_deal_id", "created_at"];
+const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "hubspot_deal_id", "created_at"];
 
 /**
  * Études — une étude ↔ une transaction HubSpot (cahier §5.1, §5.1.1).
  *
  * Trois types de contrat : convention d'étude (CE), convention cadre (CC) et
- * bon de commande (BC). Le filtre de type INCLUT les types cochés : c'est ce
- * qui permet d'exclure, par exemple, les conventions cadres d'une recherche.
+ * bon de commande (BC). Le filtre de type est un menu déroulant à choix
+ * unique ; le paramètre `type_contrat` reste répétable côté API, la page n'en
+ * envoie qu'un.
  *
  * Un clic sur une ligne ouvre l'étude ; les liens internes (convention cadre)
  * gardent leur cible propre.
@@ -108,7 +115,7 @@ export function EtudesPage() {
   const naviguer = useNavigate();
 
   const saisie = {
-    types: params.getAll("type_contrat") as TypeContrat[],
+    type: (params.get("type_contrat") ?? "") as TypeContrat | "",
     recherche: params.get("recherche") ?? "",
   };
   const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
@@ -117,7 +124,7 @@ export function EtudesPage() {
 
   const filtres: FiltresEtudes = {
     recherche: saisie.recherche === "" ? undefined : saisie.recherche,
-    type_contrat: saisie.types.length > 0 ? saisie.types : undefined,
+    type_contrat: saisie.type === "" ? undefined : [saisie.type],
     tri: liste.tri,
     sens: liste.sens,
     limit: liste.limit,
@@ -136,22 +143,12 @@ export function EtudesPage() {
     .map((cle) => COLONNE_PAR_CLE.get(cle))
     .filter((colonne): colonne is Colonne => colonne !== undefined);
 
-  function basculerType(type: TypeContrat) {
-    liste.modifier((suivant) => {
-      const actifs = new Set(suivant.getAll("type_contrat"));
-      if (actifs.has(type)) actifs.delete(type);
-      else actifs.add(type);
-      suivant.delete("type_contrat");
-      for (const actif of TYPES_CONTRAT) if (actifs.has(actif)) suivant.append("type_contrat", actif);
-    });
-  }
-
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: Etude) {
     if (!estActivationLigne(evenement)) return;
     naviguer(`/etudes/${etude.id}`);
   }
 
-  const filtresActifs = saisie.recherche !== "" || saisie.types.length > 0;
+  const filtresActifs = saisie.recherche !== "" || saisie.type !== "";
 
   function reinitialiser() {
     setRecherche("");
@@ -192,17 +189,23 @@ export function EtudesPage() {
                 )}
               </Field>
             </div>
-            <div className="flex h-9 flex-wrap items-center gap-3 px-1">
-              {TYPES_CONTRAT.map((type) => (
-                <label key={type} className="flex items-center gap-1.5 text-sm text-ink select-none">
-                  <input
-                    type="checkbox"
-                    checked={saisie.types.includes(type)}
-                    onChange={() => basculerType(type)}
-                  />
-                  {libelleTypeContrat(type)}
-                </label>
-              ))}
+            <div className="w-48">
+              <Field libelle="Type de contrat" invisible>
+                {(id) => (
+                  <Select
+                    id={id}
+                    value={saisie.type}
+                    onChange={(e) => liste.definirFiltre("type_contrat", e.target.value)}
+                  >
+                    <option value="">Tous les types</option>
+                    {TYPES_CONTRAT.map((type) => (
+                      <option key={type} value={type}>
+                        {libelleTypeContrat(type)}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
             </div>
             {filtresActifs && (
               <Button variante="discret" taille="sm" onClick={reinitialiser}>

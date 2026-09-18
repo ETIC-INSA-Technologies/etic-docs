@@ -59,7 +59,9 @@ from app.schemas.etude_json.v1 import (
     Synthese,
     Taux,
     Totaux,
+    Transaction,
     appliquer_calculs,
+    arrondir_montant,
 )
 
 #: Version utilisée pour **écrire** tout nouveau document (MET-07).
@@ -191,6 +193,8 @@ __all__ = [
     "Synthese",
     "Taux",
     "Totaux",
+    "Transaction",
+    "arrondir_montant",
     "payload_normalise",
     "recalculer",
     "valider_payload",

@@ -141,6 +141,7 @@ def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
         "numero": "0421",
         "hubspot_deal_id": "DEAL-0421",
         "type_contrat": "CE",
+        "titre": None,
     }
     assert _ligne(db, etude.id).payload["etude"]["numero"] == "0421"
 
@@ -172,9 +173,6 @@ def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
     ("cas", "payload"),
     [
         ("cle-inconnue", {"cle_inventee": 1}),
-        ("date-format-local", {"dates": {"signature": "01/09/2026"}}),
-        ("date-avec-heure", {"dates": {"signature": "2026-09-01T10:00:00"}}),
-        ("fin-avant-signature", {"dates": {"signature": "2026-09-01", "fin_etude": "2026-08-01"}}),
         ("phase-sans-titre", {"phases": [{"numero": 1, "nb_jeh": 1}]}),
         ("phase-numero-zero", {"phases": [{"numero": 0, "titre": "P", "nb_jeh": 1}]}),
         ("nb-jeh-negatif", {"phases": [{"numero": 1, "titre": "P", "nb_jeh": -1}]}),
@@ -200,6 +198,28 @@ def test_met07_json_invalide_rejete_explicitement(
     assert corps["code"] == "json_schema_invalid"
     assert corps["details"]["erreurs"], f"{cas} : aucun champ fautif signalé"
     assert all({"champ", "type", "message"} <= set(e) for e in corps["details"]["erreurs"])
+
+
+@pytest.mark.parametrize(
+    ("cas", "dates"),
+    [
+        ("date-format-local", {"signature": "01/09/2026"}),
+        ("date-avec-heure", {"signature": "2026-09-01T10:00:00"}),
+        ("fin-avant-signature", {"signature": "2026-09-01", "fin_etude": "2026-08-01"}),
+    ],
+)
+def test_met07_dates_invalides_rejetees_par_le_schema(cas: str, dates: dict[str, Any]) -> None:
+    """MET-07 : le bloc `dates` vient de HubSpot et ne s'édite pas par l'API — son contrôle
+    se vérifie donc directement sur le schéma, qui reste le garde-fou de toute écriture."""
+    with pytest.raises(AppError) as exc:
+        valider_payload(
+            {
+                "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+                "dates": dates,
+                "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+            }
+        )
+    assert exc.value.code == "json_schema_invalid", cas
 
 
 def test_met07_rejet_avant_toute_ecriture(client, entetes_manage, make_etude, db) -> None:
@@ -343,24 +363,44 @@ def test_met07_version_du_payload_par_defaut() -> None:
     assert version_du_payload({"schema_version": True}) == SCHEMA_VERSION_COURANTE
 
 
-def test_met07_dates_persistees_en_iso_lexicographique(
-    client, entetes_manage, make_etude, db
-) -> None:
+def test_met07_dates_persistees_en_iso_lexicographique() -> None:
     """MET-07 : les dates sortent en `AAAA-MM-JJ` — les index d'expression en dépendent."""
+    modele = valider_payload(
+        {
+            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+            "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"},
+            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+        }
+    )
+
+    assert payload_normalise(modele)["dates"] == {
+        "signature": "2026-09-01",
+        "fin_etude": "2026-12-31",
+    }
+
+
+def test_les_blocs_detenus_par_hubspot_ne_s_editent_pas(client, entetes_manage, make_etude) -> None:
+    """§15.5 : `transaction` et `dates` viennent de HubSpot. Une édition les laisse en place
+    (vides tant qu'aucune synchronisation n'a eu lieu) — sinon la resynchronisation suivante
+    effacerait la saisie sans prévenir."""
     etude = make_etude()
 
     reponse = _mettre(
         client,
         entetes_manage,
         etude.id,
-        {"dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"}},
+        {
+            "synthese": {"description": "Refonte"},
+            "transaction": {"montant": 99999.0},
+            "dates": {"signature": "2026-09-01"},
+        },
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert _ligne(db, etude.id).payload["dates"] == {
-        "signature": "2026-09-01",
-        "fin_etude": "2026-12-31",
-    }
+    payload = reponse.json()["payload"]
+    assert payload["synthese"]["description"] == "Refonte"
+    assert payload["transaction"]["montant"] is None
+    assert payload["dates"]["signature"] is None
 
 
 def test_met07_payload_normalise_est_json_pur() -> None:

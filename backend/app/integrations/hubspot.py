@@ -54,6 +54,11 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "dealstage",
     "pipeline",
     "amount",
+    # Montants et dates du JSON d'étude (blocs `transaction` et `dates`, §15.5).
+    "frais_de_gestion",
+    "eco_participation",
+    "date_signature",
+    "date_de_fin",
     "closedate",
     "createdate",
     "hs_lastmodifieddate",

@@ -6,20 +6,25 @@ est journalisée (NFR-04). Les colonnes dénormalisées `schema_version`, `sync_
 `sync_at` sont maintenues cohérentes avec le payload à chaque écriture (`DATABASE.md` §4.2).
 
 **Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne
-touche à rien d'autre : le bloc Personnes (§5.4.5) et l'identité de l'étude. Phases,
-livrables, éléments client, synthèse, dates et taux sont **saisis dans ETIC Docs** — les
-écraser depuis HubSpot ferait perdre un devis à la première synchronisation. La répartition
-champ par champ du reste (montant de la transaction, date de clôture) reste ouverte (§15.5)
-et n'est pas devinée ici.
+touche à rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs
+`transaction` (montants) et `dates`, lus dans les propriétés de la transaction. Phases,
+livrables, éléments client, synthèse et taux sont **saisis dans ETIC Docs** — les écraser
+depuis HubSpot ferait perdre un devis à la première synchronisation.
+
+Les blocs détenus par HubSpot ne s'éditent pas : une édition (ADM-05) conserve leur valeur en
+place, exactement comme le bloc `etude`. Ils se corrigent dans HubSpot, puis se resynchronisent.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Final
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -30,11 +35,14 @@ from app.models import Etude, EtudeJson
 from app.schemas.etude import FraicheurOut
 from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
+    DateISO,
     EtudeJsonV1,
+    arrondir_montant,
     payload_normalise,
     valider_payload,
 )
 from app.services import audit, etudes, incoherences, roles_hubspot
+from app.services.numero_etude import PROPRIETE_TYPE_CONTRAT, deriver_identifiant
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +56,21 @@ SOURCE_HUBSPOT: Final[str] = "hubspot"
 #: (aucune, ou tâche planifiée) ; voir CAHIER_DES_CHARGES.md §15. Tant qu'elle n'existe pas,
 #: ce seuil ne sert qu'à *signaler* une donnée périmée, jamais à la rafraîchir tout seul.
 SEUIL_FRAICHEUR_SECONDES: Final[float] = 24 * 3600.0
+
+#: Champ du bloc `transaction` → propriété HubSpot de la transaction (montants en euros).
+_PROPRIETES_MONTANTS: Final[dict[str, str]] = {
+    "montant": "amount",
+    "montant_frais_gestion": "frais_de_gestion",
+    "montant_eco_participation": "eco_participation",
+}
+
+#: Champ du bloc `dates` → propriété HubSpot de la transaction.
+_PROPRIETES_DATES: Final[dict[str, str]] = {
+    "signature": "date_signature",
+    "fin_etude": "date_de_fin",
+}
+
+_ADAPTATEUR_DATE: Final[TypeAdapter[Any]] = TypeAdapter(DateISO)
 
 
 # --- Lecture ----------------------------------------------------------------------------
@@ -122,6 +145,7 @@ def _appliquer_identite_serveur(payload: dict[str, Any], etude: Any) -> dict[str
         "numero": etude.numero,
         "hubspot_deal_id": etude.hubspot_deal_id,
         "type_contrat": etude.type_contrat,
+        "titre": etude.titre,
     }
     return fusionne
 
@@ -142,6 +166,9 @@ def _persister(
 
     Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état partiel.
     """
+    ligne = chercher(db, etude.id)
+    if source != SOURCE_HUBSPOT:
+        payload = _conserver_blocs_hubspot(payload, ligne)
     charge = _appliquer_identite_serveur(payload, etude)
     # Métadonnées de fraîcheur (MET-08) posées par le serveur : une provenance déclarée par
     # le client ne prouverait rien.
@@ -152,7 +179,6 @@ def _persister(
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
     charge_normalisee = payload_normalise(modele)
 
-    ligne = chercher(db, etude.id)
     creation = ligne is None
     if ligne is None:
         ligne = EtudeJson(etude_id=etude.id)
@@ -181,6 +207,94 @@ def _empreinte(modele: EtudeJsonV1) -> dict[str, Any]:
         "prix_total": modele.totaux.prix_total,
         "nb_jeh_total": modele.totaux.nb_jeh_total,
     }
+
+
+def _montant_hubspot(proprietes: dict[str, Any], nom: str) -> float | None:
+    """Montant d'une propriété HubSpot (`"13790"`, `"9170.0"`), ou `None` si vide ou illisible.
+
+    HubSpot sert les nombres sous forme de chaînes, vides quand la propriété n'est pas
+    renseignée. Une valeur illisible est journalisée et laissée vide plutôt que de bloquer la
+    synchronisation des autres blocs : rien n'est inventé à sa place.
+    """
+    brut = proprietes.get(nom)
+    if brut is None or (isinstance(brut, str) and not brut.strip()):
+        return None
+    try:
+        valeur: float | None = float(brut)
+    except (TypeError, ValueError):
+        valeur = None
+    if valeur is None or not math.isfinite(valeur):
+        logger.warning("propriété HubSpot numérique illisible", extra={"propriete": nom})
+        return None
+    return arrondir_montant(valeur)
+
+
+def _date_hubspot(proprietes: dict[str, Any], nom: str) -> str | None:
+    """Date d'une propriété HubSpot (`"2026-01-07"`), ou `None` si vide ou illisible.
+
+    Une propriété de type date est servie en `AAAA-MM-JJ` ; un horodatage ISO complet est
+    ramené à sa date. Validée par le type du schéma, pour qu'une valeur inattendue côté CRM
+    laisse le champ vide au lieu de faire échouer la resynchronisation.
+    """
+    brut = proprietes.get(nom)
+    if not isinstance(brut, str) or not brut.strip():
+        return None
+    texte = brut.strip()[:10]
+    try:
+        _ADAPTATEUR_DATE.validate_python(texte)
+    except ValidationError:
+        logger.warning("propriété HubSpot de date illisible", extra={"propriete": nom})
+        return None
+    return texte
+
+
+#: Blocs du payload dont HubSpot fait foi, avec leur lecture : écrits par la resynchronisation,
+#: conservés par l'édition. Le bloc `etude` est à part : il vient de la ligne `etudes` (MET-13).
+_BLOCS_HUBSPOT: Final[dict[str, tuple[Callable[[dict[str, Any], str], Any], dict[str, str]]]] = {
+    "transaction": (_montant_hubspot, _PROPRIETES_MONTANTS),
+    "dates": (_date_hubspot, _PROPRIETES_DATES),
+}
+
+
+def _blocs_depuis_transaction(proprietes: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Blocs détenus par HubSpot, lus dans les propriétés de la transaction.
+
+    Une fin d'étude antérieure à la signature ne passerait pas la validation du bloc `dates` et
+    ferait échouer toute la resynchronisation — Personnes compris — sans recours dans l'éditeur,
+    qui conserve ces blocs. Rien ne dit laquelle des deux dates est fausse : les deux restent
+    vides jusqu'à correction dans HubSpot, et l'écart est journalisé.
+    """
+    blocs = {
+        bloc: {champ: lire(proprietes, nom) for champ, nom in champs.items()}
+        for bloc, (lire, champs) in _BLOCS_HUBSPOT.items()
+    }
+    dates = blocs["dates"]
+    if dates["signature"] and dates["fin_etude"] and dates["fin_etude"] < dates["signature"]:
+        logger.warning(
+            "dates HubSpot incohérentes : fin d'étude antérieure à la signature",
+            extra={"signature": dates["signature"], "fin_etude": dates["fin_etude"]},
+        )
+        blocs["dates"] = dict.fromkeys(dates)
+    return blocs
+
+
+def _conserver_blocs_hubspot(
+    payload: dict[str, Any], ligne_actuelle: EtudeJson | None
+) -> dict[str, Any]:
+    """Remet dans un payload édité les blocs détenus par HubSpot tels qu'ils sont en base.
+
+    Même règle que le bloc `etude` : l'éditeur JSON ne doit pas devenir une seconde source de
+    ces données, que la resynchronisation suivante écraserait sans prévenir. Une étude sans
+    JSON n'a encore rien reçu de HubSpot : ces blocs restent vides.
+    """
+    actuel = ligne_actuelle.payload if ligne_actuelle is not None else {}
+    fusionne = dict(payload)
+    for bloc in _BLOCS_HUBSPOT:
+        if bloc in actuel:
+            fusionne[bloc] = actuel[bloc]
+        else:
+            fusionne.pop(bloc, None)
+    return fusionne
 
 
 def remplacer(
@@ -269,15 +383,14 @@ async def resynchroniser(
 ) -> EtudeJson:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
 
-    Périmètre écrit : **bloc Personnes** (§5.4.5) et identité de l'étude. Phases, livrables,
-    éléments client, synthèse, dates et taux sont saisis dans ETIC Docs et **préservés tels
-    quels** — les écraser depuis HubSpot ferait perdre un devis à chaque synchronisation.
+    Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`
+    et `dates`. Phases, livrables, éléments client, synthèse et taux sont saisis dans ETIC
+    Docs et **préservés tels quels** — les écraser depuis HubSpot ferait perdre un devis à
+    chaque synchronisation.
 
-    TODO(Lot 1 — §15.5) : la répartition champ par champ du **reste** des données de
-    transaction (montant, date de clôture, étape du pipeline) n'est pas tranchée ; voir
-    CAHIER_DES_CHARGES.md §15. Rien n'est deviné ici : ces propriétés sont lues, et
-    seulement journalisées dans l'empreinte d'audit tant que leur destination n'est pas
-    arbitrée.
+    TODO(Lot 1 — §15.5) : l'étape du pipeline n'a pas de destination arbitrée ; elle reste
+    journalisée dans l'empreinte d'audit. Un identifiant d'étape brut (`11212936`) n'aurait
+    de toute façon aucun sens dans le JSON sans son libellé.
 
     Séquence : lecture et **contrôle de cohérence d'abord**, écriture ensuite. Une étude dont la
     transaction a été renommée ou dont le type de contrat ne correspond plus (§5.1.1, MET-15)
@@ -337,9 +450,14 @@ async def resynchroniser(
     )
 
     proprietes = etudes.proprietes_transaction(objet)
+    # Sans écart, le nom se dérive : seul le libellé peut avoir changé, et HubSpot en fait foi.
+    etude.titre = deriver_identifiant(
+        proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
+    ).titre
     ligne_actuelle = chercher(db, etude_id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload["personnes"] = _personnes_depuis_contacts(contacts)
+    payload.update(_blocs_depuis_transaction(proprietes))
 
     ligne, modele, creation = _persister(db, etude=etude, payload=payload, source=SOURCE_HUBSPOT)
 
@@ -355,10 +473,10 @@ async def resynchroniser(
             "creation": creation,
             "hubspot_deal_id": etude.hubspot_deal_id,
             "nb_contacts_associes": len(contacts),
-            # Propriétés lues mais non réparties (§15.5) : tracées pour que l'arbitrage se
-            # fasse sur des données observées, pas sur une hypothèse.
+            # Propriété lue mais non répartie (§15.5) : tracée pour que l'arbitrage se fasse
+            # sur des données observées, pas sur une hypothèse.
             "dealstage": proprietes.get("dealstage"),
-            "amount": proprietes.get("amount"),
+            "montant_transaction": modele.transaction.montant,
             **_empreinte(modele),
         },
         request=request,

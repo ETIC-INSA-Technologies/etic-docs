@@ -78,6 +78,7 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
         "numero": "3732",
         "hubspot_deal_id": "DEAL-1",
         "type_contrat": "CE",
+        "titre": "Audit",
     }
     assert json_etude["payload"]["personnes"]["intervenants"] == [{"hubspot_contact_id": "C-1"}]
 
