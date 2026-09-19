@@ -1,5 +1,5 @@
 /**
- * Référentiel des types de documents — ADM-03, MET-04, MET-05, AUTH-02.
+ * Référentiel des types de documents — ADM-03, MET-04, MET-05.
  *
  * Critère d'acceptation : « création, modification et désactivation d'un type ;
  * association d'un template existant du Drive ; liste des balises éditable et
@@ -9,7 +9,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { TypesDocumentPage } from "./TypesDocumentPage";
-import { MEMBRE_MANAGE, MEMBRE_READ, rendrePage, reponseJson, simulerApi } from "../test/rendu";
+import { MEMBRE_MANAGE, rendrePage, reponseJson, simulerApi } from "../test/rendu";
 
 const TYPE = {
   id: 1,
@@ -17,11 +17,12 @@ const TYPE = {
   libelle: "Convention d'étude",
   famille: "contractuel",
   role_destinataire: "signataire",
+  famille_libelle: "Contractuel",
+  role_destinataire_libelle: "Signataire des documents légaux",
   template_drive_file_id: null,
   actif: true,
   created_at: "2026-08-15T00:00:00Z",
   updated_at: "2026-08-15T00:00:00Z",
-  balises: [],
 };
 
 function routes(): [string, (url: string, init?: RequestInit) => Response][] {
@@ -36,23 +37,13 @@ function routes(): [string, (url: string, init?: RequestInit) => Response][] {
 
 describe("référentiel des types de documents", () => {
   it("affiche le référentiel et son rôle MÉTIER (MET-04, §5.2)", async () => {
-    simulerApi(MEMBRE_READ, routes());
+    simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
 
     expect(await screen.findByText("CE")).toBeDefined();
     expect(screen.getByText("Signataire des documents légaux")).toBeDefined();
     // Le nom interne HubSpot ne sort jamais côté front (MET-03).
     expect(screen.queryByText(/signataire_decideur/)).toBeNull();
-  });
-
-  it("n'offre aucune écriture à un compte en lecture seule (AUTH-02)", async () => {
-    simulerApi(MEMBRE_READ, routes());
-    rendrePage(<TypesDocumentPage />, "/types-document");
-
-    await screen.findByText("CE");
-    expect(screen.queryByRole("button", { name: "Nouveau type" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Modifier" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Désactiver" })).toBeNull();
   });
 
   it("ne propose jamais de supprimer un type (DATABASE.md §4.3)", async () => {
@@ -101,7 +92,8 @@ describe("référentiel des types de documents", () => {
     simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Modifier" }));
+    // Pas de bouton « Modifier » : c'est la ligne elle-même qui ouvre le type.
+    fireEvent.click(await screen.findByText("CE"));
     const modale = within(screen.getByRole("dialog"));
 
     expect((modale.getByLabelText("Code") as HTMLInputElement).disabled).toBe(true);
@@ -124,5 +116,51 @@ describe("référentiel des types de documents", () => {
         ),
       ).toBe(true),
     );
+  });
+
+  it("désactive l'enregistrement des balises une fois la liste enregistrée, même saisie sans espaces", async () => {
+    // Le serveur renvoie `cle = description` ; une saisie `cle=description`
+    // désigne la même balise et ne doit pas laisser « Enregistrer » actif.
+    let stockees: { cle: string; description: string | null; ordre: number }[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises",
+        (_url, init) => {
+          if (init?.method === "PUT") {
+            stockees = (JSON.parse(String(init.body)) as { balises: typeof stockees }).balises;
+          }
+          return reponseJson(
+            stockees.map((balise, index) => ({
+              ...balise,
+              id: index + 1,
+              type_document_id: 1,
+              created_at: "2026-08-15T00:00:00Z",
+            })),
+          );
+        },
+      ],
+      ...routes().slice(1),
+    ]);
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Balises" }));
+    const zone = await screen.findByLabelText("Balises du type");
+    const bouton = screen.getByRole("button", {
+      name: "Enregistrer les balises",
+    }) as HTMLButtonElement;
+    fireEvent.change(zone, { target: { value: "client_nom=Nom du client\nnumero_etude" } });
+    expect(bouton.disabled).toBe(false);
+    fireEvent.click(bouton);
+
+    expect(await screen.findByText("Balises enregistrées.")).toBeDefined();
+    expect(bouton.disabled).toBe(true);
+    expect(stockees).toEqual([
+      { cle: "client_nom", description: "Nom du client", ordre: 0 },
+      { cle: "numero_etude", description: null, ordre: 1 },
+    ]);
+
+    // Une vraie modification, elle, réactive le bouton.
+    fireEvent.change(zone, { target: { value: "client_nom=Autre\nnumero_etude" } });
+    expect(bouton.disabled).toBe(false);
   });
 });

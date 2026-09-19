@@ -14,7 +14,24 @@ from typing import Any
 
 import pytest
 
-from app.core.logging import JsonFormatter, get_correlation_id, set_correlation_id
+from app.core.logging import (
+    JsonFormatter,
+    configure_logging,
+    get_correlation_id,
+    set_correlation_id,
+)
+
+#: Format et arguments exacts du log d'accès d'uvicorn (`protocols/http/h11_impl.py`) :
+#: `(client_addr, method, full_path, http_version, status_code)`, chemin **avec** sa query string.
+_FORMAT_ACCES_UVICORN = '%s - "%s %s HTTP/%s" %d'
+
+#: Retour SSO : `code` et `state` sont des secrets à usage unique, mais un secret quand même.
+_CHEMIN_CALLBACK_SSO = "/api/v1/auth/callback?code=code-sso-secret&state=etat-sso-secret"
+#: Appel de la carte : `hubspot.fetch()` ajoute l'identité de l'utilisateur à chaque requête.
+_CHEMIN_CARTE = (
+    "/api/v1/carte/etude?dealId=123&userId=42&portalId=8632125"
+    "&userEmail=prenom.nom%40etic-insa.com&appId=7"
+)
 
 
 def _formater(**extra: Any) -> dict[str, Any]:
@@ -108,3 +125,98 @@ def test_nfr08_la_trace_reste_cote_serveur() -> None:
         charge = json.loads(JsonFormatter().format(enregistrement))
 
     assert "panne interne" in charge["exception"]
+
+
+def _ligne_acces(chemin: str, statut: int = 200) -> dict[str, Any]:
+    """Formate une ligne d'accès **telle qu'uvicorn la produit** (message à arguments)."""
+    enregistrement = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg=_FORMAT_ACCES_UVICORN,
+        args=("203.0.113.7:51234", "GET", chemin, "1.1", statut),
+        exc_info=None,
+    )
+    return json.loads(JsonFormatter().format(enregistrement))
+
+
+def test_nfr05_le_log_d_acces_ne_publie_ni_code_ni_state_du_retour_sso() -> None:
+    """Le chemin reste lisible, les paramètres restent nommés, leurs valeurs disparaissent."""
+    ligne = _ligne_acces(_CHEMIN_CALLBACK_SSO, 302)
+
+    serialisee = json.dumps(ligne)
+    assert "code-sso-secret" not in serialisee
+    assert "etat-sso-secret" not in serialisee
+    assert ligne["message"] == (
+        '203.0.113.7:51234 - "GET /api/v1/auth/callback?code=***&state=*** HTTP/1.1" 302'
+    )
+
+
+def test_nfr05_le_log_d_acces_ne_publie_pas_l_email_de_l_utilisateur_hubspot() -> None:
+    """`userEmail` arrive encodé (`%40`) : c'est cette forme-là qu'il ne faut pas retrouver."""
+    ligne = _ligne_acces(_CHEMIN_CARTE)
+
+    serialisee = json.dumps(ligne)
+    assert "prenom.nom" not in serialisee
+    assert "%40etic-insa.com" not in serialisee
+    assert "userEmail=***" in ligne["message"]
+    assert "/api/v1/carte/etude?" in ligne["message"], "le chemin reste diagnosticable"
+
+
+def test_nfr05_le_masquage_vaut_pour_la_trace_et_les_extra() -> None:
+    """Une exception httpx cite l'URL appelée ; un `extra` peut en citer une aussi."""
+    try:
+        raise RuntimeError("échec pour https://annuaire.test/members?search=a.b%40etic-insa.com")
+    except RuntimeError:
+        import sys
+
+        enregistrement = logging.LogRecord(
+            "eticdocs.essai", logging.ERROR, __file__, 1, "echec", (), sys.exc_info()
+        )
+    enregistrement.url = "https://annuaire.test/members?search=c.d%40etic-insa.com&limit=10"
+    charge = json.loads(JsonFormatter().format(enregistrement))
+
+    serialisee = json.dumps(charge)
+    assert "a.b%40" not in serialisee
+    assert "c.d%40" not in serialisee
+    assert charge["url"] == "https://annuaire.test/members?search=***&limit=***"
+
+
+def test_nfr05_la_configuration_route_le_log_d_acces_d_uvicorn_vers_le_masquage(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Bout en bout : c'est `configure_logging` — appelée par `create_app()`, donc en local comme
+    dans l'image — qui fait passer `uvicorn.access` par le formatter JSON. Sans elle, uvicorn
+    garderait son propre handler texte et le masquage ne s'appliquerait pas."""
+    racine = logging.getLogger()
+    handlers, niveau = list(racine.handlers), racine.level
+    niveaux_tiers = {nom: logging.getLogger(nom).level for nom in ("httpx", "httpcore")}
+    acces = logging.getLogger("uvicorn.access")
+    handlers_acces, propagation_acces = list(acces.handlers), acces.propagate
+    # Ce qu'uvicorn installe avant d'appeler la fabrique : un handler texte sur son logger.
+    acces.addHandler(logging.StreamHandler())
+    acces.propagate = False
+    try:
+        configure_logging("INFO")
+        acces.info(
+            _FORMAT_ACCES_UVICORN, "203.0.113.7:51234", "GET", _CHEMIN_CALLBACK_SSO, "1.1", 302
+        )
+        acces.info(_FORMAT_ACCES_UVICORN, "203.0.113.7:51234", "GET", _CHEMIN_CARTE, "1.1", 200)
+        logging.getLogger("httpx").info(
+            "HTTP Request: %s %s", "GET", "https://annuaire.test/members?search=e.f%40etic-insa.com"
+        )
+    finally:
+        racine.handlers[:] = handlers
+        racine.setLevel(niveau)
+        for nom, niveau_tiers in niveaux_tiers.items():
+            logging.getLogger(nom).setLevel(niveau_tiers)
+        acces.handlers[:] = handlers_acces
+        acces.propagate = propagation_acces
+
+    sortie = capsys.readouterr()
+    lignes = [json.loads(ligne) for ligne in sortie.out.splitlines() if ligne.strip()]
+    assert [ligne["logger"] for ligne in lignes] == ["uvicorn.access", "uvicorn.access"]
+    tout = sortie.out + sortie.err
+    for valeur in ("code-sso-secret", "etat-sso-secret", "prenom.nom", "e.f%40"):
+        assert valeur not in tout

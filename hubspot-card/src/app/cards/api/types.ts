@@ -6,18 +6,28 @@
  * qu'une UI Extension est compilee separement du backend et ne peut pas deriver ses types de
  * l'OpenAPI comme le fait l'admin web (ARCHITECTURE.md §8).
  *
- * **Un miroir derive.** C'est arrive, et aucune suite ne l'a signale : la carte lisait des champs
- * que l'API n'a jamais servis. Le garde-fou est cote backend, `tests/test_contrat_carte.py` :
- * il echoue si un champ decrit ici disparait du contrat. Toute modification de ce fichier va
- * donc **de pair** avec ce test, dans le meme commit.
+ * **Un miroir derive.** C'est arrive deux fois sans qu'aucune suite ne le signale : la carte a lu
+ * des champs que l'API n'a jamais servis, puis ignore `lien_admin`, servi et declare. Le garde-fou
+ * est cote backend, `tests/test_contrat_carte.py` : il **lit ce fichier**, `client.ts` et
+ * `components/erreurs.tsx`, et confronte chaque champ (presence, nullabilite, type de base, valeurs
+ * d'un enum), chaque route, parametre et corps, et chaque code d'erreur au contrat servi. Il
+ * echoue aussi sur un champ declare ici et lu nulle part, et sur un champ servi mais absent d'ici :
+ * les schemas de la carte (`backend/app/schemas/carte.py`) ne servent **que** ce qu'elle lit.
  *
- * Regle de lecture appliquee partout dans la carte : **tout champ est lu defensivement**. Un
- * champ absent ou nul degrade l'affichage (mention « non renseigne », section vide explicite),
- * il ne casse jamais le rendu — NFR-06 exige un etat degrade lisible, jamais un ecran vide.
+ * Les champs sont donc declares tels que le backend les garantit : obligatoires s'il les sert
+ * toujours, `| null` s'il peut les rendre nuls — un `null` degrade l'affichage (section vide
+ * explicite, mention « jamais synchronise »), il ne casse jamais le rendu (NFR-06).
+ *
+ * Les valeurs controlees arrivent avec leur libelle redige par le serveur (`*_libelle`) : la
+ * carte n'a aucune table de traduction a tenir, et n'affiche jamais un code brut.
  */
 
-/** Codes d'erreur metier stables du backend (ARCHITECTURE.md §3.3). */
+/**
+ * Codes d'erreur stables du backend (ARCHITECTURE.md §3.3). Tous ont un traitement dans
+ * `components/erreurs.tsx` : un ecran dedie, ou un repli generique declare.
+ */
 export const CODE_ACCOUNT_LINK_REQUIRED = 'account_link_required';
+export const CODE_ACCOUNT_LINK_STALE = 'account_link_stale';
 export const CODE_ACCOUNT_DISABLED = 'account_disabled';
 export const CODE_ACCOUNT_ALUMNI = 'account_alumni';
 export const CODE_INVALID_DEAL_NAME = 'invalid_deal_name';
@@ -33,6 +43,13 @@ export const CODE_FORBIDDEN = 'forbidden';
 export const CODE_UNAUTHENTICATED = 'unauthenticated';
 export const CODE_NOT_IMPLEMENTED = 'not_implemented';
 export const CODE_NOT_FOUND = 'not_found';
+export const CODE_CONFLICT = 'conflict';
+export const CODE_INVALID_REQUEST = 'invalid_request';
+export const CODE_VALIDATION_ERROR = 'validation_error';
+export const CODE_JSON_SCHEMA_INVALID = 'json_schema_invalid';
+export const CODE_INVALID_STATUS_TRANSITION = 'invalid_status_transition';
+export const CODE_PAYLOAD_TOO_LARGE = 'payload_too_large';
+export const CODE_INTERNAL_ERROR = 'internal_error';
 /** Code local : la reponse n'a pas pu etre lue (reseau, JSON invalide, proxy HubSpot). */
 export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';
 
@@ -46,108 +63,117 @@ export interface EnveloppeErreur {
 }
 
 /**
- * Fraicheur du JSON d'etude (`FraicheurOut`, MET-08/MET-10), affichee par HUB-04.
- * `sync_source` vaut `hubspot` ou `admin` (ARCHITECTURE.md §3.6, SYNC_SOURCES).
+ * Fraicheur du JSON d'etude (`FraicheurCarteOut`, MET-08), affichee par HUB-04 : date **et**
+ * provenance, celle-ci deja redigee par le serveur (« HubSpot », « Saisie dans l'admin »).
  */
 export interface Fraicheur {
-  sync_at?: string | null;
-  sync_source?: string | null;
-  age_secondes?: number | null;
-  /** `true` si l'age depasse le seuil de fraicheur applique (MET-10). */
-  perimee?: boolean | null;
+  sync_at: string;
+  sync_source_libelle: string;
 }
 
-/** Etude rattachee a la transaction (`EtudeOut`). */
+/** Etude rattachee a la transaction (`EtudeCarteOut`). */
 export interface EtudeCarte {
-  /** Identifiant interne ETIC Docs — cible du lien profond HUB-05. */
-  id: number | string;
   /** Identifiant derive du nom et du type de contrat (§5.1.1) : `3732`, `4117`, `41171`. */
-  numero?: string | null;
-  hubspot_deal_id?: string | null;
-  /** `CE` (convention d'etude), `CC` (convention cadre) ou `BC` (bon de commande). */
-  type_contrat?: string | null;
+  numero: string;
 }
 
-/** Personne du bloc Personnes du JSON d'etude (`Personne`, MET-11, NFR-05). */
+/** Intervenant du bloc Personnes du JSON d'etude (`IntervenantCarteOut`, MET-11, NFR-05). */
 export interface PersonneEtude {
   /**
    * **Seul champ servi**, et c'est voulu : ETIC Docs ne replique pas les fiches CRM
    * (DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section HUB-03.
    */
-  hubspot_contact_id?: string | null;
-}
-
-/** Bloc Personnes du JSON d'etude (`Personnes`, §5.4.5). */
-export interface PersonnesEtude {
-  intervenants?: PersonneEtude[] | null;
-  clients?: PersonneEtude[] | null;
+  hubspot_contact_id: string;
 }
 
 /**
- * JSON d'etude (`EtudeJsonV1`) — la carte n'en lit que ce qu'elle affiche.
- * Le reste du payload existe cote serveur et n'a pas a etre decrit ici.
+ * Ce que la carte lit du JSON d'etude (`JsonEtudeCarteOut`) : sa fraicheur et ses intervenants.
+ *
+ * Un JSON non conforme au schema ne fait pas echouer la carte : le serveur n'y relit que les
+ * intervenants qui portent un identifiant de contact lisible (eventuellement aucun), et la
+ * non-conformite se corrige dans l'admin, qui la signale.
  */
-export interface PayloadEtude {
-  personnes?: PersonnesEtude | null;
-}
-
-/** Ligne de JSON d'etude servie par l'API (`EtudeJsonOut`). */
 export interface JsonEtude {
-  payload?: PayloadEtude | null;
-  fraicheur?: Fraicheur | null;
+  fraicheur: Fraicheur;
+  intervenants: PersonneEtude[];
 }
 
 /**
- * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceOut`, §5.1.1) :
- * identifiant en double, transaction renommee, type de contrat contradictoire. Le `message`
- * est redige par le serveur et dit quoi corriger DANS HUBSPOT — ETIC Docs ne renumerote jamais.
+ * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceCarteOut`, §5.1.1) :
+ * identifiant en double, transaction renommee, type de contrat contradictoire. Titre et
+ * `message` sont rediges par le serveur ; le message dit quoi corriger DANS HUBSPOT — ETIC Docs
+ * ne renumerote jamais de lui-meme.
  */
 export interface Incoherence {
   id: number;
-  nature?: string | null;
-  message?: string | null;
+  nature_libelle: string;
+  message: string;
 }
 
-/** Reponse de `GET /api/v1/carte/contexte?hubspot_deal_id=` (`CarteContexteOut`). */
+/**
+ * Correction proposee sous le bandeau d'incoherence (`CorrectionOut`, §5.1.1) : HubSpot est
+ * juste, l'etude le suit. Le serveur redige le libelle du bouton, et `POST /carte/corriger`
+ * recalcule puis applique la correction : la carte n'en connait que le libelle.
+ */
+export interface CorrectionCarte {
+  libelle: string;
+}
+
+/**
+ * Contexte de la carte (`CarteContexteOut`) : reponse de `GET /api/v1/carte/contexte` **et** de
+ * chaque ecriture de la carte (creation, resynchronisation, correction), appliquee telle quelle.
+ */
 export interface ContexteCarte {
-  hubspot_deal_id?: string | null;
   /** `null` : la transaction n'est associee a aucune etude ETIC Docs (HUB-06). */
-  etude?: EtudeCarte | null;
+  etude: EtudeCarte | null;
   /** `null` : l'etude n'a pas encore de JSON, ou il n'y a pas d'etude. */
-  json_etude?: JsonEtude | null;
-  lien_admin?: string | null;
+  json_etude: JsonEtude | null;
+  /**
+   * Lien profond vers l'etude dans l'admin (HUB-05), construit par le serveur depuis
+   * `ADMIN_BASE_URL` : la carte ne connait pas le domaine de l'admin. Servi aux seuls comptes
+   * `eticdocs.manage` (AUTH-08) ; `null` sinon, et sans etude.
+   */
+  lien_admin: string | null;
   /**
    * Droits du compte ETIC Members associe (AUTH-06). Sert UNIQUEMENT a masquer les actions
-   * d'ecriture : le serveur fait autorite (ARCHITECTURE.md §5.1). Absent => aucune action
-   * d'ecriture affichee (defaut ferme).
+   * d'ecriture : le serveur fait autorite (ARCHITECTURE.md §5.1).
    */
-  permissions?: string[] | null;
+  permissions: string[];
   /**
    * Incoherences ouvertes (§5.1.1). Liste non vide => bandeau d'erreur et actions d'ecriture
    * desactivees ; la consultation reste possible.
    */
-  incoherences?: Incoherence[] | null;
-  /** Message d'etat vide, a afficher tel quel quand `etude` est `null` (HUB-06). */
-  message?: string | null;
+  incoherences: Incoherence[];
+  /**
+   * Correction proposee pour lever les incoherences depuis la carte, servie aux seuls comptes
+   * `eticdocs.write`. `null` => aucune.
+   */
+  correction: CorrectionCarte | null;
+  /**
+   * Documents deja repartis par section (HUB-01, HUB-02), embarques pour que l'ouverture de la
+   * carte tienne en UN aller-retour. Listes vides sans etude.
+   */
+  documents: DocumentsCarte;
 }
 
 /** Statut de document (DATA-03, valeurs stockees en ASCII sans accent). */
 export type StatutDocument = 'brouillon' | 'envoye' | 'signe';
 
-/** Document reference dans ETIC Docs (`DocumentOut` ; INT-04 : le fichier vit sur le Drive). */
+/** Document reference dans ETIC Docs (`DocumentCarteOut` ; INT-04 : le fichier vit sur le Drive). */
 export interface DocumentCarte {
-  id: number | string;
-  nom_fichier?: string | null;
+  id: number;
+  nom_fichier: string;
   /** Code du type : CE, CC, BC, FA, FI, FS… (MET-04). */
-  type_code?: string | null;
-  statut?: StatutDocument | string | null;
-  /** Lien d'ouverture Drive (INT-04). `null` => pas de lien affiche, pas d'erreur. */
-  lien_drive?: string | null;
-  etude_numero?: string | null;
+  type_code: string;
+  /** Lu pour la couleur de l'etiquette ; le texte affiche est `statut_libelle`. */
+  statut: StatutDocument;
+  statut_libelle: string;
+  /** Lien d'ouverture Drive (INT-04), deduit par le serveur de l'identifiant du fichier. */
+  lien_drive: string;
 }
 
 /**
- * Reponse de `GET /api/v1/carte/documents` (`CarteDocumentsOut`).
+ * Documents de la transaction (`CarteDocumentsOut`), champ `documents` du contexte.
  *
  * **La repartition par famille est faite par le serveur**, a partir du referentiel des types
  * (DATABASE.md §4.3) : la carte n'applique aucune heuristique sur le nom de fichier. Section
@@ -155,23 +181,14 @@ export interface DocumentCarte {
  * `tresorerie` (HUB-02).
  */
 export interface DocumentsCarte {
-  contractuels?: DocumentCarte[] | null;
-  tresorerie?: DocumentCarte[] | null;
-  autres?: DocumentCarte[] | null;
-  total?: number | null;
-  message?: string | null;
-}
-
-/** Reponse de `POST /api/v1/carte/resynchroniser` (`EtudeJsonOut`, HUB-04, MET-09). */
-export type ResultatResynchronisation = JsonEtude;
-
-/** Reponse de `POST /api/v1/carte/etudes` (`EtudeOut`, §5.1.1). */
-export type EtudeCreee = EtudeCarte;
-
-/**
- * Reponse de `POST /api/v1/carte/liaison/demarrer` (`CarteLiageOut`, AUTH-05).
- * L'URL porte un jeton a usage unique : elle est nominative et perissable, jamais mise en dur.
- */
-export interface LiageCarte {
-  url_liage?: string | null;
+  contractuels: DocumentCarte[];
+  tresorerie: DocumentCarte[];
+  autres: DocumentCarte[];
+  /** Nombre de documents references pour l'etude, avant la limite d'affichage. */
+  total: number;
+  /**
+   * `true` : les listes ne portent que les documents les plus recents, pas les `total`. La carte
+   * le signale et renvoie vers l'admin plutot que de presenter une liste coupee comme complete.
+   */
+  tronque: boolean;
 }

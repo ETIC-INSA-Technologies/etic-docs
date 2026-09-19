@@ -63,7 +63,7 @@ VARIABLES: Final[dict[str, str]] = {
     "ADMIN_BASE_URL": "https://docs.test",
     "CORS_ORIGINS": "http://localhost:5173",
     "ETIC_MEMBERS_API": BASE_ETIC_MEMBERS,
-    "ETIC_MEMBERS_AUTHORIZE_URL": "https://admin.members.test/authorize",
+    "ETIC_MEMBERS_AUTHORIZE_URL": "https://auth.members.test/api/v1/auth/sso/authorize",
     "ETIC_APP_CODE": "eticdocs",
     "ETIC_APP_SECRET": "application-secret-de-la-suite-de-tests",
     "HUBSPOT_APP_SECRET": SECRET_HUBSPOT,

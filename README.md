@@ -8,40 +8,41 @@ métadonnées et le **JSON d'étude**.
 
 ---
 
-## ⚠ État du dépôt — socle du Lot 1, à recetter
+## ⚠ État du dépôt — Lot 1 livré, à recetter ; Lot 2 cadré, à implémenter
 
-`ARCHITECTURE.md` §1 fait foi. En résumé :
+`ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) est livré. Le Lot 2 — documents d'étude et
+documents intervenants, leur génération, analyse du phasage technique par Claude — est cadré par
+`CAHIER_DES_CHARGES.md` §3.2 et reste **à implémenter**. Le Lot 3 — signature LiveConsent,
+trésorerie, automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que
+les contraintes d'extensibilité (§3.4). État du Lot 1 en résumé :
 
 | Ce qui est **réel et testé** | Ce qui **reste** |
 |---|---|
-| Configuration, base, migrations (exercées sur PostgreSQL), seed, journalisation structurée | **Aucun stub** : plus aucun endpoint ne répond `501` |
-| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | La **recette de bout en bout** (`CAHIER_DES_CHARGES.md` §13.2) sur le portail HubSpot et le Drive réels : les six étapes sont couvertes par des tests, ce qui n'est pas la même chose que d'avoir été jouées |
+| Configuration, base, migrations (exercées sur PostgreSQL 18 à chaque CI : `upgrade`, `downgrade`, `upgrade`), seed, journalisation structurée | **Aucun stub** : plus aucun endpoint ne répond `501` |
+| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | La **recette de bout en bout** (`CAHIER_DES_CHARGES.md` §13.2) sur le portail HubSpot et le Drive réels : ses étapes sont couvertes par des tests, ce qui n'est pas la même chose que d'avoir été jouées |
 | Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Le **compte rendu du test de restauration** (DEP-03), qui demande un dump réel |
-| Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | L'exercice **automatisé** des migrations : elles ont été jouées à la main sur PostgreSQL, mais la suite crée le schéma par `create_all` sur SQLite |
+| Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | La vérification des droits du journal d'audit **sur ETIC Data même** (`\dp evenements_audit`) : la CI l'exerce sur une base jetable provisionnée à l'identique, pas sur la production |
 | Création d'une étude CE / CC / BC depuis la carte ou l'admin, incohérences étude ↔ transaction (§5.1.1) ; identifiant d'étude (MET-13/14/15), rôles HubSpot (MET-03), statuts (DATA-03), audit (NFR-04) | |
 | Schéma du JSON d'étude (MET-06/07/11), paramètres (ADM-04), export (MET-12) | |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
-donnée inventée, et il cite la question `§15` qui le justifie. Tout point non livré porte un
-marqueur grep-able citant son exigence :
+donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
+grep-able `TODO(Lot 2|3 — <exigence>, §<section>)` :
 
 ```bash
-grep -rn "TODO(Lot 1" backend/ frontend/ hubspot-card/
 grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/
+grep -rn "TODO(Lot 3" backend/ frontend/ hubspot-card/
 ```
 
-**Huit questions restent à trancher** (`CAHIER_DES_CHARGES.md` §15) : contenu des sections
-trésorerie et intervenants (§15.2), statut des documents importés (§15.3), comportement de la carte
-sans compte ETIC Members (§15.4), répartition champ par champ du JSON entre synchronisé et saisi
-(§15.5), resynchronisation périodique (§15.7), valeurs par défaut des taux (§15.8), rétention et
-archivage (§15.9), objectifs de performance (§15.10). §15.1 et §15.6 sont tranchées. Tant qu'une
-question n'est pas tranchée, **le code ne la suppose pas** : il rend le point **paramétrable**
-(§15.3), le livre sur son périmètre déjà fixé (§15.5), ou s'arrête et le dit — jamais il ne choisit
-à la place de l'association.
+**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18). Celles
+qui touchent du code déjà livré en fixent l'évolution au Lot 2 : statut choisi obligatoirement à
+l'import (§15.3, ADM-02), taux par défaut dans les paramètres (§15.8, ADM-04), JSON d'étude sans
+saisie, alimenté par HubSpot et par le phasage technique (§15.5, §5.4). La carte bloquée sans compte
+ETIC Members (§15.4) est déjà le comportement livré.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
-`INTEGRATIONS.md` §6 — dont le plus urgent : **où se trouve l'identité de l'utilisateur HubSpot dans
-une requête `hubspot.fetch()`**, et si cette source est couverte par la signature.
+`INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
+service sur le Drive partagé, fiabilité du champ `hubspot_id` d'ETIC Members.
 
 ---
 
@@ -52,10 +53,10 @@ vérité de la colonne de droite qui tranche.
 
 | Document | Ce qu'on y trouve | Autorité |
 |---|---|---|
-| **`CAHIER_DES_CHARGES.md`** | Le **quoi** et le **pourquoi** : besoins, règles métier, exigences numérotées (`AUTH-…`, `MET-…`, `INT-…`, `NFR-…`) et leurs critères d'acceptation, risques, questions ouvertes `§15`. Numérotation `§X.Y` **stable**. | Fonctionnel |
+| **`CAHIER_DES_CHARGES.md`** | Le **quoi** et le **pourquoi** : besoins, règles métier, exigences numérotées (`AUTH-…`, `MET-…`, `INT-…`, `NFR-…`) et leurs critères d'acceptation, risques, découpage en lots, décisions `§15` (toutes tranchées). Numérotation `§X.Y` **stable**. | Fonctionnel |
 | **`ARCHITECTURE.md`** | Le **comment** : couches, conventions, noms de modules, signatures des seams partagés, routes, CI, déploiement. **Contrat contraignant** — renommer un symbole listé impose de mettre ce document à jour dans le même commit. | Technique |
 | **`DATABASE.md`** | Le schéma **effectif** de la base `eticdocs` : tables, colonnes, contraintes, index, ERD, rôles PostgreSQL, revue RGPD. Tenu à jour **dans le même commit** que la migration Alembic correspondante. | Données |
-| **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane. Et la liste des **points à confirmer**. | Intégrations |
+| **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane, Anthropic (Lot 2). Et la liste des **points à confirmer**. | Intégrations |
 | **`README.md`** *(ce fichier)* | Installation, développement, tests, déploiement, **restauration de sauvegarde**, actions de configuration hors dépôt. | Exploitation |
 | `docs/etic-members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
 | `docs/etic-data/README.md` | L'**instance PostgreSQL mutualisée** qui héberge la base `eticdocs` : hôte, rôles, cloisonnement, sauvegardes, restauration. | Base de données (infra) |
@@ -70,7 +71,7 @@ etic-docs/
 ├── hubspot-card/   Projet développeur HubSpot — UI Extension React (fiche Transaction)
 ├── docs/           Références externes non modifiées — etic-members/ · etic-data/
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
-└── .github/workflows/   CI — quatre jobs bloquants
+└── .github/             CI — six jobs bloquants (workflows/ci.yml, scripts/)
 ```
 
 ---
@@ -101,6 +102,8 @@ $EDITOR .env          # remplacer TOUTES les valeurs CHANGEME_…
                       # ET, section 2, basculer DATABASE_URL / DATABASE_URL_OWNER
                       # sur les lignes « DEV » (hôte `postgres`) : les valeurs
                       # actives visent ETIC Data, l'instance de production
+                      # ET, sur un poste, APP_ENV=dev et `,http://localhost:5173`
+                      # ajouté à CORS_ORIGINS (le fichier vise la production)
 
 # 2. Démarrage de la stack, base incluse (migrations et seed joués par le conteneur api)
 docker compose --profile dev up -d --build
@@ -297,15 +300,57 @@ Contrôles de la CI, à rejouer localement avant de pousser :
 ```bash
 ruff check backend && ruff format --check backend
 cd backend && pytest -n auto
-cd frontend && npm run gen:api && git diff --exit-code && npx tsc -b && npx oxlint
+cd frontend && npm run gen:api && git diff --exit-code
+cd frontend && npx oxlint && npm test && npm run build
 pip-audit --strict && (cd frontend && npm audit --audit-level=high)
 ```
 
-**La CI a quatre jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02) : backend
-(ruff + pytest), contrat d'API (`openapi.gen.ts` + `tsc -b`), vulnérabilités
-(`pip-audit` + `npm audit --audit-level=high`), frontend (`oxlint` + `tsc -b`). Aucune exception
-n'est configurée ; toute exception future doit être justifiée en commentaire par son
+**La CI a six jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
+qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :
+
+| Contrôle (nom exact) | Ce qu'il vérifie |
+|---|---|
+| `1 · Backend (ruff + pytest)` | `ruff check`, `ruff format --check`, `pytest -n auto` |
+| `2 · Contrat d'API (openapi.gen.ts + tsc)` | `openapi.gen.ts` régénéré identique au fichier commité ; le front est compilé contre lui par le `tsc -b` du job 4 (le nom du contrôle est resté) |
+| `3 · Vulnérabilités (pip-audit + npm audit)` | `pip-audit --strict` sur l'arbre résolu, `npm audit --audit-level=high` (front et carte) |
+| `3 bis · Carte HubSpot (eslint + tsc)` | lint, types et format de la carte |
+| `4 · Frontend (oxlint + vitest + build)` | `oxlint`, `vitest`, `npm run build` (`tsc -b` + `vite build`, comme l'image) |
+| `5 · Migrations PostgreSQL (upgrade + downgrade)` | sur `postgres:18` provisionné comme ETIC Data : `upgrade head`, contraintes et index de `0001`, refus d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` pour `eticdocs_app`, seed idempotent, `downgrade base`, `upgrade head` |
+
+Renommer un job renomme son contrôle : l'ancien nom, resté obligatoire, bloquerait toute fusion.
+Aucune exception n'est configurée ; toute exception future doit être justifiée en commentaire par son
 **atteignabilité** — un scan qu'on peut ignorer n'est pas un scan.
+
+---
+
+## Dépendances — ce que l'audit couvre, et ce qu'il ne couvre pas
+
+| Composant | Verrouillage | L'arbre audité est-il l'arbre livré ? |
+|---|---|---|
+| Front admin | `frontend/package-lock.json` commité ; `npm ci` en CI **et** dans `frontend/Dockerfile` | **Oui** : `npm ci` refuse de résoudre autre chose que le lockfile |
+| Carte HubSpot | `hubspot-card/src/app/cards/package-lock.json` commité | **Oui** en CI ; à l'upload (`hs project upload`), c'est la plateforme HubSpot qui installe et construit |
+| Backend | **Aucun lockfile** : seulement des bornes dans `backend/pyproject.toml` (plancher publié, plafond à la prochaine majeure) | **Non, pas garanti** |
+
+**Le risque, côté backend.** Le job « Vulnérabilités » fige l'environnement qu'il vient d'installer
+(`pip freeze --exclude-editable > requirements-resolues.txt`), l'audite, puis le jette : ce fichier
+est **régénéré à chaque exécution** et n'est commité nulle part. L'image, elle, résout **de son
+côté** au moment du build (`pip install .` dans `backend/Dockerfile`). Toute version publiée entre
+le passage de la CI et le build Dokploy — correctif, régression, voire paquet compromis — part donc
+en production sans que `pip-audit` l'ait vue, et deux builds du même commit peuvent embarquer des
+versions différentes. Les plafonds de majeure bornent l'écart ; ils ne l'annulent pas.
+
+En attendant mieux :
+
+- relancer la CI sur le commit déployé **juste avant** un déploiement, pour que l'audit porte sur
+  une résolution contemporaine du build ;
+- en cas de doute sur une version, comparer ce que l'image a réellement installé
+  (`docker compose exec api pip freeze`) à l'artefact d'audit de la CI.
+
+L'option qui ferme le risque — non retenue à ce jour, c'est une décision d'exploitation : un lockfile
+**commité** (`uv pip compile` ou `pip-compile --generate-hashes`, depuis `pyproject.toml`), consommé
+à la fois par `pip-audit --requirement` et par le `Dockerfile` (`pip install --require-hashes -r …`
+puis `pip install --no-deps .`), et rafraîchi par une PR outillée (Dependabot, Renovate). L'arbre
+audité devient alors, octet pour octet, l'arbre livré.
 
 ---
 
@@ -443,8 +488,10 @@ curl -s http://127.0.0.1:8001/health  # port de diagnostic, boucle locale
 En production, `eticdocs` est sauvegardée **par le service backup d'ETIC Members**, qui couvre
 toute l'instance ETIC Data avec le rôle en lecture seule `etic_backup` : à chaque exécution, un
 `pg_dump -Fc` **par base** plus un `pg_dumpall --globals-only`, chaque artefact vérifié par
-`pg_restore --list` (`docs/etic-data/README.md`). La base `eticdocs` est **déjà** dans son périmètre
-(`BACKUP_DATABASES`). Il n'y a **pas de dispositif parallèle à maintenir**
+`pg_restore --list`, chiffré et déposé dans le bucket S3 `etic-data-backups`
+(`docs/etic-data/README.md`). La base `eticdocs` est **déjà** dans son périmètre : le service
+découvre les bases dans le catalogue de l'instance (`BACKUP_DATABASES=auto`), il n'y a rien à y
+déclarer. Il n'y a **pas de dispositif parallèle à maintenir**
 (`CAHIER_DES_CHARGES.md` §10.1) : le service `backup` de cette stack **ne démarre pas** en
 production (profil `dev`).
 
@@ -454,7 +501,10 @@ s'exécutent dans ce mode ; `docker compose run … backup` active le profil `de
 
 Pour la **production**, on ne passe pas par ce conteneur : les dumps sont ceux d'ETIC Members, et la
 restauration est une opération d'administration sur ETIC Data, avec le superutilisateur
-`etic_admin` (`docs/etic-data/README.md` — « Sauvegardes ») :
+`etic_admin`. Les artefacts vivent **chiffrés dans le bucket** : on les récupère depuis le conteneur
+`backup` d'ETIC Members (`python -m app.maintenance.restore --list`, puis `--pull <artefact>` pour
+un fichier déchiffré et vérifié), selon `docs/etic-data/README.md` — « Sauvegardes », qui fait foi.
+Un artefact récupéré se restaure ainsi :
 
 ```bash
 pg_restore -h etic-data-cb7s2d -U etic_admin -d eticdocs --clean --if-exists \
@@ -601,18 +651,20 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 |---|---|---|---|
 | 1 | Déclarer l'application satellite `eticdocs` | Admin ETIC Members → Applications (`eticmembers.access.manage`) | `ETIC_APP_CODE`, `ETIC_APP_SECRET` **(affiché une seule fois)** |
 | 2 | Activer le SSO et déclarer la `redirect_uri` **`https://docs.etic-insa.com/api/v1/auth/callback`** — c'est exactement `{ADMIN_BASE_URL}/api/v1/auth/callback`, la valeur construite par `app/api/v1/auth.py` | Idem — comparaison **octet pour octet**, HTTPS obligatoire, ni slash final, ni query, ni fragment | Flux SSO fonctionnel |
-| 3 | Créer les permissions `eticdocs.manage` et `eticdocs.read` et les attribuer | Admin ETIC Members | AUTH-02 |
-| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis tant que le repli par email est dans le code**, `INTEGRATIONS.md` §2.4) et `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06 |
+| 3 | Créer les permissions `eticdocs.read`, `eticdocs.write` et `eticdocs.manage` et les attribuer — cumulatives, un seul niveau par groupe suffit : `read` aux membres qui consultent, `write` aux chargés et responsables commerciaux, `manage` au DSI seul (seul droit qui ouvre l'admin) | Admin ETIC Members | AUTH-02, AUTH-08 |
+| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis tant que le repli par email est dans le code**, `INTEGRATIONS.md` §2.4), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06 |
 | 5 | Créer le projet développeur et l'**app privée** HubSpot, avec les **scopes de lecture seule** listés dans `INTEGRATIONS.md` §1.2 | Compte développeur HubSpot | `HUBSPOT_PRIVATE_APP_TOKEN`, `HUBSPOT_APP_SECRET` |
-| 6 | **Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
+| 6 | ~~**Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature~~ — **établi** (2026-09-06) : query string signée (`userId`, `portalId`, `userEmail`) | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
 | 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
 | 8 | Créer le projet Google Cloud, activer **l'API Drive seule**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
 | 9 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
 | 10 | ~~Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app`~~ — **fait le 2026-08-30 sur ETIC Data** (`docs/etic-data/README.md`, PostgreSQL 18). Reste à **récupérer les deux mots de passe** dans le gestionnaire de secrets | ETIC Data / gestionnaire de secrets | `DATABASE_URL`, `DATABASE_URL_OWNER` |
 | 11 | Créer le **projet Dokploy** ETIC Docs, pointer `docs.etic-insa.com` (DNS) et déclarer les domaines : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** par Traefik | Dokploy / DNS | DEP-01 |
-| 12 | ~~Intégrer la base `eticdocs` au dispositif de sauvegarde~~ — **fait** : `eticdocs` est dans le périmètre du service backup d'ETIC Members (`BACKUP_DATABASES`), qui couvre toute l'instance ETIC Data | ETIC Members / ETIC Data | DEP-03 |
+| 12 | ~~Intégrer la base `eticdocs` au dispositif de sauvegarde~~ — **fait** : `eticdocs` est dans le périmètre du service backup d'ETIC Members, qui découvre toutes les bases de l'instance ETIC Data (`BACKUP_DATABASES=auto`) ; il suffit que `etic_backup` ait `CONNECT` sur la base | ETIC Members / ETIC Data | DEP-03 |
 | 13 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
-| 14 | Déclarer les **quatre jobs de la CI** comme *required status checks* sur `main` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
+| 14 | Déclarer les **six jobs de la CI** comme *required status checks* sur `main`, sous leur nom exact (tableau de la section « Tests ») : `1 · Backend (ruff + pytest)`, `2 · Contrat d'API (openapi.gen.ts + tsc)`, `3 · Vulnérabilités (pip-audit + npm audit)`, `3 bis · Carte HubSpot (eslint + tsc)`, `4 · Frontend (oxlint + vitest + build)`, `5 · Migrations PostgreSQL (upgrade + downgrade)` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
+| 15 | Mettre à jour **`ETIC_MEMBERS_AUTHORIZE_URL`** dans l'environnement déployé : `https://auth.etic-insa.com/api/v1/auth/sso/authorize`, **avant** le déploiement d'ETIC Members 2.0 (contrat `AUTHENTICATION.md` 2.0.0 : l'ancienne page `https://admin.etic-insa.com/authorize` est supprimée, la connexion est cassée sans cette mise à jour) | Dokploy → variables d'environnement de `api` | SSO fonctionnel avec ETIC Members 2.0 |
+| 16 | Après toute **rotation du secret** de `eticdocs` dans ETIC Members : reporter le nouveau `ETIC_APP_SECRET` et redéployer **sous 24 h** (l'ancien secret cesse d'être accepté ensuite) — **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » | Dokploy → variables d'environnement de `api` | Aucune coupure à la rotation |
 
 ---
 
@@ -628,5 +680,5 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 - **Les commentaires expliquent le *pourquoi***, surtout devant un contournement ou un compromis
   assumé. Le *quoi* se lit dans le code.
 - **Aucune information manquante n'est supposée** (`CAHIER_DES_CHARGES.md` §1.1). En cas de doute :
-  un `TODO(Lot 1 — …, §…)`, un `501`, ou une mention « à confirmer » dans le document concerné —
+  un `TODO(Lot 2|3 — <exigence>, §…)`, un `501`, ou une mention « à confirmer » dans le document concerné —
   jamais une valeur inventée.

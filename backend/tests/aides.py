@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import hashlib
 import hmac
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 import app as paquet_application
@@ -30,22 +32,52 @@ RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
 # --- Signature v3 HubSpot (AUTH-03) -----------------------------------------------------
 
 
+#: Encodages que HubSpot décode dans l'URI avant de signer (documentation éditeur
+#: « Validating requests », v3), recopiés de la documentation et non du backend.
+_DECODES_PAR_HUBSPOT: tuple[tuple[str, str], ...] = (
+    ("%3A", ":"),
+    ("%2F", "/"),
+    ("%3F", "?"),
+    ("%40", "@"),
+    ("%21", "!"),
+    ("%24", "$"),
+    ("%27", "'"),
+    ("%28", "("),
+    ("%29", ")"),
+    ("%2A", "*"),
+    ("%2C", ","),
+    ("%3B", ";"),
+)
+
+
+def uri_comme_hubspot(uri: str) -> str:
+    """URI telle que HubSpot la signe : les douze encodages de la documentation décodés,
+    en majuscules comme en minuscules. Aucun remplacement ne produit de `%` : l'ordre des
+    remplacements est donc sans effet."""
+    for encode, caractere in _DECODES_PAR_HUBSPOT:
+        uri = uri.replace(encode, caractere).replace(encode.lower(), caractere)
+    return uri
+
+
 def signer_v3(*, methode: str, uri: str, corps: bytes, horodatage: str, secret: str) -> str:
-    """`base64(HMAC-SHA256(secret, methode + uri + corps + horodatage))`.
+    """`base64(HMAC-SHA256(secret, methode + uri + corps + horodatage))`, **comme HubSpot** :
+    `uri` est l'URI émise, décodée ici (`uri_comme_hubspot`) avant d'être signée.
 
     Réimplémenté ici à partir du **contrat** (`ARCHITECTURE.md` §5.2) plutôt qu'importé de
     `app.auth.hubspot_signature` : un test qui signerait avec le code qu'il vérifie
-    passerait encore si les deux dérivaient ensemble.
+    passerait encore si les deux dérivaient ensemble. Le décodage en fait partie — l'omettre
+    des deux côtés rendait la suite aveugle à l'erreur qui faisait refuser toute la carte.
     """
-    base = methode.upper().encode() + uri.encode() + corps + horodatage.encode()
+    base = methode.upper().encode() + uri_comme_hubspot(uri).encode() + corps + horodatage.encode()
     return base64.b64encode(hmac.new(secret.encode(), base, hashlib.sha256).digest()).decode()
 
 
 def chemin_avec_params(chemin: str, **params: str | None) -> str:
     """Chemin + query string, encodés **une seule fois**.
 
-    La signature v3 porte sur l'URI telle qu'elle part sur le réseau : construire l'URL et la
-    chaîne signée depuis la même fonction est ce qui garantit qu'elles ne divergent pas.
+    La signature v3 porte sur l'URI telle qu'elle part sur le réseau (au décodage de HubSpot
+    près, appliqué par `signer_v3`) : construire l'URL et la chaîne signée depuis la même
+    fonction est ce qui garantit qu'elles ne divergent pas.
     """
     query = urlencode({cle: valeur for cle, valeur in params.items() if valeur is not None})
     return f"{chemin}?{query}" if query else chemin
@@ -86,6 +118,21 @@ def base_contient(motif: str) -> bool:
 
 
 # --- Vérification « par recherche dans le code » (MET-03) -------------------------------
+# Plusieurs fichiers de test balayent tout `app/` : sources et arbres sont mis en cache pour la
+# session (le code ne change pas pendant qu'elle tourne), chaque module n'est lu et analysé
+# qu'une fois. Les arbres sont **partagés** : un test les parcourt, il ne les modifie jamais.
+
+
+@functools.cache
+def source(chemin: Path) -> str:
+    """Texte d'un module, lu une seule fois par session."""
+    return chemin.read_text(encoding="utf-8")
+
+
+@functools.cache
+def arbre_ast(chemin: Path) -> ast.Module:
+    """Arbre syntaxique d'un module, analysé une seule fois par session — en lecture seule."""
+    return ast.parse(source(chemin), filename=str(chemin))
 
 
 def _identifiants_docstrings(arbre: ast.AST) -> set[int]:
@@ -112,7 +159,7 @@ def litteraux_operants(chemin: Path) -> list[str]:
     *manipule* hors du module de mapping est un bug MET-03. L'analyse AST est ce qui permet
     de distinguer les deux, là où un `grep` confondrait tout.
     """
-    arbre = ast.parse(chemin.read_text(encoding="utf-8"))
+    arbre = arbre_ast(chemin)
     docstrings = _identifiants_docstrings(arbre)
     return [
         noeud.value
@@ -123,9 +170,33 @@ def litteraux_operants(chemin: Path) -> list[str]:
     ]
 
 
-def modules_applicatifs() -> list[Path]:
+@functools.cache
+def modules_applicatifs() -> tuple[Path, ...]:
     """Tous les modules Python de `app/`, triés — l'ordre rend les échecs reproductibles."""
-    return sorted(RACINE_APP.rglob("*.py"))
+    return tuple(sorted(RACINE_APP.rglob("*.py")))
+
+
+# --- Coût en requêtes -------------------------------------------------------------------
+
+
+@contextmanager
+def requetes_sql() -> Iterator[list[str]]:
+    """Requêtes SQL émises dans le bloc, dans l'ordre — pour chiffrer le coût d'un chemin.
+
+    Écoute le moteur de l'application : la session du test et celles des requêtes HTTP
+    passent toutes par lui. Un test compare des **décomptes** ou cherche un motif (`SELECT`
+    après un `flush`), jamais un texte SQL complet, qui changerait avec SQLAlchemy.
+    """
+    requetes: list[str] = []
+
+    def _noter(_connexion: Any, _curseur: Any, instruction: str, *_args: Any) -> None:
+        requetes.append(instruction)
+
+    event.listen(engine, "before_cursor_execute", _noter)
+    try:
+        yield requetes
+    finally:
+        event.remove(engine, "before_cursor_execute", _noter)
 
 
 # --- Confort ----------------------------------------------------------------------------

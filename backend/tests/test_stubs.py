@@ -5,8 +5,8 @@ endpoint à répondre `501`, est livrée. Ce fichier reste la garantie exécutab
 pour la suite — le Lot 2 en réintroduira :
 
 - un stub répond `501 not_implemented`, **jamais** `200` avec une donnée inventée ;
-- il porte un marqueur `TODO(Lot 1|2` **citant la question §15** qui le justifie ;
-- ses `details` citent une section ouverte, jamais un code d'exigence, qui finirait affiché.
+- il porte un marqueur `TODO(Lot 2|3 — <exigence>, §<section>)` **citant l'exigence** qu'il porte ;
+- ses `details` citent une section, jamais un code d'exigence, qui finirait affiché.
 
 **L'inventaire n'est pas écrit à la main** : il est dérivé du code par analyse AST. Tout appel à
 `not_implemented()` dans `app/services/` est un stub, qu'il ait été déclaré ici ou non.
@@ -15,14 +15,18 @@ pour la suite — le Lot 2 en réintroduira :
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from app.core.errors import not_implemented
-from tests.aides import RACINE_APP
+from tests.aides import RACINE_APP, arbre_ast, source
 
 #: Modules de service portant **délibérément** un stub. Vide : le Lot 1 est entièrement livré.
 #: Ajouter un stub sans l'y déclarer, ou livrer un stub sans l'en retirer, fait échouer la suite.
 MODULES_STUB_DECLARES: frozenset[str] = frozenset()
+
+#: Marqueur d'un stub : lot à venir et identifiant d'exigence (`ADM-02`, `MET-10`…).
+MARQUEUR_AVEC_EXIGENCE = re.compile(r"TODO\(Lot [23] — [^)]*\b[A-Z]{2,4}-\d{2}\b")
 
 
 def _modules_avec_stub() -> dict[str, list[int]]:
@@ -33,10 +37,9 @@ def _modules_avec_stub() -> dict[str, list[int]]:
     """
     inventaire: dict[str, list[int]] = {}
     for chemin in sorted((RACINE_APP / "services").glob("*.py")):
-        arbre = ast.parse(chemin.read_text(encoding="utf-8"))
         lignes = [
             noeud.lineno
-            for noeud in ast.walk(arbre)
+            for noeud in ast.walk(arbre_ast(chemin))
             if isinstance(noeud, ast.Call)
             and isinstance(noeud.func, ast.Name)
             and noeud.func.id == "not_implemented"
@@ -51,18 +54,24 @@ def test_l_inventaire_des_stubs_est_celui_du_code() -> None:
     assert set(_modules_avec_stub()) == set(MODULES_STUB_DECLARES)
 
 
-def test_chaque_stub_porte_son_marqueur_et_sa_question_ouverte() -> None:
-    """Marqueur grep-able **citant** une question `§15` — un stub sans arbitrage est un écart."""
+def test_chaque_stub_porte_son_marqueur_et_son_exigence() -> None:
+    """Marqueur grep-able **citant** son exigence — un stub sans exigence est un écart."""
     for module, lignes in _modules_avec_stub().items():
-        texte = (RACINE_APP / "services" / module).read_text(encoding="utf-8")
+        texte = source(RACINE_APP / "services" / module)
         marqueurs = [ligne for ligne in texte.splitlines() if "TODO(Lot" in ligne]
         assert marqueurs, f"{module} : stub sans marqueur (lignes {lignes})"
-        assert any("§15" in ligne for ligne in marqueurs), f"{module} : marqueur sans §15"
+        assert any(map(MARQUEUR_AVEC_EXIGENCE.search, marqueurs)), f"{module} : sans exigence"
+
+
+def test_le_marqueur_exige_un_identifiant_d_exigence() -> None:
+    """La règle est vérifiée même sans stub : un renvoi à une section seule ne suffit pas."""
+    assert MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 2 — ADM-02, §8.2) : statut obligatoire.")
+    assert not MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 3 — §7.4) : formulaire trésorerie.")
 
 
 def test_un_stub_repond_501_sans_donnee() -> None:
     """La forme d'un stub reste celle de §1.1, prête pour le Lot 2."""
-    erreur = not_implemented("Fonction à venir.", section_ouverte="§15.x")
+    erreur = not_implemented("Fonction à venir.", section="§7.3")
 
     assert erreur.http_status == 501
     assert erreur.code == "not_implemented"
@@ -74,4 +83,4 @@ def test_les_marqueurs_hors_backend_restent_grep_ables() -> None:
     racine = Path(RACINE_APP).resolve().parent.parent
     chemin = racine / "frontend" / "src" / "pages" / "ParametresPage.tsx"
     if chemin.is_file():  # dépôt partiel (image backend seule)
-        assert "TODO(Lot 1" in chemin.read_text(encoding="utf-8")
+        assert "TODO(Lot " in chemin.read_text(encoding="utf-8")

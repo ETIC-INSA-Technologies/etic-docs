@@ -1,22 +1,18 @@
 /**
- * Libellés d'affichage des listes contrôlées.
+ * Options des listes déroulantes (filtres et formulaires) des listes contrôlées.
  *
- * La base stocke les valeurs en ASCII SANS ACCENT (`envoye`, `signe`) ;
- * l'affichage accentué relève de l'application (DATABASE.md §2). Ce module est
- * le seul endroit où la traduction a lieu — une valeur ajoutée au `CHECK`
- * côté base se déclare ici, et nulle part ailleurs.
+ * La base stocke les valeurs en ASCII SANS ACCENT (`envoye`, `signe`) ; le
+ * libellé accentué est rédigé par le backend (`backend/app/core/libelles.py`)
+ * et servi à côté de chaque valeur (`statut_libelle`, `nature_libelle`…) :
+ * tableaux et fiches affichent ce champ, jamais une traduction locale.
+ *
+ * Seules les options d'une liste déroulante doivent exister avant toute
+ * réponse de l'API : d'où les tables ci-dessous, et elles seules. Elles
+ * recopient celles du backend MOT POUR MOT — `backend/tests/test_libelles.py`
+ * lit ce fichier et échoue au moindre écart de clé ou de texte.
  */
 import type { TonBadge } from "../components/Badge";
-import type {
-  FamilleDocument,
-  NatureIncoherence,
-  RoleDestinataire,
-  StatutDocument,
-  SyncSource,
-  TypeContrat,
-} from "../types/api";
-
-export const STATUTS_DOCUMENT: StatutDocument[] = ["brouillon", "envoye", "signe"];
+import type { FamilleDocument, RoleDestinataire, StatutDocument, TypeContrat } from "../types/api";
 
 const LIBELLES_STATUT: Record<StatutDocument, string> = {
   brouillon: "Brouillon",
@@ -24,21 +20,23 @@ const LIBELLES_STATUT: Record<StatutDocument, string> = {
   signe: "Signé",
 };
 
+/** Les valeurs, dans l'ordre de leurs libellés : le `Record` impose d'en déclarer chacune. */
+export const STATUTS_DOCUMENT = Object.keys(LIBELLES_STATUT) as StatutDocument[];
+
 const TONS_STATUT: Record<StatutDocument, TonBadge> = {
   brouillon: "neutre",
   envoye: "info",
   signe: "ok",
 };
 
-export function libelleStatut(statut: string): string {
-  return LIBELLES_STATUT[statut as StatutDocument] ?? statut;
+export function libelleStatut(statut: StatutDocument): string {
+  return LIBELLES_STATUT[statut];
 }
 
-export function tonStatut(statut: string): TonBadge {
-  return TONS_STATUT[statut as StatutDocument] ?? "neutre";
+/** Couleur du badge d'un statut : affaire de rendu, elle reste locale. */
+export function tonStatut(statut: StatutDocument): TonBadge {
+  return TONS_STATUT[statut];
 }
-
-export const FAMILLES_DOCUMENT: FamilleDocument[] = ["contractuel", "tresorerie", "autre"];
 
 const LIBELLES_FAMILLE: Record<FamilleDocument, string> = {
   contractuel: "Contractuel",
@@ -46,8 +44,10 @@ const LIBELLES_FAMILLE: Record<FamilleDocument, string> = {
   autre: "Autre",
 };
 
-export function libelleFamille(famille: string): string {
-  return LIBELLES_FAMILLE[famille as FamilleDocument] ?? famille;
+export const FAMILLES_DOCUMENT = Object.keys(LIBELLES_FAMILLE) as FamilleDocument[];
+
+export function libelleFamille(famille: FamilleDocument): string {
+  return LIBELLES_FAMILLE[famille];
 }
 
 /**
@@ -57,13 +57,6 @@ export function libelleFamille(famille: string): string {
  * enverrait des documents contractuels au mauvais contact. La résolution vers
  * les noms internes est le monopole du backend (MET-03).
  */
-export const ROLES_DESTINATAIRE: RoleDestinataire[] = [
-  "client",
-  "intervenant",
-  "signataire",
-  "payeur",
-];
-
 const LIBELLES_ROLE: Record<RoleDestinataire, string> = {
   client: "Client.e",
   intervenant: "Intervenant.e",
@@ -71,56 +64,21 @@ const LIBELLES_ROLE: Record<RoleDestinataire, string> = {
   payeur: "Payeur",
 };
 
-export function libelleRole(role: string): string {
-  return LIBELLES_ROLE[role as RoleDestinataire] ?? role;
+export const ROLES_DESTINATAIRE = Object.keys(LIBELLES_ROLE) as RoleDestinataire[];
+
+export function libelleRole(role: RoleDestinataire): string {
+  return LIBELLES_ROLE[role];
 }
-
-const LIBELLES_SOURCE: Record<SyncSource, string> = {
-  hubspot: "HubSpot",
-  admin: "Saisie admin",
-};
-
-export function libelleSource(source: string): string {
-  return LIBELLES_SOURCE[source as SyncSource] ?? source;
-}
-
-/** Vocabulaire d'action du journal d'audit (DATABASE.md §4.7). */
-const LIBELLES_ACTION: Record<string, string> = {
-  "document.import": "Import de document",
-  "document.statut": "Changement de statut",
-  "json.edition": "Édition du JSON d'étude",
-  "json.resynchronisation": "Resynchronisation du JSON",
-  "type.modification": "Modification du référentiel",
-  "compte.liage": "Liage de compte",
-  "parametre.modification": "Modification de paramètre",
-  "etude.creation": "Création d'étude",
-  "incoherence.detection": "Incohérence détectée",
-  "incoherence.levee": "Incohérence levée",
-};
 
 /** Types de contrat (§5.1.1), libellés tels qu'ils figurent dans HubSpot. */
-export const TYPES_CONTRAT: TypeContrat[] = ["CE", "CC", "BC"];
-
 const LIBELLES_TYPE_CONTRAT: Record<TypeContrat, string> = {
   CE: "Convention d'étude",
   CC: "Convention cadre",
   BC: "Bon de commande",
 };
 
-export function libelleTypeContrat(type: string): string {
-  return LIBELLES_TYPE_CONTRAT[type as TypeContrat] ?? type;
-}
+export const TYPES_CONTRAT = Object.keys(LIBELLES_TYPE_CONTRAT) as TypeContrat[];
 
-const LIBELLES_NATURE_INCOHERENCE: Record<NatureIncoherence, string> = {
-  identifiant_en_double: "Identifiant en double",
-  numero_divergent: "Transaction renommée",
-  type_contradictoire: "Type de contrat contradictoire",
-};
-
-export function libelleNatureIncoherence(nature: string): string {
-  return LIBELLES_NATURE_INCOHERENCE[nature as NatureIncoherence] ?? nature;
-}
-
-export function libelleAction(action: string): string {
-  return LIBELLES_ACTION[action] ?? action;
+export function libelleTypeContrat(type: TypeContrat): string {
+  return LIBELLES_TYPE_CONTRAT[type];
 }

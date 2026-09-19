@@ -20,11 +20,11 @@ import { Button } from "./Button";
  * titre, lui, doit dire que ce n'est ni une panne ni un défaut d'ETIC Docs.
  */
 const TITRES_CORRECTION_HUBSPOT: Record<string, string> = {
-  invalid_deal_name: "Nom de transaction à corriger",
+  invalid_deal_name: "Nom de transaction non conforme",
   invalid_contract_type: "Type de contrat à renseigner",
   contract_type_mismatch: "Type de contrat incohérent",
   study_number_mismatch: "Transaction renommée",
-  study_identifier_taken: "Identifiant déjà attribué",
+  study_identifier_taken: "Identifiant d'étude déjà attribué",
   framework_agreement_unresolved: "Convention cadre introuvable",
 };
 
@@ -37,18 +37,6 @@ interface Presentation {
 
 function presenter(erreur: unknown): Presentation {
   if (erreur instanceof ApiError) {
-    // 501 : le backend annonce honnêtement un stub (ARCHITECTURE.md §1.1).
-    // Ce n'est pas une panne — on l'affiche comme une fonctionnalité à venir.
-    if (erreur.estAVenir) {
-      return {
-        titre: "Fonctionnalité à venir",
-        message:
-          erreur.message ||
-          "Cette fonctionnalité n'est pas encore disponible dans ETIC Docs.",
-        ton: "info",
-        reessayable: false,
-      };
-    }
     const titreHubspot = TITRES_CORRECTION_HUBSPOT[erreur.code];
     if (titreHubspot) {
       return { titre: titreHubspot, message: erreur.message, ton: "danger", reessayable: false };
@@ -58,6 +46,16 @@ function presenter(erreur: unknown): Presentation {
         titre: "Étude déjà créée",
         message: erreur.message,
         ton: "info",
+        reessayable: false,
+      };
+    }
+    // 409 : transition refusée par la machine à états, ou statut modifié entre-temps. Le
+    // message du serveur nomme les statuts en jeu ; réessayer à l'identique échouerait.
+    if (erreur.code === "invalid_status_transition") {
+      return {
+        titre: "Changement de statut refusé",
+        message: erreur.message,
+        ton: "danger",
         reessayable: false,
       };
     }

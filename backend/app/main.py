@@ -8,7 +8,6 @@ tous les endpoints metier. `/health` est monte a la racine (DEP-01).
 from __future__ import annotations
 
 import logging
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Final
@@ -21,7 +20,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
-from app.core.config import Settings, check_startup_configuration, get_settings
+from app.auth.session import DUREE_SESSION_SECONDES, secret_session
+from app.core.config import check_startup_configuration, get_settings
 from app.core.errors import (
     CODE_PAYLOAD_TOO_LARGE,
     AppError,
@@ -30,8 +30,12 @@ from app.core.errors import (
     reponse_erreur,
 )
 from app.core.logging import CorrelationIdMiddleware, configure_logging
-from app.integrations.base import IntegrationError, traduire_en_app_error
-from app.schemas.common import REPONSES_ERREUR, HealthOut
+from app.integrations.base import (
+    IntegrationError,
+    fermer_clients_partages,
+    traduire_en_app_error,
+)
+from app.schemas.common import HealthOut
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +46,21 @@ VERSION_API: Final[str] = "0.1.0"
 
 NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
 
-# Duree de vie du cookie de session. Volontairement courte au regard d'un SSO classique : elle ne
-# porte **aucune** garantie de revocation — celle-ci passe par l'introspection a chaque requete
-# (`ARCHITECTURE.md` §5.1) — elle borne seulement la duree pendant laquelle un poste laisse ouvert
-# reste connecte.
-DUREE_SESSION_SECONDES: Final[int] = 12 * 60 * 60
+# Plafonds de taille du corps de requete (413). Le cas general est du JSON d'administration
+# (JSON d'etude, parametres, balises) : quelques Ko, 1 Mo laisse deux ordres de grandeur de marge.
+# Seul l'import manuel de documents (ADM-02) recoit davantage — les PDF de conventions et de
+# factures d'ETIC restent tres en deca de 25 Mo. Un plafond genereux partout ne serait pas un
+# plafond : n'importe quelle route JSON accepterait alors 25 Mo a parser en memoire.
+TAILLE_MAX_CORPS_OCTETS: Final[int] = 1024 * 1024
+TAILLE_MAX_IMPORT_OCTETS: Final[int] = 25 * 1024 * 1024
+#: Routes `(methode, chemin)` autorisees au plafond d'import. Chemin exact : `redirect_slashes`
+#: renvoie la variante avec slash final sur celle-ci, sans en lire le corps.
+ROUTES_IMPORT: Final[frozenset[tuple[str, str]]] = frozenset({("POST", "/api/v1/documents")})
 
-# Plafond de taille du corps de requete (413). Dimensionne pour l'import manuel de documents
-# (ADM-02) : les PDF de conventions et de factures d'ETIC restent tres en deca. Un plafond
-# genereux n'est pas un plafond : sans lui, un seul upload peut saturer la RAM du VPS mutualise.
-TAILLE_MAX_CORPS_OCTETS: Final[int] = 25 * 1024 * 1024
+# HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie pas cet en-tete (constate en
+# production). Pose sans condition : un navigateur l'ignore sur une reponse HTTP, donc sans effet
+# en developpement local.
+EN_TETE_HSTS: Final[str] = "max-age=31536000; includeSubDomains"
 
 _CHEMINS_DOCUMENTATION: Final[tuple[str, ...]] = ("/docs", "/redoc", "/openapi.json")
 
@@ -66,7 +75,9 @@ Backend d'**ETIC Docs** — centralisation des documents d'etudes de la Junior-E
 
 
 class LimiteTailleCorpsMiddleware:
-    """Refuse les corps de requete au-dela de `taille_max` (413).
+    """Refuse les corps de requete au-dela du plafond de la route (413).
+
+    `TAILLE_MAX_CORPS_OCTETS` partout, `TAILLE_MAX_IMPORT_OCTETS` sur les seules `ROUTES_IMPORT`.
 
     Deux niveaux :
 
@@ -79,22 +90,24 @@ class LimiteTailleCorpsMiddleware:
     s'applique. C'est sans consequence, puisque rien n'est alors mis en memoire.
     """
 
-    def __init__(self, app: ASGIApp, taille_max: int = TAILLE_MAX_CORPS_OCTETS) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.taille_max = taille_max
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        route = (scope.get("method", ""), scope.get("path", ""))
+        taille_max = TAILLE_MAX_IMPORT_OCTETS if route in ROUTES_IMPORT else TAILLE_MAX_CORPS_OCTETS
+
         annoncee = Headers(scope=scope).get("content-length")
-        if annoncee is not None and annoncee.isdigit() and int(annoncee) > self.taille_max:
+        if annoncee is not None and annoncee.isdigit() and int(annoncee) > taille_max:
             reponse = reponse_erreur(
                 CODE_PAYLOAD_TOO_LARGE,
-                self._message(),
+                self._message(taille_max),
                 413,
-                {"taille_max_octets": self.taille_max},
+                {"taille_max_octets": taille_max},
             )
             await reponse(scope, receive, send)
             return
@@ -106,21 +119,22 @@ class LimiteTailleCorpsMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 recu += len(message.get("body", b""))
-                if recu > self.taille_max:
+                if recu > taille_max:
                     raise AppError(
                         CODE_PAYLOAD_TOO_LARGE,
-                        self._message(),
+                        self._message(taille_max),
                         413,
-                        {"taille_max_octets": self.taille_max},
+                        {"taille_max_octets": taille_max},
                     )
             return message
 
         await self.app(scope, receive_limite, send)
 
-    def _message(self) -> str:
+    @staticmethod
+    def _message(taille_max: int) -> str:
         return (
-            f"Le corps de la requete depasse la taille maximale autorisee "
-            f"({self.taille_max // (1024 * 1024)} Mo)."
+            "Les données envoyées dépassent la taille maximale autorisée "
+            f"({taille_max // (1024 * 1024)} Mo)."
         )
 
 
@@ -143,6 +157,7 @@ class EntetesSecuriteMiddleware:
         async def send_avec_entetes(message: Message) -> None:
             if message["type"] == "http.response.start":
                 entetes = MutableHeaders(scope=message)
+                entetes.setdefault("Strict-Transport-Security", EN_TETE_HSTS)
                 entetes.setdefault("X-Content-Type-Options", "nosniff")
                 entetes.setdefault("X-Frame-Options", "DENY")
                 entetes.setdefault("Referrer-Policy", "no-referrer")
@@ -157,22 +172,11 @@ class EntetesSecuriteMiddleware:
         await self.app(scope, receive, send_avec_entetes)
 
 
-def _secret_session(settings: Settings) -> str:
-    """Cle de signature du cookie de session.
-
-    Si `SESSION_SECRET` est vide, on genere un secret **aleatoire par processus** au lieu de
-    signer avec une chaine vide : les sessions ne survivent pas a un redemarrage, mais elles ne
-    sont pas forgeables. Ce cas ne concerne que les tests (`AUTH_MODE=mock`) et l'export OpenAPI :
-    `check_startup_configuration` interdit de servir du trafic reel sans secret (NFR-02).
-    """
-    return settings.SESSION_SECRET or secrets.token_urlsafe(32)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Cycle de vie : la configuration est validee AVANT de servir la moindre requete."""
+    # Les journaux sont deja configures par `create_app()`, que `--factory` appelle avant.
     settings = get_settings()
-    configure_logging(settings.LOG_LEVEL)
 
     # Aucune ressource n'est ouverte avant ce controle : une application qui repond « healthy »
     # avec des sessions forgeables ou sans secret HubSpot est le pire mode de panne (NFR-02).
@@ -190,6 +194,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Pool de connexions vers ETIC Members (`integrations/base.py::client_http_partage`).
+        await fermer_clients_partages()
         logger.info("arret")
 
 
@@ -233,7 +239,13 @@ def create_app() -> FastAPI:
         erreur = traduire_en_app_error(exc)
         logger.error(
             "integration_error_non_traduite",
-            extra={"service": exc.service, "code": exc.code, "http_status": erreur.http_status},
+            extra={
+                "service": exc.service,
+                "code": exc.code,
+                "http_status": erreur.http_status,
+                # `message` est une cle reservee de `LogRecord` : le diagnostic part sous `detail`.
+                "detail": exc.message,
+            },
         )
         return reponse_erreur(erreur.code, erreur.message, erreur.http_status, erreur.details)
 
@@ -249,11 +261,13 @@ def create_app() -> FastAPI:
     # garantit qu'une reponse 500 remonte a travers CORS, correlation et en-tetes de securite
     # (voir sa docstring). Il ne modifie pas l'ordre relatif impose par §7.
     app.add_middleware(FiletExceptionsMiddleware)
-    app.add_middleware(LimiteTailleCorpsMiddleware, taille_max=TAILLE_MAX_CORPS_OCTETS)
+    app.add_middleware(LimiteTailleCorpsMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         SessionMiddleware,
-        secret_key=_secret_session(settings),
+        # Le cookie est signe, pas chiffre : il ne porte qu'une cle opaque et l'etat transitoire
+        # du SSO, les jetons ETIC Members restent en base (`auth/session.py`, AUTH-01).
+        secret_key=secret_session(),
         session_cookie=NOM_COOKIE_SESSION,
         max_age=DUREE_SESSION_SECONDES,
         same_site="lax",
@@ -286,10 +300,15 @@ def create_app() -> FastAPI:
         Volontairement **sans acces base ni service externe** : une sonde qui echoue parce que
         Postgres redemarre ferait boucler le conteneur au moment precis ou il faut qu'il tienne.
         L'etat des dependances se lit dans les journaux et les erreurs 502 (NFR-06).
-        """
-        return HealthOut(status="ok", env=settings.APP_ENV, version=VERSION_API)
 
-    # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe.
-    app.include_router(api_v1, responses=REPONSES_ERREUR)
+        Route publique : ni environnement ni version dans la reponse. Les sondes de
+        `docker-compose.yml` et du `Dockerfile` ne lisent que le code HTTP ; la version reste
+        dans le journal de demarrage.
+        """
+        return HealthOut(status="ok")
+
+    # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe et
+    # l'enveloppe d'erreur de l'OpenAPI (`app/api/v1/__init__.py`).
+    app.include_router(api_v1)
 
     return app

@@ -12,7 +12,9 @@ INT-03/04/05, NFR-03, NFR-07. Ce module :
 - borne chaque appel par le timeout et les retries communs (`EXTERNAL_TIMEOUT_SECONDS`,
   `EXTERNAL_MAX_RETRIES`) — les quotas Drive sont un risque identifié (§14.3) ;
 - **minimise les appels** : les identifiants de dossiers résolus sont mis en cache mémoire, et les
-  métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04).
+  métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04). Ce cache et
+  le verrou de création de dossiers n'ont d'effet que sur un client **partagé par le processus** :
+  `client_drive_partage()`, et non un `DriveClient()` neuf par requête.
 
 **Moindre privilège (INT-05, NFR-03) — configuration humaine à faire côté Google :**
 
@@ -35,12 +37,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Final
 from urllib.parse import quote
 
+from app.core.config import get_settings
 from app.core.constants import (
     MOTIF_NUMERO_BC,
     MOTIF_NUMERO_CONVENTION,
@@ -51,9 +55,10 @@ from app.integrations.base import (
     SERVICE_DRIVE,
     IntegrationError,
     max_retries_externe,
-    parametre_configuration,
     timeout_externe,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Scope OAuth du compte de service (voir l'avertissement « moindre privilège » ci-dessus).
 SCOPES_DRIVE: Final[tuple[str, ...]] = ("https://www.googleapis.com/auth/drive",)
@@ -76,7 +81,7 @@ SOUS_DOSSIER_TEMPLATES: Final[str] = "Templates"
 TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
 
 #: Champs demandés à Drive — le strict nécessaire (moins de données, réponses plus légères).
-_CHAMPS_FICHIER: Final[str] = "id, name, mimeType, webViewLink, size, parents, modifiedTime"
+_CHAMPS_FICHIER: Final[str] = "id, name, mimeType, parents"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,23 +91,18 @@ class FichierDrive:
     id: str
     nom: str
     mime_type: str
-    lien: str
-    taille: int | None = None
     parents: tuple[str, ...] = ()
-    modifie_le: str | None = None
+    #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
+    corbeille: bool = False
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
-        identifiant = str(brut.get("id", ""))
-        taille = brut.get("size")
         return cls(
-            id=identifiant,
+            id=str(brut.get("id", "")),
             nom=str(brut.get("name", "")),
             mime_type=str(brut.get("mimeType", "")),
-            lien=str(brut.get("webViewLink") or lien_fichier(identifiant)),
-            taille=int(taille) if taille is not None else None,
             parents=tuple(brut.get("parents") or ()),
-            modifie_le=brut.get("modifiedTime"),
+            corbeille=bool(brut.get("trashed", False)),
         )
 
 
@@ -153,6 +153,10 @@ class DriveClient:
     Le client est réutilisable et sûr vis-à-vis des threads : `googleapiclient` s'appuie sur
     `httplib2`, dont les objets `Http` ne sont **pas** thread-safe ; un service est donc construit
     **par thread** de l'exécuteur (`asyncio.to_thread`).
+
+    En production, passer par `client_drive_partage()` : le cache de dossiers et le verrou sont
+    portés par l'instance, et un client neuf par requête n'en garderait aucun effet. Instancier
+    directement reste utile aux tests et aux configurations explicites.
     """
 
     def __init__(
@@ -164,18 +168,13 @@ class DriveClient:
         timeout: float | None = None,
         max_retries: int | None = None,
     ) -> None:
-        self._identifiants_bruts = service_account_json or str(
-            parametre_configuration("GOOGLE_SERVICE_ACCOUNT_JSON", "") or ""
-        )
-        self._drive_id = shared_drive_id or str(
-            parametre_configuration("GOOGLE_SHARED_DRIVE_ID", "") or ""
-        )
+        settings = get_settings()
+        self._identifiants_bruts = service_account_json or settings.GOOGLE_SERVICE_ACCOUNT_JSON
+        self._drive_id = shared_drive_id or settings.GOOGLE_SHARED_DRIVE_ID
         # Précédence : argument explicite, puis `GOOGLE_DRIVE_ROOT_FOLDER_ID`, puis — à défaut —
         # le Drive partagé lui-même (voir ci-dessus).
         self._racine_id = (
-            racine_id
-            or str(parametre_configuration("GOOGLE_DRIVE_ROOT_FOLDER_ID", "") or "").strip()
-            or self._drive_id
+            racine_id or settings.GOOGLE_DRIVE_ROOT_FOLDER_ID.strip() or self._drive_id
         )
         self._timeout = timeout_externe() if timeout is None else float(timeout)
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
@@ -194,6 +193,52 @@ class DriveClient:
         async with self._verrou:
             parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
             return await self._dossier(parent, nom)
+
+    async def renommer_dossier_etude(
+        self, *, ancien_numero: str, ancien_type: str, nouveau_numero: str, nouveau_type: str
+    ) -> str | None:
+        """Renomme le dossier d'une étude alignée sur sa transaction HubSpot (§5.1.1).
+
+        Le dossier est désigné par son nom (`3732 - CE`) : sans ce renommage, le premier import
+        qui suit un alignement créerait un second dossier (`3732 - CC`, `3733 - CE`) à côté des
+        documents déjà déposés. Rend l'identifiant du dossier renommé, ou `None` s'il n'y avait
+        rien à renommer — aucun dossier à l'ancien nom (jamais d'import), ou un dossier au nouveau
+        nom déjà présent, qu'on ne double pas d'un homonyme : ce cas est journalisé pour reprise
+        manuelle.
+        """
+        ancien_nom = nom_dossier_etude(ancien_numero, ancien_type)
+        nouveau_nom = nom_dossier_etude(nouveau_numero, nouveau_type)
+        async with self._verrou:
+            parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
+            dossier_id = await self._chercher_dossier(parent, ancien_nom)
+            if dossier_id is None:
+                return None
+            if await self._chercher_dossier(parent, nouveau_nom) is not None:
+                logger.warning(
+                    "dossier d'étude non renommé : le nouveau nom existe déjà",
+                    extra={"ancien_nom": ancien_nom, "nouveau_nom": nouveau_nom},
+                )
+                return None
+
+            _, http_error = _charger_google()
+
+            def _renommer() -> dict[str, Any]:
+                return (
+                    self._service()
+                    .files()
+                    .update(
+                        fileId=dossier_id,
+                        body={"name": nouveau_nom},
+                        fields="id, name",
+                        supportsAllDrives=True,
+                    )
+                    .execute(num_retries=self._max_retries)
+                )
+
+            await self._appeler(_renommer, http_error, f"renommer dossier {ancien_nom}")
+            del self._cache_dossiers[(parent, ancien_nom)]
+            self._cache_dossiers[(parent, nouveau_nom)] = dossier_id
+            return dossier_id
 
     async def dossier_templates(self) -> str:
         """Identifiant du dossier `Templates`, créé s'il n'existe pas (INT-03, ADM-03)."""
@@ -237,7 +282,7 @@ class DriveClient:
                 _, reponse = requete.next_chunk(num_retries=self._max_retries)
             return reponse
 
-        brut = await self._appeler(_executer, http_error, f"televerser {nom}")
+        brut = await self._appeler(_executer, http_error, "televerser un fichier")
         return FichierDrive.depuis_api(brut)
 
     async def televerser_dans_etude(
@@ -291,9 +336,34 @@ class DriveClient:
                 break
         return fichiers
 
-    def lien_fichier(self, file_id: str) -> str:
-        """Voir `lien_fichier` (module) — exposé aussi sur le client pour l'ergonomie d'appel."""
-        return lien_fichier(file_id)
+    async def fichier(self, file_id: str) -> FichierDrive | None:
+        """Métadonnées d'un fichier du Drive partagé par son identifiant, ou `None` (ADM-03).
+
+        `None` sur `404` : identifiant faux, ou fichier hors de portée du compte de service —
+        membre du **seul** Drive partagé (INT-05), il ne voit rien d'autre. C'est une réponse
+        exploitable, pas une panne ; toute autre erreur reste une `IntegrationError`.
+        """
+        _, http_error = _charger_google()
+
+        def _lire() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .get(
+                    fileId=file_id,
+                    fields=f"{_CHAMPS_FICHIER}, trashed",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        try:
+            brut = await self._appeler(_lire, http_error, "lire un fichier")
+        except IntegrationError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return FichierDrive.depuis_api(brut)
 
     # ------------------------------------------------------------------ interne
 
@@ -307,14 +377,42 @@ class DriveClient:
           supprimé. Mettre à la corbeille un dossier d'étude est un acte d'administration
           exceptionnel — l'invalider automatiquement supposerait de re-vérifier son existence à
           chaque import, c'est-à-dire de payer un appel Drive par document (§14.3) ;
-        - le verrou est un `asyncio.Lock` **d'instance** : il sérialise les créations concurrentes
-          dans un worker, pas entre deux workers. Deux imports simultanés sur une étude dont le
-          dossier n'existe pas encore peuvent donc créer deux `0421 - CE` — Drive autorise les
-          homonymes. Les documents restent référencés par leur identifiant de fichier (INT-04) :
-          aucun n'est perdu, mais un dossier en double demande une reprise manuelle. Un verrou
-          réparti (table de verrous PostgreSQL) serait la réponse ; il n'est pas justifié par le
-          volume d'imports du Lot 1.
+        - le verrou est un `asyncio.Lock` **d'instance**, partagé par tout le processus via
+          `client_drive_partage()`. Ce qu'il **garantit** : dans un worker, deux imports
+          simultanés sur une étude dont le dossier n'existe pas encore n'en créent qu'un — le
+          second attend, puis trouve le dossier en cache. Ce qu'il **ne garantit pas** : l'exclusion
+          entre deux workers (processus uvicorn distincts), qui ont chacun leur client, leur cache
+          et leur verrou ; deux imports tombant sur deux workers peuvent encore créer deux
+          `0421 - CE` — Drive autorise les homonymes. Les documents restent référencés par leur
+          identifiant de fichier (INT-04) : aucun n'est perdu, mais un dossier en double demande
+          une reprise manuelle. Un verrou réparti (verrou consultatif PostgreSQL) serait la
+          réponse ; il n'est pas justifié par le volume d'imports du Lot 1.
         """
+        existant = await self._chercher_dossier(parent_id, nom)
+        if existant is not None:
+            return existant
+
+        _, http_error = _charger_google()
+
+        def _creer() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .create(
+                    body={"name": nom, "mimeType": MIME_DOSSIER, "parents": [parent_id]},
+                    fields="id, name",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        cree = await self._appeler(_creer, http_error, f"creer dossier {nom}")
+        identifiant = str(cree["id"])
+        self._cache_dossiers[(parent_id, nom)] = identifiant
+        return identifiant
+
+    async def _chercher_dossier(self, parent_id: str, nom: str) -> str | None:
+        """Sous-dossier existant par son nom, ou `None` — **ne crée rien**. Mémorisé s'il existe."""
         cle = (parent_id, nom)
         if cle in self._cache_dossiers:
             return self._cache_dossiers[cle]
@@ -343,25 +441,9 @@ class DriveClient:
 
         page = await self._appeler(_chercher, http_error, f"resoudre dossier {nom}")
         existants = page.get("files") or []
-        if existants:
-            identifiant = str(existants[0]["id"])
-            self._cache_dossiers[cle] = identifiant
-            return identifiant
-
-        def _creer() -> dict[str, Any]:
-            return (
-                self._service()
-                .files()
-                .create(
-                    body={"name": nom, "mimeType": MIME_DOSSIER, "parents": [parent_id]},
-                    fields="id, name",
-                    supportsAllDrives=True,
-                )
-                .execute(num_retries=self._max_retries)
-            )
-
-        cree = await self._appeler(_creer, http_error, f"creer dossier {nom}")
-        identifiant = str(cree["id"])
+        if not existants:
+            return None
+        identifiant = str(existants[0]["id"])
         self._cache_dossiers[cle] = identifiant
         return identifiant
 
@@ -379,9 +461,21 @@ class DriveClient:
         from google.oauth2 import service_account
         from googleapiclient.discovery import build
 
-        identifiants = service_account.Credentials.from_service_account_info(
-            self._identifiants_service_account(), scopes=list(SCOPES_DRIVE)
-        )
+        try:
+            identifiants = service_account.Credentials.from_service_account_info(
+                self._identifiants_service_account(), scopes=list(SCOPES_DRIVE)
+            )
+        except ValueError as exc:
+            # Clé privée illisible (`ValueError` nu de `cryptography`) ou champ manquant
+            # (`MalformedError`, qui en dérive aussi) : une erreur de configuration du service
+            # Drive, donc un `502 service=drive` (NFR-06) — pas un `500` anonyme. Le message
+            # d'origine n'est pas repris : il pourrait citer un fragment de la clé (NFR-02).
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                "GOOGLE_SERVICE_ACCOUNT_JSON ne décrit pas une clé de compte de service "
+                f"exploitable ({type(exc).__name__}).",
+            ) from exc
         # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
         # d'entrée, et un appel Drive sans timeout violerait NFR-07 au même titre qu'un appel HTTP.
         transport = google_auth_httplib2.AuthorizedHttp(
@@ -467,12 +561,40 @@ class DriveClient:
             ) from exc
 
 
+#: Client partagé par le processus — voir `client_drive_partage`.
+_client_partage: DriveClient | None = None
+
+
+def client_drive_partage() -> DriveClient:
+    """Le client Drive **du processus**, créé au premier appel (INT-03, §14.3).
+
+    Un client par processus, et non par requête : c'est lui qui porte le cache des dossiers
+    résolus et le verrou qui sérialise leur création (voir `DriveClient._dossier` pour ce que
+    ce verrou garantit, et ce qu'il ne garantit pas entre plusieurs workers). Paresseux : la
+    configuration est lue au premier usage, pas à l'import du module.
+    """
+    global _client_partage
+    if _client_partage is None:
+        _client_partage = DriveClient()
+    return _client_partage
+
+
+def reinitialiser_client_drive() -> None:
+    """Oublie le client partagé — entre deux tests (`ARCHITECTURE.md` §11).
+
+    Indispensable à la suite : le verrou d'un client se lie à la boucle d'événements qui l'a
+    utilisé, et chaque test en ouvre une nouvelle ; la configuration peut aussi changer.
+    """
+    global _client_partage
+    _client_partage = None
+
+
 def _erreurs_transport() -> tuple[type[BaseException], ...]:
     """Exceptions de transport Google à traduire en `IntegrationError` (NFR-06).
 
     Résolues à l'appel, et non à l'import : `googleapiclient` et ses dépendances sont importés
     à l'usage (voir `_charger_google`). Un import absent ne doit pas empêcher la traduction des
-    autres — d'où le repli sur un tuple vide plutôt qu'une erreur.
+    autres. Un tuple vide est valide : `except ():` ne capte rien.
     """
     erreurs: list[type[BaseException]] = []
     try:
@@ -487,11 +609,7 @@ def _erreurs_transport() -> tuple[type[BaseException], ...]:
         erreurs.append(erreurs_google_auth.GoogleAuthError)
     except ImportError:  # pragma: no cover - dépendance présente en production
         pass
-    return tuple(erreurs) or (_JamaisLevee,)
-
-
-class _JamaisLevee(Exception):  # noqa: N818 — sentinelle, pas une erreur levée
-    """Sentinelle : `except ()` est une erreur de syntaxe, `except _JamaisLevee` ne capte rien."""
+    return tuple(erreurs)
 
 
 def _charger_google() -> tuple[Any, Any]:

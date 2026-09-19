@@ -1,5 +1,7 @@
 # ETIC Data — Instance PostgreSQL mutualisée
 
+> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit la même instance
+
 Instance PostgreSQL unique du VPS ETIC, hébergeant les bases de données de toutes les applications de l'association (ETIC Members, ETIC Docs). Une base par application, cloisonnée par rôles. Provisionnée et mise en service le 2026-08-30.
 
 ## Identité du service
@@ -47,28 +49,48 @@ Le catalogue est la source de vérité : `\l+` (bases, owners, commentaires), `\
 
 ## Sauvegardes
 
-Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. `pg_dump` ne couvrant qu'une base nommée, toute nouvelle base doit être ajoutée à `BACKUP_DATABASES`.
+Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. Les bases sont **découvertes dans le catalogue** (`pg_database`, hors templates et `postgres`) à chaque cycle, côté service et côté page de supervision : une base créée sur l'instance est dumpée et surveillée sans redéploiement, dès lors que `etic_backup` a `CONNECT` dessus (sinon : run en échec + incident nommant la base — bruyant, pas silencieux).
 
-**Restauration** (opération d'admin, nécessite `etic_admin`) :
+**Le bucket S3 est le seul lieu de stockage des sauvegardes** (« S3 seul », 2026-08-30) : aucun volume de sauvegarde sur le VPS. Chaque artefact vérifié est chiffré côté client (AES-256-GCM, clé détenue par l'opérateur — jamais sur le bucket ni sur l'hôte) et poussé dans le bucket Object Storage S3 `etic-data-backups` (OVH, Strasbourg, endpoint `https://s3.sbg.io.cloud.ovh.net/`), un dossier par base (`eticmembers/`, `eticdocs/`, `globals/`, `media/`), rétention par base. Le manifeste d'un objet n'est déposé qu'après vérification et relecture : un objet sans manifeste est un envoi interrompu, jamais compté. ⚠️ La clé `BACKUP_S3_ENCRYPTION_KEY` vit dans le gestionnaire de secrets : la perdre, c'est perdre toutes les sauvegardes.
+
+**Restauration** (opération d'admin, nécessite `etic_admin`) — depuis le conteneur `backup` d'ETIC Members, tout vient du bucket :
+
+```bash
+docker compose exec backup python -m app.maintenance.restore --list     # que restaurer ?
+docker compose exec -e RESTORE_PGUSER=etic_admin -e RESTORE_PGPASSWORD=… \
+  backup python -m app.maintenance.restore --dump <base>_<ts>.dump      # base (+ médias appariés si eticmembers)
+```
+
+soit, à la main : `python -m app.maintenance.restore --pull <base>_<ts>.dump --dest /tmp/r` (téléchargé, déchiffré, vérifié), puis :
 
 ```bash
 pg_restore -h etic-data-cb7s2d -U etic_admin -d <base> --clean --if-exists \
   --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
 ```
 
+Après restauration d'une base, rejouer son durcissement applicatif — pour `eticmembers` :
+`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;` (le `--no-privileges`
+fait sauter ce REVOKE et Alembic ne le rejouera pas ; `app.maintenance.restore` d'ETIC
+Members le fait automatiquement). Les globals se rejouent avec `psql -f globals_<ts>.sql`
+(récupéré par `--pull`), puis re-saisie des mots de passe des rôles.
+
 ## Administration
 
 Accès : terminal du conteneur via Dokploy (projet `etic-data`) ou SSH, puis `psql -U etic_admin -d postgres`. En scripté : `docker exec -i <conteneur> psql -U etic_admin -d postgres -f - < script.sql`.
 
-Ajouter une application : créer `<app>_owner` + `<app>_app`, la base `OWNER <app>_owner` (`TEMPLATE template0`, locale `en_US.utf8`), `REVOKE CONNECT FROM PUBLIC`, `GRANT CONNECT` aux deux rôles + `etic_backup`, `GRANT USAGE ON SCHEMA public` à `_app`, `ALTER DEFAULT PRIVILEGES` owner→app, `COMMENT ON` base et rôles, puis ajouter la base à `BACKUP_DATABASES`.
+Ajouter une application : créer `<app>_owner` + `<app>_app`, la base `OWNER <app>_owner` (`TEMPLATE template0`, locale `en_US.utf8`), `REVOKE CONNECT FROM PUBLIC`, `GRANT CONNECT` aux deux rôles + `etic_backup`, `GRANT USAGE ON SCHEMA public` à `_app`, `ALTER DEFAULT PRIVILEGES` owner→app, `COMMENT ON` base et rôles. Rien à faire côté sauvegardes : le `GRANT CONNECT … TO etic_backup` suffit, la base est découverte au cycle suivant (dump immédiat au redémarrage du service backup si elle n'en a aucun) et apparaît sur la page « Gestion serveur » avec son dossier dans le bucket.
 
-Format des URLs applicatives :
+Format des URLs applicatives — **le schéma dépend du pilote de l'application**. Pour ETIC
+Members (SQLAlchemy + psycopg 3), c'est `postgresql+psycopg://` : un `postgresql://` nu fait
+chercher psycopg2 à SQLAlchemy, absent de l'image, et l'API redémarre en boucle
+(`ModuleNotFoundError: psycopg2`). Pas de guillemets autour des valeurs dans Dokploy.
 
 ```
-DATABASE_URL       = postgresql://<app>_app:<secret>@etic-data-cb7s2d:5432/<base>
-DATABASE_URL_OWNER = postgresql://<app>_owner:<secret>@etic-data-cb7s2d:5432/<base>
+DATABASE_URL       = postgresql+psycopg://<app>_app:<secret>@etic-data-cb7s2d:5432/<base>
+DATABASE_URL_OWNER = postgresql+psycopg://<app>_owner:<secret>@etic-data-cb7s2d:5432/<base>
 ```
 
 ## Historique
 
-- **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Rollback conservé : dump `/home/debian/etic_members_pre_migration_20260830.dump` + ancien volume `etic-members-app-kconl6_postgres_data` (à purger après validation de la bascule).
+- **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Le même jour : sauvegardes basculées en « **S3 seul** » (bucket `etic-data-backups`, artefacts chiffrés, plus aucun volume de sauvegarde sur le VPS) et purge du filet de rollback de la migration (dump pré-migration, ancien volume postgres du compose Members, anciens `etic-*.sql.gz`).
+

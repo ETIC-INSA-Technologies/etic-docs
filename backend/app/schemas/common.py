@@ -11,9 +11,14 @@ la *decrit*, afin que le front en derive ses types et branche sa logique sur `er
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+#: Sens d'un tri de liste (`?tri=…&sens=…`). Les cles de tri, elles, sont propres a chaque
+#: liste et declarees dans son schema (`TriEtudes`, `TriAudit`...) : le front en derive les
+#: en-tetes de colonne triables, sans rien deviner.
+SensTri = Literal["asc", "desc"]
 
 
 # Syntaxe generique PEP 695 (Python 3.12), supportee par Pydantic v2 : `Paginated[EtudeOut]`
@@ -43,11 +48,13 @@ class OkResponse(BaseModel):
 
 
 class HealthOut(BaseModel):
-    """Reponse de `GET /health` (DEP-01)."""
+    """Reponse de `GET /health` (DEP-01).
+
+    Sonde publique : rien d'autre que « vivant ». L'environnement et la version n'y figurent
+    pas — ils n'aident qu'a cibler une attaque, et aucune sonde ne les lit.
+    """
 
     status: str = Field(description="`ok` lorsque le processus repond.")
-    env: str = Field(description="Environnement declare (`dev` | `staging` | `prod`).")
-    version: str = Field(description="Version de l'API.")
 
 
 class ErrorBody(BaseModel):
@@ -57,7 +64,7 @@ class ErrorBody(BaseModel):
         description=(
             "Code machine stable, en anglais. Le front branche sa logique dessus. "
             "Valeurs : unauthenticated, forbidden, not_found, conflict, validation_error, "
-            "invalid_request, payload_too_large, rate_limited, internal_error, "
+            "invalid_request, payload_too_large, internal_error, "
             "not_implemented, invalid_deal_name, study_number_mismatch, json_schema_invalid, "
             "invalid_status_transition, account_link_required, external_service_unavailable."
         )
@@ -82,11 +89,13 @@ def _reponse(description: str) -> dict[str, Any]:
     return {"model": ErrorEnvelope, "description": description}
 
 
-# Passe a `include_router(..., responses=REPONSES_ERREUR)` : sans cette declaration, l'OpenAPI
-# ne decrit que le cas nominal et le front doit deviner la forme des erreurs.
+# Declare une seule fois, sur le routeur `api_v1` (`app/api/v1/__init__.py`) : sans cette
+# declaration, l'OpenAPI ne decrit que le cas nominal et le front doit deviner la forme des
+# erreurs.
 #
-# 400, 501 et 502 ne figurent pas dans le jeu par defaut : ils sont specifiques a certaines
-# routes, qui les declarent elles-memes via `responses={**REPONSES_ERREUR, 501: ...}`.
+# 502 en fait partie : les gardes interrogent ETIC Members a chaque requete, et les routes
+# metier HubSpot ou Drive. 400 et 501 n'y figurent pas : propres a quelques routes (requetes
+# incoherentes, stubs), ils ne sont pas declares — l'enveloppe, elle, est la meme.
 REPONSES_ERREUR: dict[int | str, dict[str, Any]] = {
     401: _reponse("Non authentifie — session absente, expiree ou revoquee (`unauthenticated`)."),
     403: _reponse("Permission insuffisante (`forbidden`, `details.required_permission`)."),
@@ -94,4 +103,7 @@ REPONSES_ERREUR: dict[int | str, dict[str, Any]] = {
     409: _reponse("Conflit d'unicite ou de coherence (`conflict` et codes metier 409)."),
     422: _reponse("Validation echouee (`validation_error`, `details.errors`)."),
     500: _reponse("Erreur interne (`internal_error`)."),
+    502: _reponse(
+        "Service externe indisponible (`external_service_unavailable`, `details.service`)."
+    ),
 }

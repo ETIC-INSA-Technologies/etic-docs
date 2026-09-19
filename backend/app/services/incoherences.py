@@ -2,8 +2,9 @@
 
 Trois natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
 l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
-MET-15), un type de contrat **contradictoire**. Toutes se corrigent **dans HubSpot** : ETIC Docs
-ne renumérote jamais et ne modifie jamais le type d'une étude existante.
+MET-15), un type de contrat **contradictoire**. Elles se corrigent **dans HubSpot** — ou, quand
+HubSpot est déjà juste, en faisant **suivre l'étude** sur une action explicite de la carte
+(`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
 
 Cycle de vie d'une incohérence, porté par ce module seul :
 
@@ -33,18 +34,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
-from app.models import Incoherence
+from app.models import Etude, Incoherence
+from app.schemas.incoherence import IncoherenceOut
 from app.services import audit
-from app.services.numero_etude import LIBELLES_TYPE_CONTRAT, Ecart
+from app.services.numero_etude import Ecart
+from app.services.tri import jointure_externe, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -87,16 +91,30 @@ def ouvertes_pour_transaction(db: Session, hubspot_deal_id: str) -> Sequence[Inc
     )
 
 
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.incoherence.TriIncoherences`.
+#: `etude_numero` trie sur l'étude rattachée (jointure externe : une incohérence peut n'en
+#: avoir aucune, elle va alors en fin de liste).
+TRIS: dict[str, tuple[Any, ...]] = {
+    "detectee_at": (Incoherence.detectee_at,),
+    "nature": (Incoherence.nature, Incoherence.detectee_at),
+    "etude_numero": (jointure_externe(Etude.numero),),
+    "hubspot_deal_id": (Incoherence.hubspot_deal_id,),
+    "levee_at": (Incoherence.levee_at,),
+}
+
+
 def lister(
     db: Session,
     *,
     ouvertes_seulement: bool = True,
     etude_id: int | None = None,
     hubspot_deal_id: str | None = None,
+    tri: str = "detectee_at",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[Incoherence], int]:
-    """Incohérences filtrées, les plus récentes d'abord, et total avant pagination."""
+    """Incohérences filtrées, les plus récentes d'abord par défaut, et total avant pagination."""
     requete = select(Incoherence)
     if ouvertes_seulement:
         requete = requete.where(Incoherence.levee_at.is_(None))
@@ -104,29 +122,40 @@ def lister(
         requete = requete.where(Incoherence.etude_id == etude_id)
     if hubspot_deal_id:
         requete = requete.where(Incoherence.hubspot_deal_id == hubspot_deal_id)
-    total = db.scalar(select(func.count()).select_from(requete.subquery()))
-    lignes = (
-        db.execute(
-            requete.order_by(Incoherence.detectee_at.desc(), Incoherence.id.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-        .scalars()
-        .all()
+
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=Incoherence.id),
+        limit=limit,
+        offset=offset,
+        affichage=_joindre_etude if tri == "etude_numero" else None,
     )
-    return lignes, int(total or 0)
+
+
+def _joindre_etude(requete: Select[Any]) -> Select[Any]:
+    """Jointure **externe** du tri par étude : une incohérence sans étude reste listée."""
+    return requete.outerjoin(Etude, Etude.id == Incoherence.etude_id)
 
 
 def message(incoherence: Incoherence) -> str:
     """Message affiché à l'utilisateur — rédigé à la lecture, pour pouvoir évoluer.
 
-    Le message dit **quoi corriger dans HubSpot** : c'est la seule correction possible.
+    Le message dit **quoi corriger dans HubSpot** — ou, pour un type de contrat que HubSpot porte
+    déjà correctement, que l'étude peut s'aligner dessus.
     """
     details = incoherence.details or {}
     nom = details.get("dealname")
     nom_cite = f" « {nom} »" if nom else ""
 
     if incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
+        if details.get("detenteur_revendique") is False:
+            return (
+                f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, "
+                "attribué à une étude dont la transaction ne la désigne plus (supprimée, "
+                "fusionnée ou renommée dans HubSpot). Si l'étude correspond à cette transaction, "
+                "rattachez-la depuis la carte HubSpot."
+            )
         return (
             f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, déjà "
             "attribué à l'étude d'une autre transaction. Corrigez le nom de l'une des deux "
@@ -143,10 +172,11 @@ def message(incoherence: Incoherence) -> str:
         return (
             f"Le nom de la transaction{nom_cite} désigne l'identifiant {derive}, alors que "
             f"l'étude enregistrée porte l'identifiant {details.get('numero_en_base', '?')}. "
-            "Corrigez le nom de la transaction dans HubSpot."
+            "Si HubSpot est juste, renumérotez l'étude depuis la carte HubSpot ; sinon, corrigez "
+            "le nom de la transaction dans HubSpot."
         )
-    type_hubspot = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
-    type_en_base = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_en_base")), "?")
+    type_hubspot = libelles.TYPES_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
+    type_en_base = libelles.TYPES_CONTRAT.get(str(details.get("type_en_base")), "?")
     if details.get("raison"):
         return (
             f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) est absent ou "
@@ -155,9 +185,34 @@ def message(incoherence: Incoherence) -> str:
         )
     return (
         f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) ne correspond plus à "
-        f"celui de l'étude enregistrée ({type_en_base}). Corrigez le type de contrat dans "
-        "HubSpot."
+        f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
+        "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
     )
+
+
+def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:
+    """Sérialisation, numéro d'étude résolu en **une** requête pour toute la liste."""
+    ids = {ligne.etude_id for ligne in lignes if ligne.etude_id is not None}
+    numeros = (
+        dict(db.execute(select(Etude.id, Etude.numero).where(Etude.id.in_(ids))).all())
+        if ids
+        else {}
+    )
+    return [
+        IncoherenceOut(
+            id=ligne.id,
+            nature=ligne.nature,  # type: ignore[arg-type]
+            hubspot_deal_id=ligne.hubspot_deal_id,
+            etude_id=ligne.etude_id,
+            etude_numero=numeros.get(ligne.etude_id),
+            message=message(ligne),
+            details=dict(ligne.details or {}),
+            detectee_at=ligne.detectee_at,
+            verifiee_at=ligne.verifiee_at,
+            levee_at=ligne.levee_at,
+        )
+        for ligne in lignes
+    ]
 
 
 # --- Écriture ---------------------------------------------------------------------------

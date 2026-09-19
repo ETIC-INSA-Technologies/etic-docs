@@ -1,6 +1,6 @@
 """Export en masse des JSON d'étude — MET-12 (cahier §5.4.6).
 
-Le critère d'acceptation Lot 1 est précis : « un endpoint exporte l'ensemble des JSON
+Le critère d'acceptation de MET-12 est précis : « un endpoint exporte l'ensemble des JSON
 **valides**, chacun avec **sa version de schéma** ». Trois conséquences directes :
 
 - chaque étude exportée est **revalidée** contre le schéma de sa propre version ; un payload
@@ -10,7 +10,7 @@ Le critère d'acceptation Lot 1 est précis : « un endpoint exporte l'ensemble 
 - ce qui sort est le payload **recalculé** (MET-06) : l'export est donc toujours cohérent
   sur ses champs calculés, y compris si une ligne avait été écrite hors API.
 
-La vectorisation elle-même est hors périmètre Lot 1 (§3.3) : ce module produit un format
+La vectorisation elle-même relève du Lot 3 (§3.4) : ce module produit un format
 stable, il n'indexe rien.
 """
 
@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, contains_eager
 
 from app.core.errors import AppError
 from app.models import Etude, EtudeJson
@@ -46,10 +46,11 @@ def exporter(db: Session, *, limit: int = LIMITE_MAX, offset: int = 0) -> Export
     """
     borne = max(1, min(int(limit), LIMITE_MAX))
 
+    # Une seule jointure sur `etudes`, qui sert au tri **et** charge l'étude de chaque ligne.
     requete = (
         select(EtudeJson)
-        .options(joinedload(EtudeJson.etude))
-        .join(Etude, Etude.id == EtudeJson.etude_id)
+        .join(EtudeJson.etude)
+        .options(contains_eager(EtudeJson.etude))
         .order_by(Etude.numero, EtudeJson.id)
         .limit(borne)
         .offset(max(0, int(offset)))
@@ -58,7 +59,7 @@ def exporter(db: Session, *, limit: int = LIMITE_MAX, offset: int = 0) -> Export
     exportees: list[ExportEtudeJson] = []
     ignorees: list[ExportEtudeIgnoree] = []
 
-    for ligne in db.execute(requete).scalars().unique().all():
+    for ligne in db.execute(requete).scalars().all():
         etude = ligne.etude
         try:
             modele = valider_payload(ligne.payload, version=ligne.schema_version)

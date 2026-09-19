@@ -18,7 +18,7 @@ from app.services.numero_etude import (
     est_numero_valide,
     lire_type_contrat,
 )
-from tests.aides import RACINE_APP, modules_applicatifs
+from tests.aides import RACINE_APP, arbre_ast, modules_applicatifs
 
 # --- CE et CC : les 4 premiers caractères du nom -----------------------------------------
 
@@ -70,6 +70,26 @@ def test_bc_identifiant_par_concatenation(
 
 
 @pytest.mark.parametrize(
+    ("dealname", "type_contrat", "titre"),
+    [
+        ("4123 - BC 3 - Refonte du site", "BC", "Refonte du site"),
+        ("4123 - BC 3 - Lot 2 - Recette", "BC", "Lot 2 - Recette"),
+        ("4123 - BC 3", "BC", None),
+        ("3732 - Audit de l'infrastructure", "CE", "Audit de l'infrastructure"),
+        ("  4117 - EDF  ", "CC", "EDF"),
+        ("0421Refonte", "CE", "Refonte"),
+        ("3732", "CE", None),
+        ("3732 - ", "CE", None),
+    ],
+)
+def test_titre_sans_prefixe_d_identifiant(
+    dealname: str, type_contrat: str, titre: str | None
+) -> None:
+    """Le titre affiché est le nom de la transaction privé de son identifiant."""
+    assert deriver_identifiant(dealname, type_contrat).titre == titre
+
+
+@pytest.mark.parametrize(
     "dealname",
     [
         "3938-BC 2",
@@ -79,10 +99,15 @@ def test_bc_identifiant_par_concatenation(
         "3938 - BC 02",
         "3938 - BC 0",
         "3938 - BC 2 Etude",
+        "3938 - BC 2 -Etude",
+        "3938 -  BC 2",
+        "3938  - BC 2 - Etude",
+        "3938\u00a0- BC 2",
     ],
 )
 def test_bc_forme_stricte_seulement(dealname: str) -> None:
-    """§5.1.1 : seule l'écriture « NNNN - BC n » est reconnue — aucune variante tolérée.
+    """§5.1.1 : seule l'écriture « NNNN - BC n » est reconnue — aucune variante tolérée,
+    pas même des espaces multiples ou insécables.
 
     `BC 02` et `BC 0` sont refusés : un zéro de tête donnerait deux identifiants à un même BC.
     """
@@ -239,8 +264,7 @@ def test_met13_voie_unique_de_derivation() -> None:
     for chemin in modules_applicatifs():
         if chemin.name == "numero_etude.py":
             continue
-        arbre = ast.parse(chemin.read_text(encoding="utf-8"))
-        for noeud in ast.walk(arbre):
+        for noeud in ast.walk(arbre_ast(chemin)):
             if (
                 isinstance(noeud, ast.Subscript)
                 and isinstance(noeud.slice, ast.Slice)

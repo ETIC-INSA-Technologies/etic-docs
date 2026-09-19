@@ -25,14 +25,10 @@
  *
  * Ce qui n'est volontairement PAS fait ici :
  * - aucune saisie d'identifiants dans la carte — le SSO se déroule entièrement chez ETIC Members ;
- * - aucun secret et aucun jeton ne transite par l'extension ;
- * - aucune décision sur le refus ou l'échec du liage.
+ * - aucun secret et aucun jeton ne transite par l'extension.
  *
- * TODO(Lot 1 — §15.4) : le comportement de la carte pour un utilisateur HubSpot sans compte
- * ETIC Members qui refuse ou échoue le liage n'est **pas tranché** (carte bloquée avec message
- * explicite vs lecture minimale sans compte, déconseillée). En attendant l'arbitrage, la carte
- * affiche un message explicite et laisse l'utilisateur relancer le liage — elle ne présume
- * d'aucune des deux options. Voir CAHIER_DES_CHARGES.md §15.
+ * Refus ou échec du liage : la carte reste **bloquée** — message explicite, relance du liage,
+ * aucune donnée d'étude (décision §15.4, §4.3). C'est exactement ce que rend cet état.
  */
 
 import { Button, ErrorState, Link, Text } from '@hubspot/ui-extensions';

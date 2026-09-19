@@ -41,12 +41,19 @@ class Etude(TimestampMixin, Base):
 
     #: Identifiant unique de l'étude, dérivé du `dealname` et du type de contrat (§5.1.1) :
     #: `3732` (CE), `4117` (CC), `41171` (BC 1 de la CC 4117). Stocké en `text` pour préserver
-    #: les zéros de tête (« 0421 »). Jamais modifié après création (MET-15).
+    #: les zéros de tête (« 0421 »). Jamais modifié automatiquement (MET-15) : seul un alignement
+    #: explicite sur la transaction le redérive (`services/alignement_hubspot.py`).
     numero: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
-    #: `CE` | `CC` | `BC` — valeur de la propriété HubSpot `type_de_contrat` à la création.
+    #: `CE` | `CC` | `BC` — valeur de la propriété HubSpot `type_de_contrat` à la création, ou au
+    #: dernier alignement sur HubSpot (`services/alignement_hubspot.py`).
     #: Permet de trier et d'exclure certains types dans les recherches.
     type_contrat: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+
+    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`),
+    #: repris de HubSpot à chaque resynchronisation. Libellé d'affichage seulement : `None` tant
+    #: que l'étude n'a pas été resynchronisée, ou si le nom ne porte que l'identifiant.
+    titre: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     #: Pour un BC : l'étude de sa convention cadre. `ON DELETE RESTRICT` : une CC qui encadre
     #: des BC ne disparaît pas sous eux.

@@ -9,6 +9,8 @@ les migrations sans risque de cycle.
 """
 
 import re
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
 # --- Types de contrat et identifiant d'etude (MET-13, cahier §5.1.1) --------------------
@@ -52,7 +54,18 @@ NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.
 # Le prefixe `eticdocs.` est impose par le referentiel central des permissions.
 PERMISSION_MANAGE: Final[str] = "eticdocs.manage"
+PERMISSION_WRITE: Final[str] = "eticdocs.write"
 PERMISSION_READ: Final[str] = "eticdocs.read"
+
+# Trois niveaux cumulatifs : `manage` (admin web) => `write` (actions d'ecriture de la carte)
+# => `read` (consultation depuis la carte). ETIC Members attribue les codes a plat ; la
+# hierarchie n'existe qu'ici, lue par `Principal.permissions_effectives`.
+IMPLICATIONS_PERMISSIONS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        PERMISSION_MANAGE: frozenset({PERMISSION_WRITE, PERMISSION_READ}),
+        PERMISSION_WRITE: frozenset({PERMISSION_READ}),
+    }
+)
 
 # --- Listes controlees (miroir exact des CHECK de DATABASE.md §4) -----------------------
 # Statuts de document (DATA-03, INT-06). L'ordre du tuple est celui de la machine a etats

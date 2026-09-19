@@ -2,7 +2,7 @@
 
 Ce module lit ce dont le socle a besoin : la transaction (dont `dealname`, d'où est dérivé le
 numéro d'étude — MET-13), ses **contacts avec les libellés d'association** (§5.2) et son
-entreprise. Rien d'autre. Aucune écriture : le Lot 1 ne modifie pas le CRM.
+entreprise. Rien d'autre. Aucune écriture : les Lots 1 et 2 ne modifient pas le CRM.
 
 ⚠️ **Les noms internes d'association HubSpot sont trompeurs** (§5.2) :
 
@@ -26,20 +26,22 @@ fournit, et le mapping rôle métier ↔ nom interne vit en un **unique** endroi
 
 Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
 libellés d'association sont servis en ligne par l'API v4), aucun scope `tickets`, `quotes` ou
-`line_items` — le Lot 1 ne les utilise pas.
+`line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les utilise (§7.4).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Final, Self
+from typing import Any, Final
 
+import httpx
+
+from app.core.config import get_settings
 from app.integrations.base import (
+    BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_HUBSPOT,
-    IntegrationError,
     appeler_json,
-    client_http,
-    parametre_configuration,
+    client_http_partage,
 )
 
 #: Propriétés minimales de la transaction. `dealname` est obligatoire : MET-13 en dérive le
@@ -52,6 +54,11 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "dealstage",
     "pipeline",
     "amount",
+    # Montants et dates du JSON d'étude (blocs `transaction` et `dates`, §5.4.1).
+    "frais_de_gestion",
+    "eco_participation",
+    "date_signature",
+    "date_de_fin",
     "closedate",
     "createdate",
     "hs_lastmodifieddate",
@@ -94,7 +101,6 @@ class ContactAssocie:
 
     contact_id: str
     libelles: tuple[str, ...]
-    types_association: tuple[dict[str, Any], ...] = ()
     proprietes: dict[str, Any] = field(default_factory=dict)
 
 
@@ -109,31 +115,58 @@ class EntrepriseAssociee:
 class HubSpotClient:
     """Accès **en lecture seule** au CRM HubSpot (INT-01, INT-02).
 
-    Utilisation : `async with HubSpotClient() as hs: ...`. Le jeton d'app privée est lu depuis la
-    configuration (`HUBSPOT_PRIVATE_APP_TOKEN`) et n'est **jamais** journalisé (NFR-02, NFR-08).
+    Le jeton d'app privée est lu depuis la configuration (`HUBSPOT_PRIVATE_APP_TOKEN`) et n'est
+    **jamais** journalisé (NFR-02, NFR-08).
+
+    Les connexions sont **partagées** entre instances (`client_http_partage`) : HubSpot est
+    interrogé à chaque ouverture de la carte, et un pool neuf par instance faisait repayer une
+    poignée de main TCP + TLS à chaque fois. Le pool ne porte aucun en-tête d'authentification :
+    le jeton voyage avec chaque appel (`_entetes`), jamais dans le client partagé. Une instance
+    ne détient donc rien à libérer : le pool est fermé au `lifespan` (`fermer_clients_partages`).
+
+    Chaque appel est borné par un **budget de rejeu** (`BUDGET_APPEL_INTERACTIF_SECONDES`, comme
+    ETIC Members) : ces lectures bloquent une requête de la carte, qui abandonne au bout de 15 s.
+    Sans budget, timeout et rejeux pouvaient dépasser 30 s, et le backend écrivait après que
+    l'utilisateur avait vu une erreur.
     """
 
     def __init__(self, *, token: str | None = None, base_url: str | None = None) -> None:
-        self._token = token or str(parametre_configuration("HUBSPOT_PRIVATE_APP_TOKEN", "") or "")
-        self._base_url = base_url or str(
-            parametre_configuration("HUBSPOT_API_BASE", "https://api.hubapi.com")
+        settings = get_settings()
+        self._token = token or settings.HUBSPOT_PRIVATE_APP_TOKEN
+        self._base_url = base_url or settings.HUBSPOT_API_BASE
+
+    @property
+    def _client(self) -> httpx.AsyncClient:
+        return client_http_partage(self._base_url)
+
+    def _entetes(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+        }
+
+    async def _appeler(
+        self,
+        methode: str,
+        chemin: str,
+        *,
+        budget_secondes: float | None = BUDGET_APPEL_INTERACTIF_SECONDES,
+        **kw: Any,
+    ) -> Any:
+        """Appel HubSpot authentifié, borné par le budget de rejeu.
+
+        Le budget se surcharge par appel ; `None` ne borne plus les rejeux que par
+        `EXTERNAL_MAX_RETRIES`, pour un traitement de fond qu'aucun utilisateur n'attend.
+        """
+        return await appeler_json(
+            self._client,
+            methode,
+            chemin,
+            service=SERVICE_HUBSPOT,
+            budget_secondes=budget_secondes,
+            headers=self._entetes(),
+            **kw,
         )
-        self._client = client_http(
-            self._base_url,
-            headers={
-                "Authorization": f"Bearer {self._token}",
-                "Content-Type": "application/json",
-            },
-        )
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, *exc_info: object) -> None:
-        await self.aclose()
-
-    async def aclose(self) -> None:
-        await self._client.aclose()
 
     # ------------------------------------------------------------------ transaction
 
@@ -146,11 +179,9 @@ class HubSpotClient:
         d'étude à partir de `dealname` appartient à `app/services/numero_etude.py` (MET-13/14) :
         ce client ne valide ni ne réécrit le nom de la transaction.
         """
-        return await appeler_json(
-            self._client,
+        return await self._appeler(
             "GET",
             f"/crm/v3/objects/deals/{deal_id}",
-            service=SERVICE_HUBSPOT,
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
 
@@ -170,14 +201,13 @@ class HubSpotClient:
 
         `POST /crm/v3/objects/deals/search` est une **lecture** malgré le verbe (le corps porte
         les filtres) : couverte par `crm.objects.deals.read`, sans scope supplémentaire (INT-02).
-        Non rejouée par le socle d'appel, comme tout `POST` — sans conséquence ici, puisqu'elle
-        ne modifie rien.
+        Rejouée comme un `GET` par `appeler_json` (timeout, `429`, `5xx`) : c'est une lecture,
+        donc idempotente, et le rejeu est sans risque. Seul un appel qui consomme quelque chose
+        côté serveur doit passer `rejouable=False` — ce client n'en émet aucun.
         """
-        reponse = await appeler_json(
-            self._client,
+        reponse = await self._appeler(
             "POST",
             "/crm/v3/objects/deals/search",
-            service=SERVICE_HUBSPOT,
             json={
                 "filterGroups": [
                     {
@@ -214,13 +244,16 @@ class HubSpotClient:
         donc tout scope supplémentaire.
 
         Les libellés sont renvoyés **bruts**, sans normalisation ni interprétation (MET-03).
+        Avec `proprietes=()`, un seul appel : les contacts rendus n'ont alors aucune propriété.
         """
         associations = await self._associations(deal_id, "contacts")
         if not associations:
             return []
 
         ids = [str(assoc["toObjectId"]) for assoc in associations]
-        proprietes_par_id = await self._lire_contacts(ids, proprietes)
+        # `proprietes=()` : l'appelant ne veut que les identifiants et les libellés. La lecture
+        # groupée serait un appel de plus, et des données personnelles lues pour rien (NFR-05).
+        proprietes_par_id = await self._lire_contacts(ids, proprietes) if proprietes else {}
 
         contacts: list[ContactAssocie] = []
         for assoc in associations:
@@ -233,7 +266,6 @@ class HubSpotClient:
                 ContactAssocie(
                     contact_id=contact_id,
                     libelles=libelles,
-                    types_association=types,
                     proprietes=proprietes_par_id.get(contact_id, {}),
                 )
             )
@@ -252,17 +284,24 @@ class HubSpotClient:
         if not associations:
             return None
         entreprise_id = str(associations[0]["toObjectId"])
-        objet = await appeler_json(
-            self._client,
+        objet = await self._appeler(
             "GET",
             f"/crm/v3/objects/companies/{entreprise_id}",
-            service=SERVICE_HUBSPOT,
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
         return EntrepriseAssociee(
             entreprise_id=str(objet.get("id", entreprise_id)),
             proprietes=dict(objet.get("properties") or {}),
         )
+
+    async def contacts(
+        self, ids: list[str], *, proprietes: tuple[str, ...] = PROPRIETES_CONTACT
+    ) -> dict[str, dict[str, Any]]:
+        """Propriétés de contacts désignés par leur identifiant, indexées par identifiant.
+
+        Un contact inconnu de HubSpot (supprimé, fusionné) est simplement absent du résultat.
+        """
+        return await self._lire_contacts(ids, proprietes) if ids else {}
 
     # ------------------------------------------------------------------ interne
 
@@ -271,11 +310,9 @@ class HubSpotClient:
         resultats: list[dict[str, Any]] = []
         params: dict[str, Any] = {"limit": _LIMITE_ASSOCIATIONS}
         while True:
-            page = await appeler_json(
-                self._client,
+            page = await self._appeler(
                 "GET",
                 f"/crm/v4/objects/deals/{deal_id}/associations/{vers}",
-                service=SERVICE_HUBSPOT,
                 params=params,
             )
             resultats.extend(page.get("results") or [])
@@ -296,11 +333,9 @@ class HubSpotClient:
         par_id: dict[str, dict[str, Any]] = {}
         for debut in range(0, len(ids), _TAILLE_LOT_CONTACTS):
             lot = ids[debut : debut + _TAILLE_LOT_CONTACTS]
-            reponse = await appeler_json(
-                self._client,
+            reponse = await self._appeler(
                 "POST",
                 "/crm/v3/objects/contacts/batch/read",
-                service=SERVICE_HUBSPOT,
                 json={
                     "properties": list(proprietes),
                     "inputs": [{"id": identifiant} for identifiant in lot],
@@ -309,13 +344,3 @@ class HubSpotClient:
             for objet in reponse.get("results") or []:
                 par_id[str(objet.get("id"))] = dict(objet.get("properties") or {})
         return par_id
-
-
-def erreur_transaction_absente(deal_id: str) -> IntegrationError:
-    """Erreur normalisée quand HubSpot ne connaît pas la transaction (utilitaire des services)."""
-    return IntegrationError(
-        SERVICE_HUBSPOT,
-        "not_found",
-        f"Transaction HubSpot introuvable : {deal_id}.",
-        404,
-    )

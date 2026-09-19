@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   PERMISSION_MANAGE,
   PERMISSION_READ,
-  hasAnyPermission,
+  PERMISSION_WRITE,
   hasPermission,
+  libellePermission,
+  peutAdministrer,
   type PorteurDePermissions,
 } from "./permissions";
 
@@ -58,20 +60,34 @@ describe("hasPermission (AUTH-02)", () => {
   });
 });
 
-describe("hasAnyPermission", () => {
-  it("suffit qu'un seul code corresponde", () => {
-    expect(
-      hasAnyPermission(principal([PERMISSION_MANAGE]), [PERMISSION_READ, PERMISSION_MANAGE]),
-    ).toBe(true);
+describe("peutAdministrer (AUTH-08)", () => {
+  it("ouvre l'admin à un manage", () => {
+    expect(peutAdministrer(principal([PERMISSION_READ, PERMISSION_MANAGE]))).toBe(true);
   });
 
-  it("refuse quand aucun code ne correspond", () => {
-    expect(hasAnyPermission(principal(["autre.droit"]), [PERMISSION_READ, PERMISSION_MANAGE])).toBe(
-      false,
-    );
+  it("la ferme à un read — lire n'est pas administrer", () => {
+    expect(peutAdministrer(principal([PERMISSION_READ]))).toBe(false);
   });
 
-  it("n'exige rien quand la liste est vide", () => {
-    expect(hasAnyPermission(principal([]), [])).toBe(true);
+  it("la ferme à un write — utiliser la carte n'est pas administrer", () => {
+    expect(peutAdministrer(principal([PERMISSION_READ, PERMISSION_WRITE]))).toBe(false);
+  });
+
+  it("la ferme à un membre sans droit et à une session absente", () => {
+    expect(peutAdministrer(principal([]))).toBe(false);
+    expect(peutAdministrer(null)).toBe(false);
+  });
+
+  it("l'ouvre à un superadministrateur, même sans codes développés", () => {
+    expect(peutAdministrer(principal([], true))).toBe(true);
+  });
+});
+
+describe("libellePermission", () => {
+  it("nomme les trois niveaux et rend tel quel un code inconnu", () => {
+    expect(libellePermission(PERMISSION_READ)).toBe("lecture (eticdocs.read)");
+    expect(libellePermission(PERMISSION_WRITE)).toBe("utilisation (eticdocs.write)");
+    expect(libellePermission(PERMISSION_MANAGE)).toBe("administration (eticdocs.manage)");
+    expect(libellePermission("eticdocs.inconnu")).toBe("eticdocs.inconnu");
   });
 });

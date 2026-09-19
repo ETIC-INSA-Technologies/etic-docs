@@ -2,58 +2,69 @@
 
 Schéma : `DATABASE.md` §4.6 (`liaisons_compte`). Trois chemins, dans cet ordre :
 
-1. **Liaison connue** — la requête est attribuée au membre, `derniere_utilisation_at` est
-   rafraîchi. Aucun re-liage n'est jamais demandé (AUTH-05).
+1. **Liaison connue** — la requête est attribuée au membre. Aucun re-liage n'est jamais demandé
+   (AUTH-05).
 2. **Rapprochement automatique** (AUTH-04) — à la *première* requête d'un utilisateur HubSpot
    inconnu, l'annuaire ETIC Members est interrogé par `hubspot_id` puis par e-mail exact, via
    `integrations/annuaire.py::AnnuaireClient` — **seul module de l'annuaire**
    (`ARCHITECTURE.md` §6). En cas de correspondance, la liaison est créée et persistée **sans
-   aucune action de l'utilisateur**, `methode="rapprochement_email"`.
-3. **Liage explicite** (AUTH-05) — à défaut, `account_link_required` (401) : la carte propose
-   la popup SSO, dont le retour appelle `lier_par_sso` (`methode="sso"`).
+   aucune action de l'utilisateur** ; sa `methode` dit le critère qui l'a établie —
+   `rapprochement_hubspot_id` ou `rapprochement_email` —, repris dans l'audit
+   (`details.critere`). Elle est validée **dans sa propre transaction** : un refus de la
+   requête (droits, statut) ne l'annule pas.
+3. **Liage explicite** (AUTH-05) — à défaut, `account_link_required` (401) : la carte ouvre le
+   SSO dans un onglet, et le « Lier » de la page de confirmation appelle `lier_par_sso`
+   (`methode="sso"`, `services/liaisons_compte.py`).
 
-**RGPD (NFR-05)** : l'e-mail n'est **jamais persisté** — ni en colonne, ni dans l'audit, ni
-dans un log ; il ne sert que transitoirement au rapprochement. Les permissions ne sont jamais
-stockées : elles sont résolues auprès d'ETIC Members à chaque requête.
+**RGPD (NFR-05)** : l'e-mail n'est **jamais persisté** ici — ni en colonne, ni dans l'audit, ni
+dans un log ; il ne sert que transitoirement au rapprochement. (Le liage explicite le garde
+quelques minutes dans `jetons_liage`, pour sa page de confirmation : `auth/liage_carte.py`.)
+Les permissions ne sont jamais stockées : elles sont résolues auprès d'ETIC Members à chaque
+requête.
+
+**Boucle d'événements** : les résolutions appelées depuis une dépendance `async`
+(`resoudre_liaison`) passent leurs accès base par `run_in_threadpool` — SQLAlchemy est
+synchrone, et un aller-retour PostgreSQL exécuté sur la boucle bloquerait toutes les requêtes du
+processus.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from app.core.errors import AppError, conflict
+from app.core.db import SessionLocal
+from app.core.errors import CODE_ACCOUNT_LINK_REQUIRED, AppError, conflict
 from app.integrations.annuaire import AnnuaireClient
 from app.integrations.base import IntegrationError, traduire_en_app_error
 from app.models import LiaisonCompte
-from app.services.audit import ACTION_COMPTE_LIAGE
+from app.services.audit import ACTION_COMPTE_LIAGE, CIBLE_LIAISON_COMPTE
 from app.services.audit import enregistrer as enregistrer_audit
 
 logger = logging.getLogger(__name__)
 
-#: Valeurs autorisées par le `CHECK` de `liaisons_compte.methode` (`DATABASE.md` §4.6).
-METHODE_RAPPROCHEMENT: Final = "rapprochement_email"
+#: Valeurs autorisées par le `CHECK` de `liaisons_compte.methode` (`DATABASE.md` §4.6,
+#: `models/liaison_compte.py::METHODES_LIAISON`).
+METHODE_RAPPROCHEMENT_EMAIL: Final = "rapprochement_email"
+METHODE_RAPPROCHEMENT_HUBSPOT_ID: Final = "rapprochement_hubspot_id"
 METHODE_SSO: Final = "sso"
 
-#: Vocabulaire d'action stable de l'audit (`DATABASE.md` §4.7).
-#: Vocabulaire d'audit partagé (`DATABASE.md` §4.7) : importé, jamais redéclaré — deux
-#: littéraux finiraient par diverger et l'écran d'audit filtrerait sur un seul des deux.
-ACTION_LIAGE: Final = ACTION_COMPTE_LIAGE
-CIBLE_LIAISON: Final = "liaison_compte"
+#: Critère de rapprochement (`_chercher_membre`) → méthode enregistrée sur la liaison.
+METHODE_PAR_CRITERE: Final[dict[str, str]] = {
+    "hubspot_id": METHODE_RAPPROCHEMENT_HUBSPOT_ID,
+    "email": METHODE_RAPPROCHEMENT_EMAIL,
+}
 
 MESSAGE_LIAGE_REQUIS: Final = (
     "Aucun compte ETIC Members n'est associé à votre utilisateur HubSpot. "
     "Connectez-vous à ETIC Members pour lier votre compte."
 )
-
-
-def _maintenant() -> datetime:
-    return datetime.now(UTC)
 
 
 def liaison_existante(db: Session, hubspot_user_id: str) -> LiaisonCompte | None:
@@ -67,13 +78,6 @@ def _liaison_du_membre(db: Session, membre_id: str) -> LiaisonCompte | None:
     return db.execute(
         select(LiaisonCompte).where(LiaisonCompte.membre_id == membre_id)
     ).scalar_one_or_none()
-
-
-def marquer_utilisee(db: Session, liaison: LiaisonCompte) -> LiaisonCompte:
-    """Rafraîchit `derniere_utilisation_at` — non journalisé (ce n'est pas un liage)."""
-    liaison.derniere_utilisation_at = _maintenant()
-    db.flush()
-    return liaison
 
 
 def _creer(
@@ -94,7 +98,6 @@ def _creer(
         hubspot_user_id=hubspot_user_id,
         membre_id=membre_id,
         methode=methode,
-        derniere_utilisation_at=_maintenant(),
     )
     db.add(liaison)
     db.flush()
@@ -103,8 +106,8 @@ def _creer(
         db,
         acteur_type="membre",
         acteur_id=membre_id,
-        action=ACTION_LIAGE,
-        cible_type=CIBLE_LIAISON,
+        action=ACTION_COMPTE_LIAGE,
+        cible_type=CIBLE_LIAISON_COMPTE,
         cible_id=str(liaison.id),
         # `critere` documente *comment* la correspondance a été établie ; l'e-mail utilisé
         # n'y figure jamais (NFR-05).
@@ -123,9 +126,9 @@ def _creer(
 
 
 def erreur_liage_requis(hubspot_user_id: str) -> AppError:
-    """`account_link_required` (401, AUTH-05) — la carte proposera la popup SSO."""
+    """`account_link_required` (401, AUTH-05) — la carte proposera le liage par le SSO."""
     return AppError(
-        "account_link_required",
+        CODE_ACCOUNT_LINK_REQUIRED,
         MESSAGE_LIAGE_REQUIS,
         http_status=401,
         details={"hubspot_user_id": hubspot_user_id},
@@ -171,21 +174,16 @@ async def rapprocher_automatiquement(
     """Rapprochement automatique par annuaire (AUTH-04), ou `None` si aucun membre ne colle.
 
     L'annuaire est celui d'`integrations/annuaire.py` — **seul module de l'annuaire**
-    (`ARCHITECTURE.md` §6). Un `annuaire` passé par l'appelant (tests) est utilisé tel quel et
-    n'est pas fermé ; sinon un client est créé et refermé ici.
+    (`ARCHITECTURE.md` §6). Un `annuaire` passé par l'appelant (tests) est utilisé tel quel.
 
     Une défaillance de l'annuaire sort en `external_service_unavailable` (502, NFR-06) et non
     en `None` : « service indisponible » et « aucun membre ne correspond » ne doivent pas se
     confondre, sans quoi une panne d'ETIC Members se lirait comme un compte inconnu.
     """
     try:
-        if annuaire is not None:
-            trouve = await _chercher_membre(annuaire, hubspot_user_id=hubspot_user_id, email=email)
-        else:
-            async with AnnuaireClient() as client_annuaire:
-                trouve = await _chercher_membre(
-                    client_annuaire, hubspot_user_id=hubspot_user_id, email=email
-                )
+        trouve = await _chercher_membre(
+            annuaire or AnnuaireClient(), hubspot_user_id=hubspot_user_id, email=email
+        )
     except IntegrationError as exc:
         raise traduire_en_app_error(exc) from exc
 
@@ -193,24 +191,62 @@ async def rapprocher_automatiquement(
         return None
     membre_id, critere = trouve
 
-    # Un membre ETIC Members ne peut être lié qu'à un seul utilisateur HubSpot
-    # (`membre_id` UNIQUE, `DATABASE.md` §4.6) : on ne vole pas une liaison existante.
-    deja_lie = _liaison_du_membre(db, membre_id)
-    if deja_lie is not None:
-        logger.warning(
-            "rapprochement abandonné : le membre est déjà lié à un autre utilisateur HubSpot",
-            extra={"membre_id": membre_id},
-        )
-        return None
-
-    return _creer(
-        db,
+    if not await run_in_threadpool(
+        _persister_rapprochement,
         hubspot_user_id=hubspot_user_id,
         membre_id=membre_id,
-        methode=METHODE_RAPPROCHEMENT,
         critere=critere,
         request=request,
-    )
+    ):
+        return None
+    # Relue dans la session de la requête : l'objet écrit appartient à une session refermée.
+    return await run_in_threadpool(liaison_existante, db, hubspot_user_id)
+
+
+def _persister_rapprochement(
+    *, hubspot_user_id: str, membre_id: str, critere: str, request: Request | None
+) -> bool:
+    """Écrit la liaison rapprochée et son audit **dans leur propre transaction** ; `False` si
+    le membre est déjà lié ailleurs.
+
+    Pourquoi pas la transaction de la requête, comme toute mutation (`services/__init__.py`) :
+    le rapprochement est un fait établi par l'annuaire, pas un effet de la requête qui l'a
+    déclenché. Validé avec elle, il disparaissait dans le rollback d'un `403` (membre sans
+    `read`, `disabled`, `alumni`) — et l'annuaire était réinterrogé, e-mail compris, à chaque
+    ouverture de la carte. Même choix, pour la même raison, que
+    `session.py::enregistrer_rafraichissement`. La liaison et son entrée d'audit restent
+    **ensemble** : jamais l'une sans l'autre.
+
+    Deux premières requêtes simultanées du même utilisateur se départagent sur les contraintes
+    d'unicité : la seconde ne crée rien et relit la liaison de la première.
+    """
+    try:
+        with SessionLocal.begin() as db_liage:
+            if liaison_existante(db_liage, hubspot_user_id) is not None:
+                return True
+            # Un membre ETIC Members ne peut être lié qu'à un seul utilisateur HubSpot
+            # (`membre_id` UNIQUE, `DATABASE.md` §4.6) : on ne vole pas une liaison existante.
+            if _liaison_du_membre(db_liage, membre_id) is not None:
+                logger.warning(
+                    "rapprochement abandonné : le membre est déjà lié à un autre utilisateur "
+                    "HubSpot",
+                    extra={"membre_id": membre_id},
+                )
+                return False
+            _creer(
+                db_liage,
+                hubspot_user_id=hubspot_user_id,
+                membre_id=membre_id,
+                methode=METHODE_PAR_CRITERE[critere],
+                critere=critere,
+                request=request,
+            )
+    except IntegrityError:
+        logger.info(
+            "rapprochement concurrent : liaison déjà écrite par une autre requête",
+            extra={"membre_id": membre_id},
+        )
+    return True
 
 
 async def resoudre_liaison(
@@ -226,9 +262,9 @@ async def resoudre_liaison(
     Lève `account_link_required` (401) si aucune liaison n'existe et qu'aucun rapprochement
     automatique n'aboutit.
     """
-    liaison = liaison_existante(db, hubspot_user_id)
+    liaison = await run_in_threadpool(liaison_existante, db, hubspot_user_id)
     if liaison is not None:
-        return marquer_utilisee(db, liaison)
+        return liaison
 
     liaison = await rapprocher_automatiquement(
         db, hubspot_user_id=hubspot_user_id, email=email, request=request, annuaire=annuaire
@@ -246,9 +282,9 @@ def lier_par_sso(
     membre_id: str,
     request: Request | None = None,
 ) -> LiaisonCompte:
-    """Persiste la liaison au retour de la popup SSO (AUTH-05, `methode="sso"`).
+    """Persiste la liaison confirmée après le SSO (AUTH-05, `methode="sso"`).
 
-    Idempotent pour le même couple : rejouer le liage rafraîchit simplement la liaison. Un
+    Idempotent pour le même couple : rejouer le liage rend la liaison existante. Un
     conflit (utilisateur HubSpot déjà lié à un autre membre, ou membre déjà lié à un autre
     utilisateur HubSpot) lève `conflict` (409) plutôt que d'écraser silencieusement une
     association existante — `DATABASE.md` §4.6 impose « un membre ↔ un utilisateur HubSpot ».
@@ -256,7 +292,7 @@ def lier_par_sso(
     existante = liaison_existante(db, hubspot_user_id)
     if existante is not None:
         if existante.membre_id == membre_id:
-            return marquer_utilisee(db, existante)
+            return existante
         raise conflict(
             "Cet utilisateur HubSpot est déjà lié à un autre compte ETIC Members.",
             raison="hubspot_user_deja_lie",

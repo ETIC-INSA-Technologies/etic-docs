@@ -1,28 +1,40 @@
 /** Études et JSON d'étude (ARCHITECTURE.md §7 ; ADM-05, MET-06/07/08/09). */
 import type {
-  ContexteEtude,
   Etude,
   EtudeCreation,
   EtudeJson,
   EtudeJsonEcriture,
+  IntervenantsConnus,
   Paginated,
   ParamsEtudes,
 } from "../types/api";
 import { api, queryString } from "./client";
 
-/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
- *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres. */
-export type FiltresEtudes = ParamsEtudes;
+/**
+ * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
+ * une CC, numéro de CC suivi du numéro de bon de commande pour un BC (`41171`).
+ * Miroir du contrôle serveur : une saisie qui ne s'y conforme pas n'est jamais
+ * envoyée comme filtre.
+ */
+const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
 
-export function listerEtudes(filtres: FiltresEtudes, signal?: AbortSignal) {
-  const qs = queryString({
-    numero: filtres.numero,
-    hubspot_deal_id: filtres.hubspot_deal_id,
-    type_contrat: filtres.type_contrat ?? undefined,
-    limit: filtres.limit,
-    offset: filtres.offset,
-  });
-  return api.get<Paginated<Etude>>(`/api/v1/etudes${qs}`, { signal });
+export function estIdentifiantEtude(saisie: string): boolean {
+  return MOTIF_IDENTIFIANT_ETUDE.test(saisie);
+}
+
+/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
+ *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres.
+ *  Les périodes (`signature_du`/`_au`, `fin_etude_du`/`_au`, bornes incluses, dates
+ *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
+ *  JSON d'étude : une étude sans JSON en est exclue. */
+export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
+  return api.get<Paginated<Etude>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
+}
+
+/** Intervenants des JSON d'étude, avec leur nom HubSpot — options du filtre `intervenant`.
+ *  HubSpot indisponible, les noms manquent et `sources_indisponibles` le dit. */
+export function listerIntervenants(signal?: AbortSignal) {
+  return api.get<IntervenantsConnus>("/api/v1/etudes/intervenants", { signal });
 }
 
 /**
@@ -66,11 +78,4 @@ export function enregistrerEtudeJson(id: string, payload: Record<string, unknown
 /** MET-09 — refusée en 409 tant que l'étude est incohérente avec sa transaction. */
 export function resynchroniserEtude(id: string) {
   return api.post<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/resynchroniser`);
-}
-
-/** GEN-01 — contexte agrégé ; une source indisponible est nommée, jamais inventée. */
-export function getContexteEtude(id: string, signal?: AbortSignal) {
-  return api.get<ContexteEtude>(`/api/v1/etudes/${encodeURIComponent(id)}/contexte`, {
-    signal,
-  });
 }

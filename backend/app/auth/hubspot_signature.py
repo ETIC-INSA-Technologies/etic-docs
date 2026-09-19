@@ -18,9 +18,10 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 import time
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Final
 
 from starlette.requests import Request
 
@@ -40,8 +41,8 @@ EN_TETE_HORODATAGE: Final = "X-HubSpot-Request-Timestamp"
 #: « Rafraîchir la synchro », qui **réécrit les mêmes données** depuis HubSpot — l'opération est
 #: idempotente, elle ne crée rien et ne consomme rien. Le rejeu n'ouvre donc aucun abus que la
 #: requête d'origine n'autorisait déjà. Un registre de nonces coûterait un stockage partagé entre
-#: workers ; il deviendra nécessaire le jour où la carte portera une action **non idempotente**
-#: (envoi en signature, génération de document — Lot 2).
+#: workers. TODO(Lot 2 — NFR-09) : il devient nécessaire avec les actions **non idempotentes**
+#: de la carte (génération, dépôt ou application d'un phasage, rétribution).
 TOLERANCE_SECONDES: Final = 300
 
 
@@ -111,8 +112,45 @@ def verifier_signature_v3(
         )
 
 
+#: Caractères que HubSpot **décode** dans l'URI avant de la signer (documentation éditeur
+#: « Validating requests », signature v3) — ceux-là et aucun autre : `%20`, `%25` ou `%2B`
+#: restent encodés. Clés en majuscules, l'encodage reçu étant comparé après `.upper()`.
+_DECODAGE_URI_SIGNEE: Final[dict[str, str]] = {
+    "%3A": ":",
+    "%2F": "/",
+    "%3F": "?",
+    "%40": "@",
+    "%21": "!",
+    "%24": "$",
+    "%27": "'",
+    "%28": "(",
+    "%29": ")",
+    "%2A": "*",
+    "%2C": ",",
+    "%3B": ";",
+}
+_MOTIF_ENCODAGE: Final = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def decoder_comme_hubspot(texte: str) -> str:
+    """Décode dans `texte` les seuls caractères que HubSpot décode avant de signer.
+
+    **Une seule passe** : un `%2540` reste `%2540` (le `%25` n'est pas décodé, et le résultat
+    d'un remplacement n'est jamais relu). Insensible à la casse : `%2f` vaut `%2F`.
+    """
+    return _MOTIF_ENCODAGE.sub(
+        lambda m: _DECODAGE_URI_SIGNEE.get(m.group(0).upper(), m.group(0)), texte
+    )
+
+
 def uri_signee(request: Request) -> str:
     """URL absolue telle que HubSpot l'a signée (schéma, hôte, chemin, query string).
+
+    HubSpot signe l'URI **après décodage** de `%3A %2F %3F %40 %21 %24 %27 %28 %29 %2A %2C
+    %3B` : la query string reçue — que `hubspot.fetch()` enrichit toujours de
+    `userEmail=…%40…` — est donc décodée de la même façon (`decoder_comme_hubspot`). Signer la
+    query brute rendait **toutes** les requêtes de la carte invalides. Le chemin, lui, arrive
+    déjà décodé par le serveur ASGI.
 
     Derrière le reverse proxy du VPS (`ARCHITECTURE.md` §12), l'application voit `http` et
     l'hôte interne : la reconstruction honore `X-Forwarded-Proto` / `X-Forwarded-Host`. Ces
@@ -127,7 +165,7 @@ def uri_signee(request: Request) -> str:
     )
     chemin = request.url.path
     if request.url.query:
-        chemin = f"{chemin}?{request.url.query}"
+        chemin = f"{chemin}?{decoder_comme_hubspot(request.url.query)}"
     return f"{protocole}://{hote}{chemin}"
 
 
@@ -138,19 +176,14 @@ def _premier(valeur: str | None) -> str:
     return valeur.split(",")[0].strip()
 
 
-async def verifier_requete_carte(
-    request: Request,
-    *,
-    secret: str | None = None,
-    tolerance_secondes: int = TOLERANCE_SECONDES,
-) -> bytes:
-    """Vérifie la signature de la requête courante et retourne son corps brut.
+async def verifier_requete_carte(request: Request) -> None:
+    """Vérifie la signature de la requête courante, avec `HUBSPOT_APP_SECRET`.
 
-    Le corps est lu **une seule fois** ici et rendu à l'appelant : le relire ailleurs le
-    verrait vide, et le re-sérialiser changerait les octets signés.
+    Le corps signé est celui que `request.body()` met en cache : le handler qui le relit
+    ensuite obtient les mêmes octets, sans re-sérialisation.
     """
-    secret_effectif = secret if secret is not None else get_settings().HUBSPOT_APP_SECRET
-    if not secret_effectif:
+    secret = get_settings().HUBSPOT_APP_SECRET
+    if not secret:
         # Cas normalement impossible : `check_startup_configuration` refuse le démarrage
         # (NFR-02). On échoue bruyamment plutôt que d'accepter une requête non vérifiée.
         raise RuntimeError(
@@ -158,26 +191,14 @@ async def verifier_requete_carte(
             "obligatoire (AUTH-03, NFR-01)."
         )
 
-    corps = await request.body()
     verifier_signature_v3(
         methode=request.method,
         uri=uri_signee(request),
-        corps=corps,
+        corps=await request.body(),
         signature=request.headers.get(EN_TETE_SIGNATURE_V3, ""),
         horodatage=request.headers.get(EN_TETE_HORODATAGE, ""),
-        secret=secret_effectif,
-        tolerance_secondes=tolerance_secondes,
+        secret=secret,
     )
-    return corps
-
-
-def requete_signee_hubspot(request: Request) -> bool:
-    """Vrai si la requête se présente comme une requête signée de la carte.
-
-    Sert uniquement à **aiguiller** vers le chemin carte (`auth.deps.resoudre_principal`) :
-    la présence de l'en-tête ne prouve rien, la signature est vérifiée juste après.
-    """
-    return EN_TETE_SIGNATURE_V3.lower() in request.headers
 
 
 # --------------------------------------------------------------------------------------
@@ -190,9 +211,9 @@ class IdentiteHubSpot:
     """Identité portée par une requête signée de la carte."""
 
     hubspot_user_id: str
-    portal_id: str | None = None
     #: E-mail HubSpot de l'utilisateur, utilisé **transitoirement** pour le rapprochement
-    #: automatique (AUTH-04) et **jamais persisté** (NFR-05).
+    #: automatique (AUTH-04), jamais persisté par lui (NFR-05). Seul le liage explicite le
+    #: garde, quelques minutes, pour sa page de confirmation (`jetons_liage`, AUTH-05).
     email: str | None = None
 
 
@@ -201,14 +222,11 @@ class IdentiteHubSpot:
 #: `INTEGRATIONS.md`). Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse
 #: l'authentification de la carte.
 PARAM_USER_ID: Final = "userId"
-PARAM_PORTAL_ID: Final = "portalId"
 PARAM_EMAIL: Final = "userEmail"
-#: Ajouté par HubSpot lui aussi ; non exploité (l'app est identifiée par son secret).
-PARAM_APP_ID: Final = "appId"
 
 
 def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
-    """Extrait `userId` / `portalId` / `userEmail` d'une requête signée — **point unique**.
+    """Extrait `userId` et `userEmail` d'une requête signée — **point unique**.
 
     L'identité est lue **uniquement dans la query string**. C'est HubSpot qui y ajoute
     `userId`, `portalId`, `userEmail` et `appId` à chaque appel `hubspot.fetch()` ; ces
@@ -239,12 +257,9 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
 
     return IdentiteHubSpot(
         hubspot_user_id=identifiant,
-        portal_id=_texte(valeurs.get(PARAM_PORTAL_ID)) or None,
         email=_texte(valeurs.get(PARAM_EMAIL)) or None,
     )
 
 
-def _texte(valeur: Any) -> str:
-    if valeur is None or isinstance(valeur, (dict, list, bool)):
-        return ""
-    return str(valeur).strip()
+def _texte(valeur: str | None) -> str:
+    return (valeur or "").strip()

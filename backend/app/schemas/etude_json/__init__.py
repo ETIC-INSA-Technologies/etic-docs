@@ -1,7 +1,7 @@
 """JSON d'étude — schéma Pydantic **versionné** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
-symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `recalculer()`.
+symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
 `v1` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
@@ -13,11 +13,30 @@ Chaque document persisté porte sa `schema_version`, dénormalisée dans la colo
 `etudes_json.schema_version` (`DATABASE.md` §4.2) précisément pour qu'une migration puisse
 cibler les lignes concernées sans parcourir tous les payloads.
 
+**Ce qui reste dans la version publiée, ce qui impose une nouvelle version.** Le critère est
+unique : *tout payload déjà écrit dans la version N doit rester lisible par le module N.*
+
+- **Ajout optionnel avec valeur par défaut** (champ `X | None = None`, bloc
+  `Field(default_factory=…)`) : reste **dans la version N**, en modifiant son module en place.
+  Les payloads écrits avant l'ajout se relisent, le nouveau champ prenant son défaut ; la
+  réécriture suivante le matérialise. C'est ainsi que `etude.type_contrat`, `etude.titre` et le
+  bloc `transaction` ont rejoint la v1 (preuve : `test_met07_un_json_v1_d_avant_les_ajouts_*`).
+- **Changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type
+  ou d'une contrainte (motif, borne, `Literal` réduit), changement de sens d'un champ — :
+  **nouvelle version N+1**, selon la procédure ci-dessous. Garde-fou :
+  `test_met07_les_champs_requis_de_la_v1_publiee_sont_figes`.
+- ⚠️ **Retour arrière du code non supporté après un ajout.** `extra="forbid"` rejette toute clé
+  inconnue : un code antérieur à l'ajout ne relirait plus les payloads réécrits depuis — il y
+  trouverait la nouvelle clé et répondrait `json_schema_invalid`. Revenir à une version de code
+  antérieure suppose donc de retirer d'abord ces clés des payloads (migration de données
+  écrite pour l'occasion), ou de ne revenir qu'à un code qui les connaît déjà.
+
 Passer de la version N à N+1 :
 
 1. **Créer `vN_plus_1.py`** en copiant le module de la version N, et l'y modifier. On ne
-   modifie **jamais** un module de version déjà publiée : des payloads en base s'appuient
-   dessus, et une relecture doit rester possible.
+   modifie **jamais** un module de version déjà publiée de façon cassante : des payloads en
+   base s'appuient dessus, et une relecture doit rester possible (seuls les ajouts optionnels
+   ci-dessus y sont admis).
 2. **Écrire la fonction de conversion** `migrer_vN_vers_vN_plus_1(payload: dict) -> dict`
    dans le nouveau module. Elle est pure et testable, sans accès base.
 3. **Enregistrer la version** dans `SCHEMAS_PAR_VERSION` ci-dessous et porter
@@ -59,7 +78,8 @@ from app.schemas.etude_json.v1 import (
     Synthese,
     Taux,
     Totaux,
-    appliquer_calculs,
+    Transaction,
+    arrondir_montant,
 )
 
 #: Version utilisée pour **écrire** tout nouveau document (MET-07).
@@ -153,17 +173,6 @@ def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV1:
     return valide  # type: ignore[return-value]
 
 
-def recalculer(modele: EtudeJsonV1) -> EtudeJsonV1:
-    """Réapplique les champs calculés (MET-06) et retourne le modèle.
-
-    Redondant après `valider_payload()` — qui recalcule déjà — mais nécessaire dès qu'on
-    modifie un modèle en mémoire (ajout d'une phase par la resynchronisation, par exemple)
-    avant de le persister.
-    """
-    appliquer_calculs(modele)
-    return modele
-
-
 def payload_normalise(modele: EtudeJsonV1) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
@@ -191,8 +200,9 @@ __all__ = [
     "Synthese",
     "Taux",
     "Totaux",
+    "Transaction",
+    "arrondir_montant",
     "payload_normalise",
-    "recalculer",
     "valider_payload",
     "version_du_payload",
 ]

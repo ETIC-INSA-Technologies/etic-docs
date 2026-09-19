@@ -2,8 +2,10 @@
 
 Gestion documentaire des études d'ETIC : API FastAPI (`backend/`), admin React/Vite (`frontend/`),
 carte HubSpot (`hubspot-card/`). `ARCHITECTURE.md` et `CAHIER_DES_CHARGES.md` font foi — à lire au
-besoin seulement. Le dépôt est un socle (Lot 1) : les points non livrés répondent `501` et portent
-un marqueur `TODO(Lot 1|2, …)` citant leur exigence.
+besoin seulement. Le Lot 1 (socle) est livré ; le Lot 2 (génération des documents d'étude et
+intervenants, analyse du phasage technique par Claude) est cadré dans le cahier (§3.2) et à
+implémenter ; le Lot 3 (§3.4) n'est pas spécifié. Un point non livré porte un marqueur
+`TODO(Lot 2|3 — <exigence>, §<section>)` citant son exigence ; un endpoint non livré répond `501`.
 
 ## Dépôt frère : ETIC Members
 

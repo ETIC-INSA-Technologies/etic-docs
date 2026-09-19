@@ -141,6 +141,9 @@ class EtudeRef(_Bloc):
     #: Type de contrat (§5.1.1). Optionnel pour rester lisible sur les JSON écrits avant son
     #: introduction : le serveur le renseigne à chaque écriture, comme les deux champs précédents.
     type_contrat: Literal["CE", "CC", "BC"] | None = None
+    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`).
+    #: Détenu par le serveur comme les champs précédents, et optionnel pour la même raison.
+    titre: str | None = None
 
 
 class Synthese(_Bloc):
@@ -153,7 +156,12 @@ class Synthese(_Bloc):
 
 
 class Dates(_Bloc):
-    """Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5)."""
+    """Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
+
+    **Détenues par HubSpot** (propriétés de transaction `date_signature` et `date_de_fin`) :
+    `services/etudes_json.py` les réécrit à chaque resynchronisation et conserve les valeurs
+    en place lors d'une édition — elles se corrigent dans HubSpot, pas dans l'éditeur JSON.
+    """
 
     signature: DateISO | None = None
     fin_etude: DateISO | None = None
@@ -165,14 +173,34 @@ class Dates(_Bloc):
         return self
 
 
+class Transaction(_Bloc):
+    """Données financières de la transaction HubSpot, en euros (§5.4.1).
+
+    **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
+    conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
+    les phases (MET-06) : le montant signé et le total du devis peuvent diverger, et c'est
+    justement ce qu'il faut pouvoir constater.
+
+    Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
+    bloquer la synchronisation des autres blocs. `None` quand HubSpot n'a pas de valeur —
+    une convention cadre n'a pas de montant (§5.1.1).
+    """
+
+    #: Montant de la transaction (`amount`) : honoraires, frais de gestion et éco-participation.
+    montant: float | None = None
+    #: Frais de gestion facturés (`frais_de_gestion`) — un montant, pas le taux de `taux`.
+    montant_frais_gestion: float | None = None
+    #: Éco-participation facturée (`eco_participation`) — un montant, pas le taux de `taux`.
+    montant_eco_participation: float | None = None
+
+
 class Taux(_Bloc):
     """Taux appliqués à l'étude, exprimés en fraction (0.05 = 5 %).
 
-    TODO(Lot 1 — §15.8) : les valeurs par défaut des taux (frais de gestion,
-    éco-participation) et leur lieu de configuration ne sont pas tranchés — page Paramètres
-    (ADM-04) ou saisie par étude ; voir CAHIER_DES_CHARGES.md §15. En attendant, les champs
-    sont **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à
-    l'insu de leur auteur.
+    TODO(Lot 2 — ADM-04, §5.4.4) : taux lus dans la transaction HubSpot, avec repli sur les
+    valeurs par défaut des Paramètres quand elle est vide. En attendant, les champs sont
+    **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à l'insu de
+    leur auteur.
     """
 
     frais_gestion: float | None = Field(default=None, ge=0, le=1)
@@ -258,11 +286,18 @@ class SyncMeta(_Bloc):
     """Métadonnées de fraîcheur (MET-08).
 
     Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
-    d'appliquer la règle de fraîcheur avant une action sensible (MET-10, risque 14.4).
-    `services/etudes_json.py` les renseigne à chaque écriture ; elles sont dénormalisées
-    dans les colonnes `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+    d'en afficher la fraîcheur (HUB-04, ADM-05, risque 14.4).
+    `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
+    `sync_source` / `sync_at` (`DATABASE.md` §4.2).
+
+    Elles datent la **dernière synchronisation HubSpot** : une resynchronisation les pose
+    (`source = "hubspot"`), une édition les **conserve**. Seul un JSON créé par l'admin avant
+    toute synchronisation porte `source = "admin"` et la date de sa création. La date de la
+    dernière écriture, elle, est `etudes_json.updated_at`.
     """
 
+    #: Horodatage de la dernière synchronisation HubSpot (nom conservé pour la compatibilité
+    #: des payloads v1 : ce n'est pas la date de la dernière écriture).
     updated_at: datetime
     source: SyncSource
 
@@ -277,6 +312,7 @@ class EtudeJsonV1(_Bloc):
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
+    transaction: Transaction = Field(default_factory=Transaction)
     dates: Dates = Field(default_factory=Dates)
     taux: Taux = Field(default_factory=Taux)
     phases: list[Phase] = Field(default_factory=list)

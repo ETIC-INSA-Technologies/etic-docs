@@ -11,18 +11,68 @@ Le second axe est NFR-06 : une source indisponible dégrade le contexte, elle ne
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from typing import Any
 
 import pytest
+from sqlalchemy.orm import Session
 
+from app.integrations.annuaire import Officiers
+from app.integrations.base import IntegrationError
+from app.services import contexte_etude
 from tests.aides import erreur
 
 CHEMIN = "/api/v1/etudes/{etude_id}/contexte"
 
-PRESIDENT = {"id": 12, "first_name": "Alex", "last_name": "Martin", "position": "Président"}
-SECRETAIRE = {"id": 13, "first_name": "Sam", "last_name": "Durand", "position": "SG"}
-TRESORIER = {"id": 14, "first_name": "Noa", "last_name": "Petit", "position": "Trésorier"}
+
+def _dirigeant(
+    membre_id: str, prenom: str, nom: str, genre: str, code: str, libelle: str, categorie: str
+) -> dict[str, Any]:
+    """Un siège tel que le sert `GET /directory/officers` avec les champs demandés (AUTH-07).
+
+    Forme **exacte** du contrat d'ETIC Members (`ExtDirectoryMember`, `ExtPositionBrief`) :
+    `id` UUID, et `position` **objet** `{code, name, category, is_board}` — jamais une chaîne.
+    Les valeurs reprennent celles des tests d'ETIC Members (`test_ext_directory.py`).
+    """
+    return {
+        "id": membre_id,
+        "first_name": prenom,
+        "last_name": nom,
+        "display_name": f"{prenom} {nom}",
+        "gender": genre,
+        "position": {"code": code, "name": libelle, "category": categorie, "is_board": True},
+    }
+
+
+PRESIDENT = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0001",
+    "Paul",
+    "Prez",
+    "male",
+    "president",
+    "Président",
+    "president",
+)
+SECRETAIRE = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0002",
+    "Sarah",
+    "Sec",
+    "female",
+    "sg",
+    "Secrétaire générale",
+    "secretary_general",
+)
+TRESORIER = _dirigeant(
+    "0c9d6c1e-2a55-4d0b-9d2f-6f1f3c1a0003",
+    "Noa",
+    "Petit",
+    "female",
+    "tresorier",
+    "Trésorière",
+    "treasurer",
+)
 
 #: Libellés d'association **bruts** tels que HubSpot les sert (§5.2). Rappel du piège :
 #: `signataire` désigne le *client*, et le signataire des documents porte `signataire_decideur`.
@@ -45,7 +95,7 @@ def _texte(corps: Any) -> str:
 
 def test_gen01_contexte_complet_et_type(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     sources_externes,
     contacts_hubspot,
@@ -59,21 +109,30 @@ def test_gen01_contexte_complet_et_type(
     entreprise_hubspot("E-9", proprietes={"name": "Cliente SAS", "city": "Lyon"})
     officiers_annuaire(PRESIDENT, SECRETAIRE, TRESORIER)
 
-    reponse = _contexte(client, entetes_read, etude.id)
+    reponse = _contexte(client, entetes_manage, etude.id)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
     assert corps["etude"]["numero"] == "0421"
     assert corps["transaction"]["dealname"] == "0421 - Transaction"
     assert corps["entreprise"]["nom"] == "Cliente SAS"
-    assert corps["officiers"]["president"]["prenom"] == "Alex"
-    assert corps["officiers"]["tresorier"]["membre_id"] == "14"
+    president = corps["officiers"]["president"]
+    assert president["prenom"] == "Paul"
+    assert president["nom_affiche"] == "Paul Prez"
+    assert president["genre"] == "male"
+    assert president["poste"] == {
+        "code": "president",
+        "libelle": "Président",
+        "categorie": "president",
+        "membre_du_ca": True,
+    }
+    assert corps["officiers"]["tresorier"]["membre_id"] == TRESORIER["id"]
     assert corps["sources_indisponibles"] == []
     assert corps["genere_le"]
 
 
 def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
-    client, entetes_read, make_etude, sources_externes, contacts_hubspot
+    client, entetes_manage, make_etude, sources_externes, contacts_hubspot
 ):
     """§5.2 : `signataire` côté HubSpot est le **client**, `signataire_decideur` le signataire.
 
@@ -84,7 +143,7 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
     sources_externes()
     contacts_hubspot(CONTACTS)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     par_contact = {
         (contact["hubspot_contact_id"], contact["role_metier"]) for contact in corps["contacts"]
@@ -101,14 +160,14 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
 
 
 def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
-    client, entetes_read, make_etude, sources_externes, officiers_annuaire
+    client, entetes_manage, make_etude, sources_externes, officiers_annuaire
 ):
     """AUTH-07 : un poste non pourvu est un état normal de l'annuaire."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     officiers_annuaire(PRESIDENT, None, TRESORIER)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert corps["officiers"]["secretaire_general"] is None
     assert corps["sources_indisponibles"] == []
@@ -120,7 +179,7 @@ def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(
 )
 def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -140,7 +199,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
     entreprise_hubspot()
     officiers_annuaire(PRESIDENT, statut_http=503 if source_en_panne == "annuaire" else None)
 
-    reponse = _contexte(client, entetes_read, etude.id)
+    reponse = _contexte(client, entetes_manage, etude.id)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
@@ -154,7 +213,7 @@ def test_nfr06_une_source_indisponible_degrade_sans_faire_echouer(
 
 def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     client,
-    entetes_read,
+    entetes_manage,
     make_etude,
     transaction_hubspot,
     contacts_hubspot,
@@ -168,16 +227,51 @@ def test_nfr06_les_deux_sources_en_panne_donnent_un_contexte_vide_mais_valide(
     entreprise_hubspot()
     officiers_annuaire(statut_http=503)
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert sorted(corps["sources_indisponibles"]) == ["annuaire", "hubspot"]
     assert corps["etude"]["numero"] == "0421"
 
 
+@pytest.mark.parametrize(
+    "siege",
+    [
+        # L'ancienne hypothèse d'ETIC Docs : un poste en chaîne. Non conforme au contrat.
+        pytest.param({**PRESIDENT, "position": "Président"}, id="poste_en_chaine"),
+        pytest.param({**PRESIDENT, "position": {"code": "president"}}, id="poste_incomplet"),
+        pytest.param("Paul Prez", id="siege_qui_n_est_pas_un_objet"),
+    ],
+)
+def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
+    client, entetes_manage, make_etude, sources_externes, officiers_annuaire, caplog, siege
+):
+    """C2 : une réponse d'annuaire hors contrat faisait répondre `500` au contexte entier.
+
+    Elle est traitée comme une **indisponibilité** de l'annuaire (NFR-06) : contexte servi,
+    officiers vides, source nommée dans `sources_indisponibles`, incident journalisé. Surtout
+    pas un siège « vacant » inventé à partir d'une réponse illisible.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
+    officiers_annuaire(siege, SECRETAIRE, TRESORIER)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.contexte_etude"):
+        reponse = _contexte(client, entetes_manage, etude.id)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["sources_indisponibles"] == ["annuaire"]
+    assert corps["officiers"] == {"president": None, "secretaire_general": None, "tresorier": None}
+    assert corps["transaction"]["dealname"] == "0421 - Transaction"
+    (journal,) = [r for r in caplog.records if "annuaire" in r.getMessage()]
+    assert journal.service == "annuaire"
+    assert journal.code == "invalid_response"
+
+
 def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
     client, entetes_manage, make_etude, sources_externes
 ):
-    """Le contexte porte le JSON d'étude et sa fraîcheur : la génération en dépendra (MET-10)."""
+    """Le contexte porte le JSON d'étude et sa fraîcheur (MET-08) : la génération en dépendra."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     client.put(
@@ -193,19 +287,85 @@ def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
 
 
 def test_gen01_une_etude_sans_json_donne_un_contexte_sans_json(
-    client, entetes_read, make_etude, sources_externes
+    client, entetes_manage, make_etude, sources_externes
 ):
     """`null` explicite plutôt qu'un JSON vide inventé."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
 
-    corps = _contexte(client, entetes_read, etude.id).json()
+    corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert corps["json_etude"] is None
 
 
-def test_gen01_une_etude_inexistante_repond_404(client, entetes_read):
-    reponse = _contexte(client, entetes_read, 999999)
+def test_gen01_une_etude_inexistante_repond_404(client, entetes_manage):
+    reponse = _contexte(client, entetes_manage, 999999)
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"
+
+
+# --- Performance : lectures externes en parallèle ------------------------------------------
+
+
+class _Rendezvous:
+    """Les quatre lectures ne répondent **qu'une fois toutes demandées** : un contexte qui les
+    enchaînerait resterait bloqué sur la première jusqu'au délai de garde."""
+
+    def __init__(self, *, entreprise_en_panne: bool = False) -> None:
+        self.arrivees = 0
+        self.toutes = asyncio.Event()
+        self.entreprise_en_panne = entreprise_en_panne
+
+    async def _attendre(self) -> None:
+        self.arrivees += 1
+        if self.arrivees == 4:
+            self.toutes.set()
+        await asyncio.wait_for(self.toutes.wait(), timeout=1)
+
+    async def transaction(self, deal_id: str, **_options) -> dict:
+        await self._attendre()
+        return {"id": deal_id, "properties": {"dealname": "0421 - Transaction"}}
+
+    async def contacts_associes(self, deal_id: str, **_options) -> list:
+        await self._attendre()
+        return []
+
+    async def entreprise_associee(self, deal_id: str, **_options) -> None:
+        await self._attendre()
+        if self.entreprise_en_panne:
+            raise IntegrationError("hubspot", "http_503", "Panne simulée.", 503)
+
+    async def officiers(self, **_options) -> Officiers:
+        await self._attendre()
+        return Officiers(president=None, secretary_general=None, treasurer=None)
+
+
+async def test_gen01_les_quatre_lectures_partent_ensemble(make_etude, db: Session) -> None:
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources = _Rendezvous()
+
+    contexte = await contexte_etude.agreger(
+        db, etude_id=etude.id, hubspot=sources, annuaire=sources
+    )
+
+    assert contexte.sources_indisponibles == []
+    assert contexte.transaction is not None
+    assert contexte.transaction.dealname == "0421 - Transaction"
+
+
+async def test_nfr06_une_lecture_hubspot_en_panne_rend_hubspot_indisponible(
+    make_etude, db: Session
+) -> None:
+    """Une seule des trois lectures HubSpot échoue : HubSpot est indisponible en bloc — pas de
+    transaction servie sans son entreprise —, l'annuaire reste servi."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources = _Rendezvous(entreprise_en_panne=True)
+
+    contexte = await contexte_etude.agreger(
+        db, etude_id=etude.id, hubspot=sources, annuaire=sources
+    )
+
+    assert contexte.sources_indisponibles == ["hubspot"]
+    assert contexte.transaction is None
+    assert contexte.entreprise is None

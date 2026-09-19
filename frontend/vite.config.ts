@@ -2,7 +2,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 // `vitest/config` réexporte `defineConfig` de Vite en acceptant la clé `test` :
 // une seule configuration pour le bundler et pour les tests.
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+// Seul test de logique qui ait besoin du navigateur : `apiFetch` signale un 401 par
+// un événement émis sur `globalThis` (la fenêtre), que Node n'expose pas.
+const testsLogiqueNavigateur = ["src/api/client.test.ts"];
 
 // Cible du proxy de développement : le backend FastAPI tourne à côté de `vite dev`.
 // En production, le front est servi par nginx et l'API vit sur la MÊME origine
@@ -25,10 +29,33 @@ export default defineConfig({
     sourcemap: false,
   },
   test: {
-    environment: "jsdom",
     globals: false,
-    setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.test.{ts,tsx}"],
+    // Restauration des espions et des globaux simulés avant chaque test : c'est le
+    // seul mécanisme, `src/test/setup.ts` ne le refait pas.
     restoreMocks: true,
+    unstubGlobals: true,
+    // Deux projets pour deux environnements : jsdom ne sert qu'aux composants
+    // (`.test.tsx`) ; la logique pure (`.test.ts`) tourne sous `node`, sans payer
+    // l'installation d'un DOM. `extends: true` reprend le reste de cette configuration.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "logique",
+          environment: "node",
+          include: ["src/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, ...testsLogiqueNavigateur],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "composants",
+          environment: "jsdom",
+          include: ["src/**/*.test.tsx", ...testsLogiqueNavigateur],
+          setupFiles: ["./src/test/setup.ts"],
+        },
+      },
+    ],
   },
 });

@@ -17,8 +17,7 @@ import { api, queryString } from "./client";
  * paramètre accepté est `actifs_seulement`.
  */
 export function listerTypesDocument(params: ParamsTypesDocument = {}, signal?: AbortSignal) {
-  const qs = queryString({ actifs_seulement: params.actifs_seulement });
-  return api.get<TypeDocument[]>(`/api/v1/types-document${qs}`, { signal });
+  return api.get<TypeDocument[]>(`/api/v1/types-document${queryString(params)}`, { signal });
 }
 
 export function listerBalises(typeDocumentId: number, signal?: AbortSignal) {
@@ -42,7 +41,7 @@ export function modifierTypeDocument(id: number, corps: TypeDocumentMaj) {
  * `PUT`, pas un CRUD unitaire : l'administrateur édite une liste, et un
  * remplacement atomique évite les états intermédiaires incohérents entre deux
  * appels. Le Lot 1 ne stocke que la définition des balises ; leur résolution en
- * valeurs relève du Lot 2.
+ * valeurs relève du Lot 2 (GEN-02, §5.5), leur source et leur format d'ADM-03.
  */
 export function remplacerBalises(typeDocumentId: number, balises: BaliseEcriture[]) {
   const corps: BalisesRemplacement = { balises };

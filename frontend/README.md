@@ -10,7 +10,7 @@ npm install
 npm run dev        # http://localhost:5173, /api proxifié vers VITE_DEV_API_PROXY
 npm run typecheck  # tsc -b
 npm run lint       # oxlint
-npm test           # vitest (jsdom)
+npm test           # vitest : node pour la logique, jsdom pour les composants
 npm run build      # tsc -b && vite build
 ```
 
@@ -26,9 +26,11 @@ npm run build      # tsc -b && vite build
 | Composants maison (aucune bibliothèque UI) | `src/components/` |
 | Configuration à l'exécution (`window.__ENV__`) | `src/env.ts`, `public/env.js`, `docker-entrypoint.sh` |
 
-**Les gardes de permission sont cosmétiques.** `RequirePermission` et `PermissionGate` masquent des
-écrans et des boutons ; ils ne protègent rien. Le serveur fait autorité, toujours — voir l'en-tête
-de `src/auth/permissions.ts`.
+**L'admin est réservée à `eticdocs.manage`.** `src/app/AccesAdmin.tsx` rend la page de profil
+(`src/pages/ProfilPage.tsx`) à tout autre membre, quelle que soit l'URL : les pages n'ont donc
+aucune variante lecture seule, et n'ont pas à tester de droit. Cette barrière est cosmétique — le
+serveur refuse (403) toute route de données de l'admin sans `manage` et fait autorité, toujours ;
+voir l'en-tête de `src/auth/permissions.ts`.
 
 ## Charte (CHA-01)
 
@@ -57,7 +59,7 @@ façade et jamais le fichier généré.
 pip install -e ../backend[dev]   # ou un venv actif : le script suit VIRTUAL_ENV
 npm run gen:api                  # régénère src/types/openapi.gen.ts
 git diff -- src/types/openapi.gen.ts   # doit être VIDE si le contrat n'a pas bougé
-npx tsc -b                       # tout écart de contrat remonte à la compilation
+npx tsc -b                       # tout écart de contrat remonte à la compilation (build, job CI n°4)
 ```
 
 L'interpréteur Python est choisi dans cet ordre : `$PYTHON`, puis `$VIRTUAL_ENV/bin/python`, puis
@@ -84,6 +86,6 @@ TypeScript 6 et force la résolution via `overrides` dans `package.json`.
 domaine sont assurés par le reverse proxy existant du VPS** : ni certificat ni proxy inverse dans
 cette image (`ARCHITECTURE.md` §12).
 
-`docker-entrypoint.sh` écrit `/env.js` depuis les variables du conteneur (`API_BASE_URL`,
-`APP_ENV`) à chaque démarrage : la **même image** sert dev, staging et prod. `/env.js` est servi en
+`docker-entrypoint.sh` écrit `/env.js` depuis la variable `API_BASE_URL` du conteneur à chaque
+démarrage : la **même image** sert dev, staging et prod. `/env.js` est servi en
 `no-store` — sans quoi un navigateur garderait la configuration d'un environnement précédent.

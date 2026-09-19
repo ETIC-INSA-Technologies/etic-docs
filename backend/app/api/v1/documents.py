@@ -4,39 +4,27 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, UploadFile, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, File, Form, Path, Query, Request, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
-from app.core.db import get_db
-from app.models import Document
-from app.schemas.common import Paginated
-from app.schemas.document import DocumentOut, DocumentStatutIn, StatutDocument
+from app.auth.deps import Gestion
+from app.core.db import SessionDb
+from app.schemas.common import Paginated, SensTri
+from app.schemas.document import (
+    DocumentGestionOut,
+    DocumentStatutIn,
+    StatutDocument,
+    TriDocuments,
+)
 from app.services import documents
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
-
-
-def _document_out(document: Document) -> DocumentOut:
-    """Ajoute le lien Drive, le code du type et le numéro d'étude (HUB-01, ADM-01)."""
-    sortie = DocumentOut.model_validate(document)
-    sortie.lien_drive = documents.lien_drive(document.drive_file_id)
-    type_document = getattr(document, "type_document", None)
-    sortie.type_code = type_document.code if type_document is not None else None
-    etude = getattr(document, "etude", None)
-    sortie.etude_numero = etude.numero if etude is not None else None
-    return sortie
-
 
 @router.get("", summary="Explorateur de documents (ADM-01)")
-async def lister_documents(
-    db: Db,
-    principal: Lecture,
+def lister_documents(
+    db: SessionDb,
+    principal: Gestion,
     etude_id: Annotated[
         int | None, Query(alias="etude", ge=1, description="Filtre par étude (clé technique).")
     ] = None,
@@ -49,12 +37,18 @@ async def lister_documents(
         ),
     ] = None,
     type_code: Annotated[
-        str | None, Query(alias="type", description="Filtre par code de type (`CE`, `FA`…).")
+        str | None,
+        Query(alias="type", max_length=20, description="Filtre par code de type (`CE`, `FA`…)."),
     ] = None,
     statut: Annotated[StatutDocument | None, Query(description="Filtre par statut.")] = None,
+    recherche: Annotated[
+        str | None, Query(max_length=255, description="Saisie libre sur le nom de fichier.")
+    ] = None,
+    tri: Annotated[TriDocuments, Query(description="Colonne de tri.")] = "created_at",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Paginated[DocumentOut]:
+) -> Paginated[DocumentGestionOut]:
     """Les trois filtres sont **combinables** (critère d'acceptation ADM-01)."""
     lignes, total = documents.lister(
         db,
@@ -62,11 +56,14 @@ async def lister_documents(
         etude_numero=etude_numero,
         type_code=type_code,
         statut=statut,
+        recherche=recherche,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )
-    return Paginated[DocumentOut](
-        items=[_document_out(ligne) for ligne in lignes],
+    return Paginated[DocumentGestionOut](
+        items=[documents.document_gestion_out(ligne) for ligne in lignes],
         total=total,
         limit=limit,
         offset=offset,
@@ -79,7 +76,7 @@ async def lister_documents(
     summary="Importe un document et le rattache à une étude (ADM-02, multipart)",
 )
 async def importer_document(
-    db: Db,
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     fichier: Annotated[UploadFile, File(description="Fichier à déposer sur le Drive.")],
@@ -89,8 +86,9 @@ async def importer_document(
         StatutDocument | None,
         Form(description="Statut à l'import ; à défaut, celui des paramètres applicatifs."),
     ] = None,
-) -> DocumentOut:
-    """Dépose le fichier dans `Etudes/ETUDE <numéro>` (INT-03) et le référence (INT-04).
+) -> DocumentGestionOut:
+    """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
+    `41171 - BC1` — et le référence (INT-04).
 
     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
@@ -101,22 +99,22 @@ async def importer_document(
         type_document_id=type_document_id,
         nom_fichier=fichier.filename,
         flux=fichier.file,
-        mime_type=fichier.content_type,
         statut=statut,
         principal=principal,
         request=request,
     )
-    return _document_out(document)
+    # Colonnes posées par la base et relations se relisent : hors de la boucle d'événements.
+    return await run_in_threadpool(documents.document_gestion_out, document)
 
 
 @router.patch("/{document_id}/statut", summary="Change le statut d'un document (DATA-03)")
-async def changer_statut(
-    db: Db,
+def changer_statut(
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     document_id: Annotated[int, Path(ge=1)],
     donnees: DocumentStatutIn,
-) -> DocumentOut:
+) -> DocumentGestionOut:
     """Transitions contrôlées par la machine à états ; refus → `invalid_status_transition`."""
     document = documents.changer_statut(
         db,
@@ -125,4 +123,4 @@ async def changer_statut(
         principal=principal,
         request=request,
     )
-    return _document_out(document)
+    return documents.document_gestion_out(document)

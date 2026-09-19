@@ -6,6 +6,12 @@ en quarante lignes, et une dependance de moins est une dependance de moins a aud
 
 Regle absolue : **jamais de jeton ni de secret journalise**. Le formatter masque les cles
 sensibles des `extra` en dernier recours ; ce filet ne dispense personne de ne pas les passer.
+
+Il masque aussi les **valeurs de toute query string** citee dans une ligne (message, trace,
+`extra` textuel) : le log d'acces d'uvicorn ecrit le chemin complet de chaque requete, donc le
+`code` et le `state` du retour SSO, et le `userEmail` que HubSpot ajoute a chaque appel de la
+carte (NFR-05, NFR-08). L'application n'ayant pas de log de requete propre, ce log d'acces est
+conserve — ampute de ces valeurs — plutot que desactive.
 """
 
 from __future__ import annotations
@@ -35,8 +41,9 @@ _correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=N
 _MOTIF_CORRELATION: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]")
 _LONGUEUR_MAX_CORRELATION: Final[int] = 64
 
-# Cles d'`extra` dont la valeur est masquee avant serialisation (NFR-08).
-_CLES_SENSIBLES: Final[tuple[str, ...]] = (
+#: Fragments de cle dont la valeur est masquee (NFR-08) — **seule** liste du projet : les `extra`
+#: des journaux ici, les `details` du journal d'audit dans `services/audit.py::rediger`.
+CLES_SENSIBLES: Final[tuple[str, ...]] = (
     "secret",
     "token",
     "jeton",
@@ -48,8 +55,14 @@ _CLES_SENSIBLES: Final[tuple[str, ...]] = (
     "credential",
     "api_key",
     "apikey",
+    "cle_api",
 )
 _MASQUE: Final[str] = "***"
+
+# Query string citee dans un texte : du `?` au premier blanc, guillemet ou fragment. C'est la forme
+# qu'elle prend dans le log d'acces d'uvicorn (`"GET /chemin?code=…&state=… HTTP/1.1"`) comme dans
+# celui de httpx (`HTTP Request: GET https://…?search=… "HTTP/1.1 200 OK"`).
+_MOTIF_QUERY_STRING: Final[re.Pattern[str]] = re.compile(r"\?([^\s\"'#<>]+)")
 
 # Attributs standard de `logging.LogRecord` : tout le reste est un `extra` fourni par l'appelant.
 _ATTRIBUTS_STANDARD: Final[frozenset[str]] = frozenset(
@@ -109,9 +122,36 @@ def _assainir_correlation_id(brut: str | None) -> str:
 _PROFONDEUR_MAX_MASQUAGE: Final[int] = 6
 
 
-def _cle_sensible(cle: str) -> bool:
+def cle_sensible(cle: str) -> bool:
+    """Vrai si le nom `cle` contient l'un des `CLES_SENSIBLES`, sans egard a la casse."""
     cle_normalisee = cle.lower()
-    return any(motif in cle_normalisee for motif in _CLES_SENSIBLES)
+    return any(motif in cle_normalisee for motif in CLES_SENSIBLES)
+
+
+def _masquer_parametres(correspondance: re.Match[str]) -> str:
+    """`?code=abc&state=xyz` → `?code=***&state=***` : les noms restent, les valeurs partent."""
+    parametres = []
+    for parametre in correspondance.group(1).split("&"):
+        if not parametre:
+            parametres.append(parametre)
+        elif "=" in parametre:
+            parametres.append(f"{parametre.split('=', 1)[0]}={_MASQUE}")
+        else:
+            # Un segment sans `=` peut etre une valeur a lui seul (`?alice%40etic-insa.com`).
+            parametres.append(_MASQUE)
+    return "?" + "&".join(parametres)
+
+
+def masquer_query_strings(texte: str) -> str:
+    """Masque la valeur de chaque parametre de query string cite dans `texte` (NFR-05, NFR-08).
+
+    Toutes les valeurs, et non une liste de parametres sensibles : une liste se perime des
+    qu'une route ou un service externe ajoute le sien (`search=<email>` de l'annuaire, `q=` d'une
+    recherche par nom), alors que le nom des parametres suffit au diagnostic.
+    """
+    if "?" not in texte:
+        return texte
+    return _MOTIF_QUERY_STRING.sub(_masquer_parametres, texte)
 
 
 def _masquer(cle: str, valeur: Any, *, _profondeur: int = 0) -> Any:
@@ -123,8 +163,10 @@ def _masquer(cle: str, valeur: Any, *, _profondeur: int = 0) -> Any:
     journal d'audit. Deux regles de masquage differentes pour les memes secrets, c'est une
     de trop (NFR-08).
     """
-    if _cle_sensible(cle):
+    if cle_sensible(cle):
         return _MASQUE
+    if isinstance(valeur, str):
+        return masquer_query_strings(valeur)
     if _profondeur >= _PROFONDEUR_MAX_MASQUAGE:
         return valeur
     if isinstance(valeur, dict):
@@ -147,7 +189,9 @@ class JsonFormatter(logging.Formatter):
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            # Le message rendu, arguments compris : c'est la que le log d'acces d'uvicorn porte le
+            # chemin complet de la requete (`args[2]`), query string incluse.
+            "message": masquer_query_strings(record.getMessage()),
             "correlation_id": get_correlation_id(),
         }
 
@@ -159,9 +203,10 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             # La trace reste **cote serveur** : elle n'apparait jamais dans une reponse HTTP
             # (ARCHITECTURE.md §3.3).
-            charge["exception"] = self.formatException(record.exc_info)
+            # Une exception httpx cite l'URL appelee, query string comprise.
+            charge["exception"] = masquer_query_strings(self.formatException(record.exc_info))
         if record.stack_info:
-            charge["stack"] = self.formatStack(record.stack_info)
+            charge["stack"] = masquer_query_strings(self.formatStack(record.stack_info))
 
         charge["source"] = f"{record.module}:{record.lineno}"
 
@@ -169,20 +214,15 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(charge, ensure_ascii=False, default=str)
 
 
-def configure_logging(niveau: str | None = None) -> None:
+def configure_logging(niveau: str) -> None:
     """Installe le formatter JSON sur la racine et aligne les loggers d'uvicorn.
 
     Idempotente : appelable depuis `create_app()` et depuis un `conftest` sans empiler les
     handlers. Les handlers d'uvicorn sont retires au profit de la propagation vers la racine,
-    sans quoi la moitie des lignes sortirait en texte libre et l'autre en JSON.
+    sans quoi la moitie des lignes sortirait en texte libre et l'autre en JSON — et le log
+    d'acces echapperait au masquage des query strings. Comme `create_app()` l'appelle, cela vaut
+    pour tout lancement (image Docker comme `uvicorn … --reload` en local), sans option a passer.
     """
-    if niveau is None:
-        # Import tardif : `core.config` n'importe pas `core.logging`, mais l'inverse ne doit pas
-        # figer l'ordre d'import des modules du socle.
-        from app.core.config import get_settings
-
-        niveau = get_settings().LOG_LEVEL
-
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
 
@@ -199,6 +239,11 @@ def configure_logging(niveau: str | None = None) -> None:
     # SQLAlchemy en INFO deverse chaque requete SQL : bruyant, et surtout susceptible de
     # contenir des donnees personnelles dans les parametres (NFR-05).
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+    # httpx en INFO ecrit l'URL de chaque appel sortant, dont la recherche d'annuaire par e-mail
+    # (`search=<email>`). Le formatter en masquerait les valeurs ; ces lignes n'apportent rien que
+    # le log d'erreur d'integration (`service=…`) ne dise deja.
+    for nom in ("httpx", "httpcore"):
+        logging.getLogger(nom).setLevel(logging.WARNING)
 
 
 class CorrelationIdMiddleware:

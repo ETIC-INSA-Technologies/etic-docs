@@ -2,9 +2,9 @@
  * Enveloppe commune des trois sections de la carte (§7.1).
  *
  * Le prop `actions` est l'**emplacement d'actions par section** exige par §7.1 : les actions du
- * Lot 2 (creation de document pre-rempli, envoi en signature, demande liee a la tresorerie —
- * §7.3) s'y inserent en passant un noeud supplementaire, sans toucher a la structure de la
- * carte ni au backend.
+ * Lot 2 (phasage, creation de documents pre-remplis, export PDF — §7.3) puis du Lot 3 (envoi en
+ * signature, demande liee a la tresorerie — §7.4) s'y inserent en passant un noeud
+ * supplementaire, sans toucher a la structure de la carte.
  */
 
 import { ButtonRow, Flex, Heading, Tile } from '@hubspot/ui-extensions';

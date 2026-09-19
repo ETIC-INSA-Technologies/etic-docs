@@ -4,8 +4,8 @@
 # Portée : ce fichier s'applique aux constructions dont le CONTEXTE est la
 # racine du dépôt. Les services `api` et `frontend` de `docker-compose.yml`
 # utilisent respectivement les contextes `./backend` et `./frontend` ; ces
-# contextes ont (ou auront) leur propre `.dockerignore`, écrit avec leur
-# Dockerfile. Ce fichier-ci reste le garde-fou de dernier recours : il empêche
+# contextes ont leur propre `.dockerignore`, écrit avec leur Dockerfile.
+# Ce fichier-ci reste le garde-fou de dernier recours : il empêche
 # qu'un `docker build .` lancé à la racine embarque un secret dans une image.
 # =============================================================================
 
@@ -64,7 +64,7 @@ docker-compose.yml
 docker-compose.override.yml
 Dockerfile
 *.md
-Docs/
+docs/
 
 # --- Éditeurs et systèmes ----------------------------------------------------
 .idea/

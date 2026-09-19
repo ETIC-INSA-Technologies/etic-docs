@@ -16,14 +16,14 @@ import type {
 export type EmplacementCarte = 'crm.record.sidebar';
 
 /** Contexte fourni par HubSpot : utilisateur, portail, enregistrement CRM affiche. */
-export type ContexteCarte = CrmContext;
+type ContexteCarte = CrmContext;
 
 /**
  * Actions fournies par HubSpot pour cet emplacement : `addAlert`, `reloadPage`,
  * `fetchCrmObjectProperties`, `refreshObjectProperties`, `onCrmPropertiesUpdate`,
  * `openIframeModal`, `closeOverlay`, `copyTextToClipboard`, `navigateToPage`.
  */
-export type ActionsCarte = ExtensionPointApiActions<EmplacementCarte>;
+type ActionsCarte = ExtensionPointApiActions<EmplacementCarte>;
 
 export interface ProprietesExtension {
   context: ContexteCarte;

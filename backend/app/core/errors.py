@@ -29,6 +29,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core import libelles
+
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------------------------
@@ -46,8 +48,6 @@ CODE_INTERNAL_ERROR: Final[str] = "internal_error"
 CODE_INVALID_REQUEST: Final[str] = "invalid_request"
 # 413 — leve par la limite de taille du corps (`main.py`).
 CODE_PAYLOAD_TOO_LARGE: Final[str] = "payload_too_large"
-# 429 — reserve a un futur limiteur de debit ; declare ici pour que le front n'invente pas le sien.
-CODE_RATE_LIMITED: Final[str] = "rate_limited"
 
 # Metier
 CODE_NOT_IMPLEMENTED: Final[str] = "not_implemented"  # 501 — stub §1.1
@@ -132,19 +132,33 @@ def not_found(message: str = "Ressource introuvable.", **details: Any) -> AppErr
 
 
 def conflict(
-    message: str = "Conflit avec l'etat actuel de la ressource.", **details: Any
+    message: str = "Conflit avec l'état actuel de la ressource.", **details: Any
 ) -> AppError:
     """409 — violation d'unicite ou de coherence (MET-01, MET-15, DATA-03)."""
     return AppError(CODE_CONFLICT, message, 409, details)
 
 
-def invalid_request(message: str = "Requete invalide.", **details: Any) -> AppError:
+def invalid_request(message: str = "Requête invalide.", **details: Any) -> AppError:
     """400 — requete recevable mais inexploitable (parametres incoherents entre eux)."""
     return AppError(CODE_INVALID_REQUEST, message, 400, details)
 
 
+def champ_refuse(champ: str, message: str, *, type_: str, **details: Any) -> AppError:
+    """422 sur un champ du corps, refuse par une regle metier plutot que par le schema.
+
+    Meme code et meme enveloppe (`details.errors[].loc/type/msg`) que le rejet d'un corps
+    invalide par FastAPI : le front signale le champ fautif sans traitement particulier.
+    """
+    return AppError(
+        CODE_VALIDATION_ERROR,
+        message,
+        422,
+        {"errors": [{"loc": ["body", champ], "type": type_, "msg": message}], **details},
+    )
+
+
 def not_implemented(
-    message: str = "Fonctionnalite non disponible dans ce lot.", **details: Any
+    message: str = "Fonctionnalité non disponible pour le moment.", **details: Any
 ) -> AppError:
     """501 — endpoint stub (`ARCHITECTURE.md` §1.1).
 
@@ -154,13 +168,17 @@ def not_implemented(
 
 
 def external_service_unavailable(
-    message: str = "Un service externe est momentanement indisponible.", **details: Any
+    message: str = "Un service externe est momentanément indisponible.", **details: Any
 ) -> AppError:
     """502 — traduction au bord d'une `IntegrationError` (NFR-06, `ARCHITECTURE.md` §6).
 
     `details["service"]` porte le nom du service externe pour que l'interface affiche un etat
-    degrade lisible (« HubSpot est indisponible ») plutot qu'une erreur generique.
+    degrade lisible (« HubSpot est indisponible ») plutot qu'une erreur generique ; son libelle
+    accompagne le code dans `details["service_libelle"]` (`core/libelles.py`).
     """
+    service = details.get("service")
+    if isinstance(service, str):
+        details["service_libelle"] = libelles.libelle(libelles.SERVICES_EXTERNES, service)
     return AppError(CODE_EXTERNAL_SERVICE_UNAVAILABLE, message, 502, details)
 
 
@@ -197,23 +215,23 @@ def reponse_erreur(
 
 
 # Correspondance statut HTTP -> code metier, pour les `HTTPException` levees par Starlette et
-# FastAPI eux-memes (404 de routage, 405, 401 de securite...) : elles doivent sortir dans la meme
-# enveloppe que le reste, sinon le front a deux formats a gerer.
+# FastAPI eux-memes (corps illisible, 404 de routage, 405...) : elles doivent sortir dans la meme
+# enveloppe que le reste, sinon le front a deux formats a gerer. L'application, elle, ne leve que
+# des `AppError` : les statuts qu'elle seule produit (409, 501, 502...) n'ont rien a faire ici.
 _CODES_PAR_STATUT: Final[dict[int, str]] = {
     400: CODE_INVALID_REQUEST,
     401: CODE_UNAUTHENTICATED,
     403: CODE_FORBIDDEN,
     404: CODE_NOT_FOUND,
-    409: CODE_CONFLICT,
+    # Methode non servie par la route : une requete mal formee, pas une panne. L'en-tete `Allow`
+    # de Starlette est conserve. Pas de code dedie : le statut suffit a distinguer le cas.
+    405: CODE_INVALID_REQUEST,
     413: CODE_PAYLOAD_TOO_LARGE,
     422: CODE_VALIDATION_ERROR,
-    429: CODE_RATE_LIMITED,
-    501: CODE_NOT_IMPLEMENTED,
-    502: CODE_EXTERNAL_SERVICE_UNAVAILABLE,
 }
 
 _MESSAGE_INTERNE: Final[str] = (
-    "Une erreur interne est survenue. L'incident a ete journalise ; reessayez ulterieurement."
+    "Une erreur interne est survenue. L'incident a été journalisé ; réessayez ultérieurement."
 )
 
 
@@ -344,7 +362,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return reponse_erreur(
             CODE_VALIDATION_ERROR,
-            "Les donnees envoyees sont invalides.",
+            "Les données envoyées sont invalides.",
             422,
             details,
         )
@@ -354,7 +372,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         code = _CODES_PAR_STATUT.get(exc.status_code, CODE_INTERNAL_ERROR)
         # `detail` n'est repris que s'il s'agit d'une chaine : les details structures de
         # bibliotheques tierces peuvent contenir des internes qu'on ne veut pas exposer.
-        message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requete refusee."
+        message = exc.detail if isinstance(exc.detail, str) and exc.detail else "Requête refusée."
         if exc.status_code >= 500:
             message = _MESSAGE_INTERNE
             logger.error(

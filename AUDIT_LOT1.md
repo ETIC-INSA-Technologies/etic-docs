@@ -908,3 +908,186 @@ qui les dégraderait est une régression, même si elle ferme un chantier ci-des
   d'erreur, cf. §6).
 - **Conformité à ETIC Members** : endpoints SSO, modèle d'introspection, filtres d'annuaire et clés
   d'officiers vérifiés contre le code du dépôt frère — aucune divergence de contrat.
+
+---
+
+## 10. Contre-audit du 2026-09-17
+
+**Révision auditée** : `8a723c7` **plus l'arbre de travail non commité** (titre d'étude, migration
+`0005`, blocs `dates` et `transaction` détenus par HubSpot, `EtudesPage`). **Méthode** : six revues
+par domaine du §13.1, chaque critère d'acceptation reconfronté au code (preuve d'implémentation **et**
+test du vrai chemin d'appel), croisement avec ETIC Members. Revérifiés à la main : C2, C4, M20, M26
+(reproduits ou lus dans le code) ; C1 (code lu, règle de décodage confirmée dans la doc HubSpot
+« Validating requests ») ; C3 (code lu, `scope` présent sur `Depends` en FastAPI 0.141 ; reproduction
+faite par la revue). Les autres écarts sont rapportés par les revues, preuves à l'appui. Les constats des §4 à §9 sont conservés ; ceux qui les
+contredisent sont signalés ci-dessous.
+
+### 10.1 État des contrôles
+
+| Contrôle | Résultat |
+|---|---|
+| `pytest` backend | **681 passés** |
+| `ruff check` / `ruff format --check` | propres (123 fichiers) |
+| `vitest` frontend | **88 passés** (14 fichiers) |
+| typecheck et lint (front, carte) | propres |
+| `alembic heads` | une seule tête : `0005` |
+| `npm run gen:api` + `git diff` | **dérive** : `Transaction` et le champ `transaction` du JSON d'étude manquent dans `openapi.gen.ts` → CI rouge si l'arbre est commité tel quel |
+| Stubs `501` | aucun ; tous les `TODO(Lot 1` citent une question §15 **ouverte**, sauf `hubspot-card/src/app/cards/config.ts:15,53` (citent une exigence) |
+
+### 10.2 Verdict
+
+**Le Lot 1 n'est pas acceptable en l'état.** Les suites sont vertes, mais quatre écarts sont
+bloquants : C1 et C2 empêchent la recette §13.2 ; C3 et C4 violent des garanties du cahier. Aucun
+test ne les voit, parce que les tests encodent la même hypothèse que le code (C1, C2) ou ne passent
+pas par le point de défaillance (C3, C4). Le titre affiché aujourd'hui par la carte en production
+n'est consigné nulle part : C1 reste à confirmer comme **cause** de la ligne ⛔, pas comme défaut.
+
+### 10.3 Écarts bloquants
+
+**C1 — AUTH-03 : la signature v3 ne décode pas l'URI** (`backend/app/auth/hubspot_signature.py:127-129`).
+HubSpot signe l'URI après décodage de `%3A %2F %3F %40 %21 %24 %27 %28 %29 %2A %2C %3B` ; le backend
+signe `request.url.query` brut. `hubspot.fetch` ajoute `userEmail=…%40etic-insa.com` à chaque appel :
+**chaque requête de la carte répondrait `401`**, liage compris. Cause la plus probable de la ligne
+« Chaîne de données ⛔ » de `hubspot-card/README.md`. Les tests signent et vérifient avec le même
+encodage (`aides.signer_v3`), d'où leur aveuglement. *Sortie* : décodage conforme à la doc HubSpot,
+test avec une query contenant `%40`, puis recette sur le portail.
+
+**C2 — AUTH-07 / GEN-01 : forme de `position` divergente d'ETIC Members.** ETIC Members renvoie un
+objet `{code, name, category, is_board}` (`etic_members/backend/app/services/directory.py:260-269`,
+`docs/etic-members/DIRECTORY_API.md:85-87`) ; ETIC Docs attend une chaîne
+(`backend/app/schemas/contexte.py:59`, `services/contexte_etude.py:63`). La `ValidationError` n'est
+pas une `IntegrationError` : **`GET /etudes/{id}/contexte` répond `500`** dès qu'un poste du bureau
+est pourvu. Le test simule une réponse non conforme au contrat. **Contredit le dernier point du §9.**
+
+**C3 — NFR-06 / NFR-04 : commit après l'envoi de la réponse** (`backend/app/core/db.py:89`, FastAPI
+0.141). La sortie d'une dépendance `yield` s'exécute après la réponse : un commit qui échoue laisse
+un `200`/`201` au client, **sans données ni entrée d'audit**. À l'import, le fichier reste orphelin
+sur Drive (le log « fichier orphelin » ne couvre que le `flush`). Reproduit sur
+`PATCH /types-document`. *Sortie* : `Depends(get_db, scope="function")` ou commit explicite, et test
+d'un commit en échec.
+
+**C4 — Modifications non commitées : dates HubSpot incohérentes → création et resynchronisation en
+`422`.** `_blocs_depuis_transaction` valide chaque date séparément, mais `Dates._coherence`
+(`schemas/etude_json/v1.py:168-173`) rejette une fin antérieure à la signature. Reproduit : une
+transaction mal saisie dans HubSpot empêche de créer l'étude et de la resynchroniser, sur un bloc que
+l'utilisateur ne peut pas corriger dans ETIC Docs. Contredit la docstring (« ne doit pas bloquer la
+synchronisation »).
+
+### 10.4 Écarts majeurs
+
+- **M20 — ADM-02 : l'import peut viser la mauvaise étude** (`frontend/src/pages/DocumentsPage.tsx:426-434`).
+  Numéro vide ou incomplet → filtre non envoyé → `GET /etudes?limit=1` renvoie la première étude, et
+  « Importer » est actif. `keepPreviousData` garde aussi l'étude précédente pendant une saisie.
+- **M21 — AUTH-05 : détournement du liage.** Le jeton de liage est un porteur valable 15 min, non
+  lié au navigateur ni à usage unique (`auth/liage_carte.py:327`). Un utilisateur HubSpot envoie son
+  `url_liage` à un `manage` déjà connecté : un clic suffit pour que son compte HubSpot agisse avec les
+  droits de la victime, et `PATCH /me` inscrit son `hubspot_id` sur la fiche de la victime.
+- **M22 — §15.5 tranchée par le code, pas par le cahier** (arbre non commité). `dates` et `transaction`
+  sont réécrits à chaque resynchronisation ; une propriété HubSpot vide **efface** une date saisie
+  auparavant dans l'admin, sans reprise ni signalement. À l'édition, une date saisie est écartée en
+  `200` au lieu d'être rejetée (MET-07). Textes de `EtudeDetailPage.tsx` (l. 103, 360, 518, 576-584)
+  et `INTEGRATIONS.md:83` non alignés. Deux propriétés candidates coexistent dans HubSpot
+  (`date_signature`, `date_de_signature_de_la_ce`) : laquelle fait foi reste à confirmer.
+- **M23 — NFR-05 / NFR-08 : logs d'accès uvicorn non masqués.** `code`, `state` du callback SSO et
+  `userEmail` de chaque appel carte sont écrits en clair (`CMD` sans `--no-access-log`,
+  `JsonFormatter` ne masque que les `extra`). Contredit `DATABASE.md` §10.
+- **M24 — NFR-05 : procédure d'effacement inopérante.** Le retrait d'un contact par `PUT /json` est
+  annulé par la prochaine resynchronisation (déclenchée par tout import) ; il faut d'abord dissocier
+  le contact dans HubSpot. `nom_fichier` recopié dans l'audit n'est pas recensé.
+- **M25 — DATA-02 : la seconde moitié du CA n'est pas remplie.** Les index dates et intervenants
+  existent, mais aucun filtre de l'explorateur ne s'appuie dessus.
+- **M26 — HUB-05 : `lien_admin` ignoré par la carte.** `EnTeteCarte` construit le lien depuis
+  `BASE_ADMIN` codé en dur (`config.ts:27,63`) ; `test_hub05` teste un champ jamais lu. Même dérive
+  silencieuse que B1 : `test_contrat_carte.py` est une liste manuelle qui ne lit pas `types.ts`.
+- **M27 — Sécurité : `AUTH_MODE=mock` accepté avec `APP_ENV=staging`.** Une recette exposée donnerait
+  `manage` à quiconque envoie les en-têtes mock.
+
+### 10.5 Points mineurs
+
+- Versionnement du JSON : `transaction` et `EtudeRef.titre` ajoutés à la v1 publiée, contre la
+  procédure `etude_json/__init__.py:18-20` (lisibles, mais un retour arrière du code rendrait les JSON
+  resynchronisés illisibles). Amender la procédure ou passer en v2.
+- `DATABASE.md` : historique arrêté à « 0004 (tête) ». `INTEGRATIONS.md` §3.1 et `api/v1/documents.py:101`
+  décrivent encore `ETUDE <numéro>` (remplacé par `0421 - CE` au §5.1.1) ; le scénario §13.2 étape 3
+  du cahier aussi.
+- M8 partiellement ouvert : une `private_key` corrompue lève un `ValueError` nu → `500` au lieu de
+  `502 service=drive`.
+- `DriveClient` recréé à chaque import : cache et verrou inopérants, doublon de dossier possible sur
+  deux imports simultanés. `ETIC Docs/Templates` jamais créé ; `template_drive_file_id` non vérifié
+  (ADM-03).
+- Carte : `account_link_stale` sans écran dédié (affiché comme une panne) ; message « réservée aux
+  gestionnaires » trompeur pour un `write` bloqué par une incohérence ; troncature silencieuse à 200
+  documents.
+- Liage abandonné conservé en session (`session.py:258-277`) ; rapprochement non persisté si la
+  requête finit en `403`.
+- Admin : filtre de type limité aux types actifs (M2 partiellement ouvert) ; aucune clé de paramètre
+  créable depuis l'écran (M15 résolu par seed) ; valeur de statut mal orthographiée acceptée puis
+  ignorée ; contraste du texte blanc sur l'accent ≈ 2,6:1.
+- Seuil de fraîcheur figé à 24 h, le paramètre `seuil.fraicheur_heures` n'est lu nulle part ;
+  `sync_at` avancé par une simple édition (piège pour MET-10 au Lot 2).
+- Couverture : aucun test d'import avec HubSpot en `503` ; retries Drive non testés ; migrations
+  jamais exercées sur PostgreSQL.
+- README et en-tête de `ci.yml` : « quatre jobs » pour cinq ; `/health` expose `env` et `version`.
+
+### 10.6 Confirmé sur le code actuel
+
+AUTH-01, 02, 04, 06, 08 ; MET-01 à 06, 08 à 15 ; INT-01, 02, 04 à 07 ; DATA-01, 03 ; ADM-01, 03 à 05
+(réserves ci-dessus) ; NFR-01, 02, 04, 07 ; CHA-01, 02 ; DEP-01, 02 côté dépôt. Toutes les actions
+sensibles ont un site d'appel en production et un test par la route. Les invariants du §9 tiennent,
+sauf la conformité à ETIC Members (C2). Les endpoints SSO, `/authz/permissions`, `PATCH /me` et les
+clés d'officiers restent alignés sur le dépôt frère.
+
+### 10.7 Hors dépôt
+
+1. **Recette §13.2 sur le portail réel**, après C1.
+2. **DEP-03** : compte rendu de restauration toujours absent.
+3. **ETIC Members** : aucune déclaration de l'application `eticdocs` dans le code (tout passe par
+   l'UI depuis `e685059`). À vérifier dans l'admin : application et `redirect_uri`, permissions
+   `eticdocs.read/write/manage` attribuées, scopes `eticmembers.authz.read`, `directory.read`,
+   `directory.contact` (sans lui, tout utilisateur HubSpot inconnu reçoit `502`), `directory.link`.
+4. Dokploy : routage `/api` sans retrait du préfixe, écrasement des `X-Forwarded-*` ; rôle minimal du
+   compte de service Drive ; `\dp evenements_audit` sur ETIC Data ; cinq jobs déclarés obligatoires.
+
+### 10.8 Suites données (2026-09-18)
+
+Les constats des §10.3 à §10.5 sont conservés ci-dessus ; leur état est ici. Contrôles après
+travaux : **811 tests backend**, **128 tests front**, `ruff` et formatage propres, typecheck, lint et
+build du front et de la carte propres, `openapi.gen.ts` régénéré.
+
+**Arbitrages de Lino** : HubSpot fait foi sur `dates` et `transaction`, sans reprise des dates
+saisies auparavant ; la date de signature est `date_signature` ; ajout optionnel = même version du
+JSON (procédure amendée) ; liage confirmé sur une page dédiée, jeton à usage unique en base ;
+filtres DATA-02 sur la liste des études ; modifications minimales du cahier autorisées.
+
+| Écart | État | Où |
+|---|---|---|
+| C1 signature v3 | **corrigé** — décodage des 12 séquences avant HMAC ; tests signés indépendamment du backend. **À confirmer sur le portail après redéploiement.** | `auth/hubspot_signature.py`, `tests/aides.py` |
+| C2 `position` | **corrigé** — objet `PosteAnnuaire` calqué sur ETIC Members ; réponse hors contrat → annuaire indisponible, pas 500 | `schemas/contexte.py`, `integrations/annuaire.py` |
+| C3 commit après réponse | **corrigé** — alias unique `SessionDb` en `scope="function"` | `core/db.py`, `tests/test_transaction_requete.py` |
+| C4 dates incohérentes | **corrigé** (commit `be27e17`) | `services/etudes_json.py` |
+| M20 import mauvaise étude | **corrigé** — requête seulement sur identifiant valide, correspondance exacte | `hooks/useEtudes.ts`, `DocumentsPage.tsx` |
+| M21 détournement du liage | **corrigé** — page de confirmation (CSRF, CSP), jeton à usage unique en base (`jetons_liage`, migration 0006), 5 min, e-mail HubSpot gardé côté serveur | `auth/**`, `api/v1/auth.py` |
+| M22 §15.5 | **tranché** (cahier §5.4.4, §15.5) ; textes de l'admin et d'`INTEGRATIONS.md` alignés | |
+| M23 logs d'accès | **corrigé** — valeurs de query string masquées ; `httpx` en WARNING | `core/logging.py` |
+| M24 effacement RGPD | **corrigé** — HubSpot d'abord ; données conservées recensées | `DATABASE.md` §10 |
+| M25 DATA-02 | **corrigé** — filtres signature, fin, intervenant sur la liste des études, expressions identiques aux index (test) ; CA du cahier ajusté | `services/etudes.py`, `EtudesPage.tsx` |
+| M26 `lien_admin` | **corrigé** ; test de contrat de la carte dérivé de `types.ts` et `client.ts` | `hubspot-card/`, `tests/test_contrat_carte.py` |
+| M27 mode mock | **corrigé** — refusé hors `dev` | `core/config.py`, `auth/deps.py` |
+| Mineurs §10.5 | **traités** — sauf l'onglet actif (`Onglets.tsx`, soulignement 2,6:1, doublé du gras) laissé tel quel | |
+
+Ajouts hors constats : route `POST /api/v1/parametres` (création stricte, 409) ; job CI
+**migrations PostgreSQL 18** (contraintes, index, `REVOKE` réellement éprouvés) et build du front ;
+messages d'erreur génériques rédigés pour l'utilisateur et balayés par un test ; client Drive unique
+par processus, y compris au renommage d'un dossier.
+
+**Reste hors dépôt** (§10.7 inchangé, plus) :
+
+1. Redéployer, puis jouer la recette §13.2 sur le portail — la ligne « Chaîne de données » de
+   `hubspot-card/README.md` reste ⛔ jusque-là.
+2. Déclarer comme contrôles obligatoires sur `main` les **six** jobs listés dans l'en-tête de
+   `ci.yml` (le job Frontend a changé de nom).
+3. Dokploy : vérifier que le journal d'accès de Traefik est désactivé (il écrirait les query
+   strings en clair).
+4. Confirmer l'adresse de support `responsable.dsi@etic-insa.com`, désormais affichée par la carte.
+5. DEP-03 : compte rendu de restauration.
+6. Déclaration de l'application `eticdocs`, de ses permissions et de ses scopes dans ETIC Members.

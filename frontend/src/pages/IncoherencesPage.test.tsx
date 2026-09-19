@@ -12,6 +12,7 @@ const INCOHERENCES = {
     {
       id: 7,
       nature: "numero_divergent",
+      nature_libelle: "Transaction renommée",
       hubspot_deal_id: "DEAL-0421",
       etude_id: 3,
       etude_numero: "0421",

@@ -30,7 +30,9 @@ NiveauLog = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 DATABASE_URL_DEV: Final[str] = "postgresql+psycopg://localhost:5432/eticdocs"
 
 # Valeurs « placeholder » que `.env.example` est autorise a contenir. Un secret laisse a l'une de
-# ces valeurs est traite comme absent (NFR-02).
+# ces valeurs est traite comme absent (NFR-02). Celles que reconnaissent deja
+# `_PREFIXES_PLACEHOLDER` ou `_MOTIF_PLACEHOLDER_INTERNE` (`change-me`, `a-changer`,
+# `votre-secret`...) n'y sont pas repetees.
 #
 # /!\ CONTRAT AVEC `.env.example` : toute valeur d'exemple ecrite dans ce fichier DOIT etre
 # reconnue ici — soit litteralement dans cet ensemble, soit par `_PREFIXES_PLACEHOLDER`, soit par
@@ -40,19 +42,12 @@ DATABASE_URL_DEV: Final[str] = "postgresql+psycopg://localhost:5432/eticdocs"
 PLACEHOLDERS_SECRETS: Final[frozenset[str]] = frozenset(
     {
         "",
-        "change-me",
-        "changeme",
-        "change_me",
-        "a-changer",
-        "a_changer",
         "to-change",
         "todo",
         "placeholder",
         "secret",
         "xxx",
         "xxxxx",
-        "your-secret-here",
-        "votre-secret",
         "dummy",
         "test",
         DATABASE_URL_DEV,
@@ -119,7 +114,8 @@ class Settings(BaseSettings):
 
     # --- ETIC Members (SSO + annuaire) ----------------------------------------------------
     ETIC_MEMBERS_API: str = "https://auth.etic-insa.com"
-    ETIC_MEMBERS_AUTHORIZE_URL: str = "https://admin.etic-insa.com/authorize"
+    # Seule URL d'autorisation depuis le contrat 2.0 : l'ancienne page de l'admin est supprimée.
+    ETIC_MEMBERS_AUTHORIZE_URL: str = "https://auth.etic-insa.com/api/v1/auth/sso/authorize"
     ETIC_APP_CODE: str = "eticdocs"
     # Secret d'application serveur-a-serveur : ne quitte jamais le backend (AUTH-01).
     ETIC_APP_SECRET: str = ""
@@ -143,7 +139,8 @@ class Settings(BaseSettings):
     EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
 
     # --- Mode d'authentification -----------------------------------------------------------
-    # `mock` est reserve aux tests et refuse en prod par la garde de demarrage (NFR-01).
+    # `mock` est reserve aux tests et au poste de developpement : refuse hors `APP_ENV=dev` par
+    # la garde de demarrage (NFR-01), `staging` compris.
     AUTH_MODE: ModeAuth = "etic_members"
 
     @field_validator("LOG_LEVEL", mode="before")
@@ -181,6 +178,16 @@ class Settings(BaseSettings):
     @property
     def est_dev(self) -> bool:
         return self.APP_ENV == "dev"
+
+    @property
+    def mode_mock_interdit(self) -> bool:
+        """Vrai si `AUTH_MODE=mock` est demande hors `dev` — **seule** regle, lue par les deux
+        verrous (`check_startup_configuration`, `auth.deps.mode_mock_actif`).
+
+        Seul `dev` l'admet (la suite de tests tourne en `dev`) : une recette `staging` exposee
+        en mode `mock` donnerait `manage` a quiconque envoie les en-tetes de simulation.
+        """
+        return self.AUTH_MODE == "mock" and not self.est_dev
 
     @property
     def cookie_https_uniquement(self) -> bool:
@@ -235,8 +242,9 @@ def check_startup_configuration(settings: Settings) -> None:
     Appelee dans le lifespan AVANT que l'app serve la moindre requete (NFR-02).
     Une API qui repond « healthy » avec des sessions forgeables est le pire mode de panne.
 
-    Verifie aussi (NFR-01) qu'aucun mode de contournement d'authentification n'est actif en
-    production : `AUTH_MODE=mock` avec `APP_ENV=prod` est refuse categoriquement.
+    Verifie aussi (NFR-01) qu'aucun mode de contournement d'authentification n'est actif hors
+    developpement : `AUTH_MODE=mock` avec `APP_ENV=staging` ou `prod` est refuse
+    categoriquement.
 
     Tous les problemes sont collectes puis signales **en une seule fois** : corriger un
     deploiement variable par variable, redemarrage apres redemarrage, est une perte de temps
@@ -244,12 +252,12 @@ def check_startup_configuration(settings: Settings) -> None:
     """
     problemes: list[str] = []
 
-    # 1. Aucun mode de contournement en production (NFR-01).
-    if settings.est_production and settings.AUTH_MODE != "etic_members":
+    # 1. Aucun mode de contournement hors developpement (NFR-01) — `staging` compris.
+    if settings.mode_mock_interdit:
         problemes.append(
-            f"AUTH_MODE={settings.AUTH_MODE!r} est interdit avec APP_ENV=prod : le mode 'mock' "
-            "contourne l'authentification ETIC Members et est reserve aux tests (NFR-01). "
-            "Definir AUTH_MODE=etic_members."
+            f"AUTH_MODE={settings.AUTH_MODE!r} est interdit avec APP_ENV={settings.APP_ENV} : le "
+            "mode 'mock' contourne l'authentification ETIC Members et est reserve aux tests et "
+            "au developpement local (APP_ENV=dev, NFR-01). Definir AUTH_MODE=etic_members."
         )
 
     # 2. Secrets requis.
@@ -258,7 +266,7 @@ def check_startup_configuration(settings: Settings) -> None:
         # Compromis assume : en mode `mock` (suite de tests, ARCHITECTURE.md §11) il n'existe
         # aucune session ETIC Members reelle a proteger, et `create_app()` signe alors le cookie
         # avec un secret aleatoire par processus. Exiger SESSION_SECRET n'ajouterait aucune
-        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse en prod.
+        # garantie et imposerait a chaque conftest de le definir. `mock` reste refuse hors dev.
         requis.extend(_SECRETS_TOUJOURS_REQUIS)
     if not settings.est_dev:
         requis.extend(_SECRETS_REQUIS_HORS_DEV)
@@ -315,6 +323,17 @@ def check_startup_configuration(settings: Settings) -> None:
                 f"ADMIN_BASE_URL : {settings.ADMIN_BASE_URL!r} doit etre en HTTPS en production "
                 "(liens profonds de la carte HubSpot, HUB-05)."
             )
+
+    # 6. Transport vers ETIC Members : le secret d'application et les jetons voyagent a chaque
+    # appel. En clair, n'importe quel saut reseau les lirait (AUTHENTICATION.md §6).
+    if not settings.est_dev:
+        for nom in ("ETIC_MEMBERS_API", "ETIC_MEMBERS_AUTHORIZE_URL"):
+            valeur = str(getattr(settings, nom))
+            if not valeur.startswith("https://"):
+                problemes.append(
+                    f"{nom} : {valeur!r} doit etre en HTTPS hors dev — le secret d'application "
+                    "et les jetons ETIC Members ne transitent jamais en clair."
+                )
 
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)

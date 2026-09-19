@@ -25,5 +25,14 @@ export function nomAffichage(me: Me | null | undefined): string {
   );
 }
 
+/**
+ * E-mail à rappeler sous le libellé de la session, ou `null` s'il EST déjà le libellé
+ * (repli de `nomAffichage`) : deux fois la même ligne ne renseigne personne.
+ */
+export function emailDistinct(me: Me | null | undefined): string | null {
+  const email = me?.email?.trim();
+  return email && email !== nomAffichage(me) ? email : null;
+}
+
 /** Dernier recours : une session existe, mais rien ne permet de la nommer. */
 export const LIBELLE_SESSION_INCONNUE = "Session";

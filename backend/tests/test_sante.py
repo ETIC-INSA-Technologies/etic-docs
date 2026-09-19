@@ -11,14 +11,15 @@ from tests.aides import erreur
 
 
 def test_dep01_health_repond_200(client: TestClient) -> None:
-    """DEP-01 : `GET /health` répond 200 sans toucher ni base ni service externe."""
+    """DEP-01 : `GET /health` répond 200 sans toucher ni base ni service externe.
+
+    Sonde publique : elle ne dit rien d'autre que « vivant » — ni l'environnement, ni la
+    version, qui n'aident qu'à cibler une attaque.
+    """
     reponse = client.get("/health")
 
     assert reponse.status_code == 200
-    charge = reponse.json()
-    assert charge["status"] == "ok"
-    assert charge["env"] == "dev"
-    assert charge["version"]
+    assert reponse.json() == {"status": "ok"}
 
 
 def test_dep01_health_hors_prefixe_de_version(client: TestClient) -> None:
@@ -33,6 +34,8 @@ def test_entetes_de_securite_sur_chaque_reponse(client: TestClient) -> None:
     assert entetes["X-Content-Type-Options"] == "nosniff"
     assert entetes["X-Frame-Options"] == "DENY"
     assert entetes["Referrer-Policy"] == "no-referrer"
+    # Traefik ne pose pas HSTS : l'API le fait elle-même.
+    assert entetes["Strict-Transport-Security"].startswith("max-age=31536000")
 
 
 def test_correlation_id_reemis(client: TestClient) -> None:
@@ -48,6 +51,16 @@ def test_enveloppe_erreur_uniforme_sur_404_de_routage(client: TestClient) -> Non
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"
+
+
+def test_enveloppe_erreur_uniforme_sur_405(client: TestClient) -> None:
+    """`ARCHITECTURE.md` §3.3 : une méthode non servie est une requête invalide, pas une
+    erreur interne ; l'en-tête `Allow` dit les méthodes acceptées."""
+    reponse = client.delete("/health")
+
+    assert reponse.status_code == 405
+    assert erreur(reponse)["code"] == "invalid_request"
+    assert reponse.headers["Allow"] == "GET"
 
 
 def test_nfr01_auth_mode_mock_refuse_en_production(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,3 +84,31 @@ def test_nfr01_mode_mock_actif_leve_en_production(monkeypatch: pytest.MonkeyPatc
 def test_nfr02_configuration_de_la_suite_valide(client: TestClient) -> None:
     """NFR-02 : le `lifespan` du client a déjà validé la configuration — il a servi la requête."""
     assert client.get("/health").status_code == 200
+
+
+def test_un_corps_json_au_dela_de_1_mo_est_refuse(client: TestClient, entetes_manage) -> None:
+    """Hors import de documents, le plafond est de 1 Mo : aucune route JSON n'accepte 25 Mo."""
+    reponse = client.put(
+        "/api/v1/parametres/documents.essai",
+        content=b'{"valeur": "' + b"a" * (1024 * 1024) + b'"}',
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 413
+    assert erreur(reponse)["code"] == "payload_too_large"
+    assert erreur(reponse)["details"]["taille_max_octets"] == 1024 * 1024
+
+
+def test_l_import_de_documents_garde_son_plafond_de_25_mo(
+    client: TestClient, entetes_manage
+) -> None:
+    """Un fichier de 2 Mo dépasse le plafond général mais pas celui de l'import (ADM-02)."""
+    reponse = client.post(
+        "/api/v1/documents",
+        headers=entetes_manage,
+        files={"fichier": ("gros.pdf", b"%PDF-" + b"0" * (2 * 1024 * 1024), "application/pdf")},
+        data={"etude_id": "999999", "type_document_id": "1"},
+    )
+
+    # 404 : l'étude n'existe pas — la requête a donc passé le plafond de taille.
+    assert reponse.status_code == 404, reponse.text

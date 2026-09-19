@@ -1,52 +1,121 @@
-import { useMemo } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
+import type { MouseEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
+import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
+import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
-import { Table, Td, Th, Tr } from "../components/Table";
+import { SelecteurColonnes } from "../components/SelecteurColonnes";
+import { Table, Td, Tr } from "../components/Table";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useIncoherences } from "../hooks/useIncoherences";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
+import { libelleEtude } from "../lib/etudes";
+import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
-import { libelleNatureIncoherence } from "../lib/libelles";
+import type { Incoherence, ParamsIncoherences, TriIncoherences } from "../types/api";
 
-const LIMITE = 25;
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
+const CLES_TRI: readonly TriIncoherences[] = [
+  "detectee_at",
+  "nature",
+  "etude_numero",
+  "hubspot_deal_id",
+  "levee_at",
+];
+
+/** Colonnes facultatives — la nature, elle, est toujours là. */
+const COLONNES: Colonne<Incoherence, TriIncoherences>[] = [
+  {
+    cle: "etude",
+    libelle: "Étude",
+    tri: "etude_numero",
+    rendu: (incoherence) =>
+      incoherence.etude_id ? (
+        <Link to={`/etudes/${incoherence.etude_id}`}>
+          {libelleEtude(incoherence.etude_numero, incoherence.etude_id)}
+        </Link>
+      ) : (
+        <span className="text-muted">—</span>
+      ),
+  },
+  {
+    cle: "hubspot_deal_id",
+    libelle: "Transaction HubSpot",
+    tri: "hubspot_deal_id",
+    rendu: (incoherence) => incoherence.hubspot_deal_id,
+    classe: "font-mono text-xs text-muted",
+  },
+  {
+    cle: "message",
+    libelle: "À corriger dans HubSpot",
+    // Rédigé par le serveur à la lecture : rien à trier.
+    rendu: (incoherence) => incoherence.message,
+    classe: "max-w-md text-sm",
+  },
+  {
+    cle: "detectee_at",
+    libelle: "Détectée le",
+    tri: "detectee_at",
+    rendu: (incoherence) => formaterDateHeure(incoherence.detectee_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+  {
+    cle: "verifiee_at",
+    libelle: "Vérifiée le",
+    rendu: (incoherence) => formaterDateHeure(incoherence.verifiee_at),
+    classe: "whitespace-nowrap text-muted",
+  },
+  {
+    cle: "etat",
+    libelle: "État",
+    tri: "levee_at",
+    rendu: (incoherence) =>
+      incoherence.levee_at ? (
+        <Badge ton="ok" title={`Levée le ${formaterDateHeure(incoherence.levee_at)}`}>
+          Levée
+        </Badge>
+      ) : (
+        <Badge ton="warn">Ouverte</Badge>
+      ),
+  },
+];
+
+const VISIBLES_PAR_DEFAUT = ["etude", "hubspot_deal_id", "message", "detectee_at", "etat"];
 
 /**
  * Incohérences entre les études et leurs transactions HubSpot (cahier §5.1.1).
  *
- * Écran en LECTURE SEULE, et c'est la décision : ETIC Docs ne renumérote jamais
- * une étude et ne corrige rien. Chaque ligne dit quoi corriger DANS HUBSPOT ;
- * l'incohérence disparaît d'elle-même à la vérification suivante — ouverture de
- * la carte ou resynchronisation.
+ * Écran en LECTURE SEULE : chaque ligne dit quoi corriger DANS HUBSPOT, ou, si
+ * HubSpot est juste, que l'étude peut le suivre — correction proposée sur la
+ * carte HubSpot de la transaction. L'incohérence disparaît d'elle-même à la
+ * vérification suivante — ouverture de la carte ou resynchronisation.
+ *
+ * Un clic sur une ligne ouvre l'étude concernée, quand il y en a une.
  */
 export function IncoherencesPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <ListeIncoherences />
-    </RequirePermission>
-  );
-}
+  const liste = useParametresListe(CLES_TRI, { tri: "detectee_at", sens: "desc", limit: 25 });
+  const naviguer = useNavigate();
+  const toutes = liste.params.get("toutes") === "1";
 
-function ListeIncoherences() {
-  const [params, setParams] = useSearchParams();
-  const toutes = params.get("toutes") === "1";
-  const offset = Number(params.get("offset") ?? 0);
-
-  const filtres = useMemo(
-    () => ({ ouvertes_seulement: !toutes, limit: LIMITE, offset }),
-    [toutes, offset],
-  );
+  const filtres: ParamsIncoherences = {
+    ouvertes_seulement: !toutes,
+    tri: liste.tri,
+    sens: liste.sens,
+    limit: liste.limit,
+    offset: liste.offset,
+  };
   const incoherences = useIncoherences(filtres);
+  useRecadrerPage(liste, incoherences.isPlaceholderData ? undefined : incoherences.data);
 
-  function majParams(cle: string, valeur: string | null) {
-    const suivant = new URLSearchParams(params);
-    if (valeur === null) suivant.delete(cle);
-    else suivant.set(cle, valeur);
-    if (cle !== "offset") suivant.delete("offset");
-    setParams(suivant, { replace: true });
+  const { colonnesActives, selecteur } = useColonnes("incoherences", COLONNES, VISIBLES_PAR_DEFAUT);
+
+  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, incoherence: Incoherence) {
+    if (!incoherence.etude_id || !estActivationLigne(evenement)) return;
+    naviguer(`/etudes/${incoherence.etude_id}`);
   }
 
   return (
@@ -56,16 +125,25 @@ function ListeIncoherences() {
         description="Écarts entre une étude et sa transaction HubSpot : identifiant en double, transaction renommée, type de contrat contradictoire. Ils se corrigent dans HubSpot et disparaissent d'eux-mêmes à la vérification suivante."
       />
 
-      <Card className="mb-4">
-        <label className="flex items-center gap-2 p-4 text-sm text-ink">
-          <input
-            type="checkbox"
-            checked={toutes}
-            onChange={(e) => majParams("toutes", e.target.checked ? "1" : null)}
-          />
-          Afficher aussi les incohérences levées
-        </label>
-      </Card>
+      <OutilsListe
+        total={incoherences.data?.total}
+        offset={liste.offset}
+        nombre={incoherences.data?.items.length ?? 0}
+        limit={liste.limit}
+        onChangerLimit={liste.definirLimit}
+        filtres={
+          <label className="flex h-9 items-center gap-2 px-1 text-sm text-ink select-none">
+            <input
+              type="checkbox"
+              checked={toutes}
+              onChange={(e) => liste.definirFiltre("toutes", e.target.checked ? "1" : "")}
+            />
+            Afficher aussi les incohérences levées
+          </label>
+        }
+      >
+        <SelecteurColonnes {...selecteur} />
+      </OutilsListe>
 
       <Card>
         <EtatRequete
@@ -80,41 +158,24 @@ function ListeIncoherences() {
           <Table>
             <thead>
               <tr>
-                <Th>Nature</Th>
-                <Th>Étude</Th>
-                <Th>Transaction HubSpot</Th>
-                <Th>À corriger dans HubSpot</Th>
-                <Th>Détectée le</Th>
-                <Th>État</Th>
+                <EnTeteTriable libelle="Nature" cle="nature" etat={liste} onTrier={liste.trierPar} />
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
               </tr>
             </thead>
             <tbody>
               {(incoherences.data?.items ?? []).map((incoherence) => (
-                <Tr key={incoherence.id}>
+                <Tr
+                  key={incoherence.id}
+                  onClick={
+                    incoherence.etude_id
+                      ? (evenement) => ouvrir(evenement, incoherence)
+                      : undefined
+                  }
+                >
                   <Td className="font-medium text-ink">
-                    {libelleNatureIncoherence(incoherence.nature)}
+                    {incoherence.nature_libelle}
                   </Td>
-                  <Td>
-                    {incoherence.etude_id ? (
-                      <Link to={`/etudes/${incoherence.etude_id}`}>
-                        {incoherence.etude_numero ?? `#${incoherence.etude_id}`}
-                      </Link>
-                    ) : (
-                      <span className="text-muted">—</span>
-                    )}
-                  </Td>
-                  <Td className="font-mono text-xs text-muted">{incoherence.hubspot_deal_id}</Td>
-                  <Td className="max-w-md text-sm">{incoherence.message}</Td>
-                  <Td className="text-muted">{formaterDateHeure(incoherence.detectee_at)}</Td>
-                  <Td>
-                    {incoherence.levee_at ? (
-                      <Badge ton="ok" title={`Levée le ${formaterDateHeure(incoherence.levee_at)}`}>
-                        Levée
-                      </Badge>
-                    ) : (
-                      <Badge ton="warn">Ouverte</Badge>
-                    )}
-                  </Td>
+                  <CellulesColonnes colonnes={colonnesActives} ligne={incoherence} />
                 </Tr>
               ))}
             </tbody>
@@ -122,9 +183,9 @@ function ListeIncoherences() {
 
           <Pagination
             total={incoherences.data?.total ?? 0}
-            limit={incoherences.data?.limit ?? LIMITE}
-            offset={incoherences.data?.offset ?? 0}
-            onChangerOffset={(suivant) => majParams("offset", String(suivant))}
+            limit={liste.limit}
+            offset={liste.offset}
+            onChangerOffset={liste.definirOffset}
           />
         </EtatRequete>
       </Card>

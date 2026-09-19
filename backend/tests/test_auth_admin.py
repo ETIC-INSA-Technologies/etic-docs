@@ -1,34 +1,46 @@
-"""Session admin et garde de permission — AUTH-01, AUTH-02.
+"""Session admin et garde de permission — AUTH-01, AUTH-02, AUTH-08.
 
-Deux invariants : sans session, rien ; avec une session sans droit, un `403` qui **dit
-lequel** manque. Le serveur fait autorité, toujours — les gardes d'interface sont
-cosmétiques (`ARCHITECTURE.md` §5.1).
+Trois invariants : sans session, rien ; toute route de données de l'admin exige
+`eticdocs.manage` ; un refus est un `403` qui **dit** quel droit manque. Le serveur fait
+autorité, toujours — le choix d'écran de l'interface est cosmétique (`ARCHITECTURE.md` §5.1).
 """
 
 from __future__ import annotations
 
-from typing import Any
+import ast
+import inspect
+import textwrap
+from typing import Annotated, Any
 
+import httpx
 import pytest
+from fastapi import APIRouter, Depends, FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.testclient import TestClient
 
-from app.auth.deps import Principal
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.api.v1.carte import _exiger
+from app.auth.deps import Principal, get_principal_carte, mode_mock_actif
+from app.core.config import get_settings
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from tests.aides import erreur
 
-#: Toutes les routes protégées du Lot 1 (`ARCHITECTURE.md` §7), hors carte HubSpot qui a sa
-#: propre garde (AUTH-03). `{etude}` et `{document}` sont substitués par le test.
-ROUTES_LECTURE: list[tuple[str, str, dict[str, Any]]] = [
+#: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
+#: toute session) et hors carte HubSpot qui a sa propre garde (AUTH-03). Consultations comprises :
+#: l'admin est réservée à `manage` (AUTH-08). `{etude}` et `{document}` sont substitués par le
+#: test. `test_auth08_aucune_route_admin_sans_garde_manage` garantit qu'aucune n'échappe à la garde,
+#: y compris une route ajoutée plus tard et oubliée ici.
+ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/etudes", {}),
     ("GET", "/api/v1/etudes/{etude}", {}),
     ("GET", "/api/v1/etudes/{etude}/json", {}),
     ("GET", "/api/v1/etudes/{etude}/contexte", {}),
+    ("GET", "/api/v1/incoherences", {}),
     ("GET", "/api/v1/documents", {}),
     ("GET", "/api/v1/types-document", {}),
+    ("GET", "/api/v1/types-document/1", {}),
+    ("GET", "/api/v1/types-document/1/balises", {}),
     ("GET", "/api/v1/parametres", {}),
-]
-
-ROUTES_GESTION: list[tuple[str, str, dict[str, Any]]] = [
     ("POST", "/api/v1/etudes", {"json": {"hubspot_deal_id": "DEAL-NEW"}}),
     ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}}}),
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
@@ -83,8 +95,8 @@ def _appeler(
 
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_LECTURE + ROUTES_GESTION,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE + ROUTES_GESTION],
+    ROUTES_ADMIN,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
 )
 def test_auth01_401_sans_session(
     client, contexte_routes, methode: str, gabarit: str, options: dict[str, Any]
@@ -103,7 +115,7 @@ def test_auth01_me_expose_la_session_courante(client, entetes_manage) -> None:
     assert reponse.status_code == 200
     charge = reponse.json()
     assert charge["membre_id"] == "membre-gestionnaire"
-    assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ]
+    assert sorted(charge["permissions"]) == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
     assert charge["origine"] == "admin"
     assert "token" not in reponse.text
     assert "jeton" not in reponse.text
@@ -123,14 +135,19 @@ def test_auth01_logout_reussit_meme_sans_session(client) -> None:
 
 
 def test_auth01_login_redirige_vers_etic_members(client) -> None:
-    """AUTH-01 : `/auth/login` → 302 vers `/authorize` avec un `state` anti-CSRF."""
+    """AUTH-01 : `/auth/login` → 302 vers `/authorize` avec un `state` anti-CSRF.
+
+    Contrat 2.0 : l'URL d'autorisation est un endpoint de l'API (l'ancienne page de l'admin
+    n'existe plus) et le `state` fait 16 à 512 caractères (`422` sinon).
+    """
     reponse = client.get("/api/v1/auth/login", follow_redirects=False)
 
     assert reponse.status_code == 302
     destination = reponse.headers["location"]
-    assert destination.startswith("https://admin.members.test/authorize?")
-    assert "state=" in destination
-    assert "app=eticdocs" in destination
+    assert destination.startswith("https://auth.members.test/api/v1/auth/sso/authorize?")
+    parametres = httpx.URL(destination).params
+    assert 16 <= len(parametres["state"]) <= 512
+    assert parametres["app"] == "eticdocs"
     # Le secret d'application ne quitte jamais le backend (AUTH-01).
     assert "secret" not in destination.lower()
 
@@ -163,19 +180,212 @@ def test_auth01_callback_refuse_un_state_absent(client) -> None:
     assert client.get("/api/v1/auth/me").status_code == 401
 
 
-# --- AUTH-02 : la garde unique ------------------------------------------------------------
+# --- AUTH-02, AUTH-08 : la garde unique, `manage` sur toute l'admin ------------------------
 
 
+PREFIXES_HORS_ADMIN = ("/api/v1/auth", "/api/v1/carte")
+
+
+def _gardes(dependant: Dependant) -> set[str]:
+    """Noms des dépendances d'une route, à toute profondeur."""
+    noms: set[str] = set()
+    for dependance in dependant.dependencies:
+        noms.add(getattr(dependance.call, "__name__", ""))
+        noms |= _gardes(dependance)
+    return noms
+
+
+def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> None:
+    """AUTH-08, **structurel** : toute route de données de l'admin dépend de la garde `manage`.
+
+    Lu dans l'arbre de dépendances de l'application réelle, pas dans une liste tenue à la main :
+    une route ajoutée demain avec une garde `read`, ou sans garde, fait échouer ce test.
+    """
+    # `iter_route_contexts` aplatit les routeurs inclus : `application.routes` ne liste plus, depuis
+    # FastAPI 0.141, que des routeurs, et chaque route n'y porte que son chemin relatif.
+    routes_admin = [
+        (contexte.path, contexte.original_route)
+        for contexte in iter_route_contexts(application.routes)
+        if isinstance(contexte.original_route, APIRoute)
+        and (contexte.path or "").startswith("/api/v1/")
+        and not (contexte.path or "").startswith(PREFIXES_HORS_ADMIN)
+    ]
+
+    assert routes_admin, "aucune route d'admin trouvée : le filtre ne voit plus l'API"
+    sans_garde = [
+        f"{sorted(route.methods)} {chemin}"
+        for chemin, route in routes_admin
+        if "require_permission_eticdocs_manage" not in _gardes(route.dependant)
+    ]
+    assert sans_garde == []
+
+
+#: Principal d'une route de carte factice (garde-fou du contrôle structurel) — au niveau du
+#: module : sous `from __future__ import annotations`, FastAPI ne résout pas un alias local.
+PrincipalCarteFactice = Annotated[Principal, Depends(get_principal_carte)]
+
+#: Méthodes d'écriture : sur la carte, elles exigent `eticdocs.write`.
+METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+#: Routes de la carte **volontairement** hors de `get_principal_carte`, avec leur raison. Toute
+#: autre exception fait échouer le test : elle doit être ajoutée ici, justifiée, en revue.
+#: Aucune aujourd'hui : même le liage passe par la garde, dont le refus `account_link_required`
+#: porte le lien de connexion (`details.url_liage`, `auth/deps.py::get_principal_carte`).
+CARTE_SANS_PRINCIPAL: frozenset[str] = frozenset()
+
+
+def _controle_en_tete(handler: Any) -> tuple[str, str] | None:
+    """`(fonction, permission)` du contrôle placé en **première instruction** du handler.
+
+    Lu dans l'AST du handler : `_exiger(principal, PERMISSION_WRITE)` n'est pas une dépendance
+    FastAPI, `_gardes` ne le voit pas. Exiger la première instruction (docstring exceptée), et
+    non « un appel quelque part », c'est exiger qu'aucun traitement ne le précède.
+    """
+    arbre = ast.parse(textwrap.dedent(inspect.getsource(handler)))
+    fonction = arbre.body[0]
+    assert isinstance(fonction, ast.FunctionDef | ast.AsyncFunctionDef)
+    corps = [
+        instruction
+        for instruction in fonction.body
+        if not (isinstance(instruction, ast.Expr) and isinstance(instruction.value, ast.Constant))
+    ]
+    if not corps:
+        return None
+    premiere = corps[0]
+    if not (
+        isinstance(premiere, ast.Expr)
+        and isinstance(premiere.value, ast.Call)
+        and isinstance(premiere.value.func, ast.Name)
+        and len(premiere.value.args) == 2
+        and isinstance(premiere.value.args[1], ast.Name)
+    ):
+        return None
+    return premiere.value.func.id, premiere.value.args[1].id
+
+
+def _ecarts_carte(application: FastAPI) -> list[str]:
+    """Routes de la carte sans garde conforme — vide si tout est gardé."""
+    routes_carte = [
+        (contexte.path, contexte.original_route)
+        for contexte in iter_route_contexts(application.routes)
+        if isinstance(contexte.original_route, APIRoute)
+        and (contexte.path or "").startswith("/api/v1/carte")
+    ]
+    assert routes_carte, "aucune route de carte trouvée : le filtre ne voit plus l'API"
+
+    ecarts: list[str] = []
+    for chemin, route in routes_carte:
+        if chemin in CARTE_SANS_PRINCIPAL:
+            continue
+        libelle = f"{sorted(route.methods)} {chemin}"
+        gardes = _gardes(route.dependant)
+        if "get_principal_carte" not in gardes:
+            ecarts.append(f"{libelle} : principal non résolu par la garde de la carte")
+            continue
+
+        ecriture = bool(route.methods & METHODES_ECRITURE)
+        admises = {"PERMISSION_WRITE"} if ecriture else {"PERMISSION_READ", "PERMISSION_WRITE"}
+        gardes_admises = {"require_permission_eticdocs_write", "require_permission_eticdocs_manage"}
+        if not ecriture:
+            gardes_admises.add("require_permission_eticdocs_read")
+        if gardes & gardes_admises:
+            continue
+        controle = _controle_en_tete(route.endpoint)
+        if controle is None or controle[0] != "_exiger" or controle[1] not in admises:
+            ecarts.append(f"{libelle} : aucun `_exiger({'|'.join(sorted(admises))})` en tête")
+    return ecarts
+
+
+def test_auth08_aucune_route_de_carte_sans_garde(application: FastAPI) -> None:
+    """AUTH-06/AUTH-08, **structurel** : toute route de la carte résout son principal par
+    `get_principal_carte` (signature vérifiée), et contrôle sa permission **avant** tout
+    traitement — `write` pour une écriture, au moins `read` pour une consultation.
+
+    Le contrôle de la carte est un appel `_exiger(…)` en tête de handler, pas une dépendance
+    (voir `api/v1/carte.py::_exiger`) : il est donc lu dans le code source. Une garde
+    `require_permission(write|manage)` en dépendance est acceptée aussi. Une route d'écriture
+    ajoutée demain sans l'un ou l'autre fait échouer ce test.
+    """
+    assert _ecarts_carte(application) == []
+
+
+def test_auth08_le_controle_structurel_voit_une_route_de_carte_non_gardee() -> None:
+    """Garde-fou du test précédent, sur une application factice : une écriture de carte qui ne
+    contrôle que `read`, ou rien, ou une route qui ne résout pas le principal, est détectée."""
+    routeur = APIRouter(prefix="/api/v1/carte")
+
+    @routeur.post("/ecriture-sans-controle")
+    async def ecriture_sans_controle(principal: PrincipalCarteFactice) -> None:
+        return None
+
+    @routeur.post("/ecriture-controlee-en-lecture")
+    async def ecriture_controlee_en_lecture(principal: PrincipalCarteFactice) -> None:
+        _exiger(principal, PERMISSION_READ)
+
+    @routeur.get("/sans-principal")
+    async def sans_principal() -> None:
+        return None
+
+    @routeur.post("/ecriture-gardee")
+    async def ecriture_gardee(principal: PrincipalCarteFactice) -> None:
+        """Seule route conforme."""
+        _exiger(principal, PERMISSION_WRITE)
+
+    factice = FastAPI()
+    factice.include_router(routeur)
+
+    ecarts = _ecarts_carte(factice)
+
+    assert len(ecarts) == 3
+    assert not any("ecriture-gardee" in ecart for ecart in ecarts)
+
+
+def test_auth08_le_controle_structurel_de_la_carte_voit_une_ecriture_sans_garde() -> None:
+    """Garde-fou du test précédent : il détecte bien une écriture qui ne contrôle rien, ou
+    qui ne contrôle que `read`, ou qui contrôle trop tard."""
+
+    async def sans_controle(principal: Principal) -> None:
+        """Docstring : ignorée."""
+        return None
+
+    async def controle_read(principal: Principal) -> None:
+        _exiger(principal, PERMISSION_READ)
+
+    async def controle_tardif(principal: Principal) -> None:
+        principal.a_permission(PERMISSION_READ)
+        _exiger(principal, PERMISSION_WRITE)
+
+    async def controle_write(principal: Principal) -> None:
+        """Docstring : ignorée."""
+        _exiger(principal, PERMISSION_WRITE)
+
+    assert _controle_en_tete(sans_controle) is None
+    assert _controle_en_tete(controle_read) == ("_exiger", "PERMISSION_READ")
+    assert _controle_en_tete(controle_tardif) is None
+    assert _controle_en_tete(controle_write) == ("_exiger", "PERMISSION_WRITE")
+
+
+@pytest.mark.parametrize("identite", ["entetes_read", "entetes_write"])
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_GESTION,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_GESTION],
+    ROUTES_ADMIN,
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
 )
-def test_auth02_read_refuse_sur_toute_ecriture(
-    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+def test_auth08_read_et_write_refuses_sur_toute_route_admin(
+    request: pytest.FixtureRequest,
+    client,
+    contexte_routes,
+    identite: str,
+    methode: str,
+    gabarit: str,
+    options: dict[str, Any],
 ) -> None:
-    """AUTH-02 : un `read` reçoit `403` et le 403 **dit** quelle permission manque."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+    """AUTH-08 : un `read` comme un `write` reçoit `403` partout dans l'admin, consultations
+    comprises — `write` n'ouvre que les écritures de la carte. Le 403 **dit** quelle permission
+    manque."""
+    reponse = _appeler(
+        client, methode, gabarit, options, contexte_routes, request.getfixturevalue(identite)
+    )
 
     assert reponse.status_code == 403, f"{methode} {gabarit} : {reponse.text}"
     corps = erreur(reponse)
@@ -198,16 +408,36 @@ def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entete
 
 @pytest.mark.parametrize(
     ("methode", "gabarit", "options"),
-    ROUTES_LECTURE,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_LECTURE],
+    [route for route in ROUTES_ADMIN if route[0] == "GET"],
+    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN if m == "GET"],
 )
-def test_auth02_read_autorise_sur_les_lectures(
-    client, contexte_routes, entetes_read, methode: str, gabarit: str, options: dict[str, Any]
+def test_auth08_manage_passe_sur_les_consultations(
+    client, contexte_routes, entetes_manage, methode: str, gabarit: str, options: dict[str, Any]
 ) -> None:
-    """AUTH-02 : un `read` accède aux consultations — ni 401 ni 403."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_read)
+    """AUTH-08 : un `manage` passe la garde sur toutes les consultations — ni 401 ni 403."""
+    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_manage)
 
     assert reponse.status_code not in (401, 403), f"{methode} {gabarit} : {reponse.text}"
+
+
+def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, entetes_read) -> None:
+    """AUTH-08 : sans accès à l'admin, un `read` lit son profil et se déconnecte.
+
+    C'est ce qui permet à l'interface de lui rendre une page de profil plutôt qu'une erreur.
+    """
+    profil = client.get("/api/v1/auth/me", headers=entetes_read)
+
+    assert profil.status_code == 200
+    assert profil.json()["permissions"] == [PERMISSION_READ]
+    assert client.post("/api/v1/auth/logout", headers=entetes_read).status_code == 200
+
+
+def test_auth08_un_write_garde_son_profil(client, entetes_write) -> None:
+    """AUTH-08 : un `write` n'ouvre pas l'admin, mais lit son profil et ses droits développés."""
+    profil = client.get("/api/v1/auth/me", headers=entetes_write)
+
+    assert profil.status_code == 200
+    assert profil.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
 
 
 def test_auth02_manage_passe_sur_une_ecriture_reelle(client, contexte_routes, entetes_manage):
@@ -236,7 +466,7 @@ def test_auth02_permissions_vides_sont_un_etat_normal(client, entetes, contexte_
     reponse = client.get("/api/v1/etudes", headers=entetes(sans_droit))
 
     assert reponse.status_code == 403
-    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
 
 
 def test_auth02_superadmin_couvre_les_permissions_non_developpees(client, entetes) -> None:
@@ -322,7 +552,7 @@ def test_auth01_libelle_absent_est_dit_absent(client, entetes) -> None:
     assert charge["email"] == "a@etic-insa.com"
 
 
-def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_router) -> None:
+def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, route_token) -> None:
     """AUTH-01 / HUB-05 : arriver sur `/etudes/42` depuis la carte y ramène après connexion.
 
     La destination était absolutisée au login puis revalidée au callback par un contrôle qui
@@ -332,19 +562,19 @@ def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_route
     """
     import httpx
 
-    from tests import HOTE_ETIC_MEMBERS
-
     depart = client.get(
         "/api/v1/auth/login", params={"suivant": "/etudes/42"}, follow_redirects=False
     )
     state = httpx.URL(depart.headers["location"]).params["state"]
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+    route_token.mock(
         return_value=httpx.Response(
             200,
             json={
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
             },
         )
@@ -360,11 +590,9 @@ def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_route
     assert retour.headers["location"].endswith("/etudes/42")
 
 
-def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router) -> None:
+def test_auth01_une_destination_absolue_ramene_a_la_racine(client, route_token) -> None:
     """La validation reste à l'entrée : une URL absolue n'est jamais mémorisée."""
     import httpx
-
-    from tests import HOTE_ETIC_MEMBERS
 
     depart = client.get(
         "/api/v1/auth/login",
@@ -372,13 +600,15 @@ def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router)
         follow_redirects=False,
     )
     state = httpx.URL(depart.headers["location"]).params["state"]
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+    route_token.mock(
         return_value=httpx.Response(
             200,
             json={
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
             },
         )
@@ -393,15 +623,13 @@ def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router)
     assert "evil.test" not in retour.headers["location"]
 
 
-def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
-    """AUTH-02 définit `manage` comme « lecture + toutes actions ».
+def test_auth02_manage_implique_write_et_read(client, entetes, make_document) -> None:
+    """AUTH-02 : les trois droits sont cumulatifs, `manage ⇒ write ⇒ read`.
 
-    Sans cette implication, un compte porteur du seul `manage` écrivait sans rien voir :
-    toute la navigation de l'admin est gardée par `read`, et le menu lui apparaissait vide.
+    Un compte porteur du seul `manage` ouvre l'admin, et `/auth/me` lui sert `write` et `read`
+    en plus : sans ces implications, la carte — dont les écritures sont gardées par `write` et
+    les lectures par `read` — lui masquerait ce que le serveur lui accorde.
     """
-    from app.auth.deps import Principal
-    from app.core.constants import PERMISSION_MANAGE
-
     document = make_document()
     gestionnaire_seul = Principal(
         membre_id="membre-manage-seul",
@@ -420,4 +648,48 @@ def test_auth02_manage_implique_read(client, entetes, make_document) -> None:
     # `/auth/me` sert les permissions **effectives** : l'interface masque exactement ce que
     # le serveur refuserait, ni plus ni moins.
     profil = client.get("/api/v1/auth/me", headers=entetes_manage_seul).json()
-    assert sorted(profil["permissions"]) == ["eticdocs.manage", "eticdocs.read"]
+    assert profil["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
+
+
+@pytest.mark.parametrize(
+    ("detenues", "effectives"),
+    [
+        ({PERMISSION_READ}, {PERMISSION_READ}),
+        ({PERMISSION_WRITE}, {PERMISSION_WRITE, PERMISSION_READ}),
+        ({PERMISSION_MANAGE}, {PERMISSION_MANAGE, PERMISSION_WRITE, PERMISSION_READ}),
+        ({"eticdocs.inconnu"}, {"eticdocs.inconnu"}),
+        (set(), set()),
+    ],
+    ids=["read", "write", "manage", "code-inconnu", "aucun"],
+)
+def test_auth02_permissions_effectives(detenues: set[str], effectives: set[str]) -> None:
+    """AUTH-02 : chaque niveau apporte ceux qu'il implique, jamais davantage."""
+    principal = Principal(
+        membre_id="membre",
+        email=None,
+        permissions=frozenset(detenues),
+        is_superadmin=False,
+        origine="admin",
+    )
+
+    assert principal.permissions_effectives == effectives
+    assert all(principal.a_permission(code) for code in effectives)
+
+
+# --- NFR-01 : le mode `mock` n'existe qu'en développement -----------------------------------
+
+
+@pytest.mark.parametrize("environnement", ["staging", "prod"])
+def test_nfr01_mode_mock_actif_leve_hors_developpement(
+    monkeypatch: pytest.MonkeyPatch, environnement: str
+) -> None:
+    """NFR-01 : second verrou, aligné sur la garde de démarrage — `staging` compris.
+
+    Si la garde de démarrage était contournée, une recette exposée ne doit pas pour autant
+    accepter les en-têtes de simulation.
+    """
+    monkeypatch.setenv("APP_ENV", environnement)
+    get_settings.cache_clear()
+
+    with pytest.raises(RuntimeError, match=f"APP_ENV={environnement}"):
+        mode_mock_actif()

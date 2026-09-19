@@ -1,6 +1,5 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/context";
-import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
 import { Skeleton } from "../components/Skeleton";
 
@@ -30,11 +29,8 @@ export function ProtectedRoute() {
 
   if (erreur) {
     return (
-      <div className="mx-auto max-w-2xl space-y-4 p-8">
+      <div className="mx-auto max-w-2xl p-8">
         <ErrorState erreur={erreur} onReessayer={rafraichir} />
-        <Button variante="secondaire" onClick={rafraichir}>
-          Réessayer la connexion
-        </Button>
       </div>
     );
   }

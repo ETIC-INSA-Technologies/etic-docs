@@ -6,8 +6,9 @@
  *
  * Authentification — `credentials: "include"` : la session est portée par un
  * cookie httpOnly `eticdocs_session` posé par le backend (ARCHITECTURE.md
- * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : le jeton SSO
- * ETIC Members reste côté session serveur et ne touche jamais le navigateur.
+ * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : les jetons SSO
+ * ETIC Members restent en base côté serveur ; le cookie ne porte qu'une clé
+ * de session opaque.
  * Il n'y a donc pas d'en-tête `Authorization` à construire ici — c'est
  * volontaire, ne pas en rajouter.
  */
@@ -21,7 +22,7 @@ export const EVENEMENT_NON_AUTHENTIFIE = "eticdocs:non-authentifie";
 
 /**
  * Erreur applicative normalisée. `code` est la chaîne machine STABLE de
- * l'enveloppe backend (`forbidden`, `json_schema_invalid`, `not_implemented`,
+ * l'enveloppe backend (`forbidden`, `json_schema_invalid`,
  * `external_service_unavailable`…) : c'est sur elle que l'interface branche
  * ses états dégradés, jamais sur le texte du message.
  */
@@ -41,11 +42,6 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
     this.details = details;
-  }
-
-  /** Vrai pour un endpoint encore stubbé côté backend (501, ARCHITECTURE.md §1.1). */
-  get estAVenir(): boolean {
-    return this.code === "not_implemented" || this.status === 501;
   }
 
   /** Vrai quand HubSpot / le Drive / ETIC Members est indisponible (NFR-06). */
@@ -68,7 +64,7 @@ export const CODE_RESEAU = "network_error";
  * NFR-06 refuse. La valeur est confortable : elle protège d'un blocage, pas
  * d'une requête lente. La carte HubSpot pose la même borne de son côté.
  */
-export const DELAI_MAX_REQUETE_MS = 30_000;
+const DELAI_MAX_REQUETE_MS = 30_000;
 
 /** Signal combinant l'annulation de l'appelant (react-query) et le délai maximal. */
 function signalAvecDelai(signal: AbortSignal | null | undefined): AbortSignal | undefined {
@@ -150,7 +146,7 @@ export function urlApi(chemin: string): string {
 
 /** Valeurs scalaires acceptées dans une chaîne de requête. `boolean` y figure
  *  parce que le contrat en expose (`GET /api/v1/types-document?actifs_seulement`). */
-export type ValeurQuery =
+type ValeurQuery =
   | string
   | number
   | boolean
@@ -176,7 +172,7 @@ export function queryString(params: Record<string, ValeurQuery>): string {
   return rendu ? `?${rendu}` : "";
 }
 
-export interface OptionsRequete extends Omit<RequestInit, "body"> {
+interface OptionsRequete extends Omit<RequestInit, "body"> {
   body?: unknown;
   /** Corps déjà encodé (multipart d'import de document p. ex.) : passé tel quel. */
   bodyBrut?: BodyInit;
@@ -277,6 +273,4 @@ export const api = {
     apiFetch<T>(chemin, { ...options, method: "PUT", body }),
   patch: <T>(chemin: string, body?: unknown, options?: OptionsRequete) =>
     apiFetch<T>(chemin, { ...options, method: "PATCH", body }),
-  delete: <T>(chemin: string, options?: OptionsRequete) =>
-    apiFetch<T>(chemin, { ...options, method: "DELETE" }),
 };

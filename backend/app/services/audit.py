@@ -8,7 +8,7 @@ Trois invariants portés ici :
    `DATABASE.md` §9) — l'absence d'endpoint est une politique, les droits sont une barrière.
 
 2. **`flush` sans `commit`.** L'entrée rejoint la transaction de l'appelant, ouverte par
-   `core/db.py::get_db` et validée en fin de requête. Une mutation annulée (exception,
+   `core/db.py::get_db` et validée avant l'envoi de la réponse. Une mutation annulée (exception,
    rollback) annule donc aussi son entrée d'audit : un journal qui affirmerait un import
    qui n'a pas eu lieu serait pire que pas de journal du tout. Corollaire : le `flush`
    remonte immédiatement une violation de contrainte, à l'endroit du code qui l'a causée.
@@ -28,14 +28,24 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.constants import ACTEUR_TYPES
 from app.core.errors import invalid_request
-from app.core.logging import get_correlation_id
+from app.core.logging import cle_sensible, get_correlation_id
 from app.models import EvenementAudit
+from app.services.tri import ordonner, paginer
+
+#: Clés de tri acceptées par `lister()` — miroir de `schemas.audit.TriAudit`.
+TRIS: Final[dict[str, tuple[Any, ...]]] = {
+    "horodatage": (EvenementAudit.horodatage,),
+    "acteur_id": (EvenementAudit.acteur_id,),
+    "action": (EvenementAudit.action,),
+    "cible_type": (EvenementAudit.cible_type, EvenementAudit.cible_id),
+    "cible_id": (EvenementAudit.cible_id,),
+}
 
 if TYPE_CHECKING:
     # Import différé volontaire : `auth/liaison.py` journalise le liage de compte et importe
@@ -59,6 +69,10 @@ ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
 #: Création d'une étude (cahier §5.1.1), y compris la CC créée automatiquement avec un BC.
 ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
+#: Identité d'une étude (identifiant, type de contrat, convention cadre) alignée sur sa
+#: transaction HubSpot, et étude rattachée à une autre transaction (cahier §5.1.1).
+ACTION_ETUDE_ALIGNEMENT_HUBSPOT: Final[str] = "etude.alignement_hubspot"
+ACTION_ETUDE_RATTACHEMENT: Final[str] = "etude.rattachement"
 #: Détection et levée d'une incohérence étude ↔ transaction (cahier §5.1.1).
 ACTION_INCOHERENCE_DETECTION: Final[str] = "incoherence.detection"
 ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
@@ -77,6 +91,8 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_COMPTE_LIAGE,
     ACTION_PARAMETRE_MODIFICATION,
     ACTION_ETUDE_CREATION,
+    ACTION_ETUDE_ALIGNEMENT_HUBSPOT,
+    ACTION_ETUDE_RATTACHEMENT,
     ACTION_INCOHERENCE_DETECTION,
     ACTION_INCOHERENCE_LEVEE,
 )
@@ -99,23 +115,8 @@ _MOTIF_ACTION: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-
 
 # --- Rédaction des valeurs sensibles ----------------------------------------------------
 
-#: Fragments de clé déclenchant le masquage. Alignés sur `core/logging.py` (mêmes familles
-#: de secrets), avec les variantes françaises du vocabulaire du projet.
-CLES_SENSIBLES: Final[tuple[str, ...]] = (
-    "secret",
-    "token",
-    "jeton",
-    "password",
-    "mot_de_passe",
-    "authorization",
-    "cookie",
-    "signature",
-    "credential",
-    "api_key",
-    "apikey",
-    "cle_api",
-)
-
+#: Les clés masquées sont celles de `core/logging.py::CLES_SENSIBLES` — une seule liste pour
+#: les journaux et pour l'audit.
 VALEUR_REDIGEE: Final[str] = "[REDIGE]"
 
 #: Bornes de `details` : le journal doit rester lisible et la table légère. Une valeur
@@ -123,11 +124,6 @@ VALEUR_REDIGEE: Final[str] = "[REDIGE]"
 _PROFONDEUR_MAX: Final[int] = 6
 _LONGUEUR_MAX_TEXTE: Final[int] = 2000
 _ELEMENTS_MAX_LISTE: Final[int] = 100
-
-
-def _cle_sensible(cle: str) -> bool:
-    cle_normalisee = cle.lower()
-    return any(fragment in cle_normalisee for fragment in CLES_SENSIBLES)
 
 
 def rediger(valeur: Any, *, _profondeur: int = 0) -> Any:
@@ -143,7 +139,7 @@ def rediger(valeur: Any, *, _profondeur: int = 0) -> Any:
         return {
             str(cle): (
                 VALEUR_REDIGEE
-                if _cle_sensible(str(cle))
+                if cle_sensible(str(cle))
                 else rediger(sous_valeur, _profondeur=_profondeur + 1)
             )
             for cle, sous_valeur in valeur.items()
@@ -322,29 +318,31 @@ def lister(
     cible_id: str | None = None,
     acteur_id: str | None = None,
     correlation_id: str | None = None,
+    tri: str = "horodatage",
+    sens: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Sequence[EvenementAudit], int]:
-    """Journal filtré, du plus récent au plus ancien, et total avant pagination.
+    """Journal filtré, du plus récent au plus ancien par défaut, et total avant pagination.
 
     Les filtres `cible_type`/`cible_id` s'appuient sur `ix_evenements_audit_cible`,
     `correlation_id` sur `ix_evenements_audit_correlation_id` (`DATABASE.md` §5) : suivre
     une requête de bout en bout (NFR-08) est un simple filtre.
     """
-    filtres = {
-        "action": action,
-        "cible_type": cible_type,
-        "cible_id": cible_id,
-        "acteur_id": acteur_id,
-        "correlation_id": correlation_id,
-    }
-    total = db.scalar(_filtrer(select(func.count()).select_from(EvenementAudit), **filtres))
-    requete = _filtrer(select(EvenementAudit), **filtres)
-    # `id` en second critère : deux entrées peuvent partager l'horodatage à la microseconde
-    # près dans une même transaction, et une pagination instable ferait sauter des lignes.
-    requete = (
-        requete.order_by(EvenementAudit.horodatage.desc(), EvenementAudit.id.desc())
-        .limit(limit)
-        .offset(offset)
+    requete = _filtrer(
+        select(EvenementAudit),
+        action=action,
+        cible_type=cible_type,
+        cible_id=cible_id,
+        acteur_id=acteur_id,
+        correlation_id=correlation_id,
     )
-    return db.execute(requete).scalars().all(), int(total or 0)
+    # `id` en départage : deux entrées peuvent partager l'horodatage à la microseconde
+    # près dans une même transaction, et une pagination instable ferait sauter des lignes.
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=EvenementAudit.id),
+        limit=limit,
+        offset=offset,
+    )

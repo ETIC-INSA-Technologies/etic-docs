@@ -8,14 +8,23 @@ côté front, pas un `undefined` au runtime — d'où le soin apporté aux noms.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field
 
+from app.core import libelles
+from app.core.libelles import libelle
 from app.schemas.etude_json import EtudeJsonV1, SyncSource
 
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
 TypeContrat = Literal["CE", "CC", "BC"]
+
+#: Clés de tri de la liste des études (`?tri=`). Miroir de `services.etudes.TRIS`.
+TriEtudes = Literal["numero", "type_contrat", "hubspot_deal_id", "created_at", "updated_at"]
+
+#: Identifiant de transaction HubSpot reçu du client — en corps (`TransactionHubSpotIn`) comme
+#: en paramètre de requête (`api/v1/carte.py`), borné de la même façon, jamais interprété.
+IdentifiantTransaction = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 class EtudeOut(BaseModel):
@@ -30,28 +39,38 @@ class EtudeOut(BaseModel):
     hubspot_deal_id: str
     #: Type de contrat : convention d'étude, convention cadre ou bon de commande (§5.1.1).
     type_contrat: TypeContrat
+    #: Nom de la transaction privé de son identifiant, à la dernière resynchronisation.
+    titre: str | None = None
     #: Pour un bon de commande, l'étude de sa convention cadre ; `null` sinon.
     convention_cadre_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def type_contrat_libelle(self) -> str:
+        """Type de contrat tel qu'il s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.TYPES_CONTRAT, self.type_contrat)
 
-class EtudeCreationIn(BaseModel):
-    """Création d'une étude — **seul l'identifiant de transaction est un champ d'entrée**.
 
-    Ni numéro, ni nom de transaction, ni type de contrat : les trois sont lus dans HubSpot par
-    le serveur (§5.1.1, MET-13). Un nom fourni par le client ferait du formulaire une seconde
-    voie d'attribution de l'identifiant — l'absence de ces champs dans le contrat est la
-    première ligne de défense.
+class TransactionHubSpotIn(BaseModel):
+    """Corps des actions qui portent sur une transaction HubSpot : création d'une étude (admin
+    et carte), resynchronisation, alignement et rattachement depuis la carte.
+
+    **Seul l'identifiant de transaction est un champ d'entrée.** Ni numéro, ni nom de
+    transaction, ni type de contrat : tout est relu dans HubSpot par le serveur (§5.1.1, MET-13).
+    Un nom fourni par le client ferait du formulaire une seconde voie d'attribution de
+    l'identifiant — l'absence de ces champs dans le contrat, et le refus de tout champ en plus,
+    sont la première ligne de défense.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    hubspot_deal_id: str = Field(min_length=1, max_length=128)
+    hubspot_deal_id: IdentifiantTransaction
 
 
 class FraicheurOut(BaseModel):
-    """Fraîcheur du JSON d'étude (MET-08, MET-10) — affichée par la carte (HUB-04)."""
+    """Fraîcheur du JSON d'étude (MET-08) — affichée par la carte (HUB-04)."""
 
     #: Horodatage de la dernière synchronisation ou édition.
     sync_at: datetime
@@ -59,9 +78,15 @@ class FraicheurOut(BaseModel):
     sync_source: SyncSource
     #: Âge en secondes au moment de la réponse.
     age_secondes: float
-    #: `True` si l'âge dépasse le seuil de fraîcheur appliqué (MET-10).
+    #: `True` si l'âge dépasse le seuil de fraîcheur appliqué (MET-08).
     perimee: bool
     seuil_secondes: float
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def sync_source_libelle(self) -> str:
+        """Provenance telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.SOURCES_SYNCHRONISATION, self.sync_source)
 
 
 class EtudeJsonOut(BaseModel):
@@ -95,3 +120,23 @@ class EtudeJsonIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     payload: dict[str, Any]
+
+
+class IntervenantConnu(BaseModel):
+    """Un intervenant cité par au moins un JSON d'étude — option du filtre de la liste."""
+
+    hubspot_contact_id: str
+    #: Prénom et nom lus dans HubSpot au moment de la requête, jamais stockés ; `null` si le
+    #: contact est introuvable ou si HubSpot n'a pas répondu (`sources_indisponibles`).
+    nom: str | None = None
+    #: Nombre d'études dont il est intervenant.
+    nb_etudes: int
+
+
+class IntervenantsConnus(BaseModel):
+    """Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier)."""
+
+    items: list[IntervenantConnu]
+    #: `["hubspot"]` quand les noms n'ont pas pu être lus : la liste reste servie, par
+    #: identifiant, plutôt que d'échouer en bloc.
+    sources_indisponibles: list[str] = Field(default_factory=list)

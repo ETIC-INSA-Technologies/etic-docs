@@ -11,9 +11,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
+
+from app.core import libelles
+from app.core.libelles import libelle
 
 ActeurType = Literal["membre", "systeme"]
+
+#: Clés de tri du journal (`?tri=`). Miroir de `services.audit.TRIS` — un test garde les deux
+#: alignés. `horodatage` est le tri par défaut, du plus récent au plus ancien.
+TriAudit = Literal["horodatage", "acteur_id", "action", "cible_type", "cible_id"]
 
 
 class EvenementAuditOut(BaseModel):
@@ -34,3 +41,15 @@ class EvenementAuditOut(BaseModel):
     details: dict[str, Any] | None = None
     #: Identifiant de corrélation de la requête d'origine (NFR-08).
     correlation_id: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def action_libelle(self) -> str:
+        """Action telle qu'elle s'affiche ; hors vocabulaire, l'action brute."""
+        return libelle(libelles.ACTIONS_AUDIT, self.action)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def acteur_type_libelle(self) -> str:
+        """Nature de l'auteur telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.ACTEURS_AUDIT, self.acteur_type)

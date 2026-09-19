@@ -42,9 +42,9 @@ def _ids(reponse) -> set[int]:
 # --- ADM-01 : filtres combinables -----------------------------------------------------------
 
 
-def test_adm01_sans_filtre_tout_est_liste(client, entetes_read, catalogue) -> None:
+def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> None:
     """ADM-01 : l'explorateur sert tout par défaut, avec le total avant pagination."""
-    reponse = client.get("/api/v1/documents", headers=entetes_read)
+    reponse = client.get("/api/v1/documents", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["total"] == 4
@@ -85,7 +85,7 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_read, catalogue) -> No
     ],
 )
 def test_adm01_filtres_combinables(
-    client, entetes_read, catalogue, filtres: dict[str, str], attendus: set[str]
+    client, entetes_manage, catalogue, filtres: dict[str, str], attendus: set[str]
 ) -> None:
     """ADM-01 : `etude` / `etude_numero` / `type` / `statut` se cumulent et s'intersectent."""
     params = {
@@ -96,16 +96,16 @@ def test_adm01_filtres_combinables(
         for cle, valeur in filtres.items()
     }
 
-    reponse = client.get("/api/v1/documents", params=params, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params=params, headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     assert _ids(reponse) == {catalogue[cle].id for cle in attendus}  # type: ignore[attr-defined]
     assert reponse.json()["total"] == len(attendus)
 
 
-def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_read, catalogue) -> None:
+def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_manage, catalogue) -> None:
     """ADM-01 : chaque ligne porte le code du type et le numéro d'étude, pas des clés techniques."""
-    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_manage)
 
     assert reponse.status_code == 200
     document = reponse.json()["items"][0]
@@ -113,9 +113,11 @@ def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_read, ca
     assert document["etude_numero"] == "0421"
 
 
-def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(client, entetes_read, catalogue) -> None:
+def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(
+    client, entetes_manage, catalogue
+) -> None:
     """INT-04 : la base ne sert que des métadonnées ; le lien Drive est déduit de l'identifiant."""
-    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"type": "FA"}, headers=entetes_manage)
 
     document = reponse.json()["items"][0]
     assert document["lien_drive"].startswith("https://drive.google.com/open?id=")
@@ -123,25 +125,25 @@ def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(client, entetes_read, 
     assert "contenu" not in document
 
 
-def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_read, catalogue):
+def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_manage, catalogue):
     """ADM-01 : une faute de frappe dans un filtre doit se voir, pas produire un vide trompeur."""
-    reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_manage)
 
     assert reponse.status_code == 422
     assert erreur(reponse)["code"] == "validation_error"
 
 
-def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_read, catalogue) -> None:
+def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_manage, catalogue) -> None:
     """ADM-01/MET-13 : `etude_numero` est un numéro à 4 chiffres, pas un texte libre."""
-    reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_read)
+    reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_manage)
 
     assert reponse.status_code == 422
 
 
-def test_adm01_pagination(client, entetes_read, catalogue) -> None:
+def test_adm01_pagination(client, entetes_manage, catalogue) -> None:
     """ADM-01 : `total` est le total **avant** découpage — seul chiffre non déductible."""
     reponse = client.get(
-        "/api/v1/documents", params={"limit": 2, "offset": 1}, headers=entetes_read
+        "/api/v1/documents", params={"limit": 2, "offset": 1}, headers=entetes_manage
     )
 
     charge = reponse.json()
@@ -165,8 +167,27 @@ def test_data03_transition_valide_par_l_api(client, entetes_manage, catalogue, d
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["statut"] == "envoye"
+    # La réponse porte les transitions depuis le NOUVEAU statut : l'admin s'en sert telle quelle.
+    assert reponse.json()["transitions_possibles"] == ["signe"]
     db.expire_all()
     assert db.get(type(document), document.id).statut == "envoye"  # type: ignore[attr-defined]
+
+
+def test_data03_l_explorateur_expose_les_transitions_admissibles(
+    client, entetes_manage, catalogue, make_document
+) -> None:
+    """DATA-03 : chaque document listé porte les statuts atteignables depuis le sien.
+
+    L'admin ne propose que ces transitions-là, sans recopier la machine à états ; `signe`,
+    état final, n'en porte aucune.
+    """
+    make_document(etude=catalogue["etude_b"], type_document=catalogue["fa"], statut="signe")
+
+    reponse = client.get("/api/v1/documents", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    par_statut = {item["statut"]: item["transitions_possibles"] for item in reponse.json()["items"]}
+    assert par_statut == {"brouillon": ["envoye"], "envoye": ["signe"], "signe": []}
 
 
 def test_data03_transition_refusee_par_l_api(client, entetes_manage, catalogue, db) -> None:
@@ -215,7 +236,7 @@ def test_document_inexistant_donne_404(client, entetes_manage) -> None:
 
 
 def test_adm01_filtre_par_identifiant_de_bon_de_commande(
-    client, entetes_read, make_etude, make_document
+    client, entetes_manage, make_etude, make_document
 ):
     """§5.1.1 : un BC a un identifiant de 5 chiffres ou plus — l'explorateur doit le filtrer."""
     convention = make_etude(numero="4117", type_contrat="CC")
@@ -224,8 +245,53 @@ def test_adm01_filtre_par_identifiant_de_bon_de_commande(
     make_document(etude=convention, nom_fichier="cadre.pdf")
 
     reponse = client.get(
-        "/api/v1/documents", params={"etude_numero": "41171"}, headers=entetes_read
+        "/api/v1/documents", params={"etude_numero": "41171"}, headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text
     assert [ligne["nom_fichier"] for ligne in reponse.json()["items"]] == ["bon.pdf"]
+
+
+def test_data03_deux_transitions_concurrentes_n_en_appliquent_qu_une(
+    catalogue, db: Session, principal_manage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deux `brouillon → envoye` simultanés : un seul passe, une seule entrée d'audit.
+
+    La course est rejouée de façon déterministe : l'autre requête écrit `envoye` **entre** la
+    lecture du statut et l'écriture de celle-ci. Sans mise à jour conditionnelle, la seconde
+    transition, validée contre un statut périmé, passait aussi — deux audits `document.statut`
+    pour un seul changement réel, et un `envoye → envoye` que la machine à états interdit.
+    """
+    from sqlalchemy import update
+
+    from app.core.errors import AppError
+    from app.models import Document
+    from app.services import documents, statuts_document
+
+    document = catalogue["a_ce_brouillon"]
+    verifier = statuts_document.verifier_transition
+
+    def verifier_puis_perdre_la_course(*, depuis: str, vers: str) -> str:
+        arrivee = verifier(depuis=depuis, vers=vers)
+        # La requête concurrente valide la même transition, sans passer par l'ORM.
+        db.execute(
+            update(Document.__table__)
+            .where(Document.__table__.c.id == document.id)  # type: ignore[attr-defined]
+            .values(statut=arrivee)
+        )
+        return arrivee
+
+    monkeypatch.setattr(statuts_document, "verifier_transition", verifier_puis_perdre_la_course)
+
+    with pytest.raises(AppError) as capture:
+        documents.changer_statut(
+            db,
+            document_id=document.id,  # type: ignore[attr-defined]
+            statut="envoye",
+            principal=principal_manage,
+        )
+
+    assert capture.value.http_status == 409
+    assert capture.value.code == "invalid_status_transition"
+    assert capture.value.details["statut_actuel"] == "envoye"
+    assert list(evenements_audit(db, action="document.statut")) == []

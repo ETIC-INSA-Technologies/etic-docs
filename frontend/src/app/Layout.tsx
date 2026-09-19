@@ -1,37 +1,31 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/context";
-import { nomAffichage } from "../auth/nomAffichage";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
+import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
-import { env } from "../env";
 import { PageBoundary } from "./PageBoundary";
 
 interface EntreeNavigation {
   chemin: string;
   libelle: string;
-  /** Droits qui rendent la page utile. ⚠️ Cosmétique : masquer une entrée de
-   *  menu n'interdit pas l'URL — le serveur reste seul juge. */
-  anyOf: readonly string[];
 }
 
+/** Toutes les entrées, sans filtre : le Layout n'est rendu qu'à un `eticdocs.manage`
+ *  (`AccesAdmin`), qui a accès à chacune. */
 const NAVIGATION: EntreeNavigation[] = [
-  { chemin: "/documents", libelle: "Documents", anyOf: [PERMISSION_READ] },
-  { chemin: "/etudes", libelle: "Études", anyOf: [PERMISSION_READ] },
-  { chemin: "/incoherences", libelle: "Incohérences", anyOf: [PERMISSION_READ] },
-  { chemin: "/types-document", libelle: "Types de documents", anyOf: [PERMISSION_READ] },
-  { chemin: "/parametres", libelle: "Paramètres", anyOf: [PERMISSION_READ] },
-  { chemin: "/audit", libelle: "Journal d'audit", anyOf: [PERMISSION_MANAGE] },
+  { chemin: "/documents", libelle: "Documents" },
+  { chemin: "/etudes", libelle: "Études" },
+  { chemin: "/incoherences", libelle: "Incohérences" },
+  { chemin: "/types-document", libelle: "Types de documents" },
+  { chemin: "/parametres", libelle: "Paramètres" },
+  { chemin: "/audit", libelle: "Journal d'audit" },
 ];
 
 export function Layout() {
-  const { me, isSuperadmin, hasPermission, logout } = useAuth();
-
-  const entrees = NAVIGATION.filter(
-    (entree) => isSuperadmin || entree.anyOf.some((code) => hasPermission(code)),
-  );
+  const { me, isSuperadmin, logout } = useAuth();
 
   const libelle = nomAffichage(me);
+  const email = emailDistinct(me);
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
@@ -41,27 +35,21 @@ export function Layout() {
         <div className="flex items-center gap-2 px-5 py-4">
           <span className="size-2.5 rounded-full bg-accent" aria-hidden="true" />
           <span className="text-sm font-semibold text-ink">ETIC Docs</span>
-          {env.APP_ENV !== "prod" && <Badge ton="warn">{env.APP_ENV}</Badge>}
         </div>
 
         <nav
           aria-label="Navigation principale"
           className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
         >
-          {entrees.length === 0 && (
-            <p className="px-3 py-2 text-xs text-muted">
-              Aucun droit ETIC Docs n'est attribué à ce compte.
-            </p>
-          )}
           <ul className="space-y-0.5">
-            {entrees.map((entree) => (
+            {NAVIGATION.map((entree) => (
               <li key={entree.chemin}>
                 <NavLink
                   to={entree.chemin}
                   className={({ isActive }) =>
                     `block rounded-md px-3 py-2 text-sm no-underline ${
                       isActive
-                        ? "bg-accent/10 font-medium text-accent"
+                        ? "bg-accent/10 font-medium text-accent-fort"
                         : "text-ink hover:bg-canvas"
                     }`
                   }
@@ -82,16 +70,12 @@ export function Layout() {
                 `break-words` : un libellé long s'enroule au lieu de déborder
                 d'une colonne de 15rem. */}
             <p className="text-sm font-medium break-words text-ink">{libelle}</p>
-            {/* L'e-mail n'est rappelé que s'il n'est PAS déjà le libellé : deux
-                fois la même ligne ne renseigne personne. */}
-            {me?.email && me.email !== libelle && (
-              <p className="mt-0.5 text-xs break-words text-muted">{me.email}</p>
+            {email && <p className="mt-0.5 text-xs break-words text-muted">{email}</p>}
+            {isSuperadmin && (
+              <div className="mt-1.5">
+                <Badge ton="accent">superadmin</Badge>
+              </div>
             )}
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {isSuperadmin && <Badge ton="accent">superadmin</Badge>}
-              {hasPermission(PERMISSION_MANAGE) && <Badge ton="ok">manage</Badge>}
-              {hasPermission(PERMISSION_READ) && <Badge ton="info">read</Badge>}
-            </div>
           </div>
           <Button
             taille="sm"

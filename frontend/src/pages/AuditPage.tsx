@@ -1,23 +1,28 @@
-import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE } from "../auth/permissions";
+import { Fragment, useState } from "react";
+import type { MouseEvent } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
+import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, FieldAction, Input } from "../components/Field";
-import { Modal } from "../components/Modal";
+import { Field, Input } from "../components/Field";
+import { IconeChevron } from "../components/Icones";
+import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
-import { Table, Td, Th, Tr } from "../components/Table";
+import { SelecteurColonnes } from "../components/SelecteurColonnes";
+import { Table, Td, Tr, TrDetail } from "../components/Table";
 import { useAudit } from "../hooks/useAudit";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
+import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { formaterDateHeure } from "../lib/format";
-import { libelleAction } from "../lib/libelles";
-import type { FiltresAudit } from "../api/audit";
-import type { EvenementAudit } from "../types/api";
+import { estActivationLigne } from "../lib/ligne";
+import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
-const LIMITE = 50;
+/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
+const CLES_TRI: readonly TriAudit[] = ["horodatage", "acteur_id", "action", "cible_type", "cible_id"];
 
 /** Les champs de filtre exposés par le contrat, dans l'ordre d'affichage. */
 const CHAMPS_FILTRE = [
@@ -26,16 +31,63 @@ const CHAMPS_FILTRE = [
   "cible_id",
   "acteur_id",
   "correlation_id",
-] as const satisfies readonly (keyof FiltresAudit)[];
+] as const satisfies readonly (keyof ParamsAudit)[];
+type ChampFiltre = (typeof CHAMPS_FILTRE)[number];
 
-const LIBELLES_FILTRE: Record<(typeof CHAMPS_FILTRE)[number], { libelle: string; indice: string }> =
+/** Étiquette (assistance), texte d'invite et largeur de chaque filtre. Le `title` du champ
+ *  reprend l'étiquette complète, avec un exemple pour les codes. */
+const LIBELLES_FILTRE: Record<ChampFiltre, { libelle: string; indice: string; largeur: string }> = {
+  action: { libelle: "Action", indice: "Action", largeur: "w-40" },
+  cible_type: { libelle: "Type de cible", indice: "Type de cible", largeur: "w-36" },
+  cible_id: { libelle: "Identifiant de cible", indice: "Id. de cible", largeur: "w-32" },
+  acteur_id: { libelle: "Acteur", indice: "Acteur", largeur: "w-36" },
+  correlation_id: { libelle: "Corrélation", indice: "Corrélation", largeur: "w-36" },
+};
+
+/** Colonnes facultatives — l'horodatage, lui, est toujours là et porte le chevron. */
+const COLONNES: Colonne<EvenementAudit, TriAudit>[] = [
   {
-    action: { libelle: "Action", indice: "ex. json.edition, document.import" },
-    cible_type: { libelle: "Type de cible", indice: "ex. etude, document, type_document" },
-    cible_id: { libelle: "Identifiant de cible", indice: "ex. 42" },
-    acteur_id: { libelle: "Acteur", indice: "membre_id ETIC Members" },
-    correlation_id: { libelle: "Corrélation", indice: "suivi d'une action de bout en bout" },
-  };
+    cle: "acteur",
+    libelle: "Acteur",
+    tri: "acteur_id",
+    rendu: (evenement) => (
+      <>
+        <Badge ton={evenement.acteur_type === "systeme" ? "neutre" : "info"}>
+          {evenement.acteur_type_libelle}
+        </Badge>{" "}
+        <span className="font-mono text-xs">{evenement.acteur_id ?? "—"}</span>
+      </>
+    ),
+    classe: "whitespace-nowrap",
+  },
+  {
+    cle: "action",
+    libelle: "Action",
+    tri: "action",
+    rendu: (evenement) => (
+      <>
+        <span className="font-medium text-ink">{evenement.action_libelle}</span>
+        <span className="ml-2 font-mono text-xs text-muted">{evenement.action}</span>
+      </>
+    ),
+  },
+  {
+    cle: "cible",
+    libelle: "Cible",
+    tri: "cible_type",
+    rendu: (evenement) => `${evenement.cible_type}#${evenement.cible_id}`,
+    classe: "font-mono text-xs",
+  },
+  {
+    cle: "correlation",
+    libelle: "Corrélation",
+    rendu: (evenement) => evenement.correlation_id ?? "—",
+    classe: "font-mono text-xs text-muted",
+  },
+];
+
+// La corrélation est reprise dans le détail de la ligne : à la demande en colonne.
+const VISIBLES_PAR_DEFAUT = ["acteur", "action", "cible"];
 
 /**
  * NFR-04 — Journal d'audit, CONSULTATION `manage`, LECTURE SEULE.
@@ -45,46 +97,43 @@ const LIBELLES_FILTRE: Record<(typeof CHAMPS_FILTRE)[number], { libelle: string;
  * INSERT/SELECT sur `evenements_audit` (DATABASE.md §9). Ne pas ajouter de
  * bouton « supprimer » ou « éditer » — il ne pourrait pas fonctionner, et ne
  * devrait pas.
+ *
+ * Lignes compactes : un clic déplie le détail de l'événement sous sa ligne, une
+ * seule à la fois — le détail se lit en contexte, pas en pile —, sans bouton
+ * « Détails » ni boîte de dialogue.
  */
 export function AuditPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_MANAGE]}>
-      <JournalAudit />
-    </RequirePermission>
-  );
-}
+  const liste = useParametresListe(CLES_TRI, { tri: "horodatage", sens: "desc", limit: 50 });
+  const { params } = liste;
+  const [depliee, setDepliee] = useState<number | null>(null);
 
-function JournalAudit() {
-  const [params, setParams] = useSearchParams();
-  const [detail, setDetail] = useState<EvenementAudit | null>(null);
+  /** Ignore les clics tombés sur un contrôle ou sur une sélection de texte, et referme
+   *  la ligne déjà ouverte. */
+  function basculerLigne(evenement: MouseEvent, id: number) {
+    if (!estActivationLigne(evenement)) return;
+    setDepliee((actuelle) => (actuelle === id ? null : id));
+  }
 
   // Les cinq filtres du contrat (`GET /api/v1/audit`), tous combinables. Ils
-  // sont dérivés de l'OpenAPI (`FiltresAudit`) : un filtre inventé côté front
+  // sont dérivés de l'OpenAPI (`ParamsAudit`) : un filtre inventé côté front
   // serait ignoré par le serveur sans le moindre signal.
-  const filtres = useMemo<FiltresAudit>(
-    () => ({
-      action: params.get("action") ?? "",
-      cible_type: params.get("cible_type") ?? "",
-      cible_id: params.get("cible_id") ?? "",
-      acteur_id: params.get("acteur_id") ?? "",
-      correlation_id: params.get("correlation_id") ?? "",
-      offset: Number(params.get("offset") ?? 0),
-      limit: LIMITE,
-    }),
-    [params],
-  );
+  const valeursUrl = Object.fromEntries(
+    CHAMPS_FILTRE.map((champ) => [champ, params.get(champ) ?? ""]),
+  ) as Record<ChampFiltre, string>;
 
-  const filtresActifs = CHAMPS_FILTRE.some((champ) => (filtres[champ] ?? "") !== "");
+  const filtres: ParamsAudit = {
+    ...valeursUrl,
+    tri: liste.tri,
+    sens: liste.sens,
+    limit: liste.limit,
+    offset: liste.offset,
+  };
+  const filtresActifs = CHAMPS_FILTRE.some((champ) => valeursUrl[champ] !== "");
 
   const evenements = useAudit(filtres);
+  useRecadrerPage(liste, evenements.isPlaceholderData ? undefined : evenements.data);
 
-  function majFiltre(cle: string, valeur: string) {
-    const suivant = new URLSearchParams(params);
-    if (valeur === "") suivant.delete(cle);
-    else suivant.set(cle, valeur);
-    if (cle !== "offset") suivant.delete("offset");
-    setParams(suivant, { replace: true });
-  }
+  const { colonnesActives, selecteur } = useColonnes("audit", COLONNES, VISIBLES_PAR_DEFAUT);
 
   return (
     <>
@@ -94,34 +143,22 @@ function JournalAudit() {
         actions={<Badge ton="neutre">Lecture seule</Badge>}
       />
 
-      <Card className="mb-4">
-        <div className="grid gap-3 p-4 sm:grid-cols-3">
-          {CHAMPS_FILTRE.map((champ) => (
-            <Field
-              key={champ}
-              libelle={LIBELLES_FILTRE[champ].libelle}
-              indice={LIBELLES_FILTRE[champ].indice}
-            >
-              {(id) => (
-                <Input
-                  id={id}
-                  value={filtres[champ] ?? ""}
-                  onChange={(e) => majFiltre(champ, e.target.value)}
-                />
-              )}
-            </Field>
-          ))}
-          <FieldAction>
-            <Button
-              variante="secondaire"
-              disabled={!filtresActifs}
-              onClick={() => setParams(new URLSearchParams(), { replace: true })}
-            >
-              Réinitialiser
-            </Button>
-          </FieldAction>
-        </div>
-      </Card>
+      <OutilsListe
+        total={evenements.data?.total}
+        offset={liste.offset}
+        nombre={evenements.data?.items.length ?? 0}
+        limit={liste.limit}
+        onChangerLimit={liste.definirLimit}
+        filtres={
+          <FiltresAuditInline
+            valeurs={valeursUrl}
+            onDefinir={liste.definirFiltre}
+            onReinitialiser={filtresActifs ? liste.reinitialiserFiltres : undefined}
+          />
+        }
+      >
+        <SelecteurColonnes {...selecteur} />
+      </OutilsListe>
 
       <Card>
         <EtatRequete
@@ -133,70 +170,153 @@ function JournalAudit() {
           descriptionVide="Le journal se remplit dès la première action sensible (import, édition du JSON, liage de compte…)."
           lignesSquelette={8}
         >
-          <Table>
+          <Table dense>
             <thead>
               <tr>
-                <Th>Horodatage</Th>
-                <Th>Acteur</Th>
-                <Th>Action</Th>
-                <Th>Cible</Th>
-                <Th>Corrélation</Th>
-                <Th />
+                <EnTeteTriable
+                  libelle="Horodatage"
+                  cle="horodatage"
+                  etat={liste}
+                  onTrier={liste.trierPar}
+                />
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
               </tr>
             </thead>
             <tbody>
-              {(evenements.data?.items ?? []).map((evenement) => (
-                <Tr key={evenement.id}>
-                  <Td className="whitespace-nowrap text-muted">
-                    {formaterDateHeure(evenement.horodatage)}
-                  </Td>
-                  <Td>
-                    <Badge ton={evenement.acteur_type === "systeme" ? "neutre" : "info"}>
-                      {evenement.acteur_type}
-                    </Badge>{" "}
-                    <span className="font-mono text-xs">{evenement.acteur_id ?? "—"}</span>
-                  </Td>
-                  <Td className="font-medium text-ink">
-                    {libelleAction(evenement.action)}
-                    <span className="ml-1 font-mono text-xs text-muted">{evenement.action}</span>
-                  </Td>
-                  <Td className="font-mono text-xs">
-                    {evenement.cible_type}#{evenement.cible_id}
-                  </Td>
-                  <Td className="font-mono text-xs text-muted">
-                    {evenement.correlation_id ?? "—"}
-                  </Td>
-                  <Td>
-                    {evenement.details && (
-                      <Button taille="sm" variante="discret" onClick={() => setDetail(evenement)}>
-                        Détails
-                      </Button>
+              {(evenements.data?.items ?? []).map((evenement) => {
+                const ouverte = depliee === evenement.id;
+                return (
+                  <Fragment key={evenement.id}>
+                    <Tr
+                      depliee={ouverte}
+                      onClick={(e) => basculerLigne(e, evenement.id)}
+                      title={ouverte ? "Replier le détail" : "Déplier le détail"}
+                    >
+                      <Td className="whitespace-nowrap text-muted">
+                        <span className="inline-flex items-center gap-2">
+                          <IconeChevron
+                            taille={14}
+                            className={`shrink-0 transition-transform ${
+                              ouverte ? "rotate-90 text-accent-fort" : "text-muted"
+                            }`}
+                          />
+                          {formaterDateHeure(evenement.horodatage)}
+                        </span>
+                      </Td>
+                      <CellulesColonnes colonnes={colonnesActives} ligne={evenement} />
+                    </Tr>
+                    {ouverte && (
+                      <TrDetail colonnes={1 + colonnesActives.length}>
+                        <DetailEvenement evenement={evenement} />
+                      </TrDetail>
                     )}
-                  </Td>
-                </Tr>
-              ))}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </Table>
 
           <Pagination
             total={evenements.data?.total ?? 0}
-            limit={evenements.data?.limit ?? LIMITE}
-            offset={evenements.data?.offset ?? 0}
-            onChangerOffset={(offset) => majFiltre("offset", String(offset))}
+            limit={liste.limit}
+            offset={liste.offset}
+            onChangerOffset={liste.definirOffset}
           />
         </EtatRequete>
       </Card>
-
-      <Modal
-        ouvert={detail !== null}
-        titre={detail ? `Événement ${detail.id} — ${detail.action}` : ""}
-        description="Contexte complémentaire enregistré avec l'action. Les valeurs sensibles sont rédigées côté serveur."
-        onFermer={() => setDetail(null)}
-      >
-        <pre className="overflow-x-auto rounded-md bg-canvas p-3 font-mono text-xs">
-          {JSON.stringify(detail?.details ?? {}, null, 2)}
-        </pre>
-      </Modal>
     </>
+  );
+}
+
+/**
+ * Les cinq filtres, en ligne dans le bandeau. Chacun est recopié dans l'URL après
+ * une pause de frappe (même mécanisme que la recherche des autres listes) : un
+ * identifiant tapé en entier ne déclenche qu'une requête.
+ */
+function FiltresAuditInline({
+  valeurs,
+  onDefinir,
+  onReinitialiser,
+}: {
+  valeurs: Record<ChampFiltre, string>;
+  onDefinir: (champ: ChampFiltre, valeur: string) => void;
+  onReinitialiser?: () => void;
+}) {
+  return (
+    <>
+      {CHAMPS_FILTRE.map((champ) => (
+        <FiltreAudit key={champ} champ={champ} valeurUrl={valeurs[champ]} onDefinir={onDefinir} />
+      ))}
+      {onReinitialiser && (
+        <Button variante="discret" taille="sm" onClick={onReinitialiser}>
+          Réinitialiser
+        </Button>
+      )}
+    </>
+  );
+}
+
+function FiltreAudit({
+  champ,
+  valeurUrl,
+  onDefinir,
+}: {
+  champ: ChampFiltre;
+  valeurUrl: string;
+  onDefinir: (champ: ChampFiltre, valeur: string) => void;
+}) {
+  const [saisie, setSaisie] = useRechercheUrl(valeurUrl, (valeur) => onDefinir(champ, valeur));
+  const { libelle, indice, largeur } = LIBELLES_FILTRE[champ];
+  return (
+    <div className={largeur}>
+      <Field libelle={libelle} invisible>
+        {(id) => (
+          <Input
+            id={id}
+            value={saisie}
+            placeholder={indice}
+            title={champ === "action" ? "Action exacte, ex. json.edition ou document.import" : libelle}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setSaisie(e.target.value)}
+          />
+        )}
+      </Field>
+    </div>
+  );
+}
+
+/** Panneau déplié sous une ligne : contexte enregistré avec l'action, valeurs
+ *  sensibles déjà rédigées côté serveur. */
+function DetailEvenement({ evenement }: { evenement: EvenementAudit }) {
+  const aDesDetails = evenement.details !== null && evenement.details !== undefined;
+  return (
+    <div className="grid gap-3 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted">Événement</dt>
+        <dd className="font-mono">{evenement.id}</dd>
+        <dt className="text-muted">Acteur</dt>
+        <dd className="font-mono">
+          {evenement.acteur_type}
+          {evenement.acteur_id ? ` · ${evenement.acteur_id}` : ""}
+        </dd>
+        <dt className="text-muted">Cible</dt>
+        <dd className="font-mono">
+          {evenement.cible_type}#{evenement.cible_id}
+        </dd>
+        <dt className="text-muted">Corrélation</dt>
+        <dd className="font-mono">{evenement.correlation_id ?? "—"}</dd>
+      </dl>
+      <div className="min-w-0">
+        <p className="mb-1 text-xs font-medium text-muted">Détails</p>
+        {aDesDetails ? (
+          <pre className="max-h-80 overflow-auto rounded-md border border-line bg-surface p-3 font-mono text-xs">
+            {JSON.stringify(evenement.details, null, 2)}
+          </pre>
+        ) : (
+          <p className="text-xs text-muted">Aucun détail enregistré avec cet événement.</p>
+        )}
+      </div>
+    </div>
   );
 }

@@ -19,8 +19,9 @@ class Incoherence(Base):
     disparaît. Une ligne levée n'est jamais rouverte — une nouvelle détection crée un nouvel
     épisode, pour que l'historique dise *quand* chaque écart a existé.
 
-    ETIC Docs ne corrige jamais une incohérence : la correction se fait dans HubSpot, et la
-    ligne se lève d'elle-même à la vérification suivante.
+    La correction se fait dans HubSpot, et la ligne se lève d'elle-même à la vérification
+    suivante — ou quand l'étude est alignée sur sa transaction ou rattachée à une autre
+    (`services/alignement_hubspot.py`).
     """
 
     __tablename__ = "incoherences"

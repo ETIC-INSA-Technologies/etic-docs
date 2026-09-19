@@ -1,7 +1,7 @@
 """Contrat public de l'export en masse des JSON d'étude — MET-12 (cahier §5.4.6).
 
 Format **stable** : il alimentera à terme une base vectorisée et des recherches par domaine,
-phase ou livrable (vectorisation hors périmètre Lot 1). Trois propriétés le rendent stable :
+phase ou livrable (vectorisation : Lot 3, §3.4). Trois propriétés le rendent stable :
 
 - `format` et `format_version` identifient l'enveloppe indépendamment du schéma des JSON ;
 - chaque étude porte **sa** `schema_version` — un export peut donc mélanger des versions

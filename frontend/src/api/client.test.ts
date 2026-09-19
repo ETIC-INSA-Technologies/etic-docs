@@ -55,6 +55,7 @@ describe("analyserEnveloppeErreur — enveloppe { error: { code, message, detail
     expect(analyserEnveloppeErreur(401, null).code).toBe("unauthenticated");
     expect(analyserEnveloppeErreur(404, undefined).code).toBe("not_found");
     expect(analyserEnveloppeErreur(500, {}).code).toBe("internal_error");
+    expect(analyserEnveloppeErreur(501, null).code).toBe("not_implemented");
   });
 
   it("ignore une enveloppe dont le code n'est pas une chaîne", () => {
@@ -66,14 +67,6 @@ describe("analyserEnveloppeErreur — enveloppe { error: { code, message, detail
     const erreur = analyserEnveloppeErreur(404, { error: { code: "not_found", message: "  " } });
     expect(erreur.code).toBe("not_found");
     expect(erreur.message.trim().length).toBeGreaterThan(0);
-  });
-
-  it("reconnaît un stub backend (501 not_implemented)", () => {
-    const erreur = analyserEnveloppeErreur(501, {
-      error: { code: "not_implemented", message: "Non implémenté." },
-    });
-    expect(erreur.estAVenir).toBe(true);
-    expect(erreur.estServiceExterneIndisponible).toBe(false);
   });
 });
 

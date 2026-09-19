@@ -1,26 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
-import {
-  changerStatutDocument,
-  importerDocument,
-  listerDocuments,
-  type FiltresDocuments,
-} from "../api/documents";
-import type { Document, Paginated, StatutDocument } from "../types/api";
+import { changerStatutDocument, importerDocument, listerDocuments } from "../api/documents";
+import type { Document, ParamsDocuments, StatutDocument } from "../types/api";
+import { useListePaginee } from "./useListePaginee";
 
-export const clesDocuments = {
-  liste: (filtres: FiltresDocuments) => ["documents", "liste", filtres] as const,
-};
-
-export function useDocuments(filtres: FiltresDocuments) {
-  return useQuery<Paginated<Document>, ApiError>({
-    queryKey: clesDocuments.liste(filtres),
-    queryFn: ({ signal }) => listerDocuments(filtres, signal),
-  });
+export function useDocuments(filtres: ParamsDocuments) {
+  return useListePaginee("documents", filtres, listerDocuments);
 }
 
 /** DATA-03 — la transition est validée par le backend ; un refus revient en
- *  409 `invalid_status_transition` et s'affiche tel quel. */
+ *  409 `invalid_status_transition`. Succès : la liste est relue, pour que le
+ *  nouveau statut ET les transitions qu'il ouvre s'affichent. */
 export function useChangerStatutDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, { id: number; statut: StatutDocument }>({
@@ -31,7 +21,8 @@ export function useChangerStatutDocument() {
   });
 }
 
-/** ADM-02 — stub backend au Lot 1 (§15.3). */
+/** ADM-02 — statut encore fixé par un paramètre. TODO(Lot 2 — ADM-02, §8.2) : statut
+ *  choisi obligatoirement à l'import, paramètre `documents.statut_import_defaut` retiré. */
 export function useImporterDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, FormData>({

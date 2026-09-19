@@ -13,14 +13,14 @@ Trois propriétés dominent ce fichier :
 
 from __future__ import annotations
 
-import json
 import logging
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.models import Etude
-from tests.aides import chemin_avec_params, erreur, evenements_audit
+from tests.aides import erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_ETUDES
 
 RACINE = "/api/v1/etudes"
 
@@ -78,6 +78,7 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
         "numero": "3732",
         "hubspot_deal_id": "DEAL-1",
         "type_contrat": "CE",
+        "titre": "Audit",
     }
     assert json_etude["payload"]["personnes"]["intervenants"] == [{"hubspot_contact_id": "C-1"}]
 
@@ -243,7 +244,7 @@ def test_une_transaction_non_conforme_est_refusee_et_tracee_hors_audit(
 
 
 def test_identifiant_en_double_refuse_et_signale(
-    client, entetes_manage, entetes_read, transaction_hubspot, make_etude, db: Session
+    client, entetes_manage, transaction_hubspot, make_etude, db: Session
 ):
     """Décision 6a : refus **et** signalement dans l'admin — le constat survit au refus."""
     detentrice = make_etude(numero="3732", hubspot_deal_id="DEAL-A")
@@ -255,7 +256,7 @@ def test_identifiant_en_double_refuse_et_signale(
     assert erreur(reponse)["code"] == "study_identifier_taken"
     assert [etude.hubspot_deal_id for etude in _etudes(db)] == ["DEAL-A"]
 
-    liste = client.get("/api/v1/incoherences", headers=entetes_read).json()
+    liste = client.get("/api/v1/incoherences", headers=entetes_manage).json()
     (incoherence,) = liste["items"]
     assert incoherence["nature"] == "identifiant_en_double"
     assert incoherence["hubspot_deal_id"] == "DEAL-B"
@@ -263,6 +264,25 @@ def test_identifiant_en_double_refuse_et_signale(
     assert incoherence["etude_numero"] == "3732"
     assert "HubSpot" in incoherence["message"]
     assert [e.action for e in evenements_audit(db)] == ["incoherence.detection"]
+
+
+def test_le_doublon_signale_est_leve_par_la_creation_qui_aboutit(
+    client, entetes_manage, transaction_hubspot, make_etude, db: Session
+):
+    """Le nom corrigé dans HubSpot, la création aboutit et lève le signalement resté ouvert —
+    avec les vérifications de la resynchronisation, en une seule lecture des incohérences."""
+    make_etude(numero="3732", hubspot_deal_id="DEAL-A")
+    route = transaction_hubspot(transactions={"DEAL-B": ("3732 - Autre étude", "CE")})
+    assert _creer(client, entetes_manage, "DEAL-B").status_code == 409
+
+    route.side_effect = None
+    transaction_hubspot(transactions={"DEAL-B": ("3733 - Autre étude", "CE")})
+    reponse = _creer(client, entetes_manage, "DEAL-B")
+
+    assert reponse.status_code == 201, reponse.text
+    ouvertes = client.get("/api/v1/incoherences", headers=entetes_manage).json()
+    assert ouvertes["items"] == []
+    assert len(evenements_audit(db, action="incoherence.levee")) == 1
 
 
 def test_une_transaction_deja_rattachee_ne_cree_pas_de_seconde_etude(
@@ -320,39 +340,56 @@ def test_un_read_ne_cree_pas_d_etude(client, entetes_read, db: Session):
 # --- Depuis la carte (HUB-06) ------------------------------------------------------------
 
 
-def _creer_depuis_la_carte(client, entetes_carte, entetes_droits, deal_id: str):
-    chemin = chemin_avec_params("/api/v1/carte/etudes", userId="HS-1")
-    corps = json.dumps({"hubspot_deal_id": deal_id}).encode()
-    return client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            **entetes_droits,
-            "Content-Type": "application/json",
-        },
+@pytest.fixture
+def creer_depuis_la_carte(requete_carte):
+    """Bouton « Créer l'étude » de la carte, avec les droits du compte lié `HS-1`."""
+    return lambda entetes_droits, deal_id: requete_carte(
+        CHEMIN_CARTE_ETUDES, corps={"hubspot_deal_id": deal_id}, entetes_droits=entetes_droits
     )
 
 
+@pytest.mark.parametrize("identite", ["entetes_write", "entetes_manage"])
 def test_creation_depuis_l_etat_vide_de_la_carte(
-    client, entetes_carte, entetes_manage, make_liaison, transaction_hubspot, db: Session
+    request: pytest.FixtureRequest,
+    creer_depuis_la_carte,
+    identite: str,
+    make_liaison,
+    transaction_hubspot,
+    db: Session,
 ):
-    """§5.1.1 : bouton « Créer l'étude » de la carte — requête signée, `manage` requis."""
+    """§5.1.1 : bouton « Créer l'étude » de la carte — requête signée, `write` requis (qu'un
+    `manage` détient par implication).
+
+    La réponse est le contexte complet de la carte, relu en base : la carte quitte l'état vide
+    sans relire `/contexte`. Le lien vers l'admin n'y figure que pour un `manage` (HUB-05).
+    """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(transactions={"DEAL-1": ("3732 - Audit", "CE")})
 
-    reponse = _creer_depuis_la_carte(client, entetes_carte, entetes_manage, "DEAL-1")
+    reponse = creer_depuis_la_carte(request.getfixturevalue(identite), "DEAL-1")
 
     assert reponse.status_code == 201, reponse.text
     assert [etude.numero for etude in _etudes(db)] == ["3732"]
+    contexte = reponse.json()
+    assert contexte["etude"] == {"numero": "3732"}
+    assert contexte["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert (contexte["incoherences"], contexte["correction"]) == ([], None)
+    assert contexte["documents"] == {
+        "contractuels": [],
+        "tresorerie": [],
+        "autres": [],
+        "total": 0,
+        "tronque": False,
+    }
+    assert (contexte["lien_admin"] is not None) is (identite == "entetes_manage")
 
 
 def test_un_read_ne_cree_pas_d_etude_depuis_la_carte(
-    client, entetes_carte, entetes_read, make_liaison, db: Session
+    creer_depuis_la_carte, entetes_read, make_liaison, db: Session
 ):
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
 
-    reponse = _creer_depuis_la_carte(client, entetes_carte, entetes_read, "DEAL-1")
+    reponse = creer_depuis_la_carte(entetes_read, "DEAL-1")
 
     assert reponse.status_code == 403
     assert _etudes(db) == []
@@ -361,14 +398,14 @@ def test_un_read_ne_cree_pas_d_etude_depuis_la_carte(
 # --- Recherche par type (§5.1.1) ---------------------------------------------------------
 
 
-def test_les_etudes_se_filtrent_par_type_de_contrat(client, entetes_read, make_etude):
+def test_les_etudes_se_filtrent_par_type_de_contrat(client, entetes_manage, make_etude):
     """« Trier et exclure certains types lors de recherches » : ici, exclure les CC."""
     convention = make_etude(numero="4117", type_contrat="CC")
     make_etude(numero="41171", type_contrat="BC", convention_cadre=convention)
     make_etude(numero="3732", type_contrat="CE")
 
     reponse = client.get(
-        RACINE, params=[("type_contrat", "CE"), ("type_contrat", "BC")], headers=entetes_read
+        RACINE, params=[("type_contrat", "CE"), ("type_contrat", "BC")], headers=entetes_manage
     )
 
     assert reponse.status_code == 200, reponse.text

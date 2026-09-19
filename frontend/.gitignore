@@ -1,22 +1,13 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
+# Complète le .gitignore racine, qui couvre déjà journaux, node_modules, dist,
+# *.local et la plupart des fichiers d'éditeurs : ne figurent ici que les motifs
+# qu'il n'a pas. `.vscode/*` en fait partie : un motif contenant une barre est
+# ancré au dossier de son .gitignore, celui de la racine ne vise donc pas ce
+# dossier-ci.
 lerna-debug.log*
-
-node_modules
-dist
-dist-ssr
-*.local
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
-.idea
-.DS_Store
 *.suo
 *.ntvs*
 *.njsproj

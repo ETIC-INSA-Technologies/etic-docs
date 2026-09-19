@@ -21,8 +21,10 @@ from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.models.evenement_audit import EvenementAudit
 from app.models.incoherence import Incoherence
+from app.models.jeton_liage import JetonLiage
 from app.models.liaison_compte import METHODES_LIAISON, LiaisonCompte
 from app.models.parametre import Parametre
+from app.models.session_admin import SessionAdmin
 from app.models.type_document import TypeDocument
 
 __all__ = [
@@ -37,8 +39,10 @@ __all__ = [
     "EvenementAudit",
     "Incoherence",
     "JSONBType",
+    "JetonLiage",
     "LiaisonCompte",
     "Parametre",
+    "SessionAdmin",
     "TimestampMixin",
     "TypeDocument",
     "bigint_pk",
