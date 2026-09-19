@@ -52,9 +52,16 @@ NAMING_CONVENTION: dict[str, str] = {
 
 
 class Base(DeclarativeBase):
-    """Base déclarative unique — porte les métadonnées de tout le schéma ETIC Docs."""
+    """Base déclarative unique — porte les métadonnées de tout le schéma ETIC Docs.
+
+    `eager_defaults` : les valeurs que la base calcule elle-même (`created_at`, `updated_at`,
+    identifiants) sont relues **dans** l'`INSERT` ou l'`UPDATE`, par `RETURNING` (PostgreSQL,
+    SQLite ≥ 3.35). Sans lui, un `updated_at` rafraîchi par `onupdate` restait expiré après le
+    `flush`, et le premier accès coûtait un `SELECT` de plus — à chaque écriture sérialisée.
+    """
 
     metadata = sa.MetaData(naming_convention=NAMING_CONVENTION)
+    __mapper_args__ = {"eager_defaults": True}
 
 
 # --------------------------------------------------------------------------------------
@@ -115,7 +122,11 @@ class TimestampMixin(CreatedAtMixin):
 
     `updated_at` est maintenu par la **couche applicative** (DATABASE.md §2) : aucun
     déclencheur en base. `onupdate` place ce rafraîchissement au niveau de l'ORM, seul
-    point de passage des écritures (l'API interdit l'écriture directe, DATA-01).
+    point de passage des écritures (l'API interdit l'écriture directe, DATA-01) ; aucun service
+    ne l'affecte lui-même. `now()` plutôt qu'une heure Python : une seule horloge, celle de la
+    base, date `created_at` et `updated_at`, et la valeur revient par `RETURNING`
+    (`eager_defaults` de `Base`). Une écriture qui ne change rien n'émet pas d'`UPDATE` et ne fait
+    donc pas avancer `updated_at`.
     """
 
     updated_at: Mapped[datetime] = mapped_column(

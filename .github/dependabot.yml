@@ -49,7 +49,7 @@ updates:
   # changer les composants disponibles (CHA-02). Groupée à part pour que la
   # revue porte sur la carte seule.
   - package-ecosystem: npm
-    directory: /hubspot-card
+    directory: /hubspot-card/src/app/cards   # seul package.json de la carte
     schedule:
       interval: weekly
       day: monday

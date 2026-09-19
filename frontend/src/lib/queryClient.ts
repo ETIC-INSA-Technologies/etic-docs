@@ -6,7 +6,7 @@ import { ApiError } from "../api/client";
  * `refetchOnWindowFocus: false`.
  *
  * `retry` est exprimé en fonction plutôt qu'en nombre pour NE PAS réessayer
- * les erreurs 4xx : rejouer un 401, un 403, un 404 ou un 501 ne peut pas
+ * les erreurs 4xx : rejouer un 401, un 403 ou un 404 ne peut pas
  * réussir, ne ferait que retarder l'affichage de l'état dégradé (NFR-06) et
  * doublerait inutilement les appels. Le budget reste bien d'UNE seule
  * nouvelle tentative, réservée aux pannes réseau et aux 5xx.

@@ -26,7 +26,7 @@ Version du schéma décrite : **révision Alembic de tête** (une seule tête au
 - **Nommage** : tables et colonnes en `snake_case`, en français, alignées sur le vocabulaire du cahier des charges et du JSON d'étude (`nb_jeh`, `hubspot_deal_id`, …). Tables au pluriel.
 - **Clés primaires** : `id bigint GENERATED ALWAYS AS IDENTITY`, sauf `parametres` (clé naturelle).
 - **Identifiants externes** (HubSpot, Google Drive, ETIC Members) : stockés en `text`, tels que fournis par le service émetteur, **sans interprétation de format**. Aucune hypothèse n'est faite sur leur structure.
-- **Horodatage** : `created_at` et `updated_at` en `timestamptz NOT NULL DEFAULT now()` ; `updated_at` maintenu par la couche applicative.
+- **Horodatage** : `created_at` et `updated_at` en `timestamptz NOT NULL DEFAULT now()` ; `updated_at` maintenu par la couche applicative — l'ORM écrit `now()` à chaque `UPDATE` (`onupdate`) et relit la valeur par `RETURNING` (`eager_defaults`), sans `SELECT` supplémentaire. Une seule horloge, celle de la base, pour `created_at` comme pour `updated_at` ; aucun service n'affecte `updated_at` lui-même, et une écriture qui ne change rien ne le fait pas avancer.
 - **Valeurs énumérées** : colonnes `text` + contrainte `CHECK`, plutôt que types `ENUM` PostgreSQL — l'extension d'une liste de valeurs se fait par migration simple du `CHECK`. Les valeurs stockées sont en ASCII sans accent (`envoye`, `signe`) ; les libellés affichés (« envoyé », « signé ») relèvent de l'application.
 - **Noms internes HubSpot** : la base ne stocke **jamais** les noms internes des libellés d'association (`signataire`, `signataire_decideur`, …). Elle stocke des **clés de rôle métier** (`client`, `intervenant`, `signataire`, `payeur`) ; la résolution vers les noms internes passe exclusivement par le module de mapping unique du code (MET-03).
 - **Nommage des contraintes et index** : convention SQLAlchemy déclarée dans les métadonnées, appliquée par Alembic — `pk_<table>`, `uq_<table>_<colonnes>`, `fk_<table>_<colonnes>`, `ck_<table>_<nom>`, `ix_<table>_<colonnes>`.
@@ -37,13 +37,24 @@ Version du schéma décrite : **révision Alembic de tête** (une seule tête au
 erDiagram
     ETUDES ||--|| ETUDES_JSON : "possède (1-1)"
     ETUDES ||--o{ DOCUMENTS : "contient"
+    ETUDES ||--o{ ETUDES : "convention cadre de (BC)"
+    ETUDES ||--o{ INCOHERENCES : "concernée par"
     TYPES_DOCUMENT ||--o{ DOCUMENTS : "type de"
     TYPES_DOCUMENT ||--o{ BALISES : "définit"
 
     ETUDES {
         bigint id PK
-        text numero UK "4 chiffres"
+        text numero UK "3732, 4117, 41171"
         text hubspot_deal_id UK
+        text type_contrat "CE, CC, BC"
+        bigint convention_cadre_id FK "BC seulement"
+    }
+    INCOHERENCES {
+        bigint id PK
+        text nature
+        text hubspot_deal_id
+        bigint etude_id FK
+        timestamptz levee_at "NULL = ouverte"
     }
     ETUDES_JSON {
         bigint id PK
@@ -86,9 +97,21 @@ erDiagram
         text cle PK
         jsonb valeur
     }
+    SESSIONS_ADMIN {
+        bigint id PK
+        text cle_hash UK
+        text membre_id
+        timestamptz expire_at
+    }
+    JETONS_LIAGE {
+        bigint id PK
+        text nonce_hash UK
+        text hubspot_user_id
+        timestamptz expire_at
+    }
 ```
 
-`liaisons_compte`, `evenements_audit` et `parametres` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
+`liaisons_compte`, `evenements_audit`, `parametres`, `sessions_admin` et `jetons_liage` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
 
 Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnées, références et JSON d'étude ; le Drive partagé « ETIC Docs » porte les fichiers (INT-04). Aucune table ne comporte de colonne de contenu binaire.
 
@@ -96,17 +119,22 @@ Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnée
 
 ### 4.1 `etudes`
 
-Unité de travail (§5.1 du cahier). Une étude ↔ une transaction HubSpot.
+Unité de travail (§5.1 et §5.1.1 du cahier). Une étude ↔ une transaction HubSpot, de l'un des trois types de contrat : convention d'étude (CE), convention cadre (CC), bon de commande (BC).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Identifiant technique |
-| `numero` | `text` | `NOT NULL`, `UNIQUE`, `CHECK (numero ~ '^[0-9]{4}$')` | Numéro d'étude à 4 chiffres (MET-01), dérivé des 4 premiers caractères du nom de la transaction HubSpot (MET-13). Stocké en `text` pour préserver les zéros de tête (« 0421 ») |
+| `numero` | `text` | `NOT NULL`, `UNIQUE`, `CHECK` de forme selon le type (voir ci-dessous) | Identifiant d'étude (MET-01), dérivé du nom et du type de contrat de la transaction (MET-13, §5.1.1) : `3732` (CE), `4117` (CC), `41171` (BC 1 de la CC 4117). Stocké en `text` pour préserver les zéros de tête |
 | `hubspot_deal_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant de la transaction HubSpot (MET-02) |
+| `type_contrat` | `text` | `NOT NULL`, `CHECK (type_contrat IN ('CE','CC','BC'))` | Valeur de la propriété HubSpot `type_de_contrat` à la création, ou au dernier alignement sur HubSpot (§5.1.1 du cahier). Tri et exclusion par type dans les recherches |
+| `titre` | `text` | `NULL` | Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`), dérivé par `services/numero_etude.py` et repris à chaque resynchronisation ; nul avant la première, ou si le nom ne porte que l'identifiant. Recopié dans le bloc `etude` du JSON |
+| `convention_cadre_id` | `bigint` | `NULL`, FK → `etudes(id)` `ON DELETE RESTRICT` ; `CHECK ((type_contrat = 'BC') = (convention_cadre_id IS NOT NULL))` | Pour un BC, l'étude de sa convention cadre ; nul pour une CE ou une CC |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-La **source d'attribution** de `numero` est tranchée (§15.1 du cahier, MET-13) : le numéro est **dérivé des 4 premiers caractères du nom de la transaction HubSpot** (`dealname`). Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit le format 4 chiffres (rejet des noms de transaction non conformes, MET-14). Le numéro n'est pas renuméroté automatiquement en cas de renommage de la transaction (MET-15).
+`CHECK` de forme de `numero` (`ck_etudes_numero_format`) : `(type_contrat IN ('CE','CC') AND numero ~ '^[0-9]{4}$') OR (type_contrat = 'BC' AND numero ~ '^[0-9]{4}[1-9][0-9]*$')`.
+
+La **source d'attribution** de `numero` est tranchée (§15.1 et §15.6 du cahier, MET-13) : l'identifiant est **dérivé** du nom (`dealname`) et du type de contrat (`type_de_contrat`) de la transaction HubSpot. Aucune séquence ni valeur par défaut n'est donc définie côté base : la valeur est toujours fournie par l'application, et le `CHECK` garantit sa forme (rejet des noms non conformes, MET-14). L'identifiant n'est **jamais** modifié automatiquement, même en cas de renommage de la transaction (MET-15) : l'écart est suivi dans `incoherences` (§4.9) et se corrige dans HubSpot, ou, si HubSpot est juste, par un alignement explicite qui **redérive** l'identifiant (§5.1.1 du cahier) — jamais par saisie. `hubspot_deal_id` ne change que par rattachement explicite, quand la transaction d'origine ne désigne plus l'étude.
 
 ### 4.2 `etudes_json`
 
@@ -117,9 +145,9 @@ JSON d'étude (§5.4 du cahier) : source de vérité de suivi, une ligne par ét
 | `id` | `bigint` | PK, identity | |
 | `etude_id` | `bigint` | `NOT NULL`, `UNIQUE`, FK → `etudes(id)` `ON DELETE CASCADE` | Relation 1 ↔ 1 |
 | `payload` | `jsonb` | `NOT NULL`, `CHECK (jsonb_typeof(payload) = 'object')` | JSON d'étude complet, conforme au schéma Pydantic versionné |
-| `schema_version` | `int` | `NOT NULL` | **Dénormalisé** depuis `payload.schema_version`, maintenu par l'application ; permet filtres et migrations de schéma sans parcourir les payloads |
-| `sync_source` | `text` | `NOT NULL`, `CHECK (sync_source IN ('hubspot','admin'))` | Provenance de la dernière écriture (MET-08) |
-| `sync_at` | `timestamptz` | `NOT NULL` | Horodatage de la dernière synchronisation ou édition (MET-08) |
+| `schema_version` | `int` | `NOT NULL` | **Dénormalisé** depuis `payload.schema_version`, maintenu par l'application : chaque payload est relu avec le schéma de sa version (MET-07). Sans index (supprimé par `0007`) : aucune requête ne filtre dessus |
+| `sync_source` | `text` | `NOT NULL`, `CHECK (sync_source IN ('hubspot','admin'))` | Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le JSON n'a été écrit que par une édition. Une édition conserve la valeur en place |
+| `sync_at` | `timestamptz` | `NOT NULL` | Horodatage de la **dernière synchronisation HubSpot** (MET-08) — pas de la dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute synchronisation porte l'heure de cette création. La date de dernière écriture est `updated_at` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
@@ -143,7 +171,7 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 
 ### 4.4 `balises`
 
-Définition des balises d'un type de document (§8.3). Le Lot 1 stocke la **définition** dans un format stable ; la sémantique d'exécution (résolution balise → valeur) relève du Lot 2.
+Définition des balises d'un type de document (§8.3 du cahier). Le Lot 1 stocke la **définition** dans un format stable ; la résolution balise → valeur relève du Lot 2 (GEN-02), qui ajoute à chaque balise sa **source** et son **format** (ADM-03) — voir §11.
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
@@ -173,18 +201,17 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 
 ### 4.6 `liaisons_compte`
 
-Association `hubspot_user_id ↔ membre ETIC Members` établie par rapprochement email ou liage SSO (AUTH-04, AUTH-05).
+Association `hubspot_user_id ↔ membre ETIC Members` établie par rapprochement automatique dans l'annuaire — sur `hubspot_id` ou sur l'e-mail — ou par liage SSO confirmé (AUTH-04, AUTH-05).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
 | `hubspot_user_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant utilisateur HubSpot issu de la requête signée |
 | `membre_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant du membre côté ETIC Members, tel que fourni par le SSO — un membre ↔ un utilisateur HubSpot |
-| `methode` | `text` | `NOT NULL`, `CHECK (methode IN ('rapprochement_email','sso'))` | Mode d'établissement de la liaison |
+| `methode` | `text` | `NOT NULL`, `CHECK (methode IN ('rapprochement_email','rapprochement_hubspot_id','sso'))` | Mode d'établissement de la liaison : critère du rapprochement automatique (`hubspot_id` ou e-mail, repris dans l'audit sous `details.critere`), ou liage SSO. Les liaisons rapprochées sur `hubspot_id` avant `0006` restent en `rapprochement_email` : seul l'audit dit leur critère réel |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
-| `derniere_utilisation_at` | `timestamptz` | `NULL` | Dernière requête attribuée via cette liaison |
 
-**Minimisation (NFR-05)** : l'**email n'est pas persisté** — il n'est utilisé que transitoirement lors du rapprochement (AUTH-04). Les droits (`eticdocs.manage` / `eticdocs.read`) ne sont pas non plus stockés : ils sont résolus auprès d'ETIC Members, unique source de vérité.
+**Minimisation (NFR-05)** : l'**email n'est ni persisté ni journalisé** — il n'est utilisé que transitoirement lors du rapprochement (AUTH-04). Seul le liage explicite le garde, quelques minutes, dans `jetons_liage` (§4.11) : jamais ici. HubSpot l'ajoute pourtant à chaque appel de la carte (`userEmail` en query string) : le journal d'accès masque les valeurs de query string (`core/logging.py`), si bien qu'il n'apparaît pas non plus dans les journaux du conteneur (§10). Les droits (`eticdocs.manage` / `eticdocs.write` / `eticdocs.read`) ne sont pas non plus stockés : ils sont résolus auprès d'ETIC Members, unique source de vérité.
 
 ### 4.7 `evenements_audit`
 
@@ -196,7 +223,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, … |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable : `document.import`, `document.statut`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `incoherence.detection`, `incoherence.levee` |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
@@ -214,7 +241,69 @@ Paramètres applicatifs persistés (ADM-04).
 | `valeur` | `jsonb` | `NOT NULL` | Valeur typée (scalaire ou objet) |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-### 4.9 `alembic_version`
+**Valeur libre, sauf pour les clés que le code lit** : leur valeur est validée à l'écriture (`services/parametres.py`), un refus répond `422` — accepter une valeur que le traitement ignorerait ensuite laisserait croire à un réglage sans effet. Les deux clés concernées sont posées par le seed (`seeds/seed.py`, *create-only*) :
+
+| Clé | Valeurs admises | Seed | Lu par |
+|---|---|---|---|
+| `documents.statut_import_defaut` | `brouillon`, `envoye` ou `signe` (sans accent, comme en base) | `brouillon` | Statut d'un document importé sans statut explicite (ADM-02). **Appelé à disparaître** au Lot 2 : le statut sera choisi obligatoirement à l'import, sans présélection (§8.2 du cahier, décision §15.3) |
+| `seuil.fraicheur_heures` | nombre d'heures strictement positif (`true` n'en est pas un) | `24` | Seuil au-delà duquel la fraîcheur d'un JSON d'étude est affichée comme périmée (MET-08, HUB-04, ADM-05) ; repli sur 24 h si la clé manque |
+
+Toute autre clé reste libre (« extensible au fil du développement », ADM-04). La création passe par `POST /api/v1/parametres` (`409` si la clé existe), la modification par `PUT /api/v1/parametres/{cle}`.
+
+### 4.9 `incoherences`
+
+Écarts constatés entre une étude et sa transaction HubSpot (§5.1.1 du cahier). Une ligne par **épisode** : ouverte à la détection, `levee_at` renseigné quand la cause disparaît. Une ligne levée n'est jamais rouverte — une nouvelle détection ouvre un nouvel épisode. La correction se fait dans HubSpot — quand HubSpot est déjà juste, l'étude peut en outre être alignée sur sa transaction ou rattachée à une autre (§5.1.1 du cahier), ce qui lève l'épisode.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `nature` | `text` | `NOT NULL`, `CHECK (nature IN ('identifiant_en_double','numero_divergent','type_contradictoire'))` | Identifiant déjà pris par l'étude d'une autre transaction ; transaction renommée (MET-15) ; type de contrat contradictoire |
+| `hubspot_deal_id` | `text` | `NOT NULL` | Transaction dont le nom ou le type pose problème |
+| `etude_id` | `bigint` | `NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | Étude de la transaction, ou, pour un identifiant en double, étude qui détient déjà l'identifiant |
+| `details` | `jsonb` | `NULL` | Ce qui a été constaté : identifiants, types, nom de transaction cité (borné à 120 caractères) |
+| `detectee_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Ouverture de l'épisode |
+| `verifiee_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Dernière vérification ayant confirmé l'écart |
+| `levee_at` | `timestamptz` | `NULL` | Disparition de la cause ; nul tant que l'incohérence est ouverte |
+
+Au plus **un épisode ouvert** par nature et par transaction : index unique **partiel** `uq_incoherences_ouverte (nature, hubspot_deal_id) WHERE levee_at IS NULL`. C'est la base qui tranche entre deux vérifications concurrentes.
+
+### 4.10 `sessions_admin`
+
+Session serveur de l'admin web ouverte par le SSO ETIC Members (AUTH-01, `ARCHITECTURE.md` §5.1). Le cookie `eticdocs_session` ne porte qu'une clé opaque ; les jetons vivent ici.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `cle_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la clé du cookie — jamais la clé elle-même |
+| `membre_id` | `text` | `NOT NULL` | Membre ETIC Members authentifié |
+| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `SESSION_SECRET`, `cle_hash` authentifié) |
+| `jeton_rafraichissement_chiffre` | `text` | `NOT NULL` | Jeton de rafraîchissement, même chiffrement — toujours émis par ETIC Members |
+| `acces_expire_at` | `timestamptz` | `NOT NULL` | Échéance du jeton d'accès — déclenche le rafraîchissement proactif |
+| `expire_at` | `timestamptz` | `NOT NULL` | Fin absolue de la session (12 h au plus), jamais prolongée |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Dernier rafraîchissement |
+
+Cycle de vie : ligne créée au callback SSO, jetons remplacés à chaque rafraîchissement, ligne supprimée à la déconnexion, à un rafraîchissement refusé, ou purgée à la connexion suivante d'un utilisateur une fois `expire_at` passé. **Minimisation (NFR-05)** : ni e-mail, ni nom, ni permission. Les jetons sont chiffrés parce que la base est sauvegardée par un service tiers (§1) et qu'un jeton de rafraîchissement vaut 30 jours côté ETIC Members.
+
+### 4.11 `jetons_liage`
+
+Liage de compte demandé depuis la carte HubSpot, de l'émission du lien à sa confirmation (AUTH-05, `ARCHITECTURE.md` §5.2). Remplace le registre des jetons consommés que l'API gardait en mémoire de processus — perdu à chaque redémarrage, propre à chaque worker.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | Seule référence portée par le cookie de session pendant le liage |
+| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du nonce de 128 bits scellé dans le lien — jamais le nonce lui-même |
+| `hubspot_user_id` | `text` | `NOT NULL` | Identifiant utilisateur HubSpot issu de la requête **signée** de la carte refusée pour liaison manquante (`account_link_required`) |
+| `email_hubspot` | `text` | `NULL` | E-mail HubSpot de la même requête (`userEmail`, couvert par la signature), affiché sur la page de confirmation ; `NULL` si HubSpot ne l'a pas transmis — la page affiche alors l'identifiant seul |
+| `expire_at` | `timestamptz` | `NOT NULL` | Échéance de la ligne : celle du lien (5 min après l'émission) tant qu'il n'a pas été ouvert, puis celle du liage en attente (10 min après l'ouverture) |
+| `consomme_at` | `timestamptz` | `NULL` | Ouverture du lien par `/auth/login?liage=…` ; `NULL` tant qu'il n'a pas servi |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+Cycle de vie : ligne créée par la garde de la carte, avec le refus `account_link_required` qui porte le lien (`details.url_liage`) ; **réclamée** par `/auth/login` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel — la base n'accorde la réclamation qu'une fois, quel que soit le nombre de workers, et un redémarrage n'oublie rien ; **supprimée** à la confirmation (« Lier »), à l'annulation, à un retour SSO en échec, à une confirmation refusée ou à une nouvelle connexion dans le même navigateur. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
+
+**Minimisation (NFR-05)** : l'e-mail HubSpot ne quitte pas cette table — ni dans le lien (qui ne porte que le nonce), ni dans le cookie (qui ne porte que `id`), ni dans un journal — et disparaît avec la ligne, au plus tard à son échéance suivie d'une écriture.
+
+### 4.12 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
 
@@ -222,17 +311,22 @@ Table technique gérée par Alembic (révision courante). Jamais modifiée manue
 
 ## 5. Index
 
-Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude, dates, intervenants) et les parcours de l'explorateur (ADM-01). Tous figurent dans les migrations Alembic.
+Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude, dates, intervenants) et les filtres de l'explorateur de documents (ADM-01 : étude, type, statut). Les trois index sur le JSON d'étude servent les filtres de la **liste des études** (`GET /api/v1/etudes` : période de signature, période de fin, intervenant) — l'explorateur de documents n'en utilise aucun. Tous figurent dans les migrations Alembic.
 
 | Table | Index | Type | Usage |
 |---|---|---|---|
 | `etudes` | `uq_etudes_numero` | unique B-tree | Recherche par numéro d'étude |
 | `etudes` | `uq_etudes_hubspot_deal_id` | unique B-tree | Résolution transaction → étude (carte HubSpot) |
+| `etudes` | `ix_etudes_type_contrat` | B-tree | Tri et exclusion par type de contrat (§5.1.1) |
+| `etudes` | `ix_etudes_convention_cadre_id` | B-tree | Bons de commande d'une convention cadre |
+| `incoherences` | `uq_incoherences_ouverte` | unique B-tree **partiel** (`WHERE levee_at IS NULL`) | Un épisode ouvert par nature et par transaction |
+| `incoherences` | `ix_incoherences_hubspot_deal_id` | B-tree | Incohérences d'une transaction (carte HubSpot) |
+| `incoherences` | `ix_incoherences_etude_id` | B-tree | Incohérences d'une étude (admin) |
+| `incoherences` | `ix_incoherences_levee_at` | B-tree | Écran des incohérences ouvertes |
 | `etudes_json` | `uq_etudes_json_etude_id` | unique B-tree | Accès 1 ↔ 1 depuis l'étude |
-| `etudes_json` | `ix_etudes_json_payload` | **GIN** (`jsonb_path_ops`) sur `payload` | Recherche par contenu, notamment par identifiant de contact des intervenants (`personnes.intervenants[*].hubspot_contact_id`) |
-| `etudes_json` | `ix_etudes_json_date_signature` | B-tree sur expression `(payload->'dates'->>'signature')` | Filtre par date de signature |
-| `etudes_json` | `ix_etudes_json_date_fin` | B-tree sur expression `(payload->'dates'->>'fin_etude')` | Filtre par date de fin |
-| `etudes_json` | `ix_etudes_json_schema_version` | B-tree | Suivi des migrations de schéma JSON |
+| `etudes_json` | `ix_etudes_json_payload` | **GIN** (`jsonb_path_ops`) sur `payload` | Filtre **intervenant** de la liste des études : containment `@>` sur un identifiant de contact exact (`personnes.intervenants[*].hubspot_contact_id`) ; sert aussi la vérification de la procédure d'effacement (§10) |
+| `etudes_json` | `ix_etudes_json_date_signature` | B-tree sur expression `(payload->'dates'->>'signature')` | Filtre **période de signature** de la liste des études |
+| `etudes_json` | `ix_etudes_json_date_fin` | B-tree sur expression `(payload->'dates'->>'fin_etude')` | Filtre **période de fin** de la liste des études |
 | `documents` | `ix_documents_etude_id` | B-tree | Documents d'une étude (carte, explorateur) |
 | `documents` | `ix_documents_type_document_id` | B-tree | Filtre par type |
 | `documents` | `ix_documents_statut` | B-tree | Filtre par statut |
@@ -243,8 +337,16 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `evenements_audit` | `ix_evenements_audit_cible` | B-tree composite (`cible_type`, `cible_id`) | Historique d'une entité |
 | `evenements_audit` | `ix_evenements_audit_horodatage` | B-tree | Consultation chronologique |
 | `evenements_audit` | `ix_evenements_audit_correlation_id` | B-tree | Suivi de bout en bout d'une requête (NFR-08) |
+| `sessions_admin` | `uq_sessions_admin_cle_hash` | unique B-tree | Résolution de la session à chaque requête de l'admin |
+| `sessions_admin` | `ix_sessions_admin_expire_at` | B-tree | Purge des sessions échues |
+| `jetons_liage` | `uq_jetons_liage_nonce_hash` | unique B-tree | Réclamation du lien de liage à `/auth/login` — usage unique |
+| `jetons_liage` | `ix_jetons_liage_expire_at` | B-tree | Purge des liages échus |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
+
+**Expression indexée, requête identique.** PostgreSQL n'utilise un index d'expression que si la requête porte exactement la même expression : `services/etudes.py` écrit `payload -> 'dates' ->> 'signature'` en littéraux SQL, pas en paramètres liés. La suite de tests exécute cette expression telle quelle sur SQLite, qui ne connaît les opérateurs `->` / `->>` qu'à partir de la **version 3.38** : les tests exigent donc SQLite ≥ 3.38. Seul le filtre intervenant a un équivalent propre à SQLite (`json_each`), `@>` n'y existant pas.
+
+**Noms des intervenants.** Le filtre intervenant porte sur un identifiant de contact ; pour qu'un membre choisisse un nom, `GET /api/v1/etudes/intervenants` liste les identifiants cités par les JSON d'étude et lit leurs `firstname` / `lastname` **en direct dans HubSpot**, à chaque appel. Ces noms ne sont **jamais stockés** (§10) ; HubSpot indisponible, la liste est servie sans eux.
 
 ## 6. Machine à états des statuts de document
 
@@ -256,7 +358,7 @@ brouillon ──► envoye ──► signe
 
 - Les **transitions** sont contrôlées par la machine à états **applicative** : toute transition non listée est rejetée (DATA-03). La base garantit le domaine de valeurs ; l'application garantit les transitions.
 - Tout changement de statut est journalisé dans `evenements_audit` (`action = document.statut`, NFR-04).
-- **Extension** : l'ajout d'une valeur (par exemple un statut dédié aux documents importés — point ouvert §15.3 du cahier) se fait par migration du `CHECK` et mise à jour de la machine à états, sans refonte.
+- **Extension** : l'ajout d'une valeur (DATA-03 : statuts extensibles) se fait par migration du `CHECK` et mise à jour de la machine à états, sans refonte. La décision §15.3 du cahier n'en ajoute pas : le statut d'un document importé est choisi parmi les valeurs existantes.
 
 ## 7. Données d'initialisation (seed)
 
@@ -281,7 +383,10 @@ Le seed est porté par une **migration de données Alembic** (rejouable en envir
 - Les **index exigés par DATA-02** figurent explicitement dans les migrations (critère d'acceptation).
 - Convention de nommage des contraintes déclarée dans les métadonnées SQLAlchemy (§2) — les noms sont stables et prévisibles.
 - Toute migration modifiant le schéma met à jour **ce document dans le même commit** (tables, ERD, index).
-- Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`.
+- Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`. Procédure normative : docstring de `backend/app/schemas/etude_json/__init__.py`. Le critère est unique — *tout payload déjà écrit dans la version N reste lisible par le module N* :
+  - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place : les payloads antérieurs se relisent avec la valeur par défaut, sans migration de données. C'est le cas de `etude.type_contrat`, `etude.titre` et du bloc `transaction`, ajoutés à la v1 publiée (preuve : tests `test_met07_un_json_v1_d_avant_les_ajouts_*`) ;
+  - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (nouveau module, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la v1 sont figés par un test ;
+  - **retour arrière du code non supporté après un ajout** : `extra="forbid"` rend les payloads réécrits depuis l'ajout illisibles par un code qui ne connaît pas la nouvelle clé (`json_schema_invalid`). Revenir en arrière suppose de retirer d'abord ces clés des `payload` par une migration de données écrite pour l'occasion.
 
 ## 9. Rôles PostgreSQL et immuabilité de l'audit
 
@@ -296,7 +401,7 @@ La restriction `INSERT`/`SELECT` sur `evenements_audit` garantit **au niveau bas
 
 **Où elle est posée** : dans la migration **`0001_initial`**, immédiatement après la création de la table (`REVOKE UPDATE, DELETE, TRUNCATE` puis `GRANT SELECT, INSERT`), conditionnée au dialecte PostgreSQL — la suite de tests tourne sur SQLite. Ce n'est pas un choix esthétique : le script d'initialisation du conteneur PostgreSQL (`docker-compose.yml`, `configs.init_roles`) ne peut pas la poser, puisqu'il s'exécute à la création du volume, avant que la table n'existe. Si le rôle `eticdocs_app` est absent (poste de développement à rôle unique), la migration **n'échoue pas** mais émet un `WARNING` — visible dans la sortie d'Alembic et dans le journal du serveur PostgreSQL. Un tel avertissement signifie que NFR-04 n'est **pas** garanti au niveau base, et doit être traité.
 
-*Vérification en recette* : avec le rôle `eticdocs_app`, `UPDATE`, `DELETE` et `TRUNCATE` sur `evenements_audit` doivent tous répondre `ERROR: permission denied for table evenements_audit`, tandis que `INSERT` et `SELECT` fonctionnent.
+*Vérification en recette* : avec le rôle `eticdocs_app`, `UPDATE`, `DELETE` et `TRUNCATE` sur `evenements_audit` doivent tous répondre `ERROR: permission denied for table evenements_audit`, tandis que `INSERT` et `SELECT` fonctionnent. Cette vérification est **automatisée** par le job « 5 · Migrations PostgreSQL » de la CI (`.github/scripts/migrations_postgres.py`), sur une base provisionnée comme ETIC Data ; elle reste à faire une fois sur ETIC Data même (`\dp evenements_audit`), où la CI n'a pas accès.
 
 ## 10. Données personnelles (revue NFR-05)
 
@@ -304,26 +409,65 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 
 | Donnée | Table / champ | Finalité | Base de minimisation |
 |---|---|---|---|
-| Identifiants de contacts HubSpot | `etudes_json.payload` (bloc Personnes) | Rattacher intervenants et clients à l'étude ; requêtes ultérieures | Référence pseudonymisée — aucune réplication des fiches CRM (nom, email, téléphone restent dans HubSpot) |
-| `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul ; email de rapprochement **non persisté** |
-| `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id` | Droits et traçabilité des actions | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
-| Noms de fichiers | `documents.nom_fichier` | Identification des documents | Peut contenir des noms de personnes selon les conventions de nommage — pris en compte par la procédure d'effacement |
+| Identifiants de contacts HubSpot | `etudes_json.payload` (bloc Personnes) | Rattacher intervenants et clients à l'étude ; requêtes ultérieures | Référence pseudonymisée — aucune réplication des fiches CRM (nom, email, téléphone restent dans HubSpot ; le filtre intervenant de la liste des études lit prénom et nom à la demande, sans les stocker, §5). **HubSpot fait foi** : le bloc est reconstruit depuis les associations de la transaction à chaque resynchronisation, que déclenchent aussi chaque import et chaque création d'étude |
+| `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul. L'email de rapprochement n'est **ni persisté en base, ni écrit dans les journaux** : HubSpot l'ajoute à chaque appel de la carte (`userEmail`), et le log d'accès du serveur l'écrivait en clair jusqu'au masquage des query strings (`core/logging.py`, 2026-09-18) |
+| `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id`, `sessions_admin` | Droits, traçabilité des actions, session de l'admin | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
+| E-mail HubSpot, `hubspot_user_id` | `jetons_liage` | Montrer, sur la page de confirmation du liage, quel utilisateur HubSpot va être lié — un lien transmis par un tiers doit se reconnaître | **Transitoire** : quelques minutes au plus (§4.11). Supprimé à la confirmation, à l'annulation ou à l'abandon, et purgé à l'échéance ; jamais dans le lien, le cookie ni les journaux |
+| Noms de fichiers | `documents.nom_fichier` **et sa copie** dans `evenements_audit.details` des entrées `document.import` | Identification des documents ; preuve de ce qui a été importé | Peut contenir des noms de personnes selon les conventions de nommage. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure. Un nom de fichier sans nom de personne (`0421 - CE - Convention.pdf`) évite le problème à la source |
+| Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
 
-**Procédure d'effacement / rectification** (sur demande d'une personne concernée) : (1) retirer ou remplacer l'identifiant de contact dans les `payload` concernés via l'API (édition validée, journalisée) ; (2) supprimer la liaison de compte le cas échéant ; (3) traiter les fichiers Drive et leurs références `documents` concernés ; (4) conserver les entrées d'audit, qui ne portent que des identifiants techniques — y compris le `hubspot_user_id` recopié dans `details` des entrées `compte.liage` —, au titre de la traçabilité. Toute exécution de la procédure est journalisée.
+**Hors base, mais à recenser aussi** :
 
-## 11. Points ouverts impactant le schéma
+| Donnée | Où | Conservation |
+|---|---|---|
+| Journaux du conteneur `api` : adresse IP du client, chemin des requêtes (valeurs de query string masquées), identifiants techniques, `nom_fichier` dans le log d'erreur « fichier orphelin » d'un import interrompu | Pilote `json-file` de Docker, `docker-compose.yml` (`logging: *journal`) | Rotation **par volume, pas par durée** : 5 fichiers × 10 Mo par conteneur. Sur un service peu sollicité, une ligne peut donc rester des semaines. Les journaux disparaissent avec le conteneur (un redéploiement qui le recrée les efface) |
+| Journal d'accès du reverse proxy (Traefik de Dokploy), s'il est activé | VPS, hors de ce dépôt | Il écrit l'URL complète, query string comprise, **sans** le masquage de l'application : à vérifier dans Dokploy |
+| Dumps de la base | Sauvegardes d'ETIC Members (bucket S3, `docs/etic-data/README.md`) | Jusqu'à expiration de leur rétention : un effacement en base n'atteint pas les dumps antérieurs |
+| Fichiers supprimés du Drive | Corbeille du Drive partagé | Purgés d'office après 30 jours, ou à la main |
 
-Renvois vers `CAHIER_DES_CHARGES.md` §15 — le schéma v1 reste neutre tant qu'ils ne sont pas tranchés :
+### Procédure d'effacement / rectification
 
-| Point | Impact potentiel sur le schéma |
+Sur demande d'une personne concernée, dans cet ordre. **Chaque étape indique par quel outil elle s'exécute et si elle laisse une trace** : l'API n'expose aucune route de suppression au Lot 1, et prétendre le contraire rendrait la procédure inapplicable au moment où elle servirait.
+
+**Pourquoi HubSpot d'abord.** Retirer l'identifiant de contact du JSON par `PUT /api/v1/etudes/{id}/json` ne tient pas : la resynchronisation suivante reconstruit le bloc Personnes depuis les associations HubSpot, et elle est déclenchée par « Rafraîchir la synchro » (admin, carte), mais aussi par **chaque import** de document et chaque création d'étude. Tant que l'association existe dans HubSpot, le contact revient. La source doit donc être corrigée avant la copie.
+
+| # | Étape | Outil | Journalisée ? |
+|---|---|---|---|
+| 1 | **Dissocier** le contact de chaque transaction concernée, ou **supprimer** le contact si la demande vise aussi le CRM | **HubSpot** (fiche transaction ou contact) | Dans l'historique HubSpot ; rien côté ETIC Docs |
+| 2 | **Resynchroniser** chaque étude concernée : le bloc Personnes est reconstruit sans le contact | Admin (« Rafraîchir la synchro ») ou `POST /api/v1/etudes/{id}/resynchroniser` | **Oui** — `json.resynchronisation`, avec son acteur |
+| 3 | **Vérifier** qu'aucun JSON ne cite plus le contact — requête servie par l'index GIN de §5 : `SELECT etude_id FROM etudes_json WHERE payload @> '{"personnes":{"intervenants":[{"hubspot_contact_id":"<id>"}]}}' OR payload @> '{"personnes":{"clients":[{"hubspot_contact_id":"<id>"}]}}'` doit être vide ; sinon, reprendre l'étape 2 pour les études listées | **SQL** en lecture (rôle `eticdocs_app` suffit) | Non (lecture) |
+| 4 | Supprimer la liaison de compte le cas échéant | **SQL direct** sur `liaisons_compte` (rôle `eticdocs_owner`) | **Non** — aucune route de suppression n'existe ; consigner l'exécution hors application |
+| 5 | Traiter les fichiers Drive concernés et leurs lignes `documents` (suppression, ou renommage si seul le nom de fichier pose problème), puis **vider la corbeille** du Drive partagé pour ces fichiers | **Console Drive** + **SQL direct** | **Non** — idem |
+| 6 | **Journal d'audit : rien n'est effacé.** Les entrées restent — identifiants techniques, `hubspot_user_id` recopié dans `details` des entrées `compte.liage`, **`nom_fichier` recopié dans `details` des entrées `document.import`**, nom de transaction des entrées `incoherence.*` | — | Sans objet : le journal est append-only et le rôle applicatif ne peut ni le modifier ni le purger (§9) |
+| 7 | Journaux et sauvegardes : ne rien réécrire à la main. Les journaux sortent par rotation (5 × 10 Mo) ou à la recréation du conteneur `api` ; les dumps, à l'expiration de leur rétention | — | — |
+
+**Limite assumée, à dire dans la réponse à la personne.** L'étape 6 n'efface pas : si un nom de fichier importé contenait son nom, ce nom demeure dans le journal d'audit, sans limite de durée : le cahier retient une conservation illimitée, sans purge ni archivage (§9.4 du cahier, décision §15.9). La procédure ne prétend pas le contraire ; purger une entrée d'audit exigerait le rôle propriétaire et contredirait NFR-04 — c'est une décision de l'association, pas un geste d'exploitation. Les étapes 7 (journaux, dumps) sont de même bornées dans le temps, pas immédiates.
+
+Les étapes 4 et 5 sont **délibérément hors application** : leur ouvrir un endpoint reviendrait à exposer une suppression de données que rien, dans le Lot 1, n'a besoin d'appeler — et une route de suppression qui existe finit par être appelée. Leur exécution relève donc d'un acte d'administration consigné hors de la base. La conservation étant illimitée (§9.4 du cahier), aucun outillage de cycle de vie n'est prévu ; la question sera rouverte au Lot 3 si le besoin apparaît.
+
+## 11. Décisions du cahier et évolutions prévues du schéma
+
+Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18). Leurs effets sur le schéma relèvent du Lot 2 et ne sont **pas encore réalisés** :
+
+| Décision (sections du cahier) | Impact à venir sur le schéma (sections de ce document) |
 |---|---|
-| §15.3 — statut des documents importés | Ajout éventuel d'une valeur au `CHECK` de `documents.statut` (§6) |
-| §15.5 — répartition champs synchronisés / saisis | Sans impact : le `payload` reste unique, la répartition est portée par le schéma Pydantic et la logique de resynchronisation |
-| §15.7 — resynchronisation automatique périodique | Sans impact immédiat ; une table de suivi de tâches planifiées pourrait être introduite |
-| §15.9 — rétention et archivage | Ajout éventuel d'un statut d'archivage sur `etudes` (absent en v1) |
+| §15.3 — statut choisi obligatoirement à l'import (ADM-02, §8.2) | Aucune valeur ajoutée au `CHECK` de `documents.statut` ; retrait du paramètre `documents.statut_import_defaut` (§4.8) |
+| §15.5 — JSON d'étude sans saisie, une provenance par bloc (§5.4) | `payload` unique inchangé ; nouvelle version du schéma JSON (voir ci-dessous) |
+| §15.7 — pas de resynchronisation périodique (§5.4.4, MET-10) | Aucun |
+| §15.8 — taux par défaut dans les paramètres (ADM-04, §5.4.4) | Nouvelles clés validées de `parametres` (§4.8) |
+| §15.9 — conservation illimitée, sans archivage (§9.4) | Aucun statut d'archivage sur `etudes` |
 
-**Évolutions Lot 2 réservées** (contraintes d'extensibilité du cahier, non spécifiées ici) : suivi des demandes de signature derrière l'abstraction « fournisseur de signature » (INT-06) et données de génération de documents. Elles s'ajouteront par migrations sans remise en cause des tables v1.
+**Évolutions du Lot 2** (entités du cahier §9.2), à décrire ici avec la migration qui les porte :
+
+- une table des **analyses de phasage** : étude, document PT source, état (PHA-03), résultat, manques, écarts, contextes complémentaires, auteur — conservée après application ou abandon (PHA-07, §9.4) ;
+- `documents` : **intervenant** pour un document intervenant (MET-16, indexé — DATA-02), identifiant Drive du **PDF exporté** (GEN-05), **origine** (importé ou généré) ;
+- `types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05) ;
+- `balises` : **source** et **format** de chaque balise (GEN-02, ADM-03) ;
+- `parametres` : valeur **chiffrée au repos** pour un secret d'intégration — clé API Claude (NFR-02, ADM-04) ;
+- JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, bloc Phasage ; les `payload` v1 migrés une fois, selon la procédure de §8.
+
+**Lot 3** (hors périmètre Lot 2 — contrainte d'extensibilité, cahier §3.4 et §6.4) : suivi des demandes de signature derrière l'abstraction « fournisseur de signature » (INT-06) et automatisation des statuts (DATA-03). Ces évolutions s'ajouteront par migrations, sans remise en cause des tables existantes.
 
 ---
 
@@ -334,4 +478,12 @@ Renvois vers `CAHIER_DES_CHARGES.md` §15 — le schéma v1 reste neutre tant qu
 | 2026-08-14 | *(initiale)* | Schéma v1 — Lot 1 : `etudes`, `etudes_json`, `types_document`, `balises`, `documents`, `liaisons_compte`, `evenements_audit`, `parametres` |
 | 2026-08-15 | `0001` → `0002` (tête) | Révision initiale implémentée : `0001_initial` crée les huit tables de §4 et tous les index de §5 (dont les trois index PostgreSQL sur `payload` en SQL explicite) ; `0002_seed_types_document` charge le référentiel de §7 (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`) en *create-only* |
 | 2026-08-15 | `0001` (droits) | §9 : le `REVOKE UPDATE, DELETE, TRUNCATE` + `GRANT SELECT, INSERT` sur `evenements_audit` pour `eticdocs_app` est porté par `0001_initial` (dialecte PostgreSQL uniquement, tolérant à l'absence du rôle avec avertissement). Aucun changement de schéma. `0002` sait en outre s'émettre en SQL hors-ligne (`alembic upgrade head --sql`) en conservant la sémantique *create-only* |
+| 2026-09-13 | `0003` | §5.1.1 du cahier (décision §15.6) : `etudes.type_contrat` et `etudes.convention_cadre_id`, `CHECK` de forme de `numero` élargi aux bons de commande, table `incoherences` et son index unique partiel. Lignes existantes typées `CE`. **Exercée sur PostgreSQL 17** : `upgrade`, `downgrade`, `upgrade`, contraintes vérifiées par insertion, `alembic check` sans dérive hors écarts documentés de `0001` |
+| 2026-09-14 | `0004` | Table `sessions_admin` (§4.10) : les jetons ETIC Members quittent le cookie, qui était signé mais pas chiffré, pour une session serveur chiffrée au repos — prérequis des jetons de rafraîchissement du contrat 1.2. Aucune donnée migrée : chaque utilisateur se reconnecte une fois |
+| 2026-09-16 | `0005` | Colonne `etudes.titre` (§4.1), nullable : nom de la transaction privé de son identifiant, dérivé à chaque resynchronisation et recopié dans le bloc `etude` du JSON. Aucune reprise possible (le nom de transaction n'était pas stocké) : les études existantes restent sans titre jusqu'à leur prochaine resynchronisation. JSON d'étude : `etude.titre` et bloc `transaction` ajoutés **en v1**, optionnels avec valeur par défaut (§8, versionnement) — aucune migration de données |
 | 2026-08-30 | *(inchangée)* | §1 : la base `eticdocs` est provisionnée sur **ETIC Data** (PostgreSQL 18, `etic-data-cb7s2d:5432`) avec ses deux rôles et `ALTER DEFAULT PRIVILEGES` owner→app ; sauvegardes assurées par le service backup d'ETIC Members. Aucun changement de schéma |
+| 2026-09-18 | *(inchangée)* | §8 : procédure de versionnement du JSON d'étude amendée — un ajout optionnel avec valeur par défaut reste dans la version publiée, tout changement cassant impose une nouvelle version, retour arrière du code non supporté après un ajout (`extra="forbid"`). Aucun changement de schéma |
+| 2026-09-18 | *(inchangée)* | §4.2 : `sync_at` date la dernière synchronisation HubSpot, qu'une édition conserve. §4.6 : e-mail de rapprochement ni stocké ni journalisé. §4.8 : clés validées et semées (`documents.statut_import_defaut`, `seuil.fraicheur_heures`). §5 : index du JSON rattachés aux filtres de la liste des études, SQLite ≥ 3.38 pour les tests, noms d'intervenants lus sans stockage. Aucun changement de schéma |
+| 2026-09-18 | `0006` | Table `jetons_liage` (§4.11) : l'usage unique du lien de liage de la carte passe du registre en mémoire du processus à la base (nonce `UNIQUE`, réclamation par `UPDATE` conditionnel), et la ligne garde l'e-mail HubSpot le temps de la page de confirmation, effacé ensuite. `liaisons_compte.methode` admet `rapprochement_hubspot_id` (§4.6) ; aucune reprise des liaisons existantes, dont le critère réel n'est que dans l'audit. `downgrade` : table supprimée, `rapprochement_hubspot_id` ramené à `rapprochement_email` avant de resserrer le `CHECK`. Exercée sur PostgreSQL 18 (`upgrade`, `downgrade -1`, `upgrade`, `downgrade base`, réclamations concurrentes) et sur SQLite |
+| 2026-09-18 | `0007` (tête) | Allègement : `ix_etudes_json_schema_version` supprimé (aucun filtre ne le sert, coût à chaque écriture du JSON d'étude, §5) ; `liaisons_compte.derniere_utilisation_at` supprimée (écrite à chaque requête de la carte, lue nulle part, §4.6) ; `sessions_admin.jeton_rafraichissement_chiffre` passe en `NOT NULL` (§4.10) après suppression des sessions qui n'en avaient pas — leurs membres repassent une fois par le SSO. `downgrade` : index et colonne (vide) reposés, jeton de nouveau nullable ; les sessions supprimées ne reviennent pas. Exercée sur PostgreSQL 18 (`upgrade`, `verifier-tete`, seed ×2, `downgrade 0006` puis `upgrade` avec une session sans jeton, `downgrade base`, `upgrade`) ; `alembic check` sans dérive hors écarts documentés de `0001` |
+| 2026-09-18 | *(inchangée)* | Renvois alignés sur le cahier réécrit, dont §15 entièrement tranchée : §4.8, `documents.statut_import_defaut` appelé à disparaître (ADM-02) et `seuil.fraicheur_heures` rattaché à l'affichage de la fraîcheur (MET-08) ; §10, conservation illimitée (§9.4 du cahier) ; §11 réécrite — décisions et évolutions prévues aux Lots 2 et 3. Aucun changement de schéma |

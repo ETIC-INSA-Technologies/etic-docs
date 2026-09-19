@@ -13,9 +13,8 @@ Toute transition non listée dans `TRANSITIONS` est **rejetée** (`invalid_statu
 409). Il n'existe pas de retour arrière : un document signé ne redevient pas un brouillon,
 sans quoi le statut cesserait d'être une preuve de l'état contractuel réel (INT-06).
 
-**Extension sans refonte** — le point ouvert §15.3 du cahier (statut des documents importés,
-ADM-02) ajoutera vraisemblablement un statut `importe`. La procédure tient en trois gestes,
-aucun n'étant une refonte :
+**Extension sans refonte** — les statuts sont extensibles (DATA-03). Ajouter un statut tient en
+trois gestes, aucun n'étant une refonte :
 
 1. ajouter la valeur à `STATUTS_DOCUMENT` (`core/constants.py`) ;
 2. migrer le `CHECK` de `documents.statut` (`DATABASE.md` §6) ;
@@ -32,17 +31,17 @@ from typing import Final
 
 from app.core.constants import STATUTS_DOCUMENT
 from app.core.errors import CODE_INVALID_STATUS_TRANSITION, AppError, invalid_request
+from app.core.libelles import STATUTS_DOCUMENT as STATUTS_DOCUMENT_LIBELLES
 
 STATUT_BROUILLON: Final[str] = "brouillon"
 STATUT_ENVOYE: Final[str] = "envoye"
 STATUT_SIGNE: Final[str] = "signe"
 
-#: Statut d'un document nouvellement créé par ETIC Docs.
+#: Statut d'un document nouvellement créé par ETIC Docs, et repli du statut à l'import.
 #:
-#: TODO(Lot 1 — ADM-02, §15.3) : le statut des documents **importés** n'est pas tranché
-#: (statut dédié `importe` ou réutilisation de `brouillon`/`signe` selon la nature déclarée
-#: à l'import) ; voir CAHIER_DES_CHARGES.md §15. Cette constante ne concerne que les
-#: documents créés par ETIC Docs, pas les imports.
+#: Le statut des documents **importés** sera choisi obligatoirement à l'import (ADM-02, §8.2).
+#: D'ici là, il est **paramétrable** — `services/documents.py::CLE_STATUT_IMPORT` — plutôt
+#: que bloquant : l'import fonctionne.
 STATUT_INITIAL: Final[str] = STATUT_BROUILLON
 
 #: LA table des transitions autorisées : statut courant → statuts d'arrivée admissibles.
@@ -51,14 +50,6 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     STATUT_BROUILLON: frozenset({STATUT_ENVOYE}),
     STATUT_ENVOYE: frozenset({STATUT_SIGNE}),
     STATUT_SIGNE: frozenset(),
-}
-
-#: Libellés accentués pour l'affichage. Les valeurs **stockées** restent en ASCII sans
-#: accent (`DATABASE.md` §2) ; l'accentuation est une affaire de présentation.
-LIBELLES_STATUT: Final[dict[str, str]] = {
-    STATUT_BROUILLON: "brouillon",
-    STATUT_ENVOYE: "envoyé",
-    STATUT_SIGNE: "signé",
 }
 
 
@@ -77,7 +68,7 @@ def _verifier_coherence_du_module() -> None:
                 f"DATA-03 : transitions depuis « {depuis} » vers des statuts absents du "
                 f"CHECK de la base : {sorted(inconnues)}."
             )
-    if set(LIBELLES_STATUT) != connus:
+    if set(STATUTS_DOCUMENT_LIBELLES) != connus:
         raise RuntimeError("DATA-03 : les libellés d'affichage ne couvrent pas tous les statuts.")
 
 
@@ -137,23 +128,33 @@ def verifier_transition(*, depuis: str, vers: str) -> str:
     arrivee = exiger_statut_connu(vers, champ="statut_demande")
 
     if arrivee not in TRANSITIONS[origine]:
-        possibles = sorted(TRANSITIONS[origine])
-        detail = (
-            f"depuis « {LIBELLES_STATUT[origine]} », seul(s) « "
-            + " », « ".join(LIBELLES_STATUT[s] for s in possibles)
-            + " » est/sont possible(s)."
-            if possibles
-            else f"« {LIBELLES_STATUT[origine]} » est un état final."
-        )
-        raise AppError(
-            CODE_INVALID_STATUS_TRANSITION,
-            f"Transition de statut refusée : « {LIBELLES_STATUT[origine]} » → "
-            f"« {LIBELLES_STATUT[arrivee]} » — {detail}",
-            409,
-            details={
-                "statut_actuel": origine,
-                "statut_demande": arrivee,
-                "transitions_possibles": possibles,
-            },
-        )
+        raise refus_transition(depuis=origine, vers=arrivee)
     return arrivee
+
+
+def refus_transition(*, depuis: str, vers: str, prefixe: str = "") -> AppError:
+    """`invalid_status_transition` (409) de `depuis` vers `vers`, statuts supposés connus.
+
+    Exposée pour le cas où la transition, admissible à la lecture, ne l'est plus à l'écriture
+    parce qu'une requête concurrente a changé le statut entre-temps (`documents.changer_statut`) :
+    même code et mêmes détails, calculés sur le statut **réel**.
+    """
+    possibles = sorted(TRANSITIONS[depuis])
+    detail = (
+        f"depuis « {STATUTS_DOCUMENT_LIBELLES[depuis]} », seul(s) « "
+        + " », « ".join(STATUTS_DOCUMENT_LIBELLES[s] for s in possibles)
+        + " » est/sont possible(s)."
+        if possibles
+        else f"« {STATUTS_DOCUMENT_LIBELLES[depuis]} » est un état final."
+    )
+    return AppError(
+        CODE_INVALID_STATUS_TRANSITION,
+        f"{prefixe}Transition de statut refusée : « {STATUTS_DOCUMENT_LIBELLES[depuis]} » → "
+        f"« {STATUTS_DOCUMENT_LIBELLES[vers]} » — {detail}",
+        409,
+        details={
+            "statut_actuel": depuis,
+            "statut_demande": vers,
+            "transitions_possibles": possibles,
+        },
+    )

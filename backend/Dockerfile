@@ -28,14 +28,20 @@ WORKDIR /srv/eticdocs
 # Aucun compilateur, aucun `libpq-dev` : `psycopg[binary]` embarque ses propres wheels. Moins de
 # paquets systeme, c'est moins de CVE a suivre (job `pip-audit` de la CI, ARCHITECTURE.md §11).
 
-# Etape 1 — dependances. Isolee du reste du code pour que le cache Docker survive a toute
-# modification applicative : seul un changement de `pyproject.toml` ou du paquet `app`
-# reinstalle l'arbre de dependances.
+# Etape 1 — dependances seules, lues dans `[project.dependencies]` : cette couche ne voit que
+# `pyproject.toml`, donc le cache Docker survit a toute modification du code. Le paquet lui-meme
+# n'est PAS installe : il serait copie une seconde fois dans site-packages, et c'est la copie de
+# /srv qui doit servir.
 COPY --chown=eticdocs:eticdocs pyproject.toml ./
-COPY --chown=eticdocs:eticdocs app ./app
-RUN pip install --no-cache-dir .
+RUN python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'], sep='\n')" \
+        > /tmp/requirements.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
 
-# Etape 2 — reste du backend (alembic/, seeds/, scripts/, tests exclus par .dockerignore).
+# Etape 2 — le code (app/, alembic/, seeds/, scripts/ ; tests exclus par .dockerignore).
+# `app` s'importe depuis le repertoire de travail : `python -m seeds.seed` y met le cwd dans
+# sys.path, `alembic.ini` le fait par `prepend_sys_path = .`, et uvicorn par son `--app-dir`
+# (le cwd par defaut).
 COPY --chown=eticdocs:eticdocs . .
 
 USER eticdocs
@@ -46,9 +52,11 @@ EXPOSE 8000
 # mesure bien la vivacite du processus et pas celle de Postgres.
 # `start-period` genereux : l'entrypoint attend la base, migre et seede AVANT que le serveur
 # n'ecoute. Une periode courte declarerait le conteneur malsain pendant une migration longue.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+# Seule declaration de la sonde : `docker-compose.yml` n'en redeclare pas. `python` plutot que
+# curl ou wget, absents de l'image slim.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=5 \
     CMD python -c "import urllib.request as u, sys; \
-sys.exit(0 if u.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+sys.exit(0 if u.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
 
 # ENTRYPOINT : migre, seede, puis `exec` le CMD ci-dessous (qui devient PID 1).
 ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
@@ -65,6 +73,10 @@ ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
 # (`auth/hubspot_signature.py::uri_signee`), donc les falsifier ne peut que FAIRE ECHOUER une
 # verification, jamais la faire reussir. Le jour ou le proxy expose une IP stable, la restreindre
 # est une amelioration a faire.
+# Pas de `--no-access-log` : l'application n'a pas de log de requete propre, et le log d'acces
+# d'uvicorn est le seul qui dise quelle route a repondu quoi. `create_app()` le fait passer par le
+# formatter JSON de `app/core/logging.py`, qui en masque les valeurs de query string (`code` et
+# `state` du retour SSO, `userEmail` des appels de la carte) — en local comme dans cette image.
 CMD ["uvicorn", "app.main:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--forwarded-allow-ips", "*"]

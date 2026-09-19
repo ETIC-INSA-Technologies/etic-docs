@@ -1,5 +1,5 @@
 /** Paramètres applicatifs persistés (ADM-04, DATABASE.md §4.8). */
-import type { Parametre, ParametreEcriture } from "../types/api";
+import type { Parametre, ParametreCreation, ParametreEcriture } from "../types/api";
 import { api } from "./client";
 
 /** ⚠️ Non paginé au contrat : `GET /api/v1/parametres` renvoie un tableau nu et
@@ -13,4 +13,12 @@ export function listerParametres(signal?: AbortSignal) {
 export function enregistrerParametre(cle: string, valeur: unknown) {
   const corps: ParametreEcriture = { valeur };
   return api.put<Parametre>(`/api/v1/parametres/${encodeURIComponent(cle)}`, corps);
+}
+
+/** Création **stricte** (`manage` requis) : `409 conflict` si la clé existe
+ *  déjà, là où `PUT` l'écraserait. Clé mal formée : `400` ; valeur refusée
+ *  pour une clé lue par l'application : `422`. */
+export function creerParametre(cle: string, valeur: unknown) {
+  const corps: ParametreCreation = { cle, valeur };
+  return api.post<Parametre>("/api/v1/parametres", corps);
 }

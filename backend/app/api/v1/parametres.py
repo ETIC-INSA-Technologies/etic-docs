@@ -4,37 +4,48 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Path, Request, status
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
-from app.core.db import get_db
-from app.schemas.parametre import ParametreMajIn, ParametreOut
+from app.auth.deps import Gestion
+from app.core.db import SessionDb
+from app.schemas.parametre import ParametreCreationIn, ParametreMajIn, ParametreOut
 from app.services import parametres
 
 router = APIRouter(prefix="/parametres", tags=["parametres"])
 
-Lecture = Annotated[Principal, Depends(require_permission(PERMISSION_READ))]
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
-
 
 @router.get("", summary="Liste les paramètres applicatifs")
-async def lister_parametres(db: Db, principal: Lecture) -> list[ParametreOut]:
+def lister_parametres(db: SessionDb, principal: Gestion) -> list[ParametreOut]:
     return [ParametreOut.model_validate(ligne) for ligne in parametres.lister(db)]
 
 
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Crée un paramètre, 409 si la clé existe déjà (ADM-04)",
+)
+def creer_parametre(
+    db: SessionDb, principal: Gestion, request: Request, donnees: ParametreCreationIn
+) -> ParametreOut:
+    """Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
+    formée : 400 ; valeur non admise d'une clé connue : 422. Journalisée (NFR-04)."""
+    parametre = parametres.creer(
+        db, cle=donnees.cle, valeur=donnees.valeur, principal=principal, request=request
+    )
+    return ParametreOut.model_validate(parametre)
+
+
 @router.put("/{cle}", summary="Crée ou met à jour un paramètre (ADM-04)")
-async def definir_parametre(
-    db: Db,
+def definir_parametre(
+    db: SessionDb,
     principal: Gestion,
     request: Request,
     cle: Annotated[str, Path(max_length=80, description="Clé du paramètre.")],
     donnees: ParametreMajIn,
 ) -> ParametreOut:
     """`PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
-    journalisé avec l'ancienne et la nouvelle valeur (NFR-04)."""
+    journalisé avec l'ancienne et la nouvelle valeur (NFR-04). Valeur non admise d'une clé
+    connue (`documents.statut_import_defaut`, `seuil.fraicheur_heures`) : 422."""
     parametre = parametres.definir(
         db, cle=cle, valeur=donnees.valeur, principal=principal, request=request
     )

@@ -1,8 +1,10 @@
 /**
- * État de la carte : chargement du contexte d'étude et des documents, resynchronisation
- * (HUB-04) et liage de compte (AUTH-05).
+ * État de la carte : chargement du contexte d'étude (documents compris), écritures — création
+ * d'étude, resynchronisation (HUB-04), correction d'incohérence — et liage de compte (AUTH-05).
  *
  * Toute la logique d'état est isolée ici pour que les composants restent purement déclaratifs.
+ * Le **contexte** est le seul état métier : chaque écriture rend le contexte complet, appliqué tel
+ * quel, et tout ce que les sections affichent en est dérivé.
  */
 
 import { logger } from '@hubspot/ui-extensions';
@@ -11,20 +13,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ErreurApi,
   chargerContexte,
-  chargerDocuments,
-  demarrerLiaison,
+  corriger,
+  creerEtude,
   resynchroniser,
 } from '../api/client.ts';
 import {
   CODE_ACCOUNT_LINK_REQUIRED,
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
+  type CorrectionCarte,
   type DocumentCarte,
+  type Incoherence,
   type PersonneEtude,
 } from '../api/types.ts';
-import { PERMISSION_MANAGE } from '../config.ts';
+import { PERMISSION_WRITE } from '../config.ts';
 
-export type StatutCarte = 'chargement' | 'pret' | 'erreur';
+type StatutCarte = 'chargement' | 'pret' | 'erreur';
 
 export interface EtatCarte {
   statut: StatutCarte;
@@ -33,6 +37,11 @@ export interface EtatCarte {
   documentsEtude: DocumentCarte[];
   /** HUB-02 — documents de tresorerie, meme source de classement (referentiel des types). */
   documentsTresorerie: DocumentCarte[];
+  /**
+   * Le serveur n'a rendu qu'une partie des documents (les plus recents) : combien sont affiches,
+   * sur combien. `null` quand la liste est complete.
+   */
+  documentsTronques: { affiches: number; total: number } | null;
   /** HUB-03 — intervenants du bloc Personnes du JSON d'etude (MET-11). */
   intervenants: PersonneEtude[];
   erreur: ErreurApi | null;
@@ -40,51 +49,89 @@ export interface EtatCarte {
   resynchronisationEnCours: boolean;
   /** Échec de la dernière resynchronisation, signalé sans masquer le reste de la carte. */
   erreurResynchronisation: ErreurApi | null;
+  /** §5.1.1 — incohérences ouvertes entre l'étude et sa transaction. */
+  incoherences: Incoherence[];
+  /** Vrai pendant la création de l'étude depuis l'état vide (§5.1.1). */
+  creationEnCours: boolean;
+  /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
+  erreurCreation: ErreurApi | null;
   /**
-   * AUTH-06 — l'UI masque les actions d'écriture quand le compte lié n'a pas `eticdocs.manage`.
-   * Purement cosmétique : le serveur fait autorité et répond 403 de toute façon.
-   * **Défaut fermé** : permissions inconnues ⇒ actions masquées.
+   * §5.1.1 — correction proposée par le serveur (aligner l'étude sur HubSpot, ou la rattacher à
+   * cette transaction). Servie aux seuls comptes `eticdocs.write` : `null` sinon, ou si aucune.
+   */
+  correction: CorrectionCarte | null;
+  /** Vrai pendant l'application de la correction. */
+  correctionEnCours: boolean;
+  /** Échec de la dernière correction, affiché sous le bandeau d'incohérence. */
+  erreurCorrection: ErreurApi | null;
+  /**
+   * AUTH-06 — le compte lié détient `eticdocs.write`. Purement cosmétique : le serveur fait
+   * autorité et répond 403 de toute façon. **Défaut fermé** : permissions inconnues ⇒ faux.
    */
   peutEcrire: boolean;
+  /**
+   * `peutEcrire` et aucune incohérence ouverte : la carte reste consultable pendant une
+   * incohérence mais n'offre plus d'écriture. Le serveur refuse de toute façon (409) ; ce
+   * drapeau évite de proposer un bouton voué à l'échec. La correction, elle, reste offerte :
+   * c'est précisément l'action qui débloque les écritures.
+   */
+  ecritureOuverte: boolean;
   /** AUTH-05 — le backend a répondu `account_link_required` : proposer le liage. */
   liageRequis: boolean;
-  /** AUTH-05 — lien de connexion à ouvrir, demandé au backend. `null` tant qu'il manque. */
+  /**
+   * AUTH-05 — lien de connexion joint par le backend à son refus (`details.url_liage`). Il porte
+   * un jeton à usage unique, émis à chaque refus : il n'est jamais mémorisé au-delà de l'écran
+   * de liage. `null` s'il manque.
+   */
   urlLiage: string | null;
   recharger: () => void;
   lancerResynchronisation: () => void;
+  lancerCreation: () => void;
+  lancerCorrection: () => void;
   finaliserLiaison: () => void;
 }
 
-/** Toute défaillance devient une `ErreurApi` : la carte n'affiche jamais d'erreur brute (NFR-06). */
+/**
+ * Toute défaillance devient une `ErreurApi` : la carte n'affiche jamais d'erreur brute (NFR-06).
+ * Une exception qui n'en est pas une est un défaut de la carte : sa cause va au `logger`, jamais
+ * à l'écran.
+ */
 function normaliser(cause: unknown): ErreurApi {
-  return cause instanceof ErreurApi
-    ? cause
-    : new ErreurApi(
-        0,
-        CODE_REPONSE_ILLISIBLE,
-        'Erreur inattendue de la carte.',
-        null,
-      );
+  if (cause instanceof ErreurApi) {
+    return cause;
+  }
+  logger.error(
+    `[ETIC Docs] erreur inattendue de la carte : ${
+      cause instanceof Error ? cause.message : String(cause)
+    }`,
+  );
+  return new ErreurApi(
+    0,
+    CODE_REPONSE_ILLISIBLE,
+    'Erreur inattendue de la carte.',
+    null,
+  );
 }
 
 export function useCarte(hubspotDealId: string): EtatCarte {
   const [statut, setStatut] = useState<StatutCarte>('chargement');
   const [contexte, setContexte] = useState<ContexteCarte | null>(null);
-  const [documentsEtude, setDocumentsEtude] = useState<DocumentCarte[]>([]);
-  const [documentsTresorerie, setDocumentsTresorerie] = useState<
-    DocumentCarte[]
-  >([]);
-  const [urlLiage, setUrlLiage] = useState<string | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
   const [resynchronisationEnCours, setResynchronisationEnCours] =
     useState(false);
   const [erreurResynchronisation, setErreurResynchronisation] =
     useState<ErreurApi | null>(null);
+  const [creationEnCours, setCreationEnCours] = useState(false);
+  const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
+  const [correctionEnCours, setCorrectionEnCours] = useState(false);
+  const [erreurCorrection, setErreurCorrection] = useState<ErreurApi | null>(
+    null,
+  );
 
   /**
    * Jeton de rechargement : l'incrémenter relance l'effet de chargement. C'est l'unique
-   * déclencheur de chargement, ce qui garantit qu'il n'existe qu'un seul chemin d'accès
-   * aux données.
+   * déclencheur de chargement, ce qui garantit qu'il n'existe qu'un seul chemin de lecture
+   * du contexte.
    */
   const [jetonChargement, setJetonChargement] = useState(0);
 
@@ -96,41 +143,20 @@ export function useCarte(hubspotDealId: string): EtatCarte {
 
     void (async () => {
       try {
+        // Un seul appel : le contexte embarque les documents. Une transaction sans étude
+        // renvoie `etude: null` et des listes vides — un état vide (HUB-06), pas une erreur.
         const contexteCharge = await chargerContexte(hubspotDealId);
         if (!actif) {
           return;
         }
         setContexte(contexteCharge);
         setErreur(null);
-
-        // HUB-06 : transaction sans étude ETIC Docs. Ce n'est pas une erreur, et il n'y a aucun
-        // document à demander — on évite un appel voué à l'échec plutôt que d'afficher son échec.
-        if (!contexteCharge.etude) {
-          setDocumentsEtude([]);
-          setDocumentsTresorerie([]);
-          setStatut('pret');
-          return;
-        }
-
-        const documentsCharges = await chargerDocuments(hubspotDealId);
-        if (!actif) {
-          return;
-        }
-        // HUB-01 = contractuels + autres, HUB-02 = trésorerie. Le classement vient du
-        // référentiel des types, côté serveur : la carte ne le refait pas.
-        setDocumentsEtude([
-          ...(documentsCharges.contractuels ?? []),
-          ...(documentsCharges.autres ?? []),
-        ]);
-        setDocumentsTresorerie(documentsCharges.tresorerie ?? []);
         setStatut('pret');
       } catch (cause) {
         if (!actif) {
           return;
         }
         setContexte(null);
-        setDocumentsEtude([]);
-        setDocumentsTresorerie([]);
         setErreur(normaliser(cause));
         setStatut('erreur');
       }
@@ -157,6 +183,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     setStatut('chargement');
     setErreur(null);
     setErreurResynchronisation(null);
+    setErreurCorrection(null);
     relancerChargement();
   }, [relancerChargement]);
 
@@ -165,10 +192,9 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       setResynchronisationEnCours(true);
       setErreurResynchronisation(null);
       try {
-        await resynchroniser(hubspotDealId);
-        // On relit le contexte plutôt que de faire confiance à une fraîcheur optimiste :
-        // HUB-04 exige d'afficher la fraîcheur réelle — date ET provenance (MET-08).
-        relancerChargement();
+        // La réponse est le contexte relu après écriture, fraîcheur réelle comprise — date ET
+        // provenance (HUB-04, MET-08) : rien d'optimiste à l'appliquer tel quel.
+        setContexte(await resynchroniser(hubspotDealId));
       } catch (cause) {
         // L'échec d'une resynchronisation n'efface pas ce qui est déjà affiché : la carte reste
         // lisible et signale l'incident au-dessus des sections (NFR-06, MET-14, MET-15).
@@ -177,41 +203,54 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         setResynchronisationEnCours(false);
       }
     })();
-  }, [hubspotDealId, relancerChargement]);
+  }, [hubspotDealId]);
 
   /**
-   * AUTH-05 — demande au backend le lien de connexion à faire ouvrir.
+   * §5.1.1 — crée l'étude de la transaction depuis l'état vide ; la réponse est le contexte de
+   * l'étude créée.
    *
-   * Le lien porte un jeton à usage unique : il est redemandé à chaque affichage de l'écran de
-   * liage plutôt que mémorisé. L'échec n'affiche pas d'erreur en travers de la carte — l'écran
-   * de liage montre alors qu'aucun lien n'est disponible et invite à réessayer (NFR-06).
+   * Un refus (nom ou type de contrat à corriger, identifiant déjà attribué) est affiché dans
+   * l'état vide avec la conduite à tenir ; il n'efface rien. Un identifiant en double consigne
+   * une incohérence côté serveur : seul un refus fait donc relire le contexte, pour qu'elle
+   * apparaisse dans le bandeau.
    */
-  useEffect(() => {
-    if (!liageRequis) {
-      return;
-    }
-
-    let actif = true;
+  const lancerCreation = useCallback(() => {
     void (async () => {
+      setCreationEnCours(true);
+      setErreurCreation(null);
       try {
-        const liage = await demarrerLiaison();
-        if (actif) {
-          setUrlLiage(liage.url_liage ?? null);
-        }
+        setContexte(await creerEtude(hubspotDealId));
       } catch (cause) {
-        if (actif) {
-          setUrlLiage(null);
-          logger.warn(
-            `[ETIC Docs] lien de liage indisponible : ${normaliser(cause).code}`,
-          );
-        }
+        setErreurCreation(normaliser(cause));
+        relancerChargement();
+      } finally {
+        setCreationEnCours(false);
       }
     })();
+  }, [hubspotDealId, relancerChargement]);
 
-    return () => {
-      actif = false;
-    };
-  }, [liageRequis, jetonChargement]);
+  const correction = contexte?.correction ?? null;
+
+  /**
+   * §5.1.1 — applique la correction proposée (l'étude suit HubSpot) ; la réponse est le contexte
+   * corrigé : l'incohérence levée, le bandeau disparaît et les écritures se débloquent.
+   *
+   * Un refus (identifiant pris entre-temps, convention cadre introuvable…) est affiché sous le
+   * bandeau avec la conduite à tenir, sans rien effacer.
+   */
+  const lancerCorrection = useCallback(() => {
+    void (async () => {
+      setCorrectionEnCours(true);
+      setErreurCorrection(null);
+      try {
+        setContexte(await corriger(hubspotDealId));
+      } catch (cause) {
+        setErreurCorrection(normaliser(cause));
+      } finally {
+        setCorrectionEnCours(false);
+      }
+    })();
+  }, [hubspotDealId]);
 
   /**
    * Appelée quand l'utilisateur déclare revenir du SSO (AUTH-05).
@@ -219,40 +258,75 @@ export function useCarte(hubspotDealId: string): EtatCarte {
    * Rien ici ne suppose que le liage a abouti : l'onglet SSO ne rend pas la main à l'extension,
    * et c'est le backend — réinterrogé par ce rechargement — qui fait foi. La liaison, elle, a
    * été écrite au retour du SSO, là où le membre et l'identité HubSpot sont enfin connus
-   * ensemble (`backend/app/auth/liage_carte.py`).
-   *
-   * TODO(Lot 1 — §15.4) : comportement définitif en cas de refus ou d'échec du liage non
-   * tranché (carte bloquée vs lecture minimale). Voir CAHIER_DES_CHARGES.md §15.
+   * ensemble (`backend/app/auth/liage_carte.py`). Tant que le liage n'a pas pris, la carte reste
+   * bloquée sur `EtatLiageRequis` (décision §15.4, §4.3).
    */
   const finaliserLiaison = recharger;
 
   const peutEcrire = useMemo(
-    () => (contexte?.permissions ?? []).includes(PERMISSION_MANAGE),
+    () => (contexte?.permissions ?? []).includes(PERMISSION_WRITE),
     [contexte],
   );
 
+  const incoherences = useMemo(() => contexte?.incoherences ?? [], [contexte]);
+
   /** HUB-03 — intervenants du JSON d'étude ; absent ⇒ section vide explicite, pas d'erreur. */
   const intervenants = useMemo(
-    () => contexte?.json_etude?.payload?.personnes?.intervenants ?? [],
+    () => contexte?.json_etude?.intervenants ?? [],
     [contexte],
   );
+
+  /**
+   * HUB-01 = contractuels + autres, HUB-02 = trésorerie. Le classement vient du référentiel des
+   * types, côté serveur : la carte ne le refait pas. Une liste bornée par le serveur se dit
+   * incomplète plutôt que de passer pour complète.
+   */
+  const documents = useMemo(() => {
+    const servis = contexte?.documents;
+    if (!servis) {
+      return { etude: [], tresorerie: [], tronques: null };
+    }
+    const etude = [...servis.contractuels, ...servis.autres];
+    return {
+      etude,
+      tresorerie: servis.tresorerie,
+      tronques: servis.tronque
+        ? {
+            affiches: etude.length + servis.tresorerie.length,
+            total: servis.total,
+          }
+        : null,
+    };
+  }, [contexte]);
+
+  const urlLiage = erreur?.details?.url_liage;
 
   return {
     statut,
     contexte,
-    documentsEtude,
-    documentsTresorerie,
+    documentsEtude: documents.etude,
+    documentsTresorerie: documents.tresorerie,
+    documentsTronques: documents.tronques,
     intervenants,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    incoherences,
+    creationEnCours,
+    erreurCreation,
+    correction,
+    correctionEnCours,
+    erreurCorrection,
     peutEcrire,
+    ecritureOuverte: peutEcrire && incoherences.length === 0,
     liageRequis,
     // Hors état de liage, aucun lien n'est exposé : un jeton périmé ne doit pas survivre à
-    // l'écran qui l'a demandé.
-    urlLiage: liageRequis ? urlLiage : null,
+    // l'écran qui l'a reçu.
+    urlLiage: liageRequis && typeof urlLiage === 'string' ? urlLiage : null,
     recharger,
     lancerResynchronisation,
+    lancerCreation,
+    lancerCorrection,
     finaliserLiaison,
   };
 }

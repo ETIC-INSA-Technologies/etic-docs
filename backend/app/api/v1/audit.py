@@ -14,35 +14,40 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Query
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
-from app.core.db import get_db
-from app.schemas.audit import EvenementAuditOut
-from app.schemas.common import Paginated
+from app.auth.deps import Gestion
+from app.core.db import SessionDb
+from app.schemas.audit import EvenementAuditOut, TriAudit
+from app.schemas.common import Paginated, SensTri
 from app.services import audit
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-Db = Annotated[Session, Depends(get_db)]
-
 
 @router.get("", summary="Consulte le journal d'audit (NFR-04)")
-async def lister_evenements(
-    db: Db,
+def lister_evenements(
+    db: SessionDb,
     principal: Gestion,
     action: Annotated[
-        str | None, Query(description="Action exacte (`document.import`, `json.edition`…).")
+        str | None,
+        Query(max_length=100, description="Action exacte (`document.import`, `json.edition`…)."),
     ] = None,
-    cible_type: Annotated[str | None, Query(description="Type d'entité visée.")] = None,
-    cible_id: Annotated[str | None, Query(description="Identifiant de la cible.")] = None,
-    acteur_id: Annotated[str | None, Query(description="`membre_id` de l'acteur.")] = None,
+    cible_type: Annotated[
+        str | None, Query(max_length=100, description="Type d'entité visée.")
+    ] = None,
+    cible_id: Annotated[
+        str | None, Query(max_length=128, description="Identifiant de la cible.")
+    ] = None,
+    acteur_id: Annotated[
+        str | None, Query(max_length=128, description="`membre_id` de l'acteur.")
+    ] = None,
     correlation_id: Annotated[
-        str | None, Query(description="Suivi de bout en bout d'une requête (NFR-08).")
+        str | None,
+        Query(max_length=128, description="Suivi de bout en bout d'une requête (NFR-08)."),
     ] = None,
+    tri: Annotated[TriAudit, Query(description="Colonne de tri.")] = "horodatage",
+    sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[EvenementAuditOut]:
@@ -53,6 +58,8 @@ async def lister_evenements(
         cible_id=cible_id,
         acteur_id=acteur_id,
         correlation_id=correlation_id,
+        tri=tri,
+        sens=sens,
         limit=limit,
         offset=offset,
     )

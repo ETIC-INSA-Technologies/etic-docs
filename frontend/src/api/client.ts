@@ -6,8 +6,9 @@
  *
  * Authentification — `credentials: "include"` : la session est portée par un
  * cookie httpOnly `eticdocs_session` posé par le backend (ARCHITECTURE.md
- * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : le jeton SSO
- * ETIC Members reste côté session serveur et ne touche jamais le navigateur.
+ * §5.1). Le front ne lit, ne stocke et n'envoie AUCUN jeton : les jetons SSO
+ * ETIC Members restent en base côté serveur ; le cookie ne porte qu'une clé
+ * de session opaque.
  * Il n'y a donc pas d'en-tête `Authorization` à construire ici — c'est
  * volontaire, ne pas en rajouter.
  */
@@ -21,7 +22,7 @@ export const EVENEMENT_NON_AUTHENTIFIE = "eticdocs:non-authentifie";
 
 /**
  * Erreur applicative normalisée. `code` est la chaîne machine STABLE de
- * l'enveloppe backend (`forbidden`, `json_schema_invalid`, `not_implemented`,
+ * l'enveloppe backend (`forbidden`, `json_schema_invalid`,
  * `external_service_unavailable`…) : c'est sur elle que l'interface branche
  * ses états dégradés, jamais sur le texte du message.
  */
@@ -43,11 +44,6 @@ export class ApiError extends Error {
     this.details = details;
   }
 
-  /** Vrai pour un endpoint encore stubbé côté backend (501, ARCHITECTURE.md §1.1). */
-  get estAVenir(): boolean {
-    return this.code === "not_implemented" || this.status === 501;
-  }
-
   /** Vrai quand HubSpot / le Drive / ETIC Members est indisponible (NFR-06). */
   get estServiceExterneIndisponible(): boolean {
     return (
@@ -58,6 +54,26 @@ export class ApiError extends Error {
 
 /** Erreur réseau : le serveur n'a même pas répondu. Status 0 par convention. */
 export const CODE_RESEAU = "network_error";
+
+/**
+ * Délai au-delà duquel une requête est abandonnée (ms).
+ *
+ * Le backend borne tous ses appels sortants (NFR-07) ; le navigateur, lui, n'a
+ * aucun timeout par défaut. Sans cette borne, un proxy qui cesse de répondre
+ * laisse un écran en chargement indéfini — pas un état dégradé lisible, ce que
+ * NFR-06 refuse. La valeur est confortable : elle protège d'un blocage, pas
+ * d'une requête lente. La carte HubSpot pose la même borne de son côté.
+ */
+const DELAI_MAX_REQUETE_MS = 30_000;
+
+/** Signal combinant l'annulation de l'appelant (react-query) et le délai maximal. */
+function signalAvecDelai(signal: AbortSignal | null | undefined): AbortSignal | undefined {
+  const delai = AbortSignal.timeout(DELAI_MAX_REQUETE_MS);
+  if (!signal) return delai;
+  // `AbortSignal.any` garde la raison du premier signal déclenché : une requête
+  // annulée par react-query reste distinguable d'un délai dépassé.
+  return typeof AbortSignal.any === "function" ? AbortSignal.any([signal, delai]) : signal;
+}
 
 /**
  * L'API a répondu 200 avec autre chose que du JSON — en pratique : `/api/*`
@@ -130,7 +146,13 @@ export function urlApi(chemin: string): string {
 
 /** Valeurs scalaires acceptées dans une chaîne de requête. `boolean` y figure
  *  parce que le contrat en expose (`GET /api/v1/types-document?actifs_seulement`). */
-export type ValeurQuery = string | number | boolean | undefined | null;
+type ValeurQuery =
+  | string
+  | number
+  | boolean
+  | undefined
+  | null
+  | readonly (string | number)[];
 
 /** Sérialise des paramètres de requête en ignorant les valeurs vides —
  *  les filtres non renseignés ne doivent pas apparaître dans l'URL. */
@@ -138,13 +160,19 @@ export function queryString(params: Record<string, ValeurQuery>): string {
   const usp = new URLSearchParams();
   for (const [cle, valeur] of Object.entries(params)) {
     if (valeur === undefined || valeur === null || valeur === "") continue;
+    // Paramètre répétable (`type_contrat=CE&type_contrat=BC`) : une occurrence par valeur,
+    // forme que FastAPI lit comme une liste.
+    if (Array.isArray(valeur)) {
+      for (const element of valeur) usp.append(cle, String(element));
+      continue;
+    }
     usp.set(cle, String(valeur));
   }
   const rendu = usp.toString();
   return rendu ? `?${rendu}` : "";
 }
 
-export interface OptionsRequete extends Omit<RequestInit, "body"> {
+interface OptionsRequete extends Omit<RequestInit, "body"> {
   body?: unknown;
   /** Corps déjà encodé (multipart d'import de document p. ex.) : passé tel quel. */
   bodyBrut?: BodyInit;
@@ -178,7 +206,7 @@ async function lireCorps(reponse: Response): Promise<unknown> {
  * appelant n'a à inspecter un `Response`.
  */
 export async function apiFetch<T>(chemin: string, options: OptionsRequete = {}): Promise<T> {
-  const { body, bodyBrut, headers, ...reste } = options;
+  const { body, bodyBrut, headers, signal, ...reste } = options;
 
   const entetes = new Headers(headers);
   let charge: BodyInit | undefined;
@@ -198,6 +226,7 @@ export async function apiFetch<T>(chemin: string, options: OptionsRequete = {}):
       ...reste,
       headers: entetes,
       body: charge,
+      signal: signalAvecDelai(signal),
       // Session par cookie httpOnly : sans cela, aucune requête n'est authentifiée.
       credentials: "include",
     });
@@ -244,6 +273,4 @@ export const api = {
     apiFetch<T>(chemin, { ...options, method: "PUT", body }),
   patch: <T>(chemin: string, body?: unknown, options?: OptionsRequete) =>
     apiFetch<T>(chemin, { ...options, method: "PATCH", body }),
-  delete: <T>(chemin: string, options?: OptionsRequete) =>
-    apiFetch<T>(chemin, { ...options, method: "DELETE" }),
 };

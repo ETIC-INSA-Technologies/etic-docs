@@ -14,6 +14,20 @@ import { Button } from "./Button";
  * texte du message : un libellé peut changer, un code est un contrat.
  */
 
+/**
+ * Codes où la correction se fait DANS HUBSPOT (cahier §5.1.1) : nom ou type de
+ * contrat de la transaction. Le message du serveur dit quoi corriger ; le
+ * titre, lui, doit dire que ce n'est ni une panne ni un défaut d'ETIC Docs.
+ */
+const TITRES_CORRECTION_HUBSPOT: Record<string, string> = {
+  invalid_deal_name: "Nom de transaction non conforme",
+  invalid_contract_type: "Type de contrat à renseigner",
+  contract_type_mismatch: "Type de contrat incohérent",
+  study_number_mismatch: "Transaction renommée",
+  study_identifier_taken: "Identifiant d'étude déjà attribué",
+  framework_agreement_unresolved: "Convention cadre introuvable",
+};
+
 interface Presentation {
   titre: string;
   message: string;
@@ -23,15 +37,25 @@ interface Presentation {
 
 function presenter(erreur: unknown): Presentation {
   if (erreur instanceof ApiError) {
-    // 501 : le backend annonce honnêtement un stub (ARCHITECTURE.md §1.1).
-    // Ce n'est pas une panne — on l'affiche comme une fonctionnalité à venir.
-    if (erreur.estAVenir) {
+    const titreHubspot = TITRES_CORRECTION_HUBSPOT[erreur.code];
+    if (titreHubspot) {
+      return { titre: titreHubspot, message: erreur.message, ton: "danger", reessayable: false };
+    }
+    if (erreur.code === "study_already_exists") {
       return {
-        titre: "Fonctionnalité à venir",
-        message:
-          erreur.message ||
-          "Cette fonctionnalité n'est pas encore disponible dans ETIC Docs.",
+        titre: "Étude déjà créée",
+        message: erreur.message,
         ton: "info",
+        reessayable: false,
+      };
+    }
+    // 409 : transition refusée par la machine à états, ou statut modifié entre-temps. Le
+    // message du serveur nomme les statuts en jeu ; réessayer à l'identique échouerait.
+    if (erreur.code === "invalid_status_transition") {
+      return {
+        titre: "Changement de statut refusé",
+        message: erreur.message,
+        ton: "danger",
         reessayable: false,
       };
     }

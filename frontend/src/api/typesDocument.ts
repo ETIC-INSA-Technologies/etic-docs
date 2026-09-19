@@ -1,7 +1,8 @@
-/** Référentiel des types de documents et de leurs balises (ADM-03, §8.3).
- *  CRUD stubbé côté backend au Lot 1 : les écritures répondent 501. */
+/** Référentiel des types de documents et de leurs balises (ADM-03, §8.3). */
 import type {
   Balise,
+  BaliseEcriture,
+  BalisesRemplacement,
   ParamsTypesDocument,
   TypeDocument,
   TypeDocumentCreation,
@@ -16,21 +17,33 @@ import { api, queryString } from "./client";
  * paramètre accepté est `actifs_seulement`.
  */
 export function listerTypesDocument(params: ParamsTypesDocument = {}, signal?: AbortSignal) {
-  const qs = queryString({ actifs_seulement: params.actifs_seulement });
-  return api.get<TypeDocument[]>(`/api/v1/types-document${qs}`, { signal });
+  return api.get<TypeDocument[]>(`/api/v1/types-document${queryString(params)}`, { signal });
 }
 
 export function listerBalises(typeDocumentId: number, signal?: AbortSignal) {
   return api.get<Balise[]>(`/api/v1/types-document/${typeDocumentId}/balises`, { signal });
 }
 
-/** ADM-03 — stub backend au Lot 1. */
+/** ADM-03 — création d'un type ; un code déjà pris revient en 409 `conflict`. */
 export function creerTypeDocument(corps: TypeDocumentCreation) {
   return api.post<TypeDocument>("/api/v1/types-document", corps);
 }
 
-/** ADM-03 — stub backend au Lot 1. La désactivation est logique (`actif: false`),
- *  jamais une suppression ; `code` n'est pas modifiable au contrat. */
+/** ADM-03 — la désactivation est logique (`actif: false`), jamais une suppression ;
+ *  `code` n'est pas modifiable au contrat. Aucune route `DELETE` n'existe. */
 export function modifierTypeDocument(id: number, corps: TypeDocumentMaj) {
   return api.patch<TypeDocument>(`/api/v1/types-document/${id}`, corps);
+}
+
+/**
+ * ADM-03 — remplacement INTÉGRAL de la liste des balises d'un type (§8.3).
+ *
+ * `PUT`, pas un CRUD unitaire : l'administrateur édite une liste, et un
+ * remplacement atomique évite les états intermédiaires incohérents entre deux
+ * appels. Le Lot 1 ne stocke que la définition des balises ; leur résolution en
+ * valeurs relève du Lot 2 (GEN-02, §5.5), leur source et leur format d'ADM-03.
+ */
+export function remplacerBalises(typeDocumentId: number, balises: BaliseEcriture[]) {
+  const corps: BalisesRemplacement = { balises };
+  return api.put<Balise[]>(`/api/v1/types-document/${typeDocumentId}/balises`, corps);
 }

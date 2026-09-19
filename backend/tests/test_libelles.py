@@ -1,0 +1,110 @@
+"""Libellés des listes contrôlées — une seule source, `app/core/libelles.py`.
+
+L'API sert chaque libellé à côté de son code (`*_libelle`) : l'admin et la carte n'en recopient
+aucun pour afficher une valeur. Ils avaient divergé quand chaque pile tenait sa table
+(« Saisie admin » / « admin ETIC Docs », « Identifiant en double » / « Identifiant d'étude déjà
+attribué »).
+
+Reste une copie, assumée : les **options des listes déroulantes** de l'admin (filtres,
+formulaires), qui doivent exister avant toute réponse. Ce test lit
+`frontend/src/lib/libelles.ts` et exige que chacune de ses tables ait exactement les clés et les
+textes du backend — le même principe que `test_contrat_carte.py` pour la carte.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
+from app.core import constants, libelles
+from app.core.errors import external_service_unavailable
+from app.integrations import base as integrations_base
+from app.services import audit
+from tests.test_messages_utilisateur import MOTIF_INTERDIT
+
+#: Module des options de l'admin.
+LIBELLES_FRONT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "libelles.ts"
+
+#: Table du front → table du backend qu'elle recopie. Une table du front absente d'ici fait
+#: échouer le test : elle serait une traduction locale de plus, hors de tout contrôle.
+CORRESPONDANCES: dict[str, Mapping[str, str]] = {
+    "LIBELLES_STATUT": libelles.STATUTS_DOCUMENT,
+    "LIBELLES_FAMILLE": libelles.FAMILLES_DOCUMENT,
+    "LIBELLES_ROLE": libelles.ROLES_METIER,
+    "LIBELLES_TYPE_CONTRAT": libelles.TYPES_CONTRAT,
+}
+
+
+def _tables_du_front() -> dict[str, dict[str, str]]:
+    """Tables `const LIBELLES_X: Record<…> = { cle: "texte", … };` de `lib/libelles.ts`."""
+    source = LIBELLES_FRONT.read_text(encoding="utf-8")
+    tables = {}
+    motif = re.compile(r"const (LIBELLES_\w+)\s*:\s*Record<[^>]+>\s*=\s*\{(.*?)\};", re.S)
+    for trouve in motif.finditer(source):
+        entrees = re.findall(r'^\s*"?([\w.]+)"?\s*:\s*"([^"]*)",?\s*$', trouve[2], re.M)
+        tables[trouve[1]] = dict(entrees)
+    assert tables, f"aucune table LIBELLES_… lue dans {LIBELLES_FRONT}"
+    return tables
+
+
+def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
+    ecarts = []
+    for nom, table in _tables_du_front().items():
+        attendue = CORRESPONDANCES.get(nom)
+        if attendue is None:
+            ecarts.append(f"{nom} : table locale sans équivalent dans app/core/libelles.py")
+        elif table != dict(attendue):
+            ecarts.append(f"{nom} : {table} ≠ backend {dict(attendue)}")
+    assert not ecarts, "\n".join(ecarts)
+
+
+@pytest.mark.parametrize(
+    ("table", "valeurs"),
+    [
+        (libelles.STATUTS_DOCUMENT, constants.STATUTS_DOCUMENT),
+        (libelles.TYPES_CONTRAT, constants.TYPES_CONTRAT),
+        (libelles.FAMILLES_DOCUMENT, constants.FAMILLES_DOCUMENT),
+        (libelles.ROLES_METIER, constants.ROLES_METIER),
+        (libelles.SOURCES_SYNCHRONISATION, constants.SYNC_SOURCES),
+        (libelles.NATURES_INCOHERENCE, constants.NATURES_INCOHERENCE),
+        (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
+        (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
+        (
+            libelles.SERVICES_EXTERNES,
+            (
+                integrations_base.SERVICE_HUBSPOT,
+                integrations_base.SERVICE_DRIVE,
+                integrations_base.SERVICE_ANNUAIRE,
+                SERVICE_ETIC_MEMBERS,
+            ),
+        ),
+    ],
+)
+def test_chaque_valeur_controlee_a_son_libelle(table: Mapping[str, str], valeurs) -> None:
+    """Une valeur ajoutée au domaine sans libellé s'afficherait brute ; un libellé sans valeur
+    est mort. L'ordre des tables est celui des domaines : les options suivent le cycle de vie."""
+    assert list(table) == list(valeurs)
+
+
+def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
+    """Un libellé est servi tel quel à un membre : ni code d'exigence, ni renvoi de section."""
+    tables = [
+        valeur
+        for nom, valeur in vars(libelles).items()
+        if nom.isupper() and isinstance(valeur, Mapping)
+    ]
+    assert len(tables) == 9
+    fautifs = [
+        texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
+    ]
+    assert not fautifs
+
+
+def test_une_indisponibilite_nomme_le_service_par_son_libelle() -> None:
+    """La carte affiche `details.service_libelle`, jamais le code du service."""
+    erreur = external_service_unavailable(service=integrations_base.SERVICE_DRIVE)
+    assert erreur.details["service_libelle"] == "Google Drive"

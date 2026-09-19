@@ -31,7 +31,9 @@ RUN chmod +x /usr/local/bin/eticdocs-entrypoint.sh
 # Port non privilégié : le conteneur n'a pas besoin de tourner en root.
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+# Seule déclaration de la sonde : `docker-compose.yml` n'en redéclare pas. Route `/healthz` de
+# `nginx.conf` ; `wget` vient du busybox de l'image nginx alpine.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget --quiet --tries=1 --spider http://127.0.0.1:8080/healthz || exit 1
 
 # Notre entrypoint écrit env.js puis DÉLÈGUE à celui de l'image officielle

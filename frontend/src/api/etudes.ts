@@ -1,26 +1,52 @@
 /** Études et JSON d'étude (ARCHITECTURE.md §7 ; ADM-05, MET-06/07/08/09). */
 import type {
-  ContexteEtude,
   Etude,
+  EtudeCreation,
   EtudeJson,
   EtudeJsonEcriture,
+  IntervenantsConnus,
   Paginated,
   ParamsEtudes,
 } from "../types/api";
 import { api, queryString } from "./client";
 
-/** Filtres DÉRIVÉS du contrat : `numero` (exact, 4 chiffres) et
- *  `hubspot_deal_id` — le second n'existait pas dans les types devinés. */
-export type FiltresEtudes = ParamsEtudes;
+/**
+ * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
+ * une CC, numéro de CC suivi du numéro de bon de commande pour un BC (`41171`).
+ * Miroir du contrôle serveur : une saisie qui ne s'y conforme pas n'est jamais
+ * envoyée comme filtre.
+ */
+const MOTIF_IDENTIFIANT_ETUDE = /^[0-9]{4}(?:[1-9][0-9]*)?$/;
 
-export function listerEtudes(filtres: FiltresEtudes, signal?: AbortSignal) {
-  const qs = queryString({
-    numero: filtres.numero,
-    hubspot_deal_id: filtres.hubspot_deal_id,
-    limit: filtres.limit,
-    offset: filtres.offset,
-  });
-  return api.get<Paginated<Etude>>(`/api/v1/etudes${qs}`, { signal });
+export function estIdentifiantEtude(saisie: string): boolean {
+  return MOTIF_IDENTIFIANT_ETUDE.test(saisie);
+}
+
+/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
+ *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres.
+ *  Les périodes (`signature_du`/`_au`, `fin_etude_du`/`_au`, bornes incluses, dates
+ *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
+ *  JSON d'étude : une étude sans JSON en est exclue. */
+export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
+  return api.get<Paginated<Etude>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
+}
+
+/** Intervenants des JSON d'étude, avec leur nom HubSpot — options du filtre `intervenant`.
+ *  HubSpot indisponible, les noms manquent et `sources_indisponibles` le dit. */
+export function listerIntervenants(signal?: AbortSignal) {
+  return api.get<IntervenantsConnus>("/api/v1/etudes/intervenants", { signal });
+}
+
+/**
+ * Création de l'étude d'une transaction HubSpot (§5.1.1).
+ *
+ * Seul l'identifiant de transaction est envoyé : nom, type de contrat et
+ * identifiant d'étude sont LUS DANS HUBSPOT par le serveur. Un formulaire qui
+ * les proposerait deviendrait une seconde voie d'attribution de l'identifiant.
+ */
+export function creerEtude(hubspotDealId: string) {
+  const corps: EtudeCreation = { hubspot_deal_id: hubspotDealId };
+  return api.post<Etude>("/api/v1/etudes", corps);
 }
 
 export function getEtude(id: string, signal?: AbortSignal) {
@@ -49,14 +75,7 @@ export function enregistrerEtudeJson(id: string, payload: Record<string, unknown
   return api.put<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, corps);
 }
 
-/** MET-09 — stub backend au Lot 1 (§15.5) : répond 501 `not_implemented`. */
+/** MET-09 — refusée en 409 tant que l'étude est incohérente avec sa transaction. */
 export function resynchroniserEtude(id: string) {
   return api.post<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/resynchroniser`);
-}
-
-/** GEN-01 — stub backend au Lot 1 : répond 501 `not_implemented`. */
-export function getContexteEtude(id: string, signal?: AbortSignal) {
-  return api.get<ContexteEtude>(`/api/v1/etudes/${encodeURIComponent(id)}/contexte`, {
-    signal,
-  });
 }

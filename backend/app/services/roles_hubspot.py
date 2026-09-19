@@ -68,16 +68,6 @@ _NOM_INTERNE_VERS_ROLE: Final[dict[str, str]] = {
     nom: role for role, nom in _ROLE_VERS_NOM_INTERNE.items()
 }
 
-#: Libellés tels qu'affichés dans HubSpot (colonne « Libellé affiché » du tableau §5.2).
-#: Purement informatif : jamais utilisé pour résoudre une association, HubSpot pouvant les
-#: modifier sans changer les noms internes.
-_ROLE_VERS_LIBELLE_AFFICHE: Final[dict[str, str]] = {
-    ROLE_CLIENT: "Client.e",
-    ROLE_INTERVENANT: "Intervenant.e",
-    ROLE_SIGNATAIRE: "Signataire",
-    ROLE_PAYEUR: "payeur",
-}
-
 
 def _verifier_coherence_du_module() -> None:
     """Garde-fou exécuté à l'import : le mapping couvre exactement `ROLES_METIER`.
@@ -98,8 +88,6 @@ def _verifier_coherence_du_module() -> None:
             "MET-03 : deux rôles métier partagent le même nom interne HubSpot — le "
             "mapping doit rester bijectif."
         )
-    if set(_ROLE_VERS_LIBELLE_AFFICHE) != roles_mappes:
-        raise RuntimeError("MET-03 : les libellés affichés ne couvrent pas tous les rôles.")
 
 
 _verifier_coherence_du_module()
@@ -156,15 +144,3 @@ def role_metier_connu(nom_interne: str) -> str | None:
     synchronisation entière (NFR-06).
     """
     return _NOM_INTERNE_VERS_ROLE.get(nom_interne)
-
-
-def libelle_affiche(role_metier: str) -> str:
-    """Libellé affiché dans HubSpot pour un rôle métier (colonne « Libellé affiché »)."""
-    try:
-        return _ROLE_VERS_LIBELLE_AFFICHE[role_metier]
-    except KeyError:
-        raise invalid_request(
-            f"Rôle métier inconnu : « {role_metier} ».",
-            role_metier=role_metier,
-            roles_attendus=list(_ROLE_VERS_LIBELLE_AFFICHE),
-        ) from None

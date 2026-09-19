@@ -1,9 +1,10 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
 **Délibérément minimal** : il ne crée que ce **sans quoi l'application ne fonctionne
-pas**, c'est-à-dire le référentiel des six types de documents (MET-04, MET-05). Aucune
-donnée de démonstration, aucune étude, aucun paramètre : une base d'exemple qui se
-réinstalle à chaque démarrage est une base qu'on n'ose plus nettoyer.
+pas** — le référentiel des six types de documents (MET-04, MET-05) et les deux paramètres
+applicatifs que le socle lit (ADM-02, MET-08). Aucune donnée de démonstration, aucune
+étude : une base d'exemple qui se réinstalle à chaque démarrage est une base qu'on n'ose
+plus nettoyer.
 
 Il ne **duplique pas** la liste des types : il rejoue la fonction *create-only* de la
 migration de données `0002_seed_types_document`. Il y a donc une seule définition du
@@ -22,9 +23,11 @@ import importlib.util
 import logging
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
+import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
 
@@ -55,6 +58,52 @@ def _charger_migration_seed() -> ModuleType:
     return module
 
 
+#: Paramètres applicatifs posés à l'initialisation (ADM-04).
+#:
+#: Deux, les seuls que le code lit (`services/parametres.py::_VALIDATEURS`) :
+#:
+#: - `documents.statut_import_defaut` porte le statut attribué aux documents importés, en
+#:   attendant le statut obligatoire à l'import (ADM-02, §8.2) ;
+#: - `seuil.fraicheur_heures` porte le seuil au-delà duquel un JSON d'étude est signalé
+#:   périmé (MET-08). 24 h est la valeur de repli du code
+#:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) : le seed rend le réglage visible
+#:   sans en changer l'effet.
+#:
+#: Les rendre paramétrables suppose qu'ils **existent** ; sans ce seed, la page Paramètres
+#: afficherait « Aucun paramètre enregistré » sur une base neuve et une valeur ne serait
+#: modifiable qu'en créant sa clé à la main (ADM-04 exige « modifier au moins un paramètre
+#: persisté »). Clés recopiées en littéral : le seed peut tourner hors de l'application, et
+#: `tests/test_seed.py` vérifie qu'elles restent celles de `services/parametres.py`.
+PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
+    ("documents.statut_import_defaut", "brouillon"),
+    ("seuil.fraicheur_heures", 24),
+)
+
+
+def appliquer_parametres(connexion: Connection) -> list[str]:
+    """Insère les paramètres manquants et rend la liste des clés créées.
+
+    *Create-only*, comme le référentiel des types : une valeur déjà réglée par un
+    administrateur n'est **jamais** réécrite par un redéploiement.
+    """
+    table = sa.table(
+        "parametres",
+        sa.column("cle", sa.Text),
+        sa.column("valeur", sa.JSON),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    existantes = {ligne[0] for ligne in connexion.execute(sa.select(table.c.cle)).fetchall()}
+    crees: list[str] = []
+    for cle, valeur in PARAMETRES_INITIAUX:
+        if cle in existantes:
+            continue
+        connexion.execute(
+            table.insert().values(cle=cle, valeur=valeur, updated_at=datetime.now(UTC))
+        )
+        crees.append(cle)
+    return crees
+
+
 def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     """Applique le seed sur une connexion ouverte et rend le détail de ce qui a été créé.
 
@@ -62,8 +111,10 @@ def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     portée par l'appelant, y compris depuis les tests sur SQLite en mémoire).
     """
     migration = _charger_migration_seed()
-    codes_crees = migration.appliquer_types_document(connexion)
-    return {"types_document_crees": codes_crees}
+    return {
+        "types_document_crees": migration.appliquer_types_document(connexion),
+        "parametres_crees": appliquer_parametres(connexion),
+    }
 
 
 def _moteur() -> Engine:
@@ -116,16 +167,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             transaction.commit()
 
-    crees = resultat["types_document_crees"]
-    if crees:
-        logger.info(
-            "seed : %d type(s) de document créé(s) : %s%s",
-            len(crees),
-            ", ".join(crees),
-            " (dry-run, annulé)" if arguments.dry_run else "",
-        )
-    else:
-        logger.info("seed : référentiel déjà complet, aucune écriture")
+    suffixe = " (dry-run, annulé)" if arguments.dry_run else ""
+    for libelle, cles in (
+        ("type(s) de document", resultat["types_document_crees"]),
+        ("paramètre(s)", resultat["parametres_crees"]),
+    ):
+        if cles:
+            logger.info("seed : %d %s créé(s) : %s%s", len(cles), libelle, ", ".join(cles), suffixe)
+    if not any(resultat.values()):
+        logger.info("seed : référentiel et paramètres déjà complets, aucune écriture")
     return 0
 
 

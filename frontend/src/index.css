@@ -9,10 +9,23 @@
  * ci-dessous est la SEULE occurrence de l'orange HubSpot dans tout le dépôt
  * front. C'est un critère d'acceptation (CHA-01, ARCHITECTURE.md §8) : toute
  * nuance dérivée (survol, fond doux) s'obtient par un utilitaire Tailwind
- * (`brightness`, `/10`…), JAMAIS par une seconde valeur hexadécimale.
+ * (`brightness`, `/10`…) ou par `color-mix()` sur `--color-accent`, JAMAIS par
+ * une seconde valeur hexadécimale.
+ *
+ * CONTRASTE (WCAG AA : 4,5:1 pour du texte) — l'orange est trop clair pour
+ * porter du texte blanc (2,6:1) ou pour servir lui-même de couleur de texte sur
+ * fond clair (2,6:1 sur blanc, 2,3:1 sur `accent/10`) :
+ *   • sur un fond `bg-accent`, le texte est `text-ink` (6,9:1 ; 6,3:1 au survol
+ *     `brightness-95`, 5,7:1 à l'appui `brightness-90`) ;
+ *   • un texte couleur d'accent utilise `text-accent-fort`, l'accent mêlé à
+ *     35 % de noir (6,5:1 sur `accent/10`, 7,1:1 sur blanc ; au moins 4,7:1
+ *     avec le repli sRGB que le build émet pour les navigateurs sans
+ *     `color-mix()`).
+ * `accent` reste réservé aux aplats, bordures et pastilles décoratives.
  * ------------------------------------------------------------------------- */
 @theme {
   --color-accent: #ff7a59;
+  --color-accent-fort: color-mix(in oklab, var(--color-accent) 65%, black);
 
   /* Neutres du thème clair */
   --color-canvas: #f6f7f9;
@@ -43,9 +56,11 @@
     margin: 0;
   }
 
-  /* Anneau de focus visible et homogène : accessibilité au clavier. */
+  /* Anneau de focus visible et homogène : accessibilité au clavier. Variante
+   * foncée : l'orange n'atteint que 2,6:1 sur blanc, sous les 3:1 exigés pour
+   * un indicateur non textuel. */
   :focus-visible {
-    @apply outline-accent outline-2 outline-offset-2;
+    @apply outline-accent-fort outline-2 outline-offset-2;
   }
 
   a {

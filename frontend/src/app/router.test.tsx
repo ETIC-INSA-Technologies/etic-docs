@@ -2,32 +2,20 @@
  * Test de fumée de l'arborescence de routes.
  *
  * Objectif : prouver que le squelette MONTE réellement — providers, data
- * router, contexte d'authentification, gardes — et que les deux invariants
+ * router, contexte d'authentification, barrières — et que les invariants
  * structurants tiennent :
  *   • aucun écran métier sans session (AUTH-01) ;
+ *   • aucun écran métier sans `eticdocs.manage` : les autres membres voient
+ *     leur page de profil, quelle que soit l'URL (AUTH-08) ;
  *   • le lien profond `/etudes/:id` (HUB-05) atteint bien sa page.
  * Un `tsc -b` vert ne dit rien de tout cela.
  */
-import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import { Outlet, RouterProvider, createMemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { creerQueryClient } from "../lib/queryClient";
-import { AuthProvider } from "../auth/AuthProvider";
-import { Layout } from "./Layout";
-import { ProtectedRoute } from "./ProtectedRoute";
-import { AuditPage } from "../pages/AuditPage";
-import { DocumentsPage } from "../pages/DocumentsPage";
-import { EtudeDetailPage } from "../pages/EtudeDetailPage";
-import { LoginPage } from "../pages/LoginPage";
+import { routes } from "../router";
+import { ETUDE, JSON_ETUDE, MEMBRE_MANAGE, reponseJson } from "../test/rendu";
 import type { Me } from "../types/api";
-
-function reponseJson(corps: unknown, status = 200): Response {
-  return new Response(JSON.stringify(corps), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
 
 /**
  * Simule l'API : `me` selon la session voulue, listes vides ailleurs.
@@ -40,10 +28,12 @@ function reponseJson(corps: unknown, status = 200): Response {
 const ROUTES_TABLEAU = ["/types-document", "/parametres"];
 
 function simulerApi(me: Me | null) {
+  const appels: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn((entree: RequestInfo | URL) => {
       const url = String(entree);
+      appels.push(url);
       if (url.includes("/auth/me")) {
         return Promise.resolve(
           me
@@ -51,56 +41,43 @@ function simulerApi(me: Me | null) {
             : reponseJson({ error: { code: "unauthenticated", message: "Non authentifié." } }, 401),
         );
       }
+      // Lien profond de la carte HubSpot : une vraie étude, pour que la page
+      // se rende jusqu'au bout plutôt que sur un simulacre de liste.
+      if (url.endsWith("/etudes/42/json")) return Promise.resolve(reponseJson(JSON_ETUDE));
+      if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
       }
       return Promise.resolve(reponseJson({ items: [], total: 0, limit: 25, offset: 0 }));
     }),
   );
+  return appels;
 }
 
-/** Reproduit l'imbrication réelle du routeur : Root → protégé → Layout → pages. */
+/** Monte les VRAIES routes de l'application (`src/router.tsx`) : Root → protégé →
+ *  accès admin → Layout → pages. `Root` crée son QueryClient au montage, donc un
+ *  cache neuf par test. */
 function rendreA(chemin: string) {
-  const routes = [
-    {
-      path: "/",
-      // Équivalent de `Root`, avec un QueryClient neuf par test pour qu'aucun
-      // cache ne fuite d'un cas à l'autre.
-      element: (
-        <QueryClientProvider client={creerQueryClient()}>
-          <AuthProvider>
-            <Outlet />
-          </AuthProvider>
-        </QueryClientProvider>
-      ),
-      children: [
-        { path: "login", element: <LoginPage /> },
-        {
-          element: <ProtectedRoute />,
-          children: [
-            {
-              element: <Layout />,
-              children: [
-                { path: "documents", element: <DocumentsPage /> },
-                { path: "etudes/:id", element: <EtudeDetailPage /> },
-                { path: "audit", element: <AuditPage /> },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  ];
   const router = createMemoryRouter(routes, { initialEntries: [chemin] });
   return render(<RouterProvider router={router} />);
 }
 
 // `origine` distingue la session SSO de l'admin d'une requête signée de la
 // carte HubSpot (AUTH-03) ; le champ est REQUIS au contrat.
-const MEMBRE_MANAGE: Me = {
-  membre_id: "m-1",
-  email: "tresorier@etic-insa.com",
-  permissions: ["eticdocs.read", "eticdocs.manage"],
+const MEMBRE_READ: Me = {
+  membre_id: "m-3",
+  email: "lecteur@etic-insa.com",
+  nom_affichage: "Dominique Lecture",
+  permissions: ["eticdocs.read"],
+  is_superadmin: false,
+  origine: "admin",
+};
+
+const MEMBRE_WRITE: Me = {
+  membre_id: "m-4",
+  email: "charge@etic-insa.com",
+  nom_affichage: "Alex Utilisation",
+  permissions: ["eticdocs.read", "eticdocs.write"],
   is_superadmin: false,
   origine: "admin",
 };
@@ -135,14 +112,43 @@ describe("arborescence de routes", () => {
     simulerApi(MEMBRE_MANAGE);
     rendreA("/etudes/42");
 
-    expect(await screen.findByText("Fraîcheur de la synchronisation")).toBeDefined();
+    expect(await screen.findByRole("tab", { name: "Contenu de l'étude" })).toBeDefined();
   });
 
-  it("annonce l'accès refusé plutôt qu'une page vide pour un compte sans droit", async () => {
-    simulerApi(MEMBRE_SANS_DROIT);
+  it("rend la page de profil à un read, sans navigation ni appel de données (AUTH-08)", async () => {
+    const appels = simulerApi(MEMBRE_READ);
+    // Le lien profond de la carte : un read qui le suit arrive sur son profil.
+    rendreA("/etudes/42");
+
+    expect(await screen.findByText("Dominique Lecture")).toBeDefined();
+    expect(screen.getByText("lecture (eticdocs.read)")).toBeDefined();
+    expect(screen.getByText(/se consultent depuis la fiche transaction HubSpot/)).toBeDefined();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resynchroniser depuis HubSpot" })).toBeNull();
+    // Aucune requête de données : seul le profil de session a été demandé.
+    expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
+  });
+
+  it("rend la page de profil à un write, orienté vers la carte (AUTH-08)", async () => {
+    const appels = simulerApi(MEMBRE_WRITE);
+    rendreA("/etudes/42");
+
+    expect(await screen.findByText("Alex Utilisation")).toBeDefined();
+    expect(screen.getByText("utilisation (eticdocs.write)")).toBeDefined();
+    expect(screen.getByText(/se créent, se resynchronisent et se consultent/)).toBeDefined();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(appels.every((url) => url.includes("/auth/me"))).toBe(true);
+  });
+
+  it("rend la page de profil à un membre sans droit, qui peut se déconnecter (AUTH-08)", async () => {
+    const appels = simulerApi(MEMBRE_SANS_DROIT);
     rendreA("/audit");
 
-    expect(await screen.findByText("Accès non autorisé")).toBeDefined();
+    expect(await screen.findByText("Aucun droit ETIC Docs n'est attribué à ce compte.")).toBeDefined();
+    expect(screen.queryByText(/fiche transaction HubSpot/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Se déconnecter" }));
+
+    await waitFor(() => expect(appels.some((url) => url.includes("/auth/logout"))).toBe(true));
   });
 
   it("garde la navigation visible sur une page consultée (la frontière n'a pas sauté)", async () => {
@@ -150,5 +156,16 @@ describe("arborescence de routes", () => {
     rendreA("/documents");
 
     await waitFor(() => expect(screen.getByText("Journal d'audit")).toBeDefined());
+  });
+
+  it("écrit le lien actif en accent foncé : l'orange seul n'atteint pas 4,5:1 sur son fond", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/documents");
+
+    const actif = await screen.findByRole("link", { name: "Documents" });
+    expect(actif.getAttribute("aria-current")).toBe("page");
+    const classes = actif.className.split(/\s+/);
+    expect(classes).toContain("text-accent-fort");
+    expect(classes).not.toContain("text-accent");
   });
 });

@@ -1,18 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import { PermissionGate } from "../auth/PermissionGate";
-import { RequirePermission } from "../auth/RequirePermission";
-import { PERMISSION_MANAGE, PERMISSION_READ } from "../auth/permissions";
-import { useAuth } from "../auth/context";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader, Donnee } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
+import { Onglets } from "../components/Onglets";
 import { PageHeader } from "../components/PageHeader";
-import { StubNotice } from "../components/StubNotice";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import { useEnregistrerEtudeJson, useEtude, useEtudeJson, useResynchroniserEtude } from "../hooks/useEtudes";
@@ -24,7 +20,9 @@ import {
   formaterNombre,
   formaterPourcentage,
 } from "../lib/format";
-import { libelleSource } from "../lib/libelles";
+import { erreursChamps } from "../lib/erreurs";
+import { numeroConventionCadre } from "../lib/etudes";
+import { useIncoherences } from "../hooks/useIncoherences";
 import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
 
 /**
@@ -34,27 +32,37 @@ import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
  * `ADMIN_BASE_URL/etudes/{id}`. Son chemin est un CONTRAT partagé avec
  * `hubspot-card/` et le backend (`ADMIN_BASE_URL`) — ne pas le renommer sans
  * mettre à jour ARCHITECTURE.md §9 et la carte dans le même commit.
+ *
+ * Deux onglets : la lecture (chiffres clés, phases, synthèse, colonne de
+ * synchronisation et de personnes) et l'éditeur JSON, tenu à l'écart de la
+ * lecture pour ne pas l'allonger de vingt lignes de texte brut.
  */
 export function EtudeDetailPage() {
-  return (
-    <RequirePermission anyOf={[PERMISSION_READ, PERMISSION_MANAGE]}>
-      <VueEtude />
-    </RequirePermission>
-  );
-}
-
-function VueEtude() {
   const { id = "" } = useParams();
   const etude = useEtude(id);
   const json = useEtudeJson(id);
+  const resync = useResynchroniserEtude(id);
 
   return (
     <>
+      <p className="mb-2 text-sm">
+        <Link to="/etudes">← Toutes les études</Link>
+      </p>
       <PageHeader
         titre={etude.data ? `Étude ${etude.data.numero}` : "Étude"}
+        badge={etude.data && <Badge>{etude.data.type_contrat_libelle}</Badge>}
         description={
           etude.data ? (
             <>
+              {etude.data.convention_cadre_id ? (
+                <>
+                  Rattachée à la{" "}
+                  <Link to={`/etudes/${etude.data.convention_cadre_id}`}>
+                    convention cadre {numeroConventionCadre(etude.data.numero)}
+                  </Link>{" "}
+                  ·{" "}
+                </>
+              ) : null}
               Transaction HubSpot <code>{etude.data.hubspot_deal_id}</code> · créée le{" "}
               {formaterDateHeure(etude.data.created_at)}
             </>
@@ -62,7 +70,19 @@ function VueEtude() {
             "JSON d'étude : source de vérité du suivi."
           )
         }
-        actions={<Link to="/etudes">← Toutes les études</Link>}
+        actions={
+          // MET-09 — pas de blocage côté écran quand une incohérence est ouverte :
+          // c'est justement la resynchronisation qui la lève une fois la
+          // transaction corrigée dans HubSpot.
+          <Button
+            variante="primaire"
+            taille="sm"
+            occupe={resync.isPending}
+            onClick={() => resync.mutate()}
+          >
+            Resynchroniser depuis HubSpot
+          </Button>
+        }
       />
 
       {etude.error && (
@@ -71,138 +91,217 @@ function VueEtude() {
         </div>
       )}
 
-      <div className="space-y-4">
-        <Fraicheur id={id} json={json.data} />
+      {/* Un renommage de la transaction revient en conflit explicite (le numéro
+          n'est jamais réattribué automatiquement) et s'affiche tel quel. Le retour
+          vit hors des onglets pour rester visible depuis l'un comme l'autre ; ce
+          que la resynchronisation laisse intact est rappelé sous « Synchronisation ». */}
+      {resync.error ? (
+        <div className="mb-4">
+          <ErrorState erreur={resync.error} compact />
+        </div>
+      ) : resync.isSuccess ? (
+        <p className="mb-4 text-sm text-ok">
+          Synchronisation effectuée : montants, dates et personnes sont à jour.
+        </p>
+      ) : null}
 
-        <EtatRequete
-          chargement={json.isPending}
-          erreur={json.error}
-          vide={!json.data}
-          onReessayer={() => void json.refetch()}
-          titreVide="Aucun JSON d'étude"
-          descriptionVide="Cette étude n'a pas encore de JSON de suivi. Une resynchronisation depuis HubSpot l'initialisera."
-          lignesSquelette={5}
-        >
-          {json.data && (
-            <>
-              <SyntheseLecture payload={json.data.payload} />
-              <ChampsCalcules payload={json.data.payload} />
-              <Personnes payload={json.data.payload} />
-              <EditeurJson id={id} json={json.data} />
-            </>
-          )}
-        </EtatRequete>
-      </div>
+      <IncoherencesEtude id={id} />
+
+      <EtatRequete
+        chargement={json.isPending}
+        erreur={json.error}
+        vide={!json.data}
+        onReessayer={() => void json.refetch()}
+        titreVide="Aucun JSON d'étude"
+        descriptionVide="Cette étude n'a pas encore de JSON de suivi. Une resynchronisation depuis HubSpot l'initialisera."
+        lignesSquelette={5}
+      >
+        {json.data && (
+          <Onglets
+            libelle="Vues de l'étude"
+            onglets={[
+              { libelle: "Contenu de l'étude", contenu: <ContenuEtude json={json.data} /> },
+              // Monté même masqué : la retenue de navigation reste armée.
+              { libelle: "JSON d'étude", contenu: <EditeurJson id={id} json={json.data} /> },
+            ]}
+          />
+        )}
+      </EtatRequete>
     </>
   );
 }
 
-/* -- Fraîcheur et resynchronisation (MET-08, MET-09) ---------------------- */
+/* -- Incohérences avec la transaction (§5.1.1) ----------------------------- */
 
-function Fraicheur({ id, json }: { id: string; json: EtudeJson | undefined }) {
-  const resync = useResynchroniserEtude(id);
+/**
+ * Bandeau des incohérences OUVERTES de l'étude. Aucune action ici : la
+ * correction se fait dans HubSpot, et l'incohérence se lève d'elle-même à la
+ * resynchronisation suivante.
+ */
+function IncoherencesEtude({ id }: { id: string }) {
+  const incoherences = useIncoherences({ etude: Number(id), ouvertes_seulement: true });
+  const ouvertes = incoherences.data?.items ?? [];
+  if (ouvertes.length === 0) return null;
 
+  return (
+    <div role="alert" className="mb-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
+      <p className="text-sm font-semibold text-danger">
+        Étude incohérente avec sa transaction HubSpot
+      </p>
+      <ul className="mt-1 space-y-1 text-sm text-ink">
+        {ouvertes.map((incoherence) => (
+          <li key={incoherence.id}>
+            <span className="font-medium">
+              {incoherence.nature_libelle} :
+            </span>{" "}
+            {incoherence.message}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">
+        La resynchronisation reste bloquée tant que la transaction n'est pas corrigée dans HubSpot.
+      </p>
+    </div>
+  );
+}
+
+/* -- Onglet « Contenu de l'étude » ---------------------------------------- */
+
+function ContenuEtude({ json }: { json: EtudeJson }) {
+  const { payload } = json;
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
+      <div className="min-w-0 space-y-4">
+        <ChiffresCles payload={payload} />
+        <Phases payload={payload} />
+        <Synthese payload={payload} />
+        <LivrablesEtElements payload={payload} />
+      </div>
+      <div className="min-w-0 space-y-4">
+        <Fraicheur json={json} />
+        <Transaction payload={payload} />
+        <Taux payload={payload} />
+        <Personnes payload={payload} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Montant de la transaction (HubSpot) à côté du prix total (calculé depuis les
+ * phases) : ce sont deux chiffres distincts, et un devis sans phases afficherait
+ * 0 € seul — lu comme le montant de l'étude alors que HubSpot en porte un autre.
+ */
+function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
+  return (
+    <Card>
+      <dl className="grid gap-4 px-4 py-4 sm:grid-cols-3 [&_dd]:text-xl [&_dd]:font-semibold">
+        <Donnee libelle="Montant de la transaction" indice="HubSpot — frais inclus">
+          {formaterEuros(payload.transaction?.montant)}
+        </Donnee>
+        <Donnee libelle="Prix total des phases" indice="calculé — somme des prix de phases">
+          {formaterEuros(payload.totaux?.prix_total)}
+        </Donnee>
+        <Donnee libelle="Nombre total de JEH" indice="calculé — somme des JEH des phases">
+          {formaterNombre(payload.totaux?.nb_jeh_total)}
+        </Donnee>
+      </dl>
+    </Card>
+  );
+}
+
+/** Colonne chiffrée : alignée à droite sur toute sa hauteur (en-tête, lignes, total). */
+const NUMERIQUE = "text-right tabular-nums whitespace-nowrap";
+
+/**
+ * MET-06 — les champs calculés (prix de phase, prix total, nombre total de
+ * JEH) ne sont JAMAIS saisis : le backend les recalcule à chaque écriture et
+ * ignore toute valeur fournie. L'admin les présente donc en LECTURE SEULE, en
+ * le disant explicitement — sans quoi un utilisateur croirait les piloter.
+ */
+function Phases({ payload }: { payload: EtudeJsonPayload }) {
+  const phases = payload.phases ?? [];
   return (
     <Card>
       <CardHeader
-        titre="Fraîcheur de la synchronisation"
-        description="Date et provenance de la dernière écriture du JSON d'étude."
-        actions={
-          <PermissionGate
-            anyOf={[PERMISSION_MANAGE]}
-            sinon={<span className="text-xs text-muted">Resynchronisation réservée à manage.</span>}
-          >
-            <Button
-              variante="primaire"
-              taille="sm"
-              occupe={resync.isPending}
-              onClick={() => resync.mutate()}
-            >
-              Resynchroniser depuis HubSpot
-            </Button>
-          </PermissionGate>
-        }
+        titre="Phases"
+        description="Le prix de phase et les totaux sont recalculés par le serveur à chaque écriture."
+        actions={<Badge ton="neutre">Lecture seule</Badge>}
       />
-      <CardBody className="space-y-4">
-        {/* MET-08 — `sync_at` et `sync_source` vivent dans le bloc `fraicheur`
-            du contrat, pas à la racine du JSON d'étude ; ce bloc porte en plus
-            le verdict de péremption MET-10, calculé par le serveur (seuil
-            configurable) plutôt que redevine ici. */}
-        <dl className="grid gap-4 sm:grid-cols-3">
-          <Donnee
-            libelle="Dernière synchronisation"
-            indice={depuis(json?.fraicheur.sync_at)}
-          >
-            {formaterDateHeure(json?.fraicheur.sync_at)}
-          </Donnee>
-          <Donnee libelle="Provenance">
-            {json ? (
-              <Badge ton={json.fraicheur.sync_source === "hubspot" ? "accent" : "info"}>
-                {libelleSource(json.fraicheur.sync_source)}
-              </Badge>
-            ) : (
-              "—"
-            )}
-          </Donnee>
-          <Donnee libelle="État" indice="seuil de péremption défini côté serveur">
-            {json ? (
-              <Badge ton={json.fraicheur.perimee ? "warn" : "ok"}>
-                {json.fraicheur.perimee ? "Périmée" : "À jour"}
-              </Badge>
-            ) : (
-              "—"
-            )}
-          </Donnee>
-          <Donnee libelle="Version du schéma">
-            {formaterNombre(json?.schema_version)}
-          </Donnee>
-        </dl>
 
-        {/* Le bouton ci-dessus appelle réellement l'API ; tant que le service
-            est stubbé il revient en 501 et l'erreur est présentée comme une
-            fonctionnalité à venir — jamais un échec silencieux. */}
-        {resync.error && <ErrorState erreur={resync.error} compact />}
-        {!resync.error && (
-          /* TODO(Lot 1 — MET-09, §15.5) : répartition champ par champ HubSpot / saisie. */
-          <StubNotice titre="Resynchronisation à venir">
-            La resynchronisation du JSON d'étude depuis HubSpot n'est pas encore ouverte. Le
-            bouton reste actif et affiche la réponse du serveur telle quelle : il ne prétend
-            jamais avoir synchronisé quoi que ce soit.
-          </StubNotice>
-        )}
-        {resync.isSuccess && (
-          <p className="text-sm text-ok">Synchronisation effectuée : la fraîcheur est à jour.</p>
-        )}
+      {phases.length === 0 ? (
+        <p className="px-4 py-4 text-sm text-muted">Aucune phase renseignée.</p>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>#</Th>
+              <Th>Titre</Th>
+              <Th className={NUMERIQUE}>Nb JEH</Th>
+              <Th className={NUMERIQUE}>Prix JEH</Th>
+              <Th className={NUMERIQUE}>Prix de phase</Th>
+              <Th>Période</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {phases.map((phase, index) => (
+              <Tr key={phase.numero ?? index}>
+                <Td className="font-mono">{formaterNombre(phase.numero)}</Td>
+                <Td className="font-medium text-ink">{phase.titre || "—"}</Td>
+                <Td className={NUMERIQUE}>{formaterNombre(phase.nb_jeh)}</Td>
+                <Td className={NUMERIQUE}>{formaterEuros(phase.prix_jeh)}</Td>
+                <Td className={`bg-canvas/60 font-medium ${NUMERIQUE}`}>
+                  {formaterEuros(phase.prix_phase)}
+                </Td>
+                <Td className="whitespace-nowrap text-muted">
+                  {phase.date_debut || phase.date_fin
+                    ? `${formaterDate(phase.date_debut)} → ${formaterDate(phase.date_fin)}`
+                    : "—"}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+          {/* Dernière ligne de la carte : pas de filet sous le total. */}
+          <tfoot className="font-semibold text-ink [&_td]:border-b-0">
+            <tr>
+              <Td />
+              <Td>Total</Td>
+              <Td className={NUMERIQUE}>{formaterNombre(payload.totaux?.nb_jeh_total)}</Td>
+              <Td />
+              <Td className={`bg-canvas/60 ${NUMERIQUE}`}>
+                {formaterEuros(payload.totaux?.prix_total)}
+              </Td>
+              <Td />
+            </tr>
+          </tfoot>
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+function Synthese({ payload }: { payload: EtudeJsonPayload }) {
+  return (
+    <Card>
+      <CardHeader titre="Synthèse" />
+      <CardBody>
+        <dl className="max-w-prose space-y-4 text-pretty">
+          <Donnee libelle="Description">{payload.synthese?.description || "—"}</Donnee>
+          <Donnee libelle="Objectifs de l'étude">{payload.synthese?.objectifs || "—"}</Donnee>
+          <Donnee libelle="Limites de l'étude">{payload.synthese?.limites || "—"}</Donnee>
+        </dl>
       </CardBody>
     </Card>
   );
 }
 
-/* -- Vues en lecture seule ------------------------------------------------ */
-
-function SyntheseLecture({ payload }: { payload: EtudeJsonPayload }) {
+function LivrablesEtElements({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
-      <CardHeader titre="Synthèse, dates et taux" description="Bloc synthèse du JSON d'étude." />
-      <CardBody>
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <Donnee libelle="Description">{payload.synthese?.description || "—"}</Donnee>
-          <Donnee libelle="Objectifs de l'étude">{payload.synthese?.objectifs || "—"}</Donnee>
-          <Donnee libelle="Limites de l'étude">{payload.synthese?.limites || "—"}</Donnee>
-          <Donnee libelle="Date de signature">{formaterDate(payload.dates?.signature)}</Donnee>
-          <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
-          <Donnee libelle="Taux de frais de gestion">
-            {formaterPourcentage(payload.taux?.frais_gestion)}
-          </Donnee>
-          <Donnee libelle="Taux d'éco-participation">
-            {formaterPourcentage(payload.taux?.eco_participation)}
-          </Donnee>
-        </dl>
-
-        <div className="mt-6 grid gap-6 md:grid-cols-2">
-          <ListeElements titre="Livrables" elements={payload.livrables} />
-          <ListeElements titre="Éléments à fournir par le client" elements={payload.elements_client} />
-        </div>
+      <CardHeader titre="Livrables et éléments à fournir" />
+      <CardBody className="grid gap-6 md:grid-cols-2">
+        <ListeElements titre="Livrables" elements={payload.livrables} />
+        <ListeElements titre="Éléments à fournir par le client" elements={payload.elements_client} />
       </CardBody>
     </Card>
   );
@@ -234,60 +333,76 @@ function ListeElements({
   );
 }
 
-/**
- * MET-06 — les champs calculés (prix de phase, prix total, nombre total de
- * JEH) ne sont JAMAIS saisis : le backend les recalcule à chaque écriture et
- * ignore toute valeur fournie. L'admin les présente donc en LECTURE SEULE, en
- * le disant explicitement — sans quoi un utilisateur croirait les piloter.
- */
-function ChampsCalcules({ payload }: { payload: EtudeJsonPayload }) {
-  const phases = payload.phases ?? [];
+/* -- Colonne latérale ----------------------------------------------------- */
+
+/** MET-08, ADM-05 — fraîcheur du JSON d'étude. La resynchronisation elle-même
+ *  se déclenche depuis l'en-tête de page. */
+function Fraicheur({ json }: { json: EtudeJson }) {
   return (
     <Card>
-      <CardHeader
-        titre="Phases et totaux"
-        description="Les champs marqués « calculé » sont recalculés par le serveur à chaque écriture. Toute valeur saisie pour eux est ignorée."
-        actions={<Badge ton="neutre">Lecture seule</Badge>}
-      />
-      <dl className="grid gap-4 px-4 py-4 sm:grid-cols-2">
-        <Donnee libelle="Prix total" indice="calculé — somme des prix de phases">
-          {formaterEuros(payload.totaux?.prix_total)}
+      <CardHeader titre="Synchronisation" />
+      {/* MET-08 — `sync_at` et `sync_source` vivent dans le bloc `fraicheur`
+          du contrat, pas à la racine du JSON d'étude ; ce bloc porte en plus
+          le verdict « périmée », simple affichage de la fraîcheur (MET-08),
+          calculé par le serveur (seuil configurable) plutôt que redeviné ici. */}
+      <dl className="grid grid-cols-2 gap-4 px-4 py-4">
+        <div className="col-span-2">
+          <Donnee libelle="Dernière synchronisation" indice={depuis(json.fraicheur.sync_at)}>
+            {formaterDateHeure(json.fraicheur.sync_at)}
+          </Donnee>
+        </div>
+        <Donnee libelle="Provenance">
+          <Badge ton={json.fraicheur.sync_source === "hubspot" ? "accent" : "info"}>
+            {json.fraicheur.sync_source_libelle}
+          </Badge>
         </Donnee>
-        <Donnee libelle="Nombre total de JEH" indice="calculé — somme des JEH des phases">
-          {formaterNombre(payload.totaux?.nb_jeh_total)}
+        <Donnee libelle="État">
+          <Badge ton={json.fraicheur.perimee ? "warn" : "ok"}>
+            {json.fraicheur.perimee ? "Périmée" : "À jour"}
+          </Badge>
+        </Donnee>
+        <Donnee libelle="Version du schéma">{formaterNombre(json.schema_version)}</Donnee>
+      </dl>
+      <p className="border-t border-line px-4 py-3 text-xs text-muted">
+        La resynchronisation met à jour l'identité de l'étude, les montants, les dates et les
+        personnes. Phases, livrables, synthèse et taux saisis ici ne sont pas modifiés.
+      </p>
+    </Card>
+  );
+}
+
+/** Montants et dates recopiés de la transaction : ils se corrigent dans HubSpot. */
+function Transaction({ payload }: { payload: EtudeJsonPayload }) {
+  return (
+    <Card>
+      <CardHeader titre="Transaction" actions={<Badge ton="accent">HubSpot</Badge>} />
+      <dl className="grid grid-cols-2 gap-4 px-4 py-4">
+        <Donnee libelle="Frais de gestion facturés">
+          {formaterEuros(payload.transaction?.montant_frais_gestion)}
+        </Donnee>
+        <Donnee libelle="Éco-participation facturée">
+          {formaterEuros(payload.transaction?.montant_eco_participation)}
+        </Donnee>
+        <Donnee libelle="Date de signature">{formaterDate(payload.dates?.signature)}</Donnee>
+        <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
+      </dl>
+      <p className="border-t border-line px-4 py-3 text-xs text-muted">
+        Recopiés depuis la transaction à chaque synchronisation : ils se corrigent dans HubSpot.
+      </p>
+    </Card>
+  );
+}
+
+function Taux({ payload }: { payload: EtudeJsonPayload }) {
+  return (
+    <Card>
+      <CardHeader titre="Taux" />
+      <dl className="grid grid-cols-2 gap-4 px-4 py-4">
+        <Donnee libelle="Frais de gestion">{formaterPourcentage(payload.taux?.frais_gestion)}</Donnee>
+        <Donnee libelle="Éco-participation">
+          {formaterPourcentage(payload.taux?.eco_participation)}
         </Donnee>
       </dl>
-
-      {phases.length === 0 ? (
-        <p className="px-4 pb-4 text-sm text-muted">Aucune phase renseignée.</p>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>#</Th>
-              <Th>Titre</Th>
-              <Th>Nb JEH</Th>
-              <Th>Prix JEH</Th>
-              <Th>Prix de phase (calculé)</Th>
-              <Th>Début</Th>
-              <Th>Fin</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {phases.map((phase, index) => (
-              <Tr key={phase.numero ?? index}>
-                <Td className="font-mono">{formaterNombre(phase.numero)}</Td>
-                <Td className="font-medium text-ink">{phase.titre || "—"}</Td>
-                <Td>{formaterNombre(phase.nb_jeh)}</Td>
-                <Td>{formaterEuros(phase.prix_jeh)}</Td>
-                <Td className="bg-canvas/60 font-medium">{formaterEuros(phase.prix_phase)}</Td>
-                <Td className="text-muted">{formaterDate(phase.date_debut)}</Td>
-                <Td className="text-muted">{formaterDate(phase.date_fin)}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
     </Card>
   );
 }
@@ -305,7 +420,7 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
         titre="Personnes"
         description="Identifiants de contacts HubSpot uniquement : aucune donnée personnelle du CRM n'est recopiée dans ETIC Docs."
       />
-      <CardBody className="grid gap-6 md:grid-cols-2">
+      <CardBody className="space-y-4">
         {(
           [
             ["Intervenants", intervenants],
@@ -336,18 +451,47 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
 
 /* -- Édition contrôlée (ADM-05, MET-07) ----------------------------------- */
 
+/* TODO(Lot 2 — MET-17, §5.4) : édition libre de TOUT bloc, y compris ceux de
+   provenance HubSpot que le serveur réécrit encore, après une confirmation
+   légère qui annonce les incohérences que la modification créerait. */
+
+/**
+ * Chemins des feuilles qui diffèrent entre deux valeurs JSON
+ * (`etude.type_contrat`, `phases.0.titre`). Comparaison structurelle : une
+ * égalité de référence court-circuite la descente, ce que le partage de
+ * structure de react-query rend fréquent.
+ */
+function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
+  if (Object.is(a, b)) return [];
+
+  const estObjet = (valeur: unknown) => valeur !== null && typeof valeur === "object";
+  if (!estObjet(a) || !estObjet(b) || Array.isArray(a) !== Array.isArray(b)) {
+    // Feuille, ou changement de forme : on s'arrête là plutôt que d'énumérer
+    // tout un sous-arbre remplacé. `?? null` : le serveur renvoie CHAQUE champ
+    // optionnel à `null`, donc supprimer une ligne `"objectifs": null` n'est pas
+    // une modification — sans cette normalisation, l'éditeur la signalerait comme
+    // une saisie refusée.
+    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+      ? []
+      : [prefixe || "(racine)"];
+  }
+
+  const objetA = a as Record<string, unknown>;
+  const objetB = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(objetA), ...Object.keys(objetB)])].flatMap((cle) =>
+    cheminsDivergents(objetA[cle], objetB[cle], prefixe ? `${prefixe}.${cle}` : cle),
+  );
+}
+
 function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
-  const { hasPermission } = useAuth();
-  const peutEditer = hasPermission(PERMISSION_MANAGE);
   const enregistrement = useEnregistrerEtudeJson(id);
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
-  const [texte, setTexte] = useState(texteInitial);
-
-  // Le serveur a renvoyé une nouvelle version (recalcul MET-06, resynchro) :
-  // on réaligne l'éditeur, sinon l'utilisateur continuerait d'éditer une
-  // version périmée sans le savoir.
-  useEffect(() => setTexte(texteInitial), [texteInitial]);
+  // `null` tant que rien n'est saisi : l'éditeur montre alors la version du serveur, et
+  // suit d'elle-même une nouvelle version (recalcul MET-06, resynchronisation). Une
+  // saisie en cours, elle, n'est jamais écrasée.
+  const [saisie, setSaisie] = useState<string | null>(null);
+  const texte = saisie ?? texteInitial;
 
   const modifie = texte !== texteInitial;
   useBlocageNavigation(
@@ -371,40 +515,62 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     }
   }, [texte, modifie]);
 
+  // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que
+  // l'utilisateur a saisi de ce que le serveur a réécrit tout seul.
+  const avantEnvoi = useRef<unknown>(null);
+
   function enregistrer() {
     if (erreurLocale) return;
-    enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>);
+    avantEnvoi.current = json.payload;
+    // Enregistrée, la saisie laisse la place à la version renvoyée par le serveur.
+    enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>, {
+      onSuccess: () => setSaisie(null),
+    });
   }
+
+  /**
+   * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus :
+   * bloc `etude` (MET-13), métadonnées de synchronisation (MET-08), version de
+   * schéma et champs calculés (MET-06). Sans ce retour, l'enregistrement réussit
+   * et la saisie disparaît sans un mot — l'édition passe pour cassée.
+   *
+   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » :
+   * `sync.updated_at` change à CHAQUE écriture, et le recalcul d'un `prix_phase`
+   * consécutif à un `nb_jeh` saisi n'est pas une saisie refusée.
+   */
+  const champsReecrits = useMemo(() => {
+    const envoye = enregistrement.variables;
+    const renvoye = enregistrement.data?.payload;
+    if (!enregistrement.isSuccess || !envoye || !renvoye || avantEnvoi.current === null) return [];
+    const saisis = new Set(cheminsDivergents(avantEnvoi.current, envoye));
+    return cheminsDivergents(envoye, renvoye).filter((chemin) => saisis.has(chemin));
+  }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data]);
 
   return (
     <Card>
       <CardHeader
         titre="Édition contrôlée du JSON"
-        description="La saisie est validée par le serveur ; les champs calculés qui lui sont envoyés sont ignorés puis recalculés."
+        description="La saisie est validée par le serveur. Les blocs « etude », « transaction » et « dates », les métadonnées de synchronisation, la version de schéma et les champs calculés sont réécrits par le serveur : les modifier ici n'a aucun effet."
         actions={
-          peutEditer ? (
-            <div className="flex gap-2">
-              <Button
-                taille="sm"
-                variante="secondaire"
-                disabled={!modifie || enregistrement.isPending}
-                onClick={() => setTexte(texteInitial)}
-              >
-                Annuler les modifications
-              </Button>
-              <Button
-                taille="sm"
-                variante="primaire"
-                disabled={!modifie || erreurLocale !== null}
-                occupe={enregistrement.isPending}
-                onClick={enregistrer}
-              >
-                Enregistrer
-              </Button>
-            </div>
-          ) : (
-            <Badge ton="neutre">Lecture seule — droit manage requis</Badge>
-          )
+          <div className="flex gap-2">
+            <Button
+              taille="sm"
+              variante="secondaire"
+              disabled={!modifie || enregistrement.isPending}
+              onClick={() => setSaisie(null)}
+            >
+              Annuler les modifications
+            </Button>
+            <Button
+              taille="sm"
+              variante="primaire"
+              disabled={!modifie || erreurLocale !== null}
+              occupe={enregistrement.isPending}
+              onClick={enregistrer}
+            >
+              Enregistrer
+            </Button>
+          </div>
         }
       />
       <CardBody className="space-y-3">
@@ -412,9 +578,8 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           value={texte}
           rows={22}
           spellCheck={false}
-          readOnly={!peutEditer}
           aria-label="JSON d'étude"
-          onChange={(e) => setTexte(e.target.value)}
+          onChange={(e) => setSaisie(e.target.value)}
         />
 
         {erreurLocale && (
@@ -425,10 +590,35 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 
         {enregistrement.error && <RejetValidation erreur={enregistrement.error} />}
 
-        {enregistrement.isSuccess && !modifie && (
+        {enregistrement.isSuccess && !modifie && champsReecrits.length === 0 && (
           <p className="text-sm text-ok">
             JSON enregistré, revalidé et recalculé par le serveur. L'action est journalisée.
           </p>
+        )}
+
+        {/* L'enregistrement a bien eu lieu — mais une partie de la saisie n'a pas
+            été retenue, et c'est précisément ce que l'éditeur doit dire. */}
+        {enregistrement.isSuccess && !modifie && champsReecrits.length > 0 && (
+          <div role="status" className="rounded-md border border-warn/30 bg-warn/5 px-4 py-3">
+            <p className="text-sm text-ink">
+              JSON enregistré, mais la saisie de ces champs n'a pas été retenue telle quelle :
+            </p>
+            <ul className="mt-2 space-y-0.5 font-mono text-xs text-ink">
+              {champsReecrits.map((chemin) => (
+                <li key={chemin}>{chemin}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-muted">
+              Le bloc <code>etude</code> appartient à la transaction HubSpot : il se corrige
+              dans HubSpot, puis en appliquant la correction proposée sur la carte HubSpot de
+              la transaction — la resynchronisation, elle, refuse une étude qui ne correspond
+              plus à la sienne. Les blocs <code>transaction</code> et <code>dates</code> se
+              corrigent aussi dans HubSpot, puis se resynchronisent. Les métadonnées <code>sync</code> et <code>schema_version</code>{" "}
+              sont posées à chaque écriture, et <code>prix_phase</code>, <code>prix_total</code>{" "}
+              et <code>nb_jeh_total</code> sont recalculés depuis <code>nb_jeh</code> et{" "}
+              <code>prix_jeh</code>.
+            </p>
+          </div>
         )}
 
         {modifie && !erreurLocale && (
@@ -444,23 +634,19 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 /** Rendu explicite d'un refus de validation (MET-07) : le message générique ne
  *  suffit pas, l'utilisateur doit savoir QUEL champ est en cause. */
 function RejetValidation({ erreur }: { erreur: unknown }) {
-  const details =
-    erreur instanceof ApiError && erreur.code === "json_schema_invalid" ? erreur.details : null;
-  const entrees = Array.isArray(details?.["errors"]) ? (details["errors"] as unknown[]) : null;
+  const champs =
+    erreur instanceof ApiError && erreur.code === "json_schema_invalid" ? erreursChamps(erreur) : [];
 
   return (
     <div className="space-y-2">
       <ErrorState erreur={erreur} compact />
-      {entrees && entrees.length > 0 && (
+      {champs.length > 0 && (
         <ul className="rounded-md border border-danger/30 bg-danger/5 px-4 py-3 text-sm">
-          {entrees.map((entree, index) => {
-            const detail = entree as { loc?: unknown[]; msg?: string; type?: string };
-            return (
-              <li key={index} className="font-mono text-xs text-ink">
-                {(detail.loc ?? []).join(".") || "(racine)"} — {detail.msg ?? detail.type ?? "invalide"}
-              </li>
-            );
-          })}
+          {champs.map((champ, index) => (
+            <li key={index} className="font-mono text-xs text-ink">
+              {champ.chemin || "(racine)"} — {champ.msg ?? champ.type ?? "invalide"}
+            </li>
+          ))}
         </ul>
       )}
     </div>

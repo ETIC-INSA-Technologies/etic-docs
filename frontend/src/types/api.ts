@@ -37,6 +37,9 @@ export type OkResponse = S["OkResponse"];
  */
 export type Paginated<T> = Omit<S["Paginated_EtudeOut_"], "items"> & { items: T[] };
 
+/** Sens d'un tri de liste (`?sens=`), commun à toutes les listes paginées. */
+export type SensTri = NonNullable<ParamsEtudes["sens"]>;
+
 /* -- Authentification ----------------------------------------------------- */
 
 export type Me = S["MeOut"];
@@ -50,21 +53,35 @@ export type EtudeJson = S["EtudeJsonOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07). */
 export type EtudeJsonPayload = S["EtudeJsonV1"];
 export type EtudeJsonEcriture = S["EtudeJsonIn"];
-/** Fraîcheur de la dernière écriture (MET-08, MET-10) — porte `sync_at`/`sync_source`. */
-export type Fraicheur = S["FraicheurOut"];
-export type SyncSource = Fraicheur["sync_source"];
 /** Livrables et éléments à fournir par le client : deux types DISTINCTS au
  *  contrat (sémantiques opposées), une seule forme d'affichage. */
 export type ElementEtude = S["Livrable"] | S["ElementClient"];
-export type ContexteEtude = S["ContexteEtude"];
 export type ParamsEtudes = Query<"lister_etudes_api_v1_etudes_get">;
+/** Colonnes triables de la liste des études (`?tri=`), telles que le serveur les accepte. */
+export type TriEtudes = NonNullable<ParamsEtudes["tri"]>;
+/** CE (convention d'étude), CC (convention cadre), BC (bon de commande) — cahier §5.1.1. */
+export type TypeContrat = Etude["type_contrat"];
+export type EtudeCreation = S["TransactionHubSpotIn"];
+/** Intervenants cités par les JSON d'étude, nommés depuis HubSpot : options du filtre
+ *  `intervenant` de la liste des études. */
+export type IntervenantsConnus = S["IntervenantsConnus"];
+export type IntervenantConnu = S["IntervenantConnu"];
+
+/* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
+
+export type Incoherence = S["IncoherenceOut"];
+export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
+export type TriIncoherences = NonNullable<ParamsIncoherences["tri"]>;
 
 /* -- Documents ------------------------------------------------------------ */
 
-export type Document = S["DocumentOut"];
+/** Document tel que le sert l'explorateur : porte les statuts atteignables depuis le sien,
+ *  calculés par la machine à états du serveur — l'interface ne la recopie pas. */
+export type Document = S["DocumentGestionOut"];
 export type StatutDocument = Document["statut"];
 export type DocumentStatutEcriture = S["DocumentStatutIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
+export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
 
 /* -- Référentiel ---------------------------------------------------------- */
 
@@ -74,11 +91,15 @@ export type RoleDestinataire = TypeDocument["role_destinataire"];
 export type TypeDocumentCreation = S["TypeDocumentCreationIn"];
 export type TypeDocumentMaj = S["TypeDocumentMajIn"];
 export type Balise = S["BaliseOut"];
+export type BaliseEcriture = S["BaliseIn"];
+export type BalisesRemplacement = S["BalisesRemplacementIn"];
 export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get">;
 
 /* -- Paramètres et audit -------------------------------------------------- */
 
 export type Parametre = S["ParametreOut"];
 export type ParametreEcriture = S["ParametreMajIn"];
+export type ParametreCreation = S["ParametreCreationIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
+export type TriAudit = NonNullable<ParamsAudit["tri"]>;

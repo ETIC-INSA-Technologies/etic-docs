@@ -19,10 +19,7 @@ import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
-  type DocumentsCarte,
   type EnveloppeErreur,
-  type LiageCarte,
-  type ResultatResynchronisation,
 } from './types.ts';
 
 /**
@@ -51,6 +48,31 @@ export class ErreurApi extends Error {
 
 /** Timeout par requete. `hubspot.fetch` plafonne a 120 000 ms ; le defaut du SDK est 15 000 ms. */
 const TIMEOUT_MS = 15_000;
+
+/**
+ * Au-dela de cette duree, un appel est journalise comme lent, avec le chronometrage du serveur
+ * (`Server-Timing`) et son `X-Request-ID`. L'ecart entre la duree vue ici et le `total` du
+ * serveur est le cout du relais HubSpot : c'est ce qui permet de savoir ou chercher.
+ */
+const SEUIL_APPEL_LENT_MS = 1_500;
+
+function journaliserSiLent(
+  methode: Methode,
+  chemin: string,
+  debut: number,
+  reponse: Response,
+): void {
+  const duree = Date.now() - debut;
+  if (duree < SEUIL_APPEL_LENT_MS) {
+    return;
+  }
+  // Lecture defensive : rien ne garantit que le relais HubSpot transmette ces en-tetes.
+  const serveur = reponse.headers?.get?.('server-timing') ?? 'non transmis';
+  const correlation = reponse.headers?.get?.('x-request-id') ?? 'non transmis';
+  logger.warn(
+    `[ETIC Docs] ${methode} ${chemin} lent : ${duree} ms vus par la carte ; serveur : ${serveur} ; requete ${correlation}`,
+  );
+}
 
 type Methode = 'GET' | 'POST';
 
@@ -107,20 +129,23 @@ async function appeler<T>(
   const { methode = 'GET', corps, parametres } = options;
 
   let reponse: Response;
+  const debut = Date.now();
   try {
     reponse = await hubspot.fetch(construireUrl(chemin, parametres), {
       method: methode,
       timeout: TIMEOUT_MS,
       ...(corps ? { body: corps } : {}),
     });
+    journaliserSiLent(methode, chemin, debut, reponse);
   } catch (cause) {
     // Echec avant meme d'obtenir une reponse : timeout, URL absente de `permittedUrls.fetch`,
     // indisponibilite du proxy. Traite comme une indisponibilite de service (NFR-06).
     //
-    // Trace via le `logger` du SDK : l'utilisateur voit un message lisible, l'administrateur
-    // retrouve la cause technique dans la fiche de l'app privee
-    // (app.hubspot.com/private-apps/{portalId}/{appId}). Sans cette trace, une URL absente de
-    // `permittedUrls.fetch` et une panne du backend sont indiscernables cote support.
+    // La cause technique (message de `hubspot.fetch`, en anglais et parfois porteur de l'URL)
+    // ne va **qu'au `logger`** du SDK : l'administrateur la retrouve dans la console et dans la
+    // fiche de l'app privee (app.hubspot.com/private-apps/{portalId}/{appId}) ; l'utilisateur
+    // ne voit qu'un message neutre. Sans cette trace, une URL absente de `permittedUrls.fetch`
+    // et une panne du backend sont indiscernables cote support.
     logger.error(
       `[ETIC Docs] ${methode} ${chemin} injoignable : ${
         cause instanceof Error ? cause.message : String(cause)
@@ -129,9 +154,7 @@ async function appeler<T>(
     throw new ErreurApi(
       0,
       CODE_REPONSE_ILLISIBLE,
-      cause instanceof Error
-        ? cause.message
-        : 'Le service ETIC Docs est injoignable.',
+      'Le service ETIC Docs est injoignable.',
       null,
     );
   }
@@ -167,7 +190,11 @@ async function appeler<T>(
 }
 
 /**
- * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06).
+ * Contexte de l'etude rattachee a la transaction (HUB-01 a HUB-06), **documents compris**.
+ *
+ * C'est le seul appel de l'ouverture de la carte : chaque `hubspot.fetch()` est relaye par les
+ * serveurs de HubSpot et coute a lui seul une fraction de seconde, avant meme que le backend ne
+ * reponde — enchainer deux appels doublait ce temps a chaque affichage.
  * Une transaction sans etude renvoie `200 { etude: null }` — un etat vide, pas une erreur.
  */
 export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
@@ -177,40 +204,35 @@ export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
 }
 
 /**
- * Documents references pour l'etude (HUB-01, HUB-02).
- *
- * Le backend rend trois listes deja classees par famille : la carte ne trie rien et se contente
- * de les distribuer entre ses sections.
+ * Les trois ecritures de la carte rendent, comme `chargerContexte`, le **contexte complet** : la
+ * carte l'applique tel quel au lieu de le relire, soit un aller-retour relaye par HubSpot de
+ * moins. Seul l'identifiant de transaction est envoye : ce que l'etude adopte (nom, type de
+ * contrat, identifiant, contacts) est lu dans HubSpot par le serveur, jamais declare par la carte.
  */
-export function chargerDocuments(
-  hubspotDealId: string,
-): Promise<DocumentsCarte> {
-  return appeler<DocumentsCarte>('/documents', {
-    parametres: { hubspot_deal_id: hubspotDealId },
+
+/** Resynchronisation du JSON d'etude depuis HubSpot (HUB-04, MET-09). Action d'ecriture. */
+export function resynchroniser(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/resynchroniser', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
   });
 }
 
-/** Resynchronisation du JSON d'etude depuis HubSpot (HUB-04, MET-09). Action d'ecriture. */
-export function resynchroniser(
-  hubspotDealId: string,
-): Promise<ResultatResynchronisation> {
-  return appeler<ResultatResynchronisation>('/resynchroniser', {
+/** Cree l'etude de la transaction affichee (§5.1.1, etat vide HUB-06). Action d'ecriture. */
+export function creerEtude(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/etudes', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });
 }
 
 /**
- * Ouvre un liage de compte et recupere le lien de connexion a faire ouvrir (AUTH-05).
- *
- * L'identite HubSpot exploitee par le backend est celle portee par la signature de la requete :
- * la carte n'envoie aucun identifiant d'utilisateur, qui serait modifiable cote navigateur.
- * Le lien rendu porte un jeton a usage unique et de courte duree — il est demande a chaque
- * affichage de l'ecran de liage, jamais memorise.
+ * Applique la correction proposee par le serveur (§5.1.1) : aligner l'etude sur sa transaction,
+ * ou la rattacher a celle-ci. Le serveur la recalcule et choisit lui-meme. Action d'ecriture.
  */
-export function demarrerLiaison(): Promise<LiageCarte> {
-  return appeler<LiageCarte>('/liaison/demarrer', {
+export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/corriger', {
     methode: 'POST',
-    corps: {},
+    corps: { hubspot_deal_id: hubspotDealId },
   });
 }

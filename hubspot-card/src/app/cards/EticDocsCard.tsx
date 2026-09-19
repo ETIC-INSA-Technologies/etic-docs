@@ -19,19 +19,14 @@
  *   n'existe aucun chemin menant à un écran vide ou à une erreur brute.
  */
 
-import {
-  Flex,
-  LoadingSpinner,
-  EmptyState,
-  Text,
-  hubspot,
-} from '@hubspot/ui-extensions';
+import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
 
-import { ErreurApi } from './api/client.ts';
-import { CODE_STUDY_NUMBER_MISMATCH } from './api/types.ts';
+import { AvisDocumentsTronques } from './components/AvisDocumentsTronques.tsx';
+import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
+import { EtatSansEtude } from './components/EtatSansEtude.tsx';
 import type { EmplacementCarte, ProprietesExtension } from './extension.ts';
 import { useCarte } from './hooks/useCarte.ts';
 import { SectionDocumentsEtude } from './sections/SectionDocumentsEtude.tsx';
@@ -44,7 +39,7 @@ import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
  *
  * `actions` est transmis sans être consommé aujourd'hui : le liage passe par un lien vers un
  * onglet et non par `openIframeModal` (voir `EtatLiageRequis.tsx`). Le prop reste au contrat de
- * l'emplacement, que les actions de section du Lot 2 utiliseront.
+ * l'emplacement, que les actions de section des Lots 2 et 3 utiliseront (§7.3, §7.4).
  */
 hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
@@ -60,15 +55,25 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     contexte,
     documentsEtude,
     documentsTresorerie,
+    documentsTronques,
     intervenants,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    incoherences,
+    creationEnCours,
+    erreurCreation,
+    correction,
+    correctionEnCours,
+    erreurCorrection,
     peutEcrire,
+    ecritureOuverte,
     liageRequis,
     urlLiage,
     recharger,
     lancerResynchronisation,
+    lancerCreation,
+    lancerCorrection,
     finaliserLiaison,
   } = useCarte(hubspotDealId);
 
@@ -88,71 +93,81 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     return <EtatErreurCarte erreur={erreur} onReessayer={recharger} />;
   }
 
-  // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs.
-  // État vide explicite : un message, pas une erreur, et aucun appel en échec visible.
+  // §5.1.1, MET-15 — bloc commun aux deux états : incohérences ouvertes, correction proposée
+  // (servie aux seuls comptes `write`, et offerte même quand les écritures sont bloquées : c'est
+  // précisément l'action qui les débloque) et son échec.
+  const blocIncoherences = (
+    <BandeauIncoherences
+      incoherences={incoherences}
+      correction={correction}
+      correctionEnCours={correctionEnCours}
+      erreurCorrection={erreurCorrection}
+      onCorriger={lancerCorrection}
+    />
+  );
+
+  // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs : état vide explicite,
+  // avec la création de l'étude pour un gestionnaire (§5.1.1).
   if (!contexte?.etude) {
     return (
-      <EmptyState
-        title="Aucune étude ETIC Docs"
-        layout="vertical"
-        imageName="deals"
+      <EtatSansEtude
+        peutEcrire={peutEcrire}
+        ecritureOuverte={ecritureOuverte}
+        correctionProposee={correction !== null}
+        creationEnCours={creationEnCours}
+        erreurCreation={erreurCreation}
+        onCreer={lancerCreation}
       >
-        <Text>
-          Cette transaction n’est rattachée à aucune étude dans ETIC Docs. Les
-          documents et les intervenants s’afficheront ici une fois l’étude
-          créée.
-        </Text>
-      </EmptyState>
+        {blocIncoherences}
+      </EtatSansEtude>
     );
   }
 
-  const ecart = contexte.ecart_numero;
+  // HUB-05 — lien servi par l'API aux seuls comptes `manage` (AUTH-08), `null` pour les autres.
+  const lienAdmin = contexte.lien_admin;
 
   return (
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
-        fraicheur={contexte.json_etude?.fraicheur}
-        peutEcrire={peutEcrire}
+        fraicheur={contexte.json_etude?.fraicheur ?? null}
+        lienAdmin={lienAdmin}
+        // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
+        // n'offre plus d'écriture : la correction se fait dans HubSpot.
+        peutEcrire={ecritureOuverte}
         resynchronisationEnCours={resynchronisationEnCours}
         onResynchroniser={lancerResynchronisation}
       />
 
-      {/*
-       * MET-15 — écart entre le numéro dérivé du nom de la transaction et le numéro enregistré.
-       * Signalé explicitement, sans renumérotation : la carte informe, elle ne corrige pas.
-       * Le libellé est défini une seule fois, dans `components/erreurs.tsx`.
-       */}
-      {ecart ? (
-        <AlerteErreur
-          erreur={
-            new ErreurApi(409, CODE_STUDY_NUMBER_MISMATCH, '', {
-              numero_en_base: ecart.numero_en_base ?? null,
-              numero_derive: ecart.numero_derive ?? null,
-            })
-          }
-        />
-      ) : null}
+      {blocIncoherences}
 
       {/* L'échec d'une resynchronisation est signalé sans effacer ce qui est déjà affiché. */}
       {erreurResynchronisation ? (
         <AlerteErreur erreur={erreurResynchronisation} />
       ) : null}
 
+      {documentsTronques ? (
+        <AvisDocumentsTronques
+          affiches={documentsTronques.affiches}
+          total={documentsTronques.total}
+          lienAdmin={lienAdmin}
+        />
+      ) : null}
+
       <SectionDocumentsEtude
         documents={documentsEtude}
-        peutEcrire={peutEcrire}
+        peutEcrire={ecritureOuverte}
       />
 
       <SectionTresorerie
         documents={documentsTresorerie}
-        peutEcrire={peutEcrire}
+        peutEcrire={ecritureOuverte}
       />
 
       <SectionIntervenants
         intervenants={intervenants}
         portalId={context.portal.id}
-        peutEcrire={peutEcrire}
+        peutEcrire={ecritureOuverte}
       />
     </Flex>
   );

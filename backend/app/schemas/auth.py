@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 class MeOut(BaseModel):
     """Identité et droits de la session courante (`GET /api/v1/auth/me`).
 
-    Les permissions sont servies pour que l'interface puisse masquer ce qui n'est pas
-    permis. Ce masquage est **cosmétique** : le serveur fait autorité, toujours, via
+    Les permissions sont servies pour que l'interface choisisse entre l'admin et la page de
+    profil (AUTH-08). Ce choix est **cosmétique** : le serveur fait autorité, toujours, via
     `require_permission` (`ARCHITECTURE.md` §5.1).
     """
 
@@ -32,8 +32,9 @@ class MeOut(BaseModel):
     #: retombe alors sur `email`, puis sur `membre_id`. Ce n'est **jamais** une donnée
     #: décisionnelle — rien ne s'y autorise, elle ne sert qu'à l'affichage.
     nom_affichage: str | None = None
-    #: Codes plats (`eticdocs.manage`, `eticdocs.read`). `[]` est un état légitime : tout
-    #: membre actif peut se connecter, l'identité ne confère aucun droit en soi.
+    #: Codes plats (`eticdocs.manage`, `eticdocs.write`, `eticdocs.read`), implications
+    #: comprises (`manage ⇒ write ⇒ read`). `[]` est un état légitime : tout membre actif peut
+    #: se connecter, l'identité ne confère aucun droit en soi.
     permissions: list[str] = Field(default_factory=list)
     #: Un superadministrateur ETIC Members a ses permissions déjà développées dans la
     #: liste ci-dessus — le wildcard `*` n'apparaît jamais.

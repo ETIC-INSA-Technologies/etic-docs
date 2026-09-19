@@ -1,8 +1,8 @@
 """Client du SSO ETIC Members (AUTH-01, AUTH-07).
 
-Contrat **normatif** : `Docs/ETIC Members/AUTHENTICATION.md` (§2 identifiants d'application,
-§3 flux SSO, §4 formes des messages, §5 sécurité, §6 erreurs). **Rien n'en est deviné ni
-extrapolé.**
+Contrat **normatif** : `docs/etic-members/AUTHENTICATION.md` v2.0 (§2 identifiants
+d'application et limites de débit, §3 flux SSO, §4 droits sans jeton, §5 formes des messages,
+§6 sécurité, §7 erreurs). **Rien n'en est deviné ni extrapolé.**
 
 **Périmètre** : le SSO, et lui seul. Toute lecture de l'**annuaire** — dirigeants (AUTH-07) et
 recherche de membre pour le rapprochement de compte (AUTH-04) — vit dans
@@ -19,25 +19,50 @@ Invariants tenus par ce module :
   backend, aucun CORS n'est ajouté sur `/api/ext/v1`.
 - **Jamais** de jeton journalisé, **jamais** de jeton en query string (l'API les refuse).
 - La **révocation passe par l'introspection**, pas par `exp` : cache mémoire de 30 s maximum,
-  jamais au-delà de `exp` — ce cache borne le délai de révocation.
+  jamais au-delà de `exp` — ce cache borne le délai de révocation. Le jeton d'accès n'est
+  **jamais décodé** : depuis la v2.0 il ne porte d'ailleurs plus ni e-mail ni nom (§3.5).
+- **PKCE S256** sur chaque aller-retour (§3.2) : un code intercepté ne s'échange pas sans le
+  `code_verifier`, que seul le backend détient.
 - Deux chemins de résolution des droits, un par surface : l'**introspection** pour la session
   admin (jeton utilisateur), `/authz/permissions` (§4) pour la **carte**, qui n'en porte aucun.
   Chacun a son cache de 30 s, et c'est ce cache qui borne le délai de révocation des deux côtés.
+- **Sobriété réseau** : un client HTTP partagé réutilise ses connexions (keep-alive), et des
+  requêtes concurrentes qui manquent le même cache partagent **un seul** appel amont — une page
+  de l'admin lance plusieurs requêtes à la fois, qui ne doivent pas coûter autant
+  d'introspections.
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import get_settings
-from app.core.errors import CODE_ACCOUNT_LINK_STALE, AppError, forbidden, unauthenticated
-from app.integrations.base import IntegrationError, appeler_json, client_http
+from app.core.empreinte import empreinte_sha256
+from app.core.errors import (
+    CODE_ACCOUNT_LINK_STALE,
+    AppError,
+    external_service_unavailable,
+    forbidden,
+    unauthenticated,
+)
+from app.integrations.base import (
+    BUDGET_APPEL_INTERACTIF_SECONDES,
+    EN_TETE_CODE_APPLICATION,
+    EN_TETE_SECRET_APPLICATION,
+    CacheCourt,
+    IntegrationError,
+    appeler_json,
+    client_http_partage,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - import de typage uniquement
     from app.integrations.annuaire import Officiers
@@ -47,16 +72,19 @@ logger = logging.getLogger(__name__)
 #: Nom du service externe porté par les logs et les `IntegrationError` (NFR-08).
 SERVICE: Final = "etic_members"
 
-#: En-têtes d'authentification d'application (`AUTHENTICATION.md` §2.2).
-EN_TETE_CODE_APPLICATION: Final = "X-Application-Code"
-EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
-
 CHEMIN_TOKEN: Final = "/api/ext/v1/sso/token"
+CHEMIN_REVOKE: Final = "/api/ext/v1/sso/revoke"
 CHEMIN_INTROSPECT: Final = "/api/ext/v1/sso/introspect"
 CHEMIN_AUTHZ_PERMISSIONS: Final = "/api/ext/v1/authz/permissions"
+CHEMIN_ME: Final = "/api/ext/v1/me"
 
 #: Plafond du cache d'introspection (`AUTHENTICATION.md` §3.4, `ARCHITECTURE.md` §5.1).
 CACHE_INTROSPECTION_TTL_SECONDES: Final = 30.0
+
+#: Durée de vie d'un `{"active": false}` en cache. Courte : elle n'évite que la rafale d'une page
+#: qui lance plusieurs requêtes avec un jeton mort, le temps que la session soit purgée ou
+#: rafraîchie (un jeton rafraîchi change de clé de cache).
+CACHE_INTROSPECTION_NEGATIVE_TTL_SECONDES: Final = 5.0
 
 #: Plafond du cache des droits de membre (`AUTHENTICATION.md` §4 : « un cache court côté
 #: satellite, 30-60 s, reste la bonne pratique »). Aligné sur l'introspection : c'est la même
@@ -90,20 +118,20 @@ class MembreSSO(BaseModel):
     #: Libellé prêt à afficher, calculé par ETIC Members (§3.5) : « Prénom Nom » pour une
     #: personne, le **rôle** pour un compte fonctionnel, l'e-mail à défaut. Jamais vide.
     display_name: str
-    #: Parties séparées, pour les usages qui en ont besoin (tri, initiales, civilité). Toutes
-    #: deux absentes sur un compte fonctionnel : ne **jamais** les concaténer pour afficher.
-    first_name: str | None = None
-    last_name: str | None = None
 
 
 class JetonSSO(BaseModel):
-    """Réponse `200` de `POST /api/ext/v1/sso/token` (`AUTHENTICATION.md` §4)."""
+    """Réponse `200` de `POST /api/ext/v1/sso/token`, pour les deux grants (§3.3, §3.8, §5)."""
 
     model_config = ConfigDict(extra="ignore")
 
     access_token: str
-    token_type: str
     expires_in: int
+    #: Opaque, **à usage unique** (rotation) : chaque rafraîchissement en rend un nouveau, qui
+    #: remplace le précédent.
+    refresh_token: str
+    #: Secondes avant l'expiration **absolue** de la chaîne de rafraîchissement (≤ 30 jours).
+    refresh_expires_in: int
     member: MembreSSO
 
 
@@ -122,11 +150,8 @@ class Introspection(BaseModel):
     email: str | None = None
     #: Libellé prêt à afficher (§3.5) — jamais vide **quand le jeton est actif**. Optionnel
     #: ici pour la seule raison qui rend tout ce bloc optionnel : `{"active": false}` ne porte
-    #: aucun champ. Concaténer `first_name` + `last_name` à sa place afficherait une chaîne
-    #: vide pour un compte fonctionnel, qui n'a ni l'un ni l'autre.
+    #: aucun champ.
     display_name: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
     status: str | None = None
     permissions: list[str] = Field(default_factory=list)
     is_superadmin: bool = False
@@ -135,7 +160,7 @@ class Introspection(BaseModel):
 
 
 class DroitsMembre(BaseModel):
-    """Réponse `200` de `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4).
+    """Réponse `200` de `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4, §5).
 
     Cette route répond « voici les droits de ce membre », **pas** « ce membre est bien celui
     qui vous parle » : elle n'authentifie personne. L'identité de l'appelant reste portée par
@@ -160,7 +185,7 @@ class DroitsMembre(BaseModel):
 
 
 # --------------------------------------------------------------------------------------
-# Traduction des erreurs — AUTHENTICATION.md §6 → enveloppe d'erreur ETIC Docs (§3.3)
+# Traduction des erreurs — AUTHENTICATION.md §7 → enveloppe d'erreur ETIC Docs (§3.3)
 # --------------------------------------------------------------------------------------
 
 MESSAGE_INVALID_GRANT: Final = (
@@ -174,6 +199,12 @@ MESSAGE_SERVICE_INDISPONIBLE: Final = (
 MESSAGE_CONFIG_APPLICATION: Final = (
     "L'accès d'ETIC Docs à ETIC Members est refusé. L'administrateur a été alerté."
 )
+#: Codes d'erreur amont (`error.code` de l'enveloppe, §7).
+CODE_AMONT_INVALID_GRANT: Final = "invalid_grant"
+CODE_AMONT_SERVER_MISCONFIGURED: Final = "server_misconfigured"
+CODE_AMONT_MEMBER_DISABLED: Final = "member_disabled"
+CODE_AMONT_APPLICATION_REVOKED: Final = "application_revoked"
+
 MESSAGE_LIAISON_ORPHELINE: Final = (
     "Le compte ETIC Members associé à votre utilisateur HubSpot n'existe plus. "
     "Contactez un administrateur pour rétablir la liaison."
@@ -182,18 +213,15 @@ MESSAGE_LIAISON_ORPHELINE: Final = (
 
 def _erreur_service(raison: str, *, statut_amont: int | None) -> AppError:
     """`external_service_unavailable` (502, NFR-06) — aucun détail interne exposé."""
-    return AppError(
-        "external_service_unavailable",
-        MESSAGE_SERVICE_INDISPONIBLE,
-        http_status=502,
-        details={"service": SERVICE, "raison": raison, "statut_amont": statut_amont},
+    return external_service_unavailable(
+        MESSAGE_SERVICE_INDISPONIBLE, service=SERVICE, raison=raison, statut_amont=statut_amont
     )
 
 
 def _erreur_configuration(raison: str, *, statut_amont: int | None) -> AppError:
     """Défaillance d'identifiants d'application : alerter, ne pas boucler l'utilisateur.
 
-    `AUTHENTICATION.md` §6 demande « vérifier la config, alerter ». Renvoyer un 401 à
+    `AUTHENTICATION.md` §7 demande « vérifier la config, alerter ». Renvoyer un 401 à
     l'utilisateur le renverrait indéfiniment vers `/authorize` pour un problème qui n'est
     pas le sien : on renvoie donc un 502 lisible et on journalise en `critical`.
     """
@@ -201,52 +229,73 @@ def _erreur_configuration(raison: str, *, statut_amont: int | None) -> AppError:
         "identifiants d'application ETIC Members refusés",
         extra={"service": SERVICE, "raison": raison, "statut_amont": statut_amont},
     )
-    return AppError(
-        "external_service_unavailable",
-        MESSAGE_CONFIG_APPLICATION,
-        http_status=502,
-        details={"service": SERVICE, "raison": raison},
-    )
+    return external_service_unavailable(MESSAGE_CONFIG_APPLICATION, service=SERVICE, raison=raison)
 
 
 def traduire_erreur_sso(erreur: IntegrationError, *, contexte: str) -> AppError:
-    """Table de correspondance `AUTHENTICATION.md` §6 → enveloppe d'erreur d'ETIC Docs.
+    """Table de correspondance `AUTHENTICATION.md` §7 → enveloppe d'erreur d'ETIC Docs.
 
-    `contexte` vaut `"token"`, `"introspect"` ou `"authz"` : le même code HTTP n'a pas le même
-    sens selon l'endpoint appelé. (Les erreurs de l'annuaire sont traduites par
-    `integrations/annuaire.py`, qui en est le seul appelant.)
+    `contexte` vaut `"token"`, `"refresh"`, `"revoke"`, `"introspect"` ou `"authz"` : le même
+    code HTTP n'a pas le même sens selon l'endpoint appelé. La décision porte sur le **code
+    amont** (`error.code`, lu par `integrations/base.py`), pas sur le seul statut. (Les erreurs
+    de l'annuaire sont traduites par `integrations/annuaire.py`, qui en est le seul appelant.)
 
     | Situation amont | Réponse amont | Réponse ETIC Docs |
     |---|---|---|
-    | Identifiants d'app absents/faux | `401` | `external_service_unavailable` 502 + alerte |
-    | Application révoquée | `403` | `external_service_unavailable` 502 + alerte |
-    | Code expiré / rejoué / `redirect_uri` différente | `400 invalid_grant` | `unauthenticated` 401, `details.action=relancer_authorize` |
-    | Membre désactivé à l'échange | `403` | `forbidden` 403 |
+    | Identifiants d'app absents/faux (message uniforme) | `401` | `external_service_unavailable` 502 + alerte |
+    | Application révoquée | `403 application_revoked` | `external_service_unavailable` 502 + alerte |
+    | Code expiré / rejoué / `redirect_uri` ou `code_verifier` faux / SSO désactivé / logout | `400 invalid_grant` (`token`) | `unauthenticated` 401, `details.action=relancer_authorize` |
+    | Rafraîchissement refusé (jeton rejoué, révoqué, membre désactivé ou déconnecté) | `400 invalid_grant` (`refresh`) | idem |
+    | Requête mal formée (jeton ou code en query string, PKCE mal formé) | `400 invalid_request` | `external_service_unavailable` 502 + log `error` — bug d'ETIC Docs |
+    | Membre désactivé à l'échange | `403 member_disabled` (`token`) | `forbidden` 403 |
     | `member_id` inconnu de l'annuaire (`authz`) | `404` | `account_link_stale` 409 |
+    | Clé de signature SSO absente côté ETIC Members | `500 server_misconfigured` | `external_service_unavailable` 502 + alerte, session conservée |
     | Indisponibilité, timeout, 429, 5xx | — | `external_service_unavailable` 502 |
     """  # noqa: E501
-    statut = getattr(erreur, "status", None)
-    code_amont = (getattr(erreur, "code", "") or "").lower()
+    statut = erreur.status
+    code_amont = (erreur.code or "").lower()
+
+    if code_amont == CODE_AMONT_SERVER_MISCONFIGURED:
+        # Panne d'exploitation d'ETIC Members, pas une session révoquée : rien n'est purgé, et
+        # l'opérateur doit l'apprendre autrement que par des utilisateurs déconnectés.
+        logger.critical(
+            "ETIC Members mal configuré (clé de signature SSO absente)",
+            extra={"service": SERVICE, "contexte": contexte, "statut_amont": statut},
+        )
+        return _erreur_service(CODE_AMONT_SERVER_MISCONFIGURED, statut_amont=statut)
 
     if statut == 400:
-        # `/sso/token` n'a qu'un seul 400 documenté : `invalid_grant` (code à usage unique).
-        return unauthenticated(
-            MESSAGE_INVALID_GRANT,
-            raison="invalid_grant",
-            action="relancer_authorize",
+        if code_amont == CODE_AMONT_INVALID_GRANT and contexte in {"token", "refresh"}:
+            return unauthenticated(
+                MESSAGE_INVALID_GRANT,
+                raison=CODE_AMONT_INVALID_GRANT,
+                action="relancer_authorize",
+            )
+        # `invalid_request` (jeton en query string…) ou tout autre `400` : l'appel est mal formé.
+        # C'est un défaut d'ETIC Docs, que relancer `/authorize` ne corrigerait pas — et qui ne
+        # doit surtout pas déconnecter l'utilisateur.
+        logger.error(
+            "requête refusée par ETIC Members comme mal formée",
+            extra={"service": SERVICE, "contexte": contexte, "code_amont": code_amont},
         )
+        return _erreur_service("requete_hors_contrat", statut_amont=statut)
 
     if statut == 401:
+        # Message uniforme côté ETIC Members (code inconnu **ou** secret faux) : rien à en tirer.
         return _erreur_configuration("identifiants_application_refuses", statut_amont=statut)
 
     if statut == 403:
-        # `AUTHENTICATION.md` distingue « application révoquée » (§2.2) et « membre désactivé
-        # à l'échange » (§6) — deux situations qui partagent le code 403. Seul `/sso/token`
-        # met un membre en jeu ; ailleurs, un 403 ne peut venir que de l'application.
-        vise_application = "app" in code_amont or contexte != "token"
-        if vise_application:
-            return _erreur_configuration("application_refusee", statut_amont=statut)
-        return forbidden(MESSAGE_MEMBRE_DESACTIVE, raison="member_disabled")
+        # Seul l'échange du code met un membre en jeu (un membre désactivé au rafraîchissement
+        # est un `invalid_grant`) ; ailleurs — `application_revoked`, scope absent, ou tout code
+        # inattendu —, le refus vise l'application.
+        if contexte == "token" and code_amont == CODE_AMONT_MEMBER_DISABLED:
+            return forbidden(MESSAGE_MEMBRE_DESACTIVE, raison=CODE_AMONT_MEMBER_DISABLED)
+        raison = (
+            CODE_AMONT_APPLICATION_REVOKED
+            if code_amont == CODE_AMONT_APPLICATION_REVOKED
+            else "application_refusee"
+        )
+        return _erreur_configuration(raison, statut_amont=statut)
 
     if statut == 404 and contexte == "authz":
         # Seul `/authz/permissions` a un 404 : le `member_id` que nous lui envoyons vient de
@@ -264,77 +313,69 @@ def traduire_erreur_sso(erreur: IntegrationError, *, contexte: str) -> AppError:
 
 
 # --------------------------------------------------------------------------------------
-# Cache d'introspection — borne le délai de révocation (AUTHENTICATION.md §3.4)
+# Caches courts et appels partagés
 # --------------------------------------------------------------------------------------
 
+
 # Clé = SHA-256 du jeton, jamais le jeton lui-même : un dump mémoire, un `repr` accidentel ou
-# un débogueur ne doivent pas exposer de jeton réutilisable.
-_cache_introspection: dict[str, tuple[float, Introspection]] = {}
+# un débogueur ne doivent pas exposer de jeton réutilisable (AUTHENTICATION.md §3.4).
+_cache_introspection: CacheCourt[Introspection] = CacheCourt()
+
+# Même rôle sur l'autre chemin de résolution des droits : la carte n'a pas de jeton à
+# introspecter, ses droits viennent de `/authz/permissions` (§4). La clé est le `membre_id` en
+# clair : ce n'est pas un secret réutilisable mais un identifiant déjà stocké en base.
+_cache_droits: CacheCourt[DroitsMembre] = CacheCourt()
+
+# Appels amont en cours, par clé de cache. Une page de l'admin lance plusieurs requêtes en
+# parallèle : sans ce partage, chacune manquait le cache au même instant et déclenchait sa
+# propre introspection — N appels là où un seul suffit, sur une route à débit limité.
+_introspections_en_vol: dict[str, asyncio.Future[Introspection]] = {}
+_droits_en_vol: dict[str, asyncio.Future[DroitsMembre]] = {}
 
 
-def _cle_cache(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+def code_challenge_s256(code_verifier: str) -> str:
+    """`BASE64URL(SHA-256(code_verifier))` **sans** `=` — le `code_challenge` PKCE S256 (§3.2)."""
+    empreinte = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(empreinte).rstrip(b"=").decode("ascii")
 
 
 def vider_cache_introspection() -> None:
     """Purge le cache d'introspection (état global — `ARCHITECTURE.md` §11)."""
-    _cache_introspection.clear()
-
-
-def _lire_cache(token: str) -> Introspection | None:
-    entree = _cache_introspection.get(_cle_cache(token))
-    if entree is None:
-        return None
-    expire_a, introspection = entree
-    if time.monotonic() >= expire_a:
-        _cache_introspection.pop(_cle_cache(token), None)
-        return None
-    return introspection
-
-
-def _ecrire_cache(token: str, introspection: Introspection) -> None:
-    ttl = CACHE_INTROSPECTION_TTL_SECONDES
-    if introspection.exp is not None:
-        # Jamais au-delà de `exp` : au-delà, le jeton est mort de toute façon.
-        ttl = min(ttl, introspection.exp - time.time())
-    if ttl <= 0:
-        return
-    _cache_introspection[_cle_cache(token)] = (time.monotonic() + ttl, introspection)
-
-
-# --------------------------------------------------------------------------------------
-# Cache des droits de membre — borne le délai de révocation côté carte (AUTHENTICATION.md §4)
-# --------------------------------------------------------------------------------------
-
-# Même rôle que `_cache_introspection`, sur l'autre chemin de résolution des droits : la carte
-# n'a pas de jeton à introspecter, ses droits viennent de `/authz/permissions`. Le cache est au
-# niveau du **module** et non de l'instance : le client est reconstruit à chaque requête, un
-# cache d'instance ne servirait donc jamais — et le délai de révocation ne doit pas dépendre du
-# nombre d'instances.
-#
-# La clé est le `membre_id` en clair, contrairement au cache d'introspection : ce n'est pas un
-# secret réutilisable mais un identifiant que nous stockons déjà en base (`liaisons_compte`).
-_cache_droits: dict[str, tuple[float, DroitsMembre]] = {}
+    _cache_introspection.vider()
 
 
 def vider_cache_droits() -> None:
     """Purge le cache des droits de membre (état global — `ARCHITECTURE.md` §11)."""
-    _cache_droits.clear()
+    _cache_droits.vider()
 
 
-def _lire_cache_droits(membre_id: str) -> DroitsMembre | None:
-    entree = _cache_droits.get(membre_id)
-    if entree is None:
-        return None
-    expire_a, droits = entree
-    if time.monotonic() >= expire_a:
-        _cache_droits.pop(membre_id, None)
-        return None
-    return droits
+async def _une_seule_fois[V](
+    en_vol: dict[str, asyncio.Future[V]], cle: str, appel: Callable[[], Awaitable[V]]
+) -> V:
+    """Exécute `appel`, ou attend celui qui est déjà en cours pour la même clé.
 
+    Le résultat — succès **ou** erreur — est rendu à tous les appelants concurrents : une panne
+    amont n'est pas multipliée par le nombre de requêtes en attente. `shield` protège l'appel
+    partagé de l'annulation d'un seul de ses attendants (navigateur qui abandonne une requête).
+    """
+    en_cours = en_vol.get(cle)
+    if en_cours is not None:
+        return await asyncio.shield(en_cours)
 
-def _ecrire_cache_droits(membre_id: str, droits: DroitsMembre) -> None:
-    _cache_droits[membre_id] = (time.monotonic() + CACHE_DROITS_TTL_SECONDES, droits)
+    futur: asyncio.Future[V] = asyncio.get_running_loop().create_future()
+    en_vol[cle] = futur
+    try:
+        resultat = await appel()
+    except BaseException as exc:
+        futur.set_exception(exc)
+        # Marque l'exception comme lue : sans attendant, asyncio la signalerait au ramasse-miettes.
+        futur.exception()
+        raise
+    else:
+        futur.set_result(resultat)
+        return resultat
+    finally:
+        en_vol.pop(cle, None)
 
 
 # --------------------------------------------------------------------------------------
@@ -347,23 +388,17 @@ class EticMembersClient:
 
     Les réglages sont lus à la construction (`ETIC_MEMBERS_API`,
     `ETIC_MEMBERS_AUTHORIZE_URL`, `ETIC_APP_CODE`, `ETIC_APP_SECRET`) ; l'instance est donc
-    jetable et sans état, à l'exception du cache d'introspection qui est partagé au niveau du
-    module (le délai de révocation ne doit pas dépendre du nombre d'instances).
+    jetable et sans état. Les caches et le pool de connexions HTTP, eux, sont partagés au niveau
+    du module.
     """
 
-    def __init__(
-        self,
-        *,
-        base_url: str | None = None,
-        url_authorize_base: str | None = None,
-        code_application: str | None = None,
-        secret_application: str | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         settings = get_settings()
-        self.base_url = (base_url or settings.ETIC_MEMBERS_API).rstrip("/")
-        self.url_authorize_base = url_authorize_base or settings.ETIC_MEMBERS_AUTHORIZE_URL
-        self.code_application = code_application or settings.ETIC_APP_CODE
-        self._secret_application = secret_application or settings.ETIC_APP_SECRET
+        # Sans slash final : `Settings` le retire déjà (`_sans_slash_final`).
+        self.base_url = settings.ETIC_MEMBERS_API
+        self.url_authorize_base = settings.ETIC_MEMBERS_AUTHORIZE_URL
+        self.code_application = settings.ETIC_APP_CODE
+        self._secret_application = settings.ETIC_APP_SECRET
 
     # -- Identifiants d'application ------------------------------------------------
 
@@ -380,27 +415,40 @@ class EticMembersClient:
 
     # -- Flux SSO ------------------------------------------------------------------
 
-    def url_authorize(self, redirect_uri: str, state: str) -> str:
+    def url_authorize(self, redirect_uri: str, state: str, *, code_verifier: str) -> str:
         """URL de redirection navigateur vers `/authorize` (`AUTHENTICATION.md` §3.2).
 
         `redirect_uri` doit être **identique octet pour octet** à celui envoyé plus tard à
         `/sso/token` : c'est la valeur brute qui est mémorisée en session (voir
         `auth.session.demarrer_flux_sso`), l'encodage n'ayant lieu qu'ici.
+
+        PKCE : seul le `code_challenge` dérivé part dans l'URL, **toujours** accompagné de
+        `code_challenge_method=S256` — l'un sans l'autre, ou `plain`, répond `400
+        invalid_request`. Le `code_verifier` reste en session jusqu'à l'échange.
         """
         requete = urlencode(
-            {"app": self.code_application, "redirect_uri": redirect_uri, "state": state}
+            {
+                "app": self.code_application,
+                "redirect_uri": redirect_uri,
+                "state": state,
+                "code_challenge": code_challenge_s256(code_verifier),
+                "code_challenge_method": "S256",
+            }
         )
         separateur = "&" if "?" in self.url_authorize_base else "?"
         return f"{self.url_authorize_base}{separateur}{requete}"
 
-    async def echanger_code(self, code: str, redirect_uri: str) -> JetonSSO:
+    async def echanger_code(self, code: str, redirect_uri: str, *, code_verifier: str) -> JetonSSO:
         """Échange le code d'autorisation contre un jeton (`POST /api/ext/v1/sso/token`).
 
         Le code est à **usage unique** et vit ~60 s : le rejouer — même après un échec —
         répond `400 invalid_grant`, traduit ici en 401 explicite invitant à relancer
         `/authorize` (`details.action = "relancer_authorize"`).
 
-        `redirect_uri` doit être **identique octet pour octet** à celui de `/authorize`.
+        `redirect_uri` doit être **identique octet pour octet** à celui de `/authorize`, et
+        `code_verifier` est celui dont le `code_challenge` y est parti (PKCE, §3.3) : un code
+        émis avec un challenge ne s'échange pas sans lui (`invalid_grant`). La réponse porte
+        aussi le jeton de rafraîchissement, à garder côté serveur.
         """
         donnees = await self._appeler(
             "POST",
@@ -411,9 +459,68 @@ class EticMembersClient:
             # ne doit pas déclencher un second appel : il ne pourrait rendre qu'un
             # `invalid_grant`, qui masquerait la vraie panne.
             rejouable=False,
-            json={"code": code, "redirect_uri": redirect_uri},
+            json={"code": code, "redirect_uri": redirect_uri, "code_verifier": code_verifier},
         )
         return _valider(JetonSSO, donnees, contexte="token")
+
+    async def rafraichir(self, refresh_token: str) -> JetonSSO:
+        """Nouveau couple de jetons (`POST /sso/token`, `grant_type=refresh_token`, §3.8).
+
+        Le jeton présenté est **consommé** : seul celui de la réponse vaut ensuite, et le
+        représenter hors de la courte fenêtre de grâce d'ETIC Members révoque toute la chaîne.
+        D'où deux règles, tenues par l'appelant (`auth/deps.py`) : un seul rafraîchissement en
+        vol par session, et la réponse enregistrée **avant** toute autre chose.
+
+        Appel **non rejoué**, comme l'échange de code : un timeout survenu après consommation
+        suivi d'un rejeu miserait sur la fenêtre de grâce, que le contrat interdit de prendre
+        pour une stratégie. La requête suivante retentera, avec le même jeton, bien à
+        l'intérieur de cette fenêtre.
+        """
+        donnees = await self._appeler(
+            "POST",
+            CHEMIN_TOKEN,
+            contexte="refresh",
+            rejouable=False,
+            json={"grant_type": "refresh_token", "refresh_token": refresh_token},
+        )
+        return _valider(JetonSSO, donnees, contexte="refresh")
+
+    async def revoquer(self, refresh_token: str) -> None:
+        """Révoque la chaîne de rafraîchissement (`POST /sso/revoke`, RFC 7009, §3.9).
+
+        Toujours `200`, quel que soit l'état du jeton : l'endpoint n'est pas un oracle. Le jeton
+        d'accès en cours n'est pas coupé par cet appel — c'est la suppression de la session
+        satellite, faite dans le même geste, qui le rend inutilisable depuis ETIC Docs.
+        """
+        await self._appeler(
+            "POST",
+            CHEMIN_REVOKE,
+            contexte="revoke",
+            budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+            json={"token": refresh_token},
+        )
+
+    async def inscrire_hubspot_id(self, access_token: str, hubspot_id: str) -> None:
+        """Inscrit l'identifiant d'utilisateur HubSpot du membre (`PATCH /api/ext/v1/me`, §3.10).
+
+        **Au nom du membre**, avec son jeton d'accès : c'est sa session SSO qui autorise l'écriture
+        sur sa fiche, le scope `eticmembers.directory.link` qui autorise ETIC Docs à la relayer.
+        Écriture unique côté ETIC Members (jamais d'écrasement) et idempotente pour une même
+        valeur : l'appel peut être rejoué.
+
+        Lève l'`IntegrationError` brute : les refus (`409`, `403`, `422`) n'ont de sens que pour
+        l'appelant, qui décide de ne **pas** bloquer le liage local (`services/liaisons_compte`).
+        Le jeton n'est ni journalisé ni conservé.
+        """
+        await appeler_json(
+            client_http_partage(self.base_url),
+            "PATCH",
+            CHEMIN_ME,
+            service=SERVICE,
+            budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+            headers={**self._entetes(), "Authorization": f"Bearer {access_token}"},
+            json={"hubspot_id": hubspot_id},
+        )
 
     async def introspecter(self, token: str) -> Introspection:
         """Valide un jeton (`POST /api/ext/v1/sso/introspect`) — réponse toujours `200`.
@@ -423,22 +530,46 @@ class EticMembersClient:
         de révocation : un membre désactivé est coupé au plus tard 30 s après.
 
         `{"active": false}` n'est pas une erreur de transport : l'endpoint n'est
-        volontairement pas un oracle de validité. L'appelant purge la session et repasse par
-        `/authorize`.
-        """
-        mise_en_cache = _lire_cache(token)
-        if mise_en_cache is not None:
-            return mise_en_cache
+        volontairement pas un oracle de validité. L'appelant rafraîchit la session s'il le peut,
+        sinon la purge et repasse par `/authorize`.
 
-        donnees = await self._appeler(
-            "POST",
-            CHEMIN_INTROSPECT,
-            contexte="introspect",
-            json={"token": token},
-        )
-        introspection = _valider(Introspection, donnees, contexte="introspect")
-        _ecrire_cache(token, introspection)
-        return introspection
+        Défense en profondeur : un jeton actif émis pour une **autre** application est traité
+        comme inactif. ETIC Members le refuse déjà (audience du jeton), mais un satellite qui
+        accepterait les jetons d'un voisin ne doit pas dépendre d'un seul verrou.
+        """
+        cle = empreinte_sha256(token)
+        en_cache = _cache_introspection.lire(cle)
+        if en_cache is not None:
+            return en_cache
+
+        async def appel() -> Introspection:
+            donnees = await self._appeler(
+                "POST",
+                CHEMIN_INTROSPECT,
+                contexte="introspect",
+                budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                json={"token": token},
+            )
+            introspection = _valider(Introspection, donnees, contexte="introspect")
+            if (
+                introspection.active
+                and introspection.app_code is not None
+                and introspection.app_code != self.code_application
+            ):
+                logger.error(
+                    "jeton actif émis pour une autre application",
+                    extra={"service": SERVICE, "app_code": introspection.app_code},
+                )
+                introspection = Introspection(active=False)
+            _cache_introspection.ecrire(cle, introspection, _ttl_introspection(introspection))
+            return introspection
+
+        return await _une_seule_fois(_introspections_en_vol, cle, appel)
+
+    @staticmethod
+    def oublier_jeton(token: str) -> None:
+        """Retire un jeton du cache d'introspection (rafraîchi ou session fermée)."""
+        _cache_introspection.oublier(empreinte_sha256(token))
 
     # -- Droits d'un membre, sans jeton utilisateur --------------------------------
 
@@ -462,25 +593,23 @@ class EticMembersClient:
         Cache mémoire de 30 s par membre, comme le recommande le contrat (un rendu de carte =
         un appel, la route porte sa propre limite de débit).
         """
-        en_cache = _lire_cache_droits(membre_id)
+        en_cache = _cache_droits.lire(membre_id)
         if en_cache is not None:
             return en_cache
 
-        donnees = await self._appeler(
-            "GET",
-            CHEMIN_AUTHZ_PERMISSIONS,
-            contexte="authz",
-            params={"member_id": membre_id},
-        )
-        droits = _valider(DroitsMembre, donnees, contexte="authz")
-        _ecrire_cache_droits(membre_id, droits)
-        return droits
+        async def appel() -> DroitsMembre:
+            donnees = await self._appeler(
+                "GET",
+                CHEMIN_AUTHZ_PERMISSIONS,
+                contexte="authz",
+                budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                params={"member_id": membre_id},
+            )
+            droits = _valider(DroitsMembre, donnees, contexte="authz")
+            _cache_droits.ecrire(membre_id, droits, CACHE_DROITS_TTL_SECONDES)
+            return droits
 
-    @staticmethod
-    def vider_cache() -> None:
-        """Alias des purges de cache du module (confort pour les tests)."""
-        vider_cache_introspection()
-        vider_cache_droits()
+        return await _une_seule_fois(_droits_en_vol, membre_id, appel)
 
     # -- Annuaire ------------------------------------------------------------------
 
@@ -497,8 +626,7 @@ class EticMembersClient:
         """
         from app.integrations.annuaire import AnnuaireClient as _AnnuaireClient
 
-        async with _AnnuaireClient() as annuaire:
-            return await annuaire.officiers()
+        return await _AnnuaireClient().officiers()
 
     # -- Transport -----------------------------------------------------------------
 
@@ -506,13 +634,31 @@ class EticMembersClient:
         """Appel serveur-à-serveur porteur des deux en-têtes d'application.
 
         Timeouts, retries (429/5xx/réseau) et traduction en `IntegrationError` sont assurés
-        par `integrations/base.py` — aucun appel externe sans timeout (NFR-07).
+        par `integrations/base.py` — aucun appel externe sans timeout (NFR-07). Le client est
+        **partagé** (connexions réutilisées) ; les identifiants d'application voyagent donc
+        avec chaque appel, jamais dans le client.
         """
-        async with client_http(base_url=self.base_url, headers=self._entetes()) as client:
-            try:
-                return await appeler_json(client, methode, chemin, service=SERVICE, **kw)
-            except IntegrationError as exc:
-                raise traduire_erreur_sso(exc, contexte=contexte) from exc
+        client = client_http_partage(self.base_url)
+        try:
+            return await appeler_json(
+                client, methode, chemin, service=SERVICE, headers=self._entetes(), **kw
+            )
+        except IntegrationError as exc:
+            raise traduire_erreur_sso(exc, contexte=contexte) from exc
+
+
+def _ttl_introspection(introspection: Introspection) -> float:
+    """30 s au plus, jamais au-delà de `exp` : au-delà, le jeton est mort de toute façon.
+
+    Un `{"active": false}` ne reste que quelques secondes (cache négatif) : assez pour absorber
+    les requêtes parallèles d'une page, pas davantage.
+    """
+    if not introspection.active:
+        return CACHE_INTROSPECTION_NEGATIVE_TTL_SECONDES
+    ttl = CACHE_INTROSPECTION_TTL_SECONDES
+    if introspection.exp is not None:
+        ttl = min(ttl, introspection.exp - time.time())
+    return ttl
 
 
 def _valider(modele: type[BaseModel], donnees: Any, *, contexte: str) -> Any:

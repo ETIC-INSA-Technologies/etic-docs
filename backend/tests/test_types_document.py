@@ -1,0 +1,439 @@
+"""Référentiel des types de documents et de leurs balises — ADM-03, MET-04, MET-05, NFR-04.
+
+Le critère d'acceptation d'ADM-03 tient en une phrase : « création, modification et
+désactivation d'un type ; association d'un template existant du Drive ; liste des balises
+éditable et persistée ». Ces tests l'exercent **par HTTP**, depuis les mêmes gardes que
+l'admin réelle — un appel direct au service prouverait le service, pas l'exigence.
+
+Deux invariants sont vérifiés ici parce qu'ils ne se voient nulle part ailleurs : aucune
+route ne supprime un type (`DATABASE.md` §4.3), et toute écriture laisse une entrée d'audit
+(NFR-04).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+
+from tests import VARIABLES
+from tests.aides import erreur, evenements_audit
+from tests.faux_drive import erreur_http
+
+RACINE = "/api/v1/types-document"
+
+#: Racine de l'arborescence Drive dans la suite : le Drive partagé lui-même, faute de
+#: `GOOGLE_DRIVE_ROOT_FOLDER_ID` (voir `DriveClient.__init__`).
+RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
+
+
+def _creation(**remplacements: Any) -> dict[str, Any]:
+    return {
+        "code": "NT",
+        "libelle": "Nouveau type",
+        "famille": "contractuel",
+        "role_destinataire": "signataire",
+        **remplacements,
+    }
+
+
+# --- Lecture (ADM-03, MET-04) -----------------------------------------------------------
+
+
+def test_adm03_la_lecture_du_referentiel_liste_les_types(
+    client, entetes_manage, make_type_document
+):
+    """MET-04 : les types configurés sont visibles — c'est ce que l'admin affiche."""
+    make_type_document(code="FA", libelle="Facture d'acompte", famille="tresorerie")
+    make_type_document(code="CE", libelle="Convention d'étude")
+
+    reponse = client.get(RACINE, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    # Tri par code : l'ordre de création ne doit pas transparaître dans la liste.
+    assert [ligne["code"] for ligne in corps] == ["CE", "FA"]
+    assert corps[1]["libelle"] == "Facture d'acompte"
+    assert corps[1]["famille"] == "tresorerie"
+    # Les balises se lisent par type (`…/balises`) : la liste ne les charge pas pour rien.
+    assert "balises" not in corps[0]
+
+
+def test_adm03_les_types_desactives_restent_visibles_en_administration(
+    client, entetes_manage, make_type_document
+):
+    """Une désactivation ne doit pas être irréversible depuis l'interface."""
+    make_type_document(code="OLD", actif=False)
+
+    tous = client.get(RACINE, headers=entetes_manage).json()
+    actifs = client.get(RACINE, params={"actifs_seulement": True}, headers=entetes_manage).json()
+
+    assert [ligne["code"] for ligne in tous] == ["OLD"]
+    assert actifs == []
+
+
+def test_adm03_un_type_inconnu_repond_404(client, entetes_manage):
+    reponse = client.get(f"{RACINE}/999999", headers=entetes_manage)
+
+    assert reponse.status_code == 404
+    assert erreur(reponse)["code"] == "not_found"
+
+
+# --- Création (ADM-03, NFR-04) ----------------------------------------------------------
+
+
+def test_adm03_creation_d_un_type_journalisee(client, entetes_manage, db: Session):
+    """ADM-03 + NFR-04 : le type est créé **et** la modification du référentiel tracée."""
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation())
+
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert corps["code"] == "NT"
+    assert corps["actif"] is True
+    assert corps["template_drive_file_id"] is None
+
+    (entree,) = evenements_audit(db, action="type.modification")
+    assert entree.cible_type == "type_document"
+    assert entree.cible_id == str(corps["id"])
+    assert entree.details["operation"] == "creation"
+    assert entree.details["code"] == "NT"
+    assert entree.acteur_id == "membre-gestionnaire"
+
+
+def test_adm03_le_code_est_normalise_avant_enregistrement(client, entetes_manage):
+    """« ce » et « CE » désigneraient deux types que l'unicité laisserait passer."""
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=" ce "))
+
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["code"] == "CE"
+
+
+def test_adm03_un_code_deja_pris_repond_409(client, entetes_manage, make_type_document):
+    """Une valeur déjà prise est un conflit explicite, jamais une erreur interne."""
+    make_type_document(code="CE")
+
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code="CE"))
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "conflict"
+    assert corps["details"]["code"] == "CE"
+
+
+def test_adm03_un_role_hors_referentiel_metier_est_refuse(client, entetes_manage):
+    """MET-03 : `role_destinataire` est une clé métier, jamais un nom interne HubSpot."""
+    reponse = client.post(
+        RACINE, headers=entetes_manage, json=_creation(role_destinataire="signataire_decideur")
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+# --- Modification et désactivation (ADM-03, MET-05) -------------------------------------
+
+
+def test_adm03_modification_partielle_ne_touche_pas_le_reste(
+    client, entetes_manage, make_type_document
+):
+    """MET-05 : la propriété modifiée change, les autres non."""
+    type_document = make_type_document(code="CE", libelle="Convention", famille="contractuel")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"libelle": "Convention d'étude"},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["libelle"] == "Convention d'étude"
+    assert corps["famille"] == "contractuel"
+    assert corps["code"] == "CE"
+
+
+def test_adm03_association_d_un_template_drive(
+    client, entetes_manage, make_type_document, drive_simule
+):
+    """ADM-03 : « association d'un template existant du Drive » — puis détachement."""
+    type_document = make_type_document(code="CE")
+    template = drive_simule.deposer_template("Convention d'étude", racine=RACINE_DRIVE)
+
+    associe = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"template_drive_file_id": template},
+    )
+    detache = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"template_drive_file_id": None},
+    )
+
+    assert associe.status_code == 200, associe.text
+    assert associe.json()["template_drive_file_id"] == template
+    # `null` explicite ≠ champ absent : le détachement doit être exprimable.
+    assert detache.json()["template_drive_file_id"] is None
+
+
+def test_adm03_le_template_est_verifie_a_la_creation(client, entetes_manage, drive_simule):
+    """Création avec template : le fichier est lu dans le Drive partagé avant l'écriture."""
+    template = drive_simule.deposer_template("Facture", racine=RACINE_DRIVE)
+
+    reponse = client.post(
+        RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=template)
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    assert [appel["fileId"] for appel in drive_simule.parametres("get")] == [template]
+
+
+@pytest.mark.parametrize(
+    ("preparer", "raison"),
+    [
+        pytest.param(lambda drive: "IDENTIFIANT-INVENTE", "template_introuvable", id="inconnu"),
+        pytest.param(
+            lambda drive: drive.deposer_template("Ancien", racine=RACINE_DRIVE, corbeille=True),
+            "template_a_la_corbeille",
+            id="corbeille",
+        ),
+        pytest.param(
+            lambda drive: drive.ajouter_fichier(
+                "Hors Templates", parents=(drive.dossier(RACINE_DRIVE, "Etudes"),)
+            ),
+            "template_hors_dossier_templates",
+            id="hors_templates",
+        ),
+        pytest.param(
+            lambda drive: drive.dossier(drive.dossier(RACINE_DRIVE, "Templates"), "Archives"),
+            "template_n_est_pas_un_fichier",
+            id="dossier",
+        ),
+    ],
+)
+@pytest.mark.parametrize("operation", ["creation", "modification"])
+def test_adm03_un_template_inutilisable_est_refuse_en_422(
+    client,
+    entetes_manage,
+    make_type_document,
+    drive_simule,
+    db: Session,
+    preparer,
+    raison: str,
+    operation: str,
+):
+    """ADM-03 : le template est « un fichier de `ETIC Docs/Templates` ». Un identifiant libre
+    jamais vérifié aurait laissé la génération du Lot 2 échouer bien plus tard, loin de la
+    saisie fautive. Refus explicite, et rien n'est écrit."""
+    identifiant = preparer(drive_simule)
+    if operation == "creation":
+        reponse = client.post(
+            RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=identifiant)
+        )
+    else:
+        type_document = make_type_document(code="CE")
+        reponse = client.patch(
+            f"{RACINE}/{type_document.id}",
+            headers=entetes_manage,
+            json={"template_drive_file_id": identifiant},
+        )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "validation_error"
+    assert corps["details"]["errors"][0]["loc"] == ["body", "template_drive_file_id"]
+    assert corps["details"]["errors"][0]["type"] == raison
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_drive_indisponible_a_la_verification_du_template_repond_502(
+    client, entetes_manage, drive_simule, db: Session
+):
+    """NFR-06 : la vérification dépend de Drive — sa panne est un `502 service=drive`."""
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.post(
+        RACINE, headers=entetes_manage, json=_creation(template_drive_file_id="QUELCONQUE")
+    )
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_un_template_inchange_n_est_pas_reverifie(
+    client, entetes_manage, make_type_document, drive_simule, db: Session
+):
+    """L'écran renvoie tout le formulaire : renommer un type ne doit pas dépendre de Drive."""
+    type_document = make_type_document(code="CE")
+    type_document.template_drive_file_id = "TEMPLATE-EXISTANT"
+    db.commit()
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"libelle": "Convention", "template_drive_file_id": "TEMPLATE-EXISTANT"},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert drive_simule.parametres("get") == []
+
+
+def test_adm03_le_dossier_templates_est_cree_a_la_premiere_verification(
+    client, entetes_manage, drive_simule
+):
+    """INT-03 : `ETIC Docs/Templates` existe dès qu'un template est associé."""
+    template = drive_simule.ajouter_fichier("Orphelin", parents=("AILLEURS",))
+
+    client.post(RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=template))
+
+    assert (RACINE_DRIVE, "Templates") in drive_simule.dossiers
+
+
+def test_adm03_desactivation_logique_journalisee(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """La désactivation est une modification comme une autre — tracée, pas une suppression."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"actif": False}
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["actif"] is False
+    (entree,) = evenements_audit(db, action="type.modification")
+    assert entree.details["operation"] == "modification"
+    assert entree.details["champs_modifies"] == ["actif"]
+    assert entree.details["actif"] is False
+
+
+def test_adm03_aucune_route_ne_supprime_un_type(client, entetes_manage, make_type_document):
+    """`DATABASE.md` §4.3 : un type référencé se désactive, il ne s'efface jamais."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.delete(f"{RACINE}/{type_document.id}", headers=entetes_manage)
+
+    assert reponse.status_code == 405, reponse.text
+
+
+def test_adm03_un_patch_vide_est_refuse(client, entetes_manage, make_type_document):
+    """Un `PATCH` sans champ n'a aucun sens : le dire vaut mieux que journaliser du vide."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.patch(f"{RACINE}/{type_document.id}", headers=entetes_manage, json={})
+
+    assert reponse.status_code == 400
+    assert erreur(reponse)["code"] == "invalid_request"
+
+
+def test_adm03_le_code_n_est_pas_modifiable(client, entetes_manage, make_type_document):
+    """Changer un code romprait la lecture des documents déjà classés (`extra="forbid"`)."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"code": "XX"}
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+# --- Balises (ADM-03, §8.3) -------------------------------------------------------------
+
+
+def test_adm03_les_balises_sont_editables_et_persistees(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """ADM-03 : « liste des balises éditable et persistée » — et l'édition est journalisée."""
+    type_document = make_type_document(code="CE")
+    charge = {
+        "balises": [
+            {"cle": "numero_etude", "description": "Numéro à 4 chiffres", "ordre": 1},
+            {"cle": "client_nom", "ordre": 0},
+        ]
+    }
+
+    ecriture = client.put(
+        f"{RACINE}/{type_document.id}/balises", headers=entetes_manage, json=charge
+    )
+    lecture = client.get(f"{RACINE}/{type_document.id}/balises", headers=entetes_manage)
+
+    assert ecriture.status_code == 200, ecriture.text
+    # Tri par `ordre` : c'est l'ordre d'affichage saisi par l'administrateur qui fait foi.
+    assert [balise["cle"] for balise in lecture.json()] == ["client_nom", "numero_etude"]
+    # L'écriture répond ce qu'une relecture rendrait, sans relire la base.
+    assert ecriture.json() == lecture.json()
+    assert lecture.json()[1]["description"] == "Numéro à 4 chiffres"
+    (entree,) = evenements_audit(db, action="type.modification")
+    assert entree.details["operation"] == "balises"
+
+
+def test_adm03_le_remplacement_des_balises_est_integral(client, entetes_manage, make_type_document):
+    """Remplacement, pas fusion : ce qui n'est plus dans la liste disparaît."""
+    type_document = make_type_document(code="CE")
+    client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "ancienne"}]},
+    )
+
+    client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "nouvelle"}]},
+    )
+
+    restantes = client.get(f"{RACINE}/{type_document.id}/balises", headers=entetes_manage).json()
+    assert [balise["cle"] for balise in restantes] == ["nouvelle"]
+
+
+def test_adm03_deux_balises_de_meme_cle_sont_refusees(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """La clé en double est nommée — `uq_balises_type_cle` ne dirait pas *laquelle*."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "client_nom"}, {"cle": "client_nom"}]},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert erreur(reponse)["details"]["cles_en_double"] == ["client_nom"]
+    # Rien n'a été écrit : un refus ne laisse pas la moitié de la liste en base.
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_manage):
+    """404 plutôt qu'une liste vide : « type inexistant » et « type sans balise » diffèrent."""
+    reponse = client.get(f"{RACINE}/999999/balises", headers=entetes_manage)
+
+    assert reponse.status_code == 404
+
+
+# --- Droits (AUTH-02) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("methode", "gabarit", "options"),
+    [
+        ("POST", RACINE, {"json": _creation()}),
+        ("PATCH", f"{RACINE}/{{id}}", {"json": {"actif": False}}),
+        ("PUT", f"{RACINE}/{{id}}/balises", {"json": {"balises": []}}),
+    ],
+    ids=["creation", "modification", "balises"],
+)
+def test_adm03_un_read_ne_modifie_pas_le_referentiel(
+    client, entetes_read, make_type_document, db: Session, methode, gabarit, options
+):
+    """AUTH-02 : un `read` n'administre pas le référentiel — refus sans aucune écriture."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.request(
+        methode, gabarit.format(id=type_document.id), headers=entetes_read, **options
+    )
+
+    assert reponse.status_code == 403, reponse.text
+    assert list(evenements_audit(db)) == []

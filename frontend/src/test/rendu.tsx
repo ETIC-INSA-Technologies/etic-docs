@@ -1,0 +1,161 @@
+/**
+ * Harnais de rendu des tests d'écran.
+ *
+ * Monte une page dans son environnement RÉEL — QueryClient neuf, contexte
+ * d'authentification, data router — parce que les défauts que ces tests doivent
+ * attraper (pagination, rendu d'un refus de validation) vivent tous dans
+ * l'interaction entre la page, sa session et l'URL.
+ *
+ * Les pages y sont rendues SANS la barrière `AccesAdmin` : l'accès lui-même est
+ * couvert par `app/router.test.tsx`, et une page ne connaît qu'un `manage`.
+ * Rendre le composant nu en passant des props laisserait passer exactement ceux
+ * que l'audit a trouvés.
+ *
+ * L'API est simulée au niveau de `fetch`, jamais en remplaçant un hook : c'est
+ * le vrai client HTTP, le vrai contrat et les vraies formes de réponse qui sont
+ * traversés.
+ */
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import { Outlet, RouterProvider, createMemoryRouter } from "react-router-dom";
+import type { ReactElement } from "react";
+import { vi } from "vitest";
+import { AuthProvider } from "../auth/AuthProvider";
+import { creerQueryClient } from "../lib/queryClient";
+import type { Etude, EtudeJson, Me } from "../types/api";
+
+export const MEMBRE_MANAGE: Me = {
+  membre_id: "m-1",
+  email: "tresorier@etic-insa.com",
+  permissions: ["eticdocs.read", "eticdocs.manage"],
+  is_superadmin: false,
+  origine: "admin",
+};
+
+/** Étude et JSON d'étude cohérents, pour les tests qui rendent la page d'une étude.
+ *  `satisfies` les confronte au contrat généré : un champ ajouté ou renommé côté API
+ *  casse la compilation ici au lieu de laisser les tests tourner sur une forme périmée. */
+export const ETUDE = {
+  id: 42,
+  numero: "0421",
+  hubspot_deal_id: "DEAL-0421",
+  type_contrat: "CE",
+  titre: "Site vitrine",
+  convention_cadre_id: null,
+  created_at: "2026-09-01T10:00:00Z",
+  updated_at: "2026-09-01T10:00:00Z",
+  type_contrat_libelle: "Convention d'étude",
+} satisfies Etude;
+
+export const JSON_ETUDE = {
+  etude_id: 42,
+  schema_version: 1,
+  payload: {
+    schema_version: 1,
+    etude: {
+      numero: "0421",
+      hubspot_deal_id: "DEAL-0421",
+      type_contrat: "CE",
+      titre: "Site vitrine",
+    },
+    // Champs optionnels à `null`, comme le serveur les renvoie : un `model_dump`
+    // Pydantic sérialise TOUS les champs, pas seulement ceux qui sont renseignés.
+    synthese: { description: "Refonte du site", objectifs: null, limites: null },
+    transaction: { montant: null, montant_frais_gestion: null, montant_eco_participation: null },
+    dates: { signature: null, fin_etude: null },
+    taux: { frais_gestion: null, eco_participation: null },
+    phases: [],
+    livrables: [],
+    elements_client: [],
+    totaux: { prix_total: 0, nb_jeh_total: 0 },
+    personnes: { intervenants: [], clients: [] },
+    sync: { updated_at: "2026-09-01T10:00:00Z", source: "admin" },
+  },
+  fraicheur: {
+    sync_at: "2026-09-01T10:00:00Z",
+    sync_source: "admin",
+    sync_source_libelle: "Saisie dans l'admin",
+    age_secondes: 120,
+    perimee: false,
+    seuil_secondes: 86400,
+  },
+  updated_at: "2026-09-01T10:00:00Z",
+} satisfies EtudeJson;
+
+export function reponseJson(corps: unknown, status = 200): Response {
+  return new Response(JSON.stringify(corps), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** Enveloppe d'erreur du backend (`ARCHITECTURE.md` §3.3), forme exacte. */
+export function reponseErreur(
+  code: string,
+  status: number,
+  details: Record<string, unknown> = {},
+): Response {
+  return reponseJson({ error: { code, message: `Refus : ${code}.`, details } }, status);
+}
+
+interface SimulationApi {
+  /** Toutes les requêtes émises, dans l'ordre — URL et méthode. */
+  appels: { url: string; methode: string }[];
+}
+
+/**
+ * Simule l'API. `routes` associe un fragment d'URL à une réponse ; la première
+ * correspondance gagne, et tout le reste retombe sur une liste vide.
+ */
+export function simulerApi(
+  me: Me | null,
+  routes: [string, (url: string, init?: RequestInit) => Response][] = [],
+): SimulationApi {
+  const simulation: SimulationApi = { appels: [] };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((entree: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(entree);
+      simulation.appels.push({ url, methode: init?.method ?? "GET" });
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(
+          me
+            ? reponseJson(me)
+            : reponseErreur("unauthenticated", 401),
+        );
+      }
+      for (const [fragment, reponse] of routes) {
+        if (url.includes(fragment)) return Promise.resolve(reponse(url, init));
+      }
+      return Promise.resolve(reponseJson({ items: [], total: 0, limit: 25, offset: 0 }));
+    }),
+  );
+  return simulation;
+}
+
+/**
+ * Rend une page à l'intérieur des providers, sur l'URL demandée.
+ *
+ * `motif` est le patron de route : il doit être donné dès que la page lit un
+ * paramètre d'URL (`/etudes/:id`), sinon `useParams` ne rend rien et la page
+ * s'affiche vide pour une mauvaise raison.
+ */
+export function rendrePage(element: ReactElement, chemin = "/", motif = "*") {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <QueryClientProvider client={creerQueryClient()}>
+            <AuthProvider>
+              <Outlet />
+            </AuthProvider>
+          </QueryClientProvider>
+        ),
+        children: [{ path: motif, element }],
+      },
+    ],
+    { initialEntries: [chemin] },
+  );
+  return { ...render(<RouterProvider router={router} />), router };
+}

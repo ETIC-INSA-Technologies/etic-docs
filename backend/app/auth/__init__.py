@@ -2,7 +2,7 @@
 
 ETIC Docs est un **satellite** d'ETIC Members : il n'implémente ni login local, ni mot de
 passe, ni RBAC local, et ne duplique jamais le domaine d'ETIC Members (membres, groupes,
-permissions, mandats). Voir `Docs/ETIC Members/AUTHENTICATION.md` — contrat normatif — et
+permissions, mandats). Voir `docs/etic-members/AUTHENTICATION.md` — contrat normatif — et
 `ARCHITECTURE.md` §5.
 
 Modules :

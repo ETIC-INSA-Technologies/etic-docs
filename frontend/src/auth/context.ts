@@ -9,10 +9,10 @@ export interface AuthContextValeur {
   chargement: boolean;
   /** Échec de résolution de la session (réseau, backend indisponible…). */
   erreur: ApiError | null;
-  estAuthentifie: boolean;
   isSuperadmin: boolean;
-  /** ⚠️ COSMÉTIQUE — le serveur fait autorité. Voir `auth/permissions.ts`. */
-  hasPermission: (code: string) => boolean;
+  /** Accès à l'admin (`eticdocs.manage`). ⚠️ COSMÉTIQUE — le serveur fait
+   *  autorité. Voir `auth/permissions.ts`. */
+  peutAdministrer: boolean;
   logout: () => Promise<void>;
   rafraichir: () => void;
 }

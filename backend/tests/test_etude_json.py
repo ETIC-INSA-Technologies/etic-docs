@@ -8,6 +8,7 @@ cas (relecture d'une version, payload non-objet).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -140,6 +141,8 @@ def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
     assert reponse.json()["payload"]["etude"] == {
         "numero": "0421",
         "hubspot_deal_id": "DEAL-0421",
+        "type_contrat": "CE",
+        "titre": None,
     }
     assert _ligne(db, etude.id).payload["etude"]["numero"] == "0421"
 
@@ -171,9 +174,6 @@ def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
     ("cas", "payload"),
     [
         ("cle-inconnue", {"cle_inventee": 1}),
-        ("date-format-local", {"dates": {"signature": "01/09/2026"}}),
-        ("date-avec-heure", {"dates": {"signature": "2026-09-01T10:00:00"}}),
-        ("fin-avant-signature", {"dates": {"signature": "2026-09-01", "fin_etude": "2026-08-01"}}),
         ("phase-sans-titre", {"phases": [{"numero": 1, "nb_jeh": 1}]}),
         ("phase-numero-zero", {"phases": [{"numero": 0, "titre": "P", "nb_jeh": 1}]}),
         ("nb-jeh-negatif", {"phases": [{"numero": 1, "titre": "P", "nb_jeh": -1}]}),
@@ -199,6 +199,28 @@ def test_met07_json_invalide_rejete_explicitement(
     assert corps["code"] == "json_schema_invalid"
     assert corps["details"]["erreurs"], f"{cas} : aucun champ fautif signalé"
     assert all({"champ", "type", "message"} <= set(e) for e in corps["details"]["erreurs"])
+
+
+@pytest.mark.parametrize(
+    ("cas", "dates"),
+    [
+        ("date-format-local", {"signature": "01/09/2026"}),
+        ("date-avec-heure", {"signature": "2026-09-01T10:00:00"}),
+        ("fin-avant-signature", {"signature": "2026-09-01", "fin_etude": "2026-08-01"}),
+    ],
+)
+def test_met07_dates_invalides_rejetees_par_le_schema(cas: str, dates: dict[str, Any]) -> None:
+    """MET-07 : le bloc `dates` vient de HubSpot et ne s'édite pas par l'API — son contrôle
+    se vérifie donc directement sur le schéma, qui reste le garde-fou de toute écriture."""
+    with pytest.raises(AppError) as exc:
+        valider_payload(
+            {
+                "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+                "dates": dates,
+                "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+            }
+        )
+    assert exc.value.code == "json_schema_invalid", cas
 
 
 def test_met07_rejet_avant_toute_ecriture(client, entetes_manage, make_etude, db) -> None:
@@ -342,24 +364,44 @@ def test_met07_version_du_payload_par_defaut() -> None:
     assert version_du_payload({"schema_version": True}) == SCHEMA_VERSION_COURANTE
 
 
-def test_met07_dates_persistees_en_iso_lexicographique(
-    client, entetes_manage, make_etude, db
-) -> None:
+def test_met07_dates_persistees_en_iso_lexicographique() -> None:
     """MET-07 : les dates sortent en `AAAA-MM-JJ` — les index d'expression en dépendent."""
+    modele = valider_payload(
+        {
+            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+            "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"},
+            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+        }
+    )
+
+    assert payload_normalise(modele)["dates"] == {
+        "signature": "2026-09-01",
+        "fin_etude": "2026-12-31",
+    }
+
+
+def test_les_blocs_detenus_par_hubspot_ne_s_editent_pas(client, entetes_manage, make_etude) -> None:
+    """§5.4 : `transaction` et `dates` viennent de HubSpot. Une édition les laisse en place
+    (vides tant qu'aucune synchronisation n'a eu lieu) — sinon la resynchronisation suivante
+    effacerait la saisie sans prévenir. TODO(Lot 2 — MET-17, §5.4) : édition libre."""
     etude = make_etude()
 
     reponse = _mettre(
         client,
         entetes_manage,
         etude.id,
-        {"dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"}},
+        {
+            "synthese": {"description": "Refonte"},
+            "transaction": {"montant": 99999.0},
+            "dates": {"signature": "2026-09-01"},
+        },
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert _ligne(db, etude.id).payload["dates"] == {
-        "signature": "2026-09-01",
-        "fin_etude": "2026-12-31",
-    }
+    payload = reponse.json()["payload"]
+    assert payload["synthese"]["description"] == "Refonte"
+    assert payload["transaction"]["montant"] is None
+    assert payload["dates"]["signature"] is None
 
 
 def test_met07_payload_normalise_est_json_pur() -> None:
@@ -381,12 +423,12 @@ def test_met07_payload_normalise_est_json_pur() -> None:
 # --- ADM-05 : lecture ----------------------------------------------------------------------
 
 
-def test_adm05_lecture_du_json(client, entetes_manage, entetes_read, make_etude) -> None:
+def test_adm05_lecture_du_json(client, entetes_manage, make_etude) -> None:
     """ADM-05 : le JSON écrit est relu tel quel, avec sa fraîcheur (MET-08)."""
     etude = make_etude()
     _mettre(client, entetes_manage, etude.id, {"synthese": {"description": "Refonte"}})
 
-    reponse = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
+    reponse = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
@@ -396,13 +438,13 @@ def test_adm05_lecture_du_json(client, entetes_manage, entetes_read, make_etude)
 
 
 def test_adm05_etude_sans_json_et_etude_inexistante_sont_distinctes(
-    client, entetes_read, make_etude
+    client, entetes_manage, make_etude
 ) -> None:
     """ADM-05 : deux 404 différents — l'utilisateur ne doit pas chercher au mauvais endroit."""
     etude = make_etude()
 
-    sans_json = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_read)
-    inexistante = client.get("/api/v1/etudes/999999/json", headers=entetes_read)
+    sans_json = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
+    inexistante = client.get("/api/v1/etudes/999999/json", headers=entetes_manage)
 
     assert sans_json.status_code == 404
     assert inexistante.status_code == 404
@@ -426,3 +468,250 @@ def test_met12_export_porte_la_version_de_chaque_etude(client, entetes_manage, m
     assert charge["ignorees"] == []
     assert {e["numero"] for e in charge["etudes"]} == {"0421", "0422"}
     assert {e["schema_version"] for e in charge["etudes"]} == {SCHEMA_VERSION_COURANTE}
+
+
+# --- MET-08 : fraîcheur périmée, MET-06 : champ calculé de type invalide -----------------
+
+
+def test_met10_un_json_perime_est_signale(client, entetes_manage, make_etude, db) -> None:
+    """MET-08 : le contrôle de fraîcheur doit savoir dire « périmé », pas seulement « à jour ».
+
+    Toutes les assertions existantes portaient sur `perimee is False` : un seuil inversé, ou un
+    calcul d'âge toujours nul, aurait passé la suite sans être vu.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import EtudeJson
+    from app.services import etudes_json
+
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _mettre(client, entetes_manage, etude.id, {})
+
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    vieillie = datetime.now(UTC) - timedelta(seconds=etudes_json.SEUIL_FRAICHEUR_SECONDES + 60)
+    ligne.sync_at = vieillie
+    db.commit()
+
+    charge = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+
+    assert charge["fraicheur"]["perimee"] is True
+    assert charge["fraicheur"]["age_secondes"] > etudes_json.SEUIL_FRAICHEUR_SECONDES
+
+
+def test_met12_un_json_illisible_est_signale_sans_interrompre_l_export(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """MET-12 : la branche `ignorees` existe pour être empruntée — elle ne l'était jamais.
+
+    Un payload devenu non conforme (migration de schéma inachevée, écriture hors application)
+    ne doit ni faire échouer l'export en bloc, ni disparaître silencieusement de son résultat.
+    """
+    from app.models import EtudeJson
+
+    valide = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    corrompue = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    _mettre(client, entetes_manage, valide.id, {})
+    _mettre(client, entetes_manage, corrompue.id, {})
+
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == corrompue.id).one()
+    ligne.payload = {"schema_version": 1, "champ_inconnu": True}
+    db.commit()
+
+    charge = client.get("/api/v1/etudes/export", headers=entetes_manage).json()
+
+    assert charge["nombre"] == 1
+    assert [e["numero"] for e in charge["etudes"]] == ["0421"]
+    assert [i["numero"] for i in charge["ignorees"]] == ["0422"]
+    assert charge["ignorees"][0]["raison"]
+
+
+def test_met06_une_valeur_calculee_de_type_invalide_est_ignoree_et_non_rejetee(
+    client, entetes_manage, make_etude
+) -> None:
+    """MET-06 : « toute valeur fournie pour un champ calculé est ignorée et remplacée ».
+
+    Y compris quand elle n'a pas le bon type : un `prix_total` collé depuis un tableur
+    (« 1 600 € ») produisait un `422`, alors que l'exigence demande de l'écraser sans rien
+    dire. Le rejet aurait été un comportement différent de celui qu'elle décrit.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 4,
+                    "prix_jeh": 400.0,
+                    "prix_phase": "mille six cents",
+                },
+            ],
+            "totaux": {"prix_total": "1 600 €", "nb_jeh_total": "quatre"},
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()["payload"]
+    assert charge["totaux"] == {"prix_total": 1600.0, "nb_jeh_total": 4}
+    assert charge["phases"][0]["prix_phase"] == 1600.0
+
+
+def test_met10_le_seuil_de_fraicheur_vient_des_parametres(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """`seuil.fraicheur_heures` (ADM-04) règle le seuil : il n'était lu nulle part, figé à 24 h."""
+    from datetime import UTC, datetime, timedelta
+
+    reglage = client.put(
+        "/api/v1/parametres/seuil.fraicheur_heures", json={"valeur": 1}, headers=entetes_manage
+    )
+    assert reglage.status_code == 200, reglage.text
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _mettre(client, entetes_manage, etude.id, {})
+    db.expire_all()
+    ligne = _ligne(db, etude.id)
+    ligne.sync_at = datetime.now(UTC) - timedelta(hours=2)
+    db.commit()
+
+    fraicheur = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()[
+        "fraicheur"
+    ]
+
+    assert fraicheur["seuil_secondes"] == 3600
+    assert fraicheur["perimee"] is True
+
+
+def test_met10_sans_parametre_le_seuil_est_de_24_heures(client, entetes_manage, make_etude) -> None:
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
+
+    assert fraicheur["seuil_secondes"] == 24 * 3600
+
+
+def test_met10_un_seuil_illisible_en_base_retombe_sur_24_heures(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """Refusé à l'écriture par l'API ; une valeur écrite hors API ne doit rien casser."""
+    from app.models import Parametre
+
+    db.add(Parametre(cle="seuil.fraicheur_heures", valeur="vingt-quatre"))
+    db.commit()
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+    fraicheur = _mettre(client, entetes_manage, etude.id, {}).json()["fraicheur"]
+
+    assert fraicheur["seuil_secondes"] == 24 * 3600
+
+
+# --- MET-07 : versionnement — un ajout optionnel reste en v1 -------------------------------
+
+#: JSON d'étude v1 **tel que l'écrivait la première version publiée** (`28170fb`) : ni
+#: `etude.type_contrat`, ni `etude.titre`, ni bloc `transaction`. Des lignes de cette forme
+#: existent en base ; la v1 actuelle doit les relire sans migration de données.
+PAYLOAD_V1_INITIAL: dict[str, Any] = {
+    "schema_version": 1,
+    "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+    "synthese": {"description": "Refonte", "objectifs": None, "limites": None},
+    "dates": {"signature": "2026-01-07", "fin_etude": "2026-03-31"},
+    "taux": {"frais_gestion": None, "eco_participation": None},
+    "phases": [
+        {
+            "numero": 1,
+            "titre": "Cadrage",
+            "description": None,
+            "nb_jeh": 4,
+            "prix_jeh": 400.0,
+            "prix_phase": 1600.0,
+            "date_debut": None,
+            "date_fin": None,
+        }
+    ],
+    "livrables": [],
+    "elements_client": [],
+    "totaux": {"prix_total": 1600.0, "nb_jeh_total": 4},
+    "personnes": {"intervenants": [{"hubspot_contact_id": "C-2"}], "clients": []},
+    "sync": {"updated_at": "2026-08-20T10:00:00+00:00", "source": "hubspot"},
+}
+
+#: Forme de `e015023` : `type_contrat` ajouté, pas encore `titre` ni `transaction`.
+PAYLOAD_V1_AVEC_TYPE: dict[str, Any] = {
+    **PAYLOAD_V1_INITIAL,
+    "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421", "type_contrat": "CE"},
+}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(PAYLOAD_V1_INITIAL, id="v1_initiale"),
+        pytest.param(PAYLOAD_V1_AVEC_TYPE, id="v1_avec_type_contrat"),
+    ],
+)
+def test_met07_un_json_v1_d_avant_les_ajouts_reste_lisible(payload: dict[str, Any]) -> None:
+    """Procédure amendée (`schemas/etude_json/__init__.py`) : un ajout **optionnel avec valeur
+    par défaut** reste dans la même version. Preuve : les payloads v1 écrits avant `titre` et
+    `transaction` se relisent, les nouveaux champs prenant leur défaut."""
+    modele = valider_payload(payload, version=1)
+
+    assert modele.etude.titre is None
+    assert modele.transaction.montant is None
+    assert modele.totaux.prix_total == 1600.0
+    assert payload_normalise(modele)["transaction"] == {
+        "montant": None,
+        "montant_frais_gestion": None,
+        "montant_eco_participation": None,
+    }
+
+
+def test_met07_un_json_v1_d_avant_les_ajouts_est_servi_et_editable(
+    client, entetes_manage, make_etude, db
+) -> None:
+    """De bout en bout : une ligne ancienne est relue par l'API, puis réécrite sans migration."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    db.add(
+        EtudeJson(
+            etude_id=etude.id,
+            payload=PAYLOAD_V1_INITIAL,
+            schema_version=1,
+            sync_source="hubspot",
+            sync_at=datetime(2026, 8, 20, 10, tzinfo=UTC),
+        )
+    )
+    db.commit()
+
+    lecture = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage)
+    edition = _mettre(
+        client, entetes_manage, etude.id, {**lecture.json()["payload"], "livrables": []}
+    )
+
+    assert lecture.status_code == 200, lecture.text
+    assert lecture.json()["payload"]["transaction"]["montant"] is None
+    assert edition.status_code == 200, edition.text
+    assert _ligne(db, etude.id).payload["etude"]["type_contrat"] == "CE"
+
+
+def test_met07_les_champs_requis_de_la_v1_publiee_sont_figes() -> None:
+    """Garde-fou de la procédure : rendre un champ **requis** dans une version publiée casse
+    la relecture des payloads déjà écrits — c'est un changement cassant, qui impose une
+    nouvelle version. Ce test échoue si quelqu'un le fait en place."""
+    from app.schemas.etude_json import EtudeJsonV1, EtudeRef, Personne, Phase, SyncMeta
+
+    requis = {
+        modele.__name__: {nom for nom, champ in modele.model_fields.items() if champ.is_required()}
+        for modele in (EtudeJsonV1, EtudeRef, Phase, Personne, SyncMeta)
+    }
+
+    assert requis == {
+        "EtudeJsonV1": {"etude", "sync"},
+        "EtudeRef": {"numero", "hubspot_deal_id"},
+        "Phase": {"numero", "titre", "nb_jeh"},
+        "Personne": {"hubspot_contact_id"},
+        "SyncMeta": {"updated_at", "source"},
+    }

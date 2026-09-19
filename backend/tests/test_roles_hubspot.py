@@ -14,7 +14,6 @@ import pytest
 from app.core.constants import ROLES_METIER
 from app.core.errors import AppError
 from app.services.roles_hubspot import (
-    libelle_affiche,
     nom_interne_hubspot,
     noms_internes_hubspot,
     role_metier_connu,
@@ -83,24 +82,11 @@ def test_met03_role_inconnu_refuse_explicitement() -> None:
     with pytest.raises(AppError):
         role_metier_depuis_nom_interne("signataire_principal")
 
-    with pytest.raises(AppError):
-        libelle_affiche("tresorier")
-
 
 def test_met03_libelle_hubspot_hors_perimetre_ignore_sans_erreur() -> None:
     """MET-03 : un libellé hors périmètre ne doit pas faire échouer une synchronisation (NFR-06)."""
     assert role_metier_connu("signataire_decideur") == "signataire"
     assert role_metier_connu("prescripteur") is None
-
-
-def test_met03_libelles_affiches_couvrent_tous_les_roles() -> None:
-    """MET-03 : la colonne « Libellé affiché » du tableau §5.2, informative mais complète."""
-    assert {role: libelle_affiche(role) for role in roles_metier()} == {
-        "client": "Client.e",
-        "intervenant": "Intervenant.e",
-        "signataire": "Signataire",
-        "payeur": "payeur",
-    }
 
 
 def test_met03_aucun_nom_interne_hubspot_hors_du_module_de_mapping() -> None:

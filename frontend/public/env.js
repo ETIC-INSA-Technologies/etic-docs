@@ -3,5 +3,4 @@
 // ce fichier est servi tel quel au navigateur.
 window.__ENV__ = {
   API_BASE_URL: "",
-  APP_ENV: "dev",
 };

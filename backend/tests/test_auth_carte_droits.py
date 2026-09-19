@@ -18,57 +18,74 @@ import pytest
 import respx
 from sqlalchemy.orm import Session
 
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ
+from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import chemin_avec_params, erreur, evenements_audit
-
-CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
-CHEMIN_DOCUMENTS = "/api/v1/carte/documents"
-CHEMIN_RESYNC = "/api/v1/carte/resynchroniser"
-CHEMIN_AUTHZ = "/api/ext/v1/authz/permissions"
+from tests.conftest import CHEMIN_AUTHZ, CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
 MEMBRE = "M-1"
 
 
-def _lire(client, entetes_carte, chemin_base: str, deal_id: str = "DEAL-0421"):
-    chemin = chemin_avec_params(chemin_base, hubspot_deal_id=deal_id, userId="HS-1")
-    return client.get(chemin, headers=entetes_carte(chemin))
+@pytest.fixture
+def lire(requete_carte):
+    """Ouverture de la carte par `HS-1` ; ses droits sont ceux que déclare `droits_carte`."""
+    return lambda: requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421")
 
 
-def _resynchroniser(client, entetes_carte, deal_id: str = "DEAL-0421"):
-    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
-    corps = json.dumps({"hubspot_deal_id": deal_id}).encode()
-    return client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            "Content-Type": "application/json",
-        },
-    )
+@pytest.fixture
+def resynchroniser(requete_carte):
+    """« Rafraîchir la synchro » par `HS-1` : une écriture, gardée par `eticdocs.write`."""
+    return lambda: requete_carte(CHEMIN_CARTE_RESYNC, corps={"hubspot_deal_id": "DEAL-0421"})
 
 
 # --- Chemin nominal : les droits viennent bien d'ETIC Members ------------------------------
 
 
 def test_auth06_membre_manage_peut_declencher_la_resynchronisation(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
+    resynchroniser, droits_carte, make_liaison, make_etude, sources_externes
 ) -> None:
-    """Un `manage` lié passe la garde d'écriture — le 501 du stub prouve qu'il est allé au bout."""
+    """Un `manage` lié passe la garde d'écriture et la resynchronisation aboutit (MET-09).
+
+    Seul un `manage` reçoit le lien profond vers l'admin (HUB-05, AUTH-08).
+    """
     droits_carte(MEMBRE, permissions=(PERMISSION_READ, PERMISSION_MANAGE))
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
+    # Numéro aligné sur le `dealname` que rend la transaction simulée : un écart ferait
+    # répondre 409 (MET-15), ce qui n'est pas ce que ce test mesure.
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
 
-    reponse = _resynchroniser(client, entetes_carte)
+    reponse = resynchroniser()
 
-    # La route est un stub (MET-09, §15.5) : ce qui est vérifié ici est qu'AUTH-06 l'a laissée
-    # s'exécuter, pas ce qu'elle produit.
-    assert reponse.status_code == 501, reponse.text
-    assert erreur(reponse)["code"] == "not_implemented"
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert reponse.json()["lien_admin"] == f"https://docs.test/etudes/{etude.id}"
+
+
+def test_auth06_membre_write_peut_declencher_la_resynchronisation(
+    lire, resynchroniser, droits_carte, make_liaison, make_etude, sources_externes
+) -> None:
+    """Un `write` lié — chargé ou responsable commercial — écrit depuis la carte sans `manage`.
+
+    La carte reçoit `write` sans `manage` : elle affiche ses actions, pas le lien vers l'admin.
+    """
+    droits_carte(MEMBRE, permissions=(PERMISSION_READ, PERMISSION_WRITE))
+    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
+    make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources_externes()
+
+    lecture = lire()
+    reponse = resynchroniser()
+
+    assert lecture.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
+    assert lecture.json()["lien_admin"] is None
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert reponse.json()["lien_admin"] is None
 
 
 def test_auth06_membre_read_ne_voit_pas_le_bouton_et_ne_peut_pas_ecrire(
-    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude, db: Session
+    lire, resynchroniser, transaction_hubspot, droits_carte, make_liaison, make_etude, db: Session
 ) -> None:
     """Un `read` lié lit, mais n'écrit pas — et la carte reçoit de quoi masquer le bouton.
 
@@ -80,20 +97,19 @@ def test_auth06_membre_read_ne_voit_pas_le_bouton_et_ne_peut_pas_ecrire(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    lecture = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-    ecriture = _resynchroniser(client, entetes_carte)
+    lecture = lire()
+    ecriture = resynchroniser()
 
     assert lecture.status_code == 200, lecture.text
     assert lecture.json()["permissions"] == [PERMISSION_READ]
-    assert PERMISSION_MANAGE not in lecture.json()["permissions"]
 
     assert ecriture.status_code == 403, ecriture.text
-    assert erreur(ecriture)["details"]["required_permission"] == PERMISSION_MANAGE
+    assert erreur(ecriture)["details"]["required_permission"] == PERMISSION_WRITE
     assert list(evenements_audit(db, action="etude.resynchronisation")) == []
 
 
 def test_auth06_superadmin_recoit_ses_codes_developpes(
-    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude
+    lire, transaction_hubspot, droits_carte, make_liaison, make_etude
 ) -> None:
     """Le wildcard n'arrive jamais : ETIC Members développe les codes du superadministrateur."""
     transaction_hubspot()
@@ -101,15 +117,15 @@ def test_auth06_superadmin_recoit_ses_codes_developpes(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
+    reponse = lire()
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ]
+    assert reponse.json()["permissions"] == [PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE]
     assert "*" not in reponse.json()["permissions"]
 
 
 def test_auth06_aucun_jeton_utilisateur_dans_l_appel_de_droits(
-    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude
+    lire, transaction_hubspot, droits_carte, make_liaison, make_etude
 ) -> None:
     """La route se lit avec les **seuls** en-têtes d'application : jamais d'`Authorization`.
 
@@ -121,7 +137,7 @@ def test_auth06_aucun_jeton_utilisateur_dans_l_appel_de_droits(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(hubspot_deal_id="DEAL-0421")
 
-    _lire(client, entetes_carte, CHEMIN_CONTEXTE)
+    lire()
 
     requete = route.calls[0].request
     assert "authorization" not in requete.headers
@@ -130,67 +146,91 @@ def test_auth06_aucun_jeton_utilisateur_dans_l_appel_de_droits(
     assert requete.url.params["member_id"] == MEMBRE
 
 
-# --- Statuts de membre : le contrat les porte pour éviter un second appel -------------------
+# --- Statuts de membre et réponses amont : chaque refus dit pourquoi ------------------------
+# Le contrat porte le statut du membre pour éviter un second appel ; ETIC Docs en tire un refus
+# qui **dit** pourquoi. Une défaillance d'ETIC Members, elle, n'est jamais un repli permissif.
 
 
-def test_auth06_membre_desactive_recoit_un_code_dedie(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
+@pytest.mark.parametrize(
+    ("droits", "statut_http", "code", "extrait_message"),
+    [
+        # Un `disabled` est un `200` vide côté contrat — ici un refus qui dit pourquoi. Le
+        # rapprochement automatique cherche avec `status="all"` (`integrations/annuaire.py`) :
+        # un membre désactivé **peut** donc être lié, et c'est à sa première requête qu'il est
+        # arrêté. La carte doit pouvoir afficher « compte désactivé », pas « permission
+        # insuffisante » ni un écran de panne.
+        pytest.param(
+            {"permissions": (), "status": "disabled"},
+            403,
+            "account_disabled",
+            "désactivé",
+            id="membre-desactive-code-dedie",
+        ),
+        # Décision d'ETIC Docs : un ancien membre n'agit pas sur les études (`ARCHITECTURE.md`
+        # §5). Le contrat laisse le choix au satellite (`alumni` répond `200` avec ses
+        # permissions calculées) ; le refus est donc écrit ici, avec un code distinct de
+        # `disabled` pour que la carte n'affiche pas un message faux.
+        pytest.param(
+            {"permissions": (PERMISSION_READ,), "status": "alumni"},
+            403,
+            "account_alumni",
+            None,
+            id="membre-alumni-code-dedie",
+        ),
+        # Un statut inconnu ne vaut pas « actif » : on refuse plutôt que de supposer.
+        pytest.param(
+            {"permissions": (PERMISSION_READ,), "status": "en_conge"},
+            403,
+            "forbidden",
+            None,
+            id="statut-hors-contrat-sans-repli-permissif",
+        ),
+        # `404` amont : la liaison locale désigne un membre supprimé d'ETIC Members. Ni un `502`
+        # (le rejouer ne corrigerait rien) ni un `403` (ce n'est pas un défaut de droit) : une
+        # incohérence entre les deux systèmes, qu'un administrateur doit trancher.
+        pytest.param(
+            {"statut_http": 404},
+            409,
+            "account_link_stale",
+            None,
+            id="membre-inconnu-liaison-orpheline-pas-une-panne",
+        ),
+        # `403` amont = application sans le scope `eticmembers.authz.read`, ou révoquée. Ce
+        # n'est pas le problème de l'utilisateur : il reçoit un `502` lisible plutôt qu'un
+        # renvoi en boucle vers une reconnexion qui n'y changera rien.
+        pytest.param(
+            {"statut_http": 403},
+            502,
+            "external_service_unavailable",
+            None,
+            id="scope-absent-defaut-de-configuration",
+        ),
+    ],
+)
+def test_auth06_chaque_refus_de_droits_porte_son_propre_code(
+    lire,
+    droits_carte,
+    make_liaison,
+    make_etude,
+    droits: dict,
+    statut_http: int,
+    code: str,
+    extrait_message: str | None,
 ) -> None:
-    """Un `disabled` est un `200` vide côté contrat — ici un refus qui **dit** pourquoi.
-
-    Le rapprochement automatique cherche avec `status="all"`
-    (`integrations/annuaire.py`) : un membre désactivé **peut** donc être lié, et c'est à sa
-    première requête qu'il est arrêté. La carte doit pouvoir afficher « compte désactivé »,
-    pas « permission insuffisante » ni un écran de panne.
-    """
-    droits_carte(MEMBRE, permissions=(), status="disabled")
+    droits_carte(MEMBRE, **droits)
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(hubspot_deal_id="DEAL-0421")
 
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
+    reponse = lire()
 
-    assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["code"] == "account_disabled"
-    assert "désactivé" in erreur(reponse)["message"]
-
-
-def test_auth06_membre_alumni_refuse_avec_son_propre_code(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """Décision d'ETIC Docs : un ancien membre n'agit pas sur les études (`ARCHITECTURE.md` §5).
-
-    Le contrat laisse le choix au satellite (`alumni` répond `200` avec ses permissions
-    calculées) ; le refus est donc écrit ici, avec un code distinct de `disabled` pour que la
-    carte n'affiche pas un message faux.
-    """
-    droits_carte(MEMBRE, permissions=(PERMISSION_READ,), status="alumni")
-    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-
-    assert reponse.status_code == 403, reponse.text
-    assert erreur(reponse)["code"] == "account_alumni"
-
-
-def test_auth06_statut_hors_contrat_refuse_sans_repli_permissif(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """Un statut inconnu ne vaut pas « actif » : on refuse plutôt que de supposer."""
-    droits_carte(MEMBRE, permissions=(PERMISSION_READ,), status="en_conge")
-    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-
-    assert reponse.status_code == 403, reponse.text
-
-
-# --- Défaillances d'ETIC Members : jamais de repli permissif --------------------------------
+    assert reponse.status_code == statut_http, reponse.text
+    assert erreur(reponse)["code"] == code
+    if extrait_message is not None:
+        assert extrait_message in erreur(reponse)["message"]
 
 
 def test_nfr06_etic_members_indisponible_est_un_502_sans_ecriture_ni_audit(
-    client, entetes_carte, droits_carte, make_liaison, make_etude, db: Session
+    resynchroniser, droits_carte, make_liaison, make_etude, db: Session
 ) -> None:
     """NFR-06 : une panne est un `502`, jamais des droits vides.
 
@@ -201,56 +241,20 @@ def test_nfr06_etic_members_indisponible_est_un_502_sans_ecriture_ni_audit(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(hubspot_deal_id="DEAL-0421")
 
-    reponse = _resynchroniser(client, entetes_carte)
+    reponse = resynchroniser()
 
     assert reponse.status_code == 502, reponse.text
     assert erreur(reponse)["code"] == "external_service_unavailable"
     assert list(evenements_audit(db)) == []
 
 
-def test_auth06_membre_inconnu_est_une_liaison_orpheline_pas_une_panne(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """`404` : la liaison locale désigne un membre supprimé d'ETIC Members.
-
-    Ni un `502` (le rejouer ne corrigerait rien) ni un `403` (ce n'est pas un défaut de
-    droit) : une incohérence entre les deux systèmes, qu'un administrateur doit trancher.
-    """
-    droits_carte(MEMBRE, statut_http=404)
-    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-
-    assert reponse.status_code == 409, reponse.text
-    assert erreur(reponse)["code"] == "account_link_stale"
-
-
-def test_auth06_scope_absent_est_signale_comme_un_defaut_de_configuration(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
-) -> None:
-    """`403` amont = application sans le scope `eticmembers.authz.read`, ou révoquée.
-
-    Ce n'est pas le problème de l'utilisateur : il reçoit un `502` lisible plutôt qu'un renvoi
-    en boucle vers une reconnexion qui n'y changera rien.
-    """
-    droits_carte(MEMBRE, statut_http=403)
-    make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
-    make_etude(hubspot_deal_id="DEAL-0421")
-
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-
-    assert reponse.status_code == 502, reponse.text
-    assert erreur(reponse)["code"] == "external_service_unavailable"
-
-
 # --- Cache : la route est appelée à chaque rendu de carte -----------------------------------
 
 
 def test_auth06_les_droits_sont_mis_en_cache_entre_deux_requetes(
-    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude
+    lire, transaction_hubspot, droits_carte, make_liaison, make_etude
 ) -> None:
-    """Un rendu de carte = deux requêtes (contexte + documents) : un seul appel sortant.
+    """Deux ouvertures rapprochées de la carte : un seul appel sortant.
 
     Le contrat recommande explicitement un cache court côté satellite (30-60 s) ; ETIC Members
     plafonne d'ailleurs cette route et dédoublonne ses traces d'audit.
@@ -260,15 +264,15 @@ def test_auth06_les_droits_sont_mis_en_cache_entre_deux_requetes(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    premiere = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
-    seconde = _lire(client, entetes_carte, CHEMIN_DOCUMENTS)
+    premiere = lire()
+    seconde = lire()
 
     assert (premiere.status_code, seconde.status_code) == (200, 200)
     assert route.call_count == 1
 
 
 def test_auth06_le_cache_de_droits_est_purge_entre_deux_tests(
-    client, entetes_carte, droits_carte, make_liaison, make_etude
+    lire, droits_carte, make_liaison, make_etude
 ) -> None:
     """Garde d'isolation : sans purge, ce test hériterait des droits du précédent.
 
@@ -280,16 +284,15 @@ def test_auth06_le_cache_de_droits_est_purge_entre_deux_tests(
     make_liaison(hubspot_user_id="HS-1", membre_id=MEMBRE)
     make_etude(hubspot_deal_id="DEAL-0421")
 
-    reponse = _lire(client, entetes_carte, CHEMIN_CONTEXTE)
+    reponse = lire()
 
     assert reponse.status_code == 403, reponse.text
     assert route.call_count == 1
 
 
 def test_auth06_le_cache_ne_melange_pas_deux_membres(
-    client,
+    requete_carte,
     transaction_hubspot,
-    entetes_carte,
     respx_router: respx.MockRouter,
     make_liaison,
     make_etude,
@@ -314,11 +317,8 @@ def test_auth06_le_cache_ne_melange_pas_deux_membres(
     make_liaison(hubspot_user_id="HS-2", membre_id="M-2")
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    chemin_1 = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_deal_id="DEAL-0421", userId="HS-1")
-    chemin_2 = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_deal_id="DEAL-0421", userId="HS-2")
-
-    autorise = client.get(chemin_1, headers=entetes_carte(chemin_1))
-    refuse = client.get(chemin_2, headers=entetes_carte(chemin_2))
+    autorise = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421", user_id="HS-1")
+    refuse = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421", user_id="HS-2")
 
     assert autorise.status_code == 200, autorise.text
     assert refuse.status_code == 403, refuse.text
@@ -343,7 +343,7 @@ def test_auth03_identite_hubspot_fournie_par_le_client_est_rejetee(
     make_etude(hubspot_deal_id="DEAL-0421")
 
     # HubSpot renseigne toujours `portalId` ; c'est `userId` qui est ici la valeur convoitée.
-    chemin_signe = chemin_avec_params(CHEMIN_RESYNC, portalId="42")
+    chemin_signe = chemin_avec_params(CHEMIN_CARTE_RESYNC, portalId="42")
 
     if emplacement == "corps":
         # `userId` absent de l'URI signée, glissé dans le corps : la requête est parfaitement

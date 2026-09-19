@@ -30,3 +30,16 @@ class ParametreMajIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     valeur: Any = Field(default=None)
+
+
+class ParametreCreationIn(BaseModel):
+    """Création **stricte** d'un paramètre (ADM-04) : `409` si la clé existe déjà.
+
+    La clé suit la même règle que dans le chemin de `PUT` (minuscules, chiffres et « _ »,
+    segments séparés par des points) ; une clé mal formée est refusée en `400`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cle: str = Field(min_length=1, max_length=80, description="Clé du paramètre.")
+    valeur: Any = Field(default=None)

@@ -28,6 +28,8 @@ dependencies = [
   # Signature du cookie de session Starlette (SessionMiddleware) — dependance implicite de
   # Starlette, declaree explicitement parce que c'est nous qui l'utilisons (AUTH-01).
   "itsdangerous>=2.2,<3",
+  # Chiffrement AES-GCM des jetons ETIC Members en base (sessions_admin, AUTH-01).
+  "cryptography>=45,<51",
   # Parsing multipart : import de documents (ADM-02).
   "python-multipart>=0.0.20,<0.1",
   "google-api-python-client>=2.198,<3",
@@ -55,7 +57,6 @@ packages = ["app"]
 line-length = 100
 target-version = "py312"
 src = ["."]
-extend-exclude = [".venv", "venv", "__pycache__"]
 
 [tool.ruff.lint]
 select = [
@@ -115,7 +116,6 @@ extend-immutable-calls = [
 # pour pep8-naming, mais impose par la convention de numerotation lisible (ARCHITECTURE.md §4).
 "alembic/versions/*" = ["N999", "E501"]
 "alembic/env.py" = ["E402"]
-"tests/*" = ["S101"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -134,6 +134,3 @@ pythonpath = ["."]
 # Les clients d'integration sont asynchrones : « auto » evite un decorateur par test.
 asyncio_mode = "auto"
 addopts = "-q --strict-markers"
-markers = [
-  "integration: test necessitant un service externe reel (exclu de la CI)",
-]

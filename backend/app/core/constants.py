@@ -8,13 +8,64 @@ Ce module ne depend de rien : il est importable depuis les modeles, les services
 les migrations sans risque de cycle.
 """
 
+import re
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
+
+# --- Types de contrat et identifiant d'etude (MET-13, cahier §5.1.1) --------------------
+# Trois types, lus dans la propriete HubSpot obligatoire `type_de_contrat` : convention d'etude
+# (CE), convention cadre (CC) et bon de commande encadre par une CC (BC). Valeurs stockees telles
+# que HubSpot les nomme en interne.
+TYPE_CONTRAT_CE: Final[str] = "CE"
+TYPE_CONTRAT_CC: Final[str] = "CC"
+TYPE_CONTRAT_BC: Final[str] = "BC"
+TYPES_CONTRAT: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_CC, TYPE_CONTRAT_BC)
+
+# Identifiant d'etude : 4 chiffres pour une CE ou une CC (les 4 premiers caracteres du nom de
+# la transaction), numero de la CC suivi du numero de BC pour un BC (« 3938 - BC 2 » -> 39382,
+# « 3938 - BC 12 » -> 393812). Le numero de BC n'a pas de zero de tete : « BC 01 » et « BC 1 »
+# designeraient sinon deux identifiants pour un meme bon de commande.
+#
+# Declares ici et non dans `services/numero_etude.py` parce que le client Drive les controle
+# aussi avant de nommer un dossier (INT-03), et qu'une integration n'importe pas un service.
+# `\A`/`\Z` plutot que `^`/`$` : `$` accepterait un « 0421\n ».
+LONGUEUR_NUMERO_CONVENTION: Final[int] = 4
+MOTIF_NUMERO_CONVENTION: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}\Z")
+MOTIF_NUMERO_BC: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}[1-9][0-9]*\Z")
+#: Forme d'un identifiant d'etude, tous types confondus — miroir du `CHECK` de `etudes.numero`.
+MOTIF_NUMERO_ETUDE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}(?:[1-9][0-9]*)?\Z")
+
+# --- Incoherences entre une etude et sa transaction (cahier §5.1.1) ---------------------
+# `identifiant_en_double` : une transaction designe un identifiant deja pris par l'etude d'une
+# autre transaction. `numero_divergent` : la transaction d'une etude a ete renommee (MET-15).
+# `type_contradictoire` : le type de contrat de la transaction ne correspond plus a l'etude, ou
+# contredit la forme de son nom.
+INCOHERENCE_IDENTIFIANT_EN_DOUBLE: Final[str] = "identifiant_en_double"
+INCOHERENCE_NUMERO_DIVERGENT: Final[str] = "numero_divergent"
+INCOHERENCE_TYPE_CONTRADICTOIRE: Final[str] = "type_contradictoire"
+NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
+    INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_TYPE_CONTRADICTOIRE,
+)
 
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.
 # Le prefixe `eticdocs.` est impose par le referentiel central des permissions.
 PERMISSION_MANAGE: Final[str] = "eticdocs.manage"
+PERMISSION_WRITE: Final[str] = "eticdocs.write"
 PERMISSION_READ: Final[str] = "eticdocs.read"
+
+# Trois niveaux cumulatifs : `manage` (admin web) => `write` (actions d'ecriture de la carte)
+# => `read` (consultation depuis la carte). ETIC Members attribue les codes a plat ; la
+# hierarchie n'existe qu'ici, lue par `Principal.permissions_effectives`.
+IMPLICATIONS_PERMISSIONS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        PERMISSION_MANAGE: frozenset({PERMISSION_WRITE, PERMISSION_READ}),
+        PERMISSION_WRITE: frozenset({PERMISSION_READ}),
+    }
+)
 
 # --- Listes controlees (miroir exact des CHECK de DATABASE.md §4) -----------------------
 # Statuts de document (DATA-03, INT-06). L'ordre du tuple est celui de la machine a etats

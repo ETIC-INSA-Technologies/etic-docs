@@ -1,9 +1,9 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type Variante = "primaire" | "secondaire" | "discret" | "danger";
+type Variante = "primaire" | "secondaire" | "discret";
 type Taille = "sm" | "md";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variante?: Variante;
   taille?: Taille;
   /** Affiche un état occupé et neutralise le clic — un bouton ne doit jamais
@@ -18,12 +18,12 @@ const BASE =
 
 // `bg-accent` provient du thème Tailwind (src/index.css) : c'est le seul point
 // de définition de l'orange HubSpot (CHA-01). Le survol est une dérivée
-// calculée, jamais une seconde valeur hexadécimale.
+// calculée, jamais une seconde valeur hexadécimale. Texte ENCRE et non blanc :
+// le blanc sur cet orange plafonne à 2,6:1, l'encre atteint 6,9:1 (WCAG AA).
 const VARIANTES: Record<Variante, string> = {
-  primaire: "border-transparent bg-accent text-white hover:brightness-95 active:brightness-90",
+  primaire: "border-transparent bg-accent text-ink hover:brightness-95 active:brightness-90",
   secondaire: "border-line bg-surface text-ink hover:bg-canvas",
   discret: "border-transparent bg-transparent text-muted hover:bg-canvas hover:text-ink",
-  danger: "border-transparent bg-danger text-white hover:brightness-95",
 };
 
 const TAILLES: Record<Taille, string> = {

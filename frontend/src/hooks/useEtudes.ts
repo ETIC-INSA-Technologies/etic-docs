@@ -1,25 +1,60 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
+  creerEtude,
   enregistrerEtudeJson,
   getEtude,
   getEtudeJson,
+  estIdentifiantEtude,
   listerEtudes,
+  listerIntervenants,
   resynchroniserEtude,
-  type FiltresEtudes,
 } from "../api/etudes";
-import type { Etude, EtudeJson, Paginated } from "../types/api";
+import type { Etude, EtudeJson, IntervenantsConnus, Paginated, ParamsEtudes } from "../types/api";
+import { useListePaginee } from "./useListePaginee";
 
-export const clesEtudes = {
-  liste: (filtres: FiltresEtudes) => ["etudes", "liste", filtres] as const,
+const clesEtudes = {
+  parNumero: (numero: string) => ["etudes", "numero", numero] as const,
+  intervenants: () => ["etudes", "intervenants"] as const,
   detail: (id: string) => ["etudes", "detail", id] as const,
   json: (id: string) => ["etudes", "json", id] as const,
 };
 
-export function useEtudes(filtres: FiltresEtudes) {
-  return useQuery<Paginated<Etude>, ApiError>({
-    queryKey: clesEtudes.liste(filtres),
-    queryFn: ({ signal }) => listerEtudes(filtres, signal),
+export function useEtudes(filtres: ParamsEtudes) {
+  return useListePaginee("etudes", filtres, listerEtudes);
+}
+
+/**
+ * L'étude qui porte EXACTEMENT l'identifiant saisi, ou `null` — pour désigner une étude
+ * avant d'y écrire (import).
+ *
+ * Trois gardes, parce qu'une étude voisine prise pour la bonne enverrait un document dans
+ * le mauvais dossier :
+ *   • la requête ne part que pour un identifiant bien formé — sans `numero`, le serveur
+ *     rendrait la première étude venue ;
+ *   • l'étude retenue est celle dont `numero` est égal à la saisie, jamais « la première » ;
+ *   • aucune donnée précédente pendant la frappe : `0422` ne montre pas l'étude `0421`.
+ *
+ * `data` vaut `undefined` tant que la réponse n'est pas là (ou si la saisie est invalide),
+ * `null` si aucune étude ne porte l'identifiant.
+ */
+export function useEtudeParNumero(numero: string) {
+  const valide = estIdentifiantEtude(numero);
+  return useQuery<Paginated<Etude>, ApiError, Etude | null>({
+    queryKey: clesEtudes.parNumero(numero),
+    queryFn: ({ signal }) => listerEtudes({ numero, limit: 1 }, signal),
+    enabled: valide,
+    select: (page) => page.items.find((etude) => etude.numero === numero) ?? null,
+  });
+}
+
+/** Options du filtre par intervenant. Les noms viennent de HubSpot à chaque lecture : la
+ *  liste est gardée quelques minutes plutôt que relue à chaque retour sur la page. */
+export function useIntervenants() {
+  return useQuery<IntervenantsConnus, ApiError>({
+    queryKey: clesEtudes.intervenants(),
+    queryFn: ({ signal }) => listerIntervenants(signal),
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -52,7 +87,7 @@ export function useEnregistrerEtudeJson(id: string) {
   });
 }
 
-/** MET-09 — stub backend au Lot 1 : renvoie 501 `not_implemented` (§15.5). */
+/** MET-09 — une incohérence avec la transaction revient en 409, consignée côté serveur. */
 export function useResynchroniserEtude(id: string) {
   const queryClient = useQueryClient();
   return useMutation<EtudeJson, ApiError, void>({
@@ -60,6 +95,29 @@ export function useResynchroniserEtude(id: string) {
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
       void queryClient.invalidateQueries({ queryKey: clesEtudes.detail(id) });
+      // Intervenants et dates viennent d'être relus dans HubSpot : les listes filtrées dessus
+      // et les options du filtre par intervenant sont à relire.
+      void queryClient.invalidateQueries({ queryKey: ["etudes", "liste"] });
+      void queryClient.invalidateQueries({ queryKey: clesEtudes.intervenants() });
+    },
+    // Succès (incohérence levée) ou refus (incohérence consignée) : le bandeau change.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
+    },
+  });
+}
+
+/**
+ * §5.1.1 — création de l'étude d'une transaction. Invalide les études (une CC
+ * peut naître avec son BC) et les incohérences (un doublon refusé en crée une).
+ */
+export function useCreerEtude() {
+  const queryClient = useQueryClient();
+  return useMutation<Etude, ApiError, string>({
+    mutationFn: creerEtude,
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["etudes"] });
+      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
     },
   });
 }
