@@ -1,9 +1,6 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# Complète le .gitignore racine, qui couvre déjà journaux, node_modules, dist,
+# caches, variables d'environnement et hubspot.config.yml : ne figurent ici que
+# les motifs qu'il n'a pas.
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
@@ -14,18 +11,11 @@ pids
 *.seed
 *.pid.lock
 
-# Coverage directory used by tools like istanbul
-coverage
+# Coverage
 *.lcov
-
-# Dependency directories
-node_modules/
 
 # TypeScript cache
 *.tsbuildinfo
-
-# Optional npm cache directory
-.npm
 
 # Optional eslint cache
 .eslintcache
@@ -35,14 +25,3 @@ node_modules/
 
 # Output of 'npm pack'
 *.tgz
-
-# dotenv environment variables file
-.env*
-
-# Outils de build
-.cache
-
-# Build output
-dist
-
-hubspot.config.yml

@@ -20,11 +20,11 @@ import { Button } from "./Button";
  * titre, lui, doit dire que ce n'est ni une panne ni un défaut d'ETIC Docs.
  */
 const TITRES_CORRECTION_HUBSPOT: Record<string, string> = {
-  invalid_deal_name: "Nom de transaction à corriger",
+  invalid_deal_name: "Nom de transaction non conforme",
   invalid_contract_type: "Type de contrat à renseigner",
   contract_type_mismatch: "Type de contrat incohérent",
   study_number_mismatch: "Transaction renommée",
-  study_identifier_taken: "Identifiant déjà attribué",
+  study_identifier_taken: "Identifiant d'étude déjà attribué",
   framework_agreement_unresolved: "Convention cadre introuvable",
 };
 

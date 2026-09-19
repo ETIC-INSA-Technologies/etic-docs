@@ -154,27 +154,15 @@ services:
         required: true
     # Seule exception à la règle ci-dessus : un `.env` sans APP_ENV ne doit pas faire tourner
     # la production en `dev`, qui désactive les gardes de démarrage et le cookie `Secure`
-    # (constaté en production). Même défaut que le service `frontend`.
+    # (constaté en production).
     environment:
       APP_ENV: ${APP_ENV:-prod}
     ports:
       # Boucle locale uniquement : le reverse proxy du VPS route
       # docs.etic-insa.com/api/* et /health vers ce port.
       - "127.0.0.1:${API_HTTP_PORT:-8001}:8000"
-    healthcheck:
-      # `python` est garanti présent dans une image applicative Python ;
-      # ni curl ni wget ne le sont. `/health` est défini par ARCHITECTURE.md §7.
-      test:
-        - "CMD"
-        - "python"
-        - "-c"
-        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      # Laisse le temps aux migrations et au seed de se jouer avant de
-      # déclarer le conteneur malsain.
-      start_period: 90s
+    # Pas de `healthcheck:` ici : la sonde est déclarée une seule fois, dans
+    # l'image (`backend/Dockerfile`), qui la porte aussi hors Compose.
     security_opt:
       - no-new-privileges:true
     # `dokploy-network` : seul réseau depuis lequel `etic-data-cb7s2d` se résout
@@ -213,19 +201,11 @@ services:
       # `ADMIN_BASE_URL` n'est pas déclarée ici : ce service l'ignorait tout en
       # l'exigeant, et un déploiement échouait sur une variable inutilisée.
       API_BASE_URL: ${VITE_API_BASE_URL-}
-      APP_ENV: ${APP_ENV:-prod}
+    # Le conteneur écoute sur 8080, pas sur 80 : nginx y tourne sur un port non
+    # privilégié, et c'est aussi le port que Traefik doit viser. Sonde déclarée
+    # dans l'image (`frontend/Dockerfile`).
     ports:
       - "127.0.0.1:${FRONTEND_HTTP_PORT:-8081}:8080"
-    healthcheck:
-      # Port 8080 et route `/healthz` : c'est ce que sert `frontend/nginx.conf`.
-      # Le conteneur n'écoute PAS sur 80 — nginx y tourne sur un port non
-      # privilégié, et c'est aussi le port que Traefik doit viser.
-      # `wget` vient du busybox de `nginx:1.30-alpine` (`frontend/Dockerfile`).
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
     security_opt:
       - no-new-privileges:true
     # `dokploy-network` : c'est par là que le Traefik de Dokploy route

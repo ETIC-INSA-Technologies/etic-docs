@@ -28,7 +28,6 @@ from app.auth import liage_carte
 from app.auth import session as session_satellite
 from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
 from app.auth.etic_members import EticMembersClient
-from app.auth.hubspot_signature import extraire_identite_hubspot, verifier_requete_carte
 from app.auth.liaison import lier_par_sso
 from app.integrations.base import IntegrationError
 from app.models import LiaisonCompte
@@ -38,23 +37,6 @@ logger = logging.getLogger(__name__)
 #: Forme d'un identifiant d'**utilisateur** HubSpot (le `userId` des requêtes signées) : des
 #: chiffres, et rien d'autre — ETIC Members refuse tout le reste en `422` (§3.10).
 _IDENTIFIANT_UTILISATEUR_HUBSPOT: Final = re.compile(r"[0-9]+")
-
-
-async def demarrer_liage(request: Request) -> str:
-    """URL de connexion à ouvrir pour lier le compte courant (AUTH-05).
-
-    Premier temps du liage : la signature est vérifiée **avant tout traitement** (AUTH-03,
-    NFR-01), l'identité HubSpot en est déduite et enregistrée dans une ligne `jetons_liage`,
-    avec l'e-mail HubSpot de la même requête — le seul moyen de l'afficher plus tard sur la page
-    de confirmation sans le faire voyager dans l'URL ni dans le cookie. Le jeton rendu ne porte
-    qu'un nonce. Rien d'autre n'est écrit : pas de liaison, pas d'audit, et une demande qui
-    n'aboutit pas disparaît à son échéance.
-    """
-    await verifier_requete_carte(request)
-    identite = extraire_identite_hubspot(request)
-
-    jeton = liage_carte.emettre_jeton(identite.hubspot_user_id, identite.email)
-    return liage_carte.url_liage(jeton)
 
 
 def memoriser_liage_demande(request: Request, jeton: str) -> None:

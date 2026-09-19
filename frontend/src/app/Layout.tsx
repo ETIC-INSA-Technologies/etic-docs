@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/context";
-import { nomAffichage } from "../auth/nomAffichage";
+import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { PageBoundary } from "./PageBoundary";
@@ -25,6 +25,7 @@ export function Layout() {
   const { me, isSuperadmin, logout } = useAuth();
 
   const libelle = nomAffichage(me);
+  const email = emailDistinct(me);
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
@@ -69,11 +70,7 @@ export function Layout() {
                 `break-words` : un libellé long s'enroule au lieu de déborder
                 d'une colonne de 15rem. */}
             <p className="text-sm font-medium break-words text-ink">{libelle}</p>
-            {/* L'e-mail n'est rappelé que s'il n'est PAS déjà le libellé : deux
-                fois la même ligne ne renseigne personne. */}
-            {me?.email && me.email !== libelle && (
-              <p className="mt-0.5 text-xs break-words text-muted">{me.email}</p>
-            )}
+            {email && <p className="mt-0.5 text-xs break-words text-muted">{email}</p>}
             {isSuperadmin && (
               <div className="mt-1.5">
                 <Badge ton="accent">superadmin</Badge>

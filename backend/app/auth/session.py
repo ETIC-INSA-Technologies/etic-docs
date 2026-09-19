@@ -31,13 +31,12 @@ octet** : la rejouer depuis la session évite toute reconstruction divergente au
 from __future__ import annotations
 
 import base64
-import hashlib
 import logging
 import os
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Final
 
@@ -46,11 +45,15 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
+from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError, unauthenticated
+from app.core.horloge import en_utc, maintenant
 from app.models.session_admin import SessionAdmin
 
 from .etic_members import EticMembersClient, JetonSSO
@@ -120,20 +123,6 @@ def secret_session() -> str:
     return get_settings().SESSION_SECRET or _SECRET_DE_REPLI
 
 
-def session_disponible(request: Request) -> bool:
-    """Vrai si le `SessionMiddleware` est monté sur cette application."""
-    return "session" in request.scope
-
-
-def _cookie(request: Request) -> dict[str, Any]:
-    if not session_disponible(request):
-        raise RuntimeError(
-            "SessionMiddleware absent : app.auth.session exige la session Starlette "
-            "montée par main.py (ARCHITECTURE.md §5.1)."
-        )
-    return request.session
-
-
 # --------------------------------------------------------------------------------------
 # Aller : /api/v1/auth/login
 # --------------------------------------------------------------------------------------
@@ -172,7 +161,7 @@ def demarrer_flux_sso(request: Request, *, redirect_uri: str) -> FluxSSO:
         state=secrets.token_urlsafe(OCTETS_STATE),
         code_verifier=secrets.token_urlsafe(OCTETS_CODE_VERIFIER),
     )
-    cookie = _cookie(request)
+    cookie = request.session
     cookie[CLE_STATE] = flux.state
     cookie[CLE_CODE_VERIFIER] = flux.code_verifier
     cookie[CLE_DEBUT_FLUX] = int(time.time())
@@ -193,7 +182,7 @@ def verifier_state(request: Request, state: str | None) -> RetourSSO:
     que la vérification réussisse ou non, pour qu'un `state` intercepté ne puisse pas être
     rejoué. Une tentative plus vieille que `DUREE_FLUX_SSO_SECONDES` est refusée.
     """
-    cookie = _cookie(request)
+    cookie = request.session
     attendu = cookie.pop(CLE_STATE, None)
     code_verifier = cookie.pop(CLE_CODE_VERIFIER, None)
     debut = cookie.pop(CLE_DEBUT_FLUX, None)
@@ -220,43 +209,37 @@ def verifier_state(request: Request, state: str | None) -> RetourSSO:
     return RetourSSO(redirect_uri=str(redirect_uri), code_verifier=str(code_verifier))
 
 
-def ouvrir_session(request: Request, jeton: JetonSSO) -> SessionOuverte:
+def ouvrir_session(request: Request, jeton: JetonSSO) -> None:
     """Ouvre la session serveur après un échange de code réussi, et y range les deux jetons.
 
     La clé est **neuve** : une session déjà ouverte dans ce navigateur est supprimée, jamais
     réutilisée. Les sessions échues de tous les utilisateurs sont purgées au passage — la table
-    ne grossit pas avec les postes qui ne reviennent jamais.
+    ne grossit pas avec les postes qui ne reviennent jamais. Les clés du flux SSO ont déjà quitté
+    le cookie, consommées par `verifier_state`.
     """
-    cookie = _cookie(request)
-    ancienne = cookie.get(CLE_SESSION)
-    maintenant = _maintenant()
-
-    duree = DUREE_SESSION_SECONDES
-    if jeton.refresh_expires_in is not None:
-        duree = min(duree, jeton.refresh_expires_in)
+    ancienne = request.session.get(CLE_SESSION)
+    instant = maintenant()
 
     cle = secrets.token_urlsafe(OCTETS_CLE_SESSION)
-    cle_hash = _empreinte(cle)
+    cle_hash = empreinte_sha256(cle)
     ligne = SessionAdmin(
         cle_hash=cle_hash,
         membre_id=jeton.member.id,
         jeton_acces_chiffre=_chiffrer(jeton.access_token, lie_a=cle_hash),
-        jeton_rafraichissement_chiffre=(
-            _chiffrer(jeton.refresh_token, lie_a=cle_hash) if jeton.refresh_token else None
-        ),
-        acces_expire_at=maintenant + timedelta(seconds=jeton.expires_in),
-        expire_at=maintenant + timedelta(seconds=duree),
+        jeton_rafraichissement_chiffre=_chiffrer(jeton.refresh_token, lie_a=cle_hash),
+        acces_expire_at=instant + timedelta(seconds=jeton.expires_in),
+        expire_at=instant
+        + timedelta(seconds=min(DUREE_SESSION_SECONDES, jeton.refresh_expires_in)),
     )
     with SessionLocal.begin() as db:
         if ancienne:
-            db.execute(delete(SessionAdmin).where(SessionAdmin.cle_hash == _empreinte(ancienne)))
-        db.execute(delete(SessionAdmin).where(SessionAdmin.expire_at <= maintenant))
+            db.execute(
+                delete(SessionAdmin).where(SessionAdmin.cle_hash == empreinte_sha256(ancienne))
+            )
+        db.execute(delete(SessionAdmin).where(SessionAdmin.expire_at <= instant))
         db.add(ligne)
 
-    for cle_flux in (CLE_STATE, CLE_CODE_VERIFIER, CLE_DEBUT_FLUX, CLE_REDIRECT_URI):
-        cookie.pop(cle_flux, None)
-    cookie[CLE_SESSION] = cle
-    return SessionOuverte.depuis_ligne(ligne, jeton.access_token, jeton.refresh_token)
+    request.session[CLE_SESSION] = cle
 
 
 # --------------------------------------------------------------------------------------
@@ -271,12 +254,12 @@ def memoriser_liage(request: Request, jeton_id: int) -> None:
     fois dans un navigateur donné — l'appelant a déjà clos la précédente
     (`services/liaisons_compte.py::abandonner_liage`).
     """
-    _cookie(request)[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(time.time())}
+    request.session[CLE_LIAGE] = {"jeton_id": jeton_id, "debut": int(time.time())}
 
 
 def liage_demande(request: Request) -> bool:
     """Vrai si un liage de carte est en cours dans ce navigateur — valable ou non."""
-    return session_disponible(request) and CLE_LIAGE in request.session
+    return CLE_LIAGE in request.session
 
 
 def abandonner_liage(request: Request) -> int | None:
@@ -287,8 +270,6 @@ def abandonner_liage(request: Request) -> int | None:
     `/auth/login`, tout échec du retour SSO, l'annulation) : un liage laissé en session ne doit
     pas ressurgir à une connexion ultérieure.
     """
-    if not session_disponible(request):
-        return None
     liage = request.session.pop(CLE_LIAGE, None)
     jeton_id = liage.get("jeton_id") if isinstance(liage, dict) else None
     return jeton_id if isinstance(jeton_id, int) and not isinstance(jeton_id, bool) else None
@@ -296,8 +277,6 @@ def abandonner_liage(request: Request) -> int | None:
 
 def _liage_valable(request: Request) -> dict[str, Any] | None:
     """Liage en cours, s'il est bien formé et non échu ; sinon retiré, et `None`."""
-    if not session_disponible(request):
-        return None
     liage = request.session.get(CLE_LIAGE)
     if (
         not isinstance(liage, dict)
@@ -368,21 +347,21 @@ class SessionOuverte:
     cle_hash: str
     membre_id: str
     jeton_acces: str
-    jeton_rafraichissement: str | None
+    jeton_rafraichissement: str
     acces_expire_at: datetime
     expire_at: datetime
 
     @classmethod
     def depuis_ligne(
-        cls, ligne: SessionAdmin, jeton_acces: str, jeton_rafraichissement: str | None
+        cls, ligne: SessionAdmin, jeton_acces: str, jeton_rafraichissement: str
     ) -> SessionOuverte:
         return cls(
             cle_hash=ligne.cle_hash,
             membre_id=ligne.membre_id,
             jeton_acces=jeton_acces,
             jeton_rafraichissement=jeton_rafraichissement,
-            acces_expire_at=_en_utc(ligne.acces_expire_at),
-            expire_at=_en_utc(ligne.expire_at),
+            acces_expire_at=en_utc(ligne.acces_expire_at),
+            expire_at=en_utc(ligne.expire_at),
         )
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
@@ -390,51 +369,53 @@ class SessionOuverte:
 
     @property
     def echue(self) -> bool:
-        return _maintenant() >= self.expire_at
+        return maintenant() >= self.expire_at
 
     @property
     def acces_expire(self) -> bool:
-        return _maintenant() >= self.acces_expire_at
+        return maintenant() >= self.acces_expire_at
 
     @property
     def a_rafraichir(self) -> bool:
-        """Vrai si un jeton de rafraîchissement existe et que le jeton d'accès arrive à échéance."""
-        return bool(self.jeton_rafraichissement) and (
-            _maintenant() >= self.acces_expire_at - MARGE_RAFRAICHISSEMENT
-        )
+        """Vrai si le jeton d'accès arrive à échéance."""
+        return maintenant() >= self.acces_expire_at - MARGE_RAFRAICHISSEMENT
 
 
-def lire_session(request: Request) -> SessionOuverte | None:
+def lire_session(request: Request, db: Session) -> SessionOuverte | None:
     """Session serveur désignée par le cookie, ou `None` (cookie sans clé, clé inconnue).
+
+    Lue par `db`, la session de la requête : pas de seconde connexion. **Synchrone** : un
+    appelant `async` la passe par `run_in_threadpool`.
 
     Une clé qui ne désigne plus rien — session fermée ailleurs, purgée, ou cookie copié avant
     une déconnexion — est retirée du cookie : elle ne sera plus présentée. L'échéance n'est pas
     tranchée ici mais par l'appelant, qui doit alors révoquer (`fermer_session`).
     """
-    if not session_disponible(request):
-        return None
     cle = request.session.get(CLE_SESSION)
     if not cle:
         return None
-    session = relire_session(_empreinte(str(cle)))
+    cle_hash = empreinte_sha256(str(cle))
+    session = _session_de(db, cle_hash)
     if session is None:
         request.session.pop(CLE_SESSION, None)
     return session
 
 
 def relire_session(cle_hash: str) -> SessionOuverte | None:
-    """Relit une session en base — sert aussi, sous verrou, à voir un rafraîchissement."""
+    """Relit une session dans une connexion à elle — sert, sous verrou, à voir le
+    rafraîchissement validé par une requête concurrente, que la session de la requête (et son
+    cache d'identité) ne montrerait pas. Synchrone."""
     with SessionLocal() as db:
-        ligne = db.scalar(select(SessionAdmin).where(SessionAdmin.cle_hash == cle_hash))
+        return _session_de(db, cle_hash)
+
+
+def _session_de(db: Session, cle_hash: str) -> SessionOuverte | None:
+    ligne = db.scalar(select(SessionAdmin).where(SessionAdmin.cle_hash == cle_hash))
     if ligne is None:
         return None
     jeton_acces = _dechiffrer(ligne.jeton_acces_chiffre, lie_a=cle_hash)
-    jeton_rafraichissement = (
-        _dechiffrer(ligne.jeton_rafraichissement_chiffre, lie_a=cle_hash)
-        if ligne.jeton_rafraichissement_chiffre
-        else None
-    )
-    if jeton_acces is None or (ligne.jeton_rafraichissement_chiffre and not jeton_rafraichissement):
+    jeton_rafraichissement = _dechiffrer(ligne.jeton_rafraichissement_chiffre, lie_a=cle_hash)
+    if jeton_acces is None or jeton_rafraichissement is None:
         # Illisible : `SESSION_SECRET` a changé, ou la ligne a été altérée. Rien à en tirer.
         logger.warning("session serveur indéchiffrable, supprimée")
         supprimer_session(cle_hash)
@@ -448,14 +429,11 @@ def enregistrer_rafraichissement(session: SessionOuverte, jeton: JetonSSO) -> Se
     Écrit et validé immédiatement, dans sa propre transaction : ETIC Members a déjà consommé
     l'ancien jeton de rafraîchissement, et une requête qui échouerait ensuite ne doit pas
     emporter le nouveau dans son rollback. L'échéance absolue n'est jamais repoussée.
+    Synchrone.
     """
-    maintenant = _maintenant()
-    expire_at = session.expire_at
-    if jeton.refresh_expires_in is not None:
-        expire_at = min(expire_at, maintenant + timedelta(seconds=jeton.refresh_expires_in))
-    # Faute de nouveau jeton de rafraîchissement, l'ancien est consommé : il ne vaut plus rien.
-    rafraichissement = jeton.refresh_token
-    acces_expire_at = maintenant + timedelta(seconds=jeton.expires_in)
+    instant = maintenant()
+    expire_at = min(session.expire_at, instant + timedelta(seconds=jeton.refresh_expires_in))
+    acces_expire_at = instant + timedelta(seconds=jeton.expires_in)
 
     with SessionLocal.begin() as db:
         ligne = db.scalar(select(SessionAdmin).where(SessionAdmin.cle_hash == session.cle_hash))
@@ -466,8 +444,8 @@ def enregistrer_rafraichissement(session: SessionOuverte, jeton: JetonSSO) -> Se
                 action="relancer_authorize",
             )
         ligne.jeton_acces_chiffre = _chiffrer(jeton.access_token, lie_a=session.cle_hash)
-        ligne.jeton_rafraichissement_chiffre = (
-            _chiffrer(rafraichissement, lie_a=session.cle_hash) if rafraichissement else None
+        ligne.jeton_rafraichissement_chiffre = _chiffrer(
+            jeton.refresh_token, lie_a=session.cle_hash
         )
         ligne.acces_expire_at = acces_expire_at
         ligne.expire_at = expire_at
@@ -476,14 +454,15 @@ def enregistrer_rafraichissement(session: SessionOuverte, jeton: JetonSSO) -> Se
         cle_hash=session.cle_hash,
         membre_id=session.membre_id,
         jeton_acces=jeton.access_token,
-        jeton_rafraichissement=rafraichissement,
+        jeton_rafraichissement=jeton.refresh_token,
         acces_expire_at=acces_expire_at,
         expire_at=expire_at,
     )
 
 
 def supprimer_session(cle_hash: str) -> None:
-    """Supprime la session serveur — sans effet si elle n'existe plus."""
+    """Supprime la session serveur — sans effet si elle n'existe plus. Synchrone, dans sa
+    propre transaction : une requête qui finit en erreur ne la ressuscite pas."""
     with SessionLocal.begin() as db:
         db.execute(delete(SessionAdmin).where(SessionAdmin.cle_hash == cle_hash))
 
@@ -497,41 +476,26 @@ async def fermer_session(
     utilisateur de fermer sa session. La session serveur est supprimée dans tous les cas, ce
     qui rend le jeton d'accès inutilisable depuis ETIC Docs même s'il vit encore amont.
     """
-    if session.jeton_rafraichissement:
-        try:
-            await client.revoquer(session.jeton_rafraichissement)
-        except AppError:
-            logger.warning(
-                "révocation du jeton de rafraîchissement impossible",
-                extra={"service": "etic_members"},
-            )
+    try:
+        await client.revoquer(session.jeton_rafraichissement)
+    except AppError:
+        logger.warning(
+            "révocation du jeton de rafraîchissement impossible",
+            extra={"service": "etic_members"},
+        )
     client.oublier_jeton(session.jeton_acces)
-    supprimer_session(session.cle_hash)
+    await run_in_threadpool(supprimer_session, session.cle_hash)
     purger_session(request)
 
 
 def purger_session(request: Request) -> None:
     """Vide intégralement le cookie de session (déconnexion, session fermée ou échue)."""
-    if session_disponible(request):
-        request.session.clear()
+    request.session.clear()
 
 
 # --------------------------------------------------------------------------------------
 # Primitives
 # --------------------------------------------------------------------------------------
-
-
-def _maintenant() -> datetime:
-    return datetime.now(UTC)
-
-
-def _en_utc(valeur: datetime) -> datetime:
-    """SQLite rend des horodatages naïfs ; l'application n'écrit que de l'UTC (DATABASE.md §1)."""
-    return valeur if valeur.tzinfo is not None else valeur.replace(tzinfo=UTC)
-
-
-def _empreinte(cle: str) -> str:
-    return hashlib.sha256(cle.encode("utf-8")).hexdigest()
 
 
 @lru_cache(maxsize=4)

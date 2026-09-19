@@ -3,6 +3,10 @@
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
 `services/etudes.py`, `services/etudes_json.py`, `services/export_json.py` et
 `services/contexte_etude.py`.
+
+Les routes qui attendent HubSpot restent `async` : leurs services passent leurs accès base par
+`run_in_threadpool`, et la réponse — horodatages posés par la base, seuil de fraîcheur lu dans
+les paramètres — est construite de même. Les autres routes sont `def`.
 """
 
 from __future__ import annotations
@@ -10,20 +14,19 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.models import EtudeJson
 from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
-    EtudeCreationIn,
     EtudeJsonIn,
     EtudeJsonOut,
     EtudeOut,
     IntervenantsConnus,
+    TransactionHubSpotIn,
     TriEtudes,
     TypeContrat,
 )
@@ -32,23 +35,11 @@ from app.services import contexte_etude, creation_etude, etudes, etudes_json, ex
 
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant technique de l'étude.")]
 
 
-def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
-    """Sérialisation du JSON d'étude — relecture typée + fraîcheur (MET-07, MET-08)."""
-    return EtudeJsonOut(
-        etude_id=ligne.etude_id,
-        schema_version=ligne.schema_version,
-        payload=etudes_json.modele_valide(ligne),
-        fraicheur=etudes_json.fraicheur(ligne),
-        updated_at=ligne.updated_at,
-    )
-
-
 @router.get("", summary="Liste les études")
-async def lister_etudes(
+def lister_etudes(
     db: SessionDb,
     principal: Gestion,
     numero: Annotated[
@@ -132,7 +123,7 @@ async def lister_intervenants(db: SessionDb, principal: Gestion) -> Intervenants
 
 
 @router.get("/export", summary="Exporte en masse les JSON d'étude (MET-12)")
-async def exporter_json(
+def exporter_json(
     db: SessionDb,
     principal: Gestion,
     limit: Annotated[int, Query(ge=1, le=export_json.LIMITE_MAX)] = export_json.LIMITE_MAX,
@@ -142,13 +133,13 @@ async def exporter_json(
 
 
 @router.get("/{etude_id}", summary="Détail d'une étude")
-async def obtenir_etude(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeOut:
+def obtenir_etude(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeOut:
     return EtudeOut.model_validate(etudes.obtenir(db, etude_id))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Crée l'étude d'une transaction")
 async def creer_etude(
-    db: SessionDb, principal: Gestion, request: Request, donnees: EtudeCreationIn
+    db: SessionDb, principal: Gestion, request: Request, donnees: TransactionHubSpotIn
 ) -> EtudeOut:
     """Crée l'étude d'une transaction HubSpot (§5.1.1), avec sa convention cadre pour un BC.
 
@@ -157,16 +148,16 @@ async def creer_etude(
     etude = await creation_etude.creer(
         db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
     )
-    return EtudeOut.model_validate(etude)
+    return await run_in_threadpool(EtudeOut.model_validate, etude)
 
 
 @router.get("/{etude_id}/json", summary="JSON d'étude (ADM-05)")
-async def obtenir_json(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeJsonOut:
-    return _json_out(etudes_json.obtenir(db, etude_id))
+def obtenir_json(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeJsonOut:
+    return etudes_json.sortie(etudes_json.obtenir(db, etude_id))
 
 
 @router.put("/{etude_id}/json", summary="Remplace le JSON d'étude (ADM-05, MET-06/07)")
-async def remplacer_json(
+def remplacer_json(
     db: SessionDb,
     principal: Gestion,
     request: Request,
@@ -174,7 +165,7 @@ async def remplacer_json(
     donnees: EtudeJsonIn,
 ) -> EtudeJsonOut:
     """Valide (MET-07), recalcule les champs calculés (MET-06) et journalise (NFR-04)."""
-    ligne = etudes_json.remplacer(
+    ligne, modele = etudes_json.remplacer(
         db,
         etude_id=etude_id,
         payload=donnees.payload,
@@ -182,7 +173,7 @@ async def remplacer_json(
         source=etudes_json.SOURCE_ADMIN,
         request=request,
     )
-    return _json_out(ligne)
+    return etudes_json.sortie(ligne, modele)
 
 
 @router.post("/{etude_id}/resynchroniser", summary="Resynchronise avec HubSpot (MET-09)")
@@ -194,10 +185,10 @@ async def resynchroniser(
     Un renommage de la transaction répond `409 study_number_mismatch` sans renuméroter
     (MET-15) ; HubSpot indisponible répond `502` sans écriture partielle (NFR-06).
     """
-    ligne = await etudes_json.resynchroniser(
+    ligne, modele = await etudes_json.resynchroniser(
         db, etude_id=etude_id, principal=principal, request=request
     )
-    return _json_out(ligne)
+    return await run_in_threadpool(etudes_json.sortie, ligne, modele)
 
 
 @router.get("/{etude_id}/contexte", summary="Contexte d'étude agrégé (GEN-01)")

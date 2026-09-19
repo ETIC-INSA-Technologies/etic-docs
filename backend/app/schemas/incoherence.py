@@ -5,7 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from app.core import libelles
+from app.core.libelles import libelle
 
 NatureIncoherence = Literal["identifiant_en_double", "numero_divergent", "type_contradictoire"]
 
@@ -32,3 +35,9 @@ class IncoherenceOut(BaseModel):
     verifiee_at: datetime
     #: `null` tant que l'incohérence est ouverte.
     levee_at: datetime | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def nature_libelle(self) -> str:
+        """Nature telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.NATURES_INCOHERENCE, self.nature)

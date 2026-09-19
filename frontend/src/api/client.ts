@@ -146,7 +146,7 @@ export function urlApi(chemin: string): string {
 
 /** Valeurs scalaires acceptées dans une chaîne de requête. `boolean` y figure
  *  parce que le contrat en expose (`GET /api/v1/types-document?actifs_seulement`). */
-export type ValeurQuery =
+type ValeurQuery =
   | string
   | number
   | boolean
@@ -172,7 +172,7 @@ export function queryString(params: Record<string, ValeurQuery>): string {
   return rendu ? `?${rendu}` : "";
 }
 
-export interface OptionsRequete extends Omit<RequestInit, "body"> {
+interface OptionsRequete extends Omit<RequestInit, "body"> {
   body?: unknown;
   /** Corps déjà encodé (multipart d'import de document p. ex.) : passé tel quel. */
   bodyBrut?: BodyInit;
@@ -273,6 +273,4 @@ export const api = {
     apiFetch<T>(chemin, { ...options, method: "PUT", body }),
   patch: <T>(chemin: string, body?: unknown, options?: OptionsRequete) =>
     apiFetch<T>(chemin, { ...options, method: "PATCH", body }),
-  delete: <T>(chemin: string, options?: OptionsRequete) =>
-    apiFetch<T>(chemin, { ...options, method: "DELETE" }),
 };

@@ -13,16 +13,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
 import sqlalchemy as sa
-from sqlalchemy import ColumnElement, Select, func, select
+from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.constants import INCOHERENCE_IDENTIFIANT_EN_DOUBLE
@@ -38,10 +38,11 @@ from app.services import incoherences
 from app.services.numero_etude import (
     PROPRIETE_TYPE_CONTRAT,
     Ecart,
+    IdentifiantEtude,
     constater_ecarts,
     deriver_identifiant,
 )
-from app.services.tri import motif_recherche, ordonner
+from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -206,37 +207,62 @@ def lister(
     les plus longs.
     """
     dialecte = db.get_bind().dialect.name
-    filtres = {
-        "numero": numero,
-        "hubspot_deal_id": hubspot_deal_id,
-        "types_contrat": types_contrat,
-        "recherche": recherche,
-        "conditions_json": [] if filtres_json is None else filtres_json.conditions(dialecte),
-    }
-    total = db.scalar(_filtrer(select(func.count()).select_from(Etude), **filtres))
-    requete = (
-        _filtrer(select(Etude), **filtres)
-        .order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Etude.id))
-        .limit(limit)
-        .offset(offset)
+    requete = _filtrer(
+        select(Etude),
+        numero=numero,
+        hubspot_deal_id=hubspot_deal_id,
+        types_contrat=types_contrat,
+        recherche=recherche,
+        conditions_json=[] if filtres_json is None else filtres_json.conditions(dialecte),
     )
-    return db.execute(requete).scalars().all(), int(total or 0)
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=Etude.id),
+        limit=limit,
+        offset=offset,
+    )
 
 
-def _ids_intervenants(db: Session) -> Counter[str]:
+#: Intervenants cités et nombre d'études qui les citent, agrégés par la base : seuls les couples
+#: `(identifiant, nombre)` quittent PostgreSQL, pas les listes de chaque JSON d'étude. Le `CASE`
+#: garde `jsonb_array_elements`, qui lève sur autre chose qu'un tableau ; un élément qui n'est
+#: pas un objet n'a pas d'identifiant (`->>` rend `NULL`). `DISTINCT` : un contact cité deux
+#: fois dans la même étude compte pour une.
+_IDS_INTERVENANTS_POSTGRESQL: Final[sa.TextClause] = sa.text(
+    "SELECT intervenant.valeur ->> 'hubspot_contact_id' AS contact_id, "
+    "count(DISTINCT etudes_json.id) AS nb_etudes "
+    "FROM etudes_json CROSS JOIN LATERAL jsonb_array_elements(CASE "
+    "WHEN jsonb_typeof(etudes_json.payload -> 'personnes' -> 'intervenants') = 'array' "
+    "THEN etudes_json.payload -> 'personnes' -> 'intervenants' ELSE '[]'::jsonb END) "
+    "AS intervenant(valeur) "
+    "WHERE coalesce(intervenant.valeur ->> 'hubspot_contact_id', '') <> '' "
+    "GROUP BY 1"
+)
+
+#: Équivalent SQLite (tests) : `json_each` à la place de `jsonb_array_elements`. L'identifiant est
+#: relu dans le payload par le chemin de l'élément (`fullkey`), jamais dans l'élément lui-même :
+#: `json_extract` lève sur un élément qui n'est pas du JSON, rend `NULL` sur un chemin absent.
+_IDS_INTERVENANTS_SQLITE: Final[sa.TextClause] = sa.text(
+    "SELECT CAST(json_extract(etudes_json.payload, intervenant.fullkey || '.hubspot_contact_id') "
+    "AS TEXT) AS contact_id, count(DISTINCT etudes_json.id) AS nb_etudes "
+    "FROM etudes_json, json_each(etudes_json.payload, '$.personnes.intervenants') AS intervenant "
+    "WHERE json_type(etudes_json.payload, '$.personnes.intervenants') = 'array' "
+    "AND intervenant.type = 'object' "
+    "AND coalesce(json_extract(etudes_json.payload, intervenant.fullkey || '.hubspot_contact_id'), "
+    "'') <> '' "
+    "GROUP BY 1"
+)
+
+
+def _ids_intervenants(db: Session) -> dict[str, int]:
     """Identifiants de contact des intervenants, avec le nombre d'études qui les citent."""
-    listes = db.execute(select(EtudeJson.payload["personnes"]["intervenants"])).scalars()
-    compte: Counter[str] = Counter()
-    for liste in listes:
-        if not isinstance(liste, list):
-            continue
-        ids = {
-            str(personne["hubspot_contact_id"])
-            for personne in liste
-            if isinstance(personne, dict) and personne.get("hubspot_contact_id")
-        }
-        compte.update(ids)
-    return compte
+    requete = (
+        _IDS_INTERVENANTS_POSTGRESQL
+        if db.get_bind().dialect.name == "postgresql"
+        else _IDS_INTERVENANTS_SQLITE
+    )
+    return {str(contact_id): int(nb) for contact_id, nb in db.execute(requete).all()}
 
 
 def _nom_contact(proprietes: dict[str, Any] | None) -> str | None:
@@ -256,7 +282,7 @@ async def intervenants_connus(
     à chaque appel et jamais stockés : le JSON d'étude ne conserve que l'identifiant (NFR-05).
     HubSpot indisponible ou lent, la liste est servie sans les noms et le dit (NFR-06).
     """
-    compte = _ids_intervenants(db)
+    compte = await run_in_threadpool(_ids_intervenants, db)
     noms: dict[str, dict[str, Any]] = {}
     indisponibles: list[str] = []
     if compte:
@@ -273,9 +299,6 @@ async def intervenants_connus(
                 },
             )
             indisponibles.append(SERVICE_HUBSPOT)
-        finally:
-            if hubspot is None:
-                await client.aclose()
 
     items = [
         IntervenantConnu(
@@ -341,6 +364,16 @@ def proprietes_transaction(objet: dict[str, Any]) -> dict[str, Any]:
     return dict(proprietes) if isinstance(proprietes, dict) else {}
 
 
+def identifiant_transaction(objet: dict[str, Any]) -> IdentifiantEtude:
+    """Identifiant que dérive une transaction HubSpot brute — lève comme `deriver_identifiant`.
+
+    Le seul pont entre une transaction lue et la fonction unique de dérivation (MET-13) : nom
+    et type de contrat sont toujours lus aux mêmes propriétés, par tous les appelants.
+    """
+    proprietes = proprietes_transaction(objet)
+    return deriver_identifiant(proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT))
+
+
 def ecarts_etude(etude: Etude, objet: dict[str, Any]) -> list[Ecart]:
     """Écarts entre une étude et l'état actuel de sa transaction (§5.1.1, MET-15)."""
     proprietes = proprietes_transaction(objet)
@@ -361,20 +394,24 @@ def constats_etude(etude: Etude, objet: dict[str, Any]) -> list[incoherences.Con
 
 
 def constat_doublon(
-    db: Session, hubspot_deal_id: str, objet: dict[str, Any]
+    db: Session,
+    hubspot_deal_id: str,
+    objet: dict[str, Any],
+    *,
+    identifiant: IdentifiantEtude | None = None,
 ) -> incoherences.Constat | None:
     """Identifiant en double pour une transaction **sans étude**, ou `None`.
 
     Un nom ou un type non conforme n'est pas un doublon : il est refusé à la création avec son
-    propre message, et ne constitue pas une incohérence entre deux transactions.
+    propre message, et ne constitue pas une incohérence entre deux transactions. `identifiant`
+    est celui que l'appelant a déjà dérivé de `objet`, s'il l'a fait.
     """
+    if identifiant is None:
+        try:
+            identifiant = identifiant_transaction(objet)
+        except AppError:
+            return None
     proprietes = proprietes_transaction(objet)
-    try:
-        identifiant = deriver_identifiant(
-            proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-        )
-    except AppError:
-        return None
     detenteur = chercher_par_numero(db, identifiant.numero)
     if detenteur is None or detenteur.hubspot_deal_id == hubspot_deal_id:
         return None
@@ -406,27 +443,30 @@ async def transaction_revendique(client: HubSpotClient, etude: Etude) -> bool:
         raise
     if str(objet.get("id") or etude.hubspot_deal_id) != etude.hubspot_deal_id:
         return False
-    proprietes = proprietes_transaction(objet)
     try:
-        identifiant = deriver_identifiant(
-            proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-        )
+        return identifiant_transaction(objet).numero == etude.numero
     except AppError:
         return False
-    return identifiant.numero == etude.numero
+
+
+def _doublon_sans_etude(
+    db: Session, hubspot_deal_id: str, objet: dict[str, Any]
+) -> tuple[incoherences.Constat | None, Etude | None]:
+    """`constat_doublon`, avec l'étude qui détient l'identifiant — lue ensemble, en une étape."""
+    doublon = constat_doublon(db, hubspot_deal_id, objet)
+    if doublon is None or doublon.etude_id is None:
+        return doublon, None
+    return doublon, db.get(Etude, doublon.etude_id)
 
 
 async def _completer_doublon(
-    db: Session, client: HubSpotClient, doublon: incoherences.Constat
+    client: HubSpotClient, doublon: incoherences.Constat, detenteur: Etude
 ) -> incoherences.Constat:
     """Précise si l'étude qui détient l'identifiant est encore revendiquée par sa transaction.
 
     Si elle ne l'est plus, l'étude peut être rattachée à la transaction affichée
     (`services/alignement_hubspot.py`). Une lecture ratée laisse la question ouverte.
     """
-    detenteur = db.get(Etude, doublon.etude_id) if doublon.etude_id is not None else None
-    if detenteur is None:
-        return doublon
     try:
         revendique = await transaction_revendique(client, detenteur)
     except (IntegrationError, AppError):
@@ -459,20 +499,28 @@ async def verifier_pour_carte(
 
     La relecture est bornée à `DELAI_VERIFICATION_CARTE_SECONDES` : au-delà, elle est
     abandonnée comme une indisponibilité — la carte ne doit jamais attendre HubSpot plus
-    longtemps qu'elle n'attend le backend.
+    longtemps qu'elle n'attend le backend. Le délai ne court que sur les lectures HubSpot : les
+    accès base passent par le threadpool, hors de sa portée — une annulation au milieu d'une
+    étape laisserait la session de la requête à un thread encore actif.
     """
-    if etude is None and not incoherences.ouvertes_pour_transaction(db, hubspot_deal_id):
+    if etude is None and not await run_in_threadpool(
+        incoherences.ouvertes_pour_transaction, db, hubspot_deal_id
+    ):
         return []
 
     client = hubspot or HubSpotClient()
     doublon: incoherences.Constat | None = None
+    echeance = asyncio.get_running_loop().time() + DELAI_VERIFICATION_CARTE_SECONDES
     try:
-        async with asyncio.timeout(DELAI_VERIFICATION_CARTE_SECONDES):
+        async with asyncio.timeout_at(echeance):
             objet = await lire_transaction(client, hubspot_deal_id)
-            if etude is None:
-                doublon = constat_doublon(db, hubspot_deal_id, objet)
-                if doublon is not None:
-                    doublon = await _completer_doublon(db, client, doublon)
+        if etude is None:
+            doublon, detenteur = await run_in_threadpool(
+                _doublon_sans_etude, db, hubspot_deal_id, objet
+            )
+            if doublon is not None and detenteur is not None:
+                async with asyncio.timeout_at(echeance):
+                    doublon = await _completer_doublon(client, doublon, detenteur)
     except (IntegrationError, AppError, TimeoutError) as erreur:
         logger.warning(
             "cohérence non vérifiée : transaction illisible",
@@ -482,23 +530,17 @@ async def verifier_pour_carte(
                 "service": getattr(erreur, "service", "hubspot"),
             },
         )
-        return incoherences.ouvertes_pour_transaction(db, hubspot_deal_id)
-    finally:
-        if hubspot is None:
-            await client.aclose()
+        return await run_in_threadpool(incoherences.ouvertes_pour_transaction, db, hubspot_deal_id)
 
     if etude is not None:
-        return incoherences.synchroniser(
-            db,
-            hubspot_deal_id=hubspot_deal_id,
-            natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
-            constats=constats_etude(etude, objet),
-            request=request,
-        )
-    return incoherences.synchroniser(
+        natures, constats = incoherences.NATURES_ETUDE_EXISTANTE, constats_etude(etude, objet)
+    else:
+        natures, constats = incoherences.NATURES_SANS_ETUDE, [] if doublon is None else [doublon]
+    return await run_in_threadpool(
+        incoherences.synchroniser,
         db,
         hubspot_deal_id=hubspot_deal_id,
-        natures_verifiees=incoherences.NATURES_SANS_ETUDE,
-        constats=[] if doublon is None else [doublon],
+        natures_verifiees=natures,
+        constats=constats,
         request=request,
     )

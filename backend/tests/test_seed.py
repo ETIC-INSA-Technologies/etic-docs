@@ -31,7 +31,7 @@ def test_met04_le_seed_cree_les_six_types_du_referentiel(db: Session) -> None:
 
 
 def test_adm04_le_seed_pose_les_parametres_dont_le_socle_depend(db: Session) -> None:
-    """ADM-04 / §15.3, MET-10 : le statut à l'import et le seuil de fraîcheur sont
+    """ADM-04 / ADM-02, MET-08 : le statut à l'import et le seuil de fraîcheur sont
     **paramétrables**, donc ils doivent exister.
 
     Sans eux, la page Paramètres afficherait « Aucun paramètre enregistré » sur une base neuve et

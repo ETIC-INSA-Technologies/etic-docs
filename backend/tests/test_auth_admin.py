@@ -229,11 +229,9 @@ METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 #: Routes de la carte **volontairement** hors de `get_principal_carte`, avec leur raison. Toute
 #: autre exception fait échouer le test : elle doit être ajoutée ici, justifiée, en revue.
-CARTE_SANS_PRINCIPAL = {
-    # Ouvre le liage : la garde lèverait `account_link_required`, précisément le cas à
-    # résoudre. La signature y est vérifiée par le service (`liaisons_compte.demarrer_liage`).
-    "/api/v1/carte/liaison/demarrer",
-}
+#: Aucune aujourd'hui : même le liage passe par la garde, dont le refus `account_link_required`
+#: porte le lien de connexion (`details.url_liage`, `auth/deps.py::get_principal_carte`).
+CARTE_SANS_PRINCIPAL: frozenset[str] = frozenset()
 
 
 def _controle_en_tete(handler: Any) -> tuple[str, str] | None:
@@ -281,7 +279,7 @@ def _ecarts_carte(application: FastAPI) -> list[str]:
             continue
         libelle = f"{sorted(route.methods)} {chemin}"
         gardes = _gardes(route.dependant)
-        if "get_principal_carte" not in gardes and "resoudre_principal" not in gardes:
+        if "get_principal_carte" not in gardes:
             ecarts.append(f"{libelle} : principal non résolu par la garde de la carte")
             continue
 
@@ -554,7 +552,7 @@ def test_auth01_libelle_absent_est_dit_absent(client, entetes) -> None:
     assert charge["email"] == "a@etic-insa.com"
 
 
-def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_router) -> None:
+def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, route_token) -> None:
     """AUTH-01 / HUB-05 : arriver sur `/etudes/42` depuis la carte y ramène après connexion.
 
     La destination était absolutisée au login puis revalidée au callback par un contrôle qui
@@ -564,19 +562,19 @@ def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_route
     """
     import httpx
 
-    from tests import HOTE_ETIC_MEMBERS
-
     depart = client.get(
         "/api/v1/auth/login", params={"suivant": "/etudes/42"}, follow_redirects=False
     )
     state = httpx.URL(depart.headers["location"]).params["state"]
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+    route_token.mock(
         return_value=httpx.Response(
             200,
             json={
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
             },
         )
@@ -592,11 +590,9 @@ def test_auth01_le_retour_vers_la_page_demandee_est_respecte(client, respx_route
     assert retour.headers["location"].endswith("/etudes/42")
 
 
-def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router) -> None:
+def test_auth01_une_destination_absolue_ramene_a_la_racine(client, route_token) -> None:
     """La validation reste à l'entrée : une URL absolue n'est jamais mémorisée."""
     import httpx
-
-    from tests import HOTE_ETIC_MEMBERS
 
     depart = client.get(
         "/api/v1/auth/login",
@@ -604,13 +600,15 @@ def test_auth01_une_destination_absolue_ramene_a_la_racine(client, respx_router)
         follow_redirects=False,
     )
     state = httpx.URL(depart.headers["location"]).params["state"]
-    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/token").mock(
+    route_token.mock(
         return_value=httpx.Response(
             200,
             json={
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": "M-1", "email": "camille@etic-insa.com", "display_name": "C"},
             },
         )

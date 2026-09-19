@@ -5,9 +5,10 @@
  * Chaîne : `backend/scripts/export_openapi.py` (écrit le document OpenAPI sur
  * la sortie standard en interrogeant `create_app().openapi()` SANS démarrer de
  * serveur) → `openapi-typescript` → `src/types/openapi.gen.ts`, qui est
- * COMMITÉ. La CI régénère puis exige `git diff --exit-code` suivi de `tsc -b` :
- * un champ Pydantic renommé devient une erreur de compilation, pas un
- * `undefined` au runtime (ARCHITECTURE.md §8, §11).
+ * COMMITÉ. La CI régénère puis exige `git diff --exit-code`, et le build du
+ * front (`tsc -b`) compile contre ce fichier : un champ Pydantic renommé devient
+ * une erreur de compilation, pas un `undefined` au runtime (ARCHITECTURE.md §8,
+ * §11).
  *
  * Ce script échoue bruyamment plutôt que de produire un fichier approximatif :
  * un contrat d'API silencieusement périmé est pire que pas de contrat du tout.
@@ -43,8 +44,9 @@ if (!existsSync(scriptExport)) {
  *   1. `PYTHON` — surcharge explicite (`uv run python`, interpréteur système…) ;
  *   2. `VIRTUAL_ENV` — venv actif : c'est là que `pip install -e ../backend` a
  *      posé FastAPI, et `python3` nu ne le verrait pas ;
- *   3. `python3` — cas de la CI, où `pip install -e ./backend[dev]` installe
- *      dans l'interpréteur de `actions/setup-python`.
+ *   3. `python3` — cas de la CI, où `pip install -e ./backend` (sans l'extra
+ *      `dev` : l'export n'importe que `app.main`) installe dans l'interpréteur
+ *      de `actions/setup-python`.
  *
  * Le front ne présume donc pas de la façon dont le backend est installé, et la
  * commande reste identique en local et en CI.
@@ -98,7 +100,7 @@ writeFileSync(tampon, JSON.stringify(document));
 
 const generation = spawnSync(
   "npx",
-  ["--no-install", "openapi-typescript", tampon, "--output", sortie, "--root-types"],
+  ["--no-install", "openapi-typescript", tampon, "--output", sortie],
   { cwd: racineFront, encoding: "utf8", stdio: "inherit" },
 );
 if (generation.status !== 0) echouer("openapi-typescript a échoué.");

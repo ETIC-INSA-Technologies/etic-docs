@@ -9,26 +9,24 @@
  *   l'admin, qui diffère entre dev, recette et production.
  *
  * **AUTH-06** : « Rafraîchir la synchro » est une action d'écriture ; elle est masquée pour un
- * utilisateur sans `eticdocs.write`. **AUTH-08** : l'admin est réservée à `eticdocs.manage` —
- * un `read` ou un `write` n'y verrait que sa page de profil, le lien lui est donc masqué. Ces masquages
- * sont **purement cosmétiques** — le backend répond 403 de toute façon, et c'est lui qui fait
- * autorité.
+ * utilisateur sans `eticdocs.write` — masquage **purement cosmétique**, le backend répond 403 de
+ * toute façon. **AUTH-08** : l'admin est réservée à `eticdocs.manage` — un `read` ou un `write`
+ * n'y verrait que sa page de profil —, et c'est le backend qui ne sert `lien_admin` qu'à ces
+ * comptes : pas de lien, pas de bouton.
  */
 
 import { Flex, Link, LoadingButton, Text } from '@hubspot/ui-extensions';
 
 import type { EtudeCarte, Fraicheur } from '../api/types.ts';
-import { formaterHorodatage, libelleProvenance } from '../format.ts';
+import { formaterHorodatage } from '../format.ts';
 
 interface ProprietesEnTeteCarte {
   etude: EtudeCarte;
-  fraicheur: Fraicheur | null | undefined;
-  /** Lien profond servi par l'API. Absent : pas de lien, plutôt qu'un lien reconstruit. */
-  lienAdmin: string | null | undefined;
+  /** `null` : l'étude n'a pas encore de JSON d'étude. */
+  fraicheur: Fraicheur | null;
+  /** Lien profond servi par l'API aux seuls comptes `manage` ; `null` : pas de lien. */
+  lienAdmin: string | null;
   peutEcrire: boolean;
-  /** AUTH-08 — le compte lié détient `eticdocs.manage`. Indépendant des incohérences : une étude
-   *  incohérente reste consultable dans l'admin. */
-  peutOuvrirAdmin: boolean;
   resynchronisationEnCours: boolean;
   onResynchroniser: () => void;
 }
@@ -38,23 +36,22 @@ export function EnTeteCarte({
   fraicheur,
   lienAdmin,
   peutEcrire,
-  peutOuvrirAdmin,
   resynchronisationEnCours,
   onResynchroniser,
 }: ProprietesEnTeteCarte) {
   return (
     <Flex direction="column" gap="extra-small">
-      <Text format={{ fontWeight: 'demibold' }}>
-        Étude {etude.numero ?? '(numéro indisponible)'}
-      </Text>
+      <Text format={{ fontWeight: 'demibold' }}>Étude {etude.numero}</Text>
 
       {/* Fraîcheur (MET-08) : date ET provenance, exigées par HUB-04. */}
       <Text variant="microcopy">
-        Dernière synchronisation : {formaterHorodatage(fraicheur?.sync_at)} —{' '}
-        {libelleProvenance(fraicheur?.sync_source)}
+        Dernière synchronisation :{' '}
+        {fraicheur
+          ? `${formaterHorodatage(fraicheur.sync_at)} — ${fraicheur.sync_source_libelle}`
+          : 'jamais synchronisé'}
       </Text>
 
-      {peutEcrire || (peutOuvrirAdmin && lienAdmin) ? (
+      {peutEcrire || lienAdmin ? (
         <Flex direction="row" gap="small" align="center" wrap="wrap">
           {peutEcrire ? (
             <LoadingButton
@@ -68,7 +65,7 @@ export function EnTeteCarte({
           ) : null}
 
           {/* HUB-05 — lien profond vers la vue de l'étude dans l'admin (AUTH-08 : `manage`). */}
-          {peutOuvrirAdmin && lienAdmin ? (
+          {lienAdmin ? (
             <Link href={{ url: lienAdmin, external: true }}>
               Ouvrir l’admin
             </Link>

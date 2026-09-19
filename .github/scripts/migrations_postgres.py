@@ -9,10 +9,11 @@ qui comble ce trou, en trois sous-commandes :
   (`docs/etic-data/README.md`) — base `eticdocs` possédée par `eticdocs_owner`, rôle runtime
   `eticdocs_app`, `ALTER DEFAULT PRIVILEGES` owner→app. Les migrations tournent donc, comme en
   production, avec un propriétaire **non superutilisateur** ;
-- `verifier-tete` : après `alembic upgrade head`, contrôle les contraintes et index de `0001` et de
-  `0006` dans le catalogue, puis tente réellement `UPDATE`, `DELETE` et `TRUNCATE` sur
-  `evenements_audit` avec le rôle applicatif — c'est la vérification de recette de `DATABASE.md`
-  §9, automatisée — et vérifie que ce rôle écrit dans `jetons_liage`, créée après coup ;
+- `verifier-tete` : après `alembic upgrade head`, contrôle dans le catalogue les contraintes et
+  index de `0001` et de `0006` et ce que `0007` retire ou resserre, puis tente réellement
+  `UPDATE`, `DELETE` et `TRUNCATE` sur `evenements_audit` avec le rôle applicatif — c'est la
+  vérification de recette de `DATABASE.md` §9, automatisée — et vérifie que ce rôle écrit dans
+  `jetons_liage`, créée après coup ;
 - `verifier-vide` : après `alembic downgrade base`, exige qu'il ne reste que `alembic_version`,
   vide.
 
@@ -20,8 +21,8 @@ Connexions (URL libpq ; le préfixe SQLAlchemy `+psycopg` est accepté et retir�
 `ADMIN_DATABASE_URL` (superutilisateur de l'instance de CI, pour `provisionner` seulement),
 `DATABASE_URL_OWNER` et `DATABASE_URL` — les mêmes variables que lit Alembic.
 
-Les noms vérifiés sont ceux de `0001_initial` et de `0006` (conventions de `DATABASE.md` §2), relus
-à la tête : une migration ultérieure qui en supprime ou en renomme un doit mettre ces listes à
+Les noms vérifiés sont ceux de `0001_initial`, `0006` et `0007` (conventions de `DATABASE.md` §2),
+relus à la tête : une migration ultérieure qui en supprime ou en renomme un doit mettre ces listes à
 jour, et c'est voulu — c'est exactement le genre de changement qu'une revue doit voir passer.
 """
 
@@ -70,8 +71,9 @@ CONTRAINTES_0006: dict[str, str] = {
 
 #: Index de `0001_initial` : nom → fragments attendus dans `pg_indexes.indexdef`. Les trois
 #: derniers sont écrits en SQL brut, hors métadonnées : aucun test SQLite ne les a jamais vus.
+#: `ix_etudes_json_schema_version`, créé par `0001` et supprimé par `0007`, est dans
+#: `INDEX_SUPPRIMES`.
 INDEX_0001: dict[str, tuple[str, ...]] = {
-    "ix_etudes_json_schema_version": ("etudes_json", "schema_version"),
     "ix_documents_etude_id": ("documents", "etude_id"),
     "ix_documents_type_document_id": ("documents", "type_document_id"),
     "ix_documents_statut": ("documents", "statut"),
@@ -87,6 +89,19 @@ INDEX_0001: dict[str, tuple[str, ...]] = {
 INDEX_0006: dict[str, tuple[str, ...]] = {
     "ix_jetons_liage_expire_at": ("jetons_liage", "expire_at"),
 }
+
+#: Index supprimés par une migration ultérieure : leur retour à la tête serait une régression.
+INDEX_SUPPRIMES: tuple[str, ...] = ("ix_etudes_json_schema_version",)
+
+#: Colonnes que `0007` passe en `NOT NULL` : `(table, colonne)`.
+COLONNES_NOT_NULL_0007: tuple[tuple[str, str], ...] = (
+    ("sessions_admin", "jeton_rafraichissement_chiffre"),
+)
+
+#: Colonnes supprimées par `0007` : `(table, colonne)`.
+COLONNES_SUPPRIMEES_0007: tuple[tuple[str, str], ...] = (
+    ("liaisons_compte", "derniere_utilisation_at"),
+)
 
 
 def _url(variable: str) -> str:
@@ -188,6 +203,24 @@ def verifier_tete() -> None:
             manquants = [fragment for fragment in fragments if fragment not in definition]
             if manquants:
                 echecs.append(f"index {nom} : {manquants} absents de « {definition} »")
+        for nom in INDEX_SUPPRIMES:
+            if nom in index:
+                echecs.append(f"index {nom} présent alors qu'une migration le supprime")
+
+        colonnes = {
+            (table, colonne): nullable
+            for table, colonne, nullable in proprietaire.execute(
+                "SELECT table_name, column_name, is_nullable FROM information_schema.columns "
+                "WHERE table_schema = 'public'"
+            ).fetchall()
+        }
+        for cle in COLONNES_NOT_NULL_0007:
+            if colonnes.get(cle) != "NO":
+                trouve = colonnes.get(cle)
+                echecs.append(f"colonne {'.'.join(cle)} : attendue NOT NULL, trouvé {trouve!r}")
+        for cle in COLONNES_SUPPRIMEES_0007:
+            if cle in colonnes:
+                echecs.append(f"colonne {'.'.join(cle)} présente alors que 0007 la supprime")
 
     # NFR-04 au niveau base : c'est le rôle applicatif qui essaie, pas un contrôle du catalogue.
     # `WHERE false` suffit : le privilège est contrôlé avant toute lecture de ligne.

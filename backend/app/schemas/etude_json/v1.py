@@ -174,7 +174,7 @@ class Dates(_Bloc):
 
 
 class Transaction(_Bloc):
-    """Données financières de la transaction HubSpot, en euros (§15.5).
+    """Données financières de la transaction HubSpot, en euros (§5.4.1).
 
     **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
     conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
@@ -197,11 +197,10 @@ class Transaction(_Bloc):
 class Taux(_Bloc):
     """Taux appliqués à l'étude, exprimés en fraction (0.05 = 5 %).
 
-    TODO(Lot 1 — §15.8) : les valeurs par défaut des taux (frais de gestion,
-    éco-participation) et leur lieu de configuration ne sont pas tranchés — page Paramètres
-    (ADM-04) ou saisie par étude ; voir CAHIER_DES_CHARGES.md §15. En attendant, les champs
-    sont **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à
-    l'insu de leur auteur.
+    TODO(Lot 2 — ADM-04, §5.4.4) : taux lus dans la transaction HubSpot, avec repli sur les
+    valeurs par défaut des Paramètres quand elle est vide. En attendant, les champs sont
+    **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à l'insu de
+    leur auteur.
     """
 
     frais_gestion: float | None = Field(default=None, ge=0, le=1)
@@ -287,7 +286,7 @@ class SyncMeta(_Bloc):
     """Métadonnées de fraîcheur (MET-08).
 
     Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
-    d'appliquer la règle de fraîcheur avant une action sensible (MET-10, risque 14.4).
+    d'en afficher la fraîcheur (HUB-04, ADM-05, risque 14.4).
     `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
     `sync_source` / `sync_at` (`DATABASE.md` §4.2).
 

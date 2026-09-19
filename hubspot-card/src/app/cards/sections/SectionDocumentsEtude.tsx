@@ -24,9 +24,11 @@ export function SectionDocumentsEtude({
       titre="Documents d’étude"
       /*
        * Emplacement d'actions de la section (§7.1), vide au Lot 1.
-       * TODO(Lot 2 — §7.3) : création de documents pré-remplis (référentiel des types et
-       * balises §8.3, contexte d'étude agrégé GEN-01) et envoi en signature au contact de rôle
-       * « Signataire » (`signataire_decideur`, INT-06, après contrôle de fraîcheur MET-10).
+       * TODO(Lot 2 — HUB-07, HUB-08, HUB-10, §7.3) : phasage technique (page de dépôt AUTH-09,
+       * suivi de l'analyse PHA-03 à PHA-06), création de documents pré-remplis (GEN-03 à GEN-08)
+       * et export PDF (GEN-05).
+       * TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
+       * (`signataire_decideur`, INT-06, après synchronisation MET-10).
        * Passer les boutons via `actions={…}` ; les masquer si `peutEcrire` est faux (AUTH-06).
        */
       actions={undefined}

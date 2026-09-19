@@ -1,12 +1,13 @@
 import { useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { lienDrive } from "../api/documents";
 import { estIdentifiantEtude } from "../api/etudes";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { ChampRecherche } from "../components/ChampRecherche";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select } from "../components/Field";
@@ -18,7 +19,7 @@ import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { ErrorState } from "../components/ErrorState";
-import { useColonnes } from "../hooks/useColonnes";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import {
   useChangerStatutDocument,
   useDocuments,
@@ -26,13 +27,18 @@ import {
 } from "../hooks/useDocuments";
 import { useEtudeParNumero } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
-import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { useTypesDocument } from "../hooks/useTypesDocument";
+import { libelleEtude } from "../lib/etudes";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
-import type { FiltresDocuments } from "../api/documents";
-import type { Document, StatutDocument, TriDocuments, TypeDocument } from "../types/api";
+import type {
+  Document,
+  ParamsDocuments,
+  StatutDocument,
+  TriDocuments,
+  TypeDocument,
+} from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriDocuments[] = [
@@ -44,17 +50,8 @@ const CLES_TRI: readonly TriDocuments[] = [
   "updated_at",
 ];
 
-/** Une colonne facultative de l'explorateur — le nom de fichier, lui, est toujours là. */
-interface Colonne {
-  cle: string;
-  libelle: string;
-  /** Clé de tri serveur ; absente, l'en-tête n'est pas cliquable. */
-  tri?: TriDocuments;
-  rendu: (document: Document) => ReactNode;
-  classe?: string;
-}
-
-const COLONNES: Colonne[] = [
+/** Colonnes facultatives de l'explorateur — le nom de fichier, lui, est toujours là. */
+const COLONNES: Colonne<Document, TriDocuments>[] = [
   {
     cle: "etude",
     libelle: "Étude",
@@ -64,7 +61,7 @@ const COLONNES: Colonne[] = [
     // qui est ce que la route `/etudes/:id` attend.
     rendu: (document) => (
       <Link to={`/etudes/${document.etude_id}`}>
-        {document.etude_numero ?? `#${document.etude_id}`}
+        {libelleEtude(document.etude_numero, document.etude_id)}
       </Link>
     ),
   },
@@ -79,7 +76,7 @@ const COLONNES: Colonne[] = [
     libelle: "Statut",
     tri: "statut",
     rendu: (document) => (
-      <Badge ton={tonStatut(document.statut)}>{libelleStatut(document.statut)}</Badge>
+      <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>
     ),
   },
   {
@@ -103,16 +100,10 @@ const COLONNES: Colonne[] = [
   },
 ];
 
-const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
-const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 // Par défaut : où est le document (étude), ce qu'il est (type), où il en est (statut) et
 // depuis quand (référencé le). La date de modification et l'identifiant Drive sont à la
 // demande.
 const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
-
-/** Fermeture neutralisée (envoi en cours) : une référence stable, pour que la boîte de
- *  dialogue ne réinstalle pas ses écouteurs à chaque rendu. */
-const IGNORER = () => {};
 
 /** Changement de statut en attente de confirmation : le document tel qu'il était affiché. */
 interface DemandeStatut {
@@ -156,9 +147,6 @@ export function DocumentsPage() {
     statut: (params.get("statut") ?? "") as StatutDocument | "",
     recherche: params.get("recherche") ?? "",
   };
-  const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
-    liste.definirFiltre("recherche", valeur),
-  );
 
   // Traduction vers les paramètres RÉELS de `GET /api/v1/documents`. L'interface
   // filtre par IDENTIFIANT d'étude (MET-13, cahier §5.1.1) : c'est ainsi que les membres
@@ -168,7 +156,7 @@ export function DocumentsPage() {
   const numero = saisie.etude.trim();
   const etudeValide = estIdentifiantEtude(numero);
   const etudeInvalide = numero !== "" && !etudeValide;
-  const filtres: FiltresDocuments = {
+  const filtres: ParamsDocuments = {
     etude_numero: etudeValide ? numero : undefined,
     type: saisie.type === "" ? undefined : saisie.type,
     statut: saisie.statut === "" ? undefined : saisie.statut,
@@ -192,25 +180,15 @@ export function DocumentsPage() {
   // affiché tel quel : le menu ne doit pas montrer « Tous les types » pendant qu'il filtre.
   const typeHorsReferentiel =
     saisie.type !== "" && types.isSuccess && !optionsTypes.some((t) => t.code === saisie.type);
+  // `actif` : un type désactivé ne doit plus recevoir de nouveaux documents — le backend
+  // le refuse, l'import ne le propose donc pas. Tiré du référentiel déjà chargé.
+  const typesImport = (types.data ?? []).filter((type) => type.actif);
 
-  const { preferences, basculer, reordonner } = useColonnes(
-    "documents",
-    TOUTES_CLES,
-    VISIBLES_PAR_DEFAUT,
-  );
-  const colonnesActives = preferences.ordre
-    .filter((cle) => preferences.visibles.includes(cle))
-    .map((cle) => COLONNE_PAR_CLE.get(cle))
-    .filter((colonne): colonne is Colonne => colonne !== undefined);
+  const { colonnesActives, selecteur } = useColonnes("documents", COLONNES, VISIBLES_PAR_DEFAUT);
 
   // Seuls les filtres réellement envoyés comptent : un identifiant incomplet n'en est pas un.
   const filtresActifs =
     etudeValide || saisie.type !== "" || saisie.statut !== "" || saisie.recherche !== "";
-
-  function reinitialiser() {
-    setRecherche("");
-    liste.reinitialiserFiltres();
-  }
 
   function demanderStatut(document: Document, vers: StatutDocument) {
     setStatutChange(null);
@@ -236,21 +214,11 @@ export function DocumentsPage() {
         limit={liste.limit}
         onChangerLimit={liste.definirLimit}
         filtres={
-          <>
-            <div className="w-60">
-              <Field libelle="Rechercher" invisible>
-                {(id) => (
-                  <Input
-                    id={id}
-                    type="search"
-                    value={recherche}
-                    placeholder="Rechercher un fichier…"
-                    autoComplete="off"
-                    onChange={(e) => setRecherche(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
+          <ChampRecherche
+            liste={liste}
+            placeholder="Rechercher un fichier…"
+            filtresActifs={filtresActifs || etudeInvalide}
+          >
             {/* Filtre par `?etude_numero=` : l'identifiant dérivé du nom de la transaction
                 HubSpot (MET-13), seul identifiant d'étude que les membres manipulent. Il ne
                 part qu'une fois complet, pour ne pas enchaîner des requêtes sur une saisie
@@ -331,21 +299,10 @@ export function DocumentsPage() {
                 )}
               </Field>
             </div>
-            {(filtresActifs || etudeInvalide) && (
-              <Button variante="discret" taille="sm" onClick={reinitialiser}>
-                Réinitialiser
-              </Button>
-            )}
-          </>
+          </ChampRecherche>
         }
       >
-        <SelecteurColonnes
-          ordre={preferences.ordre}
-          visibles={preferences.visibles}
-          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
-          onBasculer={basculer}
-          onReordonner={reordonner}
-        />
+        <SelecteurColonnes {...selecteur} />
       </OutilsListe>
 
       {statutChange && (
@@ -354,7 +311,7 @@ export function DocumentsPage() {
           className="mb-3 flex items-center justify-between gap-3 rounded-md border border-ok/30 bg-ok/5 px-4 py-2 text-sm text-ok"
         >
           <span>
-            « {statutChange.nom_fichier} » est passé au statut « {libelleStatut(statutChange.statut)} ».
+            « {statutChange.nom_fichier} » est passé au statut « {statutChange.statut_libelle} ».
             Le changement est journalisé.
           </span>
           <Button taille="sm" variante="discret" onClick={() => setStatutChange(null)}>
@@ -386,19 +343,7 @@ export function DocumentsPage() {
                   etat={liste}
                   onTrier={liste.trierPar}
                 />
-                {colonnesActives.map((colonne) =>
-                  colonne.tri ? (
-                    <EnTeteTriable
-                      key={colonne.cle}
-                      libelle={colonne.libelle}
-                      cle={colonne.tri}
-                      etat={liste}
-                      onTrier={liste.trierPar}
-                    />
-                  ) : (
-                    <Th key={colonne.cle}>{colonne.libelle}</Th>
-                  ),
-                )}
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
                 <Th />
               </tr>
             </thead>
@@ -423,14 +368,17 @@ export function DocumentsPage() {
         </EtatRequete>
       </Card>
 
-      <FormulaireImport
-        ouvert={importOuvert}
-        onFermer={() => setImportOuvert(false)}
-        numeroEtudePrerempli={saisie.etude}
-      />
+      {/* Montés à chaque ouverture : la saisie repart du filtre d'étude courant, et l'état
+          de la mutation (erreur d'une tentative précédente) ne survit pas d'une ouverture
+          ou d'un document à l'autre. */}
+      {importOuvert && (
+        <FormulaireImport
+          onFermer={() => setImportOuvert(false)}
+          numeroEtudePrerempli={saisie.etude}
+          types={typesImport}
+        />
+      )}
 
-      {/* Montée à chaque demande : l'état de la mutation (erreur d'une tentative
-          précédente) ne survit pas d'un document à l'autre. */}
       {demandeStatut && (
         <ModaleStatut
           key={`${demandeStatut.document.id}-${demandeStatut.vers}`}
@@ -448,9 +396,13 @@ export function DocumentsPage() {
 
 /**
  * Une ligne de l'explorateur. Un clic dessus ouvre le fichier sur le Drive
- * partagé, dans un autre onglet ; le lien vient de `lien_drive`, jamais d'une
- * URL reconstruite — le champ est nullable au contrat, et un lien absent se dit
- * à côté du nom, la ligne n'étant alors pas cliquable.
+ * partagé, dans un autre onglet (INT-04 : le contenu n'est jamais servi par l'API).
+ *
+ * Le lien vient de `lien_drive`, calculé par le serveur à partir de `drive_file_id` :
+ * le front ne fabrique AUCUNE URL Drive — un repli codé ici dupliquerait une règle du
+ * backend et survivrait en silence à un changement de mode de partage. Le champ est
+ * nullable au contrat : un lien absent se dit à côté du nom, la ligne n'étant alors
+ * pas cliquable.
  *
  * Les boutons de statut viennent de `transitions_possibles`, calculé par le
  * serveur : l'interface ne recopie pas la machine à états. Un document signé
@@ -462,10 +414,10 @@ function LigneDocument({
   onChangerStatut,
 }: {
   document: Document;
-  colonnes: Colonne[];
+  colonnes: Colonne<Document>[];
   onChangerStatut: (vers: StatutDocument) => void;
 }) {
-  const lien = lienDrive(document);
+  const lien = document.lien_drive;
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>) {
     if (!lien || !estActivationLigne(evenement)) return;
@@ -484,11 +436,7 @@ function LigneDocument({
           )}
         </span>
       </Td>
-      {colonnes.map((colonne) => (
-        <Td key={colonne.cle} className={colonne.classe}>
-          {colonne.rendu(document)}
-        </Td>
-      ))}
+      <CellulesColonnes colonnes={colonnes} ligne={document} />
       <Td>
         <div className="flex flex-wrap justify-end gap-1">
           {document.transitions_possibles.map((vers) => (
@@ -542,11 +490,12 @@ function ModaleStatut({
 
   return (
     <Modal
-      ouvert
       titre={`Passer au statut « ${libelleStatut(vers)} » ?`}
       description="Le changement est journalisé et ne peut pas être annulé depuis l'admin."
       // Pas de fermeture pendant l'envoi : le résultat doit s'afficher ici.
-      onFermer={changement.isPending ? IGNORER : onFermer}
+      onFermer={() => {
+        if (!changement.isPending) onFermer();
+      }}
       actions={
         conflit ? (
           <>
@@ -574,10 +523,10 @@ function ModaleStatut({
           <dt className="text-muted">Fichier</dt>
           <dd className="min-w-0 break-words font-medium">{document.nom_fichier}</dd>
           <dt className="text-muted">Étude</dt>
-          <dd>{document.etude_numero ?? `#${document.etude_id}`}</dd>
+          <dd>{libelleEtude(document.etude_numero, document.etude_id)}</dd>
           <dt className="text-muted">Statut</dt>
           <dd className="flex items-center gap-2">
-            <Badge ton={tonStatut(document.statut)}>{libelleStatut(document.statut)}</Badge>
+            <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>
             <span aria-hidden="true" className="text-muted">
               →
             </span>
@@ -609,31 +558,29 @@ function ModaleStatut({
  * ADM-02 — Import d'un document non généré par ETIC Docs.
  *
  * Le formulaire ne porte que ce que l'exigence demande : un fichier, l'étude de
- * rattachement et le type. Le STATUT est volontairement absent de la saisie
- * courante — le serveur applique le paramètre applicatif, et la question du
- * statut « métier » d'un document importé n'est pas tranchée (le champ existe au
- * contrat pour le jour où elle le sera).
+ * rattachement et le type. Le STATUT est encore absent de la saisie : le serveur
+ * applique le paramètre applicatif (le champ existe déjà au contrat).
+ * TODO(Lot 2 — ADM-02, §8.2) : statut choisi obligatoirement, sans présélection
+ * (décision §15.3).
  *
  * L'étude est désignée par son IDENTIFIANT (MET-13, §5.1.1) : c'est ainsi que
  * les membres la connaissent. La résolution numéro → identifiant se fait par la
  * liste des études, pas par une saisie d'identifiant technique.
+ *
+ * `types` : les types ACTIFS du référentiel, seuls à pouvoir recevoir un document.
  */
 function FormulaireImport({
-  ouvert,
   onFermer,
   numeroEtudePrerempli,
+  types,
 }: {
-  ouvert: boolean;
   onFermer: () => void;
   numeroEtudePrerempli: string;
+  types: TypeDocument[];
 }) {
   const [numero, setNumero] = useState(numeroEtudePrerempli);
   const [typeId, setTypeId] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
-
-  // `actifs_seulement` : un type désactivé ne doit plus recevoir de nouveaux
-  // documents — le backend le refuse, l'interface ne le propose donc pas.
-  const types = useTypesDocument({ actifs_seulement: true });
   // L'étude désignée est celle qui porte EXACTEMENT l'identifiant saisi, résolue pour
   // cette saisie-là : ni « la première étude » quand la saisie est incomplète, ni l'étude
   // de la saisie précédente pendant la frappe.
@@ -664,17 +611,11 @@ function FormulaireImport({
     formulaire.append("fichier", fichier);
     formulaire.append("etude_id", String(etude.id));
     formulaire.append("type_document_id", typeId);
-    importation.mutate(formulaire, {
-      onSuccess: () => {
-        setFichier(null);
-        onFermer();
-      },
-    });
+    importation.mutate(formulaire, { onSuccess: onFermer });
   }
 
   return (
     <Modal
-      ouvert={ouvert}
       titre="Importer un document"
       description="Le fichier est déposé dans le dossier Drive de l'étude, créé s'il n'existe pas encore."
       onFermer={onFermer}
@@ -712,7 +653,7 @@ function FormulaireImport({
           {(id) => (
             <Select id={id} value={typeId} onChange={(e) => setTypeId(e.target.value)}>
               <option value="">Choisir un type…</option>
-              {(types.data ?? []).map((type) => (
+              {types.map((type) => (
                 <option key={type.id} value={String(type.id)}>
                   {type.code} — {type.libelle}
                 </option>

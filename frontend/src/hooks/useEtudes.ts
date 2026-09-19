@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
   creerEtude,
@@ -9,26 +9,19 @@ import {
   listerEtudes,
   listerIntervenants,
   resynchroniserEtude,
-  type FiltresEtudes,
 } from "../api/etudes";
-import type { Etude, EtudeJson, IntervenantsConnus, Paginated } from "../types/api";
+import type { Etude, EtudeJson, IntervenantsConnus, Paginated, ParamsEtudes } from "../types/api";
+import { useListePaginee } from "./useListePaginee";
 
 const clesEtudes = {
-  liste: (filtres: FiltresEtudes) => ["etudes", "liste", filtres] as const,
   parNumero: (numero: string) => ["etudes", "numero", numero] as const,
   intervenants: () => ["etudes", "intervenants"] as const,
   detail: (id: string) => ["etudes", "detail", id] as const,
   json: (id: string) => ["etudes", "json", id] as const,
 };
 
-export function useEtudes(filtres: FiltresEtudes) {
-  return useQuery<Paginated<Etude>, ApiError>({
-    queryKey: clesEtudes.liste(filtres),
-    queryFn: ({ signal }) => listerEtudes(filtres, signal),
-    // Tri, filtre ou changement de page : la page précédente reste affichée jusqu'à
-    // l'arrivée de la suivante, plutôt qu'un squelette à chaque clic d'en-tête.
-    placeholderData: keepPreviousData,
-  });
+export function useEtudes(filtres: ParamsEtudes) {
+  return useListePaginee("etudes", filtres, listerEtudes);
 }
 
 /**

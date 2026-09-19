@@ -21,8 +21,8 @@
 
 import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
 
-import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
 import { AvisDocumentsTronques } from './components/AvisDocumentsTronques.tsx';
+import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
 import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
@@ -39,7 +39,7 @@ import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
  *
  * `actions` est transmis sans être consommé aujourd'hui : le liage passe par un lien vers un
  * onglet et non par `openIframeModal` (voir `EtatLiageRequis.tsx`). Le prop reste au contrat de
- * l'emplacement, que les actions de section du Lot 2 utiliseront.
+ * l'emplacement, que les actions de section des Lots 2 et 3 utiliseront (§7.3, §7.4).
  */
 hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
@@ -61,14 +61,13 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     resynchronisationEnCours,
     erreurResynchronisation,
     incoherences,
-    ecrituresBloquees,
     creationEnCours,
     erreurCreation,
     correction,
     correctionEnCours,
     erreurCorrection,
     peutEcrire,
-    peutAdministrer,
+    ecritureOuverte,
     liageRequis,
     urlLiage,
     recharger,
@@ -94,54 +93,53 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     return <EtatErreurCarte erreur={erreur} onReessayer={recharger} />;
   }
 
+  // §5.1.1, MET-15 — bloc commun aux deux états : incohérences ouvertes, correction proposée
+  // (servie aux seuls comptes `write`, et offerte même quand les écritures sont bloquées : c'est
+  // précisément l'action qui les débloque) et son échec.
+  const blocIncoherences = (
+    <BandeauIncoherences
+      incoherences={incoherences}
+      correction={correction}
+      correctionEnCours={correctionEnCours}
+      erreurCorrection={erreurCorrection}
+      onCorriger={lancerCorrection}
+    />
+  );
+
   // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs : état vide explicite,
   // avec la création de l'étude pour un gestionnaire (§5.1.1).
   if (!contexte?.etude) {
     return (
       <EtatSansEtude
         peutEcrire={peutEcrire}
-        ecrituresBloquees={ecrituresBloquees}
+        ecritureOuverte={ecritureOuverte}
+        correctionProposee={correction !== null}
         creationEnCours={creationEnCours}
         erreurCreation={erreurCreation}
-        incoherences={incoherences}
         onCreer={lancerCreation}
-        correction={peutEcrire ? correction : null}
-        correctionEnCours={correctionEnCours}
-        erreurCorrection={erreurCorrection}
-        onCorriger={lancerCorrection}
-      />
+      >
+        {blocIncoherences}
+      </EtatSansEtude>
     );
   }
 
-  // HUB-05 — lien servi par l'API, montré aux seuls comptes `manage` (AUTH-08).
-  const lienAdmin = peutAdministrer ? (contexte.lien_admin ?? null) : null;
+  // HUB-05 — lien servi par l'API aux seuls comptes `manage` (AUTH-08), `null` pour les autres.
+  const lienAdmin = contexte.lien_admin;
 
   return (
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
-        fraicheur={contexte.json_etude?.fraicheur}
+        fraicheur={contexte.json_etude?.fraicheur ?? null}
         lienAdmin={lienAdmin}
         // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
         // n'offre plus d'écriture : la correction se fait dans HubSpot.
-        peutEcrire={peutEcrire && !ecrituresBloquees}
-        peutOuvrirAdmin={peutAdministrer}
+        peutEcrire={ecritureOuverte}
         resynchronisationEnCours={resynchronisationEnCours}
         onResynchroniser={lancerResynchronisation}
       />
 
-      {/*
-       * §5.1.1, MET-15 — incohérences ouvertes entre l'étude et sa transaction. Quand HubSpot
-       * est juste, le serveur propose de faire suivre l'étude. `peutEcrire` seul, sans
-       * `ecrituresBloquees` : c'est précisément l'action qui les débloque.
-       */}
-      <BandeauIncoherences
-        incoherences={incoherences}
-        correction={peutEcrire ? correction : null}
-        correctionEnCours={correctionEnCours}
-        onCorriger={lancerCorrection}
-      />
-      {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
+      {blocIncoherences}
 
       {/* L'échec d'une resynchronisation est signalé sans effacer ce qui est déjà affiché. */}
       {erreurResynchronisation ? (
@@ -158,18 +156,18 @@ function CarteEticDocs({ context }: ProprietesExtension) {
 
       <SectionDocumentsEtude
         documents={documentsEtude}
-        peutEcrire={peutEcrire && !ecrituresBloquees}
+        peutEcrire={ecritureOuverte}
       />
 
       <SectionTresorerie
         documents={documentsTresorerie}
-        peutEcrire={peutEcrire && !ecrituresBloquees}
+        peutEcrire={ecritureOuverte}
       />
 
       <SectionIntervenants
         intervenants={intervenants}
         portalId={context.portal.id}
-        peutEcrire={peutEcrire && !ecrituresBloquees}
+        peutEcrire={ecritureOuverte}
       />
     </Flex>
   );

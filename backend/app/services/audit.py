@@ -28,15 +28,15 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.constants import ACTEUR_TYPES
 from app.core.errors import invalid_request
-from app.core.logging import get_correlation_id
+from app.core.logging import cle_sensible, get_correlation_id
 from app.models import EvenementAudit
-from app.services.tri import ordonner
+from app.services.tri import ordonner, paginer
 
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.audit.TriAudit`.
 TRIS: Final[dict[str, tuple[Any, ...]]] = {
@@ -115,23 +115,8 @@ _MOTIF_ACTION: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-
 
 # --- Rédaction des valeurs sensibles ----------------------------------------------------
 
-#: Fragments de clé déclenchant le masquage. Alignés sur `core/logging.py` (mêmes familles
-#: de secrets), avec les variantes françaises du vocabulaire du projet.
-CLES_SENSIBLES: Final[tuple[str, ...]] = (
-    "secret",
-    "token",
-    "jeton",
-    "password",
-    "mot_de_passe",
-    "authorization",
-    "cookie",
-    "signature",
-    "credential",
-    "api_key",
-    "apikey",
-    "cle_api",
-)
-
+#: Les clés masquées sont celles de `core/logging.py::CLES_SENSIBLES` — une seule liste pour
+#: les journaux et pour l'audit.
 VALEUR_REDIGEE: Final[str] = "[REDIGE]"
 
 #: Bornes de `details` : le journal doit rester lisible et la table légère. Une valeur
@@ -139,11 +124,6 @@ VALEUR_REDIGEE: Final[str] = "[REDIGE]"
 _PROFONDEUR_MAX: Final[int] = 6
 _LONGUEUR_MAX_TEXTE: Final[int] = 2000
 _ELEMENTS_MAX_LISTE: Final[int] = 100
-
-
-def _cle_sensible(cle: str) -> bool:
-    cle_normalisee = cle.lower()
-    return any(fragment in cle_normalisee for fragment in CLES_SENSIBLES)
 
 
 def rediger(valeur: Any, *, _profondeur: int = 0) -> Any:
@@ -159,7 +139,7 @@ def rediger(valeur: Any, *, _profondeur: int = 0) -> Any:
         return {
             str(cle): (
                 VALEUR_REDIGEE
-                if _cle_sensible(str(cle))
+                if cle_sensible(str(cle))
                 else rediger(sous_valeur, _profondeur=_profondeur + 1)
             )
             for cle, sous_valeur in valeur.items()
@@ -349,20 +329,20 @@ def lister(
     `correlation_id` sur `ix_evenements_audit_correlation_id` (`DATABASE.md` §5) : suivre
     une requête de bout en bout (NFR-08) est un simple filtre.
     """
-    filtres = {
-        "action": action,
-        "cible_type": cible_type,
-        "cible_id": cible_id,
-        "acteur_id": acteur_id,
-        "correlation_id": correlation_id,
-    }
-    total = db.scalar(_filtrer(select(func.count()).select_from(EvenementAudit), **filtres))
-    requete = _filtrer(select(EvenementAudit), **filtres)
+    requete = _filtrer(
+        select(EvenementAudit),
+        action=action,
+        cible_type=cible_type,
+        cible_id=cible_id,
+        acteur_id=acteur_id,
+        correlation_id=correlation_id,
+    )
     # `id` en départage : deux entrées peuvent partager l'horodatage à la microseconde
     # près dans une même transaction, et une pagination instable ferait sauter des lignes.
-    requete = (
-        requete.order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=EvenementAudit.id))
-        .limit(limit)
-        .offset(offset)
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=EvenementAudit.id),
+        limit=limit,
+        offset=offset,
     )
-    return db.execute(requete).scalars().all(), int(total or 0)

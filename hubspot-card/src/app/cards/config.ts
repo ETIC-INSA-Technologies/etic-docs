@@ -35,17 +35,17 @@ export const CONTACT_SUPPORT = 'responsable.dsi@etic-insa.com';
 
 /*
  * Aucune URL de liage ici, volontairement (AUTH-05). Le lien de connexion est **emis par le
- * backend** a la demande (`POST /carte/liaison/demarrer`) : il porte un jeton a usage unique
- * qui scelle l'identite HubSpot etablie par la signature. Une URL en dur ne pourrait pas la
- * porter, et le liage ne peut pas aboutir sans elle — voir `components/EtatLiageRequis.tsx`.
+ * backend** avec son refus `account_link_required` (`details.url_liage`) : il porte un jeton a
+ * usage unique qui scelle l'identite HubSpot etablie par la signature. Une URL en dur ne pourrait
+ * pas la porter, et le liage ne peut pas aboutir sans elle — voir `components/EtatLiageRequis.tsx`.
  */
 
 /**
- * Droits applicatifs ETIC Members (AUTH-02, ARCHITECTURE.md §3.6), cumulatifs :
- * `manage` ⇒ `write` ⇒ `read`. Le backend sert la liste deja developpee. `read` n'a pas de
- * constante : la carte ne masque rien sur ce droit, le backend refuse la lecture sans lui.
+ * Droit applicatif ETIC Members qui ouvre les ecritures de la carte (AUTH-02, ARCHITECTURE.md
+ * §3.6). Les droits sont cumulatifs (`manage` ⇒ `write` ⇒ `read`) et le backend sert la liste
+ * deja developpee. Seul `write` a une constante : le backend refuse la lecture sans `read`, et ne
+ * sert le lien de l'admin qu'aux comptes `manage`.
  */
-export const PERMISSION_MANAGE = 'eticdocs.manage';
 export const PERMISSION_WRITE = 'eticdocs.write';
 
 /**

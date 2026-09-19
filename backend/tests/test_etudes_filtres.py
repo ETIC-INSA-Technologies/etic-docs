@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +23,10 @@ import respx
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
-from app.models import Etude
+from app.models import Etude, EtudeJson
 from app.services import etudes, etudes_json
 from tests import HOTE_HUBSPOT
+from tests.aides import requetes_sql
 from tests.conftest import CHEMIN_BATCH_CONTACTS
 
 MIGRATION_0001 = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0001_initial.py"
@@ -43,6 +44,7 @@ def _ecrire_json(
     etudes_json._persister(
         db,
         etude=etude,
+        ligne=etudes_json.chercher(db, etude.id),
         payload={
             "dates": {"signature": signature, "fin_etude": fin_etude},
             "personnes": {
@@ -298,6 +300,36 @@ def test_intervenants_connus_sans_json_n_appelle_pas_hubspot(
 
     assert reponse.json() == {"items": [], "sources_indisponibles": []}
     assert not route.called
+
+
+def test_intervenants_agreges_par_la_base_une_etude_comptee_une_fois(
+    make_etude: Callable[..., Etude], db: Session
+) -> None:
+    """Un contact cité deux fois dans la même étude compte pour une ; un élément sans
+    identifiant, ou qui n'est pas un objet, et une liste qui n'en est pas une sont ignorés —
+    sans faire échouer l'agrégation (payloads écrits hors API)."""
+    for intervenants in (
+        [{"hubspot_contact_id": "101"}, {"hubspot_contact_id": "101"}, "101", {}],
+        [{"hubspot_contact_id": "101"}, {"hubspot_contact_id": ""}, 7],
+        {"hubspot_contact_id": "999"},
+    ):
+        etude = make_etude()
+        db.add(
+            EtudeJson(
+                etude_id=etude.id,
+                payload={"personnes": {"intervenants": intervenants}},
+                schema_version=1,
+                sync_source="admin",
+                sync_at=datetime(2026, 9, 1, tzinfo=UTC),
+            )
+        )
+        db.commit()
+
+    with requetes_sql() as requetes:
+        compte = etudes._ids_intervenants(db)
+
+    assert compte == {"101": 2}
+    assert len(requetes) == 1
 
 
 def test_intervenants_connus_reserves_a_manage(client, entetes_write) -> None:

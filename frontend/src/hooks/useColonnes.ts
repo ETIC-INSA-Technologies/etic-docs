@@ -1,11 +1,26 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { useAuth } from "../auth/context";
 
 /** Côté de la ligne survolée où une colonne glissée est déposée. */
 export type CoteDepot = "avant" | "apres";
 
+/**
+ * Une colonne FACULTATIVE d'une liste, affichable et réordonnable depuis le sélecteur.
+ * La première colonne de chaque liste (nom de fichier, identifiant…) n'en est pas une :
+ * elle est toujours là, écrite par la page.
+ */
+export interface Colonne<T, K extends string = string> {
+  cle: string;
+  libelle: string;
+  /** Clé de tri ; absente, l'en-tête n'est pas cliquable. */
+  tri?: K;
+  rendu: (ligne: T) => ReactNode;
+  classe?: string;
+}
+
 /** Disposition persistée : l'ordre complet des colonnes et celles qui sont affichées. */
-export interface PreferencesColonnes {
+interface PreferencesColonnes {
   ordre: string[];
   visibles: string[];
 }
@@ -41,14 +56,22 @@ function charger(
 
 /**
  * Colonnes affichées et leur ordre, persistés dans `localStorage` pour que chaque liste
- * garde sa disposition d'une visite à l'autre. À associer au sélecteur de colonnes.
+ * garde sa disposition d'une visite à l'autre.
+ *
+ * Rend les colonnes actives, dans l'ordre choisi, et `selecteur` : les props de
+ * `<SelecteurColonnes {...selecteur} />`.
  *
  * La clé est préfixée par l'identifiant du membre : `localStorage` est propre au
  * navigateur, pas au compte, et sur un poste partagé deux personnes connectées l'une après
  * l'autre hériteraient sinon des colonnes de l'autre. Même règle qu'ETIC Members.
  */
-export function useColonnes(cleStockage: string, toutesCles: string[], visiblesParDefaut: string[]) {
+export function useColonnes<T, K extends string>(
+  cleStockage: string,
+  colonnes: readonly Colonne<T, K>[],
+  visiblesParDefaut: string[],
+) {
   const { me } = useAuth();
+  const toutesCles = colonnes.map((colonne) => colonne.cle);
   // « anonyme » n'existe qu'avant la résolution de la session ; ces préférences ne sont
   // jamais réécrites sous la clé d'un membre, l'état étant rechargé au changement de clé.
   const cle = `${me?.membre_id ?? "anonyme"}:colonnes:${cleStockage}`;
@@ -105,5 +128,20 @@ export function useColonnes(cleStockage: string, toutesCles: string[], visiblesP
     });
   }
 
-  return { preferences, basculer, reordonner };
+  const parCle = new Map(colonnes.map((colonne) => [colonne.cle, colonne]));
+  const colonnesActives = preferences.ordre
+    .filter((cle) => preferences.visibles.includes(cle))
+    .map((cle) => parCle.get(cle))
+    .filter((colonne) => colonne !== undefined);
+
+  return {
+    colonnesActives,
+    selecteur: {
+      ordre: preferences.ordre,
+      visibles: preferences.visibles,
+      libelleDe: (cle: string) => parCle.get(cle)?.libelle,
+      onBasculer: basculer,
+      onReordonner: reordonner,
+    },
+  };
 }

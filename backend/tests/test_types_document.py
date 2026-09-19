@@ -56,7 +56,8 @@ def test_adm03_la_lecture_du_referentiel_liste_les_types(
     assert [ligne["code"] for ligne in corps] == ["CE", "FA"]
     assert corps[1]["libelle"] == "Facture d'acompte"
     assert corps[1]["famille"] == "tresorerie"
-    assert corps[0]["balises"] == []
+    # Les balises se lisent par type (`…/balises`) : la liste ne les charge pas pour rien.
+    assert "balises" not in corps[0]
 
 
 def test_adm03_les_types_desactives_restent_visibles_en_administration(
@@ -361,6 +362,8 @@ def test_adm03_les_balises_sont_editables_et_persistees(
     assert ecriture.status_code == 200, ecriture.text
     # Tri par `ordre` : c'est l'ordre d'affichage saisi par l'administrateur qui fait foi.
     assert [balise["cle"] for balise in lecture.json()] == ["client_nom", "numero_etude"]
+    # L'écriture répond ce qu'une relecture rendrait, sans relire la base.
+    assert ecriture.json() == lecture.json()
     assert lecture.json()[1]["description"] == "Numéro à 4 chiffres"
     (entree,) = evenements_audit(db, action="type.modification")
     assert entree.details["operation"] == "balises"

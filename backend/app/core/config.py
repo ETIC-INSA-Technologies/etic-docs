@@ -30,7 +30,9 @@ NiveauLog = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 DATABASE_URL_DEV: Final[str] = "postgresql+psycopg://localhost:5432/eticdocs"
 
 # Valeurs « placeholder » que `.env.example` est autorise a contenir. Un secret laisse a l'une de
-# ces valeurs est traite comme absent (NFR-02).
+# ces valeurs est traite comme absent (NFR-02). Celles que reconnaissent deja
+# `_PREFIXES_PLACEHOLDER` ou `_MOTIF_PLACEHOLDER_INTERNE` (`change-me`, `a-changer`,
+# `votre-secret`...) n'y sont pas repetees.
 #
 # /!\ CONTRAT AVEC `.env.example` : toute valeur d'exemple ecrite dans ce fichier DOIT etre
 # reconnue ici — soit litteralement dans cet ensemble, soit par `_PREFIXES_PLACEHOLDER`, soit par
@@ -40,19 +42,12 @@ DATABASE_URL_DEV: Final[str] = "postgresql+psycopg://localhost:5432/eticdocs"
 PLACEHOLDERS_SECRETS: Final[frozenset[str]] = frozenset(
     {
         "",
-        "change-me",
-        "changeme",
-        "change_me",
-        "a-changer",
-        "a_changer",
         "to-change",
         "todo",
         "placeholder",
         "secret",
         "xxx",
         "xxxxx",
-        "your-secret-here",
-        "votre-secret",
         "dummy",
         "test",
         DATABASE_URL_DEV,

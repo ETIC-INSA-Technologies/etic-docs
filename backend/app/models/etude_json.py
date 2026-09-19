@@ -46,15 +46,16 @@ class EtudeJson(TimestampMixin, Base):
     #: JSON d'étude complet, conforme au schéma Pydantic versionné.
     payload: Mapped[dict[str, Any]] = mapped_column(JSONBType, nullable=False)
 
-    #: Dénormalisé depuis `payload.schema_version`, maintenu par l'application : permet
-    #: filtres et migrations de schéma sans parcourir les payloads (MET-07).
-    schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False, index=True)
+    #: Dénormalisé depuis `payload.schema_version`, maintenu par l'application : la relecture
+    #: valide chaque payload avec le schéma de **sa** version (MET-07). Sans index : aucune
+    #: requête ne filtre dessus, et il coûterait à chaque réécriture de la table (`0007`).
+    schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
     #: Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le
     #: JSON n'a été écrit que par une édition. Une édition conserve la valeur en place.
     sync_source: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
-    #: Horodatage de la dernière synchronisation HubSpot (MET-08, MET-10) — **pas** de la
+    #: Horodatage de la dernière synchronisation HubSpot (MET-08) — **pas** de la
     #: dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données
     #: HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute
     #: synchronisation : il porte l'heure de cette création (`sync_source = 'admin'`).

@@ -17,6 +17,7 @@ import {
   reponseJson,
   simulerApi,
 } from "../test/rendu";
+import { libelleStatut } from "../lib/libelles";
 import type { Document } from "../types/api";
 
 function document(id: number, surcharge: Partial<Document> = {}): Document {
@@ -34,6 +35,8 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     etude_numero: "0421",
     transitions_possibles: ["envoye"],
     ...surcharge,
+    // Le libellé suit le statut, comme le serveur le calcule.
+    statut_libelle: libelleStatut(surcharge.statut ?? "brouillon"),
   };
 }
 
@@ -44,11 +47,12 @@ const TYPES = [
     libelle: "Convention d'étude",
     famille: "contractuel",
     role_destinataire: "signataire",
+    famille_libelle: "Contractuel",
+    role_destinataire_libelle: "Signataire des documents légaux",
     template_drive_file_id: null,
     actif: true,
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
-    balises: [],
   },
 ];
 
@@ -172,6 +176,7 @@ function etudesParNumero(url: string) {
         {
           ...trouvee,
           type_contrat: "CE",
+          type_contrat_libelle: "Convention d'étude",
           titre: null,
           convention_cadre_id: null,
           created_at: "2026-09-01T10:00:00Z",

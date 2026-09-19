@@ -30,17 +30,25 @@ une catégorie de plus (`board`) ; pour l'ensemble du CA, passer par
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass, field
-from typing import Any, Final, Self
+import logging
+from dataclasses import dataclass
+from typing import Any, Final
 
+import httpx
+
+from app.core.config import get_settings
 from app.integrations.base import (
+    BUDGET_APPEL_INTERACTIF_SECONDES,
+    EN_TETE_CODE_APPLICATION,
+    EN_TETE_SECRET_APPLICATION,
     SERVICE_ANNUAIRE,
+    CacheCourt,
     IntegrationError,
     appeler_json,
-    client_http,
-    parametre_configuration,
+    client_http_partage,
 )
+
+logger = logging.getLogger(__name__)
 
 CHEMIN_ANNUAIRE: Final[str] = "/api/ext/v1/directory"
 
@@ -88,17 +96,16 @@ class PageMembres:
     total: int = 0
     limit: int = 0
     offset: int = 0
-    _brut: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 #: Cache module (et non instance) : le client est souvent recréé par requête, un cache d'instance
-#: ne servirait jamais. Clé = (base_url, code application, champs, année de mandat).
-_CACHE_OFFICIERS: dict[tuple[str, str, str, str], tuple[float, Officiers]] = {}
+#: ne servirait jamais. Clé = base_url, code application, champs et année de mandat.
+_cache_officiers: CacheCourt[Officiers] = CacheCourt()
 
 
 def vider_cache_officiers() -> None:
     """Purge le cache des dirigeants — à appeler entre deux tests (`ARCHITECTURE.md` §11)."""
-    _CACHE_OFFICIERS.clear()
+    _cache_officiers.vider()
 
 
 class AnnuaireClient:
@@ -106,6 +113,16 @@ class AnnuaireClient:
 
     Machine à machine : aucun jeton utilisateur n'intervient ici, seuls les identifiants
     d'application (`AUTHENTICATION.md` §2.2).
+
+    Même modèle que `EticMembersClient` : les connexions sont **partagées** (`client_http_partage`,
+    le même pool que le SSO quand la base d'URL est la même), et les identifiants d'application
+    voyagent avec chaque appel, jamais dans le client partagé. Un pool neuf par instance faisait
+    repayer une poignée de main TCP + TLS à chaque rapprochement de compte. Une instance ne
+    détient donc rien à libérer : le pool est fermé au `lifespan` (`fermer_clients_partages`).
+
+    Chaque appel est borné par le **budget de rejeu** interactif
+    (`BUDGET_APPEL_INTERACTIF_SECONDES`, comme le SSO et HubSpot) : le rapprochement de compte
+    bloque une requête de la carte, qui abandonne au bout de 15 s.
     """
 
     def __init__(
@@ -114,32 +131,18 @@ class AnnuaireClient:
         base_url: str | None = None,
         code_application: str | None = None,
         secret_application: str | None = None,
-        ttl_cache: float = TTL_CACHE_OFFICIERS_SECONDES,
     ) -> None:
-        self._base_url = base_url or str(
-            parametre_configuration("ETIC_MEMBERS_API", "https://auth.etic-insa.com")
-        )
-        self._code = code_application or str(parametre_configuration("ETIC_APP_CODE", "") or "")
-        self._secret = secret_application or str(
-            parametre_configuration("ETIC_APP_SECRET", "") or ""
-        )
-        self._ttl = float(ttl_cache)
-        self._client = client_http(
-            self._base_url,
-            headers={
-                "X-Application-Code": self._code,
-                "X-Application-Secret": self._secret,
-            },
-        )
+        settings = get_settings()
+        self._base_url = base_url or settings.ETIC_MEMBERS_API
+        self._code = code_application or settings.ETIC_APP_CODE
+        self._secret = secret_application or settings.ETIC_APP_SECRET
 
-    async def __aenter__(self) -> Self:
-        return self
+    @property
+    def _client(self) -> httpx.AsyncClient:
+        return client_http_partage(self._base_url)
 
-    async def __aexit__(self, *exc_info: object) -> None:
-        await self.aclose()
-
-    async def aclose(self) -> None:
-        await self._client.aclose()
+    def _entetes(self) -> dict[str, str]:
+        return {EN_TETE_CODE_APPLICATION: self._code, EN_TETE_SECRET_APPLICATION: self._secret}
 
     # ------------------------------------------------------------------ dirigeants
 
@@ -154,11 +157,12 @@ class AnnuaireClient:
         Renvoie **exactement trois sièges**, chacun membre ou `None` s'il est vacant. Voir
         l'avertissement du module : ce n'est pas « tout le CA ».
         """
-        cle = (self._base_url, self._code, ",".join(champs), str(mandate_year or "current"))
-        entree = _CACHE_OFFICIERS.get(cle)
-        maintenant = time.monotonic()
-        if entree and maintenant - entree[0] < self._ttl:
-            return entree[1]
+        cle = "|".join(
+            (self._base_url, self._code, ",".join(champs), str(mandate_year or "current"))
+        )
+        en_cache = _cache_officiers.lire(cle)
+        if en_cache is not None:
+            return en_cache
 
         params: dict[str, Any] = {"fields": ",".join(champs)}
         if mandate_year is not None:
@@ -171,7 +175,7 @@ class AnnuaireClient:
             treasurer=brut.get("treasurer"),
             mandate_year=brut.get("mandate_year"),
         )
-        _CACHE_OFFICIERS[cle] = (maintenant, officiers)
+        _cache_officiers.ecrire(cle, officiers, TTL_CACHE_OFFICIERS_SECONDES)
         return officiers
 
     # ------------------------------------------------------------------ membres
@@ -227,7 +231,6 @@ class AnnuaireClient:
             total=int(brut.get("total") or 0),
             limit=int(brut.get("limit") or limit),
             offset=int(brut.get("offset") or offset),
-            _brut=brut,
         )
 
     # ------------------------------------------------------------------ rapprochement AUTH-04
@@ -278,7 +281,8 @@ class AnnuaireClient:
     async def _get(self, chemin: str, params: dict[str, Any]) -> dict[str, Any]:
         """Appel annuaire avec traduction des erreurs documentées au §4 du contrat.
 
-        `429 + Retry-After` et les `5xx` sont rejoués par `appeler_json` ; les `401`/`403`/`422`
+        `429 + Retry-After` et les `5xx` sont rejoués par `appeler_json`, dans la limite du budget
+        interactif ; les `401`/`403`/`422`
         ne le sont **jamais** : ce sont des défauts de configuration ou de requête, qu'un rejeu
         ne corrigerait pas et qui doivent remonter tels quels à l'exploitant.
 
@@ -292,6 +296,8 @@ class AnnuaireClient:
                 "GET",
                 f"{CHEMIN_ANNUAIRE}{chemin}",
                 service=SERVICE_ANNUAIRE,
+                budget_secondes=BUDGET_APPEL_INTERACTIF_SECONDES,
+                headers=self._entetes(),
                 params=params,
             )
         except IntegrationError as exc:
@@ -323,15 +329,21 @@ _MESSAGES_ANNUAIRE: Final[dict[int, str]] = {
 
 
 def _preciser(exc: IntegrationError, chemin: str) -> IntegrationError:
-    """Enrichit le message d'une erreur annuaire sans changer son code machine (§4 du contrat)."""
-    message = _MESSAGES_ANNUAIRE.get(exc.status or 0)
-    if message is None:
+    """Enrichit le message d'une erreur annuaire sans changer son code machine (§4 du contrat).
+
+    Ces trois refus sont des défauts de **configuration** (identifiants, scope, champ demandé),
+    que l'appelant traduit en `502` générique : le diagnostic précis n'existe que dans ce journal
+    — d'où le niveau `error`, qui doit alerter l'exploitant. Le message est fixe : ni corps de
+    réponse, ni paramètre de requête (NFR-05, NFR-08).
+    """
+    diagnostic = _MESSAGES_ANNUAIRE.get(exc.status or 0)
+    if diagnostic is None:
         return exc
+    message = f"{diagnostic} (annuaire {chemin})"
+    logger.error(
+        "annuaire.refus_de_configuration",
+        extra={"service": exc.service, "code": exc.code, "status": exc.status, "detail": message},
+    )
     return IntegrationError(
-        exc.service,
-        exc.code,
-        f"{message} (annuaire {chemin})",
-        exc.status,
-        exc.details,
-        exc.message_amont,
+        exc.service, exc.code, message, exc.status, exc.details, exc.message_amont
     )

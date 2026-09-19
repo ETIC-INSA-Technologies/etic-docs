@@ -17,7 +17,6 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
 from typing import Any, Final
 
 from sqlalchemy import select
@@ -26,15 +25,15 @@ from sqlalchemy.orm import Session
 from app.auth.deps import Principal
 from app.core.constants import STATUTS_DOCUMENT
 from app.core.db import conflit_si_doublon
-from app.core.errors import CODE_VALIDATION_ERROR, AppError, conflict, invalid_request, not_found
+from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.models import Parametre
 from app.services import audit
 
-#: Statut attribué aux documents importés sans statut explicite (ADM-02, §15.3) — lu par
-#: `services/documents.py::statut_import_par_defaut`.
+#: Statut attribué aux documents importés sans statut explicite (ADM-02) — lu par
+#: `services/documents.py::statut_import_par_defaut`. Provisoire : retiré au Lot 2 (§8.2).
 CLE_STATUT_IMPORT: Final[str] = "documents.statut_import_defaut"
 
-#: Seuil de fraîcheur du JSON d'étude, en heures (MET-10) — lu par
+#: Seuil de fraîcheur du JSON d'étude, en heures (MET-08) — lu par
 #: `services/etudes_json.py::seuil_fraicheur_secondes`, repli sur 24 h s'il est absent.
 CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
@@ -42,6 +41,9 @@ CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 #: les clés restent utilisables comme identifiants côté front et lisibles dans l'audit.
 _MOTIF_CLE: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\Z")
 _LONGUEUR_MAX_CLE: Final[int] = 80
+
+#: Type d'erreur (`details.errors[].type`) d'une valeur refusée pour une clé connue.
+_VALEUR_NON_ADMISE: Final[str] = "valeur_non_admise"
 
 
 def _valider_cle(cle: str) -> str:
@@ -54,27 +56,15 @@ def _valider_cle(cle: str) -> str:
     return cle
 
 
-def _valeur_refusee(cle: str, message: str, **details: Any) -> AppError:
-    """`422` sur `valeur`, dans la forme des erreurs de validation de corps (`details.errors`)."""
-    return AppError(
-        CODE_VALIDATION_ERROR,
-        message,
-        422,
-        {
-            "errors": [{"loc": ["body", "valeur"], "type": "valeur_non_admise", "msg": message}],
-            "cle": cle,
-            **details,
-        },
-    )
-
-
 def _valider_statut_import(cle: str, valeur: Any) -> None:
     """Un statut du domaine de la base, **tel qu'il est stocké** : `signe`, pas « signé »."""
     if not isinstance(valeur, str) or valeur not in STATUTS_DOCUMENT:
-        raise _valeur_refusee(
-            cle,
+        raise champ_refuse(
+            "valeur",
             "Statut inconnu : valeurs admises « " + " », « ".join(STATUTS_DOCUMENT) + " » "
             "(sans accent).",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
             valeurs_admises=list(STATUTS_DOCUMENT),
         )
 
@@ -91,8 +81,11 @@ def seuil_heures_valide(valeur: Any) -> bool:
 
 def _valider_seuil_fraicheur(cle: str, valeur: Any) -> None:
     if not seuil_heures_valide(valeur):
-        raise _valeur_refusee(
-            cle, "Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24)."
+        raise champ_refuse(
+            "valeur",
+            "Le seuil de fraîcheur est un nombre d'heures strictement positif (ex. 24).",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
         )
 
 
@@ -180,7 +173,7 @@ def creer(
     if db.get(Parametre, cle) is not None:
         raise conflict("Un paramètre porte déjà cette clé.", cle=cle)
 
-    parametre = Parametre(cle=cle, valeur=valeur, updated_at=datetime.now(UTC))
+    parametre = Parametre(cle=cle, valeur=valeur)
     db.add(parametre)
     with conflit_si_doublon("Un paramètre porte déjà cette clé.", cle=cle):
         db.flush()
@@ -215,11 +208,10 @@ def definir(
     creation = parametre is None
 
     if parametre is None:
-        parametre = Parametre(cle=cle, valeur=valeur, updated_at=datetime.now(UTC))
+        parametre = Parametre(cle=cle, valeur=valeur)
         db.add(parametre)
     else:
         parametre.valeur = valeur
-        parametre.updated_at = datetime.now(UTC)
     db.flush()
 
     _journaliser(

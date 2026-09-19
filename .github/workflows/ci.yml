@@ -5,12 +5,13 @@
 # un contrôle qu'on peut ignorer n'est pas un contrôle.
 #
 #   1.     backend      — ruff check + ruff format --check + pytest -n auto
-#   2.     api-contract — régénère openapi.gen.ts, exige `git diff --exit-code`,
-#                         puis `tsc -b`. C'est ce job qui transforme un champ
-#                         Pydantic renommé en erreur de compilation plutôt qu'en
-#                         `undefined` au runtime.
+#   2.     api-contract — régénère openapi.gen.ts et exige `git diff --exit-code` ;
+#                         le `tsc -b` du job 4 compile ensuite le front contre ce
+#                         fichier. C'est ce couple qui transforme un champ Pydantic
+#                         renommé en erreur de compilation plutôt qu'en `undefined`
+#                         au runtime.
 #   3.     security     — pip-audit (arbre résolu figé, pas de lockfile côté backend)
-#                         + npm audit --audit-level=high (front et carte)
+#                         + npm audit --audit-level=high sur les lockfiles (front et carte)
 #   3 bis. carte        — eslint + tsc + prettier de la carte HubSpot
 #   4.     frontend     — oxlint + vitest + `npm run build` (tsc -b + vite build)
 #   5.     migrations   — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
@@ -35,13 +36,16 @@
 
 name: CI
 
+# `push` seul, sur toutes les branches : toute PR du dépôt a sa branche poussée,
+# donc déjà un run sur son commit de tête — c'est ce run que GitHub rattache aux
+# contrôles obligatoires de `main`. Ajouter `pull_request` relancerait les six
+# jobs une seconde fois sur le même commit.
 on:
   push:
     branches: ["**"]
-  pull_request:
 
-# Un seul run par référence : un push qui en remplace un autre annule le
-# précédent plutôt que de saturer les runners.
+# Un seul run par branche : un push qui en remplace un autre annule le précédent
+# plutôt que de saturer les runners.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -80,7 +84,7 @@ jobs:
       - name: Installer le backend et ses dépendances de développement
         # Contrat attendu de `backend/pyproject.toml` : un extra `dev` portant
         # ruff, pytest, pytest-xdist, respx et pip-audit (ARCHITECTURE.md §3.1).
-        run: python -m pip install --upgrade pip && python -m pip install -e "./backend[dev]"
+        run: python -m pip install -e "./backend[dev]"
 
       - name: ruff check
         # `.github/scripts` : outillage Python de la CI (job 5), soumis aux mêmes règles.
@@ -96,6 +100,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # 2. Contrat d'API — types front dérivés de l'OpenAPI
   # ---------------------------------------------------------------------------
+  # Pas de `tsc -b` ici : le build du job 4 compile déjà le front contre ce même
+  # fichier. Le nom garde « + tsc » : c'est celui du contrôle obligatoire.
   api-contract:
     name: 2 · Contrat d'API (openapi.gen.ts + tsc)
     runs-on: ubuntu-latest
@@ -115,7 +121,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Installer le backend
-        run: python -m pip install --upgrade pip && python -m pip install -e "./backend[dev]"
+        # Sans l'extra `dev` : l'export n'importe que `app.main`.
+        run: python -m pip install -e ./backend
 
       - name: Installer le frontend
         working-directory: frontend
@@ -140,10 +147,6 @@ jobs:
           git --no-pager diff -- frontend/src/types/openapi.gen.ts
           git diff --exit-code
 
-      - name: tsc -b
-        working-directory: frontend
-        run: npx --no-install tsc -b
-
   # ---------------------------------------------------------------------------
   # 3. Vulnérabilités
   # ---------------------------------------------------------------------------
@@ -164,14 +167,14 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
+      # Pas de cache npm : ce job n'installe rien, `npm audit` ne lit que les lockfiles.
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Installer le backend
-        run: python -m pip install --upgrade pip && python -m pip install -e "./backend[dev]"
+        # Avec l'extra `dev` : il porte `pip-audit`, et ses dépendances sont auditées aussi.
+        run: python -m pip install -e "./backend[dev]"
 
       - name: Figer l'arbre résolu, sans le paquet local
         # `pip-audit --strict` sur l'environnement échoue en permanence : le
@@ -189,20 +192,18 @@ jobs:
       - name: pip-audit
         run: pip-audit --strict --progress-spinner off --requirement requirements-resolues.txt
 
-      - name: Installer le frontend
-        working-directory: frontend
-        run: npm ci
-
+      # `--package-lock-only` : l'arbre audité est celui du lockfile versionné, sans
+      # `npm ci` préalable — `npm audit` n'a pas besoin de `node_modules`.
       - name: npm audit (frontend)
         working-directory: frontend
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high --package-lock-only
 
       - name: npm audit (carte HubSpot)
         # La carte a son propre arbre de dépendances (`@hubspot/ui-extensions`),
         # dans le projet développeur HubSpot : le lockfile versionné est celui de
         # `src/app/cards`, et non celui de `hubspot-card/`, qui n'existe pas.
         working-directory: hubspot-card/src/app/cards
-        run: npm ci && npm audit --audit-level=high
+        run: npm audit --audit-level=high --package-lock-only
 
   # ---------------------------------------------------------------------------
   # 3 bis. Carte HubSpot — lint, format et types (DEP-02)
@@ -326,7 +327,9 @@ jobs:
           cache-dependency-path: backend/pyproject.toml
 
       - name: Installer le backend
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+        # Sans l'extra `dev` : alembic, le seed et `migrations_postgres.py` (psycopg) ne
+        # demandent que les dépendances d'exécution.
+        run: python -m pip install -e .
 
       - name: Provisionner la base et les rôles (comme ETIC Data)
         run: python ../.github/scripts/migrations_postgres.py provisionner

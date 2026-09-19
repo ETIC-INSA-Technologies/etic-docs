@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.services import audit
-from tests.aides import chemin_avec_params, evenements_audit, modules_applicatifs
+from tests.aides import evenements_audit, modules_applicatifs, source
+from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
 #: Méthodes qu'un journal append-only peut exposer.
 METHODES_LECTURE = {"GET", "HEAD", "OPTIONS"}
@@ -130,7 +131,7 @@ def test_nfr08_correlation_id_capture(client, entetes_manage, make_document, db:
 def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
     client,
     entetes_manage,
-    entetes_carte,
+    requete_carte,
     make_etude,
     make_type_document,
     annuaire_route,
@@ -157,13 +158,12 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
     # concorde avec l'annuaire, crée la liaison sans aucune interaction.
     annuaire_route(par_email=[{"id": "M-1", "email": "camille@etic-insa.com"}])
     droits_carte("M-1", permissions=("eticdocs.read", "eticdocs.manage"))
-    chemin = chemin_avec_params(
-        "/api/v1/carte/contexte",
+    carte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE,
         hubspot_deal_id=etude.hubspot_deal_id,
-        userId="HS-1",
         userEmail="camille@etic-insa.com",
     )
-    assert client.get(chemin, headers=entetes_carte(chemin)).status_code == 200
+    assert carte.status_code == 200, carte.text
 
     # 2. Modification du référentiel des types (ADM-03).
     assert (
@@ -229,11 +229,7 @@ def test_nfr04_aucune_constante_d_action_sans_site_d_appel_en_production() -> No
     Le piège de couverture qu'a révélé l'audit : une constante utilisée uniquement comme
     étiquette dans les tests donne l'illusion d'une action journalisée.
     """
-    sites = {
-        chemin.read_text(encoding="utf-8")
-        for chemin in modules_applicatifs()
-        if chemin.name not in {"audit.py"}
-    }
+    sites = {source(chemin) for chemin in modules_applicatifs() if chemin.name not in {"audit.py"}}
     corpus = "\n".join(sites)
 
     orphelines = [nom for nom in dir(audit) if nom.startswith("ACTION_") and nom not in corpus]

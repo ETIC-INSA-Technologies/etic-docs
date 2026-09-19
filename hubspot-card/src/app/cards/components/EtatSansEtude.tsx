@@ -12,50 +12,37 @@
  */
 
 import { EmptyState, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
+import type { ReactNode } from 'react';
 
 import type { ErreurApi } from '../api/client.ts';
-import type { Incoherence } from '../api/types.ts';
-import { BandeauIncoherences } from './BandeauIncoherences.tsx';
 import { AlerteErreur } from './erreurs.tsx';
 
 interface ProprietesEtatSansEtude {
   /** AUTH-06 — le compte lié détient `eticdocs.write`. */
   peutEcrire: boolean;
-  /** §5.1.1 — une incohérence est ouverte : aucune écriture tant qu'elle n'est pas levée. */
-  ecrituresBloquees: boolean;
+  /** `peutEcrire` et aucune incohérence ouverte (§5.1.1) : la création est possible. */
+  ecritureOuverte: boolean;
+  /** §5.1.1 — le serveur propose une correction (rattachement de l'étude de cet identifiant). */
+  correctionProposee: boolean;
   creationEnCours: boolean;
   erreurCreation: ErreurApi | null;
-  incoherences: Incoherence[];
   onCreer: () => void;
-  /** §5.1.1 — rattachement proposé quand l'étude de cet identifiant a perdu sa transaction. */
-  correction: { libelle: string } | null;
-  correctionEnCours: boolean;
-  erreurCorrection: ErreurApi | null;
-  onCorriger: () => void;
+  /** Bandeau des incohérences, commun à tous les états de la carte. */
+  children: ReactNode;
 }
 
 export function EtatSansEtude({
   peutEcrire,
-  ecrituresBloquees,
+  ecritureOuverte,
+  correctionProposee,
   creationEnCours,
   erreurCreation,
-  incoherences,
   onCreer,
-  correction,
-  correctionEnCours,
-  erreurCorrection,
-  onCorriger,
+  children,
 }: ProprietesEtatSansEtude) {
-  const peutCreer = peutEcrire && !ecrituresBloquees;
   return (
     <Flex direction="column" gap="small">
-      <BandeauIncoherences
-        incoherences={incoherences}
-        correction={correction}
-        correctionEnCours={correctionEnCours}
-        onCorriger={onCorriger}
-      />
-      {erreurCorrection ? <AlerteErreur erreur={erreurCorrection} /> : null}
+      {children}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
       <EmptyState
         title="Aucune étude ETIC Docs"
@@ -65,7 +52,7 @@ export function EtatSansEtude({
         <Text>
           Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
         </Text>
-        {peutCreer ? (
+        {ecritureOuverte ? (
           <LoadingButton
             variant="primary"
             loading={creationEnCours}
@@ -75,7 +62,7 @@ export function EtatSansEtude({
           </LoadingButton>
         ) : peutEcrire ? (
           <Text variant="microcopy">
-            {correction
+            {correctionProposee
               ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
               : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
           </Text>

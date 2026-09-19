@@ -21,12 +21,11 @@ echappe() {
 cat > "$CIBLE" <<EOF
 // Généré au démarrage du conteneur par docker-entrypoint.sh — NE PAS ÉDITER.
 window.__ENV__ = {
-  "API_BASE_URL": "$(echappe "${API_BASE_URL:-}")",
-  "APP_ENV": "$(echappe "${APP_ENV:-prod}")"
+  "API_BASE_URL": "$(echappe "${API_BASE_URL:-}")"
 };
 EOF
 
-echo "[entrypoint] env.js généré (APP_ENV=${APP_ENV:-prod}, API_BASE_URL=${API_BASE_URL:-<même origine>})"
+echo "[entrypoint] env.js généré (API_BASE_URL=${API_BASE_URL:-<même origine>})"
 
 # `connect-src` de la CSP (nginx.conf) : 'self', plus l'ORIGINE exacte de l'API
 # quand elle est servie ailleurs. Jamais un joker : épinglée, la CSP ne laisse

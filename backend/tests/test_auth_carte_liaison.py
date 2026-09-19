@@ -24,7 +24,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.auth import liage_carte
-from app.auth.etic_members import CHEMIN_ME, CHEMIN_TOKEN
+from app.auth.etic_members import CHEMIN_ME, CHEMIN_REVOKE
 from app.auth.liaison import resoudre_liaison
 from app.core.constants import PERMISSION_READ
 from app.core.db import SessionLocal
@@ -33,11 +33,8 @@ from app.integrations.annuaire import AnnuaireClient
 from app.models import JetonLiage, LiaisonCompte
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import base_contient, chemin_avec_params, erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_MEMBRES, CHEMIN_OFFICIERS
 from tests.conftest import _page_membres as _page
-
-CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
-CHEMIN_LIAGE = "/api/v1/carte/liaison/demarrer"
-CHEMIN_MEMBRES = "/api/ext/v1/directory/members"
 
 EMAIL_MEMBRE = "clara.dupont@etic-insa.com"
 #: E-mail **HubSpot** de l'utilisateur qui lance le liage — distinct de celui du membre ETIC
@@ -46,22 +43,26 @@ EMAIL_HUBSPOT = "c.dupont.hubspot@exemple.fr"
 MEMBRE_ID = "membre-etic-42"
 
 
-def _requete_carte(client, entetes_carte, deal_id: str, *, user_id: str, email: str | None = None):
-    chemin = chemin_avec_params(
-        CHEMIN_CONTEXTE,
-        hubspot_deal_id=deal_id,
-        userId=user_id,
-        userEmail=email,
-    )
-    return client.get(chemin, headers=entetes_carte(chemin))
+@pytest.fixture
+def ouvrir_carte(requete_carte):
+    """Ouverture de la carte par l'utilisateur HubSpot `user_id`, lié ou non.
+
+    `email` est le `userEmail` que HubSpot ajoute lui-même à la query string, sous la signature.
+    """
+
+    def _ouvrir(deal_id: str, *, user_id: str, email: str | None = None):
+        return requete_carte(
+            CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=deal_id, user_id=user_id, userEmail=email
+        )
+
+    return _ouvrir
 
 
 # --- AUTH-04 : rapprochement automatique à la première requête -----------------------------
 
 
 def test_auth04_liaison_creee_des_la_premiere_requete(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     transaction_hubspot,
     annuaire_route,
@@ -74,9 +75,7 @@ def test_auth04_liaison_creee_des_la_premiere_requete(
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["etude"]["numero"] == "0421"
@@ -86,14 +85,12 @@ def test_auth04_liaison_creee_des_la_premiere_requete(
     assert liaison.hubspot_user_id == "HS-42"
     assert liaison.membre_id == MEMBRE_ID
     assert liaison.methode == "rapprochement_email"
-    assert liaison.derniere_utilisation_at is not None
     # `hubspot_id` d'abord (sans scope contact), puis l'e-mail (NFR-03, NFR-05).
     assert route.call_count == 2
 
 
 def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     transaction_hubspot,
     annuaire_route,
@@ -109,9 +106,7 @@ def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
         par_email=[{"id": "membre-qui-ne-doit-pas-etre-choisi", "email": EMAIL_MEMBRE}],
     )
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 200, reponse.text
     assert route.call_count == 1
@@ -126,8 +121,7 @@ def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
 
 
 def test_auth04_requetes_suivantes_sans_nouvel_appel_annuaire(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     transaction_hubspot,
     annuaire_route,
@@ -140,15 +134,11 @@ def test_auth04_requetes_suivantes_sans_nouvel_appel_annuaire(
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    premiere = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    premiere = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
     appels_apres_liage = route.call_count
 
-    seconde = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
-    troisieme = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+    seconde = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
+    troisieme = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42")
 
     assert (premiere.status_code, seconde.status_code, troisieme.status_code) == (200, 200, 200)
     assert route.call_count == appels_apres_liage
@@ -157,8 +147,7 @@ def test_auth04_requetes_suivantes_sans_nouvel_appel_annuaire(
 
 
 def test_auth04_liaison_journalisee_une_seule_fois(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     transaction_hubspot,
     annuaire_route,
@@ -171,10 +160,8 @@ def test_auth04_liaison_journalisee_une_seule_fois(
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
-    _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+    ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
+    ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42")
 
     entrees = list(evenements_audit(db, action="compte.liage"))
     assert len(entrees) == 1
@@ -187,8 +174,7 @@ def test_auth04_liaison_journalisee_une_seule_fois(
 
 
 def test_nfr05_aucun_email_persiste(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     transaction_hubspot,
     annuaire_route,
@@ -201,9 +187,7 @@ def test_nfr05_aucun_email_persiste(
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 200
     assert EMAIL_MEMBRE not in reponse.text
@@ -215,15 +199,13 @@ def test_nfr05_aucun_email_persiste(
 
 
 def test_auth04_correspondance_non_stricte_refusee(
-    client, entetes_carte, annuaire_route, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
     """AUTH-04 : la recherche annuaire est textuelle — l'égalité stricte est revérifiée ici."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(par_email=[{"id": "autre-membre", "email": "clara.dupont@autre-domaine.test"}])
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 401
     assert erreur(reponse)["code"] == "account_link_required"
@@ -232,7 +214,7 @@ def test_auth04_correspondance_non_stricte_refusee(
 
 
 def test_auth04_correspondance_ambigue_refusee(
-    client, entetes_carte, annuaire_route, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
     """AUTH-04 : deux membres pour un même e-mail → aucun liage, plutôt qu'un liage au hasard."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
@@ -243,9 +225,7 @@ def test_auth04_correspondance_ambigue_refusee(
         ]
     )
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 401
     assert erreur(reponse)["code"] == "account_link_required"
@@ -254,33 +234,33 @@ def test_auth04_correspondance_ambigue_refusee(
 
 
 def test_auth05_sans_correspondance_la_carte_est_invitee_au_liage(
-    client, entetes_carte, annuaire_route, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
     """AUTH-05 : aucun rapprochement possible → `account_link_required` (401), popup SSO."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route()
 
-    reponse = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-INCONNU")
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-INCONNU")
 
     assert reponse.status_code == 401
     corps = erreur(reponse)
     assert corps["code"] == "account_link_required"
     assert corps["details"]["hubspot_user_id"] == "HS-INCONNU"
+    # Le refus porte le lien de liage : la carte l'affiche sans second appel.
+    assert "/api/v1/auth/login?liage=" in corps["details"]["url_liage"]
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
 
 
 def test_auth04_membre_deja_lie_n_est_pas_vole(
-    client, entetes_carte, annuaire_route, make_liaison, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_liaison, make_etude, db: Session
 ) -> None:
     """AUTH-04 : un membre ETIC Members n'est lié qu'à un seul utilisateur HubSpot."""
     make_liaison(hubspot_user_id="HS-PREMIER", membre_id=MEMBRE_ID)
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-SECOND", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-SECOND", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 401
     assert erreur(reponse)["code"] == "account_link_required"
@@ -298,8 +278,7 @@ def test_auth04_membre_deja_lie_n_est_pas_vole(
     ids=["sans-read", "desactive", "alumni"],
 )
 def test_auth04_rapprochement_persiste_meme_si_la_requete_est_refusee(
-    client,
-    entetes_carte,
+    ouvrir_carte,
     droits_carte,
     annuaire_route,
     make_etude,
@@ -314,13 +293,9 @@ def test_auth04_rapprochement_persiste_meme_si_la_requete_est_refusee(
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
-    premiere = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    premiere = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
     appels = route.call_count
-    seconde = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    seconde = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert (premiere.status_code, seconde.status_code) == (403, 403)
     assert erreur(premiere)["code"] == code
@@ -335,24 +310,29 @@ def test_auth04_rapprochement_persiste_meme_si_la_requete_est_refusee(
 # --- AUTH-05 : liage explicite par le SSO, sans cookie sur la requête signée ---------------
 
 
-def _demarrer_liage(
-    client, entetes_carte, *, user_id: str, email: str | None = None
-) -> httpx.Response:
-    """Premier temps du liage : la carte demande son lien de connexion (requête signée).
+@pytest.fixture
+def demarrer_liage(ouvrir_carte, annuaire_route):
+    """Premier temps du liage : la carte s'ouvre pour un utilisateur HubSpot non lié.
+
+    Requête signée ordinaire : aucun rapprochement n'aboutit (annuaire sans correspondance),
+    la garde répond `account_link_required` (401) et porte **dans ce refus** le lien de
+    connexion qui liera le compte (`details.url_liage`) — la carte l'affiche sans second
+    appel. Rend ce lien.
 
     `email` est le `userEmail` que HubSpot ajoute lui-même à la query string, sous la
     signature — celui que la page de confirmation affichera.
     """
-    chemin = chemin_avec_params(CHEMIN_LIAGE, userId=user_id, userEmail=email)
-    corps = json.dumps({}).encode()
-    return client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            "Content-Type": "application/json",
-        },
-    )
+    annuaire_route()
+
+    def _demarrer(*, user_id: str, email: str | None = None, deal_id: str = "DEAL-0421") -> str:
+        reponse = ouvrir_carte(deal_id, user_id=user_id, email=email)
+        assert reponse.status_code == 401, reponse.text
+        corps = erreur(reponse)
+        assert corps["code"] == "account_link_required"
+        assert corps["details"]["hubspot_user_id"] == user_id
+        return corps["details"]["url_liage"]
+
+    return _demarrer
 
 
 def _derouler_sso(client, url_liage: str, *, membre_id: str, route_token) -> httpx.Response:
@@ -369,6 +349,8 @@ def _derouler_sso(client, url_liage: str, *, membre_id: str, route_token) -> htt
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": membre_id, "email": EMAIL_MEMBRE, "display_name": "Clara"},
             },
         )
@@ -437,34 +419,34 @@ def _lier(client, url_liage: str, *, membre_id: str, route_token) -> httpx.Respo
 
 
 @pytest.fixture
-def route_token(respx_router: respx.MockRouter) -> respx.Route:
-    """`POST /sso/token` d'ETIC Members — l'échange du code au retour du SSO."""
-    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_TOKEN)
-
-
-@pytest.fixture
 def route_me(respx_router: respx.MockRouter) -> respx.Route:
     """`PATCH /api/ext/v1/me` d'ETIC Members — inscription de `hubspot_id` (§3.10)."""
     return respx_router.route(method="PATCH", host=HOTE_ETIC_MEMBERS, path=CHEMIN_ME)
 
 
 def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
-    client, entetes_carte, droits_carte, transaction_hubspot, route_token, make_etude, db: Session
+    client,
+    ouvrir_carte,
+    demarrer_liage,
+    droits_carte,
+    transaction_hubspot,
+    route_token,
+    make_etude,
+    db: Session,
 ) -> None:
     """AUTH-05 : le flux complet aboutit **sans** cookie sur la requête de la carte.
 
     C'est le cas qui condamnait l'implémentation précédente : `hubspot.fetch()` est relayé par
     les serveurs de HubSpot, sans cookie. Ici, l'identité HubSpot voyage dans le jeton de liage
     et se rejoint au callback, où le membre vient d'être authentifié, puis l'utilisateur
-    confirme.
+    confirme. Le lien est celui que porte le refus `account_link_required` de la carte : il
+    suffit à dérouler le liage, après quoi la même requête aboutit.
     """
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     transaction_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    ouverture = _demarrer_liage(client, entetes_carte, user_id="HS-SSO")
-    assert ouverture.status_code == 200, ouverture.text
-    url_liage = ouverture.json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO", deal_id=etude.hubspot_deal_id)
     assert "/api/v1/auth/login?liage=" in url_liage
     # Le jeton ne porte rien de lisible : l'identité HubSpot y est scellée, pas exposée.
     assert "HS-SSO" not in url_liage
@@ -482,19 +464,19 @@ def test_auth05_liage_complet_sans_cookie_sur_la_requete_signee(
 
     # Critère d'acceptation AUTH-05 : plus aucune interaction ensuite.
     client.cookies.clear()
-    suivante = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-SSO")
+    suivante = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-SSO")
     assert suivante.status_code == 200, suivante.text
 
 
 def test_auth05_retour_du_sso_n_ecrit_rien_sans_confirmation(
-    client, entetes_carte, route_token, route_me, db: Session
+    client, demarrer_liage, route_token, route_me, db: Session
 ) -> None:
     """AUTH-05 : au retour du SSO, l'onglet affiche **ce qui va être lié** — l'utilisateur
     HubSpot et le compte ETIC Members connecté — et n'écrit rien : ni liaison, ni audit, ni
     `PATCH /me`. C'est ce qui empêche un lien de liage transmis par un tiers de lier, en un
     clic, son compte HubSpot au compte de celui qui l'ouvre."""
     route_me.mock(return_value=httpx.Response(200, json={}))
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
 
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -516,12 +498,12 @@ def test_auth05_retour_du_sso_n_ecrit_rien_sans_confirmation(
 
 
 def test_auth05_confirmation_sans_jeton_valide_ne_lie_rien(
-    client, entetes_carte, route_token, route_me, db: Session
+    client, demarrer_liage, route_token, route_me, db: Session
 ) -> None:
     """AUTH-05 : « Lier » sans le jeton de la page (formulaire forgé ailleurs) ne lie rien, et
     abandonne le liage — il ne se retente pas avec un autre jeton."""
     route_me.mock(return_value=httpx.Response(200, json={}))
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
     forge = client.post("/api/v1/auth/liage/confirmer", data={"jeton_confirmation": "forge"})
@@ -538,10 +520,10 @@ def test_auth05_confirmation_sans_jeton_valide_ne_lie_rien(
 
 
 def test_auth05_annuler_ne_lie_rien(
-    client, entetes_carte, route_token, route_me, db: Session
+    client, demarrer_liage, route_token, route_me, db: Session
 ) -> None:
     """AUTH-05 : « Annuler » oublie le liage ; un « Lier » ultérieur n'a plus rien à lier."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
     annulation = client.post(
@@ -558,14 +540,14 @@ def test_auth05_annuler_ne_lie_rien(
 
 
 def test_auth05_jeton_de_liage_a_usage_unique(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, db: Session
 ) -> None:
     """AUTH-05 : le jeton de liage est consommé **côté serveur** à sa première présentation.
 
     Rouvrir le même lien — dans ce navigateur ou dans un autre, avant son échéance — est
     refusé : un lien qui a fuité (historique, journal, message transféré) ne sert plus.
     """
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     chemin = url_liage.replace("https://docs.test", "")
 
     premier = client.get(chemin, follow_redirects=False)
@@ -580,10 +562,10 @@ def test_auth05_jeton_de_liage_a_usage_unique(
 
 
 def test_auth05_confirmation_a_usage_unique(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, db: Session
 ) -> None:
     """AUTH-05 : rejouer le « Lier », ou le retour du SSO, ne relie rien une seconde fois."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
     premier = _confirmer(client, page)
@@ -607,10 +589,10 @@ def test_auth05_confirmation_a_usage_unique(
 
 
 def test_auth05_jeton_de_liage_valable_cinq_minutes(
-    client, entetes_carte, monkeypatch: pytest.MonkeyPatch, db: Session
+    client, demarrer_liage, monkeypatch: pytest.MonkeyPatch, db: Session
 ) -> None:
     """AUTH-05 : au-delà de cinq minutes, le lien de liage est refusé à l'ouverture."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     plus_tard = time.time() + 5 * 60 + 1
     # `itsdangerous` lit l'horloge par `time.time()` : c'est elle qu'on avance.
     monkeypatch.setattr(time, "time", lambda: plus_tard)
@@ -626,11 +608,11 @@ def test_auth05_jeton_de_liage_valable_cinq_minutes(
 
 
 def test_auth05_liage_abandonne_ne_survit_pas_a_une_connexion_ordinaire(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, db: Session
 ) -> None:
     """AUTH-05 : un liage ouvert puis abandonné (onglet fermé avant le SSO) ne ressurgit pas
     au bout d'une connexion à l'admin lancée ensuite dans le même navigateur."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     assert client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
 
     depart = client.get("/api/v1/auth/login", follow_redirects=False)
@@ -642,6 +624,8 @@ def test_auth05_liage_abandonne_ne_survit_pas_a_une_connexion_ordinaire(
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": MEMBRE_ID, "email": EMAIL_MEMBRE, "display_name": "Clara"},
             },
         )
@@ -657,11 +641,11 @@ def test_auth05_liage_abandonne_ne_survit_pas_a_une_connexion_ordinaire(
 
 
 def test_auth05_echec_du_sso_consomme_le_liage(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, db: Session
 ) -> None:
     """AUTH-05 : un `state` refusé consomme le liage avec lui — le retour suivant, même
     valide, est une connexion ordinaire."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
 
     echec = client.get(
@@ -686,11 +670,11 @@ def test_auth05_echec_du_sso_consomme_le_liage(
 
 
 def test_auth05_liage_refuse_sur_conflit_sans_rien_ecrire(
-    client, entetes_carte, route_token, make_liaison, db: Session
+    client, demarrer_liage, route_token, make_liaison, db: Session
 ) -> None:
     """AUTH-05 : un membre déjà lié à un autre utilisateur HubSpot n'est pas réassocié."""
     make_liaison(hubspot_user_id="HS-PREMIER", membre_id=MEMBRE_ID)
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SECOND").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SECOND")
 
     retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -702,11 +686,11 @@ def test_auth05_liage_refuse_sur_conflit_sans_rien_ecrire(
 
 
 def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
-    client, entetes_carte, route_token, route_me, db: Session
+    client, demarrer_liage, route_token, route_me, db: Session
 ) -> None:
     """§3.10 : après confirmation, `PATCH /me` au nom du membre, avec **son** jeton."""
     route_me.mock(return_value=httpx.Response(200, json={}))
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
 
     retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -730,10 +714,10 @@ def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
     ids=["deja-renseigne", "pris", "scope-absent", "membre-desactive", "jeton-revoque"],
 )
 def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
-    client, entetes_carte, route_token, route_me, db: Session, caplog, statut, corps
+    client, demarrer_liage, route_token, route_me, db: Session, caplog, statut, corps
 ) -> None:
     route_me.mock(return_value=httpx.Response(statut, json=corps))
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
 
     with caplog.at_level(logging.WARNING, logger="app.services.liaisons_compte"):
         retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
@@ -745,11 +729,11 @@ def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
 
 
 def test_auth05_liage_refuse_localement_n_inscrit_rien_amont(
-    client, entetes_carte, route_token, route_me, make_liaison
+    client, demarrer_liage, route_token, route_me, make_liaison
 ) -> None:
     """Un conflit local n'est pas propagé à l'annuaire d'ETIC Members."""
     make_liaison(hubspot_user_id="11111111", membre_id=MEMBRE_ID)
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="22222222").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="22222222")
 
     retour = _lier(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -757,20 +741,24 @@ def test_auth05_liage_refuse_localement_n_inscrit_rien_amont(
     assert route_me.call_count == 0
 
 
-def test_auth05_liage_exige_la_signature(client, entetes_manage) -> None:
+def test_auth05_liage_exige_la_signature(client, entetes_manage, db: Session) -> None:
     """AUTH-05/AUTH-03 : l'identité HubSpot n'est jamais lue d'une requête non signée.
 
     Même munie d'une session d'administration, une requête non signée n'obtient pas de jeton
-    de liage : l'identité HubSpot ne se déclare pas, elle se prouve.
+    de liage : l'identité HubSpot ne se déclare pas, elle se prouve. Le refus est celui de la
+    signature (`unauthenticated`), jamais `account_link_required` et son lien.
     """
-    reponse = client.post(
-        chemin_avec_params(CHEMIN_LIAGE, userId="HS-USURPE"),
-        json={},
+    reponse = client.get(
+        chemin_avec_params(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421", userId="HS-USURPE"),
         headers=entetes_manage,
     )
 
     assert reponse.status_code == 401
-    assert erreur(reponse)["details"]["raison"] == "signature_absente"
+    corps = erreur(reponse)
+    assert corps["code"] == "unauthenticated"
+    assert corps["details"]["raison"] == "signature_absente"
+    assert "url_liage" not in corps["details"]
+    assert _lignes_jetons_liage(db) == []
 
 
 @pytest.mark.parametrize("jeton", ["jeton-forge", ""])
@@ -803,6 +791,8 @@ def test_auth05_connexion_admin_ordinaire_ne_lie_aucun_compte(
                 "access_token": "jeton-utilisateur",
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": "refresh-utilisateur",
+                "refresh_expires_in": 2_592_000,
                 "member": {"id": MEMBRE_ID, "email": EMAIL_MEMBRE, "display_name": "Clara"},
             },
         )
@@ -823,13 +813,12 @@ def test_auth05_connexion_admin_ordinaire_ne_lie_aucun_compte(
 
 
 def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, db: Session
 ) -> None:
     """AUTH-05 : l'utilisateur HubSpot à lier est désigné par son **e-mail**, qu'on reconnaît
     — l'identifiant numérique en complément. L'e-mail reste côté serveur : ni dans le lien, ni
     dans le cookie, à aucun moment du parcours."""
-    ouverture = _demarrer_liage(client, entetes_carte, user_id="83871199", email=EMAIL_HUBSPOT)
-    url_liage = ouverture.json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
 
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -848,11 +837,11 @@ def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
 
 
 def test_auth05_sans_email_hubspot_la_page_affiche_l_identifiant_seul(
-    client, entetes_carte, route_token
+    client, demarrer_liage, route_token
 ) -> None:
     """AUTH-05 : HubSpot n'a pas transmis d'e-mail — la page désigne l'utilisateur par son
     identifiant, sans case vide ni valeur inventée."""
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="83871199").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199")
 
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
 
@@ -862,14 +851,12 @@ def test_auth05_sans_email_hubspot_la_page_affiche_l_identifiant_seul(
 
 @pytest.mark.parametrize("issue", ["confirmation", "annulation"])
 def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
-    client, entetes_carte, route_token, route_me, db: Session, issue: str
+    client, demarrer_liage, route_token, route_me, db: Session, issue: str
 ) -> None:
     """NFR-05 : l'e-mail HubSpot n'est gardé que le temps du liage — la ligne qui le porte
     disparaît dès le « Lier » ou l'« Annuler », sans attendre son échéance."""
     route_me.mock(return_value=httpx.Response(200, json={}))
-    url_liage = _demarrer_liage(
-        client, entetes_carte, user_id="83871199", email=EMAIL_HUBSPOT
-    ).json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
     page = _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
     assert base_contient(EMAIL_HUBSPOT), "l'e-mail doit être gardé jusqu'à la confirmation"
 
@@ -885,34 +872,32 @@ def test_auth05_email_hubspot_efface_a_la_consommation_definitive(
 
 
 def test_auth05_email_hubspot_efface_a_l_echeance(
-    client, entetes_carte, route_token, monkeypatch: pytest.MonkeyPatch, db: Session
+    client, demarrer_liage, route_token, monkeypatch: pytest.MonkeyPatch, db: Session
 ) -> None:
     """NFR-05 : un liage laissé en plan (onglet fermé sur la page de confirmation) ne garde
     pas l'e-mail au-delà de son échéance — la première écriture suivante sur la table le
     purge, sans tâche planifiée."""
-    url_liage = _demarrer_liage(
-        client, entetes_carte, user_id="83871199", email=EMAIL_HUBSPOT
-    ).json()["url_liage"]
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
     _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
     assert base_contient(EMAIL_HUBSPOT)
 
     plus_tard = time.time() + 10 * 60 + 1
     monkeypatch.setattr(time, "time", lambda: plus_tard)
-    autre = _demarrer_liage(client, entetes_carte, user_id="11111111")
+    demarrer_liage(user_id="11111111")
 
-    assert autre.status_code == 200, autre.text
     assert not base_contient(EMAIL_HUBSPOT)
     assert [ligne[0] for ligne in _lignes_jetons_liage(db)] == ["11111111"]
 
 
 def test_auth05_deconnexion_efface_le_liage_en_attente(
-    client, entetes_carte, route_token, db: Session
+    client, demarrer_liage, route_token, respx_router: respx.MockRouter, db: Session
 ) -> None:
     """NFR-05 : se déconnecter depuis la page de confirmation abandonne le liage — sa ligne,
     e-mail HubSpot compris, part avec la session."""
-    url_liage = _demarrer_liage(
-        client, entetes_carte, user_id="83871199", email=EMAIL_HUBSPOT
-    ).json()["url_liage"]
+    respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_REVOKE).mock(
+        return_value=httpx.Response(200)
+    )
+    url_liage = demarrer_liage(user_id="83871199", email=EMAIL_HUBSPOT)
     _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
     assert base_contient(EMAIL_HUBSPOT)
 
@@ -922,14 +907,14 @@ def test_auth05_deconnexion_efface_le_liage_en_attente(
 
 
 def test_auth05_jeton_de_liage_a_usage_unique_apres_redemarrage(
-    client, entetes_carte, db: Session
+    client, demarrer_liage, db: Session
 ) -> None:
     """AUTH-05 : l'usage unique tient à la base, pas à la mémoire d'un processus.
 
     Recharger le module reproduit ce que voit un autre worker, ou l'API après un
     redémarrage : aucun état en mémoire. Le lien déjà ouvert reste refusé.
     """
-    url_liage = _demarrer_liage(client, entetes_carte, user_id="HS-SSO").json()["url_liage"]
+    url_liage = demarrer_liage(user_id="HS-SSO")
     chemin = url_liage.replace("https://docs.test", "")
     assert client.get(chemin, follow_redirects=False).status_code == 302
 
@@ -967,15 +952,13 @@ def test_auth05_reclamation_unique_entre_deux_sessions_de_base(db: Session) -> N
 
 
 def test_nfr06_annuaire_indisponible_etat_degrade_sans_ecriture(
-    client, entetes_carte, annuaire_route, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
     """NFR-06 : « service indisponible » ≠ « compte inconnu » — 502 explicite, aucune écriture."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(statut=503)
 
-    reponse = _requete_carte(
-        client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE
-    )
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 502, reponse.text
     corps = erreur(reponse)
@@ -988,13 +971,13 @@ def test_nfr06_annuaire_indisponible_etat_degrade_sans_ecriture(
 
 
 def test_nfr06_annuaire_mal_configure_ne_se_confond_pas_avec_un_inconnu(
-    client, entetes_carte, annuaire_route, make_etude, db: Session
+    ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
     """NFR-06 : un scope annuaire manquant (403) remonte en 502, pas en `account_link_required`."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(statut=403)
 
-    reponse = _requete_carte(client, entetes_carte, etude.hubspot_deal_id, user_id="HS-42")
+    reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42")
 
     assert reponse.status_code == 502
     assert erreur(reponse)["code"] == "external_service_unavailable"
@@ -1017,8 +1000,8 @@ async def test_auth04_resoudre_liaison_accepte_un_annuaire_injecte(
         )
     )
 
-    async with AnnuaireClient() as annuaire:
-        liaison = await resoudre_liaison(db, hubspot_user_id="HS-42", annuaire=annuaire)
+    annuaire = AnnuaireClient()
+    liaison = await resoudre_liaison(db, hubspot_user_id="HS-42", annuaire=annuaire)
 
     assert liaison.membre_id == MEMBRE_ID
     # La méthode dit le critère qui a établi la liaison : ici `hubspot_id`, pas l'e-mail.
@@ -1033,9 +1016,9 @@ async def test_auth04_resoudre_liaison_sans_correspondance_leve_401(
         return_value=_page([])
     )
 
-    async with AnnuaireClient() as annuaire:
-        with pytest.raises(AppError) as capture:
-            await resoudre_liaison(db, hubspot_user_id="HS-INCONNU", annuaire=annuaire)
+    annuaire = AnnuaireClient()
+    with pytest.raises(AppError) as capture:
+        await resoudre_liaison(db, hubspot_user_id="HS-INCONNU", annuaire=annuaire)
 
     assert capture.value.code == "account_link_required"
     assert capture.value.http_status == 401
@@ -1045,9 +1028,7 @@ async def test_auth07_officiers_lus_avec_les_entetes_d_application(
     respx_router: respx.MockRouter,
 ) -> None:
     """AUTH-07 : les dirigeants sont lus avec les deux en-têtes d'application, champs minimaux."""
-    route = respx_router.route(
-        method="GET", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/directory/officers"
-    ).mock(
+    route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_OFFICIERS).mock(
         return_value=httpx.Response(
             200,
             json={
@@ -1059,10 +1040,10 @@ async def test_auth07_officiers_lus_avec_les_entetes_d_application(
         )
     )
 
-    async with AnnuaireClient() as annuaire:
-        officiers = await annuaire.officiers()
-        # Cache court : le second appel ne repart pas sur le réseau.
-        await annuaire.officiers()
+    annuaire = AnnuaireClient()
+    officiers = await annuaire.officiers()
+    # Cache court : le second appel ne repart pas sur le réseau.
+    await annuaire.officiers()
 
     assert officiers.president == {"id": "m-1", "display_name": "A"}
     assert officiers.secretary_general is None

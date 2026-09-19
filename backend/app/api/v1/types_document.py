@@ -3,16 +3,20 @@
 Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). **Aucune
 route de suppression** : un type se désactive (`PATCH … {"actif": false}`), il ne s'efface
 pas — les documents déjà classés continuent de désigner leur type (`DATABASE.md` §4.3).
+
+Création et modification attendent Drive (vérification du template) : elles restent `async`,
+et la réponse — dont les horodatages posés par la base se relisent — est construite hors de la
+boucle d'événements, comme le reste de leurs accès base. Les autres routes sont `def`.
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.type_document import (
     BaliseOut,
@@ -25,12 +29,11 @@ from app.services import types_document
 
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 IdType = Annotated[int, Path(ge=1, description="Identifiant du type de document.")]
 
 
 @router.get("", summary="Liste les types de documents")
-async def lister_types(
+def lister_types(
     db: SessionDb,
     principal: Gestion,
     actifs_seulement: Annotated[
@@ -43,10 +46,8 @@ async def lister_types(
 
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")
-async def obtenir_type(
-    db: SessionDb, principal: Gestion, type_document_id: IdType
-) -> TypeDocumentOut:
-    """Type de document et ses balises, ou 404."""
+def obtenir_type(db: SessionDb, principal: Gestion, type_document_id: IdType) -> TypeDocumentOut:
+    """Type de document, ou 404 ; ses balises se lisent par `GET …/balises`."""
     return TypeDocumentOut.model_validate(types_document.obtenir(db, type_document_id))
 
 
@@ -59,7 +60,7 @@ async def creer_type(
     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
     Drive indisponible → 502."""
     ligne = await types_document.creer(db, donnees=donnees, principal=principal, request=request)
-    return TypeDocumentOut.model_validate(ligne)
+    return await run_in_threadpool(TypeDocumentOut.model_validate, ligne)
 
 
 @router.patch("/{type_document_id}", summary="Modifie un type de document")
@@ -80,20 +81,18 @@ async def modifier_type(
         principal=principal,
         request=request,
     )
-    return TypeDocumentOut.model_validate(ligne)
+    return await run_in_threadpool(TypeDocumentOut.model_validate, ligne)
 
 
 @router.get("/{type_document_id}/balises", summary="Balises d'un type")
-async def lister_balises(
-    db: SessionDb, principal: Gestion, type_document_id: IdType
-) -> list[BaliseOut]:
+def lister_balises(db: SessionDb, principal: Gestion, type_document_id: IdType) -> list[BaliseOut]:
     """Balises définies pour ce type, dans leur ordre d'affichage (§8.3)."""
     lignes = types_document.lister_balises(db, type_document_id=type_document_id)
     return [BaliseOut.model_validate(ligne) for ligne in lignes]
 
 
 @router.put("/{type_document_id}/balises", summary="Remplace les balises d'un type")
-async def remplacer_balises(
+def remplacer_balises(
     db: SessionDb,
     principal: Gestion,
     request: Request,
@@ -101,7 +100,7 @@ async def remplacer_balises(
     donnees: BalisesRemplacementIn,
 ) -> list[BaliseOut]:
     """Remplacement intégral de la liste. Le Lot 1 ne stocke que la **définition** des
-    balises ; leur résolution vers le contexte GEN-01 relève du Lot 2 (§8.3)."""
+    balises ; leur résolution vers le contexte GEN-01 relève du Lot 2 (GEN-02, §5.5)."""
     lignes = types_document.remplacer_balises(
         db,
         type_document_id=type_document_id,

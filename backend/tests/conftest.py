@@ -11,17 +11,20 @@ Ce module fournit :
 - l'isolation entre tests : tables vidées et **états globaux purgés** (cache de settings,
   cache d'introspection SSO, cache des dirigeants, client Drive partagé, fournisseur de
   signature factice) ;
-- des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`) :
-  un test lisible ne construit pas ses lignes à la main ;
+- des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`,
+  `liaison_carte`) : un test lisible ne construit pas ses lignes à la main ;
 - les identités (`principal_read`, `principal_write`, `principal_manage`) et leurs en-têtes, plus
-  `entetes_carte` qui signe une requête de la carte HubSpot et `droits_carte` qui déclare la
-  réponse de `/authz/permissions` — la source des droits d'une requête de carte (AUTH-06) ;
+  `entetes_carte` qui signe une requête de la carte HubSpot, `requete_carte` qui l'envoie
+  (routes `CHEMIN_CARTE_*`) et `droits_carte` qui déclare la réponse de `/authz/permissions` —
+  la source des droits d'une requête de carte (AUTH-06) ;
+- les routes d'ETIC Members à simuler (`route_token`, `route_introspect`, annuaire, droits) ;
 - `respx_router`, filet garantissant qu'**aucun test ne sort sur le réseau**.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -35,7 +38,12 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from app.auth.deps import Principal, entetes_mock
-from app.auth.etic_members import vider_cache_droits, vider_cache_introspection
+from app.auth.etic_members import (
+    CHEMIN_INTROSPECT,
+    CHEMIN_TOKEN,
+    vider_cache_droits,
+    vider_cache_introspection,
+)
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
 from app.core.config import get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
@@ -47,7 +55,7 @@ from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, SECRET_HUBSPOT
-from tests.aides import signer_v3
+from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDrive
 
 # --------------------------------------------------------------------------------------
@@ -97,9 +105,14 @@ def _schema() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _isolation(_schema: None) -> Iterator[None]:
-    """Base vierge et états globaux propres, avant **et** après chaque test."""
+    """Base vierge et états globaux propres pour chaque test.
+
+    Les tables ne sont vidées qu'**après** : `_schema` les crée vides, et ce démontage
+    s'exécute même quand le test échoue — un second vidage en entrée ne trouverait rien.
+    Les états globaux, eux, sont purgés des deux côtés : c'est gratuit, et rien ne garantit
+    qu'aucun import ou fixture de session ne les ait remplis avant le premier test.
+    """
     _purger_etats_globaux()
-    _vider_tables()
     yield
     _purger_etats_globaux()
     _vider_tables()
@@ -283,6 +296,58 @@ def entetes_carte() -> Callable[..., dict[str, str]]:
     return _entetes_carte
 
 
+#: Routes de la carte HubSpot — une seule définition pour toute la suite.
+CHEMIN_CARTE_CONTEXTE = "/api/v1/carte/contexte"
+CHEMIN_CARTE_RESYNC = "/api/v1/carte/resynchroniser"
+CHEMIN_CARTE_CORRIGER = "/api/v1/carte/corriger"
+CHEMIN_CARTE_ETUDES = "/api/v1/carte/etudes"
+
+#: `userId` que HubSpot ajoute par défaut aux requêtes de carte de la suite ; les tests le lient
+#: au membre `M-1` (`make_liaison(hubspot_user_id="HS-1", membre_id="M-1")`).
+USER_ID_CARTE = "HS-1"
+
+
+@pytest.fixture
+def requete_carte(
+    client: TestClient, entetes_carte: Callable[..., dict[str, str]]
+) -> Callable[..., httpx.Response]:
+    """Envoie une requête de la carte telle que HubSpot la relaie : signée, `userId` en query.
+
+    - `params` complètent la query string (`hubspot_deal_id`, `userEmail`, `portalId`…) ;
+      `user_id=None` retire `userId`, pour une requête signée **sans identité** ;
+    - `corps` (dictionnaire sérialisé en JSON, ou octets bruts) fait un `POST` par défaut ; les
+      octets signés sont exactement ceux envoyés ;
+    - `entetes_droits` : en-têtes du mode `mock` (`entetes_read`…) qui fixent les droits du compte
+      lié sans passer par `/authz/permissions` ; sans eux, ce sont les droits déclarés par
+      `droits_carte` qui s'appliquent.
+
+    Un test qui éprouve la signature elle-même (URI ou corps modifiés après signature) garde un
+    appel explicite à `entetes_carte` : cette aide, elle, signe toujours ce qu'elle envoie.
+    """
+
+    def _requete(
+        chemin_base: str,
+        *,
+        corps: dict[str, Any] | bytes | None = None,
+        methode: str | None = None,
+        entetes_droits: dict[str, str] | None = None,
+        user_id: str | None = USER_ID_CARTE,
+        **params: str | None,
+    ) -> httpx.Response:
+        chemin = chemin_avec_params(chemin_base, **params, userId=user_id)
+        contenu = json.dumps(corps).encode() if isinstance(corps, dict) else corps
+        methode = methode or ("GET" if contenu is None else "POST")
+        entetes = {
+            **entetes_carte(chemin, methode=methode, corps=contenu or b""),
+            **(entetes_droits or {}),
+        }
+        if contenu is not None:
+            entetes["Content-Type"] = "application/json"
+        return client.request(methode, chemin, content=contenu, headers=entetes)
+
+    return _requete
+
+
 #: Route HubSpot lue par `/carte/contexte` pour détecter un renommage de transaction (MET-15).
 CHEMIN_TRANSACTION_HUBSPOT = "/crm/v3/objects/deals/"
 
@@ -374,7 +439,8 @@ def recherche_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rou
 
 
 #: Associations sortantes d'une transaction (API v4, libellés inclus) et lecture groupée des
-#: contacts : les deux appels de `contacts_associes`, exercés par MET-09 et GEN-01.
+#: contacts : les deux appels de `contacts_associes`. GEN-01 fait les deux ; la
+#: resynchronisation (MET-09), qui ne lit que les libellés, se contente du premier.
 MOTIF_ASSOCIATIONS_CONTACTS = r"/crm/v4/objects/deals/[^/]+/associations/contacts"
 MOTIF_ASSOCIATIONS_ENTREPRISES = r"/crm/v4/objects/deals/[^/]+/associations/companies"
 CHEMIN_BATCH_CONTACTS = "/crm/v3/objects/contacts/batch/read"
@@ -382,26 +448,26 @@ CHEMIN_ENTREPRISE_HUBSPOT = "/crm/v3/objects/companies/"
 
 
 @pytest.fixture
-def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
+def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route | None]:
     """Déclare les associations de contacts d'une transaction et leur lecture groupée.
 
     `contacts` est une suite de `(contact_id, libellés bruts, propriétés)`. Les libellés sont
     les **noms internes** HubSpot (`signataire`, `signataire_decideur`, …) : les traduire est
     le travail de `services/roles_hubspot.py`, et les tests doivent exercer cette traduction,
-    pas la court-circuiter.
+    pas la court-circuiter. Rend la route de la lecture groupée, pour vérifier qui l'emprunte.
     """
 
     def _installer(
         contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (),
         *,
         statut_http: int | None = None,
-    ) -> None:
+    ) -> respx.Route | None:
         associations = respx_router.route(
             method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_CONTACTS
         )
         if statut_http is not None:
             associations.mock(return_value=httpx.Response(statut_http))
-            return
+            return None
         associations.mock(
             return_value=httpx.Response(
                 200,
@@ -416,7 +482,9 @@ def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
                 },
             )
         )
-        respx_router.route(method="POST", host=HOTE_HUBSPOT, path=CHEMIN_BATCH_CONTACTS).mock(
+        return respx_router.route(
+            method="POST", host=HOTE_HUBSPOT, path=CHEMIN_BATCH_CONTACTS
+        ).mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -490,7 +558,7 @@ def officiers_annuaire(respx_router: respx.MockRouter) -> Callable[..., respx.Ro
 @pytest.fixture
 def sources_externes(
     transaction_hubspot: Callable[..., respx.Route],
-    contacts_hubspot: Callable[..., None],
+    contacts_hubspot: Callable[..., respx.Route | None],
     entreprise_hubspot: Callable[..., None],
     officiers_annuaire: Callable[..., respx.Route],
 ) -> Callable[..., None]:
@@ -546,6 +614,18 @@ def annuaire_route(respx_router: respx.MockRouter) -> Callable[..., respx.Route]
         )
 
     return _installer
+
+
+@pytest.fixture
+def route_token(respx_router: respx.MockRouter) -> respx.Route:
+    """`POST /sso/token` d'ETIC Members — l'échange du code au retour du SSO, à simuler."""
+    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_TOKEN)
+
+
+@pytest.fixture
+def route_introspect(respx_router: respx.MockRouter) -> respx.Route:
+    """`POST /sso/introspect` d'ETIC Members — la validation du jeton d'une session, à simuler."""
+    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_INTROSPECT)
 
 
 #: Route d'ETIC Members qui rend les droits d'un membre à une application (AUTH-06).
@@ -690,10 +770,16 @@ def make_document(
         nom_fichier: str | None = None,
         drive_file_id: str | None = None,
     ) -> Document:
+        # Pas de `setdefault(…, make_etude())` : l'argument serait évalué à chaque appel et
+        # créerait une étude et un type orphelins par document.
         if etude is None:
-            etude = defauts.setdefault("etude", make_etude())
+            if "etude" not in defauts:
+                defauts["etude"] = make_etude()
+            etude = defauts["etude"]
         if type_document is None:
-            type_document = defauts.setdefault("type_document", make_type_document())
+            if "type_document" not in defauts:
+                defauts["type_document"] = make_type_document()
+            type_document = defauts["type_document"]
         rang = next(compteur)
         document = Document(
             etude_id=etude.id,
@@ -729,3 +815,13 @@ def make_liaison(db: Session) -> Callable[..., LiaisonCompte]:
         return liaison
 
     return _make
+
+
+@pytest.fixture
+def liaison_carte(make_liaison: Callable[..., LiaisonCompte]) -> LiaisonCompte:
+    """Compte HubSpot `USER_ID_CARTE` déjà lié au membre `M-1` — celui qu'emploie `requete_carte`.
+
+    Pour les fichiers dont tous les tests ouvrent la carte d'un compte lié. Un test qui fait
+    varier l'utilisateur ou vise un compte non lié appelle `make_liaison` lui-même.
+    """
+    return make_liaison(hubspot_user_id=USER_ID_CARTE, membre_id="M-1")

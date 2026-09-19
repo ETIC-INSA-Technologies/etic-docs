@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../types/api";
-import { LIBELLE_SESSION_INCONNUE, nomAffichage } from "./nomAffichage";
+import { LIBELLE_SESSION_INCONNUE, emailDistinct, nomAffichage } from "./nomAffichage";
 
 function session(partiel: Partial<Me>): Me {
   return {
@@ -52,5 +52,19 @@ describe("nomAffichage", () => {
   it("nomme l'absence de session sans planter", () => {
     expect(nomAffichage(null)).toBe(LIBELLE_SESSION_INCONNUE);
     expect(nomAffichage(undefined)).toBe(LIBELLE_SESSION_INCONNUE);
+  });
+});
+
+describe("emailDistinct", () => {
+  it("rappelle l'e-mail sous un nom d'affichage", () => {
+    expect(emailDistinct(session({ nom_affichage: "Camille Gestion", email: "c@etic.com" }))).toBe(
+      "c@etic.com",
+    );
+  });
+
+  it("ne répète pas l'e-mail quand il sert déjà de libellé", () => {
+    expect(emailDistinct(session({ nom_affichage: null, email: "a@etic-insa.com" }))).toBeNull();
+    expect(emailDistinct(session({ nom_affichage: "Camille", email: null }))).toBeNull();
+    expect(emailDistinct(null)).toBeNull();
   });
 });

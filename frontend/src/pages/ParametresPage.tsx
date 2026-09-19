@@ -9,6 +9,7 @@ import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { useCreerParametre, useEnregistrerParametre, useParametres } from "../hooks/useParametres";
+import { erreursChamps } from "../lib/erreurs";
 import { formaterDateHeure } from "../lib/format";
 import { LONGUEUR_MAX_CLE_PARAMETRE, cleParametreValide, formeCanonique } from "../lib/parametres";
 import type { Parametre } from "../types/api";
@@ -69,17 +70,19 @@ export function ParametresPage() {
         </EtatRequete>
       </Card>
 
-      {/* TODO(Lot 1 — §15.8) : valeurs par défaut des taux et lieu de configuration non tranchés. */}
+      {/* TODO(Lot 2 — ADM-04, §5.4.4) : taux par défaut (0 à 100 %) appliqués quand la transaction
+          HubSpot ne les porte pas (décision §15.8). */}
       <p className="mt-4 text-xs text-muted">
         Les taux (frais de gestion, éco-participation) ne sont encore lus par aucun traitement : une
         clé créée à leur nom resterait sans effet.
       </p>
 
-      <ModaleParametre
-        ouvert={creationOuverte}
-        clesExistantes={(parametres.data ?? []).map((parametre) => parametre.cle)}
-        onFermer={() => setCreationOuverte(false)}
-      />
+      {creationOuverte && (
+        <ModaleParametre
+          clesExistantes={(parametres.data ?? []).map((parametre) => parametre.cle)}
+          onFermer={() => setCreationOuverte(false)}
+        />
+      )}
     </>
   );
 }
@@ -161,29 +164,15 @@ function LigneParametre({ parametre }: { parametre: Parametre }) {
  * s'affiche dans la modale.
  */
 function ModaleParametre({
-  ouvert,
   clesExistantes,
   onFermer,
 }: {
-  ouvert: boolean;
   clesExistantes: string[];
   onFermer: () => void;
 }) {
   const creation = useCreerParametre();
   const [cle, setCle] = useState("");
   const [texte, setTexte] = useState("");
-
-  // Réinitialise la saisie à chaque ouverture : une modale rouverte ne doit
-  // pas reproposer le contenu de la précédente.
-  const [dejaOuverte, setDejaOuverte] = useState(false);
-  if (ouvert !== dejaOuverte) {
-    setDejaOuverte(ouvert);
-    if (ouvert) {
-      setCle("");
-      setTexte("");
-      creation.reset();
-    }
-  }
 
   const cleSaisie = cle.trim();
   let erreurCle: string | null = null;
@@ -204,7 +193,6 @@ function ModaleParametre({
 
   return (
     <Modal
-      ouvert={ouvert}
       titre="Nouveau paramètre"
       description="Une clé n'a d'effet que si un traitement de l'application la lit ; la valeur est ensuite modifiable dans la liste."
       onFermer={onFermer}
@@ -278,8 +266,9 @@ const STATUTS_SAISIE_REFUSEE: readonly number[] = [400, 409, 422];
  * sur la valeur) : le message du serveur dit quoi corriger, on le montre comme
  * un refus de saisie et non comme une panne. Les valeurs admises, quand le
  * serveur les donne, sont listées (`details.valeurs_admises`), tout comme les
- * motifs d'un refus de schéma (`details.errors[].msg`). Tout le reste passe
- * par l'état d'erreur commun.
+ * motifs d'un refus de schéma (`details.errors[].msg`) — seul `msg` est montré,
+ * `loc` et `type` sont des internes du contrat, et un motif qui redit le message
+ * n'est pas répété. Tout le reste passe par l'état d'erreur commun.
  */
 function ErreurEnregistrement({ erreur }: { erreur: unknown }) {
   if (!(erreur instanceof ApiError) || !STATUTS_SAISIE_REFUSEE.includes(erreur.status)) {
@@ -287,7 +276,13 @@ function ErreurEnregistrement({ erreur }: { erreur: unknown }) {
   }
   const admises = valeursAdmises(erreur.details);
   const attendu = erreur.details?.["attendu"];
-  const motifs = motifsValidation(erreur.details);
+  const motifs = [
+    ...new Set(
+      erreursChamps(erreur)
+        .map((champ) => champ.msg)
+        .filter((msg): msg is string => msg !== null && msg !== erreur.message),
+    ),
+  ];
   return (
     <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
       <p className="text-sm font-semibold text-danger">Saisie refusée</p>
@@ -314,17 +309,6 @@ function ErreurEnregistrement({ erreur }: { erreur: unknown }) {
       )}
     </div>
   );
-}
-
-/** Motifs d'un refus de validation du schéma (`details.errors[].msg`) : seul
- *  `msg` est montré, `loc` et `type` sont des internes du contrat. */
-function motifsValidation(details: Record<string, unknown> | null): string[] {
-  const erreurs = details?.["errors"];
-  if (!Array.isArray(erreurs)) return [];
-  const motifs = erreurs
-    .map((erreur) => (erreur as { msg?: unknown } | null)?.msg)
-    .filter((msg): msg is string => typeof msg === "string" && msg.trim() !== "");
-  return [...new Set(motifs)];
 }
 
 function valeursAdmises(details: Record<string, unknown> | null): string[] {

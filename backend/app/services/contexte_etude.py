@@ -20,24 +20,26 @@ Deux règles gouvernent l'implémentation :
   `services/roles_hubspot.py`. Le nom interne `signataire` désigne le *client* et le
   signataire des documents porte `signataire_decideur` : aucun de ces noms n'apparaît ici.
 
-La fraîcheur du JSON (MET-10) n'est pas contrôlée ici : ce service **agrège**, il n'autorise
-rien. C'est l'action sensible du Lot 2 qui devra appeler `etudes_json.fraicheur` avant de
-générer.
+La synchronisation n'est pas faite ici : ce service **agrège**, il n'autorise rien.
+TODO(Lot 2 — MET-10) : chaque action (génération, phasage, rétribution) resynchronise d'abord
+le JSON, et refuse si HubSpot est indisponible ou l'étude incohérente.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.integrations.annuaire import AnnuaireClient, Officiers
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, EntrepriseAssociee, HubSpotClient
-from app.models import EtudeJson
+from app.models import Etude
 from app.schemas.contexte import (
     ContactHubSpot,
     ContexteEtude,
@@ -148,14 +150,10 @@ def _entreprise(brute: EntrepriseAssociee | None) -> EntrepriseHubSpot | None:
     )
 
 
-def _json_out(ligne: EtudeJson) -> EtudeJsonOut:
-    return EtudeJsonOut(
-        etude_id=ligne.etude_id,
-        schema_version=ligne.schema_version,
-        payload=etudes_json.modele_valide(ligne),
-        fraicheur=etudes_json.fraicheur(ligne),
-        updated_at=ligne.updated_at,
-    )
+def _etude_et_json(db: Session, etude: Etude) -> tuple[EtudeOut, EtudeJsonOut | None]:
+    """Part base du contexte : l'étude et son JSON, tels que les sert l'admin."""
+    ligne = etudes_json.chercher(db, etude.id)
+    return EtudeOut.model_validate(etude), None if ligne is None else etudes_json.sortie(ligne)
 
 
 async def agreger(
@@ -167,14 +165,16 @@ async def agreger(
 ) -> ContexteEtude:
     """Agrège le contexte complet d'une étude (GEN-01).
 
-    Les deux sources externes sont indépendantes : l'indisponibilité de l'une n'empêche pas
-    de servir l'autre. Chaque défaillance est nommée dans `sources_indisponibles` et
-    journalisée avec son service (NFR-06, NFR-08).
+    Les quatre lectures externes — transaction, contacts et entreprise dans HubSpot, officiers
+    dans l'annuaire — sont indépendantes : lancées **ensemble**, le contexte attend la plus
+    lente et non leur somme. L'indisponibilité d'une source n'empêche pas de servir l'autre :
+    chaque défaillance est nommée dans `sources_indisponibles` et journalisée avec son service
+    (NFR-06, NFR-08). Une erreur qui n'est pas une indisponibilité (`IntegrationError`) est un
+    défaut du code : elle est levée.
 
-    Les clients sont injectables pour les tests ; en production ils sont créés et refermés
-    ici.
+    Les clients sont injectables pour les tests.
     """
-    etude = etudes.obtenir(db, etude_id)
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     sources_indisponibles: list[str] = []
 
     transaction: TransactionHubSpot | None = None
@@ -182,10 +182,22 @@ async def agreger(
     entreprise: EntrepriseHubSpot | None = None
 
     client_hubspot = hubspot or HubSpotClient()
+    client_annuaire = annuaire or AnnuaireClient()
+    # `return_exceptions` : une lecture en échec n'abandonne pas les autres en vol, dont
+    # l'exception finirait en « Task exception was never retrieved » ; chaque résultat est jugé
+    # ci-dessous, source par source.
+    objet, contacts_bruts, entreprise_brute, officiers_bruts = await asyncio.gather(
+        client_hubspot.transaction(etude.hubspot_deal_id),
+        client_hubspot.contacts_associes(etude.hubspot_deal_id),
+        client_hubspot.entreprise_associee(etude.hubspot_deal_id),
+        client_annuaire.officiers(),
+        return_exceptions=True,
+    )
+
     try:
-        objet = await client_hubspot.transaction(etude.hubspot_deal_id)
-        contacts_bruts = await client_hubspot.contacts_associes(etude.hubspot_deal_id)
-        entreprise_brute = await client_hubspot.entreprise_associee(etude.hubspot_deal_id)
+        for resultat in (objet, contacts_bruts, entreprise_brute):
+            if isinstance(resultat, BaseException):
+                raise resultat
     except IntegrationError as erreur:
         sources_indisponibles.append(SERVICE_HUBSPOT)
         logger.warning(
@@ -199,30 +211,25 @@ async def agreger(
             dealname=proprietes.get("dealname"),
             proprietes=proprietes,
         )
-        contacts = _contacts(contacts_bruts)
-        entreprise = _entreprise(entreprise_brute)
-    finally:
-        if hubspot is None:
-            await client_hubspot.aclose()
+        contacts = _contacts(contacts_bruts)  # type: ignore[arg-type]
+        entreprise = _entreprise(entreprise_brute)  # type: ignore[arg-type]
 
     officiers = OfficiersAnnuaire()
-    client_annuaire = annuaire or AnnuaireClient()
     try:
-        officiers = _officiers(await client_annuaire.officiers())
+        if isinstance(officiers_bruts, BaseException):
+            raise officiers_bruts
+        officiers = _officiers(officiers_bruts)
     except IntegrationError as erreur:
         sources_indisponibles.append(SERVICE_ANNUAIRE)
         logger.warning(
             "contexte d'étude partiel : annuaire ETIC Members indisponible",
             extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
         )
-    finally:
-        if annuaire is None:
-            await client_annuaire.aclose()
 
-    ligne = etudes_json.chercher(db, etude_id)
+    etude_out, json_etude = await run_in_threadpool(_etude_et_json, db, etude)
     return ContexteEtude(
-        etude=EtudeOut.model_validate(etude),
-        json_etude=None if ligne is None else _json_out(ligne),
+        etude=etude_out,
+        json_etude=json_etude,
         transaction=transaction,
         contacts=contacts,
         entreprise=entreprise,

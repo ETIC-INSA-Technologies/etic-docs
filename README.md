@@ -8,40 +8,40 @@ métadonnées et le **JSON d'étude**.
 
 ---
 
-## ⚠ État du dépôt — socle du Lot 1, à recetter
+## ⚠ État du dépôt — Lot 1 livré, à recetter ; Lot 2 cadré, à implémenter
 
-`ARCHITECTURE.md` §1 fait foi. En résumé :
+`ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) est livré. Le Lot 2 — documents d'étude et
+documents intervenants, leur génération, analyse du phasage technique par Claude — est cadré par
+`CAHIER_DES_CHARGES.md` §3.2 et reste **à implémenter**. Le Lot 3 — signature LiveConsent,
+trésorerie, automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que
+les contraintes d'extensibilité (§3.4). État du Lot 1 en résumé :
 
 | Ce qui est **réel et testé** | Ce qui **reste** |
 |---|---|
 | Configuration, base, migrations (exercées sur PostgreSQL 18 à chaque CI : `upgrade`, `downgrade`, `upgrade`), seed, journalisation structurée | **Aucun stub** : plus aucun endpoint ne répond `501` |
-| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | La **recette de bout en bout** (`CAHIER_DES_CHARGES.md` §13.2) sur le portail HubSpot et le Drive réels : les six étapes sont couvertes par des tests, ce qui n'est pas la même chose que d'avoir été jouées |
+| Authentification complète : SSO ETIC Members, gardes de permission, signature HubSpot, liaison de compte (AUTH-01 à AUTH-06) | La **recette de bout en bout** (`CAHIER_DES_CHARGES.md` §13.2) sur le portail HubSpot et le Drive réels : ses étapes sont couvertes par des tests, ce qui n'est pas la même chose que d'avoir été jouées |
 | Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Le **compte rendu du test de restauration** (DEP-03), qui demande un dump réel |
 | Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | La vérification des droits du journal d'audit **sur ETIC Data même** (`\dp evenements_audit`) : la CI l'exerce sur une base jetable provisionnée à l'identique, pas sur la production |
 | Création d'une étude CE / CC / BC depuis la carte ou l'admin, incohérences étude ↔ transaction (§5.1.1) ; identifiant d'étude (MET-13/14/15), rôles HubSpot (MET-03), statuts (DATA-03), audit (NFR-04) | |
 | Schéma du JSON d'étude (MET-06/07/11), paramètres (ADM-04), export (MET-12) | |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
-donnée inventée, et il cite la question `§15` qui le justifie. Tout point non livré porte un
-marqueur grep-able citant son exigence :
+donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
+grep-able `TODO(Lot 2|3 — <exigence>, §<section>)` :
 
 ```bash
-grep -rn "TODO(Lot 1" backend/ frontend/ hubspot-card/
 grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/
+grep -rn "TODO(Lot 3" backend/ frontend/ hubspot-card/
 ```
 
-**Sept questions restent à trancher** (`CAHIER_DES_CHARGES.md` §15) : contenu des sections
-trésorerie et intervenants (§15.2), statut des documents importés (§15.3), comportement de la carte
-sans compte ETIC Members (§15.4), resynchronisation périodique (§15.7), valeurs par défaut des taux
-(§15.8), rétention et archivage (§15.9), objectifs de performance (§15.10). §15.1 et §15.6 sont
-tranchées ; §15.5 l'est **partiellement** (2026-09-18) : bloc Personnes, identité de l'étude,
-montants et dates de la transaction viennent de HubSpot, qui fait foi ; la répartition du reste est à
-confirmer. Tant qu'une question n'est pas tranchée, **le code ne la suppose pas** : il rend le point
-**paramétrable** (§15.3), le livre sur son périmètre déjà fixé (§15.5), ou s'arrête et le dit —
-jamais il ne choisit à la place de l'association.
+**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18). Celles
+qui touchent du code déjà livré en fixent l'évolution au Lot 2 : statut choisi obligatoirement à
+l'import (§15.3, ADM-02), taux par défaut dans les paramètres (§15.8, ADM-04), JSON d'étude sans
+saisie, alimenté par HubSpot et par le phasage technique (§15.5, §5.4). La carte bloquée sans compte
+ETIC Members (§15.4) est déjà le comportement livré.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
-`INTEGRATIONS.md` §6 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
+`INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
 service sur le Drive partagé, fiabilité du champ `hubspot_id` d'ETIC Members.
 
 ---
@@ -53,10 +53,10 @@ vérité de la colonne de droite qui tranche.
 
 | Document | Ce qu'on y trouve | Autorité |
 |---|---|---|
-| **`CAHIER_DES_CHARGES.md`** | Le **quoi** et le **pourquoi** : besoins, règles métier, exigences numérotées (`AUTH-…`, `MET-…`, `INT-…`, `NFR-…`) et leurs critères d'acceptation, risques, questions ouvertes `§15`. Numérotation `§X.Y` **stable**. | Fonctionnel |
+| **`CAHIER_DES_CHARGES.md`** | Le **quoi** et le **pourquoi** : besoins, règles métier, exigences numérotées (`AUTH-…`, `MET-…`, `INT-…`, `NFR-…`) et leurs critères d'acceptation, risques, découpage en lots, décisions `§15` (toutes tranchées). Numérotation `§X.Y` **stable**. | Fonctionnel |
 | **`ARCHITECTURE.md`** | Le **comment** : couches, conventions, noms de modules, signatures des seams partagés, routes, CI, déploiement. **Contrat contraignant** — renommer un symbole listé impose de mettre ce document à jour dans le même commit. | Technique |
 | **`DATABASE.md`** | Le schéma **effectif** de la base `eticdocs` : tables, colonnes, contraintes, index, ERD, rôles PostgreSQL, revue RGPD. Tenu à jour **dans le même commit** que la migration Alembic correspondante. | Données |
-| **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane. Et la liste des **points à confirmer**. | Intégrations |
+| **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane, Anthropic (Lot 2). Et la liste des **points à confirmer**. | Intégrations |
 | **`README.md`** *(ce fichier)* | Installation, développement, tests, déploiement, **restauration de sauvegarde**, actions de configuration hors dépôt. | Exploitation |
 | `docs/etic-members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
 | `docs/etic-data/README.md` | L'**instance PostgreSQL mutualisée** qui héberge la base `eticdocs` : hôte, rôles, cloisonnement, sauvegardes, restauration. | Base de données (infra) |
@@ -300,8 +300,8 @@ Contrôles de la CI, à rejouer localement avant de pousser :
 ```bash
 ruff check backend && ruff format --check backend
 cd backend && pytest -n auto
-cd frontend && npm run gen:api && git diff --exit-code && npx tsc -b && npx oxlint
-cd frontend && npm test && npm run build
+cd frontend && npm run gen:api && git diff --exit-code
+cd frontend && npx oxlint && npm test && npm run build
 pip-audit --strict && (cd frontend && npm audit --audit-level=high)
 ```
 
@@ -311,7 +311,7 @@ qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14
 | Contrôle (nom exact) | Ce qu'il vérifie |
 |---|---|
 | `1 · Backend (ruff + pytest)` | `ruff check`, `ruff format --check`, `pytest -n auto` |
-| `2 · Contrat d'API (openapi.gen.ts + tsc)` | `openapi.gen.ts` régénéré identique au fichier commité, puis `tsc -b` |
+| `2 · Contrat d'API (openapi.gen.ts + tsc)` | `openapi.gen.ts` régénéré identique au fichier commité ; le front est compilé contre lui par le `tsc -b` du job 4 (le nom du contrôle est resté) |
 | `3 · Vulnérabilités (pip-audit + npm audit)` | `pip-audit --strict` sur l'arbre résolu, `npm audit --audit-level=high` (front et carte) |
 | `3 bis · Carte HubSpot (eslint + tsc)` | lint, types et format de la carte |
 | `4 · Frontend (oxlint + vitest + build)` | `oxlint`, `vitest`, `npm run build` (`tsc -b` + `vite build`, comme l'image) |
@@ -680,5 +680,5 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 - **Les commentaires expliquent le *pourquoi***, surtout devant un contournement ou un compromis
   assumé. Le *quoi* se lit dans le code.
 - **Aucune information manquante n'est supposée** (`CAHIER_DES_CHARGES.md` §1.1). En cas de doute :
-  un `TODO(Lot 1 — …, §…)`, un `501`, ou une mention « à confirmer » dans le document concerné —
+  un `TODO(Lot 2|3 — <exigence>, §…)`, un `501`, ou une mention « à confirmer » dans le document concerné —
   jamais une valeur inventée.

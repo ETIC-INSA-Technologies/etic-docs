@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,12 +36,6 @@ class LiaisonCompte(CreatedAtMixin, Base):
     membre_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
     methode: Mapped[str] = mapped_column(sa.Text, nullable=False)
-
-    #: Dernière requête attribuée via cette liaison. `sort_order` la place après
-    #: `created_at` (mixin), dans l'ordre de `DATABASE.md` §4.6.
-    derniere_utilisation_at: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True, sort_order=200
-    )
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         return f"<LiaisonCompte id={self.id!r} membre_id={self.membre_id!r}>"

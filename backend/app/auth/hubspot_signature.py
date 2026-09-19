@@ -21,7 +21,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Final
 
 from starlette.requests import Request
 
@@ -41,8 +41,8 @@ EN_TETE_HORODATAGE: Final = "X-HubSpot-Request-Timestamp"
 #: « Rafraîchir la synchro », qui **réécrit les mêmes données** depuis HubSpot — l'opération est
 #: idempotente, elle ne crée rien et ne consomme rien. Le rejeu n'ouvre donc aucun abus que la
 #: requête d'origine n'autorisait déjà. Un registre de nonces coûterait un stockage partagé entre
-#: workers ; il deviendra nécessaire le jour où la carte portera une action **non idempotente**
-#: (envoi en signature, génération de document — Lot 2).
+#: workers. TODO(Lot 2 — NFR-09) : il devient nécessaire avec les actions **non idempotentes**
+#: de la carte (génération, dépôt ou application d'un phasage, rétribution).
 TOLERANCE_SECONDES: Final = 300
 
 
@@ -176,19 +176,14 @@ def _premier(valeur: str | None) -> str:
     return valeur.split(",")[0].strip()
 
 
-async def verifier_requete_carte(
-    request: Request,
-    *,
-    secret: str | None = None,
-    tolerance_secondes: int = TOLERANCE_SECONDES,
-) -> bytes:
-    """Vérifie la signature de la requête courante et retourne son corps brut.
+async def verifier_requete_carte(request: Request) -> None:
+    """Vérifie la signature de la requête courante, avec `HUBSPOT_APP_SECRET`.
 
-    Le corps est lu **une seule fois** ici et rendu à l'appelant : le relire ailleurs le
-    verrait vide, et le re-sérialiser changerait les octets signés.
+    Le corps signé est celui que `request.body()` met en cache : le handler qui le relit
+    ensuite obtient les mêmes octets, sans re-sérialisation.
     """
-    secret_effectif = secret if secret is not None else get_settings().HUBSPOT_APP_SECRET
-    if not secret_effectif:
+    secret = get_settings().HUBSPOT_APP_SECRET
+    if not secret:
         # Cas normalement impossible : `check_startup_configuration` refuse le démarrage
         # (NFR-02). On échoue bruyamment plutôt que d'accepter une requête non vérifiée.
         raise RuntimeError(
@@ -196,26 +191,14 @@ async def verifier_requete_carte(
             "obligatoire (AUTH-03, NFR-01)."
         )
 
-    corps = await request.body()
     verifier_signature_v3(
         methode=request.method,
         uri=uri_signee(request),
-        corps=corps,
+        corps=await request.body(),
         signature=request.headers.get(EN_TETE_SIGNATURE_V3, ""),
         horodatage=request.headers.get(EN_TETE_HORODATAGE, ""),
-        secret=secret_effectif,
-        tolerance_secondes=tolerance_secondes,
+        secret=secret,
     )
-    return corps
-
-
-def requete_signee_hubspot(request: Request) -> bool:
-    """Vrai si la requête se présente comme une requête signée de la carte.
-
-    Sert uniquement à **aiguiller** vers le chemin carte (`auth.deps.resoudre_principal`) :
-    la présence de l'en-tête ne prouve rien, la signature est vérifiée juste après.
-    """
-    return EN_TETE_SIGNATURE_V3.lower() in request.headers
 
 
 # --------------------------------------------------------------------------------------
@@ -228,7 +211,6 @@ class IdentiteHubSpot:
     """Identité portée par une requête signée de la carte."""
 
     hubspot_user_id: str
-    portal_id: str | None = None
     #: E-mail HubSpot de l'utilisateur, utilisé **transitoirement** pour le rapprochement
     #: automatique (AUTH-04), jamais persisté par lui (NFR-05). Seul le liage explicite le
     #: garde, quelques minutes, pour sa page de confirmation (`jetons_liage`, AUTH-05).
@@ -240,12 +222,11 @@ class IdentiteHubSpot:
 #: `INTEGRATIONS.md`). Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse
 #: l'authentification de la carte.
 PARAM_USER_ID: Final = "userId"
-PARAM_PORTAL_ID: Final = "portalId"
 PARAM_EMAIL: Final = "userEmail"
 
 
 def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
-    """Extrait `userId` / `portalId` / `userEmail` d'une requête signée — **point unique**.
+    """Extrait `userId` et `userEmail` d'une requête signée — **point unique**.
 
     L'identité est lue **uniquement dans la query string**. C'est HubSpot qui y ajoute
     `userId`, `portalId`, `userEmail` et `appId` à chaque appel `hubspot.fetch()` ; ces
@@ -276,12 +257,9 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
 
     return IdentiteHubSpot(
         hubspot_user_id=identifiant,
-        portal_id=_texte(valeurs.get(PARAM_PORTAL_ID)) or None,
         email=_texte(valeurs.get(PARAM_EMAIL)) or None,
     )
 
 
-def _texte(valeur: Any) -> str:
-    if valeur is None or isinstance(valeur, (dict, list, bool)):
-        return ""
-    return str(valeur).strip()
+def _texte(valeur: str | None) -> str:
+    return (valeur or "").strip()

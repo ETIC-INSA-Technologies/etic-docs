@@ -15,6 +15,7 @@ const ETUDE = {
   numero: "4117",
   hubspot_deal_id: "DEAL-CC",
   type_contrat: "CC",
+  type_contrat_libelle: "Convention cadre",
   convention_cadre_id: null,
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
@@ -33,11 +34,13 @@ const DOCUMENT = {
   type_code: "CE",
   etude_numero: "4117",
   transitions_possibles: ["envoye"],
+  statut_libelle: "Brouillon",
 } satisfies Document;
 
 const INCOHERENCE = {
   id: 7,
   nature: "numero_divergent",
+  nature_libelle: "Transaction renommée",
   hubspot_deal_id: "DEAL-0421",
   etude_id: 3,
   etude_numero: "0421",

@@ -11,16 +11,18 @@ from __future__ import annotations
 from typing import get_args
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
-from app.models import Incoherence
+from app.models import EvenementAudit, Incoherence
 from app.schemas.audit import TriAudit
 from app.schemas.document import TriDocuments
 from app.schemas.etude import TriEtudes
 from app.schemas.incoherence import TriIncoherences
 from app.services import audit, documents, etudes, incoherences
-from app.services.tri import motif_recherche
-from tests.aides import erreur
+from app.services.tri import motif_recherche, ordonner
+from tests.aides import erreur, requetes_sql
 
 
 def _numeros(reponse) -> list[str]:
@@ -223,3 +225,69 @@ def catalogue_tri(make_etude, make_type_document, make_document) -> None:
     make_document(etude=etude_a, type_document=convention)
     make_document(etude=etude_a, type_document=facture)
     make_document(etude=etude_b, type_document=convention)
+
+
+# --- Coût du tri et de la pagination ------------------------------------------------------
+
+
+def _order_by_postgresql(ordre) -> str:
+    """`ORDER BY` tel que PostgreSQL le recevrait — c'est lui qui choisit (ou non) l'index."""
+    return str(
+        select(EvenementAudit.id).order_by(*ordre).compile(dialect=postgresql.dialect())
+    ).split("ORDER BY", 1)[1]
+
+
+def test_nulls_last_seulement_la_ou_un_null_peut_survenir() -> None:
+    """`DESC NULLS LAST` n'est pas l'ordre inverse d'un B-tree : sur une colonne `NOT NULL`,
+    la clause ne change rien au résultat mais oblige PostgreSQL à trier toute la table."""
+    horodatage = _order_by_postgresql(
+        ordonner(audit.TRIS, tri="horodatage", sens="desc", departage=EvenementAudit.id)
+    )
+    acteur = _order_by_postgresql(
+        ordonner(audit.TRIS, tri="acteur_id", sens="asc", departage=EvenementAudit.id)
+    )
+    levee = _order_by_postgresql(
+        ordonner(incoherences.TRIS, tri="levee_at", sens="desc", departage=Incoherence.id)
+    )
+    par_etude = _order_by_postgresql(
+        ordonner(incoherences.TRIS, tri="etude_numero", sens="asc", departage=Incoherence.id)
+    )
+
+    assert "NULLS" not in horodatage
+    assert "horodatage DESC" in horodatage
+    assert "NULLS LAST" in acteur
+    assert "NULLS LAST" in levee
+    # Colonne `NOT NULL`, mais lue à travers une jointure externe : le `NULL` y est possible.
+    assert "NULLS LAST" in par_etude
+
+
+@pytest.mark.parametrize("tri", ["etude_numero", "type_code", "created_at"])
+def test_documents_une_seule_jointure_par_table(client, entetes_manage, catalogue_tri, tri) -> None:
+    """Le tri par libellé réutilise sa jointure pour charger la relation (`contains_eager`)
+    au lieu d'en poser une seconde, sous alias, sur la même table."""
+    with requetes_sql() as requetes:
+        reponse = client.get("/api/v1/documents", params={"tri": tri}, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert {item["etude_numero"] for item in reponse.json()["items"]} == {"0421", "0422"}
+    assert {item["type_code"] for item in reponse.json()["items"]} == {"CE", "FA"}
+    comptage, page = requetes
+    assert comptage.upper().startswith("SELECT COUNT(*)")
+    assert "JOIN" not in comptage.upper()
+    assert page.upper().count("JOIN ETUDES") == 1
+    assert page.upper().count("JOIN TYPES_DOCUMENT") == 1
+
+
+def test_export_une_seule_jointure_sur_les_etudes(client, entetes_manage, make_etude) -> None:
+    etude = make_etude()
+    ecriture = client.put(
+        f"/api/v1/etudes/{etude.id}/json", json={"payload": {}}, headers=entetes_manage
+    )
+    assert ecriture.status_code == 200, ecriture.text
+
+    with requetes_sql() as requetes:
+        reponse = client.get("/api/v1/etudes/export", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["nombre"] == 1
+    assert [requete.upper().count("JOIN ETUDES") for requete in requetes] == [1]

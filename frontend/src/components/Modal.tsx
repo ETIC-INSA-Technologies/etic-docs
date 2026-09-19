@@ -1,8 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { Button } from "./Button";
 
-export interface ModalProps {
-  ouvert: boolean;
+interface ModalProps {
   titre: string;
   description?: string;
   onFermer: () => void;
@@ -10,15 +9,24 @@ export interface ModalProps {
   actions?: ReactNode;
 }
 
-/** Boîte de dialogue maison — pas de bibliothèque de composants (parti pris
- *  repris d'ETIC Members). Ferme sur Échap et sur clic hors du panneau. */
-export function Modal({ ouvert, titre, description, onFermer, children, actions }: ModalProps) {
+/**
+ * Boîte de dialogue maison — pas de bibliothèque de composants (parti pris
+ * repris d'ETIC Members). Ferme sur Échap et sur clic hors du panneau.
+ *
+ * Elle est ouverte tant qu'elle est montée : l'appelant écrit
+ * `{ouvert && <MaModale key=… />}`, et chaque ouverture repart ainsi d'une saisie
+ * et d'une mutation neuves, sans remise à zéro manuelle.
+ */
+export function Modal({ titre, description, onFermer, children, actions }: ModalProps) {
   const panneau = useRef<HTMLDivElement>(null);
+  // `onFermer` est souvent une fonction fléchée neuve à chaque rendu : l'effet ne doit
+  // pas s'en nourrir, sinon il se rejouerait à chaque frappe et reprendrait le focus au
+  // champ en cours de saisie.
+  const fermer = useEffectEvent(() => onFermer());
 
   useEffect(() => {
-    if (!ouvert) return;
     function surTouche(evenement: KeyboardEvent) {
-      if (evenement.key === "Escape") onFermer();
+      if (evenement.key === "Escape") fermer();
     }
     document.addEventListener("keydown", surTouche);
     // Le fond ne doit pas défiler sous la boîte de dialogue.
@@ -29,9 +37,7 @@ export function Modal({ ouvert, titre, description, onFermer, children, actions 
       document.removeEventListener("keydown", surTouche);
       document.body.style.overflow = debordementInitial;
     };
-  }, [ouvert, onFermer]);
-
-  if (!ouvert) return null;
+  }, []);
 
   return (
     <div

@@ -7,6 +7,7 @@ court-circuiterait.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 import httpx
@@ -275,7 +276,11 @@ async def test_nfr06_defaillance_traduite_en_502_sans_fuite(route, regler_rejeu)
 
     assert erreur_api.code == "external_service_unavailable"
     assert erreur_api.http_status == 502
-    assert erreur_api.details == {"service": SERVICE, "reason": "http_500"}
+    assert erreur_api.details == {
+        "service": SERVICE,
+        "raison": "http_500",
+        "service_libelle": SERVICE,
+    }
     assert "sk-123" not in erreur_api.message
     assert "secret interne" not in str(erreur_api.details)
 
@@ -325,8 +330,8 @@ async def test_int01_lecture_de_la_transaction(respx_router: respx.MockRouter) -
         )
     )
 
-    async with HubSpotClient() as hubspot:
-        transaction = await hubspot.transaction("DEAL-1")
+    hubspot = HubSpotClient()
+    transaction = await hubspot.transaction("DEAL-1")
 
     assert transaction["properties"]["dealname"] == "0421 - Refonte"
     params = route.calls[0].request.url.params
@@ -338,7 +343,7 @@ async def test_int01_lecture_de_la_transaction(respx_router: respx.MockRouter) -
 async def test_int01_le_client_hubspot_reutilise_ses_connexions(
     respx_router: respx.MockRouter,
 ) -> None:
-    """Deux instances partagent un pool keep-alive, et fermer l'une ne ferme pas le pool.
+    """Deux instances partagent un pool keep-alive, qui leur survit.
 
     HubSpot est relu à chaque ouverture de la carte : un pool neuf par instance faisait payer
     une poignée de main TCP + TLS à chaque fois. Le jeton, lui, voyage avec chaque appel et
@@ -348,12 +353,12 @@ async def test_int01_le_client_hubspot_reutilise_ses_connexions(
         method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
     ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
 
-    async with HubSpotClient(token="jeton-a") as premier:
-        await premier.transaction("DEAL-1")
-        pool = premier._client
-    async with HubSpotClient(token="jeton-b") as second:
-        assert second._client is pool
-        await second.transaction("DEAL-1")
+    premier = HubSpotClient(token="jeton-a")
+    await premier.transaction("DEAL-1")
+    pool = premier._client
+    second = HubSpotClient(token="jeton-b")
+    assert second._client is pool
+    await second.transaction("DEAL-1")
 
     assert not pool.is_closed
     assert "Authorization" not in pool.headers
@@ -388,8 +393,8 @@ async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.M
         )
     )
 
-    async with HubSpotClient() as hubspot:
-        contacts = await hubspot.contacts_associes("DEAL-1")
+    hubspot = HubSpotClient()
+    contacts = await hubspot.contacts_associes("DEAL-1")
 
     assert len(contacts) == 1
     assert contacts[0].contact_id == "501"
@@ -406,8 +411,8 @@ async def test_int01_transaction_sans_entreprise_vaut_none(
         method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/companies"
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
-    async with HubSpotClient() as hubspot:
-        assert await hubspot.entreprise_associee("DEAL-1") is None
+    hubspot = HubSpotClient()
+    assert await hubspot.entreprise_associee("DEAL-1") is None
 
 
 async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter) -> None:
@@ -419,8 +424,8 @@ async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter
         method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
     ).mock(return_value=httpx.Response(200, json={"results": []}))
 
-    async with HubSpotClient() as hubspot:
-        await hubspot.contacts_associes("DEAL-1")
+    hubspot = HubSpotClient()
+    await hubspot.contacts_associes("DEAL-1")
 
     assert lecture_groupee.call_count == 1
     verbes = {appel.request.method for appel in respx_router.calls}
@@ -441,10 +446,58 @@ async def test_nfr07_les_post_de_lecture_hubspot_sont_rejoues(
         method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/search"
     ).mock(side_effect=[httpx.Response(503), httpx.Response(200, json={"results": []})])
 
-    async with HubSpotClient(token="jeton", base_url=BASE_HUBSPOT) as hubspot:
-        assert await hubspot.chercher_transactions(jeton_nom="3938", type_contrat="CC") == []
+    hubspot = HubSpotClient(token="jeton", base_url=BASE_HUBSPOT)
+    assert await hubspot.chercher_transactions(jeton_nom="3938", type_contrat="CC") == []
 
     assert recherche.call_count == 2
+
+
+async def test_nfr05_contacts_associes_sans_proprietes_en_un_seul_appel(
+    respx_router: respx.MockRouter,
+) -> None:
+    """`proprietes=()` : seuls les identifiants et libellés sont voulus (resynchronisation).
+
+    La lecture groupée coûtait un appel HubSpot de plus et lisait nom, e-mail et téléphone de
+    chaque contact sans en rien faire (NFR-05).
+    """
+    respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={"results": [{"toObjectId": 501, "associationTypes": [{"label": "payeur"}]}]},
+        )
+    )
+    lecture_groupee = respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+
+    hubspot = HubSpotClient()
+    contacts = await hubspot.contacts_associes("DEAL-1", proprietes=())
+
+    assert len(respx_router.calls) == 1
+    assert lecture_groupee.call_count == 0
+    assert [(c.contact_id, c.libelles, c.proprietes) for c in contacts] == [
+        ("501", ("payeur",), {})
+    ]
+
+
+async def test_nfr07_budget_de_rejeu_hubspot(respx_router: respx.MockRouter, regler_rejeu) -> None:
+    """Les lectures HubSpot bloquent une requête de la carte, qui abandonne à 15 s : leur rejeu
+    est borné par le même budget qu'ETIC Members. Un `Retry-After` qui le dépasse n'est pas
+    attendu — l'échec sort tout de suite, au lieu de laisser le backend écrire après que
+    l'utilisateur a vu une erreur."""
+    regler_rejeu(2)
+    route = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+    ).mock(return_value=httpx.Response(503, headers={"Retry-After": "30"}))
+
+    hubspot = HubSpotClient(token="jeton", base_url=BASE_HUBSPOT)
+    with pytest.raises(IntegrationError) as capture:
+        await hubspot.transaction("DEAL-1")
+
+    assert route.call_count == 1
+    assert (capture.value.service, capture.value.code) == ("hubspot", "http_503")
 
 
 # --- NFR-06 : une indisponibilité par service, au niveau du client -------------------------
@@ -464,9 +517,9 @@ async def test_nfr06_panne_hubspot_identifiee_par_son_service(
     regler_rejeu(0)
     respx_router.route(method="GET", host=HOTE_HUBSPOT).mock(return_value=httpx.Response(statut))
 
-    async with HubSpotClient(token="jeton", base_url=BASE_HUBSPOT) as hubspot:
-        with pytest.raises(IntegrationError) as capture:
-            await hubspot.transaction("DEAL-0421")
+    hubspot = HubSpotClient(token="jeton", base_url=BASE_HUBSPOT)
+    with pytest.raises(IntegrationError) as capture:
+        await hubspot.transaction("DEAL-0421")
 
     assert capture.value.service == "hubspot"
     assert capture.value.code == f"http_{statut}"
@@ -483,9 +536,9 @@ async def test_nfr06_panne_de_l_annuaire_identifiee_par_son_service(
     regler_rejeu(0)
     respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS).mock(return_value=httpx.Response(503))
 
-    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
-        with pytest.raises(IntegrationError) as capture:
-            await annuaire.officiers()
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    with pytest.raises(IntegrationError) as capture:
+        await annuaire.officiers()
 
     assert capture.value.service == "annuaire"
 
@@ -515,9 +568,9 @@ async def test_nfr06_une_reponse_d_annuaire_qui_n_est_pas_un_objet_est_une_defai
         return_value=httpx.Response(200, json=corps)
     )
 
-    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
-        with pytest.raises(IntegrationError) as capture:
-            await appel(annuaire)
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    with pytest.raises(IntegrationError) as capture:
+        await appel(annuaire)
 
     assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
 
@@ -537,18 +590,95 @@ async def test_une_page_de_membres_sans_liste_d_objets_est_une_defaillance(
         method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
     ).mock(return_value=httpx.Response(200, json={"items": items, "total": 1}))
 
-    async with AnnuaireClient(base_url=BASE_ETIC_MEMBERS) as annuaire:
-        with pytest.raises(IntegrationError) as capture:
-            await annuaire.membres()
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    with pytest.raises(IntegrationError) as capture:
+        await annuaire.membres()
 
     assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
 
 
-def test_nfr06_une_integration_error_non_traduite_sort_en_502(client, entetes_read) -> None:
+async def test_l_annuaire_reutilise_les_connexions_d_etic_members(
+    respx_router: respx.MockRouter,
+) -> None:
+    """Le rapprochement de compte ne rouvre pas de connexion TLS : l'annuaire partage le pool
+    du SSO. Les identifiants d'application voyagent avec chaque appel, jamais dans le pool."""
+    from app.auth.etic_members import EN_TETE_SECRET_APPLICATION
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from app.integrations.base import client_http_partage
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    route = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
+    ).mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
+
+    premier = AnnuaireClient(base_url=BASE_ETIC_MEMBERS, secret_application="s-a")
+    await premier.membres()
+    second = AnnuaireClient(base_url=BASE_ETIC_MEMBERS, secret_application="s-b")
+    await second.membres()
+
+    pool = client_http_partage(BASE_ETIC_MEMBERS)
+    assert premier._client is pool
+    assert second._client is pool
+    assert not pool.is_closed
+    assert EN_TETE_SECRET_APPLICATION not in pool.headers
+    assert [appel.request.headers[EN_TETE_SECRET_APPLICATION] for appel in route.calls] == [
+        "s-a",
+        "s-b",
+    ]
+
+
+async def test_nfr07_budget_de_rejeu_annuaire(respx_router: respx.MockRouter, regler_rejeu) -> None:
+    """Le rapprochement de compte interroge l'annuaire pendant une requête de la carte : son
+    rejeu est borné par le même budget que HubSpot et le SSO. Un `Retry-After` qui le dépasse
+    n'est pas attendu — la carte voit l'indisponibilité avant d'abandonner d'elle-même."""
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(2)
+    route = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
+    ).mock(return_value=httpx.Response(429, headers={"Retry-After": "30"}))
+
+    with pytest.raises(IntegrationError) as capture:
+        await AnnuaireClient(base_url=BASE_ETIC_MEMBERS).chercher_par_hubspot_id("HS-42")
+
+    assert route.call_count == 1
+    assert (capture.value.service, capture.value.code) == ("annuaire", "http_429")
+
+
+async def test_un_refus_de_configuration_de_l_annuaire_est_journalise_precisement(
+    respx_router: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Un `403` d'annuaire sort en `502` générique : le diagnostic (scope manquant) n'existe que
+    dans le journal, qui ne cite ni la requête ni la réponse."""
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/members"
+    ).mock(return_value=httpx.Response(403, json={"error": {"code": "forbidden"}}))
+
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    with (
+        caplog.at_level("ERROR", logger="app.integrations.annuaire"),
+        pytest.raises(IntegrationError) as capture,
+    ):
+        await annuaire.chercher_par_email("clara.dupont@etic-insa.com")
+
+    (ligne,) = [r for r in caplog.records if r.getMessage() == "annuaire.refus_de_configuration"]
+    assert "scope annuaire manquant" in ligne.detail
+    assert ligne.detail == capture.value.message
+    assert "clara" not in ligne.detail
+
+
+def test_nfr06_une_integration_error_non_traduite_sort_en_502(
+    client, entetes_read, caplog: pytest.LogCaptureFixture
+) -> None:
     """Filet global : tout appel sortant ajouté plus tard est `502` par défaut, pas `500`.
 
     Sans handler, la traduction dépendait de chaque appelant — et un seul la faisait. Le
-    handler est vérifié ici sur une route réelle, en faisant échouer son appel externe.
+    handler est vérifié ici sur une route réelle, en faisant échouer son appel externe. Le
+    message de l'erreur, tu à l'utilisateur, reste lisible dans le journal.
     """
     from app.integrations.base import SERVICE_HUBSPOT
     from app.main import create_app
@@ -559,11 +689,27 @@ def test_nfr06_une_integration_error_non_traduite_sort_en_502(client, entetes_re
     async def _essai() -> None:  # pragma: no cover - invoquée par le client de test
         raise IntegrationError(SERVICE_HUBSPOT, "http_500", "panne simulée")
 
-    with TestClient(application, raise_server_exceptions=False) as testeur:
-        reponse = testeur.get("/essai-integration")
+    # `create_app()` reconfigure la journalisation et retire de la racine le handler de `caplog` :
+    # il est rebranché sur le logger du handler, le temps du test.
+    journal = logging.getLogger("app.main")
+    journal.addHandler(caplog.handler)
+    try:
+        with (
+            caplog.at_level(logging.ERROR, logger="app.main"),
+            TestClient(application, raise_server_exceptions=False) as testeur,
+        ):
+            reponse = testeur.get("/essai-integration")
+    finally:
+        journal.removeHandler(caplog.handler)
 
     assert reponse.status_code == 502, reponse.text
+    (ligne,) = [r for r in caplog.records if r.getMessage() == "integration_error_non_traduite"]
+    assert ligne.detail == "panne simulée"
     corps = reponse.json()["error"]
     assert corps["code"] == "external_service_unavailable"
-    assert corps["details"] == {"service": "hubspot", "reason": "http_500"}
+    assert corps["details"] == {
+        "service": "hubspot",
+        "raison": "http_500",
+        "service_libelle": "HubSpot",
+    }
     assert "panne simulée" not in corps["message"]

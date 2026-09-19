@@ -1,22 +1,22 @@
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
-import { Table, Td, Th, Tr } from "../components/Table";
-import { useColonnes } from "../hooks/useColonnes";
+import { Table, Td, Tr } from "../components/Table";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useIncoherences } from "../hooks/useIncoherences";
-import { useParametresListe } from "../hooks/useParametresListe";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
+import { libelleEtude } from "../lib/etudes";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
-import { libelleNatureIncoherence } from "../lib/libelles";
-import type { FiltresIncoherences } from "../api/incoherences";
-import type { Incoherence, TriIncoherences } from "../types/api";
+import type { Incoherence, ParamsIncoherences, TriIncoherences } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriIncoherences[] = [
@@ -27,16 +27,8 @@ const CLES_TRI: readonly TriIncoherences[] = [
   "levee_at",
 ];
 
-/** Une colonne facultative — la nature, elle, est toujours là. */
-interface Colonne {
-  cle: string;
-  libelle: string;
-  tri?: TriIncoherences;
-  rendu: (incoherence: Incoherence) => ReactNode;
-  classe?: string;
-}
-
-const COLONNES: Colonne[] = [
+/** Colonnes facultatives — la nature, elle, est toujours là. */
+const COLONNES: Colonne<Incoherence, TriIncoherences>[] = [
   {
     cle: "etude",
     libelle: "Étude",
@@ -44,7 +36,7 @@ const COLONNES: Colonne[] = [
     rendu: (incoherence) =>
       incoherence.etude_id ? (
         <Link to={`/etudes/${incoherence.etude_id}`}>
-          {incoherence.etude_numero ?? `#${incoherence.etude_id}`}
+          {libelleEtude(incoherence.etude_numero, incoherence.etude_id)}
         </Link>
       ) : (
         <span className="text-muted">—</span>
@@ -92,8 +84,6 @@ const COLONNES: Colonne[] = [
   },
 ];
 
-const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
-const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 const VISIBLES_PAR_DEFAUT = ["etude", "hubspot_deal_id", "message", "detectee_at", "etat"];
 
 /**
@@ -111,7 +101,7 @@ export function IncoherencesPage() {
   const naviguer = useNavigate();
   const toutes = liste.params.get("toutes") === "1";
 
-  const filtres: FiltresIncoherences = {
+  const filtres: ParamsIncoherences = {
     ouvertes_seulement: !toutes,
     tri: liste.tri,
     sens: liste.sens,
@@ -119,16 +109,9 @@ export function IncoherencesPage() {
     offset: liste.offset,
   };
   const incoherences = useIncoherences(filtres);
+  useRecadrerPage(liste, incoherences.isPlaceholderData ? undefined : incoherences.data);
 
-  const { preferences, basculer, reordonner } = useColonnes(
-    "incoherences",
-    TOUTES_CLES,
-    VISIBLES_PAR_DEFAUT,
-  );
-  const colonnesActives = preferences.ordre
-    .filter((cle) => preferences.visibles.includes(cle))
-    .map((cle) => COLONNE_PAR_CLE.get(cle))
-    .filter((colonne): colonne is Colonne => colonne !== undefined);
+  const { colonnesActives, selecteur } = useColonnes("incoherences", COLONNES, VISIBLES_PAR_DEFAUT);
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, incoherence: Incoherence) {
     if (!incoherence.etude_id || !estActivationLigne(evenement)) return;
@@ -159,13 +142,7 @@ export function IncoherencesPage() {
           </label>
         }
       >
-        <SelecteurColonnes
-          ordre={preferences.ordre}
-          visibles={preferences.visibles}
-          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
-          onBasculer={basculer}
-          onReordonner={reordonner}
-        />
+        <SelecteurColonnes {...selecteur} />
       </OutilsListe>
 
       <Card>
@@ -182,19 +159,7 @@ export function IncoherencesPage() {
             <thead>
               <tr>
                 <EnTeteTriable libelle="Nature" cle="nature" etat={liste} onTrier={liste.trierPar} />
-                {colonnesActives.map((colonne) =>
-                  colonne.tri ? (
-                    <EnTeteTriable
-                      key={colonne.cle}
-                      libelle={colonne.libelle}
-                      cle={colonne.tri}
-                      etat={liste}
-                      onTrier={liste.trierPar}
-                    />
-                  ) : (
-                    <Th key={colonne.cle}>{colonne.libelle}</Th>
-                  ),
-                )}
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
               </tr>
             </thead>
             <tbody>
@@ -208,13 +173,9 @@ export function IncoherencesPage() {
                   }
                 >
                   <Td className="font-medium text-ink">
-                    {libelleNatureIncoherence(incoherence.nature)}
+                    {incoherence.nature_libelle}
                   </Td>
-                  {colonnesActives.map((colonne) => (
-                    <Td key={colonne.cle} className={colonne.classe}>
-                      {colonne.rendu(incoherence)}
-                    </Td>
-                  ))}
+                  <CellulesColonnes colonnes={colonnesActives} ligne={incoherence} />
                 </Tr>
               ))}
             </tbody>

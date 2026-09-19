@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getMe, postLogout } from "../api/auth";
 import { ApiError, EVENEMENT_NON_AUTHENTIFIE } from "../api/client";
@@ -34,26 +34,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     retry: false,
-    staleTime: 30_000,
   });
 
   const me = requete.data ?? null;
 
   // Un 401 sur N'IMPORTE QUELLE requête ramène vers /login. Le client HTTP
   // émet l'événement sans connaître le routeur ; la traduction en navigation
-  // se fait ici, en un seul endroit.
+  // se fait ici, en un seul endroit. La page courante est lue au moment du 401 :
+  // l'écouteur, lui, n'est pas réabonné à chaque navigation.
+  const surNonAuthentifie = useEffectEvent(() => {
+    queryClient.setQueryData(CLE_ME, null);
+    if (location.pathname === "/login") return;
+    navigate("/login", {
+      replace: true,
+      state: { retour: `${location.pathname}${location.search}` },
+    });
+  });
   useEffect(() => {
-    function surNonAuthentifie() {
-      queryClient.setQueryData(CLE_ME, null);
-      if (location.pathname === "/login") return;
-      navigate("/login", {
-        replace: true,
-        state: { retour: `${location.pathname}${location.search}` },
-      });
-    }
-    globalThis.addEventListener(EVENEMENT_NON_AUTHENTIFIE, surNonAuthentifie);
-    return () => globalThis.removeEventListener(EVENEMENT_NON_AUTHENTIFIE, surNonAuthentifie);
-  }, [navigate, queryClient, location.pathname, location.search]);
+    const ecouteur = () => surNonAuthentifie();
+    globalThis.addEventListener(EVENEMENT_NON_AUTHENTIFIE, ecouteur);
+    return () => globalThis.removeEventListener(EVENEMENT_NON_AUTHENTIFIE, ecouteur);
+  }, []);
 
   const deconnexion = useMutation({
     mutationFn: postLogout,
@@ -66,9 +67,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
   });
 
+  // `mutateAsync` est stable, l'objet de la mutation ne l'est pas : en dépendre
+  // recalculerait le contexte — et re-rendrait tous ses consommateurs — à chaque rendu.
+  const deconnecter = deconnexion.mutateAsync;
   const logout = useCallback(async () => {
-    await deconnexion.mutateAsync().catch(() => undefined);
-  }, [deconnexion]);
+    await deconnecter().catch(() => undefined);
+  }, [deconnecter]);
 
   const rafraichir = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: CLE_ME });
@@ -79,7 +83,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       me,
       chargement: requete.isPending,
       erreur: requete.error ?? null,
-      estAuthentifie: me !== null,
       isSuperadmin: me?.is_superadmin ?? false,
       peutAdministrer: peutAdministrer(me),
       logout,

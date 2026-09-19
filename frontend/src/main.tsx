@@ -1,8 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { RouterProvider } from "react-router-dom";
+import { RouterProvider, createBrowserRouter } from "react-router-dom";
 import "./index.css";
-import { router } from "./router";
+import { routes } from "./router";
+
+const router = createBrowserRouter(routes);
 
 const racine = document.getElementById("root");
 if (!racine) throw new Error("Élément #root introuvable dans index.html.");

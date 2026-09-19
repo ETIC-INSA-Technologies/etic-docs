@@ -2,7 +2,7 @@
 
 Décision §15.6 : une étude est créée **à l'unité**, depuis la carte HubSpot par un utilisateur
 `eticdocs.write`, ou depuis l'admin par un utilisateur `eticdocs.manage`. La création automatique
-à la détection d'une transaction relève du Lot 2.
+à la détection d'une transaction relève du Lot 3 (§3.4).
 
 Séquence d'une création, dans cet ordre — tout ce qui peut la refuser passe **avant** la moindre
 écriture :
@@ -23,6 +23,9 @@ Séquence d'une création, dans cet ordre — tout ce qui peut la refuser passe 
 
 Une panne HubSpot à n'importe quelle étape annule tout : il ne reste ni étude sans JSON, ni CC
 créée pour un BC qui ne l'est pas.
+
+Seuls les appels à HubSpot sont attendus sur la boucle d'événements : chaque étape base —
+SQLAlchemy est synchrone — passe par `run_in_threadpool`.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import logging
 from typing import Any
 
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.constants import TYPE_CONTRAT_CC
@@ -44,11 +48,7 @@ from app.core.errors import (
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude
 from app.services import audit, etudes, etudes_json, incoherences
-from app.services.numero_etude import (
-    PROPRIETE_TYPE_CONTRAT,
-    IdentifiantEtude,
-    deriver_identifiant,
-)
+from app.services.numero_etude import PROPRIETE_TYPE_CONTRAT, IdentifiantEtude
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def _journaliser_refus(
     )
 
 
-async def _inserer(
+def _inserer(
     db: Session,
     *,
     identifiant: IdentifiantEtude,
@@ -171,7 +171,9 @@ async def convention_cadre(
     Partagée avec l'alignement d'une étude devenue bon de commande
     (`services/alignement_hubspot.py`).
     """
-    existante = etudes.chercher_par_numero(db, identifiant.numero_convention)
+    existante = await run_in_threadpool(
+        etudes.chercher_par_numero, db, identifiant.numero_convention
+    )
     if existante is not None:
         if existante.type_contrat != TYPE_CONTRAT_CC:
             raise _convention_introuvable(identifiant, "type_incompatible", etude_id=existante.id)
@@ -184,11 +186,8 @@ async def convention_cadre(
     # transaction dont le nom et le type **dérivent exactement** l'identifiant de la CC.
     candidates: list[dict[str, Any]] = []
     for objet in resultats:
-        proprietes = etudes.proprietes_transaction(objet)
         try:
-            derive = deriver_identifiant(
-                proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-            )
+            derive = etudes.identifiant_transaction(objet)
         except AppError:
             continue
         if (
@@ -207,24 +206,12 @@ async def convention_cadre(
         )
 
     transaction_cc = candidates[0]
-    deal_cc = str(transaction_cc.get("id"))
-    if etudes.chercher_par_deal(db, deal_cc) is not None:
-        raise _convention_introuvable(
-            identifiant, "transaction_deja_rattachee", hubspot_deal_id=deal_cc
-        )
-
-    identifiant_cc = IdentifiantEtude(
-        numero=identifiant.numero_convention,
-        type_contrat=TYPE_CONTRAT_CC,
-        numero_convention=identifiant.numero_convention,
-    )
-    convention = await _inserer(
+    convention = await run_in_threadpool(
+        _inserer_convention,
         db,
-        identifiant=identifiant_cc,
-        hubspot_deal_id=deal_cc,
-        convention_cadre=None,
+        identifiant=identifiant,
+        hubspot_deal_id=str(transaction_cc.get("id")),
         principal=principal,
-        automatique=True,
         request=request,
     )
     await etudes_json.resynchroniser(
@@ -238,6 +225,58 @@ async def convention_cadre(
     return convention
 
 
+def _inserer_convention(
+    db: Session,
+    *,
+    identifiant: IdentifiantEtude,
+    hubspot_deal_id: str,
+    principal: Principal,
+    request: Any,
+) -> Etude:
+    """Insère la convention cadre trouvée dans HubSpot, si sa transaction n'a pas déjà d'étude."""
+    if etudes.chercher_par_deal(db, hubspot_deal_id) is not None:
+        raise _convention_introuvable(
+            identifiant, "transaction_deja_rattachee", hubspot_deal_id=hubspot_deal_id
+        )
+    identifiant_cc = IdentifiantEtude(
+        numero=identifiant.numero_convention,
+        type_contrat=TYPE_CONTRAT_CC,
+        numero_convention=identifiant.numero_convention,
+    )
+    return _inserer(
+        db,
+        identifiant=identifiant_cc,
+        hubspot_deal_id=hubspot_deal_id,
+        convention_cadre=None,
+        principal=principal,
+        automatique=True,
+        request=request,
+    )
+
+
+def _consigner_doublon(
+    db: Session,
+    *,
+    hubspot_deal_id: str,
+    objet: dict[str, Any],
+    identifiant: IdentifiantEtude,
+    request: Any,
+) -> incoherences.Constat | None:
+    """Identifiant déjà pris par l'étude d'une autre transaction : le constat est validé, pour
+    survivre au refus qui suit (`incoherences.consigner_avant_refus`), et rendu."""
+    doublon = etudes.constat_doublon(db, hubspot_deal_id, objet, identifiant=identifiant)
+    if doublon is not None:
+        # Aucune écriture n'a eu lieu : le constat peut être validé avant le refus.
+        incoherences.consigner_avant_refus(
+            db,
+            hubspot_deal_id=hubspot_deal_id,
+            natures_verifiees=incoherences.NATURES_SANS_ETUDE,
+            constats=[doublon],
+            request=request,
+        )
+    return doublon
+
+
 async def creer(
     db: Session,
     *,
@@ -247,81 +286,67 @@ async def creer(
     request: Any = None,
 ) -> Etude:
     """Crée l'étude d'une transaction HubSpot (§5.1.1). Voir la docstring du module."""
-    existante = etudes.chercher_par_deal(db, hubspot_deal_id)
+    existante = await run_in_threadpool(etudes.chercher_par_deal, db, hubspot_deal_id)
     if existante is not None:
         raise deja_creee(existante)
 
     client = hubspot or HubSpotClient()
+    objet = await etudes.lire_transaction(client, hubspot_deal_id)
     try:
-        objet = await etudes.lire_transaction(client, hubspot_deal_id)
-        proprietes = etudes.proprietes_transaction(objet)
+        identifiant = etudes.identifiant_transaction(objet)
+    except AppError as erreur:
+        _journaliser_refus(principal, hubspot_deal_id, erreur, etudes.proprietes_transaction(objet))
+        raise
 
-        try:
-            identifiant = deriver_identifiant(
-                proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-            )
-        except AppError as erreur:
-            _journaliser_refus(principal, hubspot_deal_id, erreur, proprietes)
-            raise
+    doublon = await run_in_threadpool(
+        _consigner_doublon,
+        db,
+        hubspot_deal_id=hubspot_deal_id,
+        objet=objet,
+        identifiant=identifiant,
+        request=request,
+    )
+    if doublon is not None:
+        erreur = AppError(
+            CODE_STUDY_IDENTIFIER_TAKEN,
+            f"L'identifiant {identifiant.numero} est déjà attribué à l'étude d'une autre "
+            "transaction. Corrigez le nom de l'une des deux transactions dans HubSpot ; "
+            "l'écart est signalé dans l'écran des incohérences.",
+            409,
+            details={
+                "numero": identifiant.numero,
+                "etude_id": doublon.etude_id,
+            },
+        )
+        _journaliser_refus(principal, hubspot_deal_id, erreur, etudes.proprietes_transaction(objet))
+        raise erreur
+    convention = (
+        await convention_cadre(
+            db, client, identifiant=identifiant, principal=principal, request=request
+        )
+        if identifiant.est_bc
+        else None
+    )
 
-        doublon = etudes.constat_doublon(db, hubspot_deal_id, objet)
-        if doublon is not None:
-            # Aucune écriture n'a eu lieu : le constat peut être validé avant le refus.
-            incoherences.consigner_avant_refus(
-                db,
-                hubspot_deal_id=hubspot_deal_id,
-                natures_verifiees=incoherences.NATURES_SANS_ETUDE,
-                constats=[doublon],
-                request=request,
-            )
-            erreur = AppError(
-                CODE_STUDY_IDENTIFIER_TAKEN,
-                f"L'identifiant {identifiant.numero} est déjà attribué à l'étude d'une autre "
-                "transaction. Corrigez le nom de l'une des deux transactions dans HubSpot ; "
-                "l'écart est signalé dans l'écran des incohérences.",
-                409,
-                details={
-                    "numero": identifiant.numero,
-                    "etude_id": doublon.etude_id,
-                },
-            )
-            _journaliser_refus(principal, hubspot_deal_id, erreur, proprietes)
-            raise erreur
-        # Plus de doublon : un signalement resté ouvert pour cette transaction est levé.
-        incoherences.synchroniser(
-            db,
-            hubspot_deal_id=hubspot_deal_id,
-            natures_verifiees=incoherences.NATURES_SANS_ETUDE,
-            constats=[],
-            request=request,
-        )
-
-        convention = (
-            await convention_cadre(
-                db, client, identifiant=identifiant, principal=principal, request=request
-            )
-            if identifiant.est_bc
-            else None
-        )
-
-        etude = await _inserer(
-            db,
-            identifiant=identifiant,
-            hubspot_deal_id=hubspot_deal_id,
-            convention_cadre=convention,
-            principal=principal,
-            automatique=False,
-            request=request,
-        )
-        await etudes_json.resynchroniser(
-            db,
-            etude_id=etude.id,
-            principal=principal,
-            hubspot=client,
-            transaction=objet,
-            request=request,
-        )
-    finally:
-        if hubspot is None:
-            await client.aclose()
+    etude = await run_in_threadpool(
+        _inserer,
+        db,
+        identifiant=identifiant,
+        hubspot_deal_id=hubspot_deal_id,
+        convention_cadre=convention,
+        principal=principal,
+        automatique=False,
+        request=request,
+    )
+    # Plus de doublon : un signalement resté ouvert pour cette transaction est levé par la
+    # resynchronisation, dans la même lecture que ses propres vérifications.
+    await etudes_json.resynchroniser(
+        db,
+        etude_id=etude.id,
+        principal=principal,
+        hubspot=client,
+        transaction=objet,
+        natures_levees=incoherences.NATURES_SANS_ETUDE,
+        request=request,
+    )
     return etude

@@ -57,7 +57,6 @@ packages = ["app"]
 line-length = 100
 target-version = "py312"
 src = ["."]
-extend-exclude = [".venv", "venv", "__pycache__"]
 
 [tool.ruff.lint]
 select = [
@@ -117,7 +116,6 @@ extend-immutable-calls = [
 # pour pep8-naming, mais impose par la convention de numerotation lisible (ARCHITECTURE.md §4).
 "alembic/versions/*" = ["N999", "E501"]
 "alembic/env.py" = ["E402"]
-"tests/*" = ["S101"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -136,6 +134,3 @@ pythonpath = ["."]
 # Les clients d'integration sont asynchrones : « auto » evite un decorateur par test.
 asyncio_mode = "auto"
 addopts = "-q --strict-markers"
-markers = [
-  "integration: test necessitant un service externe reel (exclu de la CI)",
-]

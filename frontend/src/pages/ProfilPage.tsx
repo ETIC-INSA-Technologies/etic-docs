@@ -1,5 +1,5 @@
 import { useAuth } from "../auth/context";
-import { nomAffichage } from "../auth/nomAffichage";
+import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
 import {
   PERMISSION_MANAGE,
   PERMISSION_READ,
@@ -23,6 +23,7 @@ const PREFIXE_DROITS = "eticdocs.";
 export function ProfilPage() {
   const { me, logout } = useAuth();
   const libelle = nomAffichage(me);
+  const email = emailDistinct(me);
   const droits = (me?.permissions ?? []).filter((code) => code.startsWith(PREFIXE_DROITS));
   const lecteur = hasPermission(me, PERMISSION_READ);
   const utilisateur = hasPermission(me, PERMISSION_WRITE);
@@ -37,10 +38,7 @@ export function ProfilPage() {
 
         <div className="mt-6">
           <p className="font-medium break-words text-ink">{libelle}</p>
-          {/* L'e-mail n'est rappelé que s'il n'est pas déjà le libellé. */}
-          {me?.email && me.email !== libelle && (
-            <p className="mt-0.5 text-sm break-words text-muted">{me.email}</p>
-          )}
+          {email && <p className="mt-0.5 text-sm break-words text-muted">{email}</p>}
         </div>
 
         <div className="mt-4">

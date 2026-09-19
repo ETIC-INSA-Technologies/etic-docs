@@ -381,9 +381,9 @@ def test_met07_dates_persistees_en_iso_lexicographique() -> None:
 
 
 def test_les_blocs_detenus_par_hubspot_ne_s_editent_pas(client, entetes_manage, make_etude) -> None:
-    """§15.5 : `transaction` et `dates` viennent de HubSpot. Une édition les laisse en place
+    """§5.4 : `transaction` et `dates` viennent de HubSpot. Une édition les laisse en place
     (vides tant qu'aucune synchronisation n'a eu lieu) — sinon la resynchronisation suivante
-    effacerait la saisie sans prévenir."""
+    effacerait la saisie sans prévenir. TODO(Lot 2 — MET-17, §5.4) : édition libre."""
     etude = make_etude()
 
     reponse = _mettre(
@@ -470,11 +470,11 @@ def test_met12_export_porte_la_version_de_chaque_etude(client, entetes_manage, m
     assert {e["schema_version"] for e in charge["etudes"]} == {SCHEMA_VERSION_COURANTE}
 
 
-# --- MET-10 : fraîcheur périmée, MET-06 : champ calculé de type invalide -----------------
+# --- MET-08 : fraîcheur périmée, MET-06 : champ calculé de type invalide -----------------
 
 
 def test_met10_un_json_perime_est_signale(client, entetes_manage, make_etude, db) -> None:
-    """MET-10 : le contrôle de fraîcheur doit savoir dire « périmé », pas seulement « à jour ».
+    """MET-08 : le contrôle de fraîcheur doit savoir dire « périmé », pas seulement « à jour ».
 
     Toutes les assertions existantes portaient sur `perimee is False` : un seuil inversé, ou un
     calcul d'âge toujours nul, aurait passé la suite sans être vu.

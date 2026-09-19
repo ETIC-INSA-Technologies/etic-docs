@@ -34,19 +34,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
 from app.models import Etude, Incoherence
+from app.schemas.incoherence import IncoherenceOut
 from app.services import audit
-from app.services.numero_etude import LIBELLES_TYPE_CONTRAT, Ecart
-from app.services.tri import ordonner
+from app.services.numero_etude import Ecart
+from app.services.tri import jointure_externe, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +97,7 @@ def ouvertes_pour_transaction(db: Session, hubspot_deal_id: str) -> Sequence[Inc
 TRIS: dict[str, tuple[Any, ...]] = {
     "detectee_at": (Incoherence.detectee_at,),
     "nature": (Incoherence.nature, Incoherence.detectee_at),
-    "etude_numero": (Etude.numero,),
+    "etude_numero": (jointure_externe(Etude.numero),),
     "hubspot_deal_id": (Incoherence.hubspot_deal_id,),
     "levee_at": (Incoherence.levee_at,),
 }
@@ -120,19 +122,20 @@ def lister(
         requete = requete.where(Incoherence.etude_id == etude_id)
     if hubspot_deal_id:
         requete = requete.where(Incoherence.hubspot_deal_id == hubspot_deal_id)
-    total = db.scalar(select(func.count()).select_from(requete.subquery()))
-    if tri == "etude_numero":
-        requete = requete.outerjoin(Etude, Etude.id == Incoherence.etude_id)
-    lignes = (
-        db.execute(
-            requete.order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Incoherence.id))
-            .limit(limit)
-            .offset(offset)
-        )
-        .scalars()
-        .all()
+
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=Incoherence.id),
+        limit=limit,
+        offset=offset,
+        affichage=_joindre_etude if tri == "etude_numero" else None,
     )
-    return lignes, int(total or 0)
+
+
+def _joindre_etude(requete: Select[Any]) -> Select[Any]:
+    """Jointure **externe** du tri par étude : une incohérence sans étude reste listée."""
+    return requete.outerjoin(Etude, Etude.id == Incoherence.etude_id)
 
 
 def message(incoherence: Incoherence) -> str:
@@ -172,8 +175,8 @@ def message(incoherence: Incoherence) -> str:
             "Si HubSpot est juste, renumérotez l'étude depuis la carte HubSpot ; sinon, corrigez "
             "le nom de la transaction dans HubSpot."
         )
-    type_hubspot = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
-    type_en_base = LIBELLES_TYPE_CONTRAT.get(str(details.get("type_en_base")), "?")
+    type_hubspot = libelles.TYPES_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
+    type_en_base = libelles.TYPES_CONTRAT.get(str(details.get("type_en_base")), "?")
     if details.get("raison"):
         return (
             f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) est absent ou "
@@ -185,6 +188,31 @@ def message(incoherence: Incoherence) -> str:
         f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
         "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
     )
+
+
+def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:
+    """Sérialisation, numéro d'étude résolu en **une** requête pour toute la liste."""
+    ids = {ligne.etude_id for ligne in lignes if ligne.etude_id is not None}
+    numeros = (
+        dict(db.execute(select(Etude.id, Etude.numero).where(Etude.id.in_(ids))).all())
+        if ids
+        else {}
+    )
+    return [
+        IncoherenceOut(
+            id=ligne.id,
+            nature=ligne.nature,  # type: ignore[arg-type]
+            hubspot_deal_id=ligne.hubspot_deal_id,
+            etude_id=ligne.etude_id,
+            etude_numero=numeros.get(ligne.etude_id),
+            message=message(ligne),
+            details=dict(ligne.details or {}),
+            detectee_at=ligne.detectee_at,
+            verifiee_at=ligne.verifiee_at,
+            levee_at=ligne.levee_at,
+        )
+        for ligne in lignes
+    ]
 
 
 # --- Écriture ---------------------------------------------------------------------------

@@ -22,8 +22,8 @@ et `ck_%(table_name)s_%(constraint_name)s` produirait `ck_etudes_ck_etudes_numer
 
 Les listes de valeurs des `CHECK` sont écrites **en dur** ici, et non importées de
 `app.core.constants` : une migration est un instantané figé de l'histoire du schéma, elle
-ne doit pas changer de sens quand le code évolue. Étendre une liste (par exemple le statut
-des documents importés, §15.3) se fait par une nouvelle migration du `CHECK`.
+ne doit pas changer de sens quand le code évolue. Étendre une liste (par exemple un
+nouveau statut de document, DATA-03) se fait par une nouvelle migration du `CHECK`.
 """
 
 from __future__ import annotations

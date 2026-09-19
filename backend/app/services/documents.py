@@ -13,17 +13,19 @@ from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
-from sqlalchemy import Select, func, select, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import Select, select, update
+from sqlalchemy.orm import Session, contains_eager, joinedload
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, invalid_request, not_found
 from app.integrations.base import IntegrationError
-from app.integrations.drive import DriveClient, client_drive_partage
+from app.integrations.drive import DriveClient, FichierDrive, client_drive_partage
 from app.integrations.drive import lien_fichier as drive_lien_fichier
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, TypeDocument
+from app.schemas.document import DocumentGestionOut
 from app.services import (
     audit,
     etudes,
@@ -32,17 +34,15 @@ from app.services import (
     statuts_document,
     types_document,
 )
-from app.services.tri import motif_recherche, ordonner
+from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
 #: Clé du paramètre applicatif portant le statut attribué aux documents importés (ADM-04).
 #:
-#: TODO(Lot 1 — ADM-02, §15.3) : le statut à l'import n'est pas tranché — statut dédié
-#: `importe`, ou réutilisation de `brouillon`/`signe` selon la nature déclarée ; voir
-#: CAHIER_DES_CHARGES.md §15. En attendant l'arbitrage, la valeur est **paramétrable** au
-#: lieu d'être devinée : l'association la règle depuis l'écran Paramètres, et le jour où la
-#: question est tranchée, la décision remplace le paramètre sans migration de schéma.
+#: TODO(Lot 2 — ADM-02, §8.2) : le statut sera choisi obligatoirement à l'import, sans
+#: présélection, et ce paramètre disparaîtra. D'ici là, la valeur est **paramétrable** au lieu
+#: d'être devinée : l'association la règle depuis l'écran Paramètres.
 #: Déclarée dans `services/parametres.py`, qui en valide la valeur à l'écriture.
 CLE_STATUT_IMPORT: Final[str] = parametres.CLE_STATUT_IMPORT
 
@@ -103,6 +103,29 @@ def lien_drive(drive_file_id: str) -> str:
     return drive_lien_fichier(str(drive_file_id))
 
 
+def document_gestion_out(document: Document) -> DocumentGestionOut:
+    """Un document tel que le sert l'admin — une seule validation par ligne.
+
+    Colonnes servies, et ce que l'affichage en déduit : lien Drive, code du type et numéro
+    d'étude (ADM-01), lus sur les relations chargées avec la liste ; statuts atteignables
+    depuis le sien (DATA-03), pour ne proposer que des transitions admissibles.
+    """
+    return DocumentGestionOut(
+        id=document.id,
+        etude_id=document.etude_id,
+        type_document_id=document.type_document_id,
+        drive_file_id=document.drive_file_id,
+        nom_fichier=document.nom_fichier,
+        statut=document.statut,  # type: ignore[arg-type]
+        created_at=document.created_at,
+        updated_at=document.updated_at,
+        lien_drive=lien_drive(document.drive_file_id),
+        type_code=document.type_document.code,
+        etude_numero=document.etude.numero,
+        transitions_possibles=list(statuts_document.transitions_possibles(document.statut)),
+    )
+
+
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.document.TriDocuments`. Les deux
 #: clés dénormalisées trient sur la table jointe (voir `_JOINTURES_TRI`).
 TRIS: Final[dict[str, tuple[Any, ...]]] = {
@@ -114,13 +137,34 @@ TRIS: Final[dict[str, tuple[Any, ...]]] = {
     "updated_at": (Document.updated_at,),
 }
 
+#: Relations affichées sur chaque ligne (numéro d'étude, code du type) : chargées avec la page,
+#: sans quoi 50 documents déclencheraient 100 requêtes de plus.
+_RELATIONS_AFFICHEES: Final[tuple[Any, ...]] = (Document.etude, Document.type_document)
+
 #: Relation à joindre pour trier sur un libellé affiché plutôt que sur une clé technique.
-#: `joinedload` (chargement) et `join` (tri) sont deux choses : le premier pose un alias
-#: que `ORDER BY` ne voit pas.
 _JOINTURES_TRI: Final[dict[str, Any]] = {
     "etude_numero": Document.etude,
     "type_code": Document.type_document,
 }
+
+
+def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
+    """Charge les relations affichées, en réutilisant la jointure du tri quand il y en a une.
+
+    Trier sur un libellé exige une vraie jointure, que `ORDER BY` voit ; un `joinedload` de la
+    même relation poserait à côté une **seconde** jointure, sous alias, sur la même table.
+    `contains_eager` charge la relation depuis la jointure du tri ; les autres restent en
+    `joinedload`.
+    """
+    jointe = _JOINTURES_TRI.get(tri)
+    if jointe is not None:
+        requete = requete.join(jointe)
+    return requete.options(
+        *(
+            contains_eager(relation) if relation is jointe else joinedload(relation)
+            for relation in _RELATIONS_AFFICHEES
+        )
+    )
 
 
 def _filtrer(
@@ -190,27 +234,23 @@ def lister(
     if statut:
         statuts_document.exiger_statut_connu(statut, champ="statut")
 
-    filtres = {
-        "etude_id": etude_id,
-        "etude_numero": etude_numero,
-        "type_document_id": type_document_id,
-        "type_code": type_code,
-        "statut": statut,
-        "recherche": recherche,
-    }
-    total = db.scalar(_filtrer(select(func.count()).select_from(Document), **filtres))
-    requete = _filtrer(select(Document), **filtres)
-    if tri in _JOINTURES_TRI:
-        requete = requete.join(_JOINTURES_TRI[tri])
-    requete = (
-        # `joinedload` : le code du type et le numéro d'étude sont affichés sur chaque ligne ;
-        # sans eux, une liste de 50 documents déclencherait 100 requêtes supplémentaires.
-        requete.options(joinedload(Document.type_document), joinedload(Document.etude))
-        .order_by(*ordonner(TRIS, tri=tri, sens=sens, departage=Document.id))
-        .limit(limit)
-        .offset(offset)
+    requete = _filtrer(
+        select(Document),
+        etude_id=etude_id,
+        etude_numero=etude_numero,
+        type_document_id=type_document_id,
+        type_code=type_code,
+        statut=statut,
+        recherche=recherche,
     )
-    return db.execute(requete).scalars().unique().all(), int(total or 0)
+    return paginer(
+        db,
+        requete,
+        ordre=ordonner(TRIS, tri=tri, sens=sens, departage=Document.id),
+        limit=limit,
+        offset=offset,
+        affichage=lambda page: _pour_affichage(page, tri=tri),
+    )
 
 
 def obtenir(db: Session, document_id: int) -> Document:
@@ -326,11 +366,11 @@ def type_mime_controle(nom_fichier: str, flux: BinaryIO) -> str:
 
 
 def statut_import_par_defaut(db: Session) -> str:
-    """Statut attribué à un document importé sans statut explicite (ADM-02, §15.3).
+    """Statut attribué à un document importé sans statut explicite (ADM-02).
 
     Lu dans les paramètres applicatifs (ADM-04), avec le statut initial de la machine à
     états pour repli : une base neuve importe donc en « brouillon », et l'association peut
-    changer ce choix sans redéploiement tant que §15.3 n'est pas tranchée.
+    changer ce choix sans redéploiement, jusqu'au statut obligatoire à l'import (§8.2).
     """
     valeur = parametres.valeur(db, CLE_STATUT_IMPORT, statuts_document.statut_initial())
     if not statuts_document.statut_connu(valeur):
@@ -402,20 +442,12 @@ async def importer(
     l'insertion, faute d'identifiant à référencer autrement ; si l'insertion échoue, la
     transaction est annulée et le fichier déposé devient orphelin — l'incident est
     journalisé avec son identifiant Drive pour qu'il soit retrouvable.
-    """
-    etude = etudes.obtenir(db, etude_id)
-    type_document = types_document.obtenir(db, type_document_id)
-    if not type_document.actif:
-        raise invalid_request(
-            "Ce type de document est désactivé : choisissez un type actif.",
-            type_document_id=type_document_id,
-            code=type_document.code,
-        )
 
-    statut_effectif = (
-        statuts_document.exiger_statut_connu(statut, champ="statut")
-        if statut
-        else statut_import_par_defaut(db)
+    Seuls HubSpot et Drive sont attendus sur la boucle d'événements : les contrôles préalables
+    et le référencement sont chacun une étape synchrone, passée par `run_in_threadpool`.
+    """
+    etude, type_document, statut_effectif = await run_in_threadpool(
+        _verifier_import, db, etude_id=etude_id, type_document_id=type_document_id, statut=statut
     )
     nom = _nom_fichier_sur(nom_fichier)
     type_mime = type_mime_controle(nom, flux)
@@ -438,13 +470,58 @@ async def importer(
         flux=flux,
         mime_type=type_mime,
     )
+    return await run_in_threadpool(
+        _referencer,
+        db,
+        etude=etude,
+        type_document=type_document,
+        fichier=fichier,
+        nom=nom,
+        statut=statut_effectif,
+        principal=principal,
+        request=request,
+    )
 
+
+def _verifier_import(
+    db: Session, *, etude_id: int, type_document_id: int, statut: str | None
+) -> tuple[Etude, TypeDocument, str]:
+    """Contrôles d'un import avant tout dépôt : étude, type actif et statut effectif."""
+    etude = etudes.obtenir(db, etude_id)
+    type_document = types_document.obtenir(db, type_document_id)
+    if not type_document.actif:
+        raise invalid_request(
+            "Ce type de document est désactivé : choisissez un type actif.",
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
+
+    statut_effectif = (
+        statuts_document.exiger_statut_connu(statut, champ="statut")
+        if statut
+        else statut_import_par_defaut(db)
+    )
+    return etude, type_document, statut_effectif
+
+
+def _referencer(
+    db: Session,
+    *,
+    etude: Etude,
+    type_document: TypeDocument,
+    fichier: FichierDrive,
+    nom: str,
+    statut: str,
+    principal: Principal,
+    request: Any,
+) -> Document:
+    """Référence en base le fichier déposé (INT-04) et journalise l'import (NFR-04)."""
     document = Document(
         etude_id=etude.id,
         type_document_id=type_document.id,
         drive_file_id=fichier.id,
         nom_fichier=fichier.nom or nom,
-        statut=statut_effectif,
+        statut=statut,
     )
     db.add(document)
     try:

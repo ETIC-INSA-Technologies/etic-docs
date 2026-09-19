@@ -26,7 +26,6 @@ function rendre(url: string, me: Me | null) {
     me,
     chargement: false,
     erreur: null,
-    estAuthentifie: me !== null,
     isSuperadmin: false,
     peutAdministrer: me !== null,
     logout: vi.fn(),
@@ -59,9 +58,11 @@ describe("AuthCallbackPage", () => {
   });
 
   it("ouvre les documents une fois la session constatée, quoi que dise l'URL", async () => {
-    rendre("/auth/callback?retour=/ailleurs", ME);
+    const auth = rendre("/auth/callback?retour=/ailleurs", ME);
 
     expect(await screen.findByText("page documents")).toBeTruthy();
+    // La session est déjà demandée au chargement de l'application : pas une 2ᵉ fois ici.
+    expect(auth.rafraichir).not.toHaveBeenCalled();
   });
 
   it("renvoie vers la connexion si aucune session n'est ouverte", async () => {

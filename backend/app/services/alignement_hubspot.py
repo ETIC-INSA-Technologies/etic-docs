@@ -23,6 +23,9 @@ Refus, tous avant la moindre écriture :
 - rattachement à une transaction alors que celle de l'étude la désigne toujours.
 
 Une panne HubSpot ou Drive annule tout, comme à la création.
+
+Seuls HubSpot et Drive sont attendus sur la boucle d'événements : chaque étape base —
+SQLAlchemy est synchrone — passe par `run_in_threadpool`.
 """
 
 from __future__ import annotations
@@ -31,10 +34,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
+from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
@@ -53,14 +58,10 @@ from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, Incoherence
 from app.services import audit, creation_etude, etudes, etudes_json, incoherences
-from app.services.numero_etude import (
-    LIBELLES_TYPE_CONTRAT,
-    PROPRIETE_TYPE_CONTRAT,
-    IdentifiantEtude,
-    deriver_identifiant,
-)
+from app.services.numero_etude import IdentifiantEtude
 
-#: Actions proposées à la carte (`CarteContexteOut.correction`).
+#: Actions de correction : la carte n'en voit que le libellé (`CarteContexteOut.correction`) ;
+#: `POST /carte/corriger` recalcule la correction et applique celle-ci.
 ACTION_ALIGNER: Final[str] = "aligner_etude"
 ACTION_RATTACHER: Final[str] = "rattacher_etude"
 
@@ -84,8 +85,8 @@ class _Identite:
 # --- Contrôles ------------------------------------------------------------------------------
 
 
-def _identite(db: Session, etude: Etude) -> _Identite:
-    convention = db.get(Etude, etude.convention_cadre_id) if etude.convention_cadre_id else None
+def _identite(etude: Etude) -> _Identite:
+    convention = etude.convention_cadre
     return _Identite(
         etude.numero, etude.type_contrat, None if convention is None else convention.numero
     )
@@ -107,7 +108,7 @@ def _refus_bons_de_commande(etude: Etude, numero: str, type_contrat: str) -> App
         CODE_CONTRACT_TYPE_MISMATCH,
         f"La convention cadre {etude.numero} encadre des bons de commande dans ETIC Docs "
         f"({', '.join(numeros)}), dont les identifiants dérivent du sien : elle ne peut pas "
-        f"devenir « {numero} - {LIBELLES_TYPE_CONTRAT[type_contrat]} ». Rétablissez le nom et le "
+        f"devenir « {numero} - {libelles.TYPES_CONTRAT[type_contrat]} ». Rétablissez le nom et le "
         "type de la convention cadre dans HubSpot.",
         409,
         details={
@@ -134,7 +135,7 @@ def _exiger_faisable(db: Session, etude: Etude, numero: str, type_contrat: str) 
 
 
 def _libelle_alignement(etude: Etude, numero: str, type_contrat: str) -> str:
-    libelle_type = LIBELLES_TYPE_CONTRAT[type_contrat]
+    libelle_type = libelles.TYPES_CONTRAT[type_contrat]
     if numero != etude.numero and type_contrat != etude.type_contrat:
         return f"Passer l'étude en {numero} ({libelle_type})"
     if numero != etude.numero:
@@ -175,7 +176,7 @@ def proposer_correction(
         if contradiction
         else etude.type_contrat
     )
-    if type_contrat not in LIBELLES_TYPE_CONTRAT:
+    if type_contrat not in libelles.TYPES_CONTRAT:
         return None
     try:
         _exiger_faisable(db, etude, numero, type_contrat)
@@ -201,39 +202,19 @@ async def _appliquer_identite(
     `None` : l'étude concorde déjà, rien n'est écrit. Sinon l'étude est resynchronisée — son JSON
     reprend la nouvelle identité et les incohérences levées le sont ici.
     """
-    proprietes = etudes.proprietes_transaction(objet)
-    identifiant: IdentifiantEtude = deriver_identifiant(
-        proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-    )
-    avant = _identite(db, etude)
-    if identifiant.numero == etude.numero and identifiant.type_contrat == etude.type_contrat:
+    identifiant = etudes.identifiant_transaction(objet)
+    avant = await run_in_threadpool(_preparer_identite, db, etude, identifiant)
+    if avant is None:
         return None
-    _exiger_faisable(db, etude, identifiant.numero, identifiant.type_contrat)
 
-    convention_id: int | None = None
-    if identifiant.est_bc:
-        if etude.numero == identifiant.numero_convention:
-            # L'étude porte encore l'identifiant de la convention cadre qu'il faut peut-être
-            # créer : elle le libère d'abord. Une référence à elle-même satisfait
-            # transitoirement « un BC a sa convention cadre » ; elle est remplacée ci-dessous,
-            # dans la même transaction.
-            etude.numero = identifiant.numero
-            etude.type_contrat = TYPE_CONTRAT_BC
-            etude.convention_cadre_id = etude.id
-            db.flush()
-        convention = await creation_etude.convention_cadre(
+    convention = (
+        await creation_etude.convention_cadre(
             db, client, identifiant=identifiant, principal=principal, request=request
         )
-        convention_id = convention.id
-
-    etude.numero = identifiant.numero
-    etude.type_contrat = identifiant.type_contrat
-    etude.titre = identifiant.titre
-    etude.convention_cadre_id = convention_id
-    with conflit_si_doublon(
-        "Cet identifiant vient d'être attribué à une autre étude.", numero=identifiant.numero
-    ):
-        db.flush()
+        if identifiant.est_bc
+        else None
+    )
+    await run_in_threadpool(_ecrire_identite, db, etude, identifiant, convention)
 
     await etudes_json.resynchroniser(
         db,
@@ -246,6 +227,42 @@ async def _appliquer_identite(
     return avant
 
 
+def _preparer_identite(
+    db: Session, etude: Etude, identifiant: IdentifiantEtude
+) -> _Identite | None:
+    """Identité actuelle de l'étude, ou `None` si elle concorde déjà ; lève les refus connus.
+
+    Une étude qui porte encore l'identifiant de la convention cadre qu'elle doit rejoindre — et
+    qu'il faut peut-être créer — le libère d'abord.
+    """
+    avant = _identite(etude)
+    if identifiant.numero == etude.numero and identifiant.type_contrat == etude.type_contrat:
+        return None
+    _exiger_faisable(db, etude, identifiant.numero, identifiant.type_contrat)
+    if identifiant.est_bc and etude.numero == identifiant.numero_convention:
+        # Une référence à elle-même satisfait transitoirement « un BC a sa convention cadre » ;
+        # elle est remplacée par `_ecrire_identite`, dans la même transaction.
+        etude.numero = identifiant.numero
+        etude.type_contrat = TYPE_CONTRAT_BC
+        etude.convention_cadre_id = etude.id
+        db.flush()
+    return avant
+
+
+def _ecrire_identite(
+    db: Session, etude: Etude, identifiant: IdentifiantEtude, convention: Etude | None
+) -> None:
+    etude.numero = identifiant.numero
+    etude.type_contrat = identifiant.type_contrat
+    etude.titre = identifiant.titre
+    # Par la relation, pas par la clé : `_identite` relit la convention cadre par elle.
+    etude.convention_cadre = convention
+    with conflit_si_doublon(
+        "Cet identifiant vient d'être attribué à une autre étude.", numero=identifiant.numero
+    ):
+        db.flush()
+
+
 async def _suivre_sur_drive(
     db: Session, drive: DriveClient | None, *, etude: Etude, avant: _Identite
 ) -> str | None:
@@ -256,10 +273,9 @@ async def _suivre_sur_drive(
     dossiers que le renommage doit mettre à jour. Renommé par un client à part, le dossier
     resterait connu de ce cache sous son ancien nom, et une nouvelle étude reprenant
     l'identifiant libéré verserait ses documents dans le dossier d'une autre."""
-    nb_documents = db.scalar(
-        select(func.count()).select_from(Document).where(Document.etude_id == etude.id)
-    )
-    if not nb_documents:
+    if not await run_in_threadpool(
+        db.scalar, select(exists().where(Document.etude_id == etude.id))
+    ):
         return None
     return await (drive or client_drive_partage()).renommer_dossier_etude(
         ancien_numero=avant.numero,
@@ -278,7 +294,7 @@ def _journaliser_alignement(
     dossier_id: str | None,
     request: Any,
 ) -> None:
-    apres = _identite(db, etude)
+    apres = _identite(etude)
     audit.enregistrer_membre(
         db,
         principal,
@@ -313,30 +329,33 @@ async def aligner_etude(
     Idempotent : une étude qui concorde déjà n'est pas réécrite, seules ses incohérences restées
     ouvertes sont levées — un double clic ne produit ni erreur ni seconde entrée d'audit.
     """
-    etude = etudes.obtenir(db, etude_id)
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
 
     client = hubspot or HubSpotClient()
-    try:
-        objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
-        avant = await _appliquer_identite(
-            db, client, etude=etude, objet=objet, principal=principal, request=request
+    objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
+    avant = await _appliquer_identite(
+        db, client, etude=etude, objet=objet, principal=principal, request=request
+    )
+    if avant is None:
+        await run_in_threadpool(
+            incoherences.synchroniser,
+            db,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
+            constats=etudes.constats_etude(etude, objet),
+            request=request,
         )
-        if avant is None:
-            incoherences.synchroniser(
-                db,
-                hubspot_deal_id=etude.hubspot_deal_id,
-                natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
-                constats=etudes.constats_etude(etude, objet),
-                request=request,
-            )
-            return etude
-    finally:
-        if hubspot is None:
-            await client.aclose()
+        return etude
 
     dossier_id = await _suivre_sur_drive(db, drive, etude=etude, avant=avant)
-    _journaliser_alignement(
-        db, principal, etude=etude, avant=avant, dossier_id=dossier_id, request=request
+    await run_in_threadpool(
+        _journaliser_alignement,
+        db,
+        principal,
+        etude=etude,
+        avant=avant,
+        dossier_id=dossier_id,
+        request=request,
     )
     return etude
 
@@ -357,90 +376,98 @@ async def rattacher_etude(
     disputent l'étude et c'est à HubSpot de trancher. Le type de contrat suit la nouvelle
     transaction s'il diffère (CE ↔ CC — l'identifiant, lui, est le même par construction).
     """
-    existante = etudes.chercher_par_deal(db, hubspot_deal_id)
+    existante = await run_in_threadpool(etudes.chercher_par_deal, db, hubspot_deal_id)
     if existante is not None:
         raise creation_etude.deja_creee(existante)
 
     client = hubspot or HubSpotClient()
-    try:
-        objet = await etudes.lire_transaction(client, hubspot_deal_id)
-        proprietes = etudes.proprietes_transaction(objet)
-        identifiant = deriver_identifiant(
-            proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
+    objet = await etudes.lire_transaction(client, hubspot_deal_id)
+    identifiant = etudes.identifiant_transaction(objet)
+    etude = await run_in_threadpool(etudes.chercher_par_numero, db, identifiant.numero)
+    if etude is None:
+        raise not_found(
+            f"Aucune étude ne porte l'identifiant {identifiant.numero} : créez-la depuis la "
+            "carte de cette transaction.",
+            numero=identifiant.numero,
         )
-        etude = etudes.chercher_par_numero(db, identifiant.numero)
-        if etude is None:
-            raise not_found(
-                f"Aucune étude ne porte l'identifiant {identifiant.numero} : créez-la depuis la "
-                "carte de cette transaction.",
-                numero=identifiant.numero,
-            )
-        if await etudes.transaction_revendique(client, etude):
-            raise AppError(
-                CODE_STUDY_IDENTIFIER_TAKEN,
-                f"L'étude {etude.numero} est rattachée à une autre transaction HubSpot, qui la "
-                "désigne toujours. Si cette autre transaction fait doublon, supprimez-la ou "
-                "fusionnez-la dans HubSpot, puis rattachez l'étude ici.",
-                409,
-                details={"numero": etude.numero, "etude_id": etude.id},
-            )
-
-        ancienne_transaction = etude.hubspot_deal_id
-        etude.hubspot_deal_id = hubspot_deal_id
-        with conflit_si_doublon(
-            "Cette transaction vient d'être rattachée à une étude.",
-            hubspot_deal_id=hubspot_deal_id,
-        ):
-            db.flush()
-        # Les écarts de l'ancienne transaction ne concernent plus aucune étude, et le doublon
-        # de celle-ci est résolu.
-        incoherences.synchroniser(
-            db,
-            hubspot_deal_id=ancienne_transaction,
-            natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
-            constats=[],
-            request=request,
-        )
-        incoherences.synchroniser(
-            db,
-            hubspot_deal_id=hubspot_deal_id,
-            natures_verifiees=incoherences.NATURES_SANS_ETUDE,
-            constats=[],
-            request=request,
-        )
-        audit.enregistrer_membre(
-            db,
-            principal,
-            action=audit.ACTION_ETUDE_RATTACHEMENT,
-            cible_type=audit.CIBLE_ETUDE,
-            cible_id=str(etude.id),
-            details={
-                "numero": etude.numero,
-                "ancienne_transaction": ancienne_transaction,
-                "nouvelle_transaction": hubspot_deal_id,
-            },
-            request=request,
+    if await etudes.transaction_revendique(client, etude):
+        raise AppError(
+            CODE_STUDY_IDENTIFIER_TAKEN,
+            f"L'étude {etude.numero} est rattachée à une autre transaction HubSpot, qui la "
+            "désigne toujours. Si cette autre transaction fait doublon, supprimez-la ou "
+            "fusionnez-la dans HubSpot, puis rattachez l'étude ici.",
+            409,
+            details={"numero": etude.numero, "etude_id": etude.id},
         )
 
-        avant = await _appliquer_identite(
-            db, client, etude=etude, objet=objet, principal=principal, request=request
-        )
-        if avant is None:
-            await etudes_json.resynchroniser(
-                db,
-                etude_id=etude.id,
-                principal=principal,
-                hubspot=client,
-                transaction=objet,
-                request=request,
-            )
-    finally:
-        if hubspot is None:
-            await client.aclose()
+    await run_in_threadpool(
+        _rattacher, db, etude, hubspot_deal_id=hubspot_deal_id, principal=principal, request=request
+    )
 
-    if avant is not None:
-        dossier_id = await _suivre_sur_drive(db, drive, etude=etude, avant=avant)
-        _journaliser_alignement(
-            db, principal, etude=etude, avant=avant, dossier_id=dossier_id, request=request
+    avant = await _appliquer_identite(
+        db, client, etude=etude, objet=objet, principal=principal, request=request
+    )
+    if avant is None:
+        await etudes_json.resynchroniser(
+            db,
+            etude_id=etude.id,
+            principal=principal,
+            hubspot=client,
+            transaction=objet,
+            request=request,
         )
+        return etude
+
+    dossier_id = await _suivre_sur_drive(db, drive, etude=etude, avant=avant)
+    await run_in_threadpool(
+        _journaliser_alignement,
+        db,
+        principal,
+        etude=etude,
+        avant=avant,
+        dossier_id=dossier_id,
+        request=request,
+    )
     return etude
+
+
+def _rattacher(
+    db: Session, etude: Etude, *, hubspot_deal_id: str, principal: Principal, request: Any
+) -> None:
+    """Porte l'étude sur la transaction, lève les incohérences résolues et journalise."""
+    ancienne_transaction = etude.hubspot_deal_id
+    etude.hubspot_deal_id = hubspot_deal_id
+    with conflit_si_doublon(
+        "Cette transaction vient d'être rattachée à une étude.",
+        hubspot_deal_id=hubspot_deal_id,
+    ):
+        db.flush()
+    # Les écarts de l'ancienne transaction ne concernent plus aucune étude, et le doublon
+    # de celle-ci est résolu.
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=ancienne_transaction,
+        natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
+        constats=[],
+        request=request,
+    )
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=hubspot_deal_id,
+        natures_verifiees=incoherences.NATURES_SANS_ETUDE,
+        constats=[],
+        request=request,
+    )
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_ETUDE_RATTACHEMENT,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "ancienne_transaction": ancienne_transaction,
+            "nouvelle_transaction": hubspot_deal_id,
+        },
+        request=request,
+    )

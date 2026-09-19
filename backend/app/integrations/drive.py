@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final
 from urllib.parse import quote
 
+from app.core.config import get_settings
 from app.core.constants import (
     MOTIF_NUMERO_BC,
     MOTIF_NUMERO_CONVENTION,
@@ -54,7 +55,6 @@ from app.integrations.base import (
     SERVICE_DRIVE,
     IntegrationError,
     max_retries_externe,
-    parametre_configuration,
     timeout_externe,
 )
 
@@ -168,18 +168,13 @@ class DriveClient:
         timeout: float | None = None,
         max_retries: int | None = None,
     ) -> None:
-        self._identifiants_bruts = service_account_json or str(
-            parametre_configuration("GOOGLE_SERVICE_ACCOUNT_JSON", "") or ""
-        )
-        self._drive_id = shared_drive_id or str(
-            parametre_configuration("GOOGLE_SHARED_DRIVE_ID", "") or ""
-        )
+        settings = get_settings()
+        self._identifiants_bruts = service_account_json or settings.GOOGLE_SERVICE_ACCOUNT_JSON
+        self._drive_id = shared_drive_id or settings.GOOGLE_SHARED_DRIVE_ID
         # Précédence : argument explicite, puis `GOOGLE_DRIVE_ROOT_FOLDER_ID`, puis — à défaut —
         # le Drive partagé lui-même (voir ci-dessus).
         self._racine_id = (
-            racine_id
-            or str(parametre_configuration("GOOGLE_DRIVE_ROOT_FOLDER_ID", "") or "").strip()
-            or self._drive_id
+            racine_id or settings.GOOGLE_DRIVE_ROOT_FOLDER_ID.strip() or self._drive_id
         )
         self._timeout = timeout_externe() if timeout is None else float(timeout)
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
@@ -287,7 +282,7 @@ class DriveClient:
                 _, reponse = requete.next_chunk(num_retries=self._max_retries)
             return reponse
 
-        brut = await self._appeler(_executer, http_error, f"televerser {nom}")
+        brut = await self._appeler(_executer, http_error, "televerser un fichier")
         return FichierDrive.depuis_api(brut)
 
     async def televerser_dans_etude(
@@ -599,7 +594,7 @@ def _erreurs_transport() -> tuple[type[BaseException], ...]:
 
     Résolues à l'appel, et non à l'import : `googleapiclient` et ses dépendances sont importés
     à l'usage (voir `_charger_google`). Un import absent ne doit pas empêcher la traduction des
-    autres — d'où le repli sur un tuple vide plutôt qu'une erreur.
+    autres. Un tuple vide est valide : `except ():` ne capte rien.
     """
     erreurs: list[type[BaseException]] = []
     try:
@@ -614,11 +609,7 @@ def _erreurs_transport() -> tuple[type[BaseException], ...]:
         erreurs.append(erreurs_google_auth.GoogleAuthError)
     except ImportError:  # pragma: no cover - dépendance présente en production
         pass
-    return tuple(erreurs) or (_JamaisLevee,)
-
-
-class _JamaisLevee(Exception):  # noqa: N818 — sentinelle, pas une erreur levée
-    """Sentinelle : `except ()` est une erreur de syntaxe, `except _JamaisLevee` ne capte rien."""
+    return tuple(erreurs)
 
 
 def _charger_google() -> tuple[Any, Any]:

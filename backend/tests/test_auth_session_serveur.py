@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -18,23 +19,23 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import update
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
+from app.auth import deps
 from app.auth import session as session_satellite
 from app.auth.deps import get_principal
 from app.auth.etic_members import (
-    CHEMIN_INTROSPECT,
     CHEMIN_REVOKE,
-    CHEMIN_TOKEN,
     EticMembersClient,
     JetonSSO,
-    _CacheCourt,
     vider_cache_introspection,
 )
 from app.core.config import Settings, check_startup_configuration, get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.integrations import base
+from app.integrations.base import CacheCourt
 from app.models import SessionAdmin
 from tests import HOTE_ETIC_MEMBERS
 from tests.aides import erreur
@@ -66,16 +67,6 @@ def _introspection(statut: str = "active") -> dict:
         "is_superadmin": False,
         "app_code": "eticdocs",
     }
-
-
-@pytest.fixture
-def route_token(respx_router: respx.MockRouter) -> respx.Route:
-    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_TOKEN)
-
-
-@pytest.fixture
-def route_introspect(respx_router: respx.MockRouter) -> respx.Route:
-    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_INTROSPECT)
 
 
 @pytest.fixture
@@ -279,8 +270,24 @@ def test_introspection_inactive_tente_un_rafraichissement(
     assert route_introspect.call_count == 2
 
 
-async def test_requetes_concurrentes_un_seul_rafraichissement(route_token, route_introspect):
+async def test_requetes_concurrentes_un_seul_rafraichissement(
+    route_token, route_introspect, monkeypatch: pytest.MonkeyPatch
+):
     """Deux requêtes d'un même onglet au moment de l'échéance : un seul jeton consommé."""
+    # La suite tourne sur **une** connexion SQLite partagée (`StaticPool`), que deux threads ne
+    # peuvent pas utiliser à la fois ; PostgreSQL en donne une à chaque session. Les accès base
+    # des gardes, passés en threadpool, sont donc sérialisés ici — le verrou de
+    # rafraîchissement, lui, reste celui de l'application.
+    verrou_sqlite = threading.Lock()
+
+    async def en_threadpool_serialise(fonction, *args, **kwargs):
+        def appel():
+            with verrou_sqlite:
+                return fonction(*args, **kwargs)
+
+        return await run_in_threadpool(appel)
+
+    monkeypatch.setattr(deps, "run_in_threadpool", en_threadpool_serialise)
     cookie: dict = {}
     requete = Request({"type": "http", "session": cookie, "headers": []})
     session_satellite.ouvrir_session(
@@ -298,9 +305,10 @@ async def test_requetes_concurrentes_un_seul_rafraichissement(route_token, route
     def nouvelle_requete() -> Request:
         return Request({"type": "http", "session": dict(cookie), "headers": []})
 
-    principaux = await asyncio.gather(
-        get_principal(nouvelle_requete()), get_principal(nouvelle_requete())
-    )
+    with SessionLocal() as db_1, SessionLocal() as db_2:
+        principaux = await asyncio.gather(
+            get_principal(nouvelle_requete(), db_1), get_principal(nouvelle_requete(), db_2)
+        )
 
     assert [p.membre_id for p in principaux] == [MEMBRE, MEMBRE]
     assert route_token.call_count == 1
@@ -410,7 +418,7 @@ async def test_introspection_inactive_en_cache_quelques_secondes_seulement(
 
 
 def test_cache_evince_les_entrees_expirees(monkeypatch: pytest.MonkeyPatch) -> None:
-    cache: _CacheCourt[int] = _CacheCourt(taille_max=2)
+    cache: CacheCourt[int] = CacheCourt(taille_max=2)
     cache.ecrire("vieille", 1, ttl=1)
     cache.ecrire("recente", 2, ttl=30)
     horloge = time.monotonic() + 5
@@ -423,7 +431,7 @@ def test_cache_evince_les_entrees_expirees(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_cache_borne() -> None:
-    cache: _CacheCourt[int] = _CacheCourt(taille_max=3)
+    cache: CacheCourt[int] = CacheCourt(taille_max=3)
     for i in range(10):
         cache.ecrire(str(i), i, ttl=30)
     assert len(cache) <= 3

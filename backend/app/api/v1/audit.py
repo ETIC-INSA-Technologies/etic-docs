@@ -14,10 +14,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.audit import EvenementAuditOut, TriAudit
 from app.schemas.common import Paginated, SensTri
@@ -25,11 +24,9 @@ from app.services import audit
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-
 
 @router.get("", summary="Consulte le journal d'audit (NFR-04)")
-async def lister_evenements(
+def lister_evenements(
     db: SessionDb,
     principal: Gestion,
     action: Annotated[

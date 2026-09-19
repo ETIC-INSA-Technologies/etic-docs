@@ -10,13 +10,6 @@ import type {
 } from "../types/api";
 import { api, queryString } from "./client";
 
-/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
- *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres.
- *  Les périodes (`signature_du`/`_au`, `fin_etude_du`/`_au`, bornes incluses, dates
- *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
- *  JSON d'étude : une étude sans JSON en est exclue. */
-export type FiltresEtudes = ParamsEtudes;
-
 /**
  * Forme d'un identifiant d'étude (cahier §5.1.1) : 4 chiffres pour une CE ou
  * une CC, numéro de CC suivi du numéro de bon de commande pour un BC (`41171`).
@@ -29,23 +22,13 @@ export function estIdentifiantEtude(saisie: string): boolean {
   return MOTIF_IDENTIFIANT_ETUDE.test(saisie);
 }
 
-export function listerEtudes(filtres: FiltresEtudes, signal?: AbortSignal) {
-  const qs = queryString({
-    numero: filtres.numero,
-    hubspot_deal_id: filtres.hubspot_deal_id,
-    type_contrat: filtres.type_contrat ?? undefined,
-    recherche: filtres.recherche,
-    signature_du: filtres.signature_du,
-    signature_au: filtres.signature_au,
-    fin_etude_du: filtres.fin_etude_du,
-    fin_etude_au: filtres.fin_etude_au,
-    intervenant: filtres.intervenant,
-    tri: filtres.tri,
-    sens: filtres.sens,
-    limit: filtres.limit,
-    offset: filtres.offset,
-  });
-  return api.get<Paginated<Etude>>(`/api/v1/etudes${qs}`, { signal });
+/** Filtres DÉRIVÉS du contrat : `numero` (identifiant exact), `hubspot_deal_id` et
+ *  `type_contrat` — répétable, il INCLUT les types cités et exclut donc les autres.
+ *  Les périodes (`signature_du`/`_au`, `fin_etude_du`/`_au`, bornes incluses, dates
+ *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
+ *  JSON d'étude : une étude sans JSON en est exclue. */
+export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
+  return api.get<Paginated<Etude>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
 }
 
 /** Intervenants des JSON d'étude, avec leur nom HubSpot — options du filtre `intervenant`.

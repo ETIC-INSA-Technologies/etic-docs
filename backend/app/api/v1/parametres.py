@@ -4,21 +4,18 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request, status
+from fastapi import APIRouter, Path, Request, status
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.parametre import ParametreCreationIn, ParametreMajIn, ParametreOut
 from app.services import parametres
 
 router = APIRouter(prefix="/parametres", tags=["parametres"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-
 
 @router.get("", summary="Liste les paramètres applicatifs")
-async def lister_parametres(db: SessionDb, principal: Gestion) -> list[ParametreOut]:
+def lister_parametres(db: SessionDb, principal: Gestion) -> list[ParametreOut]:
     return [ParametreOut.model_validate(ligne) for ligne in parametres.lister(db)]
 
 
@@ -27,7 +24,7 @@ async def lister_parametres(db: SessionDb, principal: Gestion) -> list[Parametre
     status_code=status.HTTP_201_CREATED,
     summary="Crée un paramètre, 409 si la clé existe déjà (ADM-04)",
 )
-async def creer_parametre(
+def creer_parametre(
     db: SessionDb, principal: Gestion, request: Request, donnees: ParametreCreationIn
 ) -> ParametreOut:
     """Création stricte : deux administrateurs ne peuvent pas s'écraser l'un l'autre. Clé mal
@@ -39,7 +36,7 @@ async def creer_parametre(
 
 
 @router.put("/{cle}", summary="Crée ou met à jour un paramètre (ADM-04)")
-async def definir_parametre(
+def definir_parametre(
     db: SessionDb,
     principal: Gestion,
     request: Request,

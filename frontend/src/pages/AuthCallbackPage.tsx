@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/context";
 import { Button } from "../components/Button";
@@ -17,17 +16,14 @@ import { Skeleton } from "../components/Skeleton";
  *
  * Le backend n'y renvoie qu'en cas d'échec (`?error=<code>`) : une connexion
  * réussie est redirigée directement vers le chemin demandé au login (`suivant`).
- * Atteinte sans erreur, la page constate la session et ouvre les documents.
+ * Atteinte sans erreur, la page constate la session — déjà demandée par
+ * `AuthProvider` au chargement de l'application — et ouvre les documents.
  */
 export function AuthCallbackPage() {
   const [params] = useSearchParams();
-  const { me, chargement, rafraichir } = useAuth();
+  const { me, chargement } = useAuth();
 
   const echec = params.get("error");
-
-  useEffect(() => {
-    if (!echec) rafraichir();
-  }, [echec, rafraichir]);
 
   if (echec) {
     return (

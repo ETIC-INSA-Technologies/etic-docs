@@ -10,7 +10,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.core import libelles
+from app.core.libelles import libelle
 
 FamilleDocument = Literal["contractuel", "tresorerie", "autre"]
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
@@ -35,7 +38,7 @@ class BaliseOut(BaseModel):
 
 
 class BaliseIn(BaseModel):
-    """Balise soumise par l'admin. La sémantique d'exécution relève du Lot 2 (§8.3)."""
+    """Balise soumise par l'admin. La sémantique d'exécution relève du Lot 2 (GEN-02)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -57,7 +60,11 @@ class BalisesRemplacementIn(BaseModel):
 
 
 class TypeDocumentOut(BaseModel):
-    """Type de document du référentiel configurable (MET-04, MET-05)."""
+    """Type de document du référentiel configurable (MET-04, MET-05).
+
+    Sans ses balises : l'éditeur les lit à part (`GET /types-document/{id}/balises`), et les
+    embarquer ici les faisait charger à chaque liste des types pour n'être jamais lues.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -70,7 +77,18 @@ class TypeDocumentOut(BaseModel):
     actif: bool
     created_at: datetime
     updated_at: datetime
-    balises: list[BaliseOut] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def famille_libelle(self) -> str:
+        """Famille telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.FAMILLES_DOCUMENT, self.famille)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def role_destinataire_libelle(self) -> str:
+        """Rôle métier tel qu'il s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.ROLES_METIER, self.role_destinataire)
 
 
 class TypeDocumentCreationIn(BaseModel):

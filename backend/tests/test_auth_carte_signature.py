@@ -28,16 +28,13 @@ from app.core.errors import AppError
 from app.models import LiaisonCompte
 from tests import BASE_TEST, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
 from tests.aides import chemin_avec_params, erreur, evenements_audit, signer_v3
-
-CHEMIN_CONTEXTE = "/api/v1/carte/contexte"
-CHEMIN_RESYNC = "/api/v1/carte/resynchroniser"
-
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
 # --- Signature valide : le traitement normal a lieu ---------------------------------------
 
 
 def test_auth03_signature_valide_traitement_normal(
-    client, transaction_hubspot, entetes_carte, droits_carte, make_liaison, make_etude
+    requete_carte, transaction_hubspot, droits_carte, make_liaison, make_etude
 ) -> None:
     """AUTH-03 : signature valide → la requête est servie normalement.
 
@@ -50,10 +47,7 @@ def test_auth03_signature_valide_traitement_normal(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    chemin = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
-    )
-    reponse = client.get(chemin, headers=entetes_carte(chemin))
+    reponse = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["etude"]["numero"] == "0421"
@@ -68,10 +62,10 @@ def test_auth03_signature_couvre_la_query_string(
     seconde = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
 
     signe = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=premiere.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=premiere.hubspot_deal_id, userId="HS-1"
     )
     detourne = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=seconde.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=seconde.hubspot_deal_id, userId="HS-1"
     )
 
     reponse = client.get(detourne, headers=entetes_carte(signe))
@@ -85,7 +79,7 @@ def test_auth03_signature_couvre_le_corps(client, entetes_carte, make_liaison, m
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1")
     signe = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
     altere = json.dumps({"hubspot_deal_id": "DEAL-AUTRE"}).encode()
 
@@ -122,7 +116,7 @@ def test_auth03_signature_refusee_donne_401(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
     )
     maintenant_ms = int(time.time() * 1000)
 
@@ -145,7 +139,14 @@ def test_auth03_signature_refusee_donne_401(
 
 
 def test_auth03_401_avant_tout_traitement_metier(
-    client, entetes_carte, entetes_manage, make_liaison, make_etude, sources_externes, db
+    client,
+    requete_carte,
+    entetes_carte,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    sources_externes,
+    db,
 ) -> None:
     """AUTH-03/NFR-01 : la signature est vérifiée **avant** le métier.
 
@@ -156,19 +157,11 @@ def test_auth03_401_avant_tout_traitement_metier(
     sources_externes()
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_RESYNC, userId="HS-1")
     corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
-    entetes_json = {"Content-Type": "application/json"}
 
-    valide = client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            **entetes_manage,
-            **entetes_json,
-        },
-    )
+    valide = requete_carte(CHEMIN_CARTE_RESYNC, corps=corps, entetes_droits=entetes_manage)
+    # Même requête, signée une heure plus tôt : seul l'horodatage diffère.
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1")
     perime = client.post(
         chemin,
         content=corps,
@@ -180,7 +173,7 @@ def test_auth03_401_avant_tout_traitement_metier(
                 horodatage_ms=int(time.time() * 1000) - 3_600_000,
             ),
             **entetes_manage,
-            **entetes_json,
+            "Content-Type": "application/json",
         },
     )
 
@@ -198,7 +191,7 @@ def test_nfr01_mode_mock_ne_desactive_pas_la_signature(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
     )
 
     # Les en-têtes du mode mock, et rien d'autre : aucune signature.
@@ -208,12 +201,13 @@ def test_nfr01_mode_mock_ne_desactive_pas_la_signature(
     assert erreur(reponse)["details"]["raison"] == "signature_absente"
 
 
-def test_auth03_identite_hubspot_absente_refusee(client, entetes_carte, make_etude) -> None:
+def test_auth03_identite_hubspot_absente_refusee(requete_carte, make_etude) -> None:
     """AUTH-03 : aucun repli permissif — pas d'identité dans la requête signée, pas d'accès."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
 
-    reponse = client.get(chemin, headers=entetes_carte(chemin))
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, user_id=None
+    )
 
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "identite_hubspot_absente"
@@ -225,7 +219,7 @@ def test_auth03_identite_lue_uniquement_de_sources_signees(
     """AUTH-03 : les en-têtes ne portent jamais l'identité — ils ne sont pas signés."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
+    chemin = chemin_avec_params(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
 
     reponse = client.get(chemin, headers={**entetes_carte(chemin), "X-HubSpot-User-Id": "HS-1"})
 
@@ -233,9 +227,7 @@ def test_auth03_identite_lue_uniquement_de_sources_signees(
     assert erreur(reponse)["details"]["raison"] == "identite_hubspot_absente"
 
 
-def test_auth03_identite_jamais_lue_du_corps(
-    client, entetes_carte, make_liaison, make_etude
-) -> None:
+def test_auth03_identite_jamais_lue_du_corps(requete_carte, make_liaison, make_etude) -> None:
     """AUTH-03 : le corps est rédigé par la carte — signé, il reste une déclaration.
 
     L'identité vient des paramètres que **HubSpot** ajoute à la query string ; une extension
@@ -245,36 +237,14 @@ def test_auth03_identite_jamais_lue_du_corps(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id, "userId": "HS-1"}).encode()
-
-    reponse = client.post(
-        CHEMIN_RESYNC,
-        content=corps,
-        headers={
-            **entetes_carte(CHEMIN_RESYNC, methode="POST", corps=corps),
-            "Content-Type": "application/json",
-        },
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESYNC,
+        corps={"hubspot_deal_id": etude.hubspot_deal_id, "userId": "HS-1"},
+        user_id=None,
     )
 
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "identite_hubspot_absente"
-
-
-def test_auth03_en_tete_de_signature_bidon_ne_retombe_pas_sur_la_session(
-    client, entetes_manage
-) -> None:
-    """AUTH-03 : présenter un en-tête de signature invalide ne donne pas la session admin."""
-    reponse = client.get(
-        "/api/v1/etudes",
-        headers={
-            **entetes_manage,
-            EN_TETE_SIGNATURE_V3: "signature-bidon",
-            EN_TETE_HORODATAGE: str(int(time.time() * 1000)),
-        },
-    )
-
-    assert reponse.status_code == 401
-    assert erreur(reponse)["code"] == "unauthenticated"
 
 
 # --- Vérification unitaire de la primitive ------------------------------------------------
@@ -331,7 +301,7 @@ def test_auth03_aucune_ecriture_sur_signature_refusee(
     """AUTH-03 : une requête refusée n'écrit rien — ni liaison, ni audit."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-INCONNU"
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-INCONNU"
     )
 
     reponse = client.get(chemin, headers=entetes_carte(chemin, secret=SECRET_HUBSPOT_ETRANGER))

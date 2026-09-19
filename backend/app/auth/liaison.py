@@ -2,8 +2,8 @@
 
 Schéma : `DATABASE.md` §4.6 (`liaisons_compte`). Trois chemins, dans cet ordre :
 
-1. **Liaison connue** — la requête est attribuée au membre, `derniere_utilisation_at` est
-   rafraîchi. Aucun re-liage n'est jamais demandé (AUTH-05).
+1. **Liaison connue** — la requête est attribuée au membre. Aucun re-liage n'est jamais demandé
+   (AUTH-05).
 2. **Rapprochement automatique** (AUTH-04) — à la *première* requête d'un utilisateur HubSpot
    inconnu, l'annuaire ETIC Members est interrogé par `hubspot_id` puis par e-mail exact, via
    `integrations/annuaire.py::AnnuaireClient` — **seul module de l'annuaire**
@@ -21,17 +21,22 @@ dans un log ; il ne sert que transitoirement au rapprochement. (Le liage explici
 quelques minutes dans `jetons_liage`, pour sa page de confirmation : `auth/liage_carte.py`.)
 Les permissions ne sont jamais stockées : elles sont résolues auprès d'ETIC Members à chaque
 requête.
+
+**Boucle d'événements** : les résolutions appelées depuis une dépendance `async`
+(`resoudre_liaison`) passent leurs accès base par `run_in_threadpool` — SQLAlchemy est
+synchrone, et un aller-retour PostgreSQL exécuté sur la boucle bloquerait toutes les requêtes du
+processus.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.core.db import SessionLocal
@@ -62,10 +67,6 @@ MESSAGE_LIAGE_REQUIS: Final = (
 )
 
 
-def _maintenant() -> datetime:
-    return datetime.now(UTC)
-
-
 def liaison_existante(db: Session, hubspot_user_id: str) -> LiaisonCompte | None:
     """Liaison enregistrée pour cet utilisateur HubSpot, ou `None`."""
     return db.execute(
@@ -77,13 +78,6 @@ def _liaison_du_membre(db: Session, membre_id: str) -> LiaisonCompte | None:
     return db.execute(
         select(LiaisonCompte).where(LiaisonCompte.membre_id == membre_id)
     ).scalar_one_or_none()
-
-
-def marquer_utilisee(db: Session, liaison: LiaisonCompte) -> LiaisonCompte:
-    """Rafraîchit `derniere_utilisation_at` — non journalisé (ce n'est pas un liage)."""
-    liaison.derniere_utilisation_at = _maintenant()
-    db.flush()
-    return liaison
 
 
 def _creer(
@@ -104,7 +98,6 @@ def _creer(
         hubspot_user_id=hubspot_user_id,
         membre_id=membre_id,
         methode=methode,
-        derniere_utilisation_at=_maintenant(),
     )
     db.add(liaison)
     db.flush()
@@ -181,21 +174,16 @@ async def rapprocher_automatiquement(
     """Rapprochement automatique par annuaire (AUTH-04), ou `None` si aucun membre ne colle.
 
     L'annuaire est celui d'`integrations/annuaire.py` — **seul module de l'annuaire**
-    (`ARCHITECTURE.md` §6). Un `annuaire` passé par l'appelant (tests) est utilisé tel quel et
-    n'est pas fermé ; sinon un client est créé et refermé ici.
+    (`ARCHITECTURE.md` §6). Un `annuaire` passé par l'appelant (tests) est utilisé tel quel.
 
     Une défaillance de l'annuaire sort en `external_service_unavailable` (502, NFR-06) et non
     en `None` : « service indisponible » et « aucun membre ne correspond » ne doivent pas se
     confondre, sans quoi une panne d'ETIC Members se lirait comme un compte inconnu.
     """
     try:
-        if annuaire is not None:
-            trouve = await _chercher_membre(annuaire, hubspot_user_id=hubspot_user_id, email=email)
-        else:
-            async with AnnuaireClient() as client_annuaire:
-                trouve = await _chercher_membre(
-                    client_annuaire, hubspot_user_id=hubspot_user_id, email=email
-                )
+        trouve = await _chercher_membre(
+            annuaire or AnnuaireClient(), hubspot_user_id=hubspot_user_id, email=email
+        )
     except IntegrationError as exc:
         raise traduire_en_app_error(exc) from exc
 
@@ -203,12 +191,16 @@ async def rapprocher_automatiquement(
         return None
     membre_id, critere = trouve
 
-    if not _persister_rapprochement(
-        hubspot_user_id=hubspot_user_id, membre_id=membre_id, critere=critere, request=request
+    if not await run_in_threadpool(
+        _persister_rapprochement,
+        hubspot_user_id=hubspot_user_id,
+        membre_id=membre_id,
+        critere=critere,
+        request=request,
     ):
         return None
     # Relue dans la session de la requête : l'objet écrit appartient à une session refermée.
-    return liaison_existante(db, hubspot_user_id)
+    return await run_in_threadpool(liaison_existante, db, hubspot_user_id)
 
 
 def _persister_rapprochement(
@@ -270,9 +262,9 @@ async def resoudre_liaison(
     Lève `account_link_required` (401) si aucune liaison n'existe et qu'aucun rapprochement
     automatique n'aboutit.
     """
-    liaison = liaison_existante(db, hubspot_user_id)
+    liaison = await run_in_threadpool(liaison_existante, db, hubspot_user_id)
     if liaison is not None:
-        return marquer_utilisee(db, liaison)
+        return liaison
 
     liaison = await rapprocher_automatiquement(
         db, hubspot_user_id=hubspot_user_id, email=email, request=request, annuaire=annuaire
@@ -292,7 +284,7 @@ def lier_par_sso(
 ) -> LiaisonCompte:
     """Persiste la liaison confirmée après le SSO (AUTH-05, `methode="sso"`).
 
-    Idempotent pour le même couple : rejouer le liage rafraîchit simplement la liaison. Un
+    Idempotent pour le même couple : rejouer le liage rend la liaison existante. Un
     conflit (utilisateur HubSpot déjà lié à un autre membre, ou membre déjà lié à un autre
     utilisateur HubSpot) lève `conflict` (409) plutôt que d'écraser silencieusement une
     association existante — `DATABASE.md` §4.6 impose « un membre ↔ un utilisateur HubSpot ».
@@ -300,7 +292,7 @@ def lier_par_sso(
     existante = liaison_existante(db, hubspot_user_id)
     if existante is not None:
         if existante.membre_id == membre_id:
-            return marquer_utilisee(db, existante)
+            return existante
         raise conflict(
             "Cet utilisateur HubSpot est déjà lié à un autre compte ETIC Members.",
             raison="hubspot_user_deja_lie",

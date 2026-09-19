@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.services import parametres
-from tests.aides import erreur, evenements_audit
+from tests.aides import erreur, evenements_audit, requetes_sql
 
 
 def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
@@ -91,7 +91,7 @@ def test_adm04_un_statut_d_import_hors_domaine_est_refuse_a_l_ecriture(
 ) -> None:
     """« signé » accentué était accepté, puis ignoré à l'import au profit de « brouillon ».
 
-    Le paramètre est lu par l'import (ADM-02, §15.3) : une valeur que l'import ne sait pas
+    Le paramètre est lu par l'import (ADM-02) : une valeur que l'import ne sait pas
     appliquer est refusée **à la saisie**, là où l'on peut la corriger.
     """
     reponse = client.put(
@@ -124,7 +124,7 @@ def test_adm04_un_statut_d_import_du_domaine_est_accepte(client, entetes_manage,
 def test_adm04_un_seuil_de_fraicheur_non_positif_ou_non_numerique_est_refuse(
     client, entetes_manage, valeur
 ) -> None:
-    """MET-10 : un seuil nul ou négatif rendrait tout JSON « périmé », un texte serait ignoré."""
+    """MET-08 : un seuil nul ou négatif rendrait tout JSON « périmé », un texte serait ignoré."""
     reponse = client.put(
         "/api/v1/parametres/seuil.fraicheur_heures",
         content=json.dumps({"valeur": valeur}),
@@ -209,3 +209,28 @@ def test_adm04_la_creation_stricte_est_reservee_a_un_manage(
         )
         assert reponse.status_code == 403, reponse.text
     assert parametres.chercher(db, "essai.cle") is None
+
+
+def test_updated_at_relu_par_l_ecriture_elle_meme(client, entetes_manage) -> None:
+    """Une seule horloge, celle de la base, et aucun `SELECT` après l'écriture : `updated_at`
+    revient par `RETURNING` (`eager_defaults`), à la création comme à la mise à jour."""
+    chemin = "/api/v1/parametres/seuil.fraicheur_heures"
+    for valeur in (24, 48):
+        with requetes_sql() as requetes:
+            reponse = client.put(chemin, json={"valeur": valeur}, headers=entetes_manage)
+
+        assert reponse.status_code == 200, reponse.text
+        assert reponse.json()["updated_at"]
+        sql = [requete.strip().upper() for requete in requetes]
+        ecriture = next(
+            rang
+            for rang, requete in enumerate(sql)
+            if requete.startswith(("INSERT INTO PARAMETRES", "UPDATE PARAMETRES"))
+        )
+        assert "RETURNING" in sql[ecriture]
+        relectures = [
+            requete
+            for requete in sql[ecriture + 1 :]
+            if requete.startswith("SELECT") and "FROM PARAMETRES" in requete
+        ]
+        assert relectures == []

@@ -34,7 +34,6 @@ import {
   CODE_NOT_FOUND,
   CODE_NOT_IMPLEMENTED,
   CODE_PAYLOAD_TOO_LARGE,
-  CODE_RATE_LIMITED,
   CODE_STUDY_ALREADY_EXISTS,
   CODE_STUDY_IDENTIFIER_TAKEN,
   CODE_STUDY_NUMBER_MISMATCH,
@@ -58,24 +57,11 @@ const CODES_REFUS_SANS_ECRAN: readonly string[] = [
   CODE_PAYLOAD_TOO_LARGE,
 ];
 
-/** Pannes ou saturation d'ETIC Docs lui-même : rien à corriger, seulement à réessayer. */
-const CODES_PANNE_SANS_ECRAN: readonly string[] = [
-  CODE_INTERNAL_ERROR,
-  CODE_RATE_LIMITED,
-];
+/** Pannes d'ETIC Docs lui-même : rien à corriger, seulement à réessayer. */
+const CODES_PANNE_SANS_ECRAN: readonly string[] = [CODE_INTERNAL_ERROR];
 
 const MESSAGE_INDISPONIBLE =
   'La carte n’a pas pu joindre ETIC Docs. Réessayez dans quelques instants.';
-
-function texteDetail(
-  details: Record<string, unknown> | null,
-  cle: string,
-): string | null {
-  const valeur = details?.[cle];
-  return typeof valeur === 'string' || typeof valeur === 'number'
-    ? String(valeur)
-    : null;
-}
 
 interface Presentation {
   titre: string;
@@ -89,46 +75,29 @@ interface Presentation {
 /** Traduit une erreur backend en message actionnable. */
 function presenterErreur(erreur: ErreurApi): Presentation {
   switch (erreur.code) {
-    // MET-14 — le nom de la transaction ne permet pas de dériver l'identifiant d'étude.
-    // La carte n'a rien à corriger : elle invite à corriger le NOM DE LA TRANSACTION.
-    case CODE_INVALID_DEAL_NAME: {
-      const nom = texteDetail(erreur.details, 'dealname');
+    // §5.1.1 — la transaction ne permet pas de créer ou de synchroniser l'étude : nom qui ne
+    // dérive aucun identifiant (MET-14), transaction renommée (MET-15), type de contrat absent ou
+    // contradictoire, identifiant déjà attribué, convention cadre introuvable. Le serveur rédige
+    // la conduite à tenir, règle de nommage et identifiants en jeu compris ; la carte en fixe
+    // seulement le titre, et un repli court si le message manque.
+    case CODE_INVALID_DEAL_NAME:
       return {
         titre: 'Nom de transaction non conforme',
         message:
-          `Le nom de la transaction${nom ? ` (« ${nom} »)` : ''} doit commencer par les quatre ` +
-          'chiffres du numéro (forme « NNNN - libellé »), ou prendre la forme « NNNN - BC n » ' +
-          'pour un bon de commande. Corrigez le nom de la transaction dans HubSpot, puis ' +
-          'rechargez la carte. Aucune étude n’a été créée ni modifiée.',
+          erreur.message ||
+          'Le nom de la transaction ne permet pas de retrouver l’identifiant de l’étude. Corrigez-le dans HubSpot.',
         type: 'support',
         reessayable: true,
       };
-    }
-
-    // MET-15 — écart apparu après renommage. Jamais corrigé sans action de l'utilisateur : on
-    // corrige HubSpot, ou, s'il est juste, on renumérote l'étude depuis le bandeau (§5.1.1).
-    case CODE_STUDY_NUMBER_MISMATCH: {
-      const enBase = texteDetail(erreur.details, 'numero_en_base');
-      const derive = texteDetail(erreur.details, 'numero_derive');
-      const precision =
-        enBase && derive
-          ? ` Identifiant enregistré : ${enBase} ; identifiant désigné par le nom actuel : ${derive}.`
-          : '';
+    case CODE_STUDY_NUMBER_MISMATCH:
       return {
         titre: 'Transaction renommée',
         message:
-          'Le nom de la transaction a changé et ne correspond plus à l’étude enregistrée.' +
-          precision +
-          ' Si HubSpot est juste, renumérotez l’étude depuis le bandeau de la carte ; sinon, ' +
-          'corrigez le nom de la transaction dans HubSpot, puis rechargez la carte.',
+          erreur.message ||
+          'Le nom de la transaction ne correspond plus à l’étude enregistrée. Corrigez-le dans HubSpot.',
         type: 'support',
         reessayable: true,
       };
-    }
-
-    // §5.1.1 — la transaction ne permet pas de créer ou de synchroniser l'étude : type de
-    // contrat absent ou contradictoire, identifiant déjà attribué, convention cadre introuvable.
-    // Le serveur rédige la conduite à tenir ; la carte en fixe seulement le titre.
     case CODE_INVALID_CONTRACT_TYPE:
       return {
         titre: 'Type de contrat à renseigner',
@@ -264,13 +233,14 @@ function presenterErreur(erreur: ErreurApi): Presentation {
       };
 
     // NFR-06 — HubSpot, Drive ou ETIC Members indisponible : état dégradé LISIBLE.
+    // Le nom du service est rédigé par le serveur (`details.service_libelle`), jamais son code.
     case CODE_EXTERNAL_SERVICE_UNAVAILABLE: {
-      const service = texteDetail(erreur.details, 'service');
+      const service = erreur.details?.service_libelle;
       return {
         titre: 'Service externe indisponible',
         message:
-          `Un service externe${service ? ` (${service})` : ''} ne répond pas. Aucune donnée n’a ` +
-          'été modifiée. Réessayez dans quelques instants.',
+          `${typeof service === 'string' ? service : 'Un service externe'} ne répond pas. ` +
+          'Aucune donnée n’a été modifiée. Réessayez dans quelques instants.',
         type: 'error',
         reessayable: true,
       };

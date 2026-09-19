@@ -40,6 +40,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
@@ -61,13 +62,6 @@ from app.core.errors import (
 #: Nom interne de la propriété HubSpot qui porte le type de contrat (§5.1.1).
 PROPRIETE_TYPE_CONTRAT: Final[str] = "type_de_contrat"
 
-#: Libellés affichés dans HubSpot, pour des messages que les membres reconnaissent.
-LIBELLES_TYPE_CONTRAT: Final[dict[str, str]] = {
-    "CE": "Convention d'étude",
-    "CC": "Convention cadre",
-    "BC": "Bon de commande",
-}
-
 #: Forme **stricte** du nom d'un bon de commande : `NNNN - BC n`, éventuellement suivi de
 #: ` - <libellé>`. Les espaces de tête et de fin sont retirés avant comparaison, comme pour
 #: les autres noms ; rien d'autre n'est toléré (§5.1.1).
@@ -88,7 +82,6 @@ _LONGUEUR_MAX_NOM_CITE: Final[int] = 120
 
 #: Ré-exportés pour les appelants qui ne manipulent qu'un identifiant déjà dérivé.
 __all__ = [
-    "LIBELLES_TYPE_CONTRAT",
     "MOTIF_NUMERO_ETUDE",
     "PROPRIETE_TYPE_CONTRAT",
     "Ecart",
@@ -167,7 +160,7 @@ def _erreur_nom_transaction(dealname: object, raison: str) -> AppError:
 def _erreur_type_contradictoire(dealname: object, type_contrat: str, raison: str) -> AppError:
     return AppError(
         CODE_CONTRACT_TYPE_MISMATCH,
-        f"Le type de contrat de la transaction HubSpot ({LIBELLES_TYPE_CONTRAT[type_contrat]}) "
+        f"Le type de contrat de la transaction HubSpot ({libelles.TYPES_CONTRAT[type_contrat]}) "
         f"ne correspond pas à son nom « {_citer(dealname)} » : {raison} Corrigez le type de "
         "contrat ou le nom de la transaction dans HubSpot.",
         409,
@@ -326,8 +319,8 @@ def constater_ecarts(
                 erreur=AppError(
                     CODE_CONTRACT_TYPE_MISMATCH,
                     "Le type de contrat de la transaction HubSpot "
-                    f"({LIBELLES_TYPE_CONTRAT[identifiant.type_contrat]}) ne correspond plus à "
-                    f"celui de l'étude enregistrée ({LIBELLES_TYPE_CONTRAT[type_en_base]}). "
+                    f"({libelles.TYPES_CONTRAT[identifiant.type_contrat]}) ne correspond plus à "
+                    f"celui de l'étude enregistrée ({libelles.TYPES_CONTRAT[type_en_base]}). "
                     "Si HubSpot est juste, alignez l'étude sur ce type depuis la carte "
                     "HubSpot ; sinon, corrigez le type de contrat dans HubSpot.",
                     409,

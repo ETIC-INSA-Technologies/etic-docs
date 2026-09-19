@@ -26,7 +26,7 @@ from app.core.config import get_settings
 from app.core.errors import conflict
 
 
-def creer_engine(url: str, **options: Any) -> Engine:
+def creer_engine(url: str) -> Engine:
     """Construit un moteur adapte au SGBD vise.
 
     SQLite recoit un traitement particulier — c'est le prix a payer pour une suite de tests qui
@@ -43,7 +43,6 @@ def creer_engine(url: str, **options: Any) -> Engine:
             url,
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
-            **options,
         )
 
         @event.listens_for(moteur, "connect")
@@ -62,7 +61,6 @@ def creer_engine(url: str, **options: Any) -> Engine:
         pool_size=5,
         max_overflow=10,
         pool_recycle=1800,
-        **options,
     )
 
 

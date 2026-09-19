@@ -1,10 +1,10 @@
 """Gardes FastAPI d'ETIC Docs (AUTH-01 à AUTH-06).
 
-`require_permission` est la **dépendance de garde unique** des routes de l'admin : aucune
-n'y est protégée « à la main » dans un handler. **Une exception, délibérée** : les routes de la
-carte (`api/v1/carte.py`) sont gardées par `get_principal_carte` — qui porte la vérification de
-signature — puis contrôlent la permission par `_exiger(principal, …)` en tête de handler,
-pour ne pas vérifier la signature deux fois. Les deux formes sont contrôlées structurellement
+`require_permission` est la **dépendance de garde unique** des routes de l'admin, qu'elle
+authentifie par la session (`get_principal`) : aucune n'y est protégée « à la main » dans un
+handler. Les routes de la carte (`api/v1/carte.py`) ont leur propre garde, `get_principal_carte`
+— qui porte la vérification de signature —, et contrôlent la permission par
+`_exiger(principal, …)` en tête de handler. Les deux formes sont contrôlées structurellement
 (`tests/test_auth_admin.py`). **Le serveur fait autorité, toujours** — les gardes côté
 interface sont cosmétiques.
 
@@ -19,6 +19,13 @@ Deux origines d'identité, une seule notion de droits :
 
 Aucune permission n'est stockée en base : elles sont résolues auprès d'ETIC Members, unique
 source de vérité (NFR-05).
+
+**Boucle d'événements.** Les gardes attendent ETIC Members (`await`) : elles restent `async`,
+et tout accès base — SQLAlchemy est synchrone — y passe par `run_in_threadpool`. Exécuté sur la
+boucle, chaque aller-retour PostgreSQL de l'authentification bloquerait toutes les requêtes du
+processus (un seul worker uvicorn). La session admin est lue par la `SessionDb` de la requête :
+une connexion par requête, pas deux. Seules les écritures qui doivent survivre à un rollback de
+la requête (rafraîchissement, suppression de session) gardent leur propre transaction.
 """
 
 from __future__ import annotations
@@ -31,21 +38,24 @@ from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
 from fastapi import Depends
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
 from app.core.chronometrage import mesurer
 from app.core.config import get_settings
-from app.core.constants import IMPLICATIONS_PERMISSIONS
+from app.core.constants import IMPLICATIONS_PERMISSIONS, PERMISSION_MANAGE
 from app.core.db import SessionDb
 from app.core.errors import (
     CODE_ACCOUNT_ALUMNI,
     CODE_ACCOUNT_DISABLED,
+    CODE_ACCOUNT_LINK_REQUIRED,
     CODE_UNAUTHENTICATED,
     AppError,
     forbidden,
     unauthenticated,
 )
 
+from . import liage_carte
 from . import session as session_satellite
 from .etic_members import (
     STATUT_ACTIF,
@@ -54,19 +64,13 @@ from .etic_members import (
     EticMembersClient,
     Introspection,
 )
-from .hubspot_signature import (
-    extraire_identite_hubspot,
-    requete_signee_hubspot,
-    verifier_requete_carte,
-)
+from .hubspot_signature import extraire_identite_hubspot, verifier_requete_carte
 from .liaison import resoudre_liaison
 from .session import SessionOuverte
 
 logger = logging.getLogger(__name__)
 
-MESSAGE_NON_AUTHENTIFIE: Final = "Authentification requise."
 MESSAGE_SESSION_EXPIREE: Final = "Votre session a expiré. Reconnectez-vous."
-MESSAGE_PERMISSION: Final = "Permission insuffisante."
 MESSAGE_COMPTE_DESACTIVE: Final = (
     "Votre compte ETIC Members est désactivé. Contactez un administrateur."
 )
@@ -264,7 +268,7 @@ def verifier_statut_membre(statut: str | None) -> None:
         "statut de membre hors contrat",
         extra={"service": "etic_members", "statut": statut},
     )
-    raise forbidden(MESSAGE_PERMISSION, raison="statut_inconnu")
+    raise forbidden(raison="statut_inconnu")
 
 
 # --------------------------------------------------------------------------------------
@@ -287,9 +291,9 @@ def _verrou_rafraichissement(cle_hash: str) -> asyncio.Lock:
     return verrou
 
 
-def _session_fermee(request: Request, session: SessionOuverte, *, raison: str) -> AppError:
+async def _session_fermee(request: Request, session: SessionOuverte, *, raison: str) -> AppError:
     """Supprime la session serveur et le cookie ; rend le `401` qui renvoie vers `/authorize`."""
-    session_satellite.supprimer_session(session.cle_hash)
+    await run_in_threadpool(session_satellite.supprimer_session, session.cle_hash)
     session_satellite.purger_session(request)
     return unauthenticated(MESSAGE_SESSION_EXPIREE, raison=raison, action="relancer_authorize")
 
@@ -306,7 +310,7 @@ async def _rafraichir(
     traiterait comme un vol, en révoquant toute la chaîne.
     """
     async with _verrou_rafraichissement(session.cle_hash):
-        actuelle = session_satellite.relire_session(session.cle_hash)
+        actuelle = await run_in_threadpool(session_satellite.relire_session, session.cle_hash)
         if actuelle is None:
             session_satellite.purger_session(request)
             raise unauthenticated(
@@ -314,15 +318,15 @@ async def _rafraichir(
             )
         if actuelle.jeton_rafraichissement != session.jeton_rafraichissement:
             return actuelle
-        if not actuelle.jeton_rafraichissement:
-            return actuelle
 
         try:
             jeton = await client.rafraichir(actuelle.jeton_rafraichissement)
         except AppError as erreur:
             if erreur.code == CODE_UNAUTHENTICATED:
                 # `invalid_grant` : chaîne révoquée, membre désactivé ou déconnecté d'ETIC Members.
-                raise _session_fermee(request, actuelle, raison="rafraichissement_refuse") from None
+                raise await _session_fermee(
+                    request, actuelle, raison="rafraichissement_refuse"
+                ) from None
             raise
 
         if jeton.member.id != actuelle.membre_id:
@@ -330,22 +334,24 @@ async def _rafraichir(
             logger.error(
                 "rafraîchissement rendu pour un autre membre", extra={"service": "etic_members"}
             )
-            raise _session_fermee(request, actuelle, raison="rafraichissement_incoherent")
+            raise await _session_fermee(request, actuelle, raison="rafraichissement_incoherent")
 
-        nouvelle = session_satellite.enregistrer_rafraichissement(actuelle, jeton)
+        nouvelle = await run_in_threadpool(
+            session_satellite.enregistrer_rafraichissement, actuelle, jeton
+        )
         client.oublier_jeton(actuelle.jeton_acces)
         return nouvelle
 
 
-async def get_principal(request: Request) -> Principal:
+async def get_principal(request: Request, db: SessionDb) -> Principal:
     """Résout le principal depuis la session admin, par **introspection** (AUTH-01).
 
     Séquence :
     1. session serveur désignée par le cookie — absente : `401` ; échue : révoquée, `401` ;
     2. jeton d'accès proche de son échéance : **rafraîchi** d'abord, de façon proactive ;
-    3. introspection (cache 30 s). `{"active": false}` avec un jeton de rafraîchissement encore
-       valable : un rafraîchissement est tenté, puis une seconde introspection (§7) ; sinon la
-       session est fermée et le `401` renvoie le front vers `/authorize` ;
+    3. introspection (cache 30 s). `{"active": false}` : un rafraîchissement est tenté, s'il ne
+       vient pas d'avoir lieu, puis une seconde introspection (§7) ; sinon la session est fermée
+       et le `401` renvoie le front vers `/authorize` ;
     4. statut du membre : seul `active` passe (`verifier_statut_membre`).
     """
     if mode_mock_actif():
@@ -353,9 +359,9 @@ async def get_principal(request: Request) -> Principal:
         if mock is not None:
             return mock
 
-    session = session_satellite.lire_session(request)
+    session = await run_in_threadpool(session_satellite.lire_session, request, db)
     if session is None:
-        raise unauthenticated(MESSAGE_NON_AUTHENTIFIE, raison="session_absente")
+        raise unauthenticated(raison="session_absente")
 
     client = EticMembersClient()
     if session.echue:
@@ -377,12 +383,12 @@ async def get_principal(request: Request) -> Principal:
             logger.warning("rafraîchissement proactif reporté", extra={"service": "etic_members"})
 
     introspection = await client.introspecter(session.jeton_acces)
-    if not introspection.active and session.jeton_rafraichissement and not rafraichie:
+    if not introspection.active and not rafraichie:
         session = await _rafraichir(request, session, client)
         introspection = await client.introspecter(session.jeton_acces)
 
     if not introspection.active:
-        raise _session_fermee(request, session, raison="token_inactif")
+        raise await _session_fermee(request, session, raison="token_inactif")
 
     verifier_statut_membre(introspection.status)
     return _principal_depuis_introspection(introspection)
@@ -430,24 +436,41 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     3. résolution de la liaison : liaison connue, sinon rapprochement automatique (AUTH-04),
        sinon `account_link_required` (401) et la carte propose le liage SSO (AUTH-05) ;
     4. résolution des droits du **compte ETIC Members lié** (AUTH-06).
+
+    Le refus `account_link_required` porte le lien de liage (`details.url_liage`) : la carte
+    l'affiche sans second appel. Le jeton qu'il contient est émis pour l'identité que la
+    signature vient d'établir — la même garantie que tout le reste de cette garde — et il est
+    à usage unique et de courte durée : en émettre un à chaque refus revient à en émettre un à
+    chaque affichage de l'écran de liage.
     """
     with mesurer(request, "signature"):
         await verifier_requete_carte(request)
         identite = extraire_identite_hubspot(request)
 
-    if mode_mock_actif():
-        # La signature reste vérifiée ci-dessus : le mode mock ne court-circuite que la
-        # résolution des droits auprès d'ETIC Members, jamais AUTH-03 (NFR-01).
-        mock = _principal_mock(request, origine="carte")
-        if mock is not None:
-            liaison_mock = await resoudre_liaison(
+    with mesurer(request, "liaison"):
+        try:
+            liaison = await resoudre_liaison(
                 db,
                 hubspot_user_id=identite.hubspot_user_id,
                 email=identite.email,
                 request=request,
             )
+        except AppError as exc:
+            if exc.code != CODE_ACCOUNT_LINK_REQUIRED:
+                raise
+            jeton = await run_in_threadpool(
+                liage_carte.emettre_jeton, identite.hubspot_user_id, identite.email
+            )
+            exc.details["url_liage"] = liage_carte.url_liage(jeton)
+            raise
+
+    if mode_mock_actif():
+        # La signature et la liaison restent résolues ci-dessus : le mode mock ne court-circuite
+        # que la résolution des droits auprès d'ETIC Members, jamais AUTH-03 (NFR-01).
+        mock = _principal_mock(request, origine="carte")
+        if mock is not None:
             return Principal(
-                membre_id=liaison_mock.membre_id,
+                membre_id=liaison.membre_id,
                 email=mock.email,
                 permissions=mock.permissions,
                 is_superadmin=mock.is_superadmin,
@@ -455,13 +478,6 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
                 hubspot_user_id=identite.hubspot_user_id,
             )
 
-    with mesurer(request, "liaison"):
-        liaison = await resoudre_liaison(
-            db,
-            hubspot_user_id=identite.hubspot_user_id,
-            email=identite.email,
-            request=request,
-        )
     with mesurer(request, "droits"):
         permissions, is_superadmin = await resoudre_droits_carte(liaison.membre_id)
     return Principal(
@@ -480,32 +496,22 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
 # --------------------------------------------------------------------------------------
 
 
-async def resoudre_principal(request: Request, db: SessionDb) -> Principal:
-    """Aiguillage d'origine : requête signée HubSpot → carte, sinon session admin.
-
-    Permet à `require_permission` d'être la garde unique des deux surfaces (§5.1 et §5.2)
-    sans qu'un routeur ait à choisir son mode d'authentification. L'aiguillage se fait sur la
-    **présence** de l'en-tête de signature ; sa validité, elle, est vérifiée juste après —
-    une requête portant un en-tête de signature bidon obtient donc un `401`, jamais un repli
-    sur la session admin.
-    """
-    if requete_signee_hubspot(request):
-        return await get_principal_carte(request, db)
-    return await get_principal(request)
-
-
 def require_permission(code: str) -> Callable[..., Awaitable[Principal]]:
-    """Dépendance de garde **unique** (AUTH-02).
+    """Dépendance de garde **unique** des routes de l'admin (AUTH-02), sur la session admin.
 
     Le `403` porte `details.required_permission` — le front branche sa logique dessus.
     `permissions: []` est un cas normal : tout membre actif peut se connecter, l'identité ne
     confère aucun droit en soi.
     """
 
-    async def garde(principal: Annotated[Principal, Depends(resoudre_principal)]) -> Principal:
+    async def garde(principal: Annotated[Principal, Depends(get_principal)]) -> Principal:
         if not principal.a_permission(code):
-            raise forbidden(MESSAGE_PERMISSION, required_permission=code)
+            raise forbidden(required_permission=code)
         return principal
 
     garde.__name__ = f"require_permission_{code.replace('.', '_')}"
     return garde
+
+
+#: Principal d'une route de données de l'admin, réservée à `manage` (AUTH-08).
+Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]

@@ -8,7 +8,7 @@ import type { EvenementAudit, Paginated, ParamsAudit } from "../types/api";
 import { api, queryString } from "./client";
 
 /**
- * Filtres du journal — DÉRIVÉS du contrat (`GET /api/v1/audit`), pas devinés.
+ * Filtres du journal (`ParamsAudit`) — DÉRIVÉS du contrat (`GET /api/v1/audit`), pas devinés.
  *
  * Le backend en expose cinq, tous combinables et tous en correspondance
  * EXACTE : `action`, `cible_type`, `cible_id`, `acteur_id`, `correlation_id`.
@@ -17,19 +17,6 @@ import { api, queryString } from "./client";
  * Ajouter un filtre côté front sans l'ajouter au routeur FastAPI ne ferait que
  * produire un paramètre ignoré — d'où la dérivation.
  */
-export type FiltresAudit = ParamsAudit;
-
-export function listerEvenementsAudit(filtres: FiltresAudit, signal?: AbortSignal) {
-  const qs = queryString({
-    action: filtres.action,
-    cible_type: filtres.cible_type,
-    cible_id: filtres.cible_id,
-    acteur_id: filtres.acteur_id,
-    correlation_id: filtres.correlation_id,
-    tri: filtres.tri,
-    sens: filtres.sens,
-    limit: filtres.limit,
-    offset: filtres.offset,
-  });
-  return api.get<Paginated<EvenementAudit>>(`/api/v1/audit${qs}`, { signal });
+export function listerEvenementsAudit(filtres: ParamsAudit, signal?: AbortSignal) {
+  return api.get<Paginated<EvenementAudit>>(`/api/v1/audit${queryString(filtres)}`, { signal });
 }

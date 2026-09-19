@@ -6,8 +6,8 @@ du scénario de recette §13.2, et c'est ce que ce fichier vérifie de bout en b
 Drive (simulé au niveau de l'API Google), référencement en base, apparition dans les deux
 surfaces de lecture.
 
-Le statut attribué à l'import reste un point ouvert (§15.3) : il est **paramétrable**, et ce
-comportement-là est testé — pas une valeur devinée.
+Le statut attribué à l'import est **paramétrable** en attendant d'être choisi obligatoirement
+(ADM-02, §8.2) : c'est ce comportement-là qui est testé — pas une valeur devinée.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import Parametre
-from tests.aides import chemin_avec_params, erreur, evenements_audit
+from tests.aides import erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
 
 RACINE = "/api/v1/documents"
@@ -101,17 +102,16 @@ def test_adm02_le_document_apparait_dans_l_explorateur(
 
 
 def test_adm02_le_document_apparait_dans_la_carte_de_la_transaction(
-    client, entetes_manage, entetes_carte, etude_et_type, drive_simule, make_liaison
+    client, entetes_manage, requete_carte, etude_et_type, drive_simule, make_liaison
 ):
     """Seconde moitié : visible dans la carte, section « Documents d'étude » (HUB-01)."""
     etude, type_document = etude_et_type
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     _importer(client, entetes_manage, etude, type_document)
 
-    chemin = chemin_avec_params(
-        "/api/v1/carte/documents", hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
-    )
-    carte = client.get(chemin, headers={**entetes_carte(chemin), **entetes_manage}).json()
+    carte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
+    ).json()["documents"]
 
     assert [document["nom_fichier"] for document in carte["contractuels"]] == ["convention.pdf"]
     assert carte["contractuels"][0]["lien_drive"]
@@ -120,7 +120,7 @@ def test_adm02_le_document_apparait_dans_la_carte_de_la_transaction(
 def test_int07_une_facture_arrive_dans_la_section_tresorerie(
     client,
     entetes_manage,
-    entetes_carte,
+    requete_carte,
     make_etude,
     make_type_document,
     drive_simule,
@@ -132,10 +132,9 @@ def test_int07_une_facture_arrive_dans_la_section_tresorerie(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     _importer(client, entetes_manage, etude, facture, nom="facture.pdf")
 
-    chemin = chemin_avec_params(
-        "/api/v1/carte/documents", hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
-    )
-    carte = client.get(chemin, headers={**entetes_carte(chemin), **entetes_manage}).json()
+    carte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_manage
+    ).json()["documents"]
 
     assert [document["nom_fichier"] for document in carte["tresorerie"]] == ["facture.pdf"]
     assert carte["contractuels"] == []
@@ -160,13 +159,13 @@ def test_nfr04_l_import_est_journalise(
     assert entree.details["drive_file_id"] == corps["drive_file_id"]
 
 
-# --- Statut à l'import (§15.3, ADM-04) ---------------------------------------------------
+# --- Statut à l'import (ADM-02, ADM-04) --------------------------------------------------
 
 
 def test_adm02_le_statut_par_defaut_vient_des_parametres(
     client, entetes_manage, etude_et_type, drive_simule
 ):
-    """§15.3 n'est pas tranchée : le statut est **paramétrable**, pas deviné ni bloquant."""
+    """Jusqu'au choix obligatoire (§8.2), le statut est **paramétrable**, ni deviné ni bloquant."""
     etude, type_document = etude_et_type
     client.put(
         "/api/v1/parametres/documents.statut_import_defaut",
@@ -314,7 +313,8 @@ def test_nfr06_une_cle_de_service_corrompue_repond_502_drive(
     assert reponse.status_code == 502, reponse.text
     assert erreur(reponse)["details"] == {
         "service": "drive",
-        "reason": "configuration_invalide",
+        "raison": "configuration_invalide",
+        "service_libelle": "Google Drive",
     }
     assert list(evenements_audit(db, action="document.import")) == []
 

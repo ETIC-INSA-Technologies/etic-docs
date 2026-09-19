@@ -11,9 +11,9 @@ un domaine en dur.
 
 - `api/client.ts` : chaque appel `appeler<T>(chemin, { methode, parametres, corps })` donne la
   route, la méthode, les paramètres de requête, les clés du corps et le type de réponse attendu.
-  Les routes de correction viennent de `ROUTES_CORRECTION` (`api/types.ts`).
 - `api/types.ts` : les interfaces, confrontées **champ par champ** au schéma OpenAPI de la
-  réponse, récursivement — présence, nullabilité et type de base.
+  réponse, récursivement et dans les deux sens — présence, nullabilité, type de base, valeurs
+  d'un enum.
 - `components/erreurs.tsx` : les codes d'erreur traités (`case CODE_…`) et ceux qui retombent
   **explicitement** sur un rendu générique (`CODES_…_SANS_ECRAN`).
 - `config.ts` et `app-hsmeta.json` : la base des appels et `permittedUrls.fetch`.
@@ -21,9 +21,12 @@ un domaine en dur.
 **Ce qu'il garantit.** Il échoue si la carte :
 
 - appelle une route, une méthode, un paramètre ou une clé de corps que l'API ne connaît pas, ou
-  omet un paramètre obligatoire ;
-- déclare un champ que l'API ne sert pas, le croit non nul quand l'API peut l'omettre, ou lui
-  prête un autre type de base ;
+  omet un paramètre obligatoire — et, en sens inverse, laisse sans appel une route de carte
+  servie (c'était le cas de `GET /carte/documents`, repli d'une compatibilité morte) ;
+- déclare un champ que l'API ne sert pas, le croit non nul quand l'API peut l'omettre, lui
+  prête un autre type de base ou d'autres valeurs d'enum ;
+- ne déclare pas un champ que l'API lui sert : les schémas de la carte ne portent que ce qu'elle
+  lit (`app/schemas/carte.py`), un champ servi pour rien alourdit chaque ouverture ;
 - déclare un champ qu'elle ne lit nulle part (c'était le cas de `lien_admin`) ;
 - branche un code d'erreur inconnu du backend, ou laisse un code du backend sans traitement ni
   repli déclaré.
@@ -118,7 +121,6 @@ class TypesCarte:
     interfaces: dict[str, list[ChampTs]] = field(default_factory=dict)
     alias: dict[str, str] = field(default_factory=dict)
     constantes: dict[str, str] = field(default_factory=dict)
-    routes_correction: dict[str, str] = field(default_factory=dict)
 
 
 def _champs(corps: str) -> list[ChampTs]:
@@ -139,11 +141,6 @@ def lire_types() -> TypesCarte:
         types.alias[trouve[1]] = " ".join(trouve[2].split())
     for trouve in re.finditer(r"export const (CODE_\w+)\s*=\s*'([^']+)'", source):
         types.constantes[trouve[1]] = trouve[2]
-    routes = re.search(r"export const ROUTES_CORRECTION[^=]*=\s*\{", source)
-    assert routes, "ROUTES_CORRECTION introuvable dans types.ts"
-    types.routes_correction = dict(
-        re.findall(r"(\w+)\s*:\s*'([^']+)'", _bloc(source, routes.end() - 1))
-    )
     return types
 
 
@@ -161,7 +158,7 @@ def _cles(objet: str) -> frozenset[str]:
     return frozenset(re.findall(r"(\w+)\s*:", objet))
 
 
-def lire_appels(types: TypesCarte) -> list[AppelCarte]:
+def lire_appels() -> list[AppelCarte]:
     """Appels réseau de `client.ts` : un par `appeler<T>(…)`."""
     source = _sans_commentaires(_source("cards/api/client.ts"))
     appels = []
@@ -175,25 +172,20 @@ def lire_appels(types: TypesCarte) -> list[AppelCarte]:
         methode = re.search(r"methode\s*:\s*'(\w+)'", options)
         parametres = re.search(r"parametres\s*:\s*\{", options)
         corps = re.search(r"corps\s*:\s*\{", options)
-        if chemin.startswith("'"):
-            chemins = [chemin.strip("'")]
-        else:
-            # Seul chemin dynamique admis : la route de correction choisie par le serveur.
-            assert trouve[1] == "appliquerCorrection", f"{trouve[1]} : chemin non littéral"
-            chemins = sorted(types.routes_correction.values())
-        for un_chemin in chemins:
-            appels.append(
-                AppelCarte(
-                    fonction=trouve[1],
-                    chemin=un_chemin,
-                    methode=(methode[1] if methode else "GET").lower(),
-                    type_reponse=appel[1],
-                    parametres=_cles(_bloc(options, parametres.end() - 1))
-                    if parametres
-                    else frozenset(),
-                    corps=_cles(_bloc(options, corps.end() - 1)) if corps else None,
-                )
+        # Chemin littéral seulement : une route choisie à l'exécution échapperait à ce test.
+        assert chemin.startswith("'"), f"{trouve[1]} : chemin non littéral ({chemin})"
+        appels.append(
+            AppelCarte(
+                fonction=trouve[1],
+                chemin=chemin.strip("'"),
+                methode=(methode[1] if methode else "GET").lower(),
+                type_reponse=appel[1],
+                parametres=_cles(_bloc(options, parametres.end() - 1))
+                if parametres
+                else frozenset(),
+                corps=_cles(_bloc(options, corps.end() - 1)) if corps else None,
             )
+        )
     assert appels, "aucun appel `appeler<T>(…)` trouvé dans client.ts"
     return appels
 
@@ -288,6 +280,10 @@ class Confrontation:
             self.interfaces_vues.add(type_ts)
         proprietes = schema.get("properties", {})
         requis = set(schema.get("required", []))
+        for superflu in sorted(set(proprietes) - {champ.nom for champ in champs}):
+            self.ecarts.append(
+                f"{chemin}.{superflu} : servi par l'API, ni déclaré ni lu par la carte"
+            )
         for champ in champs:
             ici = f"{chemin}.{champ.nom}"
             if champ.nom not in proprietes:
@@ -331,8 +327,8 @@ def types_carte() -> TypesCarte:
 
 
 @pytest.fixture
-def appels(types_carte: TypesCarte) -> list[AppelCarte]:
-    return lire_appels(types_carte)
+def appels() -> list[AppelCarte]:
+    return lire_appels()
 
 
 def _operation(openapi: dict[str, Any], appel: AppelCarte) -> dict[str, Any]:
@@ -400,12 +396,24 @@ def test_les_corps_envoyes_par_la_carte_sont_ceux_de_l_api(openapi, appels) -> N
     assert not ecarts, "\n".join(ecarts)
 
 
-def test_les_actions_de_correction_connues_de_la_carte_sont_celles_de_l_api(
-    openapi, types_carte
-) -> None:
-    """Une action que la carte ne connaît pas n'affiche rien : les deux listes doivent coïncider."""
-    action = openapi["components"]["schemas"]["CorrectionOut"]["properties"]["action"]
-    assert set(types_carte.routes_correction) == set(action["enum"])
+def test_chaque_route_de_carte_servie_est_appelee_par_la_carte(openapi, appels) -> None:
+    """Une route de carte qu'aucun appel n'atteint est du code mort servi, et signé pour rien.
+
+    `GET /carte/documents` l'a été : gardée en « repli » d'une carte antérieure alors que carte
+    et backend sont toujours déployés dans leur dernière version.
+    """
+    prefixe = urlparse(_base_api_carte()).path.rstrip("/")
+    servies = {
+        (chemin, methode)
+        for chemin, operations in openapi["paths"].items()
+        if chemin.startswith(prefixe + "/")
+        for methode in operations
+    }
+    appelees = {(prefixe + appel.chemin, appel.methode) for appel in appels}
+    assert servies == appelees, (
+        f"servies sans appel : {sorted(servies - appelees)} ; "
+        f"appelées sans route : {sorted(appelees - servies)}"
+    )
 
 
 def test_la_base_des_appels_est_autorisee_par_l_app(appels) -> None:
@@ -428,7 +436,8 @@ def test_la_base_des_appels_est_autorisee_par_l_app(appels) -> None:
 def test_les_types_de_la_carte_correspondent_aux_reponses_servies(
     openapi, types_carte, appels
 ) -> None:
-    """Chaque champ déclaré par `types.ts` existe, avec une nullabilité et un type compatibles."""
+    """Chaque champ déclaré par `types.ts` existe, avec une nullabilité et un type compatibles ;
+    chaque champ servi à la carte est déclaré par `types.ts`."""
     confrontation = Confrontation(openapi, types_carte)
     for appel in appels:
         confrontation.comparer(
@@ -493,7 +502,8 @@ def _codes_backend() -> set[str]:
         if nom.startswith("CODE_") and isinstance(valeur, str)
     }
     # Traduction des `IntegrationError` : doit rester l'un des codes ci-dessus.
-    assert integrations_base.CODE_SERVICE_INDISPONIBLE in codes
+    erreur_integration = integrations_base.IntegrationError("hubspot", "timeout", "délai dépassé")
+    assert integrations_base.traduire_en_app_error(erreur_integration).code in codes
     return codes
 
 

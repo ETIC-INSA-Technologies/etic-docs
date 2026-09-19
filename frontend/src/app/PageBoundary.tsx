@@ -5,7 +5,6 @@ import { ErrorState } from "../components/ErrorState";
 
 interface Props {
   children: ReactNode;
-  onReinitialiser: () => void;
 }
 
 interface State {
@@ -31,10 +30,7 @@ class Boundary extends Component<Props, State> {
         <div className="space-y-4">
           <ErrorState
             erreur={this.state.erreur}
-            onReessayer={() => {
-              this.setState({ erreur: null });
-              this.props.onReinitialiser();
-            }}
+            onReessayer={() => this.setState({ erreur: null })}
           />
           <Button variante="secondaire" onClick={() => globalThis.location.reload()}>
             Recharger l'application
@@ -58,13 +54,6 @@ class Boundary extends Component<Props, State> {
 export function PageBoundary({ children }: { children: ReactNode }) {
   const location = useLocation();
   return (
-    <Boundary
-      key={location.pathname}
-      onReinitialiser={() => {
-        /* le remontage suffit : l'état local de la page est reconstruit */
-      }}
-    >
-      {children}
-    </Boundary>
+    <Boundary key={location.pathname}>{children}</Boundary>
   );
 }

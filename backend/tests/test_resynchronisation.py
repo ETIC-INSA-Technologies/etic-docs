@@ -13,7 +13,6 @@ ferait perdre un devis à chaque synchronisation — d'où le test dédié.
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 from sqlalchemy.orm import Session
@@ -22,10 +21,10 @@ from app.auth.deps import Principal
 from app.core.errors import AppError
 from app.integrations.base import IntegrationError
 from app.services import etudes_json
-from tests.aides import chemin_avec_params, erreur, evenements_audit
+from tests.aides import erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_RESYNC
 
 CHEMIN_ADMIN = "/api/v1/etudes/{etude_id}/resynchroniser"
-CHEMIN_CARTE = "/api/v1/carte/resynchroniser"
 
 CONTACTS = (
     ("C-1", ("signataire",), {}),
@@ -65,7 +64,7 @@ def test_met09_le_bloc_personnes_vient_de_hubspot(
     """INT-01 / §5.2 : les intervenants et les clients sont déduits des **associations**."""
     etude = _preparer(client, entetes_manage, make_etude, PAYLOAD_SAISI)
     sources_externes()
-    contacts_hubspot(CONTACTS)
+    lecture_groupee = contacts_hubspot(CONTACTS)
 
     reponse = _resynchroniser(client, entetes_manage, etude.id)
 
@@ -74,6 +73,8 @@ def test_met09_le_bloc_personnes_vient_de_hubspot(
     assert [p["hubspot_contact_id"] for p in personnes["intervenants"]] == ["C-2", "C-3"]
     # `signataire` côté HubSpot = le **client** (MET-03) ; le contact au libellé inconnu est ignoré.
     assert [p["hubspot_contact_id"] for p in personnes["clients"]] == ["C-1"]
+    # Seuls l'identifiant et les libellés servent : ni nom, ni e-mail lus pour rien (NFR-05).
+    assert not lecture_groupee.called
 
 
 def test_met08_la_fraicheur_est_a_jour_et_porte_sa_provenance(
@@ -93,10 +94,9 @@ def test_met08_la_fraicheur_est_a_jour_et_porte_sa_provenance(
 def test_met09_les_champs_saisis_dans_etic_docs_sont_preserves(
     client, entetes_manage, make_etude, sources_externes, contacts_hubspot
 ):
-    """§15.5 : ce qui est saisi ici n'est **pas** écrasé par HubSpot.
+    """§5.4 : une resynchronisation ne réécrit **que** les blocs de provenance HubSpot.
 
-    Un devis perdrait ses phases à la première synchronisation ; c'est précisément le risque
-    qui justifiait de ne pas deviner la répartition champ par champ.
+    Un devis perdrait sinon ses phases à la première synchronisation.
     """
     etude = _preparer(client, entetes_manage, make_etude, PAYLOAD_SAISI)
     sources_externes()
@@ -146,7 +146,7 @@ def test_nfr04_la_resynchronisation_est_journalisee(
 def test_les_montants_et_les_dates_viennent_de_la_transaction(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
 ):
-    """§15.5 : montant, frais, éco-participation et dates sont lus dans HubSpot.
+    """§5.4.1 : montant, frais, éco-participation et dates sont lus dans HubSpot.
 
     Cas réel de l'étude 3732 : le JSON annonçait 0 € — le seul montant du payload était le
     total **calculé** des phases, encore vides — alors que la transaction en porte 13 790 €.
@@ -327,7 +327,7 @@ def test_nfr06_hubspot_indisponible_ne_laisse_aucune_ecriture_partielle(
 
 def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     client,
-    entetes_carte,
+    requete_carte,
     entetes_manage,
     make_liaison,
     make_etude,
@@ -335,45 +335,49 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     contacts_hubspot,
     db: Session,
 ):
-    """HUB-04 : « Rafraîchir la synchro » aboutit depuis une requête signée par HubSpot."""
+    """HUB-04 : « Rafraîchir la synchro » aboutit depuis une requête signée par HubSpot.
+
+    La réponse est le contexte complet de la carte, fraîcheur à jour : la carte l'applique tel
+    quel, sans relire `/contexte` par un second aller-retour relayé par HubSpot.
+    """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = _preparer(client, entetes_manage, make_etude)
     sources_externes()
     contacts_hubspot(CONTACTS)
 
-    chemin = chemin_avec_params(CHEMIN_CARTE, userId="HS-1")
-    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
-    reponse = client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            **entetes_manage,
-            "Content-Type": "application/json",
-        },
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESYNC,
+        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        entetes_droits=entetes_manage,
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["fraicheur"]["sync_source"] == "hubspot"
+    contexte = reponse.json()
+    assert contexte["etude"] == {"numero": "0421"}
+    assert contexte["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert contexte["json_etude"]["intervenants"] == [
+        {"hubspot_contact_id": "C-2"},
+        {"hubspot_contact_id": "C-3"},
+    ]
+    assert contexte["incoherences"] == []
+    assert contexte["documents"]["total"] == 0
+    assert contexte["permissions"]
     assert len(evenements_audit(db, action="json.resynchronisation")) == 1
 
 
 def test_hub06_une_transaction_sans_etude_repond_404_et_non_403(
-    client, entetes_carte, entetes_manage, make_liaison
+    requete_carte, entetes_manage, make_liaison
 ):
-    """HUB-06 : « pas d'étude » et « pas le droit » sont deux réponses distinctes."""
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    chemin = chemin_avec_params(CHEMIN_CARTE, userId="HS-1")
-    corps = json.dumps({"hubspot_deal_id": "DEAL-INCONNU"}).encode()
+    """HUB-06 : « pas d'étude » et « pas le droit » sont deux réponses distinctes.
 
-    reponse = client.post(
-        chemin,
-        content=corps,
-        headers={
-            **entetes_carte(chemin, methode="POST", corps=corps),
-            **entetes_manage,
-            "Content-Type": "application/json",
-        },
+    « Transaction sans étude » ne doit pas emprunter le code d'erreur d'AUTH-02 (`forbidden`).
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESYNC,
+        corps={"hubspot_deal_id": "DEAL-INCONNU"},
+        entetes_droits=entetes_manage,
     )
 
     assert reponse.status_code == 404, reponse.text
@@ -419,7 +423,7 @@ async def test_transaction_et_contacts_sont_lus_en_parallele(make_etude, db: Ses
     """« Rafraîchir la synchro » n'attend pas la transaction pour demander les contacts."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    ligne = await etudes_json.resynchroniser(
+    ligne, _modele = await etudes_json.resynchroniser(
         db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
     )
 
@@ -442,7 +446,7 @@ async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
     assert capture.value.code == "study_number_mismatch"
 
 
-# --- Fraîcheur et édition (MET-08, MET-10) --------------------------------------------------
+# --- Fraîcheur et édition (MET-08) ----------------------------------------------------------
 
 
 def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
@@ -451,8 +455,8 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     """La fraîcheur date la dernière lecture de HubSpot, pas la dernière écriture.
 
     Une édition ne relit rien du CRM : si elle avançait `sync_at`, une étude périmée
-    paraîtrait « à jour » après une simple correction de synthèse, et le contrôle de fraîcheur
-    exigé avant toute action sensible (MET-10) laisserait passer une donnée HubSpot périmée.
+    paraîtrait « à jour » après une simple correction de synthèse, et la fraîcheur affichée
+    (MET-08) masquerait une donnée HubSpot périmée.
     """
     from datetime import UTC, datetime, timedelta
 

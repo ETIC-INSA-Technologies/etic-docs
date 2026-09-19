@@ -14,7 +14,6 @@ import pytest
 import respx
 
 from app.auth.etic_members import (
-    CHEMIN_INTROSPECT,
     CHEMIN_REVOKE,
     CHEMIN_TOKEN,
     EticMembersClient,
@@ -34,11 +33,6 @@ def rejeu_actif(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EXTERNAL_MAX_RETRIES", "3")
     get_settings.cache_clear()
     monkeypatch.setattr(base, "_ATTENTE_BASE", lambda _etat: 0.0)
-
-
-@pytest.fixture
-def route_token(respx_router: respx.MockRouter):
-    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_TOKEN)
 
 
 async def test_echange_de_code_pas_rejoue_apres_un_timeout(route_token, rejeu_actif) -> None:
@@ -71,16 +65,14 @@ async def test_echange_de_code_pas_rejoue_sur_un_5xx(route_token, rejeu_actif) -
     assert route_token.call_count == 1
 
 
-async def test_introspection_reste_rejouee(respx_router: respx.MockRouter, rejeu_actif) -> None:
+async def test_introspection_reste_rejouee(route_introspect, rejeu_actif) -> None:
     """Contre-épreuve : l'introspection, elle, est idempotente et garde son rejeu.
 
     Sans cette contre-épreuve, désactiver le rejeu partout passerait les tests ci-dessus —
     au prix de déconnexions sur le moindre `503` passager, à chaque requête de chaque
     utilisateur.
     """
-    route = respx_router.route(
-        method="POST", host=HOTE_ETIC_MEMBERS, path="/api/ext/v1/sso/introspect"
-    ).mock(
+    route_introspect.mock(
         side_effect=[
             httpx.Response(503),
             httpx.Response(200, json={"active": True, "member_id": "M-1"}),
@@ -90,7 +82,7 @@ async def test_introspection_reste_rejouee(respx_router: respx.MockRouter, rejeu
     introspection = await EticMembersClient().introspecter("jeton-de-test")
 
     assert introspection.active is True
-    assert route.call_count == 2
+    assert route_introspect.call_count == 2
 
 
 # --- Traduction des erreurs amont (`AUTHENTICATION.md` §7) ----------------------------------
@@ -102,11 +94,6 @@ def _enveloppe(code: str, message: str = "…") -> dict:
 
 async def _echanger() -> None:
     await EticMembersClient().echanger_code("code", REDIRECT_URI, code_verifier=CODE_VERIFIER)
-
-
-@pytest.fixture
-def route_introspect(respx_router: respx.MockRouter):
-    return respx_router.route(method="POST", host=HOTE_ETIC_MEMBERS, path=CHEMIN_INTROSPECT)
 
 
 async def test_invalid_grant_a_l_echange_relance_authorize(route_token) -> None:
@@ -144,17 +131,10 @@ async def test_server_misconfigured_alerte_en_critical(route_introspect, caplog)
     assert any(r.levelno == logging.CRITICAL for r in caplog.records)
 
 
-@pytest.mark.parametrize(
-    "enveloppe",
-    [
-        _enveloppe("member_disabled", "Compte désactivé."),
-        # ETIC Members antérieur à 2.0.0 : code commun, seul le message distinguait.
-        _enveloppe("forbidden", "Compte désactivé."),
-    ],
-    ids=["contrat-2.0", "compat-1.x"],
-)
-async def test_membre_desactive_a_l_echange(route_token, enveloppe) -> None:
-    route_token.mock(return_value=httpx.Response(403, json=enveloppe))
+async def test_membre_desactive_a_l_echange(route_token) -> None:
+    route_token.mock(
+        return_value=httpx.Response(403, json=_enveloppe("member_disabled", "Compte désactivé."))
+    )
 
     with pytest.raises(AppError) as capture:
         await _echanger()
@@ -167,10 +147,10 @@ async def test_membre_desactive_a_l_echange(route_token, enveloppe) -> None:
     ("statut", "enveloppe"),
     [
         (403, _enveloppe("application_revoked", "Application révoquée.")),
-        (403, _enveloppe("forbidden", "Application révoquée.")),
+        (403, _enveloppe("forbidden", "Accès refusé.")),
         (401, _enveloppe("unauthenticated", "Identifiants d'application invalides.")),
     ],
-    ids=["application-revoquee", "application-revoquee-1x", "identifiants-invalides"],
+    ids=["application-revoquee", "autre-refus-403", "identifiants-invalides"],
 )
 async def test_refus_d_application_a_l_echange_est_une_configuration(
     route_token, caplog, statut, enveloppe

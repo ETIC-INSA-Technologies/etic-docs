@@ -13,10 +13,11 @@ from app.models.base import Base, CreatedAtMixin, bigint_pk
 class JetonLiage(CreatedAtMixin, Base):
     """Un liage de compte demandé par la carte, de l'émission du lien à sa confirmation.
 
-    Ligne créée par `POST /carte/liaison/demarrer` (requête **signée** : c'est la signature qui
-    fixe `hubspot_user_id`), réclamée par `/auth/login?liage=…`, supprimée à la confirmation, à
-    l'annulation ou à l'abandon — et, faute de quoi, purgée une fois `expire_at` passé, à la
-    première écriture suivante sur cette table (`auth/liage_carte.py`).
+    Ligne créée par la garde de la carte quand une requête **signée** arrive sans liaison
+    (c'est la signature qui fixe `hubspot_user_id`), réclamée par `/auth/login?liage=…`,
+    supprimée à la confirmation, à l'annulation ou à l'abandon — et, faute de quoi, purgée une
+    fois `expire_at` passé, à la première écriture suivante sur cette table
+    (`auth/liage_carte.py`).
 
     **Usage unique garanti par la base** : `/auth/login` réclame la ligne par un `UPDATE …
     WHERE consomme_at IS NULL AND expire_at > now` conditionnel ; une seule requête le voit

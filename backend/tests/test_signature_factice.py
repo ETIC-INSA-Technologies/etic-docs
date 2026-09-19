@@ -1,8 +1,8 @@
 """Abstraction « fournisseur de signature » — INT-06 (`ARCHITECTURE.md` §6).
 
-Ce que ces tests prouvent : l'interface neutre du Lot 1 se laisse **implémenter entièrement**
+Ce que ces tests prouvent : l'interface neutre du socle se laisse **implémenter entièrement**
 sans être tordue. C'est la garantie qu'elle n'a pas été taillée pour un prestataire
-particulier (risque §14.6) et que brancher LiveConsent au Lot 2 ne demandera pas de refonte.
+particulier (risque §14.6) et que brancher LiveConsent au Lot 3 ne demandera pas de refonte.
 
 Aucun appel réseau n'intervient : le double est en mémoire, et le `respx` autouse du
 `conftest` le confirme.
@@ -24,7 +24,7 @@ from app.integrations.signature.base import (
     StatutSignature,
 )
 from app.integrations.signature.factice import FournisseurSignatureFactice
-from tests.aides import RACINE_APP, modules_applicatifs
+from tests.aides import RACINE_APP, modules_applicatifs, source
 
 SIGNATAIRE = SignataireSignature(
     nom_complet="Clara Dupont", email="clara@exemple.test", role="signataire"
@@ -185,8 +185,8 @@ async def test_int06_isolation_confirmee_par_la_fixture(fournisseur) -> None:
 
 
 #: Seuls fichiers autorisés à nommer un prestataire : la **documentation** de l'abstraction,
-#: qui doit bien dire de quoi elle abstrait. Une implémentation, elle, n'est pas attendue au
-#: Lot 1 — d'où une liste nominative plutôt qu'un dossier entier : l'exclusion précédente
+#: qui doit bien dire de quoi elle abstrait. Une implémentation, elle, n'est pas attendue aux
+#: Lots 1 et 2 — d'où une liste nominative plutôt qu'un dossier entier : l'exclusion précédente
 #: (« un segment `signature` dans les deux derniers ») aurait laissé passer un futur
 #: `integrations/signature/liveconsent.py`, c'est-à-dire exactement ce que ce test interdit.
 FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE: frozenset[str] = frozenset(
@@ -198,12 +198,12 @@ FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE: frozenset[str] = frozenset(
 
 
 def test_int06_aucun_code_prestataire_dans_le_lot_1() -> None:
-    """INT-06 : « aucun code LiveConsent dans le Lot 1 » — vérifiable par recherche."""
+    """INT-06 : « aucun code LiveConsent dans les Lots 1 et 2 » — vérifiable par recherche."""
     fautifs = [
         chemin
         for chemin in (str(module.relative_to(RACINE_APP)) for module in modules_applicatifs())
         if chemin not in FICHIERS_AUTORISES_A_CITER_LE_PRESTATAIRE
-        and "liveconsent" in (RACINE_APP / chemin).read_text(encoding="utf-8").lower()
+        and "liveconsent" in source(RACINE_APP / chemin).lower()
     ]
 
     assert fautifs == [], f"code spécifique à un prestataire hors abstraction : {fautifs}"

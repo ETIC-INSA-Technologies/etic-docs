@@ -5,7 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
+
+from app.core import libelles
+from app.core.libelles import libelle
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
@@ -16,8 +19,16 @@ TriDocuments = Literal[
 ]
 
 
-class DocumentOut(BaseModel):
-    """Un document référencé — métadonnées seules, jamais de contenu (INT-04)."""
+class DocumentGestionOut(BaseModel):
+    """Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03) —
+    métadonnées seules, jamais de contenu (INT-04).
+
+    Porte les statuts atteignables depuis le statut courant, pour que l'admin ne propose que
+    des transitions admissibles **sans recopier** la machine à états : la table reste en un
+    seul endroit (`services/statuts_document.py::TRANSITIONS`). Le serveur revérifie de toute
+    façon chaque transition à l'écriture (409 `invalid_status_transition`). La carte HubSpot,
+    qui ne change pas de statut, a son propre schéma (`schemas/carte.py::DocumentCarteOut`).
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -36,7 +47,7 @@ class DocumentOut(BaseModel):
     lien_drive: str | None = None
 
     #: Code du type (`CE`, `FA`, …), résolu quand la relation est chargée — confort
-    #: d'affichage pour l'explorateur et la carte.
+    #: d'affichage pour l'explorateur.
     type_code: str | None = None
 
     #: Identifiant d'étude (MET-13, §5.1.1), dénormalisé comme `type_code`. Les membres
@@ -44,18 +55,11 @@ class DocumentOut(BaseModel):
     #: l'explorateur (ADM-01) afficherait `#42` ou imposerait une requête par ligne listée.
     etude_numero: str | None = None
 
-
-class DocumentGestionOut(DocumentOut):
-    """Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03).
-
-    Ajoute les statuts atteignables depuis le statut courant, pour que l'admin ne propose que
-    des transitions admissibles **sans recopier** la machine à états : la table reste en un
-    seul endroit (`services/statuts_document.py::TRANSITIONS`). Le serveur revérifie de toute
-    façon chaque transition à l'écriture (409 `invalid_status_transition`).
-
-    Sous-classe plutôt que champ de `DocumentOut` : la carte HubSpot sert aussi `DocumentOut`
-    et ne change pas de statut ; le champ y serait vide ou nul, donc trompeur.
-    """
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def statut_libelle(self) -> str:
+        """Statut tel qu'il s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.STATUTS_DOCUMENT, self.statut)
 
     #: Statuts d'arrivée admissibles, triés ; vide pour un état final (`signe`).
     transitions_possibles: list[StatutDocument]

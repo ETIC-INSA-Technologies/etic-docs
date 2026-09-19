@@ -21,6 +21,7 @@
  *   • n'introduire aucune permission « locale » qui n'existerait pas dans
  *     ETIC Members : les droits ne sont pas stockés côté ETIC Docs.
  */
+import type { Me } from "../types/api";
 
 /*
  * Trois droits cumulatifs : `manage` ⇒ `write` ⇒ `read`. Le serveur sert la
@@ -43,10 +44,7 @@ export const PERMISSION_MANAGE = "eticdocs.manage";
  * `default_factory` et n'apparaît donc pas dans le `required` de l'OpenAPI).
  * Un principal sans liste de permissions vaut « aucun droit », jamais « tous ».
  */
-export interface PorteurDePermissions {
-  permissions?: readonly string[];
-  is_superadmin: boolean;
-}
+export type PorteurDePermissions = Pick<Me, "permissions" | "is_superadmin">;
 
 /**
  * Vrai si le principal détient `code`.

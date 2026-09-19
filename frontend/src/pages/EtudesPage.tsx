@@ -1,9 +1,11 @@
 import { useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { ChampRecherche } from "../components/ChampRecherche";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
@@ -13,16 +15,21 @@ import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
-import { Table, Td, Th, Tr } from "../components/Table";
-import { useColonnes } from "../hooks/useColonnes";
+import { Table, Td, Tr } from "../components/Table";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
-import { useRechercheUrl } from "../hooks/useRechercheUrl";
+import { numeroConventionCadre } from "../lib/etudes";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
-import type { FiltresEtudes } from "../api/etudes";
-import type { Etude, IntervenantConnu, TriEtudes, TypeContrat } from "../types/api";
+import type {
+  Etude,
+  IntervenantConnu,
+  ParamsEtudes,
+  TriEtudes,
+  TypeContrat,
+} from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriEtudes[] = [
@@ -33,16 +40,8 @@ const CLES_TRI: readonly TriEtudes[] = [
   "updated_at",
 ];
 
-/** Une colonne facultative de la liste — l'identifiant, lui, est toujours là. */
-interface Colonne {
-  cle: string;
-  libelle: string;
-  tri?: TriEtudes;
-  rendu: (etude: Etude) => ReactNode;
-  classe?: string;
-}
-
-const COLONNES: Colonne[] = [
+/** Colonnes facultatives de la liste — l'identifiant, lui, est toujours là. */
+const COLONNES: Colonne<Etude, TriEtudes>[] = [
   {
     cle: "titre",
     libelle: "Titre",
@@ -55,7 +54,7 @@ const COLONNES: Colonne[] = [
     tri: "type_contrat",
     rendu: (etude) => (
       <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
-        {libelleTypeContrat(etude.type_contrat)}
+        {etude.type_contrat_libelle}
       </Badge>
     ),
   },
@@ -65,7 +64,7 @@ const COLONNES: Colonne[] = [
     // Dérivée de la ligne (4 premiers chiffres du BC) : rien à trier côté serveur.
     rendu: (etude) =>
       etude.convention_cadre_id ? (
-        <Link to={`/etudes/${etude.convention_cadre_id}`}>{etude.numero.slice(0, 4)}</Link>
+        <Link to={`/etudes/${etude.convention_cadre_id}`}>{numeroConventionCadre(etude.numero)}</Link>
       ) : (
         <span className="text-muted">—</span>
       ),
@@ -93,8 +92,6 @@ const COLONNES: Colonne[] = [
   },
 ];
 
-const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
-const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "hubspot_deal_id", "created_at"];
 
 /** Une date de l'URL n'est envoyée que bien formée (`AAAA-MM-JJ`) : une valeur retouchée à
@@ -138,14 +135,11 @@ export function EtudesPage() {
       CLES_PERIODES.map((cle) => [cle, dateUrl(params.get(cle))]),
     ) as Record<ClePeriode, string>,
   };
-  const [recherche, setRecherche] = useRechercheUrl(saisie.recherche, (valeur) =>
-    liste.definirFiltre("recherche", valeur),
-  );
 
   // Dates et intervenant portent sur le JSON d'étude, et s'appuient sur ses index : dates
   // signées et de fin détenues par HubSpot, intervenant désigné par son identifiant de
   // contact — choisi par son nom dans la liste, jamais saisi.
-  const filtres: FiltresEtudes = {
+  const filtres: ParamsEtudes = {
     recherche: saisie.recherche === "" ? undefined : saisie.recherche,
     type_contrat: saisie.type === "" ? undefined : [saisie.type],
     intervenant: saisie.intervenant === "" ? undefined : saisie.intervenant,
@@ -170,15 +164,7 @@ export function EtudesPage() {
     saisie.intervenant !== "" &&
     !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
 
-  const { preferences, basculer, reordonner } = useColonnes(
-    "etudes",
-    TOUTES_CLES,
-    VISIBLES_PAR_DEFAUT,
-  );
-  const colonnesActives = preferences.ordre
-    .filter((cle) => preferences.visibles.includes(cle))
-    .map((cle) => COLONNE_PAR_CLE.get(cle))
-    .filter((colonne): colonne is Colonne => colonne !== undefined);
+  const { colonnesActives, selecteur } = useColonnes("etudes", COLONNES, VISIBLES_PAR_DEFAUT);
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: Etude) {
     if (!estActivationLigne(evenement)) return;
@@ -190,11 +176,6 @@ export function EtudesPage() {
     saisie.type !== "" ||
     saisie.intervenant !== "" ||
     CLES_PERIODES.some((cle) => saisie.periodes[cle] !== "");
-
-  function reinitialiser() {
-    setRecherche("");
-    liste.reinitialiserFiltres();
-  }
 
   return (
     <>
@@ -215,21 +196,12 @@ export function EtudesPage() {
         limit={liste.limit}
         onChangerLimit={liste.definirLimit}
         filtres={
-          <>
-            <div className="w-64">
-              <Field libelle="Rechercher" invisible>
-                {(id) => (
-                  <Input
-                    id={id}
-                    type="search"
-                    value={recherche}
-                    placeholder="Rechercher une étude…"
-                    autoComplete="off"
-                    onChange={(e) => setRecherche(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
+          <ChampRecherche
+            liste={liste}
+            placeholder="Rechercher une étude…"
+            largeur="w-64"
+            filtresActifs={filtresActifs}
+          >
             <div className="w-48">
               <Field libelle="Type de contrat" invisible>
                 {(id) => (
@@ -293,21 +265,10 @@ export function EtudesPage() {
               onDu={(valeur) => liste.definirFiltre("fin_etude_du", valeur)}
               onAu={(valeur) => liste.definirFiltre("fin_etude_au", valeur)}
             />
-            {filtresActifs && (
-              <Button variante="discret" taille="sm" onClick={reinitialiser}>
-                Réinitialiser
-              </Button>
-            )}
-          </>
+          </ChampRecherche>
         }
       >
-        <SelecteurColonnes
-          ordre={preferences.ordre}
-          visibles={preferences.visibles}
-          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
-          onBasculer={basculer}
-          onReordonner={reordonner}
-        />
+        <SelecteurColonnes {...selecteur} />
       </OutilsListe>
 
       <Card>
@@ -333,30 +294,14 @@ export function EtudesPage() {
                   etat={liste}
                   onTrier={liste.trierPar}
                 />
-                {colonnesActives.map((colonne) =>
-                  colonne.tri ? (
-                    <EnTeteTriable
-                      key={colonne.cle}
-                      libelle={colonne.libelle}
-                      cle={colonne.tri}
-                      etat={liste}
-                      onTrier={liste.trierPar}
-                    />
-                  ) : (
-                    <Th key={colonne.cle}>{colonne.libelle}</Th>
-                  ),
-                )}
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
               </tr>
             </thead>
             <tbody>
               {(etudes.data?.items ?? []).map((etude) => (
                 <Tr key={etude.id} onClick={(evenement) => ouvrir(evenement, etude)}>
                   <Td className="font-mono font-medium text-ink">{etude.numero}</Td>
-                  {colonnesActives.map((colonne) => (
-                    <Td key={colonne.cle} className={colonne.classe}>
-                      {colonne.rendu(etude)}
-                    </Td>
-                  ))}
+                  <CellulesColonnes colonnes={colonnesActives} ligne={etude} />
                 </Tr>
               ))}
             </tbody>
@@ -371,7 +316,7 @@ export function EtudesPage() {
         </EtatRequete>
       </Card>
 
-      <ModaleCreation ouvert={creationOuverte} onFermer={() => setCreationOuverte(false)} />
+      {creationOuverte && <ModaleCreation onFermer={() => setCreationOuverte(false)} />}
     </>
   );
 }
@@ -439,21 +384,15 @@ function Periode({
  * dans HubSpot par le serveur. Pour un bon de commande, la convention cadre est
  * retrouvée — ou créée — dans la même opération.
  */
-function ModaleCreation({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
+function ModaleCreation({ onFermer }: { onFermer: () => void }) {
   const [dealId, setDealId] = useState("");
   const creation = useCreerEtude();
   const naviguer = useNavigate();
 
-  function fermer() {
-    setDealId("");
-    creation.reset();
-    onFermer();
-  }
-
   function creer() {
     creation.mutate(dealId.trim(), {
       onSuccess: (etude) => {
-        fermer();
+        onFermer();
         naviguer(`/etudes/${etude.id}`);
       },
     });
@@ -461,13 +400,12 @@ function ModaleCreation({ ouvert, onFermer }: { ouvert: boolean; onFermer: () =>
 
   return (
     <Modal
-      ouvert={ouvert}
       titre="Créer une étude"
       description="L'étude est rattachée à une transaction HubSpot existante. Son identifiant est dérivé du nom et du type de contrat de la transaction."
-      onFermer={fermer}
+      onFermer={onFermer}
       actions={
         <>
-          <Button variante="secondaire" onClick={fermer}>
+          <Button variante="secondaire" onClick={onFermer}>
             Annuler
           </Button>
           <Button

@@ -27,13 +27,6 @@ from app.integrations.drive import (
 )
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
 
-pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 @pytest.fixture
 def client_drive(drive_simule) -> DriveClient:
@@ -67,7 +60,7 @@ def _parent(drive_simule) -> str:
 
 
 async def test_int03_un_dossier_existant_n_est_pas_recree(client_drive, drive_simule):
-    """Résolution avant création : deux imports ne créent pas deux « ETUDE 0421 »."""
+    """Résolution avant création : deux imports ne créent pas deux « 0421 - CE »."""
     drive_simule.dossiers[("RACINE", SOUS_DOSSIER_ETUDES)] = "DOSSIER-ETUDES"
     drive_simule.dossiers[("DOSSIER-ETUDES", "0421 - CE")] = "DOSSIER-0421"
 
@@ -169,7 +162,7 @@ async def test_les_apostrophes_d_un_nom_sont_echappees(client_drive, drive_simul
 
 
 async def test_adm02_le_fichier_est_depose_dans_le_dossier_de_l_etude(client_drive, drive_simule):
-    """INT-03 : « tout fichier importé pour l'étude 0421 est déposé dans ETUDE 0421 »."""
+    """INT-03 : tout fichier importé pour l'étude 0421 est déposé dans `Etudes/0421 - CE`."""
     fichier = await client_drive.televerser_dans_etude(
         "0421",
         "CE",

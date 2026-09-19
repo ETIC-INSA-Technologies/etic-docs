@@ -53,8 +53,6 @@ export type EtudeJson = S["EtudeJsonOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07). */
 export type EtudeJsonPayload = S["EtudeJsonV1"];
 export type EtudeJsonEcriture = S["EtudeJsonIn"];
-/** Origine de la dernière écriture du JSON d'étude (fraîcheur, MET-08, MET-10). */
-export type SyncSource = S["FraicheurOut"]["sync_source"];
 /** Livrables et éléments à fournir par le client : deux types DISTINCTS au
  *  contrat (sémantiques opposées), une seule forme d'affichage. */
 export type ElementEtude = S["Livrable"] | S["ElementClient"];
@@ -63,7 +61,7 @@ export type ParamsEtudes = Query<"lister_etudes_api_v1_etudes_get">;
 export type TriEtudes = NonNullable<ParamsEtudes["tri"]>;
 /** CE (convention d'étude), CC (convention cadre), BC (bon de commande) — cahier §5.1.1. */
 export type TypeContrat = Etude["type_contrat"];
-export type EtudeCreation = S["EtudeCreationIn"];
+export type EtudeCreation = S["TransactionHubSpotIn"];
 /** Intervenants cités par les JSON d'étude, nommés depuis HubSpot : options du filtre
  *  `intervenant` de la liste des études. */
 export type IntervenantsConnus = S["IntervenantsConnus"];
@@ -72,7 +70,6 @@ export type IntervenantConnu = S["IntervenantConnu"];
 /* -- Incohérences étude ↔ transaction (§5.1.1) ---------------------------- */
 
 export type Incoherence = S["IncoherenceOut"];
-export type NatureIncoherence = Incoherence["nature"];
 export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
 export type TriIncoherences = NonNullable<ParamsIncoherences["tri"]>;
 

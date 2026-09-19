@@ -181,6 +181,7 @@ describe("incohérences sur la page d'une étude", () => {
               {
                 id: 1,
                 nature: "numero_divergent",
+                nature_libelle: "Transaction renommée",
                 hubspot_deal_id: "DEAL-0421",
                 etude_id: 42,
                 etude_numero: "0421",

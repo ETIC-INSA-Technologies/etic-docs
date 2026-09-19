@@ -1,8 +1,10 @@
 import { useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
+import { ChampRecherche } from "../components/ChampRecherche";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
@@ -12,9 +14,8 @@ import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
-import { useColonnes } from "../hooks/useColonnes";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useParametresListe } from "../hooks/useParametresListe";
-import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import {
   useBalises,
   useCreerTypeDocument,
@@ -36,6 +37,8 @@ import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../types/a
 /**
  * ADM-03 — Référentiel des types de documents : propriétés du type, template
  * Drive associé, balises.
+ * TODO(Lot 2 — ADM-03, §8.3) : template choisi dans la liste des fichiers de
+ * `ETIC Docs/Templates` (aujourd'hui saisi par identifiant).
  *
  * Deux règles structurent l'écran :
  *   • un type ne se supprime pas, il se DÉSACTIVE (`actif: false`). L'API
@@ -56,13 +59,25 @@ interface SaisieType {
   template_drive_file_id: string;
 }
 
-const SAISIE_VIDE: SaisieType = {
-  code: "",
-  libelle: "",
-  famille: "contractuel",
-  role_destinataire: "signataire",
-  template_drive_file_id: "",
-};
+/** Saisie de départ : vide pour une création, les valeurs du type pour une modification. */
+function saisieInitiale(type: TypeDocument | null): SaisieType {
+  if (type === null) {
+    return {
+      code: "",
+      libelle: "",
+      famille: "contractuel",
+      role_destinataire: "signataire",
+      template_drive_file_id: "",
+    };
+  }
+  return {
+    code: type.code,
+    libelle: type.libelle,
+    famille: type.famille,
+    role_destinataire: type.role_destinataire,
+    template_drive_file_id: type.template_drive_file_id ?? "",
+  };
+}
 
 /** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type. */
 const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "actif", "updated_at"] as const;
@@ -71,30 +86,22 @@ type TriTypes = (typeof CLES_TRI)[number];
 const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
   code: (type) => type.code,
   libelle: (type) => type.libelle.toLocaleLowerCase("fr-FR"),
-  famille: (type) => libelleFamille(type.famille),
-  role_destinataire: (type) => libelleRole(type.role_destinataire),
+  famille: (type) => type.famille_libelle,
+  role_destinataire: (type) => type.role_destinataire_libelle,
   actif: (type) => (type.actif ? 0 : 1),
   updated_at: (type) => type.updated_at,
 };
 
-/** Une colonne facultative — le code, lui, est toujours là. */
-interface Colonne {
-  cle: string;
-  libelle: string;
-  tri?: TriTypes;
-  rendu: (type: TypeDocument) => ReactNode;
-  classe?: string;
-}
-
-const COLONNES: Colonne[] = [
+/** Colonnes facultatives — le code, lui, est toujours là. */
+const COLONNES: Colonne<TypeDocument, TriTypes>[] = [
   { cle: "libelle", libelle: "Libellé", tri: "libelle", rendu: (type) => type.libelle },
-  { cle: "famille", libelle: "Famille", tri: "famille", rendu: (type) => libelleFamille(type.famille) },
+  { cle: "famille", libelle: "Famille", tri: "famille", rendu: (type) => type.famille_libelle },
   {
     cle: "role_destinataire",
     libelle: "Rôle destinataire",
     tri: "role_destinataire",
     // §5.2 : rôle MÉTIER. Le nom interne HubSpot n'apparaît jamais côté front.
-    rendu: (type) => libelleRole(type.role_destinataire),
+    rendu: (type) => type.role_destinataire_libelle,
   },
   {
     cle: "template",
@@ -118,14 +125,12 @@ const COLONNES: Colonne[] = [
   },
 ];
 
-const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
-const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 const VISIBLES_PAR_DEFAUT = ["libelle", "famille", "role_destinataire", "template", "etat"];
 
 function correspond(type: TypeDocument, recherche: string): boolean {
   const aiguille = recherche.trim().toLocaleLowerCase("fr-FR");
   if (aiguille === "") return true;
-  return [type.code, type.libelle, libelleFamille(type.famille), libelleRole(type.role_destinataire)]
+  return [type.code, type.libelle, type.famille_libelle, type.role_destinataire_libelle]
     .join(" ")
     .toLocaleLowerCase("fr-FR")
     .includes(aiguille);
@@ -137,22 +142,15 @@ export function TypesDocumentPage() {
   const types = useTypesDocument();
   const liste = useParametresListe(CLES_TRI, { tri: "code", sens: "asc" });
   const rechercheUrl = liste.params.get("recherche") ?? "";
-  const [recherche, setRecherche] = useRechercheUrl(rechercheUrl, (valeur) =>
-    liste.definirFiltre("recherche", valeur),
-  );
   const [typeSelectionne, setTypeSelectionne] = useState<number | null>(null);
   const [creationOuverte, setCreationOuverte] = useState(false);
   const [typeEnEdition, setTypeEnEdition] = useState<TypeDocument | null>(null);
 
-  const { preferences, basculer, reordonner } = useColonnes(
+  const { colonnesActives, selecteur } = useColonnes(
     "types-document",
-    TOUTES_CLES,
+    COLONNES,
     VISIBLES_PAR_DEFAUT,
   );
-  const colonnesActives = preferences.ordre
-    .filter((cle) => preferences.visibles.includes(cle))
-    .map((cle) => COLONNE_PAR_CLE.get(cle))
-    .filter((colonne): colonne is Colonne => colonne !== undefined);
 
   const valeur = VALEUR_TRI[liste.tri];
   const sens = liste.sens === "asc" ? 1 : -1;
@@ -186,43 +184,14 @@ export function TypesDocumentPage() {
         nombre={lignes.length}
         sansPagination
         filtres={
-          <>
-            <div className="w-60">
-              <Field libelle="Rechercher" invisible>
-                {(id) => (
-                  <Input
-                    id={id}
-                    type="search"
-                    value={recherche}
-                    placeholder="Rechercher un type…"
-                    autoComplete="off"
-                    onChange={(e) => setRecherche(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
-            {rechercheUrl !== "" && (
-              <Button
-                variante="discret"
-                taille="sm"
-                onClick={() => {
-                  setRecherche("");
-                  liste.reinitialiserFiltres();
-                }}
-              >
-                Réinitialiser
-              </Button>
-            )}
-          </>
+          <ChampRecherche
+            liste={liste}
+            placeholder="Rechercher un type…"
+            filtresActifs={rechercheUrl !== ""}
+          />
         }
       >
-        <SelecteurColonnes
-          ordre={preferences.ordre}
-          visibles={preferences.visibles}
-          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
-          onBasculer={basculer}
-          onReordonner={reordonner}
-        />
+        <SelecteurColonnes {...selecteur} />
       </OutilsListe>
 
       <Card>
@@ -243,19 +212,7 @@ export function TypesDocumentPage() {
             <thead>
               <tr>
                 <EnTeteTriable libelle="Code" cle="code" etat={liste} onTrier={liste.trierPar} />
-                {colonnesActives.map((colonne) =>
-                  colonne.tri ? (
-                    <EnTeteTriable
-                      key={colonne.cle}
-                      libelle={colonne.libelle}
-                      cle={colonne.tri}
-                      etat={liste}
-                      onTrier={liste.trierPar}
-                    />
-                  ) : (
-                    <Th key={colonne.cle}>{colonne.libelle}</Th>
-                  ),
-                )}
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
                 <Th />
               </tr>
             </thead>
@@ -277,22 +234,22 @@ export function TypesDocumentPage() {
         </EtatRequete>
       </Card>
 
+      {/* Remontées à chaque changement de type ou ouverture : la saisie et l'état de la
+          mutation ne survivent pas d'un type, ni d'une ouverture, à l'autre. */}
       {typeSelectionne !== null && (
         <div className="mt-4">
-          <Balises typeId={typeSelectionne} />
+          <Balises key={typeSelectionne} typeId={typeSelectionne} />
         </div>
       )}
 
-      <ModaleType
-        ouvert={creationOuverte}
-        type={null}
-        onFermer={() => setCreationOuverte(false)}
-      />
-      <ModaleType
-        ouvert={typeEnEdition !== null}
-        type={typeEnEdition}
-        onFermer={() => setTypeEnEdition(null)}
-      />
+      {creationOuverte && <ModaleType type={null} onFermer={() => setCreationOuverte(false)} />}
+      {typeEnEdition && (
+        <ModaleType
+          key={typeEnEdition.id}
+          type={typeEnEdition}
+          onFermer={() => setTypeEnEdition(null)}
+        />
+      )}
     </>
   );
 }
@@ -305,7 +262,7 @@ function LigneType({
   onEditer,
 }: {
   type: TypeDocument;
-  colonnes: Colonne[];
+  colonnes: Colonne<TypeDocument>[];
   balisesOuvertes: boolean;
   onBasculerBalises: () => void;
   onEditer: () => void;
@@ -320,11 +277,7 @@ function LigneType({
   return (
     <Tr onClick={editer} title="Modifier le type">
       <Td className="font-mono font-medium text-ink">{type.code}</Td>
-      {colonnes.map((colonne) => (
-        <Td key={colonne.cle} className={colonne.classe}>
-          {colonne.rendu(type)}
-        </Td>
-      ))}
+      <CellulesColonnes colonnes={colonnes} ligne={type} />
       <Td>
         <div className="flex flex-wrap justify-end gap-1">
           <Button taille="sm" variante="discret" onClick={onBasculerBalises}>
@@ -356,39 +309,12 @@ function LigneType({
  * mêmes, seul `code` est figé après création (le changer romprait la lecture des
  * documents déjà classés — il est d'ailleurs absent du schéma de modification).
  */
-function ModaleType({
-  ouvert,
-  type,
-  onFermer,
-}: {
-  ouvert: boolean;
-  type: TypeDocument | null;
-  onFermer: () => void;
-}) {
+function ModaleType({ type, onFermer }: { type: TypeDocument | null; onFermer: () => void }) {
   const creation = useCreerTypeDocument();
   const modification = useModifierTypeDocument();
   const mutation = type === null ? creation : modification;
 
-  const [saisie, setSaisie] = useState<SaisieType>(SAISIE_VIDE);
-  // Réinitialise la saisie à chaque ouverture : une modale rouverte ne doit pas
-  // reproposer le contenu de la précédente.
-  const [cleOuverture, setCleOuverture] = useState<string | null>(null);
-  const cle = `${ouvert}-${type?.id ?? "nouveau"}`;
-  if (ouvert && cleOuverture !== cle) {
-    setCleOuverture(cle);
-    setSaisie(
-      type === null
-        ? SAISIE_VIDE
-        : {
-            code: type.code,
-            libelle: type.libelle,
-            famille: type.famille,
-            role_destinataire: type.role_destinataire,
-            template_drive_file_id: type.template_drive_file_id ?? "",
-          },
-    );
-    mutation.reset();
-  }
+  const [saisie, setSaisie] = useState(() => saisieInitiale(type));
 
   const complet = saisie.libelle.trim() !== "" && (type !== null || saisie.code.trim() !== "");
 
@@ -425,7 +351,6 @@ function ModaleType({
 
   return (
     <Modal
-      ouvert={ouvert}
       titre={type === null ? "Nouveau type de document" : `Modifier le type ${type.code}`}
       description="Le code identifie le type dans l'explorateur et la carte HubSpot ; il n'est plus modifiable après création."
       onFermer={onFermer}
@@ -537,9 +462,11 @@ function ModaleType({
  * Balises d'un type : liste éditable et persistée (ADM-03).
  *
  * Le Lot 1 stocke la DÉFINITION des balises ; leur résolution en valeurs à la
- * génération relève du Lot 2 (§8.3). La saisie est volontairement textuelle —
- * une ligne « clé = description » — parce que l'édition porte sur une liste
- * courte, et que le contrat impose un remplacement intégral.
+ * génération relève du Lot 2 (GEN-02, §5.5). La saisie est volontairement
+ * textuelle — une ligne « clé = description » — parce que l'édition porte sur
+ * une liste courte, et que le contrat impose un remplacement intégral.
+ * TODO(Lot 2 — ADM-03, GEN-02, §8.3) : source et format de chaque balise ; une
+ * source qui ne désigne aucun chemin du contexte est rejetée.
  */
 function Balises({ typeId }: { typeId: number }) {
   const balises = useBalises(typeId);
@@ -552,13 +479,6 @@ function Balises({ typeId }: { typeId: number }) {
     .join("\n");
 
   const [texte, setTexte] = useState<string | null>(null);
-  const [cleType, setCleType] = useState(typeId);
-  if (cleType !== typeId) {
-    setCleType(typeId);
-    setTexte(null);
-    remplacement.reset();
-  }
-
   const valeur = texte ?? texteInitial;
   // Comparaison des balises ANALYSÉES, pas du texte : `cle=desc` et
   // `cle = desc` sont la même balise, et « Enregistrer » ne doit pas rester

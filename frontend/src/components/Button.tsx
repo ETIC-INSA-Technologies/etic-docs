@@ -1,9 +1,9 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type Variante = "primaire" | "secondaire" | "discret" | "danger";
+type Variante = "primaire" | "secondaire" | "discret";
 type Taille = "sm" | "md";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variante?: Variante;
   taille?: Taille;
   /** Affiche un état occupé et neutralise le clic — un bouton ne doit jamais
@@ -24,7 +24,6 @@ const VARIANTES: Record<Variante, string> = {
   primaire: "border-transparent bg-accent text-ink hover:brightness-95 active:brightness-90",
   secondaire: "border-line bg-surface text-ink hover:bg-canvas",
   discret: "border-transparent bg-transparent text-muted hover:bg-canvas hover:text-ink",
-  danger: "border-transparent bg-danger text-white hover:brightness-95",
 };
 
 const TAILLES: Record<Taille, string> = {

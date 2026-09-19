@@ -44,6 +44,7 @@ export const ETUDE = {
   convention_cadre_id: null,
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
+  type_contrat_libelle: "Convention d'étude",
 } satisfies Etude;
 
 export const JSON_ETUDE = {
@@ -73,6 +74,7 @@ export const JSON_ETUDE = {
   fraicheur: {
     sync_at: "2026-09-01T10:00:00Z",
     sync_source: "admin",
+    sync_source_libelle: "Saisie dans l'admin",
     age_secondes: 120,
     perimee: false,
     seuil_secondes: 86400,
@@ -96,7 +98,7 @@ export function reponseErreur(
   return reponseJson({ error: { code, message: `Refus : ${code}.`, details } }, status);
 }
 
-export interface SimulationApi {
+interface SimulationApi {
   /** Toutes les requêtes émises, dans l'ordre — URL et méthode. */
   appels: { url: string; methode: string }[];
 }

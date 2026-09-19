@@ -7,53 +7,21 @@ route d'écriture n'existe ici — l'alignement ou le rattachement d'une étude 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Query
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.models import Etude, Incoherence
 from app.schemas.common import Paginated, SensTri
 from app.schemas.incoherence import IncoherenceOut, TriIncoherences
 from app.services import incoherences
 
 router = APIRouter(prefix="/incoherences", tags=["incoherences"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-
-
-def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:
-    """Sérialisation, numéro d'étude résolu en **une** requête pour toute la liste."""
-    ids = {ligne.etude_id for ligne in lignes if ligne.etude_id is not None}
-    numeros = (
-        dict(db.execute(select(Etude.id, Etude.numero).where(Etude.id.in_(ids))).all())
-        if ids
-        else {}
-    )
-    return [
-        IncoherenceOut(
-            id=ligne.id,
-            nature=ligne.nature,  # type: ignore[arg-type]
-            hubspot_deal_id=ligne.hubspot_deal_id,
-            etude_id=ligne.etude_id,
-            etude_numero=numeros.get(ligne.etude_id),
-            message=incoherences.message(ligne),
-            details=dict(ligne.details or {}),
-            detectee_at=ligne.detectee_at,
-            verifiee_at=ligne.verifiee_at,
-            levee_at=ligne.levee_at,
-        )
-        for ligne in lignes
-    ]
-
 
 @router.get("", summary="Incohérences entre études et transactions HubSpot (§5.1.1)")
-async def lister_incoherences(
+def lister_incoherences(
     db: SessionDb,
     principal: Gestion,
     ouvertes_seulement: Annotated[
@@ -78,5 +46,5 @@ async def lister_incoherences(
         offset=offset,
     )
     return Paginated[IncoherenceOut](
-        items=incoherences_out(db, lignes), total=total, limit=limit, offset=offset
+        items=incoherences.incoherences_out(db, lignes), total=total, limit=limit, offset=offset
     )

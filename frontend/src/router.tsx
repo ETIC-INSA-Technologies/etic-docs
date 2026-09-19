@@ -1,4 +1,4 @@
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import { Navigate, type RouteObject } from "react-router-dom";
 import { AccesAdmin } from "./app/AccesAdmin";
 import { ErreurRoutage } from "./app/ErreurRoutage";
 import { Layout } from "./app/Layout";
@@ -16,7 +16,9 @@ import { ParametresPage } from "./pages/ParametresPage";
 import { TypesDocumentPage } from "./pages/TypesDocumentPage";
 
 /**
- * DATA ROUTER — `createBrowserRouter`, et non `<BrowserRouter>`.
+ * Arbre de routes de l'admin, monté par `main.tsx` dans un DATA ROUTER
+ * (`createBrowserRouter`, et non `<BrowserRouter>`) et réutilisé tel quel par le
+ * test de l'arborescence — une route ajoutée ici y est donc couverte.
  * Ce n'est pas un détail de style : `useBlocker` (retenue d'une navigation qui
  * quitterait un formulaire modifié, cf. `useBlocageNavigation`) n'existe que
  * dans le data router. Voir ARCHITECTURE.md §8.
@@ -28,7 +30,7 @@ import { TypesDocumentPage } from "./pages/TypesDocumentPage";
  * `AccesAdmin` rend la page de profil à tout membre sans `eticdocs.manage`
  * (AUTH-08) : aucune page ci-dessous n'a donc de variante lecture seule.
  */
-export const router = createBrowserRouter([
+export const routes: RouteObject[] = [
   {
     path: "/",
     element: <Root />,
@@ -69,4 +71,4 @@ export const router = createBrowserRouter([
       },
     ],
   },
-]);
+];

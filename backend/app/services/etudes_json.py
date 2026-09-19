@@ -14,7 +14,10 @@ depuis HubSpot ferait perdre un devis à la première synchronisation.
 Les blocs détenus par HubSpot ne s'éditent pas : une édition (ADM-05) conserve leur valeur en
 place, exactement comme le bloc `etude`. Ils se corrigent dans HubSpot, puis se resynchronisent.
 
-**Fraîcheur (MET-08, MET-10).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
+TODO(Lot 2 — MET-17, §5.4) : blocs techniques issus du phasage (PHA-06), taux lus dans HubSpot
+avec repli sur les paramètres, et édition libre de tout bloc par l'admin.
+
+**Fraîcheur (MET-08).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
 la **dernière lecture de HubSpot**, pas la dernière écriture : une édition les conserve tels
 quels. Sans quoi une simple correction de synthèse ferait paraître « à jour » une étude dont
 les données HubSpot sont périmées. La date de la dernière écriture reste lisible dans
@@ -35,12 +38,14 @@ from typing import Any, Final
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.errors import not_found
+from app.core.horloge import en_utc
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.models import Etude, EtudeJson
-from app.schemas.etude import FraicheurOut
+from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
     DateISO,
@@ -50,20 +55,18 @@ from app.schemas.etude_json import (
     valider_payload,
 )
 from app.services import audit, etudes, incoherences, parametres, roles_hubspot
-from app.services.numero_etude import PROPRIETE_TYPE_CONTRAT, deriver_identifiant
 
 logger = logging.getLogger(__name__)
 
 SOURCE_ADMIN: Final[str] = "admin"
 SOURCE_HUBSPOT: Final[str] = "hubspot"
 
-#: Seuil de fraîcheur **par défaut** (MET-10) : 24 h, réglable par le paramètre
-#: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`). Le Lot 1 fournit le
-#: mécanisme ; le Lot 2 l'invoquera avant toute action sensible (génération, envoi en signature).
+#: Seuil de fraîcheur **par défaut** (MET-08) : 24 h, réglable par le paramètre
+#: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`).
 #:
-#: TODO(Lot 1 — §15.7) : la resynchronisation automatique périodique n'est pas tranchée
-#: (aucune, ou tâche planifiée) ; voir CAHIER_DES_CHARGES.md §15. Tant qu'elle n'existe pas,
-#: ce seuil ne sert qu'à *signaler* une donnée périmée, jamais à la rafraîchir tout seul.
+#: Ce seuil ne sert qu'à *signaler* une donnée périmée (HUB-04, ADM-05), jamais à la rafraîchir
+#: tout seul : le JSON se resynchronise à l'action (MET-10) ou sur demande, jamais
+#: automatiquement (§5.4.4).
 SEUIL_FRAICHEUR_SECONDES: Final[float] = 24 * 3600.0
 
 #: Champ du bloc `transaction` → propriété HubSpot de la transaction (montants en euros).
@@ -135,11 +138,11 @@ def seuil_fraicheur_secondes(db: Session | None) -> float:
 
 
 def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> FraicheurOut:
-    """Fraîcheur du JSON (MET-08) et verdict de péremption (MET-10).
+    """Fraîcheur du JSON et verdict de péremption, pour l'affichage (MET-08).
 
-    Service dédié et sans effet de bord : le Lot 2 l'invoquera avant toute action sensible
-    (génération de document, envoi en signature — risque 14.4), la carte l'affiche (HUB-04)
-    et l'admin aussi (ADM-05).
+    Service dédié et sans effet de bord : la carte l'affiche (HUB-04) et l'admin aussi
+    (ADM-05). Il n'autorise aucune action — avant une action, le JSON est resynchronisé
+    (MET-10, risque 14.4).
 
     L'âge est celui de la **dernière synchronisation HubSpot** (`sync_at`, qu'une édition ne
     fait pas avancer). Sans `seuil_secondes` explicite, le seuil est lu dans les paramètres par
@@ -147,11 +150,7 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     """
     if seuil_secondes is None:
         seuil_secondes = seuil_fraicheur_secondes(object_session(ligne))
-    sync_at = ligne.sync_at
-    if sync_at.tzinfo is None:
-        # SQLite restitue des horodatages naïfs ; la base de production est en `timestamptz`
-        # et l'application travaille en UTC (`DATABASE.md` §1).
-        sync_at = sync_at.replace(tzinfo=UTC)
+    sync_at = en_utc(ligne.sync_at)
     age = (datetime.now(UTC) - sync_at).total_seconds()
     return FraicheurOut(
         sync_at=sync_at,
@@ -159,6 +158,23 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
         age_secondes=age,
         perimee=age > seuil_secondes,
         seuil_secondes=seuil_secondes,
+    )
+
+
+def sortie(ligne: EtudeJson, modele: EtudeJsonV1 | None = None) -> EtudeJsonOut:
+    """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
+    fraîcheur (MET-07, MET-08).
+
+    `modele` est le payload que l'appelant vient d'écrire, déjà validé et recalculé : le
+    revalider pour répondre doublerait le coût de chaque écriture. Sans lui, le payload persisté
+    est relu avec le schéma de sa version (`modele_valide`).
+    """
+    return EtudeJsonOut(
+        etude_id=ligne.etude_id,
+        schema_version=ligne.schema_version,
+        payload=modele if modele is not None else modele_valide(ligne),
+        fraicheur=fraicheur(ligne),
+        updated_at=ligne.updated_at,
     )
 
 
@@ -188,6 +204,7 @@ def _persister(
     db: Session,
     *,
     etude: Etude,
+    ligne: EtudeJson | None,
     payload: dict[str, Any],
     source: str,
 ) -> tuple[EtudeJson, EtudeJsonV1, bool]:
@@ -198,9 +215,10 @@ def _persister(
     ligne est écrite : une seconde implémentation finirait par valider moins, ou par oublier
     une colonne dénormalisée.
 
-    Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état partiel.
+    `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
+    l'a déjà lue. Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état
+    partiel.
     """
-    ligne = chercher(db, etude.id)
     if source != SOURCE_HUBSPOT:
         payload = _conserver_blocs_hubspot(payload, ligne)
     charge = _appliquer_identite_serveur(payload, etude)
@@ -344,7 +362,7 @@ def remplacer(
     principal: Principal,
     source: str = SOURCE_ADMIN,
     request: Any = None,
-) -> EtudeJson:
+) -> tuple[EtudeJson, EtudeJsonV1]:
     """Valide, recalcule et persiste le JSON d'une étude (ADM-05, MET-06, MET-07).
 
     Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur,
@@ -352,10 +370,12 @@ def remplacer(
     `flush`. Un échec de validation lève **avant** toute écriture : pas d'écriture partielle.
 
     Crée la ligne `etudes_json` si l'étude n'en a pas encore : `PUT` pose l'état voulu,
-    qu'il ait ou non un prédécesseur.
+    qu'il ait ou non un prédécesseur. Rend la ligne écrite et son modèle validé (`sortie`).
     """
     etude = etudes.obtenir(db, etude_id)
-    ligne, modele, creation = _persister(db, etude=etude, payload=payload, source=source)
+    ligne, modele, creation = _persister(
+        db, etude=etude, ligne=chercher(db, etude_id), payload=payload, source=source
+    )
 
     audit.enregistrer_membre(
         db,
@@ -372,7 +392,7 @@ def remplacer(
         },
         request=request,
     )
-    return ligne
+    return ligne, modele
 
 
 # --- Resynchronisation HubSpot (MET-09) -------------------------------------------------
@@ -418,8 +438,9 @@ async def resynchroniser(
     principal: Principal,
     hubspot: HubSpotClient | None = None,
     transaction: dict[str, Any] | None = None,
+    natures_levees: tuple[str, ...] = (),
     request: Any = None,
-) -> EtudeJson:
+) -> tuple[EtudeJson, EtudeJsonV1]:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
 
     Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`
@@ -427,9 +448,8 @@ async def resynchroniser(
     Docs et **préservés tels quels** — les écraser depuis HubSpot ferait perdre un devis à
     chaque synchronisation.
 
-    TODO(Lot 1 — §15.5) : l'étape du pipeline n'a pas de destination arbitrée ; elle reste
-    journalisée dans l'empreinte d'audit. Un identifiant d'étape brut (`11212936`) n'aurait
-    de toute façon aucun sens dans le JSON sans son libellé.
+    TODO(Lot 2 — §5.4.1, NFR-05) : l'étape du pipeline ne fait pas partie du JSON ; lue pour
+    la seule empreinte d'audit, elle cessera d'être lue.
 
     Séquence : lecture et **contrôle de cohérence d'abord**, écriture ensuite. Une étude dont la
     transaction a été renommée ou dont le type de contrat ne correspond plus (§5.1.1, MET-15)
@@ -438,15 +458,26 @@ async def resynchroniser(
     c'est ce qui rend ce `commit` anticipé sûr (`incoherences.consigner_avant_refus`).
 
     `transaction` évite de relire une transaction que l'appelant vient de lire (création).
+    `natures_levees` : natures que l'appelant a vérifiées sans écart (la création : plus de
+    doublon), levées avec celles de la resynchronisation, en une seule lecture des incohérences
+    ouvertes. Rend la ligne écrite et son modèle validé (`sortie`).
+
+    Les accès base passent par `run_in_threadpool` — SQLAlchemy est synchrone, et la boucle
+    d'événements ne doit attendre que HubSpot : lecture de l'étude, puis toute l'écriture en une
+    seule étape (`_ecrire_resynchronisation`).
     """
-    etude = etudes.obtenir(db, etude_id)
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
 
     client = hubspot or HubSpotClient()
     # Les contacts sont lus **en même temps** que la transaction : les deux lectures sont
     # indépendantes, et les enchaîner faisait attendre l'une derrière l'autre à chaque
     # « Rafraîchir la synchro ». Si le contrôle de cohérence refuse, la lecture des contacts est
     # abandonnée sans effet — ce n'est qu'une lecture.
-    lecture_contacts = asyncio.ensure_future(client.contacts_associes(etude.hubspot_deal_id))
+    # Seuls l'identifiant et les libellés d'association servent : `proprietes=()` épargne la
+    # lecture groupée des contacts — un appel HubSpot, et des données personnelles sans usage.
+    lecture_contacts = asyncio.ensure_future(
+        client.contacts_associes(etude.hubspot_deal_id, proprietes=())
+    )
     try:
         objet = (
             transaction
@@ -455,7 +486,8 @@ async def resynchroniser(
         )
         ecarts = etudes.ecarts_etude(etude, objet)
         if ecarts:
-            incoherences.consigner_avant_refus(
+            await run_in_threadpool(
+                incoherences.consigner_avant_refus,
                 db,
                 hubspot_deal_id=etude.hubspot_deal_id,
                 natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
@@ -476,48 +508,69 @@ async def resynchroniser(
         # Attendue dans tous les cas : une tâche abandonnée dont l'exception n'est jamais relue
         # finit en avertissement « Task exception was never retrieved » dans les logs.
         await asyncio.gather(lecture_contacts, return_exceptions=True)
-        if hubspot is None:
-            await client.aclose()
 
+    return await run_in_threadpool(
+        _ecrire_resynchronisation,
+        db,
+        etude=etude,
+        objet=objet,
+        contacts=contacts,
+        natures_levees=natures_levees,
+        principal=principal,
+        request=request,
+    )
+
+
+def _ecrire_resynchronisation(
+    db: Session,
+    *,
+    etude: Etude,
+    objet: dict[str, Any],
+    contacts: list[ContactAssocie],
+    natures_levees: tuple[str, ...],
+    principal: Principal,
+    request: Any,
+) -> tuple[EtudeJson, EtudeJsonV1]:
+    """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
+    JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`."""
     # La vérification a abouti sans écart : une incohérence restée ouverte est levée ici.
     incoherences.synchroniser(
         db,
         hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=incoherences.NATURES_ETUDE_EXISTANTE,
+        natures_verifiees=(*incoherences.NATURES_ETUDE_EXISTANTE, *natures_levees),
         constats=[],
         request=request,
     )
 
     proprietes = etudes.proprietes_transaction(objet)
     # Sans écart, le nom se dérive : seul le libellé peut avoir changé, et HubSpot en fait foi.
-    etude.titre = deriver_identifiant(
-        proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT)
-    ).titre
-    ligne_actuelle = chercher(db, etude_id)
+    etude.titre = etudes.identifiant_transaction(objet).titre
+    ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload["personnes"] = _personnes_depuis_contacts(contacts)
     payload.update(_blocs_depuis_transaction(proprietes))
 
-    ligne, modele, creation = _persister(db, etude=etude, payload=payload, source=SOURCE_HUBSPOT)
+    ligne, modele, creation = _persister(
+        db, etude=etude, ligne=ligne_actuelle, payload=payload, source=SOURCE_HUBSPOT
+    )
 
     audit.enregistrer_membre(
         db,
         principal,
         action=audit.ACTION_JSON_RESYNCHRONISATION,
         cible_type=audit.CIBLE_ETUDE,
-        cible_id=str(etude_id),
+        cible_id=str(etude.id),
         details={
             "numero": etude.numero,
             "type_contrat": etude.type_contrat,
             "creation": creation,
             "hubspot_deal_id": etude.hubspot_deal_id,
             "nb_contacts_associes": len(contacts),
-            # Propriété lue mais non répartie (§15.5) : tracée pour que l'arbitrage se fasse
-            # sur des données observées, pas sur une hypothèse.
+            # Propriété lue mais hors du JSON (§5.4.1) : voir le TODO de la docstring.
             "dealstage": proprietes.get("dealstage"),
             "montant_transaction": modele.transaction.montant,
             **_empreinte(modele),
         },
         request=request,
     )
-    return ligne
+    return ligne, modele

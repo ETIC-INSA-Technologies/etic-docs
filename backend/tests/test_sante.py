@@ -53,6 +53,16 @@ def test_enveloppe_erreur_uniforme_sur_404_de_routage(client: TestClient) -> Non
     assert erreur(reponse)["code"] == "not_found"
 
 
+def test_enveloppe_erreur_uniforme_sur_405(client: TestClient) -> None:
+    """`ARCHITECTURE.md` §3.3 : une méthode non servie est une requête invalide, pas une
+    erreur interne ; l'en-tête `Allow` dit les méthodes acceptées."""
+    reponse = client.delete("/health")
+
+    assert reponse.status_code == 405
+    assert erreur(reponse)["code"] == "invalid_request"
+    assert reponse.headers["Allow"] == "GET"
+
+
 def test_nfr01_auth_mode_mock_refuse_en_production(monkeypatch: pytest.MonkeyPatch) -> None:
     """NFR-01 : `AUTH_MODE=mock` combiné à `APP_ENV=prod` est refusé au démarrage."""
     monkeypatch.setenv("APP_ENV", "prod")

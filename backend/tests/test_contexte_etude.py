@@ -11,12 +11,17 @@ Le second axe est NFR-06 : une source indisponible dégrade le contexte, elle ne
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
 
 import pytest
+from sqlalchemy.orm import Session
 
+from app.integrations.annuaire import Officiers
+from app.integrations.base import IntegrationError
+from app.services import contexte_etude
 from tests.aides import erreur
 
 CHEMIN = "/api/v1/etudes/{etude_id}/contexte"
@@ -266,7 +271,7 @@ def test_nfr06_une_reponse_d_annuaire_mal_formee_degrade_sans_500(
 def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
     client, entetes_manage, make_etude, sources_externes
 ):
-    """Le contexte porte le JSON d'étude et sa fraîcheur : la génération en dépendra (MET-10)."""
+    """Le contexte porte le JSON d'étude et sa fraîcheur (MET-08) : la génération en dépendra."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     sources_externes()
     client.put(
@@ -298,3 +303,69 @@ def test_gen01_une_etude_inexistante_repond_404(client, entetes_manage):
 
     assert reponse.status_code == 404
     assert erreur(reponse)["code"] == "not_found"
+
+
+# --- Performance : lectures externes en parallèle ------------------------------------------
+
+
+class _Rendezvous:
+    """Les quatre lectures ne répondent **qu'une fois toutes demandées** : un contexte qui les
+    enchaînerait resterait bloqué sur la première jusqu'au délai de garde."""
+
+    def __init__(self, *, entreprise_en_panne: bool = False) -> None:
+        self.arrivees = 0
+        self.toutes = asyncio.Event()
+        self.entreprise_en_panne = entreprise_en_panne
+
+    async def _attendre(self) -> None:
+        self.arrivees += 1
+        if self.arrivees == 4:
+            self.toutes.set()
+        await asyncio.wait_for(self.toutes.wait(), timeout=1)
+
+    async def transaction(self, deal_id: str, **_options) -> dict:
+        await self._attendre()
+        return {"id": deal_id, "properties": {"dealname": "0421 - Transaction"}}
+
+    async def contacts_associes(self, deal_id: str, **_options) -> list:
+        await self._attendre()
+        return []
+
+    async def entreprise_associee(self, deal_id: str, **_options) -> None:
+        await self._attendre()
+        if self.entreprise_en_panne:
+            raise IntegrationError("hubspot", "http_503", "Panne simulée.", 503)
+
+    async def officiers(self, **_options) -> Officiers:
+        await self._attendre()
+        return Officiers(president=None, secretary_general=None, treasurer=None)
+
+
+async def test_gen01_les_quatre_lectures_partent_ensemble(make_etude, db: Session) -> None:
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources = _Rendezvous()
+
+    contexte = await contexte_etude.agreger(
+        db, etude_id=etude.id, hubspot=sources, annuaire=sources
+    )
+
+    assert contexte.sources_indisponibles == []
+    assert contexte.transaction is not None
+    assert contexte.transaction.dealname == "0421 - Transaction"
+
+
+async def test_nfr06_une_lecture_hubspot_en_panne_rend_hubspot_indisponible(
+    make_etude, db: Session
+) -> None:
+    """Une seule des trois lectures HubSpot échoue : HubSpot est indisponible en bloc — pas de
+    transaction servie sans son entreprise —, l'annuaire reste servi."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    sources = _Rendezvous(entreprise_en_panne=True)
+
+    contexte = await contexte_etude.agreger(
+        db, etude_id=etude.id, hubspot=sources, annuaire=sources
+    )
+
+    assert contexte.sources_indisponibles == ["hubspot"]
+    assert contexte.transaction is None
+    assert contexte.entreprise is None

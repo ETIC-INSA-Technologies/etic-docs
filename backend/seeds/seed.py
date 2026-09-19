@@ -2,7 +2,7 @@
 
 **Délibérément minimal** : il ne crée que ce **sans quoi l'application ne fonctionne
 pas** — le référentiel des six types de documents (MET-04, MET-05) et les deux paramètres
-applicatifs que le socle lit (ADM-02 §15.3, MET-10). Aucune donnée de démonstration, aucune
+applicatifs que le socle lit (ADM-02, MET-08). Aucune donnée de démonstration, aucune
 étude : une base d'exemple qui se réinstalle à chaque démarrage est une base qu'on n'ose
 plus nettoyer.
 
@@ -62,10 +62,10 @@ def _charger_migration_seed() -> ModuleType:
 #:
 #: Deux, les seuls que le code lit (`services/parametres.py::_VALIDATEURS`) :
 #:
-#: - `documents.statut_import_defaut` porte le statut attribué aux documents importés, point
-#:   laissé ouvert par §15.3 ;
+#: - `documents.statut_import_defaut` porte le statut attribué aux documents importés, en
+#:   attendant le statut obligatoire à l'import (ADM-02, §8.2) ;
 #: - `seuil.fraicheur_heures` porte le seuil au-delà duquel un JSON d'étude est signalé
-#:   périmé (MET-10). 24 h est la valeur de repli du code
+#:   périmé (MET-08). 24 h est la valeur de repli du code
 #:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) : le seed rend le réglage visible
 #:   sans en changer l'effet.
 #:

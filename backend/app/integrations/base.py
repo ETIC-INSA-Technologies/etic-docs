@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import email.utils
 import logging
-from datetime import UTC, datetime
+import time
 from typing import Any, Final
 
 import httpx
@@ -38,14 +38,11 @@ from tenacity import (
 )
 
 from app.core.config import get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, external_service_unavailable
+from app.core.horloge import en_utc, maintenant
 from app.core.logging import get_correlation_id
 
 logger = logging.getLogger(__name__)
-
-#: Valeurs de repli si `Settings` n'expose pas encore la variable (`ARCHITECTURE.md` §3.2).
-TIMEOUT_DEFAUT_SECONDES: Final[float] = 10.0
-MAX_RETRIES_DEFAUT: Final[int] = 2
 
 #: Plafond appliqué à un `Retry-After` : un tiers ne doit pas pouvoir immobiliser un worker.
 PLAFOND_RETRY_AFTER_SECONDES: Final[float] = 60.0
@@ -65,13 +62,26 @@ SERVICE_HUBSPOT: Final[str] = "hubspot"
 SERVICE_DRIVE: Final[str] = "drive"
 SERVICE_ANNUAIRE: Final[str] = "annuaire"
 
+#: En-têtes d'authentification d'application d'ETIC Members (`AUTHENTICATION.md` §2.2), portés
+#: par le SSO (`auth/etic_members.py`) comme par l'annuaire (`integrations/annuaire.py`).
+EN_TETE_CODE_APPLICATION: Final = "X-Application-Code"
+EN_TETE_SECRET_APPLICATION: Final = "X-Application-Secret"
+
+#: Durée totale accordée aux nouvelles tentatives d'un appel qui **bloque une requête
+#: utilisateur** (introspection, droits, annuaire, lectures HubSpot de la carte). Au-delà, un
+#: `502` lisible vaut mieux qu'une requête que le navigateur — ou la carte, qui abandonne au bout
+#: de 15 s — abandonnera de lui-même (`appeler_json`, paramètre `budget_secondes`).
+BUDGET_APPEL_INTERACTIF_SECONDES: Final = 8.0
+
+#: Nombre maximal d'entrées d'un `CacheCourt`. Une entrée expirée n'est retirée que relue ou
+#: chassée : sans plafond, les jetons d'utilisateurs partis s'accumuleraient pour la vie du
+#: processus.
+CACHE_TAILLE_MAX: Final = 10_000
+
 _USER_AGENT: Final[str] = "ETIC-Docs/1.0 (+https://docs.etic-insa.com)"
 
 #: Statuts qui méritent une nouvelle tentative : surcharge, panne transitoire, redémarrage.
 _STATUTS_REESSAYABLES: Final[frozenset[int]] = frozenset({408, 425, 429, 500, 502, 503, 504})
-
-#: Code d'erreur métier stable exposé par les couches supérieures (`ARCHITECTURE.md` §3.3).
-CODE_SERVICE_INDISPONIBLE: Final[str] = "external_service_unavailable"
 
 
 class IntegrationError(Exception):
@@ -111,37 +121,21 @@ def traduire_en_app_error(exc: IntegrationError) -> AppError:
     détail exposé se limite au nom du service et au code machine — ni jeton, ni URL signée, ni
     corps de réponse du tiers.
     """
-    return AppError(
-        CODE_SERVICE_INDISPONIBLE,
+    return external_service_unavailable(
         "Le service externe est momentanément indisponible. Réessayez dans quelques instants.",
-        502,
-        {"service": exc.service, "reason": exc.code},
+        service=exc.service,
+        raison=exc.code,
     )
-
-
-def parametre_configuration(nom: str, defaut: Any) -> Any:
-    """Lit un paramètre de `Settings` en tolérant les deux conventions de nommage.
-
-    `ARCHITECTURE.md` §3.2 fixe le nom des **variables d'environnement** (majuscules) mais pas la
-    casse des attributs de `Settings`. On accepte les deux pour ne pas coupler ce module à un
-    détail de style de `core/config.py`.
-    """
-    settings = get_settings()
-    for candidat in (nom, nom.lower()):
-        valeur = getattr(settings, candidat, None)
-        if valeur is not None:
-            return valeur
-    return defaut
 
 
 def timeout_externe() -> float:
     """Timeout (secondes) de tout appel sortant — `EXTERNAL_TIMEOUT_SECONDS` (NFR-07)."""
-    return float(parametre_configuration("EXTERNAL_TIMEOUT_SECONDS", TIMEOUT_DEFAUT_SECONDES))
+    return get_settings().EXTERNAL_TIMEOUT_SECONDS
 
 
 def max_retries_externe() -> int:
     """Nombre de tentatives **supplémentaires** — `EXTERNAL_MAX_RETRIES` (NFR-07)."""
-    return max(0, int(parametre_configuration("EXTERNAL_MAX_RETRIES", MAX_RETRIES_DEFAUT)))
+    return get_settings().EXTERNAL_MAX_RETRIES
 
 
 def client_http(
@@ -178,9 +172,10 @@ def client_http_partage(base_url: str) -> httpx.AsyncClient:
     """Client **longue durée** pour un service appelé à chaque requête — ne pas le fermer.
 
     `client_http` ouvre un pool neuf à chaque appel, donc une connexion TCP + une poignée de main
-    TLS par appel sortant. C'est acceptable pour un appel ponctuel (Drive, HubSpot), pas pour
-    ETIC Members, sollicité à chaque requête de l'admin (introspection) et de la carte (droits) :
-    ce client réutilise ses connexions (keep-alive) d'un appel à l'autre.
+    TLS par appel sortant. C'est acceptable pour un appel ponctuel, pas pour ETIC Members
+    (introspection, droits, annuaire) ni pour HubSpot, sollicités à chaque requête de l'admin ou
+    à chaque ouverture de la carte : ce client réutilise ses connexions (keep-alive) d'un appel à
+    l'autre. Drive, qui ne passe pas par `httpx`, n'est pas concerné.
 
     Il ne porte **aucun en-tête d'authentification** : un client partagé entre plusieurs appelants
     ne doit pas pouvoir prêter les identifiants de l'un à l'autre. Chaque appel passe les siens
@@ -208,6 +203,54 @@ async def fermer_clients_partages() -> None:
     _boucle_clients_partages = None
     for client in clients:
         await client.aclose()
+
+
+class CacheCourt[V]:
+    """Cache mémoire à durée de vie par entrée, **borné** à `CACHE_TAILLE_MAX` entrées.
+
+    Instancié au niveau du **module** appelant et non de l'instance du client : les clients
+    sont reconstruits à chaque requête, un cache d'instance ne servirait jamais — et le délai de
+    révocation (introspection, droits) ne doit pas dépendre du nombre d'instances.
+    """
+
+    def __init__(self, taille_max: int = CACHE_TAILLE_MAX) -> None:
+        self._entrees: dict[str, tuple[float, V]] = {}
+        self._taille_max = taille_max
+
+    def lire(self, cle: str) -> V | None:
+        entree = self._entrees.get(cle)
+        if entree is None:
+            return None
+        expire_a, valeur = entree
+        if time.monotonic() >= expire_a:
+            self._entrees.pop(cle, None)
+            return None
+        return valeur
+
+    def ecrire(self, cle: str, valeur: V, ttl: float) -> None:
+        if ttl <= 0:
+            return
+        self._entrees.pop(cle, None)
+        if len(self._entrees) >= self._taille_max:
+            self._chasser()
+        self._entrees[cle] = (time.monotonic() + ttl, valeur)
+
+    def oublier(self, cle: str) -> None:
+        self._entrees.pop(cle, None)
+
+    def vider(self) -> None:
+        self._entrees.clear()
+
+    def __len__(self) -> int:
+        return len(self._entrees)
+
+    def _chasser(self) -> None:
+        instant = time.monotonic()
+        for cle in [c for c, (expire_a, _) in self._entrees.items() if expire_a <= instant]:
+            del self._entrees[cle]
+        # Toujours plein : les plus anciennes écritures partent d'abord (ordre d'insertion).
+        while len(self._entrees) >= self._taille_max:
+            del self._entrees[next(iter(self._entrees))]
 
 
 class _ErreurReessayable(Exception):  # noqa: N818 — nommage métier en français (ARCHITECTURE.md §3.1)
@@ -250,9 +293,7 @@ def _retry_after_secondes(reponse: httpx.Response) -> float | None:
         return None
     if echeance is None:
         return None
-    if echeance.tzinfo is None:
-        echeance = echeance.replace(tzinfo=UTC)
-    return max(0.0, (echeance - datetime.now(UTC)).total_seconds())
+    return max(0.0, (en_utc(echeance) - maintenant()).total_seconds())
 
 
 def _code_erreur_client(status: int) -> str:
@@ -446,6 +487,9 @@ async def appeler_json(
             code=exc.cause.code,
             status=exc.cause.status,
             tentatives=tentatives,
+            # Notre message, jamais `message_amont` : le texte du tiers peut citer des données
+            # personnelles (NFR-05). Clé `detail` : `message` est réservée par `LogRecord`.
+            detail=exc.cause.message,
         )
         raise exc.cause from exc
     raise AssertionError("appeler_json : sortie de boucle inatteignable")  # pragma: no cover

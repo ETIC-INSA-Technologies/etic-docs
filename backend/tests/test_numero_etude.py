@@ -18,7 +18,7 @@ from app.services.numero_etude import (
     est_numero_valide,
     lire_type_contrat,
 )
-from tests.aides import RACINE_APP, modules_applicatifs
+from tests.aides import RACINE_APP, arbre_ast, modules_applicatifs
 
 # --- CE et CC : les 4 premiers caractères du nom -----------------------------------------
 
@@ -264,8 +264,7 @@ def test_met13_voie_unique_de_derivation() -> None:
     for chemin in modules_applicatifs():
         if chemin.name == "numero_etude.py":
             continue
-        arbre = ast.parse(chemin.read_text(encoding="utf-8"))
-        for noeud in ast.walk(arbre):
+        for noeud in ast.walk(arbre_ast(chemin)):
             if (
                 isinstance(noeud, ast.Subscript)
                 and isinstance(noeud.slice, ast.Slice)

@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import hashlib
 import hmac
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 import app as paquet_application
@@ -116,6 +118,21 @@ def base_contient(motif: str) -> bool:
 
 
 # --- Vérification « par recherche dans le code » (MET-03) -------------------------------
+# Plusieurs fichiers de test balayent tout `app/` : sources et arbres sont mis en cache pour la
+# session (le code ne change pas pendant qu'elle tourne), chaque module n'est lu et analysé
+# qu'une fois. Les arbres sont **partagés** : un test les parcourt, il ne les modifie jamais.
+
+
+@functools.cache
+def source(chemin: Path) -> str:
+    """Texte d'un module, lu une seule fois par session."""
+    return chemin.read_text(encoding="utf-8")
+
+
+@functools.cache
+def arbre_ast(chemin: Path) -> ast.Module:
+    """Arbre syntaxique d'un module, analysé une seule fois par session — en lecture seule."""
+    return ast.parse(source(chemin), filename=str(chemin))
 
 
 def _identifiants_docstrings(arbre: ast.AST) -> set[int]:
@@ -142,7 +159,7 @@ def litteraux_operants(chemin: Path) -> list[str]:
     *manipule* hors du module de mapping est un bug MET-03. L'analyse AST est ce qui permet
     de distinguer les deux, là où un `grep` confondrait tout.
     """
-    arbre = ast.parse(chemin.read_text(encoding="utf-8"))
+    arbre = arbre_ast(chemin)
     docstrings = _identifiants_docstrings(arbre)
     return [
         noeud.value
@@ -153,9 +170,33 @@ def litteraux_operants(chemin: Path) -> list[str]:
     ]
 
 
-def modules_applicatifs() -> list[Path]:
+@functools.cache
+def modules_applicatifs() -> tuple[Path, ...]:
     """Tous les modules Python de `app/`, triés — l'ordre rend les échecs reproductibles."""
-    return sorted(RACINE_APP.rglob("*.py"))
+    return tuple(sorted(RACINE_APP.rglob("*.py")))
+
+
+# --- Coût en requêtes -------------------------------------------------------------------
+
+
+@contextmanager
+def requetes_sql() -> Iterator[list[str]]:
+    """Requêtes SQL émises dans le bloc, dans l'ordre — pour chiffrer le coût d'un chemin.
+
+    Écoute le moteur de l'application : la session du test et celles des requêtes HTTP
+    passent toutes par lui. Un test compare des **décomptes** ou cherche un motif (`SELECT`
+    après un `flush`), jamais un texte SQL complet, qui changerait avec SQLAlchemy.
+    """
+    requetes: list[str] = []
+
+    def _noter(_connexion: Any, _curseur: Any, instruction: str, *_args: Any) -> None:
+        requetes.append(instruction)
+
+    event.listen(engine, "before_cursor_execute", _noter)
+    try:
+        yield requetes
+    finally:
+        event.remove(engine, "before_cursor_execute", _noter)
 
 
 # --- Confort ----------------------------------------------------------------------------

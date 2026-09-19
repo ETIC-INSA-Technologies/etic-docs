@@ -21,13 +21,14 @@ Deux vérifications complémentaires :
 from __future__ import annotations
 
 import ast
-import json
+import functools
 import re
 from pathlib import Path
 
 import pytest
 
-from tests.aides import RACINE_APP, chemin_avec_params, erreur, modules_applicatifs
+from tests.aides import RACINE_APP, arbre_ast, erreur, modules_applicatifs
+from tests.conftest import CHEMIN_CARTE_ETUDES
 
 #: Code d'exigence (`MET-14`, `ADM-02`, `NFR-06`), renvoi de section, nom de fichier du dépôt.
 MOTIF_INTERDIT = re.compile(r"[A-Z]{2,4}-\d{2}|§|\.md\b")
@@ -126,7 +127,7 @@ def _messages(chemin: Path) -> list[tuple[int, str]]:
     Une variable se résout dans la fonction qui l'utilise, puis au niveau du module — jamais
     dans une autre fonction : un paramètre `message` n'est pas la variable homonyme d'à côté.
     """
-    arbre = ast.parse(chemin.read_text(encoding="utf-8"))
+    arbre = arbre_ast(chemin)
     validateur = chemin.is_relative_to(RACINE_APP / "schemas")
     module = _affectations([n for n in arbre.body if isinstance(n, (ast.Assign, ast.AnnAssign))])
     fonctions = [
@@ -159,12 +160,14 @@ def _messages(chemin: Path) -> list[tuple[int, str]]:
     return trouves
 
 
-def _tous_les_messages() -> list[tuple[str, int, str]]:
-    return [
+@functools.cache
+def _tous_les_messages() -> tuple[tuple[str, int, str], ...]:
+    """Balayage de tout `app/`, fait une fois pour les trois tests qui le lisent."""
+    return tuple(
         (str(chemin.relative_to(RACINE_APP.parent)), ligne, texte)
         for chemin in modules_applicatifs()
         for ligne, texte in _messages(chemin)
-    ]
+    )
 
 
 def test_le_balayage_voit_les_messages_de_l_api() -> None:
@@ -203,22 +206,11 @@ def test_aucun_message_d_erreur_n_est_ecrit_sans_accents() -> None:
 
 
 @pytest.fixture
-def poster_carte(client, entetes_carte, entetes_write, make_liaison):
+def poster_carte(requete_carte, entetes_write, make_liaison):
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-
-    def _poster(corps: bytes):
-        chemin = chemin_avec_params("/api/v1/carte/etudes", userId="HS-1")
-        return client.post(
-            chemin,
-            content=corps,
-            headers={
-                **entetes_carte(chemin, methode="POST", corps=corps),
-                **entetes_write,
-                "Content-Type": "application/json",
-            },
-        )
-
-    return _poster
+    return lambda corps: requete_carte(
+        CHEMIN_CARTE_ETUDES, corps=corps, entetes_droits=entetes_write
+    )
 
 
 def _lisible(message: str) -> bool:
@@ -226,7 +218,7 @@ def _lisible(message: str) -> bool:
 
 
 def test_un_corps_invalide_envoye_par_la_carte_recoit_un_message_lisible(poster_carte) -> None:
-    reponse = poster_carte(json.dumps({"hubspot_deal_id": ""}).encode())
+    reponse = poster_carte({"hubspot_deal_id": ""})
 
     assert reponse.status_code == 422, reponse.text
     corps = erreur(reponse)
@@ -236,7 +228,7 @@ def test_un_corps_invalide_envoye_par_la_carte_recoit_un_message_lisible(poster_
 
 
 def test_un_corps_trop_gros_envoye_par_la_carte_recoit_un_message_lisible(poster_carte) -> None:
-    reponse = poster_carte(json.dumps({"hubspot_deal_id": "D" * (1024 * 1024)}).encode())
+    reponse = poster_carte({"hubspot_deal_id": "D" * (1024 * 1024)})
 
     assert reponse.status_code == 413, reponse.text
     corps = erreur(reponse)

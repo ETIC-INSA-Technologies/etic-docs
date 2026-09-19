@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { Badge } from "../components/Badge";
@@ -20,7 +20,8 @@ import {
   formaterNombre,
   formaterPourcentage,
 } from "../lib/format";
-import { libelleNatureIncoherence, libelleSource, libelleTypeContrat } from "../lib/libelles";
+import { erreursChamps } from "../lib/erreurs";
+import { numeroConventionCadre } from "../lib/etudes";
 import { useIncoherences } from "../hooks/useIncoherences";
 import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
 
@@ -49,7 +50,7 @@ export function EtudeDetailPage() {
       </p>
       <PageHeader
         titre={etude.data ? `Étude ${etude.data.numero}` : "Étude"}
-        badge={etude.data && <Badge>{libelleTypeContrat(etude.data.type_contrat)}</Badge>}
+        badge={etude.data && <Badge>{etude.data.type_contrat_libelle}</Badge>}
         description={
           etude.data ? (
             <>
@@ -57,7 +58,7 @@ export function EtudeDetailPage() {
                 <>
                   Rattachée à la{" "}
                   <Link to={`/etudes/${etude.data.convention_cadre_id}`}>
-                    convention cadre {etude.data.numero.slice(0, 4)}
+                    convention cadre {numeroConventionCadre(etude.data.numero)}
                   </Link>{" "}
                   ·{" "}
                 </>
@@ -151,7 +152,7 @@ function IncoherencesEtude({ id }: { id: string }) {
         {ouvertes.map((incoherence) => (
           <li key={incoherence.id}>
             <span className="font-medium">
-              {libelleNatureIncoherence(incoherence.nature)} :
+              {incoherence.nature_libelle} :
             </span>{" "}
             {incoherence.message}
           </li>
@@ -334,7 +335,7 @@ function ListeElements({
 
 /* -- Colonne latérale ----------------------------------------------------- */
 
-/** MET-08, MET-10 — fraîcheur du JSON d'étude. La resynchronisation elle-même
+/** MET-08, ADM-05 — fraîcheur du JSON d'étude. La resynchronisation elle-même
  *  se déclenche depuis l'en-tête de page. */
 function Fraicheur({ json }: { json: EtudeJson }) {
   return (
@@ -342,8 +343,8 @@ function Fraicheur({ json }: { json: EtudeJson }) {
       <CardHeader titre="Synchronisation" />
       {/* MET-08 — `sync_at` et `sync_source` vivent dans le bloc `fraicheur`
           du contrat, pas à la racine du JSON d'étude ; ce bloc porte en plus
-          le verdict de péremption MET-10, calculé par le serveur (seuil
-          configurable) plutôt que redevine ici. */}
+          le verdict « périmée », simple affichage de la fraîcheur (MET-08),
+          calculé par le serveur (seuil configurable) plutôt que redeviné ici. */}
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <div className="col-span-2">
           <Donnee libelle="Dernière synchronisation" indice={depuis(json.fraicheur.sync_at)}>
@@ -352,7 +353,7 @@ function Fraicheur({ json }: { json: EtudeJson }) {
         </div>
         <Donnee libelle="Provenance">
           <Badge ton={json.fraicheur.sync_source === "hubspot" ? "accent" : "info"}>
-            {libelleSource(json.fraicheur.sync_source)}
+            {json.fraicheur.sync_source_libelle}
           </Badge>
         </Donnee>
         <Donnee libelle="État">
@@ -450,6 +451,10 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
 
 /* -- Édition contrôlée (ADM-05, MET-07) ----------------------------------- */
 
+/* TODO(Lot 2 — MET-17, §5.4) : édition libre de TOUT bloc, y compris ceux de
+   provenance HubSpot que le serveur réécrit encore, après une confirmation
+   légère qui annonce les incohérences que la modification créerait. */
+
 /**
  * Chemins des feuilles qui diffèrent entre deux valeurs JSON
  * (`etude.type_contrat`, `phases.0.titre`). Comparaison structurelle : une
@@ -482,12 +487,11 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
   const enregistrement = useEnregistrerEtudeJson(id);
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
-  const [texte, setTexte] = useState(texteInitial);
-
-  // Le serveur a renvoyé une nouvelle version (recalcul MET-06, resynchro) :
-  // on réaligne l'éditeur, sinon l'utilisateur continuerait d'éditer une
-  // version périmée sans le savoir.
-  useEffect(() => setTexte(texteInitial), [texteInitial]);
+  // `null` tant que rien n'est saisi : l'éditeur montre alors la version du serveur, et
+  // suit d'elle-même une nouvelle version (recalcul MET-06, resynchronisation). Une
+  // saisie en cours, elle, n'est jamais écrasée.
+  const [saisie, setSaisie] = useState<string | null>(null);
+  const texte = saisie ?? texteInitial;
 
   const modifie = texte !== texteInitial;
   useBlocageNavigation(
@@ -518,7 +522,10 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
   function enregistrer() {
     if (erreurLocale) return;
     avantEnvoi.current = json.payload;
-    enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>);
+    // Enregistrée, la saisie laisse la place à la version renvoyée par le serveur.
+    enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>, {
+      onSuccess: () => setSaisie(null),
+    });
   }
 
   /**
@@ -550,7 +557,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
               taille="sm"
               variante="secondaire"
               disabled={!modifie || enregistrement.isPending}
-              onClick={() => setTexte(texteInitial)}
+              onClick={() => setSaisie(null)}
             >
               Annuler les modifications
             </Button>
@@ -572,7 +579,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           rows={22}
           spellCheck={false}
           aria-label="JSON d'étude"
-          onChange={(e) => setTexte(e.target.value)}
+          onChange={(e) => setSaisie(e.target.value)}
         />
 
         {erreurLocale && (
@@ -627,23 +634,19 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 /** Rendu explicite d'un refus de validation (MET-07) : le message générique ne
  *  suffit pas, l'utilisateur doit savoir QUEL champ est en cause. */
 function RejetValidation({ erreur }: { erreur: unknown }) {
-  const details =
-    erreur instanceof ApiError && erreur.code === "json_schema_invalid" ? erreur.details : null;
-  const entrees = Array.isArray(details?.["errors"]) ? (details["errors"] as unknown[]) : null;
+  const champs =
+    erreur instanceof ApiError && erreur.code === "json_schema_invalid" ? erreursChamps(erreur) : [];
 
   return (
     <div className="space-y-2">
       <ErrorState erreur={erreur} compact />
-      {entrees && entrees.length > 0 && (
+      {champs.length > 0 && (
         <ul className="rounded-md border border-danger/30 bg-danger/5 px-4 py-3 text-sm">
-          {entrees.map((entree, index) => {
-            const detail = entree as { loc?: unknown[]; msg?: string; type?: string };
-            return (
-              <li key={index} className="font-mono text-xs text-ink">
-                {(detail.loc ?? []).join(".") || "(racine)"} — {detail.msg ?? detail.type ?? "invalide"}
-              </li>
-            );
-          })}
+          {champs.map((champ, index) => (
+            <li key={index} className="font-mono text-xs text-ink">
+              {champ.chemin || "(racine)"} — {champ.msg ?? champ.type ?? "invalide"}
+            </li>
+          ))}
         </ul>
       )}
     </div>

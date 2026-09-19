@@ -20,19 +20,28 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import session as session_satellite
 from app.auth.deps import Principal, get_principal
-from app.auth.etic_members import EticMembersClient
+from app.auth.etic_members import EticMembersClient, JetonSSO
 from app.auth.liage_carte import DemandeLiage
+from app.auth.session import SessionOuverte
 from app.core.config import get_settings
 from app.core.db import SessionDb
 from app.core.errors import AppError
+from app.models import LiaisonCompte
 from app.schemas.auth import MeOut
 from app.schemas.common import OkResponse
 from app.services import liaisons_compte
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Boucle d'événements : les routes qui attendent ETIC Members restent `async` et passent leurs
+# accès base — SQLAlchemy est synchrone — par `run_in_threadpool`, regroupés en une étape
+# synchrone par route ; les autres sont `def`, que FastAPI exécute dans son threadpool
+# (`ARCHITECTURE.md` §3.5).
 
 #: Chemin du callback côté backend. `AUTHENTICATION.md` §6 exige que le `redirect_uri`
 #: envoyé à `/authorize` et celui envoyé à `/sso/token` soient identiques **octet pour
@@ -211,7 +220,7 @@ def _destination_apres_connexion(chemin: str | None) -> str:
     summary="Démarre le SSO ETIC Members",
     response_class=RedirectResponse,
 )
-async def login(
+def login(
     request: Request,
     suivant: Annotated[
         str | None, Query(max_length=2048, description="Chemin relatif de retour.")
@@ -280,14 +289,15 @@ async def callback(
     except AppError as erreur:
         if liage_demande:
             # Consommé avec le `state` : un liage dont le SSO a échoué ne survit pas.
-            liaisons_compte.abandonner_liage(request)
+            await run_in_threadpool(liaisons_compte.abandonner_liage, request)
             return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=erreur.message)
         return _page_echec_connexion(erreur)
 
-    session_satellite.ouvrir_session(request, jeton)
+    en_attente = await run_in_threadpool(
+        _ouvrir_session, request, jeton, liage_demande=liage_demande
+    )
 
     if liage_demande:
-        en_attente = liaisons_compte.preparer_confirmation(request)
         if en_attente is None:
             return _page_retour_liage(titre=TITRE_LIAGE_REFUSE, message=MESSAGE_LIAGE_EXPIRE)
         demande, jeton_confirmation = en_attente
@@ -301,6 +311,17 @@ async def callback(
     return RedirectResponse(
         _destination_apres_connexion(destination), status_code=status.HTTP_302_FOUND
     )
+
+
+def _ouvrir_session(
+    request: Request, jeton: JetonSSO, *, liage_demande: bool
+) -> tuple[DemandeLiage, str] | None:
+    """Partie base du callback : session ouverte, puis liage en attente préparé s'il y en a un.
+
+    Rend `(demande, jeton de confirmation)`, ou `None` — pas de liage demandé, ou liage échu.
+    """
+    session_satellite.ouvrir_session(request, jeton)
+    return liaisons_compte.preparer_confirmation(request) if liage_demande else None
 
 
 JetonConfirmation = Annotated[
@@ -324,6 +345,27 @@ async def confirmer_liage(
     Members avec le jeton du membre (`AUTHENTICATION.md` §3.10) — au mieux : un refus amont ne
     défait pas le liage local.
     """
+    issue = await run_in_threadpool(_ecrire_liage, request, db, jeton_confirmation)
+    if isinstance(issue, HTMLResponse):
+        return issue
+    session, liaison = issue
+
+    # Seul moment où ETIC Docs se sert du jeton du membre pour ce besoin (§3.10).
+    await liaisons_compte.inscrire_liage_chez_etic_members(
+        access_token=session.jeton_acces,
+        hubspot_user_id=liaison.hubspot_user_id,
+        membre_id=session.membre_id,
+    )
+    return _page_retour_liage(titre=TITRE_LIAGE_OK, message=MESSAGE_LIAGE_OK)
+
+
+def _ecrire_liage(
+    request: Request, db: Session, jeton_confirmation: str | None
+) -> HTMLResponse | tuple[SessionOuverte, LiaisonCompte]:
+    """Partie base du « Lier » : confirmation vérifiée, session relue, liaison écrite.
+
+    Rend la page de refus, ou `(session, liaison)` à inscrire chez ETIC Members.
+    """
     if not liaisons_compte.confirmer_liage(request, jeton_confirmation):
         return _page_retour_liage(
             titre=TITRE_LIAGE_REFUSE,
@@ -331,7 +373,7 @@ async def confirmer_liage(
             statut=status.HTTP_400_BAD_REQUEST,
         )
 
-    session = session_satellite.lire_session(request)
+    session = session_satellite.lire_session(request, db)
     if session is None or session.echue:
         liaisons_compte.abandonner_liage(request)
         return _page_retour_liage(
@@ -355,14 +397,7 @@ async def confirmer_liage(
             message=MESSAGE_LIAGE_EXPIRE,
             statut=status.HTTP_400_BAD_REQUEST,
         )
-
-    # Seul moment où ETIC Docs se sert du jeton du membre pour ce besoin (§3.10).
-    await liaisons_compte.inscrire_liage_chez_etic_members(
-        access_token=session.jeton_acces,
-        hubspot_user_id=liaison.hubspot_user_id,
-        membre_id=session.membre_id,
-    )
-    return _page_retour_liage(titre=TITRE_LIAGE_OK, message=MESSAGE_LIAGE_OK)
+    return session, liaison
 
 
 @router.post(
@@ -370,7 +405,7 @@ async def confirmer_liage(
     summary="Annule le liage de compte demandé depuis la carte HubSpot",
     response_class=HTMLResponse,
 )
-async def annuler_liage(request: Request) -> HTMLResponse:
+def annuler_liage(request: Request) -> HTMLResponse:
     """Bouton « Annuler » de la page de confirmation : le liage en attente est oublié.
 
     Sans jeton de confirmation : annuler ne donne rien à personne, et un liage oublié se
@@ -401,7 +436,7 @@ async def me(principal: Annotated[Principal, Depends(get_principal)]) -> MeOut:
 
 
 @router.post("/logout", summary="Ferme la session du satellite")
-async def logout(request: Request) -> OkResponse:
+async def logout(request: Request, db: SessionDb) -> OkResponse:
     """Ferme la session : révocation du jeton de rafraîchissement, session serveur supprimée.
 
     Sans garde d'authentification : se déconnecter d'une session déjà expirée doit réussir,
@@ -412,10 +447,16 @@ async def logout(request: Request) -> OkResponse:
     La session ETIC Members elle-même n'est pas touchée — ETIC Docs est un satellite, il ne
     déconnecte pas l'utilisateur du SSO central.
     """
-    # Un liage laissé en attente dans ce navigateur part avec la session — sa ligne aussi.
-    liaisons_compte.abandonner_liage(request)
-    session = session_satellite.lire_session(request)
+    session = await run_in_threadpool(_oublier_liage_et_lire_session, request, db)
     if session is not None:
         await session_satellite.fermer_session(request, session, EticMembersClient())
-    session_satellite.purger_session(request)
+    else:
+        session_satellite.purger_session(request)
     return OkResponse()
+
+
+def _oublier_liage_et_lire_session(request: Request, db: Session) -> SessionOuverte | None:
+    """Partie base de la déconnexion : un liage laissé en attente dans ce navigateur part avec
+    la session — sa ligne aussi —, puis la session serveur est relue pour être fermée."""
+    liaisons_compte.abandonner_liage(request)
+    return session_satellite.lire_session(request, db)

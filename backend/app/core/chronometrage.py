@@ -41,16 +41,12 @@ def _etapes(request: Request) -> dict[str, float]:
 
 
 @contextmanager
-def mesurer(request: Request | None, etape: str) -> Iterator[None]:
+def mesurer(request: Request, etape: str) -> Iterator[None]:
     """Ajoute la durée du bloc à l'étape `etape` du relevé de la requête.
 
     Le relevé démarre à la première mesure : le total couvre la requête depuis la vérification
-    de signature, hors lecture des en-têtes par le serveur. Sans requête (appel direct d'un
-    service, en test), le bloc s'exécute simplement sans être mesuré.
+    de signature, hors lecture des en-têtes par le serveur.
     """
-    if request is None:
-        yield
-        return
     etapes = _etapes(request)
     debut = perf_counter()
     try:

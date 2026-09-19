@@ -23,8 +23,8 @@ export function SectionTresorerie({ documents }: ProprietesSectionTresorerie) {
     <SectionCarte
       titre="Gestion trésorerie"
       /*
-       * Emplacement d'actions de la section (§7.1), vide au Lot 1.
-       * TODO(Lot 2 — §7.3) : formulaire de demande liée à la trésorerie, adossé aux **devis
+       * Emplacement d'actions de la section (§7.1), vide aux Lots 1 et 2 (§15.2 tranchée).
+       * TODO(Lot 3 — §7.4) : formulaire de demande liée à la trésorerie, adossé aux **devis
        * HubSpot** existants (la gestion des devis reste native à HubSpot, §3.3).
        * Aucune action de génération de facture ne doit être ajoutée ici (§6.5, INT-07).
        */

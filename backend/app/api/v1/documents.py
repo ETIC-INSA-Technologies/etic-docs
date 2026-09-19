@@ -4,45 +4,25 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Path, Query, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Query, Request, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.deps import Principal, require_permission
-from app.core.constants import PERMISSION_MANAGE
+from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.models import Document
 from app.schemas.common import Paginated, SensTri
 from app.schemas.document import (
     DocumentGestionOut,
-    DocumentOut,
     DocumentStatutIn,
     StatutDocument,
     TriDocuments,
 )
-from app.services import documents, statuts_document
+from app.services import documents
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
-
-
-def _document_out(document: Document) -> DocumentGestionOut:
-    """Ajoute le lien Drive, le code du type et le numéro d'étude (HUB-01, ADM-01), ainsi que
-    les transitions admissibles depuis le statut courant (DATA-03)."""
-    type_document = getattr(document, "type_document", None)
-    etude = getattr(document, "etude", None)
-    return DocumentGestionOut(
-        **DocumentOut.model_validate(document).model_dump()
-        | {
-            "lien_drive": documents.lien_drive(document.drive_file_id),
-            "type_code": type_document.code if type_document is not None else None,
-            "etude_numero": etude.numero if etude is not None else None,
-            "transitions_possibles": list(statuts_document.transitions_possibles(document.statut)),
-        }
-    )
-
 
 @router.get("", summary="Explorateur de documents (ADM-01)")
-async def lister_documents(
+def lister_documents(
     db: SessionDb,
     principal: Gestion,
     etude_id: Annotated[
@@ -83,7 +63,7 @@ async def lister_documents(
         offset=offset,
     )
     return Paginated[DocumentGestionOut](
-        items=[_document_out(ligne) for ligne in lignes],
+        items=[documents.document_gestion_out(ligne) for ligne in lignes],
         total=total,
         limit=limit,
         offset=offset,
@@ -123,11 +103,12 @@ async def importer_document(
         principal=principal,
         request=request,
     )
-    return _document_out(document)
+    # Colonnes posées par la base et relations se relisent : hors de la boucle d'événements.
+    return await run_in_threadpool(documents.document_gestion_out, document)
 
 
 @router.patch("/{document_id}/statut", summary="Change le statut d'un document (DATA-03)")
-async def changer_statut(
+def changer_statut(
     db: SessionDb,
     principal: Gestion,
     request: Request,
@@ -142,4 +123,4 @@ async def changer_statut(
         principal=principal,
         request=request,
     )
-    return _document_out(document)
+    return documents.document_gestion_out(document)

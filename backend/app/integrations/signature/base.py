@@ -1,14 +1,14 @@
 """Interface neutre de « fournisseur de signature » (INT-06).
 
-**Aucun code LiveConsent dans le Lot 1** — c'est exactement ce qui protège du risque §14.6 : les
-capacités de l'API du prestataire ne sont pas validées, et le socle ne doit pas se coupler à un
-contrat qu'il ne connaît pas. Le vocabulaire ci-dessous est celui du **métier**, pas celui d'un
-prestataire : « dossier de signature », « signataire », « statut ». Aucun champ n'est repris d'une
-documentation fournisseur.
+**Aucun code LiveConsent dans les Lots 1 et 2** — c'est exactement ce qui protège du risque
+§14.6 : les capacités de l'API du prestataire ne sont pas validées, et le socle ne doit pas se
+coupler à un contrat qu'il ne connaît pas. Le vocabulaire ci-dessous est celui du **métier**, pas
+celui d'un prestataire : « dossier de signature », « signataire », « statut ». Aucun champ n'est
+repris d'une documentation fournisseur.
 
-Ce que le Lot 2 aura à faire : écrire *une* classe implémentant `FournisseurSignature`, sans
-toucher aux services ni au modèle de données. Ce que le Lot 1 prouve : l'abstraction tient, via
-`app/integrations/signature/factice.py`.
+Ce que le Lot 3 aura à faire (§3.4, §6.4) : écrire *une* classe implémentant
+`FournisseurSignature`, sans toucher aux services ni au modèle de données. Ce que le socle
+prouve : l'abstraction tient, via `app/integrations/signature/factice.py`.
 
 Contrat d'erreur : une implémentation signale toute défaillance du prestataire par une
 `IntegrationError(service=<nom du fournisseur>, …)` — traduite au bord en `502`
@@ -33,8 +33,8 @@ class StatutSignature(StrEnum):
 
     Les trois dernières sont des **états terminaux propres au prestataire** : tout fournisseur
     sérieux les distingue, et les ignorer condamnerait à afficher « envoyé » pour un dossier
-    refusé. Elles ne sont pas des statuts de document au Lot 1 : leur projection relève de la
-    machine à états (DATA-03) au moment où le Lot 2 branchera un vrai fournisseur.
+    refusé. Elles ne sont pas des statuts de document : leur projection relève de la machine à
+    états (DATA-03) au moment où le Lot 3 branchera un vrai fournisseur.
     """
 
     BROUILLON = "brouillon"
@@ -108,7 +108,7 @@ class DossierSignature:
 class FournisseurSignature(Protocol):
     """Ce qu'ETIC Docs attend d'un prestataire de signature — et **rien de plus** (INT-06).
 
-    Quatre opérations suffisent au cycle de vie visé par le Lot 2 : envoyer, suivre, annuler,
+    Quatre opérations suffisent au cycle de vie visé par le Lot 3 : envoyer, suivre, annuler,
     récupérer le document signé. Toute méthode supplémentaire serait une supposition sur un
     contrat non validé (§14.6).
     """
@@ -120,7 +120,7 @@ class FournisseurSignature(Protocol):
         ...
 
     async def statut(self, dossier_id: str) -> DossierSignature:
-        """État courant du dossier (interrogation ; le Lot 2 pourra y ajouter des webhooks)."""
+        """État courant du dossier (interrogation ; le Lot 3 pourra y ajouter des webhooks)."""
         ...
 
     async def annuler(self, dossier_id: str, *, motif: str | None = None) -> DossierSignature:

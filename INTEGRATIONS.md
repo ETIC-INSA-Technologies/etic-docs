@@ -6,7 +6,7 @@
 
 | Sujet | Source de vérité |
 |---|---|
-| Décisions et exigences d'intégration (INT-01 à INT-07, AUTH-03 à AUTH-07) | `CAHIER_DES_CHARGES.md` §4, §6 |
+| Décisions et exigences d'intégration (INT-01 à INT-09, AUTH-03 à AUTH-07, AUTH-09) | `CAHIER_DES_CHARGES.md` §4, §6 |
 | Modules, signatures, politique de retries | `ARCHITECTURE.md` §5, §6 |
 | Variables d'environnement et secrets | `.env.example` |
 | SSO ETIC Members | `docs/etic-members/AUTHENTICATION.md` — **non dupliqué ici** |
@@ -59,13 +59,13 @@ date de consultation, parce qu'ils peuvent changer sans nous prévenir.
 
 ### 1.2 Scopes demandés — lecture seule, moindre privilège (INT-02, NFR-03)
 
-Le Lot 1 ne **lit** que le CRM. Aucun scope d'écriture n'est demandé : ETIC Docs ne modifie jamais
-une transaction, un contact ni une entreprise, et ne génère aucune facture (§6.5).
+Les Lots 1 et 2 ne **lisent** que le CRM (INT-02). Aucun scope d'écriture n'est demandé : ETIC Docs
+ne modifie jamais une transaction, un contact ni une entreprise, et ne génère aucune facture (§6.5).
 
-| Scope | Pourquoi il est nécessaire au Lot 1 |
+| Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande. C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
-| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. |
+| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Au Lot 2, lire aussi les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et rapprocher les intervenants du phasage (PHA-04). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
 
 Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième par erreur :
@@ -80,13 +80,13 @@ Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième
 | Scope écarté | Raison |
 |---|---|
 | Tout scope `*.write` | ETIC Docs ne modifie rien dans HubSpot (§6.1, §6.5). |
-| `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin identifié ; minimisation RGPD (NFR-05). |
-| `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 2** (§7.3). À demander à ce moment-là, pas avant. |
-| `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé par le Lot 1 ; l'identité des membres vient d'ETIC Members. |
-| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §15.5, décision du 2026-09-18) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé (étape du pipeline, par exemple) doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
+| `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin au Lot 1 ; minimisation RGPD (NFR-05). **À CONFIRMER au Lot 2** : les propriétés de contact lues à la génération (§1.5, GEN-07) pourraient être classées sensibles dans le portail — dont le numéro de sécurité sociale. Si c'est le cas, le scope correspondant sera demandé et justifié (INT-02). |
+| `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 3** (cahier §7.4). À demander à ce moment-là, et seulement s'il les utilise (INT-02). |
+| `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé ; l'identité des membres vient d'ETIC Members. |
+| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §5.4) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
-*Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope qui ne
-soit utilisé par le Lot 1.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
+*Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope non
+utilisé.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
 
 ### 1.3 Vérification de la signature v3 (AUTH-03, NFR-01)
 
@@ -155,10 +155,10 @@ qui répond alors `401 unauthenticated` (`raison="identite_hubspot_absente"`) �
 valeur par défaut, pas de mode dégradé qui laisserait passer une requête sans identité résolue.
 Identité absente ou illisible ⇒ `401`.
 
-> **Lié — à trancher aussi** : `CAHIER_DES_CHARGES.md` §15.4, comportement de la carte pour un
-> utilisateur HubSpot **sans** compte ETIC Members (liage refusé ou échoué). Le socle lève
-> `account_link_required` (401) et la carte propose la popup SSO (AUTH-05) ; la suite dépend de
-> l'arbitrage §15.4.
+> **Lié — tranché** (`CAHIER_DES_CHARGES.md` §4.3, décision §15.4 du 2026-09-18) : un utilisateur
+> HubSpot **sans** compte ETIC Members (liage refusé ou échoué) voit une carte bloquée — message
+> explicite et bouton pour relancer le liage, aucune donnée d'étude. C'est le comportement livré :
+> le socle lève `account_link_required` (401) et la carte propose la popup SSO (AUTH-05).
 
 ### 1.5 Lecture du CRM (INT-01)
 
@@ -169,6 +169,10 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   les noms internes HubSpot (`signataire_decideur`, …) : elle stocke des clés de rôle métier
   (`client`, `intervenant`, `signataire`, `payeur`), la traduction se fait dans le module de mapping
   unique (`DATABASE.md` §2, `services/roles_hubspot.py`).
+- **Transport** : pool HTTP partagé (`integrations/base.py::client_http_partage`), jeton d'app
+  privée porté par chaque appel et jamais par le pool ; rien à fermer côté appelant. Chaque appel
+  est borné par le budget de rejeu de 8 s des appels interactifs : ces lectures bloquent une
+  requête de la carte, qui abandonne à 15 s.
 - **Rate limits** : HubSpot renvoie `429` avec `Retry-After` ; la politique commune (§0) s'applique.
   Les seuils dépendent de l'abonnement et ne sont **pas recopiés ici** pour ne pas vieillir dans le
   document — se reporter à la documentation HubSpot en vigueur.
@@ -187,19 +191,20 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   - **Aucune renumérotation, jamais** : un renommage ou un changement de type après création devient
     une incohérence (`incoherences`, écran de l'admin, bandeau de la carte), levée d'elle-même dès que
     la transaction est corrigée dans HubSpot. Si HubSpot est déjà juste, l'étude peut **le suivre**
-    depuis la carte : `POST /api/v1/carte/aligner-etude` redérive identifiant, type et convention
-    cadre de la transaction ; `POST /api/v1/carte/rattacher-etude` rattache l'étude à la transaction
-    affichée quand la sienne est supprimée (404), fusionnée (HubSpot rend la transaction survivante,
-    sous un autre `id`) ou renommée. Le dossier Drive suit (`files.update`, `supportsAllDrives`).
+    depuis la carte : `POST /api/v1/carte/corriger` applique la correction que le serveur recalcule —
+    **aligner** (redériver identifiant, type et convention cadre de la transaction) ou **rattacher**
+    l'étude à la transaction affichée quand la sienne est supprimée (404), fusionnée (HubSpot rend la
+    transaction survivante, sous un autre `id`) ou renommée. Le dossier Drive suit (`files.update`, `supportsAllDrives`).
 
   Une vérification des transactions existantes (nom et `type_de_contrat` renseigné) est à mener
   avant la mise en service.
 
 - **Propriétés de transaction lues** (`PROPRIETES_TRANSACTION`, `integrations/hubspot.py`), et les
-  noms des intervenants (dernière ligne). Toute
+  propriétés de contact des intervenants (deux dernières lignes). Toute
   propriété ajoutée est une donnée de plus copiée hors du CRM (NFR-05). **HubSpot fait foi** sur
-  celles que la resynchronisation écrit (cahier §15.5, décision du 2026-09-18) : elles se corrigent
-  dans HubSpot, puis se resynchronisent ; l'éditeur JSON de l'admin conserve leur valeur en place.
+  celles que la resynchronisation écrit (cahier §5.4) : elles se corrigent dans HubSpot, puis se
+  resynchronisent. L'éditeur JSON de l'admin conserve aujourd'hui leur valeur en place ; le cahier
+  prévoit au Lot 2 leur édition libre par un administrateur, avec contrôle d'incohérence (MET-17).
 
   | Propriété HubSpot | Sens | Écrite dans |
   |---|---|---|
@@ -210,15 +215,16 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation` |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
-  | `dealstage` | étape du pipeline | nulle part : tracée dans l'empreinte d'audit de `json.resynchronisation`, en attendant que la répartition du reste soit arbitrée |
+  | `dealstage` | étape du pipeline | nulle part : tracée dans l'empreinte d'audit de `json.resynchronisation`. L'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) : sa lecture cessera au Lot 2 si elle n'a pas d'autre usage (NFR-05) |
   | `hs_object_id`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), jamais persistées |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
+  | `civilite`, `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant | identité de l'intervenant dans un document intervenant | **Lot 2, non livré** : lues au moment de la génération (GEN-07) et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » à confirmer (§1.2) |
 
   Une propriété vide **vide** le champ correspondant à la resynchronisation suivante ; une valeur
   illisible (montant non numérique, date mal formée) le laisse vide et est journalisée, sans bloquer
   le reste. Une fin d'étude antérieure à la signature vide les deux dates : rien ne dit laquelle est
   fausse. **Date de signature** : deux propriétés coexistent dans le portail ; **`date_signature`
-  fait foi** (tranché par Lino le 2026-09-18, §6 n° 8). `date_de_signature_de_la_ce` n'est pas lue.
+  fait foi** (tranché par Lino le 2026-09-18, §7 n° 8). `date_de_signature_de_la_ce` n'est pas lue.
 
 ---
 
@@ -304,9 +310,7 @@ Points d'attention propres à ETIC Docs :
   déconnexion ; `401` d'application (message uniforme : code inconnu ou secret faux) et `403
   application_revoked` → `502` + alerte `critical` ; `403 member_disabled` à l'échange → `403`
   « compte désactivé » ; `500 server_misconfigured` → `502` + alerte `critical`, session
-  conservée ; `rate_limited`, autre `5xx`, timeout → `502`, session conservée. Tant qu'ETIC
-  Members 1.x est en service, un `403 forbidden` « Compte désactivé. » vaut encore
-  `member_disabled` (compatibilité, à retirer après le déploiement d'ETIC Members 2.0).
+  conservée ; `rate_limited`, autre `5xx`, timeout → `502`, session conservée.
 - **Limites de débit d'ETIC Members** (`AUTHENTICATION.md` §2.3, par IP / global par minute) :
   `/sso/introspect` 600 / 3000, `/sso/token` et `/sso/revoke` 30 / 200, `/authz/permissions`
   120 / 600. Toutes les instances d'ETIC Docs sortent par la même IP. Un `429` (`error.code =
@@ -352,8 +356,8 @@ X-Application-Code / X-Application-Secret — et rien d'autre
   dire « compte désactivé » plutôt que ressembler à une panne.
 - **`404` → `account_link_stale` (409)**, pas un `502` : le `member_id` vient de notre propre
   table, donc un membre inconnu signale une liaison orpheline, qu'un rejeu ne corrigerait pas.
-- **Cache mémoire de 30 s par membre**, comme le recommande le contrat : un rendu de carte fait
-  deux requêtes (`/contexte` et `/documents`) pour un seul appel sortant. ETIC Members plafonne
+- **Cache mémoire de 30 s par membre**, comme le recommande le contrat : l'ouverture de la carte
+  puis les écritures qui la suivent coûtent un seul appel sortant. ETIC Members plafonne
   cette route (120 req/min par IP) et dédoublonne ses traces d'audit par (application, membre).
 - **Aucun repli permissif** : une panne sort en `502`, jamais en droits vides. « Service
   indisponible » et « aucun droit » ne doivent pas se confondre.
@@ -361,7 +365,9 @@ X-Application-Code / X-Application-Secret — et rien d'autre
 ### 2.4 Annuaire (AUTH-07)
 
 `backend/app/integrations/annuaire.py` est le **seul module qui parle à l'annuaire**
-(`ARCHITECTURE.md` §6) — aucune autre couche ne refait ces appels :
+(`ARCHITECTURE.md` §6) — aucune autre couche ne refait ces appels. Même transport que le SSO : le
+pool HTTP partagé vers ETIC Members, les deux en-têtes d'application portés par chaque appel, et
+le budget de rejeu de 8 s — le rapprochement de compte bloque une requête de la carte.
 
 | Méthode | Usage | Exigence |
 |---|---|---|
@@ -399,7 +405,7 @@ Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
 - Un **champ hors scope** répond `403` explicite (jamais d'omission silencieuse), un **champ
   inconnu** `422`.
 - `GET /directory/officers` ne couvre **que** les trois postes du bureau — ce n'est pas « tout le
-  CA ». Si un besoin « CA complet » apparaît (Lot 2), il passe par `GET /directory/members` filtré,
+  CA ». Si un besoin « CA complet » apparaît, il passe par `GET /directory/members` filtré,
   pas par une extrapolation de `officers`.
 - **Mettre en cache** ce qui change rarement (dirigeants, référentiels) ; ces lectures sont
   rate-limitées et journalisées.
@@ -414,7 +420,7 @@ sur la base d'une identité non vérifiée.
 
 ---
 
-## 3. Google Drive
+## 3. Google Drive (Docs et Slides au Lot 2)
 
 ### 3.1 Dispositif
 
@@ -437,6 +443,9 @@ ETIC Docs/                           (racine du Drive partagé)
     │   └── 41171 - BC1/             ← bon de commande n° 1 de la convention cadre 4117
     └── Templates/                   ← templates associés aux types de documents (ADM-03)
 ```
+
+Le Lot 2 ajoutera, sous le dossier d'une étude, `Intervenants/<Prénom Nom>/` pour les documents
+d'un intervenant (INT-03 amendée le 2026-09-18) ; ce niveau n'est pas encore créé par le client.
 
 Le niveau `ETIC Docs TEMPORARY/` est un **confinement provisoire** : le temps de la mise en
 service, tout ce que l'application crée y reste, et la racine du Drive partagé n'est pas touchée.
@@ -469,7 +478,7 @@ domaine, ce qui est sans commune mesure avec le besoin.
 |---|---|
 | Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, et de **lire** `Templates/`. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. |
 | Scope OAuth | **Décidé : `https://www.googleapis.com/auth/drive`** (`backend/app/integrations/drive.py`). `drive.file`, plus restrictif, ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la lecture des templates **déposés par un humain** dans `ETIC Docs/Templates`, dont ADM-03 a besoin — ce besoin est confirmé par le référentiel des types, qui associe un `template_drive_file_id` choisi parmi ces fichiers. Google n'offre aucun scope limité à un Drive partagé : le privilège est borné par l'**appartenance au seul Drive « ETIC Docs »**, et par l'absence de délégation à l'échelle du domaine. C'est cette configuration que documente INT-05. |
-| Autres API Google | Aucune. Le projet Google Cloud n'active que l'API Drive. |
+| Autres API Google | Aucune au Lot 1 : le projet Google Cloud n'active que l'API Drive. Le Lot 2 y ajoutera les **API Google Docs et Google Slides** pour la génération — copie de template, remplacement de balises, export PDF (cahier §5.5, INT-05). Leurs scopes OAuth seront choisis et justifiés à ce moment-là, dans la même logique de moindre privilège. |
 
 ### 3.3 Quotas et résilience (risque 14.3)
 
@@ -491,8 +500,9 @@ domaine, ce qui est sans commune mesure avec le besoin.
 
 ## 4. Signature électronique — LiveConsent
 
-**Hors périmètre du Lot 1** (§6.4). Il n'existe **aucun code LiveConsent** dans ce dépôt, aucune
-variable d'environnement, aucun secret, aucun appel réseau.
+**Lot 3** (cahier §3.4, §6.4 — hors périmètre Lot 2, contrainte d'extensibilité). Il n'existe
+**aucun code LiveConsent** dans ce dépôt, aucune variable d'environnement, aucun secret, aucun appel
+réseau, et il n'y en aura pas dans les Lots 1 et 2 (INT-06).
 
 Ce que le socle pose (INT-06) :
 
@@ -504,11 +514,12 @@ Ce que le socle pose (INT-06) :
 
 **Pourquoi cette prudence** : les capacités de l'API LiveConsent ne sont pas validées à ce stade
 (risque 14.6). Le choix du prestataire, voire le modèle d'intégration, peut être remis en cause au
-Lot 2. Une abstraction neutre rend ce changement local ; un couplage prématuré le rendrait
+Lot 3. Une abstraction neutre rend ce changement local ; un couplage prématuré le rendrait
 structurel.
 
-Quand le Lot 2 commencera, ce document accueillera la section LiveConsent : endpoints, scopes,
-webhooks de retour de statut, et la façon dont un statut externe met à jour `documents.statut`.
+Quand le Lot 3 commencera, ce document accueillera la section LiveConsent : endpoints, scopes,
+webhooks de retour de statut, et la façon dont un statut externe met à jour `documents.statut`
+(automatisation des statuts, DATA-03). Aux Lots 1 et 2, le statut change à la main, depuis l'admin.
 
 ---
 
@@ -529,7 +540,37 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 
 ---
 
-## 6. Récapitulatif des points à confirmer
+## 6. Anthropic (Claude) — Lot 2
+
+**Cadré, non implémenté.** Il n'existe encore aucun code Anthropic dans ce dépôt.
+`CAHIER_DES_CHARGES.md` §5.6 et §6.6 fixent :
+
+- **Usage** : l'analyse du phasage technique — extraction structurée d'un PDF, conforme à un schéma
+  imposé, avec déclaration des manques plutôt qu'inférence (PHA-02). Claude via l'API Anthropic et
+  son SDK Python officiel (cahier §10.1). OpenAI relève du Lot 3.
+- **Abstraction « fournisseur d'IA »** neutre (INT-08) : entrée — PDF, schéma attendu, contexte
+  complémentaire et résultat précédent éventuels ; sortie — résultat conforme au schéma et liste des
+  manques. Une implémentation Claude et une implémentation factice : la suite de tests tourne sans
+  appel réseau.
+- **Clé API et modèle** réglés dans les paramètres de l'admin (ADM-04, INT-09), pas en variable
+  d'environnement. La clé est stockée **chiffrée au repos**, en **écriture seule** : ni l'API, ni
+  l'admin, ni les logs, ni le journal d'audit ne la restituent ; seuls ses premiers caractères sont
+  affichés (NFR-02).
+- **Données transmises** : le PDF du phasage, le contexte complémentaire et le résultat précédent,
+  **et rien d'autre** — aucune donnée issue de HubSpot ni de l'annuaire (INT-09, NFR-05).
+- **Timeout et retries** (NFR-07), à dimensionner pour une analyse et non sur le défaut de 10 s de
+  §0 (NFR-10 : une analyse courante aboutit en moins de 120 s) ; indisponibilité → analyse à l'état
+  `echouee`, relançable (NFR-06). Chaque appel consigne le modèle et la consommation de jetons,
+  jamais le contenu du document (PHA-07).
+
+**À CONFIRMER — avant la mise en service du Lot 2** : les conditions de traitement des données du
+fournisseur (conservation, usage des contenus transmis), à vérifier et consigner ici (risque 14.11).
+Les détails d'API (endpoints, format de la sortie structurée, limites) seront repris de la
+documentation Anthropic, avec URL et date de consultation, lors de l'implémentation.
+
+---
+
+## 7. Récapitulatif des points à confirmer
 
 | # | Point | Quand | Où il est consigné |
 |---|---|---|---|
@@ -539,8 +580,11 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 | 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**). Depuis que chaque liage SSO l'inscrit (`PATCH /me`, §2.4), le champ se remplit de lui-même : à réévaluer une fois les membres actifs liés | Début de projet | §2.4 |
 | 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive` | Paramétrage Google | §3.2 |
 | ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
-| 7 | Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members | §15.4 du cahier | §1.4 |
+| ~~7~~ | ~~Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members~~ — **tranché** (cahier §4.3, décision §15.4) : carte bloquée, relance du liage, aucune donnée ; comportement déjà livré | Fait (2026-09-18) | §1.4 |
 | ~~8~~ | ~~Propriété qui fait foi pour la date de signature : `date_signature` ou `date_de_signature_de_la_ce`, qui coexistent dans le portail~~ — **tranché par Lino** : `date_signature` ; `date_de_signature_de_la_ce` n'est pas lue | Fait (2026-09-18) | §1.5 — `PROPRIETES_TRANSACTION`, `_PROPRIETES_DATES` |
+| 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` | Cadrage technique du Lot 2 | §1.2, §1.5 |
+| 10 | Scopes OAuth des API Google Docs et Slides pour la génération (INT-05) | Cadrage technique du Lot 2 | §3.2 |
+| 11 | Conditions de traitement des données par Anthropic (risque 14.11) | Avant la mise en service du Lot 2 | §6 |
 
 ---
 
@@ -550,5 +594,6 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 |---|---|
 | 2026-08-15 | Version initiale — Lot 1 : HubSpot (dispositif, scopes, signature v3, point à confirmer sur l'identité), ETIC Members (SSO, annuaire, scopes), Google Drive, abstraction signature, non-intégration Pennylane |
 | 2026-09-14 | Contrat ETIC Members `AUTHENTICATION.md` 2.0.0 : URL d'autorisation unique, PKCE, `state` à durée de vie courte, erreurs traduites sur le code amont, limites de débit, rotation du secret, `PATCH /me` au liage et scope `eticmembers.directory.link` |
-| 2026-09-18 | §1.5 : propriétés de transaction lues et écrites (décision partielle de §15.5 : HubSpot fait foi sur l'identité, le bloc Personnes, les montants et les dates) ; §1.2 : la resynchronisation écrit aussi `transaction` et `dates`, toujours sans `crm.schemas.*` ; §3.1 : nommage des dossiers d'étude de §5.1.1 (`0421 - CE`, `41171 - BC1`) ; §6 : points 3 et 6 tranchés, scope Drive décidé, point 8 ajouté |
-| 2026-09-18 | §6 : point 8 tranché par Lino (`date_signature` fait foi) ; §1.5 : lecture de `firstname` / `lastname` des intervenants par `GET /api/v1/etudes/intervenants`, sans stockage |
+| 2026-09-18 | §1.5 : propriétés de transaction lues et écrites (décision partielle de §15.5 : HubSpot fait foi sur l'identité, le bloc Personnes, les montants et les dates) ; §1.2 : la resynchronisation écrit aussi `transaction` et `dates`, toujours sans `crm.schemas.*` ; §3.1 : nommage des dossiers d'étude de §5.1.1 (`0421 - CE`, `41171 - BC1`) ; §7 (alors §6) : points 3 et 6 tranchés, scope Drive décidé, point 8 ajouté |
+| 2026-09-18 | §7 (alors §6) : point 8 tranché par Lino (`date_signature` fait foi) ; §1.5 : lecture de `firstname` / `lastname` des intervenants par `GET /api/v1/etudes/intervenants`, sans stockage |
+| 2026-09-18 | Renvois alignés sur le cahier réécrit (Lot 2 cadré, Lot 3 ; §15 entièrement tranchée). §1.2 : lecture seule aux Lots 1 et 2, devis et lignes de produit au Lot 3 (§7.4) ; §1.4 : §15.4 tranchée ; §1.5 : renvois §5.4, propriétés de contact de l'intervenant lues à la génération sans persistance (GEN-07) ; §3 : Docs et Slides au Lot 2, sous-dossier `Intervenants/` ; §4 : LiveConsent au Lot 3 ; **§6 nouvelle** : Anthropic (Claude) ; l'ancien §6 devient **§7**, points 9 à 11 ajoutés |

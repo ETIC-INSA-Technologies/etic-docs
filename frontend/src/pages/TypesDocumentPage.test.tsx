@@ -17,11 +17,12 @@ const TYPE = {
   libelle: "Convention d'étude",
   famille: "contractuel",
   role_destinataire: "signataire",
+  famille_libelle: "Contractuel",
+  role_destinataire_libelle: "Signataire des documents légaux",
   template_drive_file_id: null,
   actif: true,
   created_at: "2026-08-15T00:00:00Z",
   updated_at: "2026-08-15T00:00:00Z",
-  balises: [],
 };
 
 function routes(): [string, (url: string, init?: RequestInit) => Response][] {

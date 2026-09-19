@@ -23,21 +23,25 @@ Trois invariants tiennent tout le module :
   du Lot 2 découvrirait invalide bien après la saisie.
 
 Le Lot 1 ne stocke que la **définition** des balises ; leur résolution vers le contexte
-GEN-01 relève du Lot 2 (§8.3). Rien ici n'anticipe cette sémantique.
+GEN-01 relève du Lot 2 (GEN-02, §5.5). Rien ici n'anticipe cette sémantique.
+
+Création et modification attendent Drive : leur écriture en base, synchrone, passe par
+`run_in_threadpool` pour ne pas bloquer la boucle d'événements.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from typing import Any, Final
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.db import conflit_si_doublon
-from app.core.errors import CODE_VALIDATION_ERROR, AppError, invalid_request, not_found
+from app.core.errors import AppError, champ_refuse, invalid_request, not_found
 from app.integrations.drive import MIME_DOSSIER, DriveClient, client_drive_partage
 from app.models import Balise, TypeDocument
 from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
@@ -65,19 +69,9 @@ def _normaliser_code(code: str) -> str:
 
 
 def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
-    """`422` sur le champ `template_drive_file_id`, dans la forme des erreurs de validation.
-
-    Même code et même enveloppe (`details.errors[].loc/type/msg`) que le rejet d'un corps
-    invalide : l'écran signale le champ fautif sans traitement particulier.
-    """
-    return AppError(
-        CODE_VALIDATION_ERROR,
-        message,
-        422,
-        {
-            "errors": [{"loc": ["body", "template_drive_file_id"], "type": raison, "msg": message}],
-            "template_drive_file_id": file_id,
-        },
+    """`422` sur le champ `template_drive_file_id`, que l'écran signale comme fautif."""
+    return champ_refuse(
+        "template_drive_file_id", message, type_=raison, template_drive_file_id=file_id
     )
 
 
@@ -143,17 +137,17 @@ def lister(db: Session, *, actifs_seulement: bool = False) -> Sequence[TypeDocum
     """Liste le référentiel des types de documents (ADM-03, MET-04).
 
     Tri par `code` : c'est l'ordre sous lequel les membres connaissent le référentiel, et il
-    rend la liste stable d'un appel à l'autre. `selectinload` des balises parce que
-    `TypeDocumentOut` les sert : sans lui, lister six types déclencherait sept requêtes.
+    rend la liste stable d'un appel à l'autre. Les balises n'y sont pas : l'écran les lit type
+    par type (`lister_balises`), à l'ouverture de l'éditeur.
 
     `actifs_seulement` sert les écrans de **saisie** (import, filtre) ; l'écran
     d'administration liste tout, y compris les types désactivés, sans quoi une désactivation
     serait irréversible depuis l'interface.
     """
-    requete = select(TypeDocument).options(selectinload(TypeDocument.balises))
+    requete = select(TypeDocument)
     if actifs_seulement:
         requete = requete.where(TypeDocument.actif.is_(True))
-    return db.execute(requete.order_by(TypeDocument.code)).scalars().unique().all()
+    return db.execute(requete.order_by(TypeDocument.code)).scalars().all()
 
 
 def obtenir(db: Session, type_document_id: int) -> TypeDocument:
@@ -180,6 +174,14 @@ async def creer(
     """
     if donnees.template_drive_file_id:
         await verifier_template(donnees.template_drive_file_id, drive=drive)
+    return await run_in_threadpool(
+        _inserer, db, donnees=donnees, principal=principal, request=request
+    )
+
+
+def _inserer(
+    db: Session, *, donnees: TypeDocumentCreationIn, principal: Principal, request: Any
+) -> TypeDocument:
     type_document = TypeDocument(
         code=_normaliser_code(donnees.code),
         libelle=donnees.libelle,
@@ -228,19 +230,36 @@ async def modifier(
     formulaire, et renommer un type ne doit ni dépendre de la disponibilité de Drive ni
     échouer parce qu'un template déjà associé a été déplacé depuis.
     """
-    type_document = obtenir(db, type_document_id)
+    type_document = await run_in_threadpool(obtenir, db, type_document_id)
     champs = donnees.model_dump(exclude_unset=True)
     if not champs:
         raise invalid_request("Aucune modification demandée.", type_document_id=type_document_id)
 
-    avant = {champ: getattr(type_document, champ) for champ in champs}
     template = champs.get("template_drive_file_id")
-    if template and template != avant["template_drive_file_id"]:
+    if template and template != type_document.template_drive_file_id:
         await verifier_template(template, drive=drive)
+    return await run_in_threadpool(
+        _appliquer_modification,
+        db,
+        type_document,
+        champs=champs,
+        principal=principal,
+        request=request,
+    )
+
+
+def _appliquer_modification(
+    db: Session,
+    type_document: TypeDocument,
+    *,
+    champs: dict[str, Any],
+    principal: Principal,
+    request: Any,
+) -> TypeDocument:
+    avant = {champ: getattr(type_document, champ) for champ in champs}
     modifies = sorted(champ for champ, valeur in champs.items() if avant[champ] != valeur)
     for champ, valeur in champs.items():
         setattr(type_document, champ, valeur)
-    type_document.updated_at = datetime.now(UTC)
     db.flush()
 
     _journaliser(
@@ -289,14 +308,14 @@ def remplacer_balises(
     trop tard pour dire *quelle* clé est en double.
 
     La sémantique d'exécution des balises (résolution balise → valeur du contexte GEN-01)
-    relève du Lot 2 ; le Lot 1 n'en stocke que la définition, dans un format stable (§8.3).
+    relève du Lot 2 (GEN-02) ; le Lot 1 n'en stocke que la définition, dans un format stable (§8.3).
     """
     type_document = obtenir(db, type_document_id)
 
     cles = [balise.cle.strip() for balise in balises]
     if "" in cles:
         raise invalid_request("Une balise doit porter une clé.", type_document_id=type_document_id)
-    doublons = sorted({cle for cle in cles if cles.count(cle) > 1})
+    doublons = sorted(cle for cle, nombre in Counter(cles).items() if nombre > 1)
     if doublons:
         raise invalid_request(
             "Deux balises ne peuvent pas porter la même clé.",
@@ -330,4 +349,5 @@ def remplacer_balises(
         request=request,
         balises=cles,
     )
-    return lister_balises(db, type_document_id=type_document_id)
+    # Déjà en session, identifiants et dates compris : les relire en base ne dirait rien de plus.
+    return sorted(type_document.balises, key=lambda balise: (balise.ordre, balise.cle))

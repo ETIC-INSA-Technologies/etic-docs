@@ -23,6 +23,7 @@ const ETUDES = {
       numero: "4117",
       hubspot_deal_id: "DEAL-CC",
       type_contrat: "CC",
+      type_contrat_libelle: "Convention cadre",
       titre: "EDF",
       convention_cadre_id: null,
       created_at: "2026-09-01T10:00:00Z",
@@ -33,6 +34,7 @@ const ETUDES = {
       numero: "41171",
       hubspot_deal_id: "DEAL-BC",
       type_contrat: "BC",
+      type_contrat_libelle: "Bon de commande",
       titre: null,
       convention_cadre_id: 1,
       created_at: "2026-09-01T10:00:00Z",
@@ -105,6 +107,24 @@ describe("page des études", () => {
     await waitFor(() => expect(corps).toEqual([{ hubspot_deal_id: "123456" }]));
   });
 
+  it("garde le focus dans le champ de la création pendant la frappe", async () => {
+    // Régression : la boîte de dialogue se redonnait le focus à chaque rendu de son
+    // contenu, et le champ le perdait dès le premier caractère tapé.
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
+    rendrePage(<EtudesPage />, "/etudes");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Créer une étude" }));
+    const champ = within(screen.getByRole("dialog")).getByLabelText(
+      "Identifiant de la transaction HubSpot",
+    );
+    champ.focus();
+    fireEvent.change(champ, { target: { value: "1" } });
+    fireEvent.change(champ, { target: { value: "12" } });
+
+    expect(document.activeElement).toBe(champ);
+    expect((champ as HTMLInputElement).value).toBe("12");
+  });
+
   it("dit quoi corriger dans HubSpot quand la création est refusée", async () => {
     simulerApi(MEMBRE_MANAGE, [
       [
@@ -124,7 +144,7 @@ describe("page des études", () => {
     });
     fireEvent.click(modale.getByRole("button", { name: "Créer l'étude" }));
 
-    expect(await modale.findByText("Identifiant déjà attribué")).toBeDefined();
+    expect(await modale.findByText("Identifiant d'étude déjà attribué")).toBeDefined();
   });
 });
 

@@ -13,9 +13,10 @@ Aucune requête ne porte les deux. Faire dépendre le liage d'un cookie sur une 
 
 **Le mécanisme.** Un jeton de liage fait le pont :
 
-1. la carte demande un jeton par une requête **signée** — c'est la signature, et elle seule,
-   qui fixe le `hubspot_user_id`. Une ligne `jetons_liage` l'enregistre, avec l'e-mail HubSpot
-   de la même requête ; le jeton, lui, ne porte qu'un nonce ;
+1. une requête **signée** de la carte arrive sans liaison : la garde de la carte émet un jeton
+   et renvoie le lien qui le porte avec son refus `account_link_required` (`auth/deps.py`).
+   C'est la signature, et elle seule, qui fixe le `hubspot_user_id`. Une ligne `jetons_liage`
+   l'enregistre, avec l'e-mail HubSpot de la même requête ; le jeton, lui, ne porte qu'un nonce ;
 2. le jeton voyage dans l'URL de connexion que l'utilisateur ouvre dans un onglet ;
 3. `/api/v1/auth/login` le vérifie et **réclame** sa ligne — usage unique, garanti par la
    base — puis dépose la seule référence de cette ligne dans la session du navigateur, où le
@@ -52,7 +53,6 @@ l'onglet, pas une session.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import secrets
 import time
@@ -66,10 +66,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
+from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError, invalid_request
 from app.models.jeton_liage import JetonLiage
 
-from .session import DUREE_LIAGE_EN_ATTENTE_SECONDES
+from .session import DUREE_LIAGE_EN_ATTENTE_SECONDES, secret_session
 
 logger = logging.getLogger(__name__)
 
@@ -116,26 +117,16 @@ def _maintenant() -> datetime:
     return datetime.fromtimestamp(time.time(), UTC)
 
 
-def _empreinte(nonce: str) -> str:
-    return hashlib.sha256(nonce.encode("utf-8")).hexdigest()
-
-
 def _serialiseur() -> URLSafeTimedSerializer:
-    """Sérialiseur signé avec le secret de session (`SESSION_SECRET`).
+    """Sérialiseur signé avec le secret de session (`session.py::secret_session`).
 
     Réutiliser ce secret est délibéré : c'est déjà lui qui protège la session dans laquelle
     la référence déposée par ce jeton finira. Lui donner un second secret ajouterait une
-    variable d'environnement à gérer sans rien renforcer.
+    variable d'environnement à gérer sans rien renforcer. Même repli que la session quand
+    `SESSION_SECRET` est vide (`AUTH_MODE=mock` en dev seulement) : un secret aléatoire par
+    processus, jamais une chaîne vide.
     """
-    secret = get_settings().SESSION_SECRET
-    if not secret:
-        # Cas normalement impossible : `check_startup_configuration` refuse le démarrage
-        # (NFR-02). On échoue bruyamment plutôt que de signer avec une valeur vide.
-        raise RuntimeError(
-            "SESSION_SECRET absent : le jeton de liage de la carte ne peut pas être signé "
-            "(AUTH-05)."
-        )
-    return URLSafeTimedSerializer(secret, salt=SEL_LIAGE)
+    return URLSafeTimedSerializer(secret_session(), salt=SEL_LIAGE)
 
 
 def purger_echus(db: Session, maintenant: datetime | None = None) -> None:
@@ -167,7 +158,7 @@ def emettre_jeton(hubspot_user_id: str, email_hubspot: str | None = None) -> str
         purger_echus(db, maintenant)
         db.add(
             JetonLiage(
-                nonce_hash=_empreinte(nonce),
+                nonce_hash=empreinte_sha256(nonce),
                 hubspot_user_id=hubspot_user_id,
                 email_hubspot=email,
                 expire_at=maintenant + timedelta(seconds=DUREE_JETON_SECONDES),
@@ -199,17 +190,16 @@ def reclamer(db: Session, nonce: str) -> int | None:
 
     **Le seul point qui fait l'usage unique**, et c'est la base qui tranche : un `UPDATE`
     conditionnel (`consomme_at IS NULL`, ligne non échue) qu'une seule transaction voit aboutir
-    — les autres, quel que soit leur processus, y lisent `rowcount == 0`. Rien n'est vérifié
+    — les autres, quel que soit leur processus, n'en reçoivent aucune ligne. Rien n'est vérifié
     en Python avant : une lecture préalable serait déjà périmée au moment d'écrire.
 
     L'échéance est reportée : la ligne vit désormais le temps du SSO et de la confirmation.
     """
     maintenant = _maintenant()
-    empreinte = _empreinte(nonce)
-    resultat = db.execute(
+    return db.scalar(
         update(JetonLiage)
         .where(
-            JetonLiage.nonce_hash == empreinte,
+            JetonLiage.nonce_hash == empreinte_sha256(nonce),
             JetonLiage.consomme_at.is_(None),
             JetonLiage.expire_at > maintenant,
         )
@@ -217,11 +207,9 @@ def reclamer(db: Session, nonce: str) -> int | None:
             consomme_at=maintenant,
             expire_at=maintenant + timedelta(seconds=DUREE_LIAGE_EN_ATTENTE_SECONDES),
         )
+        .returning(JetonLiage.id)
         .execution_options(synchronize_session=False)
     )
-    if resultat.rowcount != 1:
-        return None
-    return db.scalar(select(JetonLiage.id).where(JetonLiage.nonce_hash == empreinte))
 
 
 def consommer_jeton(jeton: str) -> int:
@@ -280,24 +268,23 @@ def clore(jeton_id: int) -> DemandeLiage | None:
     **Consommation définitive** : confirmation, annulation ou abandon. Validée dans sa propre
     transaction : un liage refusé ensuite (conflit d'association) reste consommé, et l'e-mail
     effacé. Deux clôtures concurrentes se départagent sur le `DELETE` : une seule le voit
-    supprimer la ligne, et elle seule reçoit la demande.
+    supprimer la ligne, et elle seule reçoit la demande. Une ligne jamais réclamée
+    (`consomme_at IS NULL`) n'est pas touchée : seul son jeton, présenté à `/auth/login`, la
+    fait entrer dans ce cycle.
     """
     with SessionLocal.begin() as db:
         purger_echus(db)
-        ligne = db.scalar(
-            select(JetonLiage).where(JetonLiage.id == jeton_id, JetonLiage.consomme_at.is_not(None))
-        )
-        if ligne is None:
-            return None
-        demande = DemandeLiage(
-            hubspot_user_id=ligne.hubspot_user_id, email_hubspot=ligne.email_hubspot
-        )
-        supprimees = db.execute(
+        supprimee = db.execute(
             delete(JetonLiage)
-            .where(JetonLiage.id == jeton_id)
+            .where(JetonLiage.id == jeton_id, JetonLiage.consomme_at.is_not(None))
+            .returning(JetonLiage.hubspot_user_id, JetonLiage.email_hubspot)
             .execution_options(synchronize_session=False)
-        ).rowcount
-    return demande if supprimees == 1 else None
+        ).one_or_none()
+    if supprimee is None:
+        return None
+    return DemandeLiage(
+        hubspot_user_id=supprimee.hubspot_user_id, email_hubspot=supprimee.email_hubspot
+    )
 
 
 def url_liage(jeton: str) -> str:

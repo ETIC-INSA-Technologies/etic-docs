@@ -19,12 +19,7 @@ import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
-  type DocumentsCarte,
-  type EtudeCorrigee,
-  type EtudeCreee,
   type EnveloppeErreur,
-  type LiageCarte,
-  type ResultatResynchronisation,
 } from './types.ts';
 
 /**
@@ -209,38 +204,23 @@ export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
 }
 
 /**
- * Documents references pour l'etude (HUB-01, HUB-02).
- *
- * Le backend rend trois listes deja classees par famille : la carte ne trie rien et se contente
- * de les distribuer entre ses sections. N'est appele qu'en **repli**, quand le contexte ne les
- * embarque pas (backend anterieur a cette carte) : en regime normal, `chargerContexte` suffit.
+ * Les trois ecritures de la carte rendent, comme `chargerContexte`, le **contexte complet** : la
+ * carte l'applique tel quel au lieu de le relire, soit un aller-retour relaye par HubSpot de
+ * moins. Seul l'identifiant de transaction est envoye : ce que l'etude adopte (nom, type de
+ * contrat, identifiant, contacts) est lu dans HubSpot par le serveur, jamais declare par la carte.
  */
-export function chargerDocuments(
-  hubspotDealId: string,
-): Promise<DocumentsCarte> {
-  return appeler<DocumentsCarte>('/documents', {
-    parametres: { hubspot_deal_id: hubspotDealId },
-  });
-}
 
 /** Resynchronisation du JSON d'etude depuis HubSpot (HUB-04, MET-09). Action d'ecriture. */
-export function resynchroniser(
-  hubspotDealId: string,
-): Promise<ResultatResynchronisation> {
-  return appeler<ResultatResynchronisation>('/resynchroniser', {
+export function resynchroniser(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/resynchroniser', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });
 }
 
-/**
- * Cree l'etude de la transaction affichee (§5.1.1, etat vide HUB-06). Action d'ecriture.
- *
- * Seul l'identifiant de transaction est envoye : le nom, le type de contrat et l'identifiant
- * d'etude sont lus dans HubSpot par le serveur, jamais declares par la carte.
- */
-export function creerEtude(hubspotDealId: string): Promise<EtudeCreee> {
-  return appeler<EtudeCreee>('/etudes', {
+/** Cree l'etude de la transaction affichee (§5.1.1, etat vide HUB-06). Action d'ecriture. */
+export function creerEtude(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/etudes', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });
@@ -248,32 +228,11 @@ export function creerEtude(hubspotDealId: string): Promise<EtudeCreee> {
 
 /**
  * Applique la correction proposee par le serveur (§5.1.1) : aligner l'etude sur sa transaction,
- * ou la rattacher a celle-ci. Action d'ecriture.
- *
- * Seul l'identifiant de transaction est envoye : ce que l'etude adopte est relu dans HubSpot par
- * le serveur, jamais choisi par la carte.
+ * ou la rattacher a celle-ci. Le serveur la recalcule et choisit lui-meme. Action d'ecriture.
  */
-export function appliquerCorrection(
-  route: string,
-  hubspotDealId: string,
-): Promise<EtudeCorrigee> {
-  return appeler<EtudeCorrigee>(route, {
+export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/corriger', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
-  });
-}
-
-/**
- * Ouvre un liage de compte et recupere le lien de connexion a faire ouvrir (AUTH-05).
- *
- * L'identite HubSpot exploitee par le backend est celle portee par la signature de la requete :
- * la carte n'envoie aucun identifiant d'utilisateur, qui serait modifiable cote navigateur.
- * Le lien rendu porte un jeton a usage unique et de courte duree — il est demande a chaque
- * affichage de l'ecran de liage, jamais memorise.
- */
-export function demarrerLiaison(): Promise<LiageCarte> {
-  return appeler<LiageCarte>('/liaison/demarrer', {
-    methode: 'POST',
-    corps: {},
   });
 }

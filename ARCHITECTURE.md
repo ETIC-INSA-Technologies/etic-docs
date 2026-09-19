@@ -14,7 +14,7 @@
 | Besoins, règles métier, critères d'acceptation | `CAHIER_DES_CHARGES.md` |
 | Schéma de la base (colonnes, index, ERD) | `DATABASE.md` |
 | Contrat exact de l'API | OpenAPI — `/docs` (hors production) |
-| Intégrations externes (HubSpot, Drive, ETIC Members, LiveConsent) | `INTEGRATIONS.md` |
+| Intégrations externes (HubSpot, Drive, ETIC Members, Anthropic, LiveConsent) | `INTEGRATIONS.md` |
 | Variables d'environnement | `.env.example` |
 | Installation, développement, déploiement | `README.md` |
 
@@ -28,17 +28,16 @@ mandats). Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir : uniquem
 
 Le squelette livre un **socle fonctionnel** : tout le transverse est réel et testé, et les règles
 métier du Lot 1 le sont aussi. **Aucun endpoint ne répond plus `501`** : la création d'une étude,
-dernier stub, est livrée depuis que §15.6 est tranchée (cahier §5.1.1).
+dernier stub, est livrée depuis que §15.6 est tranchée (cahier §5.1.1). Le Lot 2 est cadré (cahier
+§3.2) mais pas implémenté : ce document décrit le code livré, et s'étendra avec lui.
 
-Un point ouvert du cahier ne produit pas mécaniquement un stub. Deux réponses sont possibles, et le
-choix se fait sur une question simple : *peut-on livrer sans trancher à la place de l'association ?*
-Quand la réponse est non, l'endpoint répond `501` et cite la question (c'était le cas de la création
-d'étude, jusqu'à l'arbitrage de §15.6). Quand elle est oui,
-le point devient **paramétrable** ou est livré sur son **périmètre déjà tranché** : le statut des
-documents importés est un paramètre applicatif (§15.3), et la resynchronisation écrit le
-périmètre que la décision partielle de §15.5 (2026-09-18) confie à HubSpot — bloc Personnes,
-identité de l'étude, montants et dates de la transaction — en laissant intact ce qui est saisi ici
-(phases, livrables, synthèse, taux).
+Toutes les questions du cahier (§15) sont tranchées depuis le 2026-09-18. Certaines décisions
+changent du code déjà livré, qui reste en l'état jusqu'au Lot 2 (cahier §3.2) et porte un marqueur
+à l'endroit concerné : le statut à l'import, aujourd'hui un paramètre applicatif, deviendra un choix
+obligatoire (ADM-02, cahier §8.2) ; la resynchronisation écrit déjà les blocs de provenance HubSpot — bloc
+Personnes, identité de l'étude, montants et dates de la transaction (cahier §5.4) — mais phases,
+livrables et synthèse sont encore saisis dans l'admin, alors qu'ils viendront de l'analyse du
+phasage (PHA-06) et les taux de rétribution de la génération de la PC (GEN-08).
 
 | Zone | État attendu |
 |---|---|
@@ -53,8 +52,8 @@ identité de l'étude, montants et dates de la transaction — en laissant intac
 | `services/parametres.py` (ADM-04), `services/export_json.py` (MET-12) | **Réel** |
 | `services/types_document.py` — CRUD référentiel (ADM-03) | **Réel + testé** — désactivation logique, aucune suppression |
 | `services/contexte_etude.py` (GEN-01) | **Réel + testé** — sources externes indépendantes, état dégradé nommé |
-| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — périmètre tranché le 2026-09-18 (§15.5 partiellement tranchée) : bloc Personnes, identité, blocs `transaction` et `dates` ; la répartition du reste est à confirmer |
-| `services/documents.py` — import (ADM-02) | **Réel + testé** — `§15.3` traité par un **paramètre** (statut à l'import), pas par un blocage |
+| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — blocs de provenance HubSpot (cahier §5.4) : bloc Personnes, identité, blocs `transaction` et `dates` ; blocs phasage et rétribution au Lot 2 (PHA-06, GEN-08) |
+| `services/documents.py` — import (ADM-02) | **Réel + testé** — statut à l'import par défaut lu dans un **paramètre** ; choix obligatoire au Lot 2 (cahier §8.2) |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
 | `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation ; aucune correction dans ETIC Docs |
 | Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran |
@@ -64,13 +63,13 @@ identité de l'étude, montants et dates de la transaction — en laissant intac
 Tout point non livré porte un marqueur **grep-able** citant son exigence ou sa section :
 
 ```python
-# TODO(Lot 1 — ADM-02, §15.3) : statut à l'import non tranché ; voir CAHIER_DES_CHARGES.md §15.
-# TODO(Lot 2 — §7.3) : formulaire de demande trésorerie adossé aux devis HubSpot.
+# TODO(Lot 2 — ADM-02, §8.2) : statut choisi obligatoirement à l'import ; retirer le paramètre.
+# TODO(Lot 3 — §7.4) : formulaire de demande trésorerie adossé aux devis HubSpot.
 ```
 
 Un endpoint stub répond `501` via `AppError("not_implemented", …)` — jamais `200` avec une donnée
-inventée. Un stub ne ment pas sur son état, et il **cite la question §15 qui le justifie** : un stub
-sans arbitrage en attente est un écart, pas une décision. `backend/tests/test_stubs.py` dérive
+inventée. Un stub ne ment pas sur son état, et il **cite l'exigence qu'il porte** : un stub sans
+exigence identifiée est un écart, pas une décision. `backend/tests/test_stubs.py` dérive
 l'inventaire des stubs du code (analyse AST des appels à `not_implemented`) et fait échouer la suite
 si l'un d'eux échappe à cette règle.
 
@@ -212,9 +211,9 @@ def register_exception_handlers(app: FastAPI) -> None
 `HTTPException`, et un filet `Exception` qui journalise la trace côté serveur et renvoie un
 `internal_error` nu. **Jamais** de trace, de secret, de jeton ni d'interne SQL dans une réponse.
 
-Codes HTTP : 400 malformé · 401 non authentifié · 403 permission · 404 introuvable · 409 conflit ·
-413 corps trop volumineux · 422 validation · 429 rate limit · 500 interne · 501 non implémenté ·
-502/503 service externe indisponible.
+Codes HTTP : 400 malformé · 401 non authentifié · 403 permission · 404 introuvable · 405 méthode
+non servie (`invalid_request`) · 409 conflit · 413 corps trop volumineux · 422 validation ·
+500 interne · 501 non implémenté · 502 service externe indisponible.
 
 Codes métier stables (anglais, machine) :
 
@@ -244,7 +243,11 @@ le front branche sa logique sur `error.code`, donc un code renommé casse la com
 Toute liste paginée accepte en outre `?tri=<clé>&sens=asc|desc`. Les clés sont un `Literal` du
 schéma de la liste (`TriEtudes`, `TriDocuments`, `TriIncoherences`, `TriAudit`), miroir de la
 table `TRIS` de son service — un test garde les deux alignés — et `services/tri.py` traduit la
-paire en `ORDER BY` (valeurs absentes en fin de liste, identifiant en départage). Le front dérive
+paire en `ORDER BY` (valeurs absentes en fin de liste, identifiant en départage ; `NULLS LAST`
+posé seulement là où un `NULL` peut survenir, pour que PostgreSQL parcoure l'index à rebours
+plutôt que de trier la table). `tri.paginer` sert toutes les listes : filtres écrits une fois,
+total compté en sous-requête sur eux, jointures de tri et chargements ajoutés à la page seule.
+Le front dérive
 de ces `Literal` ses en-têtes de colonne triables. Études et documents acceptent aussi une saisie
 libre `?recherche=` (jokers `%`/`_` neutralisés).
 
@@ -269,6 +272,17 @@ recherche d'annuaire par e-mail). Tests : `tests/test_logging.py`.
 `engine`, `SessionLocal`, `get_db()` (session par requête, commit en fin de requête, rollback sur
 exception). Aucune session globale, aucun `Session` créé dans un routeur.
 
+**Aucun accès base sur la boucle d'événements.** SQLAlchemy est synchrone : exécuté sur la boucle,
+un aller-retour PostgreSQL bloque toutes les requêtes du worker (un seul worker uvicorn). Une route
+qui n'attend rien est donc `def` — FastAPI l'exécute dans son threadpool, comme toutes les routes
+d'ETIC Members. Une route qui attend HubSpot, Drive ou ETIC Members reste `async`, et chacune de
+ses étapes base — construction de la réponse comprise, qui relit horodatages et relations —
+passe par `run_in_threadpool` ; les services regroupent ce qui se suit en une étape synchrone,
+pour limiter les allers-retours de thread. Un délai (`asyncio.timeout`) ne couvre que les appels
+externes, jamais une étape base : une annulation laisserait la session de la requête à un thread
+encore actif. Vérifié par `tests/test_auth_boucle_evenements.py`, qui relève le SQL émis depuis
+le thread de la boucle.
+
 ### 3.6 `core/constants.py`
 
 Valeurs partagées, alignées sur `DATABASE.md` §2 — **valeurs stockées en ASCII sans accent** :
@@ -286,6 +300,14 @@ SYNC_SOURCES      = ("hubspot", "admin")
 ACTEUR_TYPES      = ("membre", "systeme")
 ```
 
+Leurs **libellés** d'affichage (« Envoyé », « Saisie dans l'admin », « Transaction renommée »…)
+vivent en un seul endroit, `core/libelles.py`, et l'API les sert à côté des codes (champs
+`*_libelle` : `statut_libelle`, `nature_libelle`, `sync_source_libelle`, `type_contrat_libelle`,
+`famille_libelle`, `role_destinataire_libelle`, `action_libelle`, `acteur_type_libelle`, et
+`details.service_libelle` d'un `502`). Ni l'admin ni la carte ne traduisent un code pour
+l'afficher ; seules les options des listes déroulantes de l'admin en gardent une copie,
+confrontée mot pour mot au backend par `tests/test_libelles.py`.
+
 ---
 
 ## 4. Modèle de données
@@ -298,8 +320,10 @@ ACTEUR_TYPES      = ("membre", "systeme")
 - **Types portables** (`models/base.py`) — c'est ce qui permet de faire tourner toute la suite de
   tests sur **SQLite en mémoire**, sans conteneur :
   `JSONBType = sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql")`,
-  `TimestampMixin` (`created_at`/`updated_at` en `DateTime(timezone=True)`), `Base` déclarant la
-  **convention de nommage** `pk_/uq_/fk_/ck_/ix_` (`DATABASE.md` §2).
+  `TimestampMixin` (`created_at`/`updated_at` en `DateTime(timezone=True)`, `updated_at` posé par
+  `onupdate=now()` et jamais par un service), `Base` déclarant la **convention de nommage**
+  `pk_/uq_/fk_/ck_/ix_` (`DATABASE.md` §2) et `eager_defaults` — les valeurs calculées par la base
+  reviennent par `RETURNING`, sans `SELECT` après le `flush`.
 - **Index Postgres-only** — GIN `jsonb_path_ops` et index d'expression sur `payload`
   (`ix_etudes_json_payload`, `ix_etudes_json_date_signature`, `ix_etudes_json_date_fin`) : déclarés
   **uniquement dans la migration Alembic**, jamais dans les métadonnées SQLAlchemy, sans quoi
@@ -345,7 +369,7 @@ Session, en deux étages (`auth/session.py`) :
   jamais prolongée. Le secret d'application ne quitte jamais le backend.
 
 Rafraîchissement (`AUTHENTICATION.md` §3.8) : **proactif**, 5 min avant l'échéance du jeton
-d'accès, ou après une introspection inactive si un jeton de rafraîchissement existe ; **sous
+d'accès, ou après une introspection inactive ; **sous
 verrou** par session (un seul processus uvicorn : verrou mémoire), la session relue sous verrou
 pour ne jamais représenter un jeton déjà consommé ; les deux jetons remplacés et validés dans une
 transaction propre. `invalid_grant` → session supprimée → 401. ETIC Members injoignable alors que
@@ -361,9 +385,11 @@ cookie copié avant ne rouvre rien. Statut : seul `active` passe, `alumni` et `d
 refusés comme côté carte (`verifier_statut_membre`).
 
 Transport : un client HTTP **partagé** par base d'URL (`integrations/base.py::client_http_partage`,
-keep-alive 150 s — la carte est ouverte à quelques minutes d'intervalle, pas en rafale —, fermé au `lifespan`, partagé aussi par HubSpot) ; identifiants d'application passés à chaque appel, jamais
-portés par le client. Les appels qui bloquent une requête utilisateur ont un **budget** de 8 s,
-nouvelles tentatives comprises : un `Retry-After` long rend un 502 immédiat. HTTPS exigé hors
+keep-alive 150 s — la carte est ouverte à quelques minutes d'intervalle, pas en rafale —, fermé au `lifespan`, partagé aussi par l'annuaire et HubSpot) ; identifiants d'application passés à chaque appel, jamais
+portés par le client — une instance de client n'a rien à fermer. Les appels qui bloquent une
+requête utilisateur ont un **budget** de 8 s, nouvelles tentatives comprises
+(`integrations/base.py::BUDGET_APPEL_INTERACTIF_SECONDES`, commun au SSO, à l'annuaire et à
+HubSpot) : un `Retry-After` long rend un 502 immédiat. HTTPS exigé hors
 `dev` pour `ETIC_MEMBERS_API` et `ETIC_MEMBERS_AUTHORIZE_URL` (garde de démarrage).
 
 Erreurs amont (`auth/etic_members.py::traduire_erreur_sso`) : la décision porte sur `error.code` de
@@ -402,12 +428,20 @@ class Principal:
 
     def a_permission(self, code: str) -> bool: ...
 
-async def get_principal(request: Request) -> Principal: ...            # session admin
-def require_permission(code: str) -> Callable[..., Awaitable[Principal]]: ...
+async def get_principal(request: Request, db: Session) -> Principal: ...  # session admin
+def require_permission(code: str) -> Callable[..., Awaitable[Principal]]: ...  # sur get_principal
+Gestion = Annotated[Principal, Depends(require_permission(PERMISSION_MANAGE))]
 ```
 
-`require_permission` est la **dépendance de garde unique** : aucune route protégée « à la main »
-dans un handler. Le 403 porte `details.required_permission`. `is_superadmin` est traité ici (les
+`require_permission` est la **dépendance de garde unique** des routes de l'admin, qu'elle
+authentifie par la session (`get_principal`) : aucune route protégée « à la main » dans un
+handler — les routeurs de l'admin importent l'alias `Gestion`. La carte a sa propre garde,
+`get_principal_carte` (§5.2). Les gardes restent `async` (elles attendent ETIC Members) et passent
+tout accès base par `run_in_threadpool` : SQLAlchemy est synchrone, et un aller-retour
+PostgreSQL exécuté sur la boucle d'événements bloquerait toutes les requêtes du worker. La
+session admin est lue par la `SessionDb` de la requête ; seules les écritures qui doivent
+survivre à son rollback (rafraîchissement, suppression de session) ont leur propre transaction.
+Le 403 porte `details.required_permission`. `is_superadmin` est traité ici (les
 permissions d'un superadministrateur sont déjà développées dans la liste — le wildcard `*`
 n'apparaît jamais). Les trois droits sont **cumulatifs** (`manage ⇒ write ⇒ read`, AUTH-02) :
 `Principal.permissions_effectives` applique `IMPLICATIONS_PERMISSIONS`, et c'est cette liste
@@ -445,10 +479,12 @@ async def get_principal_carte(request: Request, db: Session) -> Principal: ...
 `"rapprochement_email"` selon le critère qui l'a établie ; (5) à défaut,
 lève `account_link_required` (401) — la carte propose alors le liage SSO (AUTH-05, liage
 `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
-lectures de la carte exigent `eticdocs.read`, ses écritures (création d'étude, resynchronisation, et
-au Lot 2 génération et envoi en signature) `eticdocs.write`. La carte reçoit la liste développée
+lectures de la carte exigent `eticdocs.read`, ses écritures `eticdocs.write` : création d'étude,
+resynchronisation et, au Lot 2, génération de documents, analyse du phasage et lien de la page de
+dépôt (AUTH-02, AUTH-09) ; au Lot 3, envoi en signature (cahier §7.4). La carte reçoit la liste développée
 pour masquer ses actions d'écriture sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05).
-Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at` est rafraîchi.
+Chaque liage est journalisé (`compte.liage`, NFR-04) ; une requête attribuée par une liaison connue
+n'écrit rien.
 
 > **Identité et droits sont deux choses distinctes (AUTH-06).** Les droits de la carte viennent de
 > `GET /api/ext/v1/authz/permissions` (`AUTHENTICATION.md` §4), lu avec les **seuls** identifiants
@@ -489,8 +525,9 @@ Chaque liage est journalisé (`compte.liage`, NFR-04) ; `derniere_utilisation_at
 > signée, relayée par les serveurs de HubSpot et donc **sans cookie** ; le membre ETIC Members
 > n'existe que dans la session ouverte par le SSO, dans le navigateur. Aucune requête ne porte
 > les deux, et faire dépendre le liage d'un cookie sur une requête signée donne un `401` par
-> construction. Le pont est un jeton signé, court (5 min), émis par `POST
-> /carte/liaison/demarrer` — donc sur une requête **dont la signature a déjà fixé l'identité
+> construction. Le pont est un jeton signé, court (5 min), émis par la garde de la carte quand
+> une requête signée arrive sans liaison, et joint à son refus `account_link_required`
+> (`details.url_liage`) — donc sur une requête **dont la signature a déjà fixé l'identité
 > HubSpot**. Cette identité, e-mail HubSpot compris, est enregistrée dans une ligne
 > `jetons_liage` (`DATABASE.md` §4.11) ; le jeton ne porte qu'un nonce de 128 bits. Le parcours
 > (`auth/liage_carte.py`, orchestré par `services/liaisons_compte.py`) :
@@ -562,12 +599,16 @@ async def appeler_json(client, methode, chemin, *, service: str,
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
 | `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template) ; lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
-| `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. Champs demandés au minimum via `fields=`. | AUTH-07 |
-| `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans le Lot 1.** | INT-06 |
+| `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` / `chercher_par_email()` pour le rapprochement de compte (AUTH-04). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
+| `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
 
 Les scopes HubSpot demandés sont **de lecture seule** et listés dans `INTEGRATIONS.md` (INT-02) ;
 le compte de service Google n'a accès qu'au Drive partagé « ETIC Docs » (INT-05, NFR-03).
+
+Le Lot 2 ajoutera à cette couche l'abstraction « fournisseur d'IA » et son implémentation Claude
+(API Anthropic, cahier §6.6, INT-08, INT-09), ainsi que les appels aux API Google Docs et Slides de
+la génération (INT-05) ; leurs modules seront listés ici à leur livraison.
 
 ---
 
@@ -594,9 +635,8 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
-| `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) · `GET /api/v1/carte/documents` | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
-| `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/aligner-etude` · `POST /api/v1/carte/rattacher-etude` | signature HubSpot + `write` | HUB-04, §5.1.1 |
-| `POST /api/v1/carte/liaison/demarrer` | signature HubSpot | AUTH-05 |
+| `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
+| `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
@@ -630,8 +670,8 @@ en **data router** (`createBrowserRouter`).
 - **Types dérivés de l'OpenAPI** : `npm run gen:api` interroge `create_app().openapi()` *sans
   démarrer de serveur* et produit `src/types/openapi.gen.ts`, **commité** ; `src/types/api.ts` est
   une façade qui ré-exporte sous des noms métier. La CI régénère et exige `git diff --exit-code`,
-  puis `tsc -b` — un champ Pydantic renommé devient une erreur de compilation, pas un `undefined`
-  au runtime.
+  puis le build du front (`tsc -b`) compile contre ce fichier — un champ Pydantic renommé devient
+  une erreur de compilation, pas un `undefined` au runtime.
 - État dégradé lisible partout (NFR-06) : composants `EmptyState` / `ErrorState` — jamais d'écran
   vide, jamais de spinner infini.
 - **Charte (CHA-01)** : thème clair, moderne, sobre. Accent orange HubSpot `#FF7A59` défini en
@@ -655,12 +695,18 @@ une configuration de composant.
 
 Trois sections (§7.1) : **Documents d'étude**, **Gestion trésorerie**, **Gestion intervenants**,
 plus les actions **« Rafraîchir la synchro »** (HUB-04) et **« Ouvrir l'admin »** (HUB-05, lien
-profond `ADMIN_BASE_URL/etudes/{id}`). Des emplacements d'actions par section sont prévus pour le
-Lot 2, sans refonte.
+profond `ADMIN_BASE_URL/etudes/{id}`). Chaque section a un emplacement d'actions : le Lot 2 y place
+les siennes (HUB-07 à HUB-10, cahier §7.3), le Lot 3 y ajoutera les siennes (§7.4), sans refonte.
 
 Tous les appels passent par **`hubspot.fetch()`** vers `/api/v1/carte/*` (AUTH-03). **CHA-02** : la
 carte n'utilise **que** des composants du SDK `@hubspot/ui-extensions` — pas de CSS maison, pas de
 composant hors SDK.
+
+Les réponses de la carte ont des schémas **propres** (`schemas/carte.py`), qui ne portent que ce
+qu'elle lit : un JSON d'étude non conforme ne la fait donc plus échouer (seuls ses intervenants
+lisibles sont servis), et `tests/test_contrat_carte.py` vérifie l'accord dans les deux sens avec
+`hubspot-card/src/app/cards/api/types.ts`. Chaque écriture rend le contexte complet, que la carte
+applique sans le relire.
 
 ---
 
@@ -708,12 +754,15 @@ AUTH-04 (rapprochement à la première requête), NFR-04 (une entrée d'audit ex
 NFR-06 (service externe indisponible → état dégradé, aucune écriture partielle), INT-06 (abstraction
 signature avec l'implémentation factice), `/health`.
 
-**Frontend** — `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
+**Frontend** — `vitest` sur les utilitaires, hooks et composants — environnement `node` pour la
+logique pure (`*.test.ts`), `jsdom` pour les composants et les rares utilitaires qui lisent le
+navigateur —, `oxlint`, `tsc -b`.
 
 **CI (GitHub Actions)** — six jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
 obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
-2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` + `tsc -b` ;
+2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` — la compilation
+   contre ce fichier est celle du build du job 4 (`tsc -b`) ;
 3. **vulnérabilités** : `pip-audit` sur l'arbre résolu figé (`pip freeze --exclude-editable` : le
    paquet local n'est pas sur PyPI et faisait échouer `--strict` à chaque commit) + `npm audit
    --audit-level=high` sur les deux arbres front — toute exception documentée en commentaire avec

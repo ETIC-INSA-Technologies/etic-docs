@@ -17,7 +17,8 @@ class Balise(CreatedAtMixin, Base):
     """Balise d'un template (§8.3).
 
     Le Lot 1 stocke la **définition** dans un format stable ; la sémantique d'exécution
-    (résolution balise → valeur à la génération) relève du Lot 2.
+    (résolution balise → valeur à la génération) relève du Lot 2 (GEN-02, §5.5).
+    TODO(Lot 2 — ADM-03, §8.3) : source et format de chaque balise.
     """
 
     __tablename__ = "balises"

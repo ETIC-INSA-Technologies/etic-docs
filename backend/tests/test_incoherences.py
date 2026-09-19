@@ -18,20 +18,22 @@ from sqlalchemy.orm import Session
 
 from app.models import Etude, Incoherence
 from app.services import incoherences
-from tests.aides import chemin_avec_params, erreur, evenements_audit
-
-CONTEXTE = "/api/v1/carte/contexte"
+from tests.aides import erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
 
 @pytest.fixture(autouse=True)
-def _liaison(make_liaison, contacts_hubspot) -> None:
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+def _carte_liee(liaison_carte, contacts_hubspot) -> None:
+    """Chaque test ouvre la carte d'un compte lié ; les associations de contacts répondent."""
     contacts_hubspot()
 
 
-def _carte(client, entetes_carte, entetes_droits, deal_id: str):
-    chemin = chemin_avec_params(CONTEXTE, hubspot_deal_id=deal_id, userId="HS-1")
-    return client.get(chemin, headers={**entetes_carte(chemin), **entetes_droits})
+@pytest.fixture
+def carte(requete_carte, entetes_read):
+    """Ouverture de la carte sur une transaction, par un compte lié qui détient `read`."""
+    return lambda deal_id: requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=deal_id, entetes_droits=entetes_read
+    )
 
 
 def _lignes(db: Session) -> list[Incoherence]:
@@ -43,17 +45,19 @@ def _lignes(db: Session) -> list[Incoherence]:
 
 
 def test_renommage_signale_sur_la_carte_sans_renumeroter(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session
+    carte, transaction_hubspot, make_etude, db: Session
 ):
     """MET-15 : bandeau sur la carte, incohérence consignée, étude intacte."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot("0999 - Transaction renommée")
 
-    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    reponse = carte("DEAL-0421")
 
     assert reponse.status_code == 200, reponse.text
     (incoherence,) = reponse.json()["incoherences"]
-    assert incoherence["nature"] == "numero_divergent"
+    # La carte ne reçoit que ce que son bandeau affiche : un titre et un message.
+    assert set(incoherence) == {"id", "nature_libelle", "message"}
+    assert incoherence["nature_libelle"] == "Transaction renommée"
     assert "0999" in incoherence["message"]
     assert "HubSpot" in incoherence["message"]
     # La consultation reste possible (décision : bandeau + consultation).
@@ -65,35 +69,32 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
 
 
 def test_une_detection_repetee_ne_duplique_rien(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session
+    carte, transaction_hubspot, make_etude, db: Session
 ):
     """Un épisode ouvert par nature et par transaction — une seule entrée d'audit."""
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot("0999 - Transaction renommée")
 
     for _ in range(3):
-        _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+        carte("DEAL-0421")
 
     assert len(_lignes(db)) == 1
     assert len(evenements_audit(db, action="incoherence.detection")) == 1
 
 
-def test_type_de_contrat_modifie_dans_hubspot(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude
-):
+def test_type_de_contrat_modifie_dans_hubspot(carte, transaction_hubspot, make_etude):
     """§5.1.1 : une CC devenue « Convention d'étude » dans HubSpot est une incohérence."""
     make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CC")
     transaction_hubspot("4117 - EDF", type_contrat="CE")
 
-    (incoherence,) = _carte(client, entetes_carte, entetes_read, "DEAL-4117").json()["incoherences"]
+    (incoherence,) = carte("DEAL-4117").json()["incoherences"]
 
-    assert incoherence["nature"] == "type_contradictoire"
+    assert incoherence["nature_libelle"] == "Type de contrat incohérent"
 
 
 def test_levee_automatique_quand_la_transaction_est_corrigee(
     client,
-    entetes_carte,
-    entetes_read,
+    carte,
     entetes_manage,
     transaction_hubspot,
     make_etude,
@@ -102,11 +103,11 @@ def test_levee_automatique_quand_la_transaction_est_corrigee(
     """Décision : l'incohérence disparaît dès que la cause disparaît — et c'est journalisé."""
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     route = transaction_hubspot("0999 - Transaction renommée")
-    _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    carte("DEAL-0421")
 
     route.side_effect = None
     transaction_hubspot("0421 - Nom corrigé")
-    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    reponse = carte("DEAL-0421")
 
     assert reponse.json()["incoherences"] == []
     (ligne,) = _lignes(db)
@@ -120,25 +121,23 @@ def test_levee_automatique_quand_la_transaction_est_corrigee(
     assert toutes["items"][0]["levee_at"] is not None
 
 
-def test_hubspot_indisponible_ne_leve_rien(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session
-):
+def test_hubspot_indisponible_ne_leve_rien(carte, transaction_hubspot, make_etude, db: Session):
     """NFR-06 : « je ne sais pas » ne vaut pas « c'est réglé »."""
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     route = transaction_hubspot("0999 - Transaction renommée")
-    _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    carte("DEAL-0421")
 
     route.side_effect = None
     transaction_hubspot(statut_http=503)
-    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    reponse = carte("DEAL-0421")
 
     assert reponse.status_code == 200, reponse.text
-    assert [i["nature"] for i in reponse.json()["incoherences"]] == ["numero_divergent"]
+    assert [i["nature_libelle"] for i in reponse.json()["incoherences"]] == ["Transaction renommée"]
     assert _lignes(db)[0].levee_at is None
 
 
 def test_hubspot_lent_ne_retarde_pas_la_carte(
-    client, entetes_carte, entetes_read, transaction_hubspot, make_etude, db: Session, monkeypatch
+    carte, transaction_hubspot, make_etude, db: Session, monkeypatch
 ):
     """La relecture de la transaction est bornée : passé le délai, la carte est rendue avec
     les incohérences déjà connues, comme si HubSpot était indisponible (NFR-06)."""
@@ -149,7 +148,7 @@ def test_hubspot_lent_ne_retarde_pas_la_carte(
 
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot("0999 - Transaction renommée")
-    _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    carte("DEAL-0421")
 
     async def _lecture_interminable(*_args, **_kwargs):
         await asyncio.sleep(5)
@@ -158,21 +157,19 @@ def test_hubspot_lent_ne_retarde_pas_la_carte(
     monkeypatch.setattr(etudes, "lire_transaction", _lecture_interminable)
     monkeypatch.setattr(etudes, "DELAI_VERIFICATION_CARTE_SECONDES", 0.05)
     depart = time.monotonic()
-    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-0421")
+    reponse = carte("DEAL-0421")
 
     assert time.monotonic() - depart < 2
     assert reponse.status_code == 200, reponse.text
-    assert [i["nature"] for i in reponse.json()["incoherences"]] == ["numero_divergent"]
+    assert [i["nature_libelle"] for i in reponse.json()["incoherences"]] == ["Transaction renommée"]
     assert _lignes(db)[0].levee_at is None
 
 
-def test_une_carte_sans_etude_ni_incoherence_n_interroge_pas_hubspot(
-    client, entetes_carte, entetes_read, transaction_hubspot
-):
+def test_une_carte_sans_etude_ni_incoherence_n_interroge_pas_hubspot(carte, transaction_hubspot):
     """Afficher un état vide ne mérite pas un appel au CRM."""
     route = transaction_hubspot()
 
-    reponse = _carte(client, entetes_carte, entetes_read, "DEAL-SANS-ETUDE")
+    reponse = carte("DEAL-SANS-ETUDE")
 
     assert reponse.json()["etude"] is None
     assert route.call_count == 0
@@ -183,9 +180,8 @@ def test_une_carte_sans_etude_ni_incoherence_n_interroge_pas_hubspot(
 
 def test_doublon_signale_puis_leve_a_l_ouverture_de_la_carte(
     client,
-    entetes_carte,
+    carte,
     entetes_manage,
-    entetes_read,
     transaction_hubspot,
     make_etude,
     db: Session,
@@ -195,12 +191,14 @@ def test_doublon_signale_puis_leve_a_l_ouverture_de_la_carte(
     route = transaction_hubspot(transactions={"DEAL-B": ("3732 - Autre étude", "CE")})
     client.post("/api/v1/etudes", headers=entetes_manage, json={"hubspot_deal_id": "DEAL-B"})
 
-    signale = _carte(client, entetes_carte, entetes_read, "DEAL-B").json()
-    assert [i["nature"] for i in signale["incoherences"]] == ["identifiant_en_double"]
+    signale = carte("DEAL-B").json()
+    assert [i["nature_libelle"] for i in signale["incoherences"]] == [
+        "Identifiant d'étude déjà attribué"
+    ]
 
     route.side_effect = None
     transaction_hubspot(transactions={"DEAL-B": ("3733 - Autre étude", "CE")})
-    corrige = _carte(client, entetes_carte, entetes_read, "DEAL-B").json()
+    corrige = carte("DEAL-B").json()
 
     assert corrige["incoherences"] == []
     assert corrige["etude"] is None

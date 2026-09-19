@@ -157,12 +157,12 @@ Le tableau ci-dessous le traduit en cause et en correction.
 | **Session non reconnue** | `unauthenticated`, `details.raison = signature_absente` / `signature_invalide` / `horodatage_*` | **Signature v3 rejetée.** Backend qui ne décode pas l'URI avant de la signer (ci-dessous — cause probable de l'état actuel), `HUBSPOT_APP_SECRET` absent ou faux côté backend (c'est le **secret client** de l'app privée, pas le jeton d'accès), ou reverse proxy qui n'écrase pas `X-Forwarded-Proto` / `X-Forwarded-Host` — l'URI reconstruite diffère alors de l'URI signée. | Redéployer le backend corrigé ; action humaine n°2 ; pour le proxy, `INTEGRATIONS.md` §1.3. |
 | **Session non reconnue** | `unauthenticated`, `details.raison = identite_hubspot_absente` | **Signature valide, identité introuvable.** Le backend lit `userId` / `portalId` / `userEmail` dans la query string ; un backend antérieur au 2026-09-06 cherchait `hubspot_user_id`. | Redéployer un backend à jour. Ne **jamais** ajouter de repli sur un en-tête ou sur le corps (`INTEGRATIONS.md` §1.4). |
 | **ETIC Docs indisponible** | `reponse_illisible` | Échec **avant** toute réponse : URL hors `permittedUrls.fetch`, backend injoignable, timeout (15 s), ou réponse non-JSON (page d'erreur du reverse proxy). Le message affiché est neutre ; la cause technique est dans les traces (ci-dessous). | Vérifier que `https://docs.etic-insa.com/api/v1/carte` répond, et que `config.ts` et `permittedUrls.fetch` coïncident. Action humaine n°4. |
-| **ETIC Docs indisponible** | `internal_error`, `rate_limited` | Erreur interne du backend, ou trop de requêtes simultanées. | Logs du conteneur `api` ; réessayer. |
+| **ETIC Docs indisponible** | `internal_error` | Erreur interne du backend. | Logs du conteneur `api` ; réessayer. |
 | **Compte ETIC Docs non lié** | `account_link_required` | **Ce n'est pas une panne** : AUTH-05, l'utilisateur HubSpot n'est associé à aucun compte ETIC Members. C'est l'état normal au premier affichage. | Dérouler le liage de compte depuis la carte (voir « Liage de compte » ci-dessous). |
 | **Liaison de compte à revoir** | `account_link_stale` (409) | La liaison désigne un membre qu'ETIC Members ne connaît plus (supprimé). Ni une panne — la carte ne propose pas de réessayer — ni un liage à faire : un nouveau liage est refusé tant que l'ancienne liaison existe. La carte invite à écrire au contact de support de l'app. | Un administrateur ETIC Docs retire la liaison orpheline ; l'utilisateur refait ensuite le liage depuis la carte. |
 | **Compte ETIC Members désactivé** / **Compte ancien membre** | `account_disabled`, `account_alumni` | Le compte lié est `disabled` ou `alumni` dans l'annuaire : ETIC Docs n'applique aucun droit à un compte inactif (AUTH-06). | Statut du membre, côté ETIC Members. |
 | **Accès refusé** | `forbidden` | Le compte ETIC Members lié n'a pas `eticdocs.read` (lecture) ou `eticdocs.write` (création, resynchronisation). | Droits côté ETIC Members (AUTH-06). |
-| **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. | Renommer la transaction (« 0421 - … »). |
+| **Nom de transaction non conforme** | `invalid_deal_name` | MET-14 — le `dealname` ne commence pas par 4 chiffres. La carte affiche le message du serveur, qui cite le nom et la règle. | Renommer la transaction (« 0421 - … »). |
 | **Transaction renommée** | `study_number_mismatch` ; bandeau d'incohérence `numero_divergent` | MET-15 — la transaction a été renommée et ne désigne plus l'identifiant de l'étude. | Si HubSpot est juste : bouton de correction sous le bandeau (renuméroter l'étude, `eticdocs.write`). Sinon : corriger le nom de la transaction dans HubSpot, puis recharger. Jamais corrigé sans action de l'utilisateur. |
 | **Opération refusée** | `conflict`, `invalid_request`, `validation_error`, `json_schema_invalid`, `invalid_status_transition`, `payload_too_large` | Refus du serveur sans écran dédié : la carte affiche le message rédigé par le serveur et invite à écrire au support s'il persiste. La carte n'envoyant que l'identifiant de la transaction, ces refus signalent un état inattendu des données. | Lire `error.message` et `error.details` dans les logs du conteneur `api`. |
 
@@ -197,10 +197,11 @@ reconnue » ne dit rien des autres causes du tableau.
 Une requête de carte et une session de navigateur ne se rencontrent jamais : `hubspot.fetch()`
 est relayé par les serveurs de HubSpot, **sans cookie**. Le liage passe donc par un jeton :
 
-1. l'écran de liage (`EtatLiageRequis.tsx`) demande un lien au backend
-   (`POST /carte/liaison/demarrer`, **signé**). Le backend enregistre l'identité HubSpot que la
-   signature vient d'établir — identifiant et e-mail HubSpot — et rend un lien dont le jeton ne
-   porte qu'un nonce : rien de personnel dans l'URL ;
+1. la requête **signée** d'ouverture de la carte est refusée (`account_link_required`) : le
+   backend enregistre l'identité HubSpot que la signature vient d'établir — identifiant et
+   e-mail HubSpot — et joint à son refus un lien (`details.url_liage`) dont le jeton ne porte
+   qu'un nonce : rien de personnel dans l'URL. L'écran de liage (`EtatLiageRequis.tsx`)
+   l'affiche sans autre appel ;
 2. l'utilisateur ouvre ce lien **dans un onglet** (`Link` externe) — le SSO n'est pas
    embarquable en iframe. L'ouverture consomme le jeton : il ne sert qu'une fois, garanti par
    la base ;
@@ -282,19 +283,20 @@ hubspot-card/
       EticDocsCard.tsx                  # point d'entrée : états, aiguillage, 3 sections
       extension.ts                      # types d'extension : contexte et actions HubSpot
       config.ts                         # URLs et constantes — SEUL endroit à modifier par env.
-      format.ts                         # mise en forme (dates, statuts, provenance)
+      format.ts                         # mise en forme (dates, couleur des statuts) — aucun libellé
       api/
         types.ts                        # contrat attendu de /api/v1/carte/* (miroir de l'OpenAPI)
         client.ts                       # SEUL appelant de hubspot.fetch()
       hooks/
-        useCarte.ts                     # chargement, resynchronisation, liage
+        useCarte.ts                     # contexte (seul état métier), écritures, liage
       components/
-        SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lot 2)
+        SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lots 2, 3)
         EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
         ListeDocuments.tsx              # table partagée HUB-01 / HUB-02
+        EtatVideSection.tsx             # état vide d'une section (illustration + message)
         EtatLiageRequis.tsx             # liage SSO dans un onglet (AUTH-05)
         EtatSansEtude.tsx               # transaction sans étude (HUB-06) + « Créer l'étude »
-        BandeauIncoherences.tsx         # incohérences étude ↔ transaction (§5.1.1)
+        BandeauIncoherences.tsx         # incohérences, correction proposée et son échec (§5.1.1)
         AvisDocumentsTronques.tsx       # liste de documents bornée
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
       sections/
@@ -358,7 +360,7 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
 | **AUTH-03** — appels réseau (`api/client.ts`) | `legacy-card-converter/utils/fetchFromTargetUrl.ts` | Le même contrat : `hubspot.fetch(url, { method, timeout })`, `response.ok` testé, corps JSON. Notre client ajoute l'enveloppe d'erreur métier du backend, que l'exemple n'a pas. |
 | **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit à suivre si l'on outille les tests (voir « Écarts assumés »). |
-| **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule des futures actions « créer un document pré-rempli » et « envoyer en signature ». |
+| **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule du suivi du phasage (HUB-07), de la création d'un document d'étude ou intervenant avec aperçu des manques et fenêtre de rétribution (HUB-08, HUB-09) et de l'export PDF (HUB-10). L'envoi en signature relève du Lot 3 (§7.4). |
 
 ### Documentation de référence
 
@@ -392,9 +394,9 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 |---|---|
 | **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
-| **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact | `sections/SectionIntervenants.tsx` |
+| **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `sections/SectionIntervenants.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
-| **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine), masqué hors `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx`, `hooks/useCarte.ts` (`peutAdministrer`) |
+| **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
 | **MET-14** Nom de transaction non conforme (`invalid_deal_name`) | `components/erreurs.tsx` |
 | **MET-15** Transaction renommée (`study_number_mismatch`) : correction proposée si HubSpot est juste, jamais appliquée sans action de l'utilisateur | `components/erreurs.tsx`, `components/BandeauIncoherences.tsx`, `EticDocsCard.tsx` |
@@ -407,10 +409,10 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **AUTH-03** Tous les appels via `hubspot.fetch()` | `api/client.ts` — **seul** module réseau |
 | **CHA-02** Uniquement des composants du SDK | toute la carte : aucun CSS, aucune balise HTML |
 
-**Emplacements d'actions du Lot 2 (§7.1)** : chaque section reçoit un prop `actions` rendu dans
-un `ButtonRow` sous son titre (`components/SectionCarte.tsx`). Ajouter une action du Lot 2 revient
-à passer un nœud supplémentaire — aucune refonte, aucun changement de structure. Les points
-d'insertion portent des `TODO(Lot 2 — §7.3)`, repérables par `grep`.
+**Emplacements d'actions (§7.1)** : chaque section reçoit un prop `actions` rendu dans un
+`ButtonRow` sous son titre (`components/SectionCarte.tsx`). Ajouter une action revient à passer un
+nœud supplémentaire — aucune refonte, aucun changement de structure. Les points d'insertion
+portent des `TODO(Lot 2 — HUB-…, §7.3)` et `TODO(Lot 3 — §7.4)`, repérables par `grep`.
 
 ### Charte graphique (CHA-01 / CHA-02)
 
@@ -419,7 +421,8 @@ peut ni charger de CSS ni styler ses composants. L'accent orange `#FF7A59` de **
 s'applique donc **pas** ici et n'apparaît nulle part dans ce dossier — c'est exactement ce que
 prévoit **CHA-02** (« la charte s'applique dans les limites permises par le SDK »). La sobriété
 demandée se traduit par le choix des composants : `Tile`, `Table`, `StatusTag`, `EmptyState`,
-`ErrorState`, `Alert`.
+`ErrorState`, `Alert`. Le SDK n'offre pas de curseur : la fenêtre de rétribution du Lot 2 règle
+chaque taux par un `StepperInput` à pas de 1 % (HUB-08, CHA-02).
 
 ---
 
@@ -427,15 +430,17 @@ demandée se traduit par le choix des composants : `Tile`, `Table`, `StatusTag`,
 
 Déclarés dans `src/app/app-hsmeta.json`, **tous en lecture seule** :
 
-| Scope | Pourquoi il est nécessaire au Lot 1 |
+| Scope | Pourquoi il est nécessaire aux Lots 1 et 2 |
 |---|---|
 | `oauth` | Scope de base, ajouté par défaut à toute application HubSpot. |
 | `crm.objects.deals.read` | Lecture de la **transaction** : `dealname` (dont dérive le numéro d'étude, MET-13) et propriétés reprises dans le JSON d'étude (INT-01). |
 | `crm.objects.contacts.read` | Lecture des **contacts** associés : intervenants et clients du bloc Personnes (HUB-03, MET-11) et destinataires par rôle (§5.2). |
 | `crm.objects.companies.read` | Lecture de l'**entreprise** associée, requise par le contexte d'étude agrégé (GEN-01). |
 
-**Aucun scope d'écriture** n'est demandé : ETIC Docs ne modifie rien dans HubSpot au Lot 1.
-**Aucun scope non utilisé** n'est déclaré — c'est le critère d'acceptation d'INT-02.
+**Aucun scope d'écriture** n'est demandé : ETIC Docs ne modifie rien dans HubSpot aux Lots 1 et 2.
+**Aucun scope non utilisé** n'est déclaré — c'est le critère d'acceptation d'INT-02. Les scopes
+devis et lignes de produit (`quotes`, `line_items`) ne seront demandés qu'au Lot 3, s'il les
+utilise (§7.4).
 
 Deux points à valider à la première installation :
 
@@ -446,7 +451,7 @@ Deux points à valider à la première installation :
   **À confirmer** au premier appel réel du backend : si l'API renvoie `MISSING_SCOPES`, ajouter
   le scope indiqué par l'erreur **et mettre à jour `INTEGRATIONS.md` dans le même commit**.
 - **`crm.schemas.deals.read`** n'est **pas** demandé : il ne sert qu'à lire la *définition* des
-  propriétés, dont le Lot 1 n'a pas besoin. À n'ajouter que si un besoin réel apparaît.
+  propriétés, dont les Lots 1 et 2 n'ont pas besoin. À n'ajouter que si un besoin réel apparaît.
 
 ### `permittedUrls` — indispensable au fonctionnement
 
@@ -565,24 +570,28 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
-| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | `etude`, `json_etude.fraicheur` (HUB-04), `json_etude.payload.personnes.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (§5.1.1), `lien_admin` (HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
-| Documents référencés | champ `documents` du contexte ; `GET /api/v1/carte/documents?hubspot_deal_id=` en repli si le backend ne l'embarque pas | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; `tronque` et `total` quand la liste est bornée |
-| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | `fraicheur`, `payload` — appliqués tels quels, sans relire le contexte |
-| Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | statut seulement — le contexte est relu |
-| Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/aligner-etude` · `POST /api/v1/carte/rattacher-etude` | statut seulement — le contexte est relu ; route choisie par `correction.action` |
-| Ouverture du liage (AUTH-05) | `POST /api/v1/carte/liaison/demarrer` | `url_liage` |
+| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `json_etude.fraicheur` (date et provenance rédigée, HUB-04), `json_etude.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Documents référencés | champ `documents` du contexte, toujours présent | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
+| Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
+| Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
+| Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
+| Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée
 séparément et ne peut pas dériver ses types comme le fait l'admin web. Un miroir dérive — c'est
 arrivé deux fois, sans qu'aucune suite ne le signale (champs jamais servis, puis `lien_admin`
 servi mais ignoré). Le garde-fou vit côté backend, `tests/test_contrat_carte.py`, et **lit les
-sources de la carte** : `api/client.ts` (routes, méthodes, paramètres de requête, corps),
-`api/types.ts` (chaque champ confronté au schéma OpenAPI de la réponse : présence, nullabilité,
-type de base), `components/erreurs.tsx` (chaque code du backend a un écran ou un repli déclaré),
-`config.ts` et `app-hsmeta.json` (base des appels dans `permittedUrls.fetch`). Il échoue aussi
-sur un champ déclaré dans `types.ts` et lu nulle part. Toute modification de ces fichiers se
-vérifie par `python -m pytest -q tests/test_contrat_carte.py` depuis `backend/`, dans le même
-commit.
+sources de la carte** : `api/client.ts` (routes, méthodes, paramètres de requête, corps — et
+chaque route de carte servie doit être appelée), `api/types.ts` (chaque champ confronté au schéma
+OpenAPI de la réponse, dans les deux sens : présence, nullabilité, type de base, valeurs d'enum ;
+un champ servi mais non déclaré échoue aussi), `components/erreurs.tsx` (chaque code du backend a
+un écran ou un repli déclaré), `config.ts` et `app-hsmeta.json` (base des appels dans
+`permittedUrls.fetch`). Il échoue aussi sur un champ déclaré dans `types.ts` et lu nulle part.
+Les schémas servis à la carte lui sont propres (`backend/app/schemas/carte.py`) et ne portent que
+ce qu'elle lit ; les libellés (statuts, provenance, natures d'incohérence) arrivent rédigés par le
+serveur (`backend/app/core/libelles.py`), la carte n'en tient aucune table. Toute modification
+de ces fichiers se vérifie par `python -m pytest -q tests/test_contrat_carte.py` depuis
+`backend/`, dans le même commit.
 
 HubSpot relaie ces requêtes depuis ses serveurs, y appose la **signature v3**
 (`X-HubSpot-Signature-v3`, `X-HubSpot-Request-Timestamp`) et l'identité de l'utilisateur
@@ -592,7 +601,9 @@ que la carte déclare d'elle-même.
 
 Limites imposées par HubSpot à `hubspot.fetch()`, à connaître côté backend : 20 requêtes
 simultanées par app et par compte (au-delà : 429), délai par défaut 15 s (maximum 120 s),
-1 Mo par requête **et** par réponse, une nouvelle tentative automatique sur 5xx.
+1 Mo par requête **et** par réponse, une nouvelle tentative automatique sur 5xx. C'est la limite
+de 1 Mo qui fait déposer le PDF du phasage (Lot 2) sur une page de `docs.etic-insa.com` ouverte
+par un lien signé à usage unique, et non par `hubspot.fetch()` (AUTH-09, §4.5).
 
 `src/app/cards/api/types.ts` est le **miroir côté carte** du contrat ; la source de vérité reste
 l'OpenAPI généré par FastAPI. Tous les champs y sont lus **défensivement** : un champ absent
@@ -620,13 +631,18 @@ aucun test de rendu n'existe encore.
 
 ---
 
-## Points ouverts assumés (non tranchés — §15)
+## Décisions du cahier et suite (§15, Lot 2)
 
-Ils sont marqués par des `TODO` repérables par `grep` et **aucune décision n'a été prise à leur
-place** :
+Plus aucune question du cahier ne reste ouverte pour la carte :
 
-- **§15.2** — contenu des sections « Gestion trésorerie » et « Gestion intervenants » au-delà de
-  l'affichage minimal : affichage seul, sans indicateur ajouté.
-- **§15.4** — comportement en cas de refus ou d'échec du liage de compte : la carte affiche un
-  message explicite et permet de relancer le liage ; elle ne choisit ni le blocage total ni la
-  lecture minimale.
+- **§15.4** — refus ou échec du liage : carte bloquée, message explicite, relance du liage, aucune
+  donnée (§4.3). C'est le comportement actuel (`EtatLiageRequis.tsx`).
+- **§15.2** — « Gestion trésorerie » reste un affichage ; ses actions relèvent du Lot 3 (§7.4).
+  « Gestion intervenants » portera les JEH et les documents de chaque intervenant (HUB-03).
+
+Le Lot 2 ajoute aux emplacements d'actions (§7.3), réservées à `eticdocs.write` et désactivées
+tant qu'une incohérence est signalée (§7.1) : le phasage technique, du dépôt à l'application
+(HUB-07) ; la création d'un document d'étude (HUB-08) ou intervenant (HUB-09) ; l'export PDF
+(HUB-10). Les actions non idempotentes (génération, phasage, rétribution) sont protégées
+contre le rejeu (NFR-09). Le changement de
+statut d'un document reste hors de la carte (DATA-03).

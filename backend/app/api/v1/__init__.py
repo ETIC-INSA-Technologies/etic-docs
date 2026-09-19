@@ -8,7 +8,7 @@ dans le même commit.
 préfixe `/api/v1`, pour qu'une sonde de disponibilité n'ait pas à connaître la version de
 l'API.
 
-L'enveloppe d'erreur est déclarée **à l'inclusion** plutôt que route par route (§3.3) : un
+L'enveloppe d'erreur est déclarée **sur `api_v1`** plutôt que route par route (§3.3) : un
 seul endroit à tenir, et aucune route ne peut l'oublier. Le front branche sa logique sur
 `error.code` — ces réponses doivent donc figurer dans l'OpenAPI de toutes les routes.
 """
@@ -29,17 +29,17 @@ from app.api.v1 import (
 )
 from app.schemas.common import REPONSES_ERREUR
 
-api_v1 = APIRouter(prefix="/api/v1")
+api_v1 = APIRouter(prefix="/api/v1", responses=REPONSES_ERREUR)
 
 # Ordre d'inclusion sans effet fonctionnel (les préfixes sont disjoints) : il suit l'ordre du
 # tableau des routes d'`ARCHITECTURE.md` §7, pour que les deux se relisent en parallèle.
-api_v1.include_router(auth.router, responses=REPONSES_ERREUR)
-api_v1.include_router(etudes.router, responses=REPONSES_ERREUR)
-api_v1.include_router(incoherences.router, responses=REPONSES_ERREUR)
-api_v1.include_router(documents.router, responses=REPONSES_ERREUR)
-api_v1.include_router(types_document.router, responses=REPONSES_ERREUR)
-api_v1.include_router(parametres.router, responses=REPONSES_ERREUR)
-api_v1.include_router(audit.router, responses=REPONSES_ERREUR)
-api_v1.include_router(carte.router, responses=REPONSES_ERREUR)
+api_v1.include_router(auth.router)
+api_v1.include_router(etudes.router)
+api_v1.include_router(incoherences.router)
+api_v1.include_router(documents.router)
+api_v1.include_router(types_document.router)
+api_v1.include_router(parametres.router)
+api_v1.include_router(audit.router)
+api_v1.include_router(carte.router)
 
 __all__ = ["api_v1"]

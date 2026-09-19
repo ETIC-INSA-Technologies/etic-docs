@@ -35,7 +35,7 @@ from app.integrations.base import (
     fermer_clients_partages,
     traduire_en_app_error,
 )
-from app.schemas.common import REPONSES_ERREUR, HealthOut
+from app.schemas.common import HealthOut
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ Backend d'**ETIC Docs** — centralisation des documents d'etudes de la Junior-E
 class LimiteTailleCorpsMiddleware:
     """Refuse les corps de requete au-dela du plafond de la route (413).
 
-    `taille_max` partout, `taille_max_import` sur les seules `ROUTES_IMPORT`.
+    `TAILLE_MAX_CORPS_OCTETS` partout, `TAILLE_MAX_IMPORT_OCTETS` sur les seules `ROUTES_IMPORT`.
 
     Deux niveaux :
 
@@ -90,15 +90,8 @@ class LimiteTailleCorpsMiddleware:
     s'applique. C'est sans consequence, puisque rien n'est alors mis en memoire.
     """
 
-    def __init__(
-        self,
-        app: ASGIApp,
-        taille_max: int = TAILLE_MAX_CORPS_OCTETS,
-        taille_max_import: int = TAILLE_MAX_IMPORT_OCTETS,
-    ) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.taille_max = taille_max
-        self.taille_max_import = taille_max_import
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -106,7 +99,7 @@ class LimiteTailleCorpsMiddleware:
             return
 
         route = (scope.get("method", ""), scope.get("path", ""))
-        taille_max = self.taille_max_import if route in ROUTES_IMPORT else self.taille_max
+        taille_max = TAILLE_MAX_IMPORT_OCTETS if route in ROUTES_IMPORT else TAILLE_MAX_CORPS_OCTETS
 
         annoncee = Headers(scope=scope).get("content-length")
         if annoncee is not None and annoncee.isdigit() and int(annoncee) > taille_max:
@@ -182,8 +175,8 @@ class EntetesSecuriteMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Cycle de vie : la configuration est validee AVANT de servir la moindre requete."""
+    # Les journaux sont deja configures par `create_app()`, que `--factory` appelle avant.
     settings = get_settings()
-    configure_logging(settings.LOG_LEVEL)
 
     # Aucune ressource n'est ouverte avant ce controle : une application qui repond « healthy »
     # avec des sessions forgeables ou sans secret HubSpot est le pire mode de panne (NFR-02).
@@ -246,7 +239,13 @@ def create_app() -> FastAPI:
         erreur = traduire_en_app_error(exc)
         logger.error(
             "integration_error_non_traduite",
-            extra={"service": exc.service, "code": exc.code, "http_status": erreur.http_status},
+            extra={
+                "service": exc.service,
+                "code": exc.code,
+                "http_status": erreur.http_status,
+                # `message` est une cle reservee de `LogRecord` : le diagnostic part sous `detail`.
+                "detail": exc.message,
+            },
         )
         return reponse_erreur(erreur.code, erreur.message, erreur.http_status, erreur.details)
 
@@ -308,7 +307,8 @@ def create_app() -> FastAPI:
         """
         return HealthOut(status="ok")
 
-    # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe.
-    app.include_router(api_v1, responses=REPONSES_ERREUR)
+    # Tous les endpoints metier sous `/api/v1` (§7). `api_v1` porte deja son prefixe et
+    # l'enveloppe d'erreur de l'OpenAPI (`app/api/v1/__init__.py`).
+    app.include_router(api_v1)
 
     return app

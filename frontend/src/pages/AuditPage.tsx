@@ -1,8 +1,9 @@
-import { Fragment } from "react";
-import type { ReactNode } from "react";
+import { Fragment, useState } from "react";
+import type { MouseEvent } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input } from "../components/Field";
@@ -11,16 +12,14 @@ import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
-import { Table, Td, Th, Tr, TrDetail } from "../components/Table";
+import { Table, Td, Tr, TrDetail } from "../components/Table";
 import { useAudit } from "../hooks/useAudit";
-import { useColonnes } from "../hooks/useColonnes";
-import { useLigneDepliee } from "../hooks/useLigneDepliee";
-import { useParametresListe } from "../hooks/useParametresListe";
+import { useColonnes, type Colonne } from "../hooks/useColonnes";
+import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useRechercheUrl } from "../hooks/useRechercheUrl";
 import { formaterDateHeure } from "../lib/format";
-import { libelleAction } from "../lib/libelles";
-import type { FiltresAudit } from "../api/audit";
-import type { EvenementAudit, TriAudit } from "../types/api";
+import { estActivationLigne } from "../lib/ligne";
+import type { EvenementAudit, ParamsAudit, TriAudit } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriAudit[] = ["horodatage", "acteur_id", "action", "cible_type", "cible_id"];
@@ -32,7 +31,7 @@ const CHAMPS_FILTRE = [
   "cible_id",
   "acteur_id",
   "correlation_id",
-] as const satisfies readonly (keyof FiltresAudit)[];
+] as const satisfies readonly (keyof ParamsAudit)[];
 type ChampFiltre = (typeof CHAMPS_FILTRE)[number];
 
 /** Étiquette (assistance), texte d'invite et largeur de chaque filtre. Le `title` du champ
@@ -45,16 +44,8 @@ const LIBELLES_FILTRE: Record<ChampFiltre, { libelle: string; indice: string; la
   correlation_id: { libelle: "Corrélation", indice: "Corrélation", largeur: "w-36" },
 };
 
-/** Une colonne facultative — l'horodatage, lui, est toujours là et porte le chevron. */
-interface Colonne {
-  cle: string;
-  libelle: string;
-  tri?: TriAudit;
-  rendu: (evenement: EvenementAudit) => ReactNode;
-  classe?: string;
-}
-
-const COLONNES: Colonne[] = [
+/** Colonnes facultatives — l'horodatage, lui, est toujours là et porte le chevron. */
+const COLONNES: Colonne<EvenementAudit, TriAudit>[] = [
   {
     cle: "acteur",
     libelle: "Acteur",
@@ -62,7 +53,7 @@ const COLONNES: Colonne[] = [
     rendu: (evenement) => (
       <>
         <Badge ton={evenement.acteur_type === "systeme" ? "neutre" : "info"}>
-          {evenement.acteur_type}
+          {evenement.acteur_type_libelle}
         </Badge>{" "}
         <span className="font-mono text-xs">{evenement.acteur_id ?? "—"}</span>
       </>
@@ -75,7 +66,7 @@ const COLONNES: Colonne[] = [
     tri: "action",
     rendu: (evenement) => (
       <>
-        <span className="font-medium text-ink">{libelleAction(evenement.action)}</span>
+        <span className="font-medium text-ink">{evenement.action_libelle}</span>
         <span className="ml-2 font-mono text-xs text-muted">{evenement.action}</span>
       </>
     ),
@@ -95,8 +86,6 @@ const COLONNES: Colonne[] = [
   },
 ];
 
-const TOUTES_CLES = COLONNES.map((colonne) => colonne.cle);
-const COLONNE_PAR_CLE = new Map(COLONNES.map((colonne) => [colonne.cle, colonne]));
 // La corrélation est reprise dans le détail de la ligne : à la demande en colonne.
 const VISIBLES_PAR_DEFAUT = ["acteur", "action", "cible"];
 
@@ -110,21 +99,29 @@ const VISIBLES_PAR_DEFAUT = ["acteur", "action", "cible"];
  * devrait pas.
  *
  * Lignes compactes : un clic déplie le détail de l'événement sous sa ligne, une
- * seule à la fois, sans bouton « Détails » ni boîte de dialogue.
+ * seule à la fois — le détail se lit en contexte, pas en pile —, sans bouton
+ * « Détails » ni boîte de dialogue.
  */
 export function AuditPage() {
   const liste = useParametresListe(CLES_TRI, { tri: "horodatage", sens: "desc", limit: 50 });
   const { params } = liste;
-  const { depliee, basculerLigne } = useLigneDepliee<number>();
+  const [depliee, setDepliee] = useState<number | null>(null);
+
+  /** Ignore les clics tombés sur un contrôle ou sur une sélection de texte, et referme
+   *  la ligne déjà ouverte. */
+  function basculerLigne(evenement: MouseEvent, id: number) {
+    if (!estActivationLigne(evenement)) return;
+    setDepliee((actuelle) => (actuelle === id ? null : id));
+  }
 
   // Les cinq filtres du contrat (`GET /api/v1/audit`), tous combinables. Ils
-  // sont dérivés de l'OpenAPI (`FiltresAudit`) : un filtre inventé côté front
+  // sont dérivés de l'OpenAPI (`ParamsAudit`) : un filtre inventé côté front
   // serait ignoré par le serveur sans le moindre signal.
   const valeursUrl = Object.fromEntries(
     CHAMPS_FILTRE.map((champ) => [champ, params.get(champ) ?? ""]),
   ) as Record<ChampFiltre, string>;
 
-  const filtres: FiltresAudit = {
+  const filtres: ParamsAudit = {
     ...valeursUrl,
     tri: liste.tri,
     sens: liste.sens,
@@ -134,12 +131,9 @@ export function AuditPage() {
   const filtresActifs = CHAMPS_FILTRE.some((champ) => valeursUrl[champ] !== "");
 
   const evenements = useAudit(filtres);
+  useRecadrerPage(liste, evenements.isPlaceholderData ? undefined : evenements.data);
 
-  const { preferences, basculer, reordonner } = useColonnes("audit", TOUTES_CLES, VISIBLES_PAR_DEFAUT);
-  const colonnesActives = preferences.ordre
-    .filter((cle) => preferences.visibles.includes(cle))
-    .map((cle) => COLONNE_PAR_CLE.get(cle))
-    .filter((colonne): colonne is Colonne => colonne !== undefined);
+  const { colonnesActives, selecteur } = useColonnes("audit", COLONNES, VISIBLES_PAR_DEFAUT);
 
   return (
     <>
@@ -163,13 +157,7 @@ export function AuditPage() {
           />
         }
       >
-        <SelecteurColonnes
-          ordre={preferences.ordre}
-          visibles={preferences.visibles}
-          libelleDe={(cle) => COLONNE_PAR_CLE.get(cle)?.libelle}
-          onBasculer={basculer}
-          onReordonner={reordonner}
-        />
+        <SelecteurColonnes {...selecteur} />
       </OutilsListe>
 
       <Card>
@@ -191,19 +179,7 @@ export function AuditPage() {
                   etat={liste}
                   onTrier={liste.trierPar}
                 />
-                {colonnesActives.map((colonne) =>
-                  colonne.tri ? (
-                    <EnTeteTriable
-                      key={colonne.cle}
-                      libelle={colonne.libelle}
-                      cle={colonne.tri}
-                      etat={liste}
-                      onTrier={liste.trierPar}
-                    />
-                  ) : (
-                    <Th key={colonne.cle}>{colonne.libelle}</Th>
-                  ),
-                )}
+                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
               </tr>
             </thead>
             <tbody>
@@ -227,11 +203,7 @@ export function AuditPage() {
                           {formaterDateHeure(evenement.horodatage)}
                         </span>
                       </Td>
-                      {colonnesActives.map((colonne) => (
-                        <Td key={colonne.cle} className={colonne.classe}>
-                          {colonne.rendu(evenement)}
-                        </Td>
-                      ))}
+                      <CellulesColonnes colonnes={colonnesActives} ligne={evenement} />
                     </Tr>
                     {ouverte && (
                       <TrDetail colonnes={1 + colonnesActives.length}>

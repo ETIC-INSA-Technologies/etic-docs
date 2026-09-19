@@ -10,7 +10,7 @@ export const TAILLES_PAGE = [25, 50, 100, 200] as const;
  *  réinitialisation des filtres, qui ne concerne que la sélection des lignes. */
 const CLES_DISPOSITION = new Set(["offset", "limit", "tri", "sens"]);
 
-export interface DefautsListe<K extends string> {
+interface DefautsListe<K extends string> {
   tri: K;
   sens: SensTri;
   limit?: number;
@@ -113,7 +113,6 @@ export function useParametresListe<K extends string>(
     definirLimit,
     trierPar,
     definirFiltre,
-    modifier,
     reinitialiserFiltres,
   };
 }

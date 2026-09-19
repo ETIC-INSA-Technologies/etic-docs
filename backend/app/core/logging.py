@@ -41,8 +41,9 @@ _correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=N
 _MOTIF_CORRELATION: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]")
 _LONGUEUR_MAX_CORRELATION: Final[int] = 64
 
-# Cles d'`extra` dont la valeur est masquee avant serialisation (NFR-08).
-_CLES_SENSIBLES: Final[tuple[str, ...]] = (
+#: Fragments de cle dont la valeur est masquee (NFR-08) — **seule** liste du projet : les `extra`
+#: des journaux ici, les `details` du journal d'audit dans `services/audit.py::rediger`.
+CLES_SENSIBLES: Final[tuple[str, ...]] = (
     "secret",
     "token",
     "jeton",
@@ -54,6 +55,7 @@ _CLES_SENSIBLES: Final[tuple[str, ...]] = (
     "credential",
     "api_key",
     "apikey",
+    "cle_api",
 )
 _MASQUE: Final[str] = "***"
 
@@ -120,9 +122,10 @@ def _assainir_correlation_id(brut: str | None) -> str:
 _PROFONDEUR_MAX_MASQUAGE: Final[int] = 6
 
 
-def _cle_sensible(cle: str) -> bool:
+def cle_sensible(cle: str) -> bool:
+    """Vrai si le nom `cle` contient l'un des `CLES_SENSIBLES`, sans egard a la casse."""
     cle_normalisee = cle.lower()
-    return any(motif in cle_normalisee for motif in _CLES_SENSIBLES)
+    return any(motif in cle_normalisee for motif in CLES_SENSIBLES)
 
 
 def _masquer_parametres(correspondance: re.Match[str]) -> str:
@@ -160,7 +163,7 @@ def _masquer(cle: str, valeur: Any, *, _profondeur: int = 0) -> Any:
     journal d'audit. Deux regles de masquage differentes pour les memes secrets, c'est une
     de trop (NFR-08).
     """
-    if _cle_sensible(cle):
+    if cle_sensible(cle):
         return _MASQUE
     if isinstance(valeur, str):
         return masquer_query_strings(valeur)
@@ -211,7 +214,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(charge, ensure_ascii=False, default=str)
 
 
-def configure_logging(niveau: str | None = None) -> None:
+def configure_logging(niveau: str) -> None:
     """Installe le formatter JSON sur la racine et aligne les loggers d'uvicorn.
 
     Idempotente : appelable depuis `create_app()` et depuis un `conftest` sans empiler les
@@ -220,13 +223,6 @@ def configure_logging(niveau: str | None = None) -> None:
     d'acces echapperait au masquage des query strings. Comme `create_app()` l'appelle, cela vaut
     pour tout lancement (image Docker comme `uvicorn … --reload` en local), sans option a passer.
     """
-    if niveau is None:
-        # Import tardif : `core.config` n'importe pas `core.logging`, mais l'inverse ne doit pas
-        # figer l'ordre d'import des modules du socle.
-        from app.core.config import get_settings
-
-        niveau = get_settings().LOG_LEVEL
-
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
 

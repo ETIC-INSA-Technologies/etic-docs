@@ -38,8 +38,8 @@ class SessionAdmin(TimestampMixin, Base):
 
     jeton_acces_chiffre: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
-    #: `NULL` si ETIC Members n'a pas émis de jeton de rafraîchissement (contrat < 1.2).
-    jeton_rafraichissement_chiffre: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    #: Toujours émis par ETIC Members : c'est lui qui prolonge la session au-delà du jeton d'accès.
+    jeton_rafraichissement_chiffre: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
     #: Échéance du jeton d'accès (`expires_in`) : déclenche le rafraîchissement proactif.
     acces_expire_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
