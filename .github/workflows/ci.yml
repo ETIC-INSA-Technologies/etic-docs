@@ -1,7 +1,7 @@
 # =============================================================================
 # ETIC Docs — intégration continue (DEP-02, ARCHITECTURE.md §11)
 # =============================================================================
-# Six jobs, tous BLOQUANTS. Aucun `continue-on-error`, aucun `|| true` :
+# Sept jobs, tous BLOQUANTS. Aucun `continue-on-error`, aucun `|| true` :
 # un contrôle qu'on peut ignorer n'est pas un contrôle.
 #
 #   1.     backend      — ruff check + ruff format --check + pytest -n auto
@@ -16,8 +16,10 @@
 #   4.     frontend     — oxlint + vitest + `npm run build` (tsc -b + vite build)
 #   5.     migrations   — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
 #                         contraintes, index et immuabilité de l'audit vérifiés
+#   6.     images       — `docker build` des deux Dockerfile, puis démarrage du
+#                         conteneur frontend et appel de sa sonde /healthz
 #
-# Ces six jobs sont à déclarer comme « required status checks » sur la branche
+# Ces sept jobs sont à déclarer comme « required status checks » sur la branche
 # `main` : sans cela, DEP-02 (« un échec bloque la livraison ») n'est pas
 # réellement satisfait — voir README.md § « Actions de configuration ». GitHub
 # les connaît par leur `name:` affiché, à reprendre à l'identique :
@@ -28,6 +30,7 @@
 #   3 bis · Carte HubSpot (eslint + tsc)
 #   4 · Frontend (oxlint + vitest + build)
 #   5 · Migrations PostgreSQL (upgrade + downgrade)
+#   6 · Images Docker (build)
 #
 # Renommer un job change le nom du contrôle : le contrôle obligatoire déclaré
 # sous l'ancien nom attendrait alors indéfiniment. Tout renommage se reporte le
@@ -358,3 +361,59 @@ jobs:
 
       - name: Contraintes, index et immuabilité de l'audit (rejeu)
         run: python ../.github/scripts/migrations_postgres.py verifier-tete
+
+  # ---------------------------------------------------------------------------
+  # 6. Images Docker — les Dockerfile sont construits, pas seulement relus
+  # ---------------------------------------------------------------------------
+  # Les cinq jobs ci-dessus valident le CODE, jamais les IMAGES : ils installent
+  # Python et Node via `setup-python` / `setup-node`, aux versions figées par
+  # PYTHON_VERSION et NODE_VERSION, et ne lancent aucun `docker build`. Un
+  # `FROM` cassé, une dépendance système absente de la nouvelle image de base,
+  # une étape `RUN` qui ne passe plus : rien de tout cela ne se voyait avant le
+  # déploiement. C'est précisément l'angle mort des PR Dependabot `deps(docker)`,
+  # qui ne touchent QUE ces lignes `FROM` et obtenaient pourtant une CI verte.
+  #
+  # Mêmes contextes et mêmes Dockerfile que `docker-compose.yml` (`./backend` et
+  # `./frontend`) : ce job construit ce qui part en production, pas une variante.
+  # Les images ne sont ni poussées ni publiées — le VPS construit les siennes
+  # (ARCHITECTURE.md §12). Ce job répond à une question que personne d'autre ne
+  # pose : « est-ce que ça construit, et est-ce que ça démarre ? ».
+  images:
+    name: 6 · Images Docker (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: docker build — backend
+        # Pas de cache de registre : rien n'est poussé, et le cache `gha` de
+        # buildx dépend de permissions que ce workflow ne demande pas. Les deux
+        # constructions tiennent en quelques minutes à froid.
+        run: docker build --file backend/Dockerfile --tag eticdocs-api:ci backend
+
+      - name: docker build — frontend
+        # Construit le front avec `npm ci` + `npm run build` DANS l'image, donc
+        # sur la version de Node que déclare `frontend/Dockerfile` — et non sur
+        # NODE_VERSION, que le job 4 couvre déjà. Les deux se complètent : le
+        # job 4 dit « le code compile sur la version de référence », celui-ci
+        # dit « l'image se construit sur la version qu'elle déclare ».
+        run: docker build --file frontend/Dockerfile --tag eticdocs-frontend:ci frontend
+
+      - name: Le conteneur frontend démarre et répond sur /healthz
+        # Le seul des deux qui démarre sans dépendance : l'entrypoint du backend
+        # migre la base au lancement et exige PostgreSQL. Cette sonde vérifie ce
+        # qu'un build seul ne dit pas — que `docker-entrypoint.sh` écrit bien
+        # env.js et passe la main à nginx (DEP-01).
+        run: |
+          docker run --detach --name eticdocs-frontend-ci --publish 8080:8080 eticdocs-frontend:ci
+          for seconde in $(seq 1 30); do
+            if curl --fail --silent --show-error http://127.0.0.1:8080/healthz > /dev/null; then
+              echo "frontend : /healthz répond après ${seconde} s"
+              docker rm --force eticdocs-frontend-ci > /dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::le conteneur frontend n'a pas répondu sur /healthz en 30 s"
+          docker logs eticdocs-frontend-ci
+          docker rm --force eticdocs-frontend-ci > /dev/null
+          exit 1
