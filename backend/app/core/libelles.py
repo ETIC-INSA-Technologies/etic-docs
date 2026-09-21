@@ -74,6 +74,7 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "identifiant_en_double": "Identifiant d'étude déjà attribué",
         "numero_divergent": "Transaction renommée",
         "type_contradictoire": "Type de contrat incohérent",
+        "transaction_introuvable": "Transaction supprimée de HubSpot",
     }
 )
 

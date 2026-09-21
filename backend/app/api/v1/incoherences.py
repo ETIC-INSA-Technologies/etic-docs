@@ -1,21 +1,27 @@
 """Incohérences entre les études et leurs transactions HubSpot — cahier §5.1.1.
 
-Écran d'administration en **lecture seule** : une incohérence se corrige dans HubSpot, et se
-lève d'elle-même à la vérification suivante (synchronisation, ouverture de la carte). Aucune
-route d'écriture n'existe ici — l'alignement ou le rattachement d'une étude se font depuis la carte.
+Une incohérence se corrige dans HubSpot, et se lève d'elle-même à la vérification suivante
+(synchronisation, ouverture de la carte). La seule écriture offerte ici est cette vérification,
+étendue à toutes les études : elle détecte celles dont la transaction a disparu de HubSpot, que
+rien d'autre ne relit. L'alignement ou le rattachement d'une étude se font depuis la carte.
 """
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
 from app.schemas.common import Paginated, SensTri
-from app.schemas.incoherence import IncoherenceOut, TriIncoherences
-from app.services import incoherences
+from app.schemas.incoherence import (
+    IncoherenceOut,
+    TriIncoherences,
+    VerificationTransactionsOut,
+)
+from app.services import etudes, incoherences
 
 router = APIRouter(prefix="/incoherences", tags=["incoherences"])
 
@@ -48,3 +54,16 @@ def lister_incoherences(
     return Paginated[IncoherenceOut](
         items=incoherences.incoherences_out(db, lignes), total=total, limit=limit, offset=offset
     )
+
+
+@router.post("/verifier", summary="Vérifie que la transaction de chaque étude existe encore")
+async def verifier_transactions(
+    db: SessionDb, principal: Gestion, request: Request
+) -> VerificationTransactionsOut:
+    """Ouvre `transaction_introuvable` pour chaque étude dont la transaction a été supprimée ou
+    fusionnée dans HubSpot, et la lève pour celles dont la transaction est revenue.
+
+    HubSpot indisponible répond `502` sans rien écrire (NFR-06).
+    """
+    bilan = await etudes.verifier_transactions(db, request=request)
+    return VerificationTransactionsOut(**asdict(bilan))

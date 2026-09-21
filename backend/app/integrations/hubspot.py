@@ -40,6 +40,7 @@ from app.core.config import get_settings
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_HUBSPOT,
+    IntegrationError,
     appeler_json,
     client_http_partage,
 )
@@ -89,6 +90,7 @@ PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
 _LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
 _LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
 _TAILLE_LOT_CONTACTS: Final[int] = 100  # maximum accepté par le batch read v3
+_TAILLE_LOT_TRANSACTIONS: Final[int] = 100  # idem
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +186,34 @@ class HubSpotClient:
             f"/crm/v3/objects/deals/{deal_id}",
             params={"properties": ",".join(proprietes), "archived": "false"},
         )
+
+    async def transactions_presentes(self, deal_ids: list[str]) -> set[str]:
+        """Identifiants, parmi `deal_ids`, que HubSpot rend **sous ce même identifiant**.
+
+        Lecture groupée (un appel par lot de 100), sans autre propriété que l'identifiant. Une
+        transaction absente du résultat peut être supprimée, fusionnée (HubSpot rend alors la
+        survivante, sous un autre identifiant) — ou simplement omise d'une réponse partielle
+        (`207`) : ce client ne conclut rien, l'appelant confirme chaque absente à l'unité.
+        Un lot refusé en `404` est rendu vide pour la même raison ; toute autre erreur est levée.
+        """
+        presentes: set[str] = set()
+        for debut in range(0, len(deal_ids), _TAILLE_LOT_TRANSACTIONS):
+            lot = deal_ids[debut : debut + _TAILLE_LOT_TRANSACTIONS]
+            try:
+                reponse = await self._appeler(
+                    "POST",
+                    "/crm/v3/objects/deals/batch/read",
+                    json={
+                        "properties": ["hs_object_id"],
+                        "inputs": [{"id": identifiant} for identifiant in lot],
+                    },
+                )
+            except IntegrationError as erreur:
+                if erreur.status == 404:
+                    continue
+                raise
+            presentes.update(str(objet.get("id")) for objet in (reponse or {}).get("results") or [])
+        return presentes & set(deal_ids)
 
     async def chercher_transactions(
         self,

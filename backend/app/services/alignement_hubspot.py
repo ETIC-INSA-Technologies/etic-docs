@@ -333,6 +333,11 @@ async def aligner_etude(
 
     client = hubspot or HubSpotClient()
     objet = await etudes.lire_transaction(client, etude.hubspot_deal_id)
+    # Avant toute écriture : une survivante de fusion n'est pas la transaction de l'étude, et
+    # s'aligner sur son nom renuméroterait l'étude d'après une autre.
+    fusion = etudes.constat_transaction_introuvable(etude, objet)
+    if fusion is not None:
+        raise etudes.transaction_fusionnee(etude, fusion)
     avant = await _appliquer_identite(
         db, client, etude=etude, objet=objet, principal=principal, request=request
     )

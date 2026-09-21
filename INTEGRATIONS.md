@@ -64,7 +64,7 @@ ne modifie jamais une transaction, un contact ni une entreprise, et ne génère 
 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
-| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande. C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
+| `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/v3/objects/deals/batch/read`, lecture elle aussi) qui vérifie que la transaction de chaque étude existe encore (§5.1.1). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Au Lot 2, lire aussi les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et rapprocher les intervenants du phasage (PHA-04). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
 

@@ -13,6 +13,8 @@ Décisions vérifiées ici :
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -298,6 +300,45 @@ def test_l_ecran_filtre_par_etude(client, entetes_manage, make_etude, db: Sessio
 
     assert reponse.status_code == 200, reponse.text
     assert [i["etude_numero"] for i in reponse.json()["items"]] == ["0422"]
+
+
+def test_la_liste_des_etudes_compte_les_incoherences_ouvertes(
+    client, entetes_manage, make_etude, db: Session
+):
+    """Seules les incohérences ouvertes comptent : un épisode levé ne signale plus l'étude."""
+    signalee = make_etude(numero="0421")
+    corrigee = make_etude(numero="0422")
+    make_etude(numero="0423")
+    db.add_all(
+        [
+            Incoherence(
+                nature="numero_divergent",
+                hubspot_deal_id=signalee.hubspot_deal_id,
+                etude_id=signalee.id,
+            ),
+            Incoherence(
+                nature="type_contradictoire",
+                hubspot_deal_id=signalee.hubspot_deal_id,
+                etude_id=signalee.id,
+            ),
+            Incoherence(
+                nature="numero_divergent",
+                hubspot_deal_id=corrigee.hubspot_deal_id,
+                etude_id=corrigee.id,
+                levee_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    db.commit()
+
+    reponse = client.get("/api/v1/etudes", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert {i["numero"]: i["incoherences_ouvertes"] for i in reponse.json()["items"]} == {
+        "0421": 2,
+        "0422": 0,
+        "0423": 0,
+    }
 
 
 def test_l_ecran_est_en_lecture_seule(client, entetes_manage):

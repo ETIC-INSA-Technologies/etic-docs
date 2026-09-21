@@ -1,9 +1,11 @@
 import type { MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
+import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
@@ -11,12 +13,17 @@ import { Pagination } from "../components/Pagination";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Tr } from "../components/Table";
 import { useColonnes, type Colonne } from "../hooks/useColonnes";
-import { useIncoherences } from "../hooks/useIncoherences";
+import { useIncoherences, useVerifierTransactions } from "../hooks/useIncoherences";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { libelleEtude } from "../lib/etudes";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
-import type { Incoherence, ParamsIncoherences, TriIncoherences } from "../types/api";
+import type {
+  Incoherence,
+  ParamsIncoherences,
+  TriIncoherences,
+  VerificationTransactions,
+} from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriIncoherences[] = [
@@ -86,13 +93,32 @@ const COLONNES: Colonne<Incoherence, TriIncoherences>[] = [
 
 const VISIBLES_PAR_DEFAUT = ["etude", "hubspot_deal_id", "message", "detectee_at", "etat"];
 
+function bilanVerification(bilan: VerificationTransactions): string {
+  const { etudes_verifiees: verifiees, transactions_introuvables: introuvables } = bilan;
+  const debut = `${verifiees} étude${verifiees > 1 ? "s" : ""} vérifiée${verifiees > 1 ? "s" : ""}`;
+  const constat =
+    introuvables === 0
+      ? "toutes les transactions existent dans HubSpot"
+      : `${introuvables} transaction${introuvables > 1 ? "s" : ""} introuvable${introuvables > 1 ? "s" : ""}`;
+  const reste =
+    bilan.etudes_non_verifiees > 0
+      ? ` — ${bilan.etudes_non_verifiees} non vérifiée(s), HubSpot n'a pas répondu pour elles`
+      : "";
+  return `${debut} : ${constat}${reste}.`;
+}
+
 /**
  * Incohérences entre les études et leurs transactions HubSpot (cahier §5.1.1).
  *
- * Écran en LECTURE SEULE : chaque ligne dit quoi corriger DANS HUBSPOT, ou, si
- * HubSpot est juste, que l'étude peut le suivre — correction proposée sur la
- * carte HubSpot de la transaction. L'incohérence disparaît d'elle-même à la
- * vérification suivante — ouverture de la carte ou resynchronisation.
+ * Chaque ligne dit quoi corriger DANS HUBSPOT, ou, si HubSpot est juste, que
+ * l'étude peut le suivre — correction proposée sur la carte HubSpot de la
+ * transaction. L'incohérence disparaît d'elle-même à la vérification suivante —
+ * ouverture de la carte ou resynchronisation.
+ *
+ * Seule action : « Vérifier les transactions », qui relit la transaction de
+ * CHAQUE étude. Une transaction supprimée de HubSpot n'a plus de carte, et
+ * rien d'autre ne relirait son étude : sans cette vérification, elle resterait
+ * une étude fantôme.
  *
  * Un clic sur une ligne ouvre l'étude concernée, quand il y en a une.
  */
@@ -112,6 +138,7 @@ export function IncoherencesPage() {
   useRecadrerPage(liste, incoherences.isPlaceholderData ? undefined : incoherences.data);
 
   const { colonnesActives, selecteur } = useColonnes("incoherences", COLONNES, VISIBLES_PAR_DEFAUT);
+  const verification = useVerifierTransactions();
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, incoherence: Incoherence) {
     if (!incoherence.etude_id || !estActivationLigne(evenement)) return;
@@ -122,8 +149,28 @@ export function IncoherencesPage() {
     <>
       <PageHeader
         titre="Incohérences"
-        description="Écarts entre une étude et sa transaction HubSpot : identifiant en double, transaction renommée, type de contrat contradictoire. Ils se corrigent dans HubSpot et disparaissent d'eux-mêmes à la vérification suivante."
+        description="Écarts entre une étude et sa transaction HubSpot : identifiant en double, transaction renommée ou supprimée, type de contrat contradictoire. Ils se corrigent dans HubSpot et disparaissent d'eux-mêmes à la vérification suivante."
+        actions={
+          <Button
+            taille="sm"
+            occupe={verification.isPending}
+            onClick={() => verification.mutate()}
+            title="Relit dans HubSpot la transaction de chaque étude, pour repérer celles qui ont été supprimées ou fusionnées."
+          >
+            Vérifier les transactions
+          </Button>
+        }
       />
+
+      {verification.error ? (
+        <div className="mb-4">
+          <ErrorState erreur={verification.error} compact />
+        </div>
+      ) : verification.data ? (
+        <p className="mb-4 text-sm text-muted" role="status">
+          {bilanVerification(verification.data)}
+        </p>
+      ) : null}
 
       <OutilsListe
         total={incoherences.data?.total}

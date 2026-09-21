@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field, computed_field
 from app.core import libelles
 from app.core.libelles import libelle
 
-NatureIncoherence = Literal["identifiant_en_double", "numero_divergent", "type_contradictoire"]
+NatureIncoherence = Literal[
+    "identifiant_en_double", "numero_divergent", "type_contradictoire", "transaction_introuvable"
+]
 
 #: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.
 TriIncoherences = Literal["detectee_at", "nature", "etude_numero", "hubspot_deal_id", "levee_at"]
@@ -41,3 +43,14 @@ class IncoherenceOut(BaseModel):
     def nature_libelle(self) -> str:
         """Nature telle qu'elle s'affiche (`core/libelles.py`)."""
         return libelle(libelles.NATURES_INCOHERENCE, self.nature)
+
+
+class VerificationTransactionsOut(BaseModel):
+    """Bilan de la vérification de toutes les transactions (`POST /incoherences/verifier`)."""
+
+    etudes_verifiees: int
+    #: Études vérifiées dont la transaction est supprimée ou fusionnée — une incohérence
+    #: `transaction_introuvable` est ouverte (ou reste ouverte) pour chacune.
+    transactions_introuvables: int
+    #: Études dont la transaction n'a pas pu être lue : rien n'a été ouvert ni levé pour elles.
+    etudes_non_verifiees: int

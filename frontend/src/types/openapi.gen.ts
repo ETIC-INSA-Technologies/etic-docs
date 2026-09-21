@@ -502,6 +502,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incoherences/verifier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vérifie que la transaction de chaque étude existe encore
+         * @description Ouvre `transaction_introuvable` pour chaque étude dont la transaction a été supprimée ou
+         *     fusionnée dans HubSpot, et la lève pour celles dont la transaction est revenue.
+         *
+         *     HubSpot indisponible répond `502` sans rien écrire (NFR-06).
+         */
+        post: operations["verifier_transactions_api_v1_incoherences_verifier_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parametres": {
         parameters: {
             query?: never;
@@ -1325,7 +1348,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
@@ -1883,6 +1906,18 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * VerificationTransactionsOut
+         * @description Bilan de la vérification de toutes les transactions (`POST /incoherences/verifier`).
+         */
+        VerificationTransactionsOut: {
+            /** Etudes Non Verifiees */
+            etudes_non_verifiees: number;
+            /** Etudes Verifiees */
+            etudes_verifiees: number;
+            /** Transactions Introuvables */
+            transactions_introuvables: number;
         };
     };
     responses: never;
@@ -3949,6 +3984,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Paginated_IncoherenceOut_"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    verifier_transactions_api_v1_incoherences_verifier_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationTransactionsOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

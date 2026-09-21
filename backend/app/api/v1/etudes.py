@@ -24,6 +24,7 @@ from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
     EtudeJsonIn,
     EtudeJsonOut,
+    EtudeListeOut,
     EtudeOut,
     IntervenantsConnus,
     TransactionHubSpotIn,
@@ -31,7 +32,14 @@ from app.schemas.etude import (
     TypeContrat,
 )
 from app.schemas.export import ExportEtudesJson
-from app.services import contexte_etude, creation_etude, etudes, etudes_json, export_json
+from app.services import (
+    contexte_etude,
+    creation_etude,
+    etudes,
+    etudes_json,
+    export_json,
+    incoherences,
+)
 
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
@@ -83,7 +91,7 @@ def lister_etudes(
     sens: Annotated[SensTri, Query(description="Sens du tri.")] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Paginated[EtudeOut]:
+) -> Paginated[EtudeListeOut]:
     lignes, total = etudes.lister(
         db,
         numero=numero,
@@ -102,8 +110,14 @@ def lister_etudes(
         limit=limit,
         offset=offset,
     )
-    return Paginated[EtudeOut](
-        items=[EtudeOut.model_validate(ligne) for ligne in lignes],
+    ouvertes = incoherences.ouvertes_par_etude(db, [ligne.id for ligne in lignes])
+    return Paginated[EtudeListeOut](
+        items=[
+            EtudeListeOut.model_validate(ligne).model_copy(
+                update={"incoherences_ouvertes": ouvertes.get(ligne.id, 0)}
+            )
+            for ligne in lignes
+        ],
         total=total,
         limit=limit,
         offset=offset,

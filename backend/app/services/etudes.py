@@ -25,7 +25,10 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
-from app.core.constants import INCOHERENCE_IDENTIFIANT_EN_DOUBLE
+from app.core.constants import (
+    INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_TRANSACTION_INTROUVABLE,
+)
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import HubSpotClient
@@ -385,8 +388,63 @@ def ecarts_etude(etude: Etude, objet: dict[str, Any]) -> list[Ecart]:
     )
 
 
+#: `raison` d'une transaction introuvable : HubSpot ne la connaît plus (`404`), ou la rend sous
+#: l'identifiant d'une autre, dans laquelle elle a été fusionnée.
+RAISON_SUPPRIMEE: Final[str] = "supprimee"
+RAISON_FUSIONNEE: Final[str] = "fusionnee"
+
+
+def constat_transaction_supprimee(etude: Etude) -> incoherences.Constat:
+    """`transaction_introuvable` d'une étude dont la transaction est lue en `404`."""
+    return incoherences.Constat(
+        nature=INCOHERENCE_TRANSACTION_INTROUVABLE,
+        etude_id=etude.id,
+        details={"numero": etude.numero, "raison": RAISON_SUPPRIMEE},
+    )
+
+
+def constat_transaction_introuvable(
+    etude: Etude, objet: dict[str, Any] | None
+) -> incoherences.Constat | None:
+    """`transaction_introuvable` si la transaction de l'étude ne la porte plus, sinon `None`.
+
+    `objet` : la transaction lue sous `etude.hubspot_deal_id`, ou `None` si HubSpot a répondu
+    `404` (supprimée, ou dans la corbeille). Une transaction fusionnée est rendue par HubSpot
+    sous l'identifiant de la survivante : l'étude désigne alors un identifiant mort.
+    """
+    if objet is None:
+        return constat_transaction_supprimee(etude)
+    survivante = str(objet.get("id") or etude.hubspot_deal_id)
+    if survivante == etude.hubspot_deal_id:
+        return None
+    return incoherences.Constat(
+        nature=INCOHERENCE_TRANSACTION_INTROUVABLE,
+        etude_id=etude.id,
+        details={
+            "numero": etude.numero,
+            "raison": RAISON_FUSIONNEE,
+            "hubspot_deal_id_survivant": survivante,
+        },
+    )
+
+
+def transaction_fusionnee(etude: Etude, constat: incoherences.Constat) -> AppError:
+    """Refus d'agir sur une étude dont la transaction a été fusionnée dans une autre."""
+    survivante = constat.details.get("hubspot_deal_id_survivant")
+    return not_found(
+        f"La transaction de l'étude {etude.numero} a été fusionnée dans la transaction "
+        f"{survivante} : rattachez l'étude depuis la carte HubSpot de celle-ci.",
+        hubspot_deal_id=etude.hubspot_deal_id,
+        hubspot_deal_id_survivant=survivante,
+    )
+
+
 def constats_etude(etude: Etude, objet: dict[str, Any]) -> list[incoherences.Constat]:
-    """Écarts de `ecarts_etude`, prêts à consigner."""
+    """Écarts de `ecarts_etude`, prêts à consigner — ou la seule transaction introuvable : le
+    nom d'une survivante ne dit rien de l'étude."""
+    introuvable = constat_transaction_introuvable(etude, objet)
+    if introuvable is not None:
+        return [introuvable]
     return [
         incoherences.Constat.depuis_ecart(ecart, etude_id=etude.id)
         for ecart in ecarts_etude(etude, objet)
@@ -447,6 +505,94 @@ async def transaction_revendique(client: HubSpotClient, etude: Etude) -> bool:
         return identifiant_transaction(objet).numero == etude.numero
     except AppError:
         return False
+
+
+@dataclass(frozen=True, slots=True)
+class BilanVerification:
+    """Bilan de `verifier_transactions`."""
+
+    etudes_verifiees: int
+    transactions_introuvables: int
+    #: Études dont la transaction n'a pas pu être lue (autre erreur qu'un `404`) : rien n'a été
+    #: ouvert ni levé pour elles.
+    etudes_non_verifiees: int
+
+
+def _toutes(db: Session) -> Sequence[Etude]:
+    return db.execute(select(Etude).order_by(Etude.id)).scalars().all()
+
+
+async def _existence(
+    client: HubSpotClient, etude: Etude
+) -> tuple[bool, incoherences.Constat | None]:
+    """`(vérifiée, constat)` pour une transaction absente de la lecture groupée."""
+    try:
+        objet: dict[str, Any] | None = await lire_transaction(client, etude.hubspot_deal_id)
+    except AppError as erreur:
+        if erreur.code != CODE_NOT_FOUND:
+            raise
+        objet = None
+    except IntegrationError:
+        return False, None
+    return True, constat_transaction_introuvable(etude, objet)
+
+
+def _consigner_existence(
+    db: Session, resultats: Sequence[tuple[str, incoherences.Constat | None]], request: Any
+) -> None:
+    for hubspot_deal_id, constat in resultats:
+        incoherences.synchroniser(
+            db,
+            hubspot_deal_id=hubspot_deal_id,
+            natures_verifiees=(INCOHERENCE_TRANSACTION_INTROUVABLE,),
+            constats=[] if constat is None else [constat],
+            request=request,
+        )
+
+
+async def verifier_transactions(
+    db: Session, *, hubspot: HubSpotClient | None = None, request: Any = None
+) -> BilanVerification:
+    """Vérifie que la transaction de **chaque** étude existe encore dans HubSpot (§5.1.1).
+
+    Une étude dont la transaction a été supprimée sans qu'aucune autre n'en reprenne
+    l'identifiant ne se signalait nulle part : sa carte a disparu avec la transaction, et rien
+    d'autre ne la relit. Cette vérification ouvre `transaction_introuvable` pour elle, et lève
+    celles dont la transaction est revenue (restaurée depuis la corbeille HubSpot).
+
+    Une lecture groupée écarte les transactions présentes ; chaque absente est confirmée à
+    l'unité, parce qu'une absence n'est pas une preuve. Une lecture ratée autrement qu'en `404`
+    laisse l'étude en l'état — « je ne sais pas » ne lève ni n'ouvre rien. Une panne de la
+    lecture groupée lève avant toute écriture.
+    """
+    liste = await run_in_threadpool(_toutes, db)
+    client = hubspot or HubSpotClient()
+    presentes = await client.transactions_presentes([etude.hubspot_deal_id for etude in liste])
+
+    resultats: list[tuple[str, incoherences.Constat | None]] = []
+    non_verifiees = 0
+    for etude in liste:
+        if etude.hubspot_deal_id in presentes:
+            resultats.append((etude.hubspot_deal_id, None))
+            continue
+        verifiee, constat = await _existence(client, etude)
+        if verifiee:
+            resultats.append((etude.hubspot_deal_id, constat))
+        else:
+            non_verifiees += 1
+
+    await run_in_threadpool(_consigner_existence, db, resultats, request)
+    introuvables = sum(1 for _, constat in resultats if constat is not None)
+    if introuvables:
+        logger.warning(
+            "études dont la transaction HubSpot est introuvable",
+            extra={"nb_etudes": introuvables},
+        )
+    return BilanVerification(
+        etudes_verifiees=len(resultats),
+        transactions_introuvables=introuvables,
+        etudes_non_verifiees=non_verifiees,
+    )
 
 
 def _doublon_sans_etude(

@@ -72,6 +72,8 @@ export type IntervenantConnu = S["IntervenantConnu"];
 export type Incoherence = S["IncoherenceOut"];
 export type ParamsIncoherences = Query<"lister_incoherences_api_v1_incoherences_get">;
 export type TriIncoherences = NonNullable<ParamsIncoherences["tri"]>;
+/** Bilan de « Vérifier les transactions » : études dont la transaction a disparu de HubSpot. */
+export type VerificationTransactions = S["VerificationTransactionsOut"];
 
 /* -- Documents ------------------------------------------------------------ */
 

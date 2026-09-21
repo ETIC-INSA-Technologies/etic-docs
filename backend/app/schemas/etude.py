@@ -53,6 +53,14 @@ class EtudeOut(BaseModel):
         return libelle(libelles.TYPES_CONTRAT, self.type_contrat)
 
 
+class EtudeListeOut(EtudeOut):
+    """Une ligne de la liste des études : l'étude et ce qui la signale dans la liste."""
+
+    #: Incohérences ouvertes rattachées à l'étude (`GET /incoherences?etude=`) — l'admin
+    #: les signale sans ouvrir chaque étude.
+    incoherences_ouvertes: int = 0
+
+
 class TransactionHubSpotIn(BaseModel):
     """Corps des actions qui portent sur une transaction HubSpot : création d'une étude (admin
     et carte), resynchronisation, alignement et rattachement depuis la carte.

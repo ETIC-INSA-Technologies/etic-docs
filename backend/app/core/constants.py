@@ -40,14 +40,17 @@ MOTIF_NUMERO_ETUDE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}(?:[1-9][0-9
 # `identifiant_en_double` : une transaction designe un identifiant deja pris par l'etude d'une
 # autre transaction. `numero_divergent` : la transaction d'une etude a ete renommee (MET-15).
 # `type_contradictoire` : le type de contrat de la transaction ne correspond plus a l'etude, ou
-# contredit la forme de son nom.
+# contredit la forme de son nom. `transaction_introuvable` : la transaction d'une etude a ete
+# supprimee de HubSpot ou fusionnee dans une autre — l'etude ne designe plus rien.
 INCOHERENCE_IDENTIFIANT_EN_DOUBLE: Final[str] = "identifiant_en_double"
 INCOHERENCE_NUMERO_DIVERGENT: Final[str] = "numero_divergent"
 INCOHERENCE_TYPE_CONTRADICTOIRE: Final[str] = "type_contradictoire"
+INCOHERENCE_TRANSACTION_INTROUVABLE: Final[str] = "transaction_introuvable"
 NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
+    INCOHERENCE_TRANSACTION_INTROUVABLE,
 )
 
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------

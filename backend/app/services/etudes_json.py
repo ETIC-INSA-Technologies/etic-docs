@@ -41,7 +41,8 @@ from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.errors import not_found
+from app.core.constants import INCOHERENCE_TRANSACTION_INTROUVABLE
+from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.core.horloge import en_utc
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.models import Etude, EtudeJson
@@ -457,6 +458,11 @@ async def resynchroniser(
     la transaction — puis l'erreur correspondante est levée. Aucune écriture n'a eu lieu avant ;
     c'est ce qui rend ce `commit` anticipé sûr (`incoherences.consigner_avant_refus`).
 
+    Une transaction **introuvable** — `404`, ou fusionnée dans une autre — est consignée de même
+    (`transaction_introuvable`), sans rien conclure des autres natures, puis refusée. Quand
+    l'appelant fournit `transaction`, il a pu écrire avant : rien n'est alors validé, le refus
+    annule tout.
+
     `transaction` évite de relire une transaction que l'appelant vient de lire (création).
     `natures_levees` : natures que l'appelant a vérifiées sans écart (la création : plus de
     doublon), levées avec celles de la resynchronisation, en une seule lecture des incohérences
@@ -482,8 +488,15 @@ async def resynchroniser(
         objet = (
             transaction
             if transaction is not None
-            else await etudes.lire_transaction(client, etude.hubspot_deal_id)
+            else await _lire_ou_consigner(db, client, etude=etude, request=request)
         )
+        introuvable = etudes.constat_transaction_introuvable(etude, objet)
+        if introuvable is not None:
+            if transaction is None:
+                await run_in_threadpool(
+                    _consigner_introuvable, db, etude=etude, constat=introuvable, request=request
+                )
+            raise etudes.transaction_fusionnee(etude, introuvable)
         ecarts = etudes.ecarts_etude(etude, objet)
         if ecarts:
             await run_in_threadpool(
@@ -519,6 +532,40 @@ async def resynchroniser(
         principal=principal,
         request=request,
     )
+
+
+def _consigner_introuvable(
+    db: Session, *, etude: Etude, constat: incoherences.Constat, request: Any
+) -> None:
+    incoherences.consigner_avant_refus(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=(INCOHERENCE_TRANSACTION_INTROUVABLE,),
+        constats=[constat],
+        request=request,
+    )
+    logger.warning(
+        "resynchronisation refusée : transaction introuvable dans HubSpot",
+        extra={"etude_id": etude.id, "raison": constat.details.get("raison")},
+    )
+
+
+async def _lire_ou_consigner(
+    db: Session, client: HubSpotClient, *, etude: Etude, request: Any
+) -> dict[str, Any]:
+    """Transaction de l'étude ; un `404` est consigné en `transaction_introuvable`, puis levé."""
+    try:
+        return await etudes.lire_transaction(client, etude.hubspot_deal_id)
+    except AppError as erreur:
+        if erreur.code == CODE_NOT_FOUND:
+            await run_in_threadpool(
+                _consigner_introuvable,
+                db,
+                etude=etude,
+                constat=etudes.constat_transaction_supprimee(etude),
+                request=request,
+            )
+        raise
 
 
 def _ecrire_resynchronisation(

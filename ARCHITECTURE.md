@@ -55,7 +55,7 @@ phasage (PHA-06) et les taux de rétribution de la génération de la PC (GEN-08
 | `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — blocs de provenance HubSpot (cahier §5.4) : bloc Personnes, identité, blocs `transaction` et `dates` ; blocs phasage et rétribution au Lot 2 (PHA-06, GEN-08) |
 | `services/documents.py` — import (ADM-02) | **Réel + testé** — statut à l'import par défaut lu dans un **paramètre** ; choix obligatoire au Lot 2 (cahier §8.2) |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
-| `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation ; aucune correction dans ETIC Docs |
+| `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation, vérification de l'existence de toutes les transactions ; aucune correction dans ETIC Docs |
 | Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran |
 
 ### 1.1 Convention de marquage
@@ -625,6 +625,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
 | `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
+| `POST /api/v1/incoherences/verifier` | `manage` | §5.1.1 — relit la transaction de chaque étude : ouvre ou lève `transaction_introuvable` |
 | `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` | `manage` | ADM-05, MET-06/07 |
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
