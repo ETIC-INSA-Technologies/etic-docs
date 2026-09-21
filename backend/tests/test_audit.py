@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.services import audit
 from tests.aides import evenements_audit, modules_applicatifs, source
-from tests.conftest import CHEMIN_CARTE_CONTEXTE
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, USER_ID_CARTE
 
 #: Méthodes qu'un journal append-only peut exposer.
 METHODES_LECTURE = {"GET", "HEAD", "OPTIONS"}
@@ -154,15 +154,11 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
     type_document = make_type_document(code="CE")
     sources_externes()
 
-    # 1. Liage de compte (AUTH-04) : une requête de carte signée, portant un e-mail qui
-    # concorde avec l'annuaire, crée la liaison sans aucune interaction.
-    annuaire_route(par_email=[{"id": "M-1", "email": "camille@etic-insa.com"}])
+    # 1. Liage de compte (AUTH-04) : une requête de carte signée, dont le `userId` est inscrit
+    # comme `hubspot_id` sur une fiche de l'annuaire, crée la liaison sans aucune interaction.
+    annuaire_route(par_hubspot_id=[{"id": "M-1", "hubspot_id": USER_ID_CARTE}])
     droits_carte("M-1", permissions=("eticdocs.read", "eticdocs.manage"))
-    carte = requete_carte(
-        CHEMIN_CARTE_CONTEXTE,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        userEmail="camille@etic-insa.com",
-    )
+    carte = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
     assert carte.status_code == 200, carte.text
 
     # 2. Modification du référentiel des types (ADM-03).

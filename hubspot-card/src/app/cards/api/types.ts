@@ -49,6 +49,7 @@ export const CODE_VALIDATION_ERROR = 'validation_error';
 export const CODE_JSON_SCHEMA_INVALID = 'json_schema_invalid';
 export const CODE_INVALID_STATUS_TRANSITION = 'invalid_status_transition';
 export const CODE_PAYLOAD_TOO_LARGE = 'payload_too_large';
+export const CODE_RATE_LIMITED = 'rate_limited';
 export const CODE_INTERNAL_ERROR = 'internal_error';
 /** Code local : la reponse n'a pas pu etre lue (reseau, JSON invalide, proxy HubSpot). */
 export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';

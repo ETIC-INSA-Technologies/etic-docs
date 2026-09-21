@@ -352,6 +352,49 @@ async def test_introspections_concurrentes_partagent_un_appel(route_introspect) 
     assert route_introspect.call_count == 1
 
 
+async def test_annulation_de_l_initiateur_n_echoue_pas_les_autres(route_introspect) -> None:
+    """L'appel partagé survit à l'abandon de la requête qui l'a lancé (audit S8)."""
+    liberer = asyncio.Event()
+
+    async def reponse_retenue(_requete):
+        await liberer.wait()
+        return httpx.Response(200, json=_introspection())
+
+    route_introspect.mock(side_effect=reponse_retenue)
+    client = EticMembersClient()
+
+    initiateur = asyncio.create_task(client.introspecter("meme-jeton"))
+    await asyncio.sleep(0.01)  # l'appel amont est parti, porté par l'initiateur
+    second = asyncio.create_task(client.introspecter("meme-jeton"))
+    await asyncio.sleep(0.01)
+
+    initiateur.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await initiateur
+    liberer.set()
+
+    assert (await asyncio.wait_for(second, timeout=5)).active is True
+    assert route_introspect.call_count == 1
+
+
+async def test_erreur_amont_rendue_a_tous_les_appelants(route_introspect) -> None:
+    async def panne_lente(_requete):
+        await asyncio.sleep(0.05)
+        return httpx.Response(
+            400, json={"error": {"code": "invalid_request", "message": "requête invalide"}}
+        )
+
+    route_introspect.mock(side_effect=panne_lente)
+    client = EticMembersClient()
+
+    resultats = await asyncio.gather(
+        *(client.introspecter("meme-jeton") for _ in range(3)), return_exceptions=True
+    )
+
+    assert all(isinstance(r, AppError) for r in resultats)
+    assert route_introspect.call_count == 1
+
+
 async def test_client_http_partage_reutilise() -> None:
     assert base.client_http_partage("https://members.test") is base.client_http_partage(
         "https://members.test"

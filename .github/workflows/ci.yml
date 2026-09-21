@@ -365,7 +365,7 @@ jobs:
   # ---------------------------------------------------------------------------
   # 6. Images Docker — les Dockerfile sont construits, pas seulement relus
   # ---------------------------------------------------------------------------
-  # Les cinq jobs ci-dessus valident le CODE, jamais les IMAGES : ils installent
+  # Les six jobs ci-dessus valident le CODE, jamais les IMAGES : ils installent
   # Python et Node via `setup-python` / `setup-node`, aux versions figées par
   # PYTHON_VERSION et NODE_VERSION, et ne lancent aucun `docker build`. Un
   # `FROM` cassé, une dépendance système absente de la nouvelle image de base,

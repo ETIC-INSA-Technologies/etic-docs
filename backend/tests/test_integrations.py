@@ -663,12 +663,12 @@ async def test_un_refus_de_configuration_de_l_annuaire_est_journalise_precisemen
         caplog.at_level("ERROR", logger="app.integrations.annuaire"),
         pytest.raises(IntegrationError) as capture,
     ):
-        await annuaire.chercher_par_email("clara.dupont@etic-insa.com")
+        await annuaire.chercher_par_hubspot_id("98765")
 
     (ligne,) = [r for r in caplog.records if r.getMessage() == "annuaire.refus_de_configuration"]
     assert "scope annuaire manquant" in ligne.detail
     assert ligne.detail == capture.value.message
-    assert "clara" not in ligne.detail
+    assert "98765" not in ligne.detail
 
 
 def test_nfr06_une_integration_error_non_traduite_sort_en_502(

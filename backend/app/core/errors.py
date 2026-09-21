@@ -48,6 +48,9 @@ CODE_INTERNAL_ERROR: Final[str] = "internal_error"
 CODE_INVALID_REQUEST: Final[str] = "invalid_request"
 # 413 — leve par la limite de taille du corps (`main.py`).
 CODE_PAYLOAD_TOO_LARGE: Final[str] = "payload_too_large"
+# 429 — emis par le limiteur de debit (`core/limitation_debit.py`), avec `Retry-After` et
+# `details.retry_after_seconds`. Meme code et meme forme qu'ETIC Members.
+CODE_RATE_LIMITED: Final[str] = "rate_limited"
 
 # Metier
 CODE_NOT_IMPLEMENTED: Final[str] = "not_implemented"  # 501 — stub §1.1
@@ -203,9 +206,9 @@ def reponse_erreur(
 ) -> JSONResponse:
     """Reponse d'erreur prete a emettre.
 
-    Publique car les middlewares ASGI purs (limite de taille du corps) sont **en dehors** de la
-    pile de handlers d'exception de Starlette : ils doivent produire l'enveloppe eux-memes,
-    et surement pas la reecrire a la main.
+    Publique car les middlewares ASGI purs (limite de taille du corps, limiteur de debit) sont
+    **en dehors** de la pile de handlers d'exception de Starlette : ils doivent produire
+    l'enveloppe eux-memes, et surement pas la reecrire a la main.
     """
     return JSONResponse(
         status_code=http_status,

@@ -5,19 +5,29 @@ Schéma : `DATABASE.md` §4.6 (`liaisons_compte`). Trois chemins, dans cet ordre
 1. **Liaison connue** — la requête est attribuée au membre. Aucun re-liage n'est jamais demandé
    (AUTH-05).
 2. **Rapprochement automatique** (AUTH-04) — à la *première* requête d'un utilisateur HubSpot
-   inconnu, l'annuaire ETIC Members est interrogé par `hubspot_id` puis par e-mail exact, via
+   inconnu, l'annuaire ETIC Members est interrogé par `hubspot_id`, via
    `integrations/annuaire.py::AnnuaireClient` — **seul module de l'annuaire**
    (`ARCHITECTURE.md` §6). En cas de correspondance, la liaison est créée et persistée **sans
-   aucune action de l'utilisateur** ; sa `methode` dit le critère qui l'a établie —
-   `rapprochement_hubspot_id` ou `rapprochement_email` —, repris dans l'audit
-   (`details.critere`). Elle est validée **dans sa propre transaction** : un refus de la
-   requête (droits, statut) ne l'annule pas.
+   aucune action de l'utilisateur** (`methode="rapprochement_hubspot_id"`, `details.critere`
+   dans l'audit). Elle est validée **dans sa propre transaction** : un refus de la requête
+   (droits, statut) ne l'annule pas.
 3. **Liage explicite** (AUTH-05) — à défaut, `account_link_required` (401) : la carte ouvre le
    SSO dans un onglet, et le « Lier » de la page de confirmation appelle `lier_par_sso`
    (`methode="sso"`, `services/liaisons_compte.py`).
 
-**RGPD (NFR-05)** : l'e-mail n'est **jamais persisté** ici — ni en colonne, ni dans l'audit, ni
-dans un log ; il ne sert que transitoirement au rapprochement. (Le liage explicite le garde
+**Pourquoi `hubspot_id` et jamais l'e-mail** : le `hubspot_id` d'une fiche ETIC Members y est
+inscrit par ETIC Docs lui-même, avec le jeton du membre, au terme d'un liage SSO
+(`services/liaisons_compte.py::inscrire_liage_chez_etic_members`) — ou par un administrateur
+d'ETIC Members. C'est une correspondance **attestée**. Le `userEmail` signé par HubSpot, lui,
+prouve que HubSpot a envoyé la valeur, pas que l'utilisateur possède la boîte : un
+super-administrateur du portail peut créer un utilisateur à l'adresse d'un membre. Lier sur
+l'e-mail, sans action ni notification du membre, ferait d'un administrateur du CRM le détenteur
+des droits de ce membre dans ETIC Docs. Un utilisateur que seul l'e-mail désignerait passe donc
+par le liage explicite, qui exige la connexion du membre et sa confirmation. La valeur
+`rapprochement_email` de `liaisons_compte.methode` ne subsiste que pour les liaisons antérieures
+(`DATABASE.md` §4.6).
+
+**RGPD (NFR-05)** : l'e-mail HubSpot n'est ni lu ni persisté ici. (Le liage explicite le garde
 quelques minutes dans `jetons_liage`, pour sa page de confirmation : `auth/liage_carte.py`.)
 Les permissions ne sont jamais stockées : elles sont résolues auprès d'ETIC Members à chaque
 requête.
@@ -49,17 +59,14 @@ from app.services.audit import enregistrer as enregistrer_audit
 
 logger = logging.getLogger(__name__)
 
-#: Valeurs autorisées par le `CHECK` de `liaisons_compte.methode` (`DATABASE.md` §4.6,
-#: `models/liaison_compte.py::METHODES_LIAISON`).
-METHODE_RAPPROCHEMENT_EMAIL: Final = "rapprochement_email"
+#: Valeurs écrites dans `liaisons_compte.methode` (`DATABASE.md` §4.6,
+#: `models/liaison_compte.py::METHODES_LIAISON`). `rapprochement_email`, admis par le `CHECK`,
+#: n'est plus jamais écrit : il ne qualifie que des liaisons antérieures.
 METHODE_RAPPROCHEMENT_HUBSPOT_ID: Final = "rapprochement_hubspot_id"
 METHODE_SSO: Final = "sso"
 
-#: Critère de rapprochement (`_chercher_membre`) → méthode enregistrée sur la liaison.
-METHODE_PAR_CRITERE: Final[dict[str, str]] = {
-    "hubspot_id": METHODE_RAPPROCHEMENT_HUBSPOT_ID,
-    "email": METHODE_RAPPROCHEMENT_EMAIL,
-}
+#: Seul critère du rapprochement automatique (`_chercher_membre`), repris dans l'audit.
+CRITERE_HUBSPOT_ID: Final = "hubspot_id"
 
 MESSAGE_LIAGE_REQUIS: Final = (
     "Aucun compte ETIC Members n'est associé à votre utilisateur HubSpot. "
@@ -109,8 +116,8 @@ def _creer(
         action=ACTION_COMPTE_LIAGE,
         cible_type=CIBLE_LIAISON_COMPTE,
         cible_id=str(liaison.id),
-        # `critere` documente *comment* la correspondance a été établie ; l'e-mail utilisé
-        # n'y figure jamais (NFR-05).
+        # `critere` documente *comment* la correspondance a été établie ; aucune donnée de
+        # contact n'y figure (NFR-05).
         details={
             "methode": methode,
             "critere": critere,
@@ -135,43 +142,37 @@ def erreur_liage_requis(hubspot_user_id: str) -> AppError:
     )
 
 
-async def _chercher_membre(
-    annuaire: AnnuaireClient, *, hubspot_user_id: str, email: str | None
-) -> tuple[str, str] | None:
-    """Cherche le membre correspondant et rend `(membre_id, critère)`, ou `None`.
+async def _chercher_membre(annuaire: AnnuaireClient, *, hubspot_user_id: str) -> str | None:
+    """Identifiant du membre dont la fiche porte ce `hubspot_id`, ou `None`.
 
-    Ordre volontaire : `hubspot_id` d'abord — correspondance exacte, sans lecture de donnée de
-    contact et donc **sans le scope `eticmembers.directory.contact`** (NFR-03, NFR-05) —, puis
-    l'e-mail. Aucun repli permissif : `AnnuaireClient` ne rend une correspondance que si elle
-    est **unique et stricte**, et l'e-mail n'est ni journalisé ni persisté (NFR-05).
+    **Seul critère** du rapprochement silencieux : correspondance attestée, lue sans donnée de
+    contact et donc sans le scope `eticmembers.directory.contact` (NFR-03, NFR-05). Aucun
+    repli, et en particulier **pas sur l'e-mail** (docstring du module) : sans `hubspot_id`
+    connu, c'est au membre de se lier. `AnnuaireClient` ne rend une correspondance que si elle
+    est **unique**.
     """
     membre = await annuaire.chercher_par_hubspot_id(hubspot_user_id)
-    critere = "hubspot_id"
-    if membre is None and email:
-        # Second appel **seulement** si le premier n'a rien donné : la recherche par e-mail
-        # coûte un scope supplémentaire et laisse une trace côté ETIC Members.
-        membre = await annuaire.chercher_par_email(email)
-        critere = "email"
     if membre is None:
         return None
 
     membre_id = str(membre.get("id") or "").strip()
     if not membre_id:
         # Réponse hors contrat : on ne devine pas d'identité (`DIRECTORY_API.md` §2).
-        logger.warning("membre d'annuaire sans identifiant ignoré", extra={"critere": critere})
+        logger.warning(
+            "membre d'annuaire sans identifiant ignoré", extra={"critere": CRITERE_HUBSPOT_ID}
+        )
         return None
-    return membre_id, critere
+    return membre_id
 
 
 async def rapprocher_automatiquement(
     db: Session,
     *,
     hubspot_user_id: str,
-    email: str | None = None,
     request: Request | None = None,
     annuaire: AnnuaireClient | None = None,
 ) -> LiaisonCompte | None:
-    """Rapprochement automatique par annuaire (AUTH-04), ou `None` si aucun membre ne colle.
+    """Rapprochement automatique par `hubspot_id` (AUTH-04), ou `None` si aucun membre ne colle.
 
     L'annuaire est celui d'`integrations/annuaire.py` — **seul module de l'annuaire**
     (`ARCHITECTURE.md` §6). Un `annuaire` passé par l'appelant (tests) est utilisé tel quel.
@@ -181,21 +182,19 @@ async def rapprocher_automatiquement(
     confondre, sans quoi une panne d'ETIC Members se lirait comme un compte inconnu.
     """
     try:
-        trouve = await _chercher_membre(
-            annuaire or AnnuaireClient(), hubspot_user_id=hubspot_user_id, email=email
+        membre_id = await _chercher_membre(
+            annuaire or AnnuaireClient(), hubspot_user_id=hubspot_user_id
         )
     except IntegrationError as exc:
         raise traduire_en_app_error(exc) from exc
 
-    if trouve is None:
+    if membre_id is None:
         return None
-    membre_id, critere = trouve
 
     if not await run_in_threadpool(
         _persister_rapprochement,
         hubspot_user_id=hubspot_user_id,
         membre_id=membre_id,
-        critere=critere,
         request=request,
     ):
         return None
@@ -204,7 +203,7 @@ async def rapprocher_automatiquement(
 
 
 def _persister_rapprochement(
-    *, hubspot_user_id: str, membre_id: str, critere: str, request: Request | None
+    *, hubspot_user_id: str, membre_id: str, request: Request | None
 ) -> bool:
     """Écrit la liaison rapprochée et son audit **dans leur propre transaction** ; `False` si
     le membre est déjà lié ailleurs.
@@ -212,8 +211,8 @@ def _persister_rapprochement(
     Pourquoi pas la transaction de la requête, comme toute mutation (`services/__init__.py`) :
     le rapprochement est un fait établi par l'annuaire, pas un effet de la requête qui l'a
     déclenché. Validé avec elle, il disparaissait dans le rollback d'un `403` (membre sans
-    `read`, `disabled`, `alumni`) — et l'annuaire était réinterrogé, e-mail compris, à chaque
-    ouverture de la carte. Même choix, pour la même raison, que
+    `read`, `disabled`, `alumni`) — et l'annuaire était réinterrogé à chaque ouverture de la
+    carte. Même choix, pour la même raison, que
     `session.py::enregistrer_rafraichissement`. La liaison et son entrée d'audit restent
     **ensemble** : jamais l'une sans l'autre.
 
@@ -237,8 +236,8 @@ def _persister_rapprochement(
                 db_liage,
                 hubspot_user_id=hubspot_user_id,
                 membre_id=membre_id,
-                methode=METHODE_PAR_CRITERE[critere],
-                critere=critere,
+                methode=METHODE_RAPPROCHEMENT_HUBSPOT_ID,
+                critere=CRITERE_HUBSPOT_ID,
                 request=request,
             )
     except IntegrityError:
@@ -253,21 +252,21 @@ async def resoudre_liaison(
     db: Session,
     *,
     hubspot_user_id: str,
-    email: str | None = None,
     request: Request | None = None,
     annuaire: AnnuaireClient | None = None,
 ) -> LiaisonCompte:
     """Résout l'identité d'une requête de carte (AUTH-04 à AUTH-06).
 
     Lève `account_link_required` (401) si aucune liaison n'existe et qu'aucun rapprochement
-    automatique n'aboutit.
+    par `hubspot_id` n'aboutit — y compris quand l'e-mail HubSpot désignerait un membre : ce cas
+    passe par le liage explicite (AUTH-05), jamais par une liaison silencieuse.
     """
     liaison = await run_in_threadpool(liaison_existante, db, hubspot_user_id)
     if liaison is not None:
         return liaison
 
     liaison = await rapprocher_automatiquement(
-        db, hubspot_user_id=hubspot_user_id, email=email, request=request, annuaire=annuaire
+        db, hubspot_user_id=hubspot_user_id, request=request, annuaire=annuaire
     )
     if liaison is not None:
         return liaison

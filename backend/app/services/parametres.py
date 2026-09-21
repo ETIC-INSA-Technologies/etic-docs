@@ -108,7 +108,12 @@ def chercher(db: Session, cle: str) -> Parametre | None:
 
 
 def obtenir(db: Session, cle: str) -> Parametre:
-    """Paramètre par clé, ou 404 explicite."""
+    """Paramètre par clé, ou 404 explicite.
+
+    TODO(Lot 2 — INT-09, §6.6) : sans appelant dans l'application (la route et le code métier
+    passent par `chercher` et `valeur`). Réservée aux paramètres obligatoires du Lot 2 : sans
+    clé API Claude configurée, l'analyse du phasage est refusée explicitement.
+    """
     parametre = chercher(db, cle)
     if parametre is None:
         raise not_found("Paramètre introuvable.", cle=cle)

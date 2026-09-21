@@ -71,7 +71,7 @@ etic-docs/
 ├── hubspot-card/   Projet développeur HubSpot — UI Extension React (fiche Transaction)
 ├── docs/           Références externes non modifiées — etic-members/ · etic-data/
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
-└── .github/             CI — six jobs bloquants (workflows/ci.yml, scripts/)
+└── .github/             CI — sept jobs bloquants (workflows/ci.yml, scripts/)
 ```
 
 ---
@@ -305,7 +305,7 @@ cd frontend && npx oxlint && npm test && npm run build
 pip-audit --strict && (cd frontend && npm audit --audit-level=high)
 ```
 
-**La CI a six jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
+**La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
 qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :
 
 | Contrôle (nom exact) | Ce qu'il vérifie |
@@ -653,7 +653,7 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 1 | Déclarer l'application satellite `eticdocs` | Admin ETIC Members → Applications (`eticmembers.access.manage`) | `ETIC_APP_CODE`, `ETIC_APP_SECRET` **(affiché une seule fois)** |
 | 2 | Activer le SSO et déclarer la `redirect_uri` **`https://docs.etic-insa.com/api/v1/auth/callback`** — c'est exactement `{ADMIN_BASE_URL}/api/v1/auth/callback`, la valeur construite par `app/api/v1/auth.py` | Idem — comparaison **octet pour octet**, HTTPS obligatoire, ni slash final, ni query, ni fragment | Flux SSO fonctionnel |
 | 3 | Créer les permissions `eticdocs.read`, `eticdocs.write` et `eticdocs.manage` et les attribuer — cumulatives, un seul niveau par groupe suffit : `read` aux membres qui consultent, `write` aux chargés et responsables commerciaux, `manage` au DSI seul (seul droit qui ouvre l'admin) | Admin ETIC Members | AUTH-02, AUTH-08 |
-| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis tant que le repli par email est dans le code**, `INTEGRATIONS.md` §2.4), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06 |
+| 4 | Rattacher les scopes `eticmembers.directory.read` (`eticmembers.directory.contact` n'est **plus** requis depuis le retrait du repli par email, `INTEGRATIONS.md` §2.4), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06 |
 | 5 | Créer le projet développeur et l'**app privée** HubSpot, avec les **scopes de lecture seule** listés dans `INTEGRATIONS.md` §1.2 | Compte développeur HubSpot | `HUBSPOT_PRIVATE_APP_TOKEN`, `HUBSPOT_APP_SECRET` |
 | 6 | ~~**Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature~~ — **établi** (2026-09-06) : query string signée (`userId`, `portalId`, `userEmail`) | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
 | 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |

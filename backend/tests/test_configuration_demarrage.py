@@ -26,6 +26,7 @@ PROD_VALIDE: dict[str, str] = {
     "ETIC_APP_SECRET": "secret-application-reel",
     "HUBSPOT_APP_SECRET": "secret-hubspot-reel",
     "HUBSPOT_PRIVATE_APP_TOKEN": "pat-reel",
+    "HUBSPOT_PORTAL_ID": "8632125",
     "GOOGLE_SERVICE_ACCOUNT_JSON": '{"type": "service_account"}',
     "GOOGLE_SHARED_DRIVE_ID": "DRIVE-ETIC",
     "ADMIN_BASE_URL": "https://docs.etic-insa.com",
@@ -61,6 +62,12 @@ def test_nfr02_une_configuration_de_production_complete_demarre(
         pytest.param({"SESSION_SECRET": "court"}, "SESSION_SECRET", id="secret_trop_court"),
         pytest.param({"HUBSPOT_APP_SECRET": ""}, "HUBSPOT_APP_SECRET", id="signature_carte"),
         pytest.param({"ETIC_APP_SECRET": ""}, "ETIC_APP_SECRET", id="identifiants_application"),
+        pytest.param({"HUBSPOT_PORTAL_ID": ""}, "HUBSPOT_PORTAL_ID", id="portail_absent"),
+        pytest.param(
+            {"HUBSPOT_PORTAL_ID": "CHANGEME_HUBSPOT_PORTAL_ID"},
+            "HUBSPOT_PORTAL_ID",
+            id="portail_placeholder",
+        ),
         pytest.param(
             {"DATABASE_URL": "sqlite:///./eticdocs.db"}, "DATABASE_URL", id="sqlite_hors_dev"
         ),
@@ -138,5 +145,32 @@ def test_nfr01_mode_mock_refuse_hors_developpement(
 def test_nfr01_mode_mock_admis_en_developpement(monkeypatch: pytest.MonkeyPatch) -> None:
     """NFR-01 : en `dev`, le mode `mock` reste disponible (tests, vérification locale)."""
     _appliquer(monkeypatch, APP_ENV="dev", AUTH_MODE="mock", CORS_ORIGINS="http://localhost:5173")
+
+    check_startup_configuration(get_settings())
+
+
+def test_auth03_portail_hubspot_exige_en_staging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AUTH-03 : `staging` n'est pas `dev` — une recette sans portail attendu accepterait la
+    carte de n'importe quel portail où l'app serait installée."""
+    _appliquer(monkeypatch, APP_ENV="staging", HUBSPOT_PORTAL_ID="")
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "HUBSPOT_PORTAL_ID" in str(capture.value)
+
+
+def test_auth03_portail_hubspot_facultatif_en_developpement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En `dev`, l'absence du portail ne bloque pas le démarrage : la carte, elle, échoue
+    bruyamment à la première requête (`hubspot_signature._verifier_portail`)."""
+    _appliquer(
+        monkeypatch,
+        APP_ENV="dev",
+        AUTH_MODE="mock",
+        CORS_ORIGINS="http://localhost:5173",
+        HUBSPOT_PORTAL_ID="",
+    )
 
     check_startup_configuration(get_settings())

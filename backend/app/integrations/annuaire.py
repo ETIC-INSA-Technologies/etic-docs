@@ -14,9 +14,8 @@ journalisé (NFR-08). Lecture seule : l'annuaire n'expose aucune écriture.
 - `eticmembers.directory.read` — socle : `id`, `first_name`, `last_name`, `display_name`,
   `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year`, `slack_id`,
   `hubspot_id`. C'est tout ce qu'exige AUTH-07 (dirigeants) et le lookup inverse `hubspot_id`.
-- `eticmembers.directory.contact` — `email`, `phone`. Nécessaire au **seul** rapprochement par
-  email d'AUTH-04. Le contact reste **opt-in** : sans `fields=` explicite, l'API ne sert jamais
-  ces champs, même scope détenu (§2 du contrat).
+- `eticmembers.directory.contact` — `email`, `phone`. **Non requis** : aucune méthode ne lit de
+  donnée de contact, l'email n'étant plus un critère de rapprochement (AUTH-04).
 
 **Minimisation (NFR-05, §4 « bonnes pratiques »)** : chaque méthode demande le minimum de champs
 via `fields=`. Moins de données transférées, moins de scope requis, moins de traces dans l'audit
@@ -69,9 +68,6 @@ CHAMPS_OFFICIERS: Final[tuple[str, ...]] = (
 
 #: Champs du rapprochement AUTH-04 par identifiant HubSpot — scope `directory.read` seul.
 CHAMPS_RAPPROCHEMENT: Final[tuple[str, ...]] = ("id", "first_name", "last_name", "hubspot_id")
-
-#: Champs du rapprochement AUTH-04 par email — exige le scope `directory.contact`.
-CHAMPS_RAPPROCHEMENT_EMAIL: Final[tuple[str, ...]] = ("id", "email")
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,36 +241,13 @@ class AnnuaireClient:
     async def chercher_par_hubspot_id(self, hubspot_id: str) -> dict[str, Any] | None:
         """Lookup inverse par identifiant HubSpot (AUTH-04) — **sans** scope contact.
 
-        À privilégier sur la recherche par email : c'est une correspondance exacte, elle ne lit
-        aucune donnée de contact et elle est insensible aux emails discordants (§14.2).
+        Seul critère de rapprochement : c'est une correspondance exacte, elle ne lit aucune donnée
+        de contact et elle est insensible aux emails discordants (§14.2).
         """
         page = await self.membres(
             champs=CHAMPS_RAPPROCHEMENT, hubspot_id=hubspot_id, status="all", limit=2
         )
         return page.items[0] if len(page.items) == 1 else None
-
-    async def chercher_par_email(self, email: str) -> dict[str, Any] | None:
-        """Rapprochement par email (AUTH-04) — exige le scope `eticmembers.directory.contact`.
-
-        `search` est une recherche **textuelle** (et ne couvre l'email qu'avec le scope contact) :
-        on re-vérifie donc l'égalité stricte côté satellite. Rapprocher sur une correspondance
-        approximative lierait un compte HubSpot au mauvais membre.
-
-        L'email n'est **jamais persisté** par ETIC Docs : il ne sert qu'à cette résolution
-        (`ARCHITECTURE.md` §10, NFR-05).
-        """
-        cible = email.strip().lower()
-        if not cible:
-            return None
-        page = await self.membres(
-            champs=CHAMPS_RAPPROCHEMENT_EMAIL, search=cible, status="all", limit=10
-        )
-        correspondances = [
-            membre
-            for membre in page.items
-            if str(membre.get("email") or "").strip().lower() == cible
-        ]
-        return correspondances[0] if len(correspondances) == 1 else None
 
     # ------------------------------------------------------------------ interne
 

@@ -102,7 +102,11 @@ def roles_metier() -> tuple[str, ...]:
 
 
 def noms_internes_hubspot() -> tuple[str, ...]:
-    """Noms internes des libellés d'association attendus côté HubSpot."""
+    """Noms internes des libellés d'association attendus côté HubSpot.
+
+    TODO(Lot 2 — INT-01, §6.1) : sans appelant dans l'application. Réservée à la lecture des
+    associations et de leurs libellés pour le phasage (PHA-04) et la génération (GEN-07).
+    """
     return tuple(_ROLE_VERS_NOM_INTERNE.values())
 
 
@@ -110,6 +114,9 @@ def nom_interne_hubspot(role_metier: str) -> str:
     """Rôle métier → nom interne du libellé d'association HubSpot (MET-03).
 
     Exemple : `nom_interne_hubspot("signataire")` → `"signataire_decideur"`.
+
+    TODO(Lot 2 — PHA-04, §5.6) : sans appelant dans l'application. Réservée à la résolution des
+    contacts par rôle — intervenants rapprochés sous le libellé « Intervenant.e ».
     """
     try:
         return _ROLE_VERS_NOM_INTERNE[role_metier]

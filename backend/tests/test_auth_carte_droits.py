@@ -19,7 +19,7 @@ import respx
 from sqlalchemy.orm import Session
 
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
-from tests import HOTE_ETIC_MEMBERS
+from tests import HOTE_ETIC_MEMBERS, PORTAIL_HUBSPOT
 from tests.aides import chemin_avec_params, erreur, evenements_audit
 from tests.conftest import CHEMIN_AUTHZ, CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
@@ -343,7 +343,7 @@ def test_auth03_identite_hubspot_fournie_par_le_client_est_rejetee(
     make_etude(hubspot_deal_id="DEAL-0421")
 
     # HubSpot renseigne toujours `portalId` ; c'est `userId` qui est ici la valeur convoitée.
-    chemin_signe = chemin_avec_params(CHEMIN_CARTE_RESYNC, portalId="42")
+    chemin_signe = chemin_avec_params(CHEMIN_CARTE_RESYNC, portalId=PORTAIL_HUBSPOT)
 
     if emplacement == "corps":
         # `userId` absent de l'URI signée, glissé dans le corps : la requête est parfaitement

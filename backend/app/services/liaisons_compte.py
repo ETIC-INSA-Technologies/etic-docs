@@ -127,8 +127,8 @@ async def inscrire_liage_chez_etic_members(
     """Cinquième temps : inscrire `hubspot_id` sur la fiche du membre (`PATCH /me`, §3.10).
 
     Sans cette écriture, l'annuaire d'ETIC Members n'apprend jamais le lien, et le rapprochement
-    par `hubspot_id` (`auth/liaison.py`) ne trouve que les fiches saisies à la main — d'où le
-    repli par e-mail et son scope `eticmembers.directory.contact`.
+    par `hubspot_id` (`auth/liaison.py`) — seul rapprochement silencieux — ne trouve que les
+    fiches saisies à la main.
 
     **Au mieux, jamais bloquant** : la liaison locale est déjà écrite et reste valable. Chaque
     refus est journalisé pour qu'un administrateur tranche — `409` (le membre porte déjà une

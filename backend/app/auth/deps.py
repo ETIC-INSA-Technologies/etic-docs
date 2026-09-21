@@ -433,8 +433,9 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     Séquence, dans cet ordre strict :
     1. vérification de la **signature v3** — avant tout traitement métier (NFR-01) ;
     2. extraction de l'identité HubSpot par le point unique du module de signature ;
-    3. résolution de la liaison : liaison connue, sinon rapprochement automatique (AUTH-04),
-       sinon `account_link_required` (401) et la carte propose le liage SSO (AUTH-05) ;
+    3. résolution de la liaison : liaison connue, sinon rapprochement automatique par
+       `hubspot_id` (AUTH-04), sinon `account_link_required` (401) et la carte propose le liage
+       SSO (AUTH-05) — y compris quand l'e-mail HubSpot désignerait un membre ;
     4. résolution des droits du **compte ETIC Members lié** (AUTH-06).
 
     Le refus `account_link_required` porte le lien de liage (`details.url_liage`) : la carte
@@ -452,7 +453,6 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
             liaison = await resoudre_liaison(
                 db,
                 hubspot_user_id=identite.hubspot_user_id,
-                email=identite.email,
                 request=request,
             )
         except AppError as exc:

@@ -44,6 +44,10 @@ SECRET_HUBSPOT: Final[str] = "hs-app-secret-suite-de-tests-0421"
 #: secret est rejetée (AUTH-03).
 SECRET_HUBSPOT_ETRANGER: Final[str] = "hs-app-secret-portail-etranger-9999"
 
+#: Portail HubSpot d'ETIC (`HUBSPOT_PORTAL_ID`) : `portalId` que HubSpot ajoute à chaque
+#: requête de la carte (`requete_carte`). Un autre portail est refusé (AUTH-03).
+PORTAIL_HUBSPOT: Final[str] = "424242"
+
 # --- Hôtes externes --------------------------------------------------------------------
 
 #: Origine que `TestClient` présente ; c'est elle que HubSpot signerait (`uri_signee`).
@@ -69,6 +73,7 @@ VARIABLES: Final[dict[str, str]] = {
     "HUBSPOT_APP_SECRET": SECRET_HUBSPOT,
     "HUBSPOT_PRIVATE_APP_TOKEN": "jeton-app-privee-de-la-suite-de-tests",
     "HUBSPOT_API_BASE": BASE_HUBSPOT,
+    "HUBSPOT_PORTAL_ID": PORTAIL_HUBSPOT,
     "GOOGLE_SERVICE_ACCOUNT_JSON": "{}",
     "GOOGLE_SHARED_DRIVE_ID": "drive-partage-de-la-suite-de-tests",
     "EXTERNAL_TIMEOUT_SECONDS": "2",

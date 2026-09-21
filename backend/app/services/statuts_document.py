@@ -92,7 +92,12 @@ def transitions_possibles(depuis: str) -> tuple[str, ...]:
 
 
 def transition_autorisee(*, depuis: str, vers: str) -> bool:
-    """Vrai si la transition `depuis` → `vers` est admissible. Ne lève pas."""
+    """Vrai si la transition `depuis` → `vers` est admissible. Ne lève pas.
+
+    TODO(Lot 3 — DATA-03, INT-06, §3.4) : sans appelant aux Lots 1 et 2, où tout changement de
+    statut est manuel et passe par `verifier_transition`. Réservée à l'automatisation des
+    statuts par la signature, qui teste une transition sans lever.
+    """
     return statut_connu(depuis) and statut_connu(vers) and vers in TRANSITIONS[depuis]
 
 

@@ -252,7 +252,6 @@ class DriveClient:
         nom: str,
         flux: BinaryIO,
         mime_type: str,
-        description: str | None = None,
         taille_bloc: int = TAILLE_BLOC_OCTETS,
     ) -> FichierDrive:
         """Téléverse un fichier **en flux** dans un dossier du Drive partagé (ADM-02, INT-04).
@@ -263,8 +262,6 @@ class DriveClient:
         media_upload, http_error = _charger_google()
         media = media_upload(flux, mimetype=mime_type, chunksize=taille_bloc, resumable=True)
         corps: dict[str, Any] = {"name": nom, "parents": [dossier_id]}
-        if description:
-            corps["description"] = description
 
         def _executer() -> dict[str, Any]:
             requete = (
@@ -299,6 +296,9 @@ class DriveClient:
 
         Réservé aux cas où Drive fait autorité (choix d'un template, ADM-03). L'explorateur de
         documents (ADM-01) lit PostgreSQL, pas Drive : les métadonnées y vivent (INT-04, §14.3).
+
+        TODO(Lot 2 — ADM-03, §8.3) : sans appelant dans l'application ; servira au choix du
+        template d'un type parmi les fichiers de `ETIC Docs/Templates`.
         """
         clauses = [f"'{_echapper_q(dossier_id)}' in parents", "trashed = false"]
         if mime_type:

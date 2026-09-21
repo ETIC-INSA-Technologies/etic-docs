@@ -174,6 +174,7 @@ Variables (toutes documentées dans `.env.example`) :
 | `HUBSPOT_APP_SECRET` | secret client de l'app privée — vérification de signature v3 (AUTH-03) |
 | `HUBSPOT_PRIVATE_APP_TOKEN` | jeton de l'app privée (lecture CRM, INT-01/INT-02) |
 | `HUBSPOT_API_BASE` | `https://api.hubapi.com` |
+| `HUBSPOT_PORTAL_ID` | Hub ID du portail ETIC — seul portail dont la carte est acceptée (AUTH-03) ; exigé hors `dev` |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | JSON du compte de service (INT-05) |
 | `GOOGLE_SHARED_DRIVE_ID` | identifiant du Drive partagé « ETIC Docs » |
 | `GOOGLE_DRIVE_ROOT_FOLDER_ID` | dossier racine de l'arborescence dans ce Drive (INT-03) ; vide = racine du Drive partagé |
@@ -213,7 +214,8 @@ def register_exception_handlers(app: FastAPI) -> None
 
 Codes HTTP : 400 malformé · 401 non authentifié · 403 permission · 404 introuvable · 405 méthode
 non servie (`invalid_request`) · 409 conflit · 413 corps trop volumineux · 422 validation ·
-500 interne · 501 non implémenté · 502 service externe indisponible.
+429 débit dépassé (`rate_limited`) · 500 interne · 501 non implémenté · 502 service externe
+indisponible.
 
 Codes métier stables (anglais, machine) :
 
@@ -235,6 +237,22 @@ Codes métier stables (anglais, machine) :
 | `account_alumni` | 403 | AUTH-06 — le compte lié est celui d'un ancien membre |
 | `account_link_stale` | 409 | AUTH-06 — la liaison désigne un membre inconnu d'ETIC Members |
 | `external_service_unavailable` | 502 | NFR-06 |
+| `rate_limited` | 429 | limiteur de débit — `Retry-After` et `details.retry_after_seconds` |
+
+**Limitation de débit** (`core/limitation_debit.py`, `LimitationDebitMiddleware`) : reprise du
+limiteur d'ETIC Members — même règle (plafond par IP **et** plafond global par chemin, fenêtre
+glissante de 60 s), même lecture de l'IP (`scope["client"]`, déjà réécrit par
+`uvicorn --proxy-headers` depuis le `X-Forwarded-For` que Traefik écrase, §12), même réponse
+`429 rate_limited`. Middleware ASGI juste à l'intérieur de la corrélation : il passe **avant**
+toute authentification, et son 429 porte `X-Request-ID` et les en-têtes CORS. Plafonds
+(`REGLES_DEBIT`, par IP / global, par minute) : `/api/v1/auth/login` 30 / 300 (anonyme, démarre
+un SSO) ; `/api/v1/carte/*` 60 / 120, **un seul compteur** pour toutes les routes de carte ;
+`/api/v1/incoherences/verifier` 5 / 10 (relit dans HubSpot la transaction de chaque étude). La
+carte est limitée par IP et non par `hubspot_user_id` : l'identifiant n'est pas vérifié à ce
+stade, et l'IP vue est celle de la sortie de `hubspot.fetch`, partagée par tous les
+utilisateurs — le plafond par IP y est de fait un plafond de trafic de la carte, aligné sur le
+plafond qu'ETIC Members applique à `/authz/permissions`. Compteurs en mémoire du processus
+(contrainte d'un seul worker, §12), purgés entre deux tests (`reinitialiser_limitation_debit`).
 
 `schemas/common.py` fournit `Paginated[T] = { items, total, limit, offset }`, `OkResponse`, et le
 modèle d'enveloppe d'erreur **déclaré dans l'OpenAPI** (`responses=` à l'inclusion des routeurs) —
@@ -414,7 +432,6 @@ class EticMembersClient:
     async def revoquer(self, refresh_token: str) -> None: ...        # déconnexion
     async def inscrire_hubspot_id(self, access_token: str, hubspot_id: str) -> None: ...  # PATCH /me
     async def introspecter(self, token: str) -> Introspection: ...   # cache 30 s, appel partagé
-    async def officiers(self) -> Officiers: ...                      # AUTH-07 → délégué à integrations/annuaire.py
 
 # auth/deps.py
 @dataclass(frozen=True)
@@ -473,12 +490,12 @@ def verifier_signature_v3(*, methode: str, uri: str, corps: bytes,
 async def get_principal_carte(request: Request, db: Session) -> Principal: ...
 ```
 
-`get_principal_carte` : (1) vérifie la signature ; (2) résout le `hubspot_user_id` ; (3) cherche la
-`liaison_compte` ; (4) à défaut, tente le **rapprochement par email** (AUTH-04) via l'annuaire
-(`hubspot_id` ou `email`) et persiste la liaison, `methode="rapprochement_hubspot_id"` ou
-`"rapprochement_email"` selon le critère qui l'a établie ; (5) à défaut,
-lève `account_link_required` (401) — la carte propose alors le liage SSO (AUTH-05, liage
-`methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
+`get_principal_carte` : (1) vérifie la signature ; (2) vérifie que le `portalId` signé est celui
+d'ETIC (`HUBSPOT_PORTAL_ID`, sinon `401 unauthenticated`, `raison="portail_inattendu"`) et résout
+le `hubspot_user_id` ; (3) cherche la `liaison_compte` ; (4) à défaut, tente le **rapprochement
+automatique par `hubspot_id`** (AUTH-04) via l'annuaire et persiste la liaison,
+`methode="rapprochement_hubspot_id"` ; (5) à défaut, lève `account_link_required` (401) — la carte
+propose alors le liage SSO (AUTH-05, liage `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
 lectures de la carte exigent `eticdocs.read`, ses écritures `eticdocs.write` : création d'étude,
 resynchronisation et, au Lot 2, génération de documents, analyse du phasage et lien de la page de
 dépôt (AUTH-02, AUTH-09) ; au Lot 3, envoi en signature (cahier §7.4). La carte reçoit la liste développée
@@ -513,12 +530,35 @@ n'écrit rien.
 > traduit en `account_link_stale` (409) : ni une panne (le rejeu ne corrigerait rien), ni un
 > défaut de droit, mais une incohérence entre les deux systèmes, qu'un administrateur tranche.
 
+> **Décision — l'e-mail n'est jamais un critère de liaison silencieuse (AUTH-04).** `userEmail`
+> est signé par HubSpot, ce qui prouve que HubSpot a envoyé la valeur, pas que l'utilisateur
+> possède la boîte : un super-administrateur du portail peut créer un utilisateur à l'adresse d'un
+> membre. Lier sur cette seule correspondance, sans action ni notification du membre, ferait d'un
+> administrateur du CRM le détenteur des droits de ce membre dans ETIC Docs. Le `hubspot_id`, lui,
+> est inscrit sur la fiche ETIC Members par ETIC Docs au terme d'un liage SSO (`PATCH /me`) : la
+> correspondance est **attestée**. Seul ce critère lie donc sans interaction ; un utilisateur que
+> l'e-mail seul désignerait reçoit `account_link_required` et son lien, et se lie par le SSO, avec
+> confirmation. L'annuaire n'est pas interrogé par e-mail. Les liaisons `rapprochement_email`
+> antérieures restent valables : aucune n'est défaite.
+
 > **Identité HubSpot — tranché, détaillé dans `INTEGRATIONS.md` §1.4** : elle est lue dans la
 > **query string** (`userId`, `portalId`, `userEmail`), que HubSpot ajoute lui-même à chaque appel
 > `hubspot.fetch()` et qui est couverte par la signature. Ni en-tête ni corps : une valeur que
 > l'extension choisit elle-même n'est pas une identité. Le module garde son point d'extraction
 > unique (`auth/hubspot_signature.py::extraire_identite_hubspot`). Aucun repli permissif n'est
-> codé.
+> codé. `userId` n'étant unique qu'**au sein d'un portail**, alors que
+> `liaisons_compte.hubspot_user_id` est unique tout court, le `portalId` signé est comparé à
+> `HUBSPOT_PORTAL_ID` (exigé hors `dev` par la garde de démarrage) avant toute lecture de
+> l'identité : l'app installée sur un second portail (sandbox, reprise) ne peut pas hériter des
+> liaisons du portail d'ETIC.
+
+> **Décision — pas de registre de nonces au Lot 1 (AUTH-03).** Une requête signée est rejouable
+> pendant la tolérance de 5 min. Le raisonnement, route par route, est écrit au-dessus de
+> `TOLERANCE_SECONDES` (`auth/hubspot_signature.py`) : les lectures et `/carte/resynchroniser`
+> sont idempotentes, `/carte/etudes` répond `409` au second passage, et `/carte/corriger` converge
+> — le serveur recalcule la correction depuis HubSpot à chaque appel et répond `conflict` quand il
+> n'y a plus rien à corriger. Toute nouvelle route mutante de la carte s'y ajoute, ou justifie le
+> registre — attendu au Lot 2 avec les actions non idempotentes (`TODO(Lot 2 — NFR-09)`).
 
 > **Mécanisme du liage — un jeton à usage unique, jamais un cookie (AUTH-05).** Les deux moitiés
 > du liage n'arrivent pas par le même canal : l'identité HubSpot n'existe que sur une requête
@@ -599,7 +639,7 @@ async def appeler_json(client, methode, chemin, *, service: str,
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
 | `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template) ; lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
-| `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` / `chercher_par_email()` pour le rapprochement de compte (AUTH-04). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
+| `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
 
@@ -642,7 +682,8 @@ Un routeur par feature, avec son `prefix`/`tags`.
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
 Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413 ;
-1 Mo, 25 Mo sur le seul `POST /api/v1/documents`), `CorrelationIdMiddleware`,
+1 Mo, 25 Mo sur le seul `POST /api/v1/documents`), limitation de débit (429, §3.3),
+`CorrelationIdMiddleware`,
 `SessionMiddleware`, CORS **restreint** aux origines du front, en-têtes de sécurité
 (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, CSP). HSTS est posé par l'application : le Traefik de Dokploy
@@ -742,7 +783,8 @@ elle (journal d'audit, journaux, dumps) : `DATABASE.md` §10.
 nécessaire, suite complète en quelques secondes. `conftest.py` configure l'environnement **avant**
 d'importer l'application (le singleton de settings est capturé à l'import), construit l'app **une
 fois par session**, vide les tables entre chaque test et purge les états globaux (cache de
-settings, cache d'introspection). Des **fabriques** en fixtures (`make_etude`, `make_document`,
+settings, caches d'introspection et de droits, compteurs de la limitation de débit). Des
+**fabriques** en fixtures (`make_etude`, `make_document`,
 `make_type_document`, `principal_manage`, `principal_write`, `principal_read`, `entetes_carte`) : un test lisible ne
 construit pas ses lignes à la main. Les appels externes sont mockés avec `respx` — **aucun test ne
 sort sur le réseau**. Les tests visent la **couche service et l'API**, pas les détails
@@ -759,7 +801,7 @@ signature avec l'implémentation factice), `/health`.
 logique pure (`*.test.ts`), `jsdom` pour les composants et les rares utilitaires qui lisent le
 navigateur —, `oxlint`, `tsc -b`.
 
-**CI (GitHub Actions)** — six jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
+**CI (GitHub Actions)** — sept jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
 obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
 2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` — la compilation
@@ -776,7 +818,12 @@ obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) 
    contrôle des contraintes et index de `0001` dans le catalogue, tentative réelle
    d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` avec le rôle applicatif (doit échouer),
    seed deux fois, `alembic downgrade base` (schéma vide exigé), puis `upgrade head` et contrôles
-   rejoués (`.github/scripts/migrations_postgres.py`).
+   rejoués (`.github/scripts/migrations_postgres.py`) ;
+6. **images Docker** : `docker build` de `backend/Dockerfile` et de `frontend/Dockerfile`, aux
+   contextes de `docker-compose.yml`, sans cache ni publication, puis démarrage du conteneur
+   frontend et sonde `/healthz` (30 s au plus) — le backend n'est pas démarré, son entrypoint
+   exigeant PostgreSQL. Seul job qui exerce les images : les autres installent Python et Node par
+   `setup-python` / `setup-node`, une montée d'image de base (PR `deps(docker)`) leur échappe.
 
 ## 12. Déploiement
 
@@ -804,6 +851,21 @@ Migrations Alembic et seed idempotent joués au démarrage du conteneur `api`. L
 déclarées (risque 14.5, VPS mutualisé avec ETIC Members). Configuration du front à l'exécution via
 `window.__ENV__` écrit par l'entrypoint nginx : la **même image** sert dev/staging/prod.
 
+**Contrainte : un seul worker uvicorn** (`backend/Dockerfile`, sans `--workers`). Plusieurs états
+vivent en mémoire du processus et ne sont justes que s'il est unique :
+
+- les verrous de rafraîchissement de session (`auth/deps.py`) — sans eux, deux workers rejouent le
+  même jeton de rotation, à usage unique, et ETIC Members révoque toute la chaîne ;
+- les caches d'introspection et de droits, avec leurs registres d'appels en vol
+  (`auth/etic_members.py`), et le cache des officiers (`integrations/annuaire.py`) — dupliqués, ils
+  multiplient les appels amont sans rien casser ;
+- les compteurs de la limitation de débit — répartis sur N workers, chaque plafond est multiplié
+  par N.
+
+Passer à plusieurs workers ou réplicas exige d'abord de déplacer ces états dans un stockage partagé
+(PostgreSQL, ou un Redis à ajouter) — à défaut, une affinité de session ne couvre que les verrous,
+pas les plafonds.
+
 ---
 
 ## 13. Règles de maintenance de ce document
@@ -813,3 +875,28 @@ déclarées (risque 14.5, VPS mutualisé avec ETIC Members). Configuration du fr
 - Un changement de contrat externe met à jour `INTEGRATIONS.md` dans le même commit.
 - Les commentaires du code expliquent le **pourquoi**, surtout devant un contournement ou un
   compromis assumé — le **quoi** se lit dans le code.
+
+### 13.1 Invariants — à ne pas casser
+
+Vérifiés code en main par l'audit du Lot 1 (2026-09-06) et son contre-audit (2026-09-17). Un
+changement qui en dégrade un est une régression, même s'il ferme un autre point.
+
+- **Signature HubSpot** : HMAC-SHA256 sur `méthode + URI + corps + horodatage`, comparaison à temps
+  constant, fenêtre symétrique de 300 s, vérifiée **avant** tout traitement métier, sans variable
+  de contournement, et non court-circuitée par `AUTH_MODE=mock`.
+- **RBAC de l'admin** : toute écriture porte `require_permission("eticdocs.manage")`, jamais de
+  contrôle « à la main » dans un handler ; l'UI masque les actions d'écriture page par page.
+- **JSON d'étude** : schéma Pydantic versionné (payload et colonne), recalcul des champs calculés
+  dans un `model_validator` que rien ne contourne, `extra="forbid"` sur les personnes.
+- **Numéro d'étude** : dérivé par une **fonction unique**, prouvé par un test AST.
+- **Mapping des rôles HubSpot** : un seul module, test AST contre tout nom interne utilisé ailleurs.
+- **Journal d'audit** : immuable deux fois (aucune route non-`GET` + `REVOKE` PostgreSQL), secrets
+  rédigés récursivement, `flush` sans `commit`, vocabulaire d'action contraint.
+- **Intégrations** : aucun client HTTP créé hors de `integrations/base.py` ; timeout non
+  désactivable, retries bornés (backoff, jitter, `Retry-After`), jamais sur 4xx.
+- **Signature électronique** : interface neutre et implémentation factice ; aucun code LiveConsent.
+- **Contrat d'API** : `openapi.gen.ts` dérivé de l'OpenAPI et vérifié par la CI.
+- **UI** : aucun code d'exigence (`AUTH-03`, `§5.2`…) affiché, ni dans l'admin ni dans la carte.
+- **Leçon de méthode** : des suites vertes ont coexisté avec des fonctionnalités inopérantes. Un
+  test de contrat ou de site d'appel lit la **source réelle** (types de la carte, constantes
+  d'action), jamais une liste recopiée à la main.

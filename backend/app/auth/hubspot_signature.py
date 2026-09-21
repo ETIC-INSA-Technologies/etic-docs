@@ -37,12 +37,23 @@ EN_TETE_HORODATAGE: Final = "X-HubSpot-Request-Timestamp"
 #: Fenêtre anti-rejeu (5 minutes), en secondes.
 #:
 #: **Pas de nonce, et c'est un choix réévalué** : rejouer une requête signée dans cette fenêtre
-#: est possible. Ce que cela permet, concrètement : rejouer une lecture (sans effet), ou rejouer
-#: « Rafraîchir la synchro », qui **réécrit les mêmes données** depuis HubSpot — l'opération est
-#: idempotente, elle ne crée rien et ne consomme rien. Le rejeu n'ouvre donc aucun abus que la
-#: requête d'origine n'autorisait déjà. Un registre de nonces coûterait un stockage partagé entre
-#: workers. TODO(Lot 2 — NFR-09) : il devient nécessaire avec les actions **non idempotentes**
-#: de la carte (génération, dépôt ou application d'un phasage, rétribution).
+#: est possible. Ce que cela permet, route par route (`api/v1/carte.py`) :
+#:
+#: - les **lectures** (`GET /carte/contexte`) : sans effet ;
+#: - `POST /carte/resynchroniser` : **réécrit les mêmes données** depuis HubSpot — idempotent,
+#:   rien n'est créé ni consommé ;
+#: - `POST /carte/etudes` : la création échoue au second passage (`409`, unicité de la
+#:   transaction en base) — le rejeu ne crée pas de doublon ;
+#: - `POST /carte/corriger` : la seule qui **mute l'étude et écrit une entrée d'audit**. Elle
+#:   converge pourtant : la carte ne transmet que la transaction, et le serveur **recalcule** la
+#:   correction depuis HubSpot à chaque appel. Rejouée, elle refait prendre à l'étude ce que
+#:   porte HubSpot — déjà fait — ou répond `conflict` faute de correction à proposer.
+#:
+#: Le rejeu n'ouvre donc aucun abus que la requête d'origine n'autorisait déjà. Un registre de
+#: nonces coûterait un stockage partagé entre workers. Toute nouvelle route mutante de la carte
+#: doit être ajoutée à cette liste avec la raison de sa convergence, ou justifier le registre.
+#: TODO(Lot 2 — NFR-09) : il devient nécessaire avec les actions **non idempotentes** de la
+#: carte (génération, dépôt ou application d'un phasage, rétribution).
 TOLERANCE_SECONDES: Final = 300
 
 
@@ -211,9 +222,10 @@ class IdentiteHubSpot:
     """Identité portée par une requête signée de la carte."""
 
     hubspot_user_id: str
-    #: E-mail HubSpot de l'utilisateur, utilisé **transitoirement** pour le rapprochement
-    #: automatique (AUTH-04), jamais persisté par lui (NFR-05). Seul le liage explicite le
-    #: garde, quelques minutes, pour sa page de confirmation (`jetons_liage`, AUTH-05).
+    #: E-mail HubSpot de l'utilisateur. **Jamais un critère de liaison** (AUTH-04,
+    #: `auth/liaison.py`) : il ne sert qu'à la page de confirmation du liage explicite, qui le
+    #: garde quelques minutes (`jetons_liage`, AUTH-05), et n'est persisté nulle part ailleurs
+    #: (NFR-05).
     email: str | None = None
 
 
@@ -222,11 +234,13 @@ class IdentiteHubSpot:
 #: `INTEGRATIONS.md`). Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse
 #: l'authentification de la carte.
 PARAM_USER_ID: Final = "userId"
+PARAM_PORTAL_ID: Final = "portalId"
 PARAM_EMAIL: Final = "userEmail"
 
 
 def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
-    """Extrait `userId` et `userEmail` d'une requête signée — **point unique**.
+    """Extrait `userId` et `userEmail` d'une requête signée — **point unique** —, après avoir
+    vérifié qu'elle vient du portail d'ETIC (`portalId` = `HUBSPOT_PORTAL_ID`).
 
     L'identité est lue **uniquement dans la query string**. C'est HubSpot qui y ajoute
     `userId`, `portalId`, `userEmail` et `appId` à chaque appel `hubspot.fetch()` ; ces
@@ -239,10 +253,18 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
     signature (hormis l'horodatage), et le corps est rédigé par la carte — une valeur que
     l'extension choisit elle-même n'est pas une identité, c'est une suggestion.
 
+    **Portail** : `userId` n'est unique qu'au sein d'un portail HubSpot, alors que
+    `liaisons_compte.hubspot_user_id` est unique tout court. Une requête d'un autre portail —
+    l'app installée sur une sandbox ou un portail de reprise — pourrait donc porter le `userId`
+    d'un utilisateur d'ETIC et hériter de sa liaison : `portalId` absent ou différent ⇒ `401`
+    (`raison="portail_inattendu"`), avant toute lecture de l'identité.
+
     Aucun repli permissif : identité absente ou illisible ⇒ `401`. Jamais d'anonyme, jamais
     de valeur par défaut.
     """
     valeurs = request.query_params
+
+    _verifier_portail(request, _texte(valeurs.get(PARAM_PORTAL_ID)))
 
     identifiant = _texte(valeurs.get(PARAM_USER_ID))
     if not identifiant:
@@ -259,6 +281,35 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
         hubspot_user_id=identifiant,
         email=_texte(valeurs.get(PARAM_EMAIL)) or None,
     )
+
+
+def _verifier_portail(request: Request, portail: str) -> None:
+    """`401` si le `portalId` signé n'est pas celui d'ETIC (`HUBSPOT_PORTAL_ID`)."""
+    attendu = get_settings().HUBSPOT_PORTAL_ID
+    if not attendu:
+        # Même traitement que le secret absent (`verifier_requete_carte`) : exigé hors `dev`
+        # par `check_startup_configuration`. On échoue bruyamment plutôt que d'accepter tout
+        # portail.
+        raise RuntimeError(
+            "HUBSPOT_PORTAL_ID absent : le portail des requêtes de la carte doit être vérifié "
+            "(AUTH-03)."
+        )
+    if portail != attendu:
+        # Le portail reçu est une donnée HubSpot, pas personnelle : il est journalisé pour
+        # qu'une installation sur un second portail se diagnostique sans deviner.
+        logger.warning(
+            "requête de carte signée venant d'un portail HubSpot inattendu",
+            extra={
+                "service": "hubspot",
+                "chemin": request.url.path,
+                "raison": "portail_inattendu",
+                "portail": portail or None,
+            },
+        )
+        raise unauthenticated(
+            "Requête HubSpot émise depuis un portail non autorisé.",
+            raison="portail_inattendu",
+        )
 
 
 def _texte(valeur: str | None) -> str:

@@ -987,7 +987,7 @@ export interface components {
         ErrorBody: {
             /**
              * Code
-             * @description Code machine stable, en anglais. Le front branche sa logique dessus. Valeurs : unauthenticated, forbidden, not_found, conflict, validation_error, invalid_request, payload_too_large, internal_error, not_implemented, invalid_deal_name, study_number_mismatch, json_schema_invalid, invalid_status_transition, account_link_required, external_service_unavailable.
+             * @description Code machine stable, en anglais. Le front branche sa logique dessus. Valeurs : unauthenticated, forbidden, not_found, conflict, validation_error, invalid_request, payload_too_large, rate_limited, internal_error, not_implemented, invalid_deal_name, study_number_mismatch, json_schema_invalid, invalid_status_transition, account_link_required, external_service_unavailable.
              */
             code: string;
             /**

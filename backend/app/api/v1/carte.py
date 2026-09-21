@@ -246,6 +246,10 @@ async def contexte(
     """
     _exiger(principal, PERMISSION_READ)
 
+    # Signature, liaison, droits, cohérence puis lecture s'enchaînent en série. Si les
+    # `Server-Timing` de production montrent `droits` + `coherence` dominants, la lecture
+    # HubSpot peut partir en tâche dès l'étude connue — son résultat n'étant consommé qu'après
+    # `_exiger` : jamais d'incohérence consignée pour un appelant refusé.
     etude = await run_in_threadpool(etudes.chercher_par_deal, db, hubspot_deal_id)
     with chronometrage.mesurer(request, "coherence"):
         ouvertes = await etudes.verifier_pour_carte(

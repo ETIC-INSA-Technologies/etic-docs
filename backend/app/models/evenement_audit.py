@@ -29,6 +29,9 @@ class EvenementAudit(Base):
         # Nommé explicitement : la convention produirait
         # `ix_evenements_audit_cible_type_cible_id`, alors que `DATABASE.md` §5 fait foi.
         sa.Index("ix_evenements_audit_cible", "cible_type", "cible_id"),
+        # Pas d'index `(action, horodatage)` pour le filtre par action du journal : différé
+        # tant que les volumes de production ne le justifient pas (à décider sur un `EXPLAIN`
+        # de ce filtre, pas par anticipation).
     )
 
     id: Mapped[int] = bigint_pk()

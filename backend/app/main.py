@@ -29,6 +29,7 @@ from app.core.errors import (
     register_exception_handlers,
     reponse_erreur,
 )
+from app.core.limitation_debit import LimitationDebitMiddleware
 from app.core.logging import CorrelationIdMiddleware, configure_logging
 from app.integrations.base import (
     IntegrationError,
@@ -251,7 +252,8 @@ def create_app() -> FastAPI:
 
     # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
     # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :
-    #   en-tetes de securite > CORS > session > correlation > limite de taille > filet > routeur.
+    #   en-tetes de securite > CORS > session > correlation > limiteur de debit > limite de taille
+    #   > filet > routeur.
     #
     # La limite de taille est la plus interne des cinq de §7 a dessein : la reponse 413 traverse
     # ainsi CORS et recoit ses en-tetes, sans quoi le navigateur afficherait une erreur reseau
@@ -262,6 +264,9 @@ def create_app() -> FastAPI:
     # (voir sa docstring). Il ne modifie pas l'ordre relatif impose par §7.
     app.add_middleware(FiletExceptionsMiddleware)
     app.add_middleware(LimiteTailleCorpsMiddleware)
+    # Limiteur de debit (`core/limitation_debit.py`) : juste a l'interieur de la correlation, pour
+    # que le 429 porte son `X-Request-ID` et traverse CORS comme le 413 ci-dessus.
+    app.add_middleware(LimitationDebitMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         SessionMiddleware,

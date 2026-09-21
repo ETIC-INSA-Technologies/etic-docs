@@ -31,7 +31,7 @@ from app.auth.deps import Principal, get_principal_carte
 from app.auth.etic_members import CHEMIN_REVOKE
 from app.core.constants import PERMISSION_READ
 from app.core.db import SessionDb, engine
-from tests import HOTE_ETIC_MEMBERS
+from tests import HOTE_ETIC_MEMBERS, PORTAIL_HUBSPOT
 from tests.aides import chemin_avec_params
 from tests.conftest import (
     CHEMIN_CARTE_CONTEXTE,
@@ -162,7 +162,7 @@ def test_liaison_connue_lue_hors_de_la_boucle(
 ) -> None:
     make_liaison(hubspot_user_id="HS-42", membre_id="M-1")
     droits_carte("M-1", permissions=(PERMISSION_READ,))
-    chemin = chemin_avec_params(CHEMIN_SONDE_CARTE, userId="HS-42")
+    chemin = chemin_avec_params(CHEMIN_SONDE_CARTE, userId="HS-42", portalId=PORTAIL_HUBSPOT)
 
     with _releve_sql() as releve:
         reponse = client_sonde.get(chemin, headers=entetes_carte(chemin))
@@ -177,7 +177,7 @@ def test_rapprochement_ecrit_hors_de_la_boucle(
 ) -> None:
     annuaire_route(par_hubspot_id=[{"id": "M-1", "hubspot_id": "HS-42"}])
     droits_carte("M-1", permissions=(PERMISSION_READ,))
-    chemin = chemin_avec_params(CHEMIN_SONDE_CARTE, userId="HS-42")
+    chemin = chemin_avec_params(CHEMIN_SONDE_CARTE, userId="HS-42", portalId=PORTAIL_HUBSPOT)
 
     with _releve_sql() as releve:
         reponse = client_sonde.get(chemin, headers=entetes_carte(chemin))

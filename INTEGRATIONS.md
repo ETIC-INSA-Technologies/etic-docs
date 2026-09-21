@@ -151,6 +151,14 @@ Ce ne sont pas des noms choisis par ETIC Docs : les renommer casse l'authentific
 qui répond alors `401 unauthenticated` (`raison="identite_hubspot_absente"`) — l'utilisateur voit
 « Session non reconnue ».
 
+**Portail** : `userId` n'est unique **qu'au sein d'un portail**, alors que
+`liaisons_compte.hubspot_user_id` est unique tout court. Le `portalId` signé est donc comparé à
+`HUBSPOT_PORTAL_ID` (Hub ID du portail d'ETIC, exigé hors `dev` par la garde de démarrage) avant
+toute lecture de l'identité : absent ou différent ⇒ `401 unauthenticated`
+(`raison="portail_inattendu"`, journalisé en `warning` avec le portail reçu). La carte n'a rien à
+envoyer : `hubspot.fetch()` ajoute `portalId` lui-même. À renseigner dans l'environnement du
+déploiement — sans quoi le backend refuse de démarrer hors `dev`.
+
 **Ce qui reste interdit** : aucun repli permissif. Pas de lecture d'un en-tête « probable », pas de
 valeur par défaut, pas de mode dégradé qui laisserait passer une requête sans identité résolue.
 Identité absente ou illisible ⇒ `401`.
@@ -372,22 +380,18 @@ le budget de rejeu de 8 s — le rapprochement de compte bloque une requête de 
 | Méthode | Usage | Exigence |
 |---|---|---|
 | `AnnuaireClient.officiers()` | Président, secrétaire général, trésorier de l'année en cours, via `GET /directory/officers` (`DIRECTORY_API.md` §3.1), avec **cache court** (ces données changent une fois par mandat ; les lectures sont rate-limitées et journalisées côté ETIC Members) | AUTH-07 |
-| `AnnuaireClient.chercher_par_hubspot_id()` | Lookup inverse par `hubspot_id`, **essayé en premier** par `auth/liaison.py` : correspondance exacte, aucune donnée de contact lue, donc pas de scope `directory.contact` | AUTH-04 |
-| `AnnuaireClient.chercher_par_email()` | Repli par email, avec ré-vérification d'**égalité stricte** côté satellite (`search=` est textuel) ; une correspondance ambiguë ne lie rien. L'email n'est **jamais persisté** (NFR-05) | AUTH-04 |
+| `AnnuaireClient.chercher_par_hubspot_id()` | Lookup inverse par `hubspot_id`, **seul critère** du rapprochement de `auth/liaison.py` : correspondance exacte et attestée, aucune donnée de contact lue, donc pas de scope `directory.contact` | AUTH-04 |
 
 **Scopes annuaire à rattacher à l'application** (`DIRECTORY_API.md` §2) :
 
 | Scope | Statut pour ETIC Docs | Justification |
 |---|---|---|
 | `eticmembers.directory.read` | **Requis** | Socle des champs annuaire : `id`, `first_name`, `last_name`, `display_name`, `position`, `pole`, `mandate_year`, **`hubspot_id`**. Sert AUTH-07 (dirigeants) et le rapprochement AUTH-04 par `hubspot_id`. |
-| `eticmembers.directory.contact` | **Requis en l'état du code** | Ouvre `email` et `phone`. `auth/liaison.py::_chercher_membre` essaie `hubspot_id` d'abord, puis **retombe systématiquement sur l'email** quand la première recherche ne donne rien et que la requête porte un `userEmail`. Ce repli n'est pas conditionnel dans le code : tant qu'il existe, le scope est nécessaire, sans quoi AUTH-04 échoue sur tout membre dont `hubspot_id` n'est pas renseigné. |
+| `eticmembers.directory.contact` | **Plus requis** | Ouvre `email` et `phone`. Le repli par email de `auth/liaison.py` a été retiré le 2026-09-21 : un `userEmail` signé par HubSpot ne prouve pas que l'utilisateur possède la boîte, et lier dessus sans action du membre ouvrait ses droits à un administrateur du portail. Aucun code n'exerce plus ce scope : il peut être détaché de l'application (NFR-03, NFR-05). |
 
-> **À CONFIRMER — en début de projet.** Le champ `hubspot_id` d'ETIC Members est-il **renseigné et
-> fiable** pour les membres concernés ? S'il l'est pour tous, le repli par email peut être retiré
-> du code, et le scope `directory.contact` cesse alors d'être demandé — c'est le meilleur résultat
-> pour la minimisation (NFR-05) comme pour le moindre privilège (NFR-03). **Le scope se retire
-> avec le code, pas avant** : le présenter comme conditionnel alors que le repli est inconditionnel
-> ferait échouer AUTH-04 en production.
+> **Tranché (2026-09-21).** Le rapprochement silencieux ne se fait plus que par `hubspot_id`. Un
+> membre dont la fiche ne le porte pas encore se lie une fois par le SSO (AUTH-05), qui inscrit
+> ensuite `hubspot_id` sur sa fiche (`PATCH /me`, ci-dessous) : le champ se remplit de lui-même.
 
 **Scopes d'autorisation et de liage à rattacher à l'application** (`AUTHENTICATION.md` §4,
 §3.10) :
@@ -577,7 +581,7 @@ documentation Anthropic, avec URL et date de consultation, lors de l'implémenta
 | ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | ~~3~~ | ~~Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non~~ — **tranché** : non demandés ; la resynchronisation livrée lit des valeurs brutes (libellés d'association, montants, dates, valeurs internes de `type_de_contrat`) | Fait (2026-09-18) | §1.2, §1.5 |
-| 4 | Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email, et avec lui du scope `eticmembers.directory.contact` (**requis tant que le repli est dans le code**). Depuis que chaque liage SSO l'inscrit (`PATCH /me`, §2.4), le champ se remplit de lui-même : à réévaluer une fois les membres actifs liés | Début de projet | §2.4 |
+| ~~4~~ | ~~Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email~~ — **tranché** : repli retiré pour raison de sécurité, quel que soit l'état du champ ; un membre sans `hubspot_id` se lie par le SSO. Le scope `eticmembers.directory.contact` n'est plus exercé | Fait (2026-09-21) | §2.4 |
 | 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive` | Paramétrage Google | §3.2 |
 | ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
 | ~~7~~ | ~~Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members~~ — **tranché** (cahier §4.3, décision §15.4) : carte bloquée, relance du liage, aucune donnée ; comportement déjà livré | Fait (2026-09-18) | §1.4 |

@@ -6,9 +6,8 @@ d'application et limites de débit, §3 flux SSO, §4 droits sans jeton, §5 for
 
 **Périmètre** : le SSO, et lui seul. Toute lecture de l'**annuaire** — dirigeants (AUTH-07) et
 recherche de membre pour le rapprochement de compte (AUTH-04) — vit dans
-`app/integrations/annuaire.py`, seul module de l'annuaire (`ARCHITECTURE.md` §6). `officiers()`
-n'est conservé ici que comme façade déléguante, parce qu'`ARCHITECTURE.md` §5.1 l'expose sur ce
-client ; il ne réimplémente rien.
+`app/integrations/annuaire.py`, seul module de l'annuaire (`ARCHITECTURE.md` §6) : les appelants
+utilisent `AnnuaireClient` directement, ce client n'en expose aucune façade.
 
 Invariants tenus par ce module :
 
@@ -40,7 +39,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -63,9 +62,6 @@ from app.integrations.base import (
     appeler_json,
     client_http_partage,
 )
-
-if TYPE_CHECKING:  # pragma: no cover - import de typage uniquement
-    from app.integrations.annuaire import Officiers
 
 logger = logging.getLogger(__name__)
 
@@ -329,8 +325,8 @@ _cache_droits: CacheCourt[DroitsMembre] = CacheCourt()
 # Appels amont en cours, par clé de cache. Une page de l'admin lance plusieurs requêtes en
 # parallèle : sans ce partage, chacune manquait le cache au même instant et déclenchait sa
 # propre introspection — N appels là où un seul suffit, sur une route à débit limité.
-_introspections_en_vol: dict[str, asyncio.Future[Introspection]] = {}
-_droits_en_vol: dict[str, asyncio.Future[DroitsMembre]] = {}
+_introspections_en_vol: dict[str, asyncio.Task[Introspection]] = {}
+_droits_en_vol: dict[str, asyncio.Task[DroitsMembre]] = {}
 
 
 def code_challenge_s256(code_verifier: str) -> str:
@@ -350,32 +346,36 @@ def vider_cache_droits() -> None:
 
 
 async def _une_seule_fois[V](
-    en_vol: dict[str, asyncio.Future[V]], cle: str, appel: Callable[[], Awaitable[V]]
+    en_vol: dict[str, asyncio.Task[V]], cle: str, appel: Callable[[], Awaitable[V]]
 ) -> V:
     """Exécute `appel`, ou attend celui qui est déjà en cours pour la même clé.
 
     Le résultat — succès **ou** erreur — est rendu à tous les appelants concurrents : une panne
-    amont n'est pas multipliée par le nombre de requêtes en attente. `shield` protège l'appel
-    partagé de l'annulation d'un seul de ses attendants (navigateur qui abandonne une requête).
-    """
-    en_cours = en_vol.get(cle)
-    if en_cours is not None:
-        return await asyncio.shield(en_cours)
+    amont n'est pas multipliée par le nombre de requêtes en attente.
 
-    futur: asyncio.Future[V] = asyncio.get_running_loop().create_future()
-    en_vol[cle] = futur
-    try:
-        resultat = await appel()
-    except BaseException as exc:
-        futur.set_exception(exc)
-        # Marque l'exception comme lue : sans attendant, asyncio la signalerait au ramasse-miettes.
-        futur.exception()
-        raise
-    else:
-        futur.set_result(resultat)
-        return resultat
-    finally:
-        en_vol.pop(cle, None)
+    L'appel tourne dans une **tâche détachée**, jamais dans celle du premier appelant, et
+    **tous** les appelants — initiateur compris — l'attendent derrière `asyncio.shield`.
+    L'annulation de n'importe lequel d'entre eux (navigateur qui abandonne une requête, client
+    déconnecté) ne fait donc échouer que lui : l'appel partagé va à son terme et les autres
+    reçoivent son résultat. Le registre `en_vol` tient la référence forte sur la tâche tant
+    qu'elle tourne (la boucle n'en garde qu'une faible) ; elle s'en retire elle-même à la fin.
+    """
+    tache = en_vol.get(cle)
+    if tache is None:
+        tache = asyncio.create_task(appel())
+        en_vol[cle] = tache
+
+        def _terminee(fin: asyncio.Task[V]) -> None:
+            # Ne retire que **sa** tâche : la clé a pu être reprise par un appel plus récent.
+            if en_vol.get(cle) is fin:
+                del en_vol[cle]
+            # Marque l'exception comme lue : si tous les appelants ont été annulés, personne ne
+            # l'attend plus, et asyncio la signalerait au ramasse-miettes.
+            if not fin.cancelled():
+                fin.exception()
+
+        tache.add_done_callback(_terminee)
+    return await asyncio.shield(tache)
 
 
 # --------------------------------------------------------------------------------------
@@ -610,23 +610,6 @@ class EticMembersClient:
             return droits
 
         return await _une_seule_fois(_droits_en_vol, membre_id, appel)
-
-    # -- Annuaire ------------------------------------------------------------------
-
-    async def officiers(self) -> Officiers:
-        """Président / secrétaire général / trésorier (AUTH-07).
-
-        Délégué à `integrations/annuaire.py`, seul endroit qui parle à l'annuaire et gère son
-        cache court (`ARCHITECTURE.md` §5.1 et §6). Import différé : la couche `auth` ne doit
-        pas tirer les intégrations à l'import.
-
-        La **recherche de membre** du rapprochement AUTH-04 n'a volontairement pas d'équivalent
-        ici : `auth/liaison.py` appelle directement `AnnuaireClient.chercher_par_hubspot_id()` /
-        `chercher_par_email()`.
-        """
-        from app.integrations.annuaire import AnnuaireClient as _AnnuaireClient
-
-        return await _AnnuaireClient().officiers()
 
     # -- Transport -----------------------------------------------------------------
 

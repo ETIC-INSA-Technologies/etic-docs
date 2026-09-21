@@ -1,0 +1,183 @@
+"""Limitation de débit en mémoire, fenêtre glissante, sur quelques chemins exposés.
+
+Reprise du `RateLimitMiddleware` d'ETIC Members (`backend/app/main.py`) : même modèle de règle
+(plafond par IP + plafond global par chemin), même fenêtre glissante, même lecture de l'IP, même
+enveloppe `429 rate_limited` avec `Retry-After` et `details.retry_after_seconds`. Un modèle
+divergent entre les deux dépôts serait un bug, pas un choix.
+
+**Hypothèse explicite : un seul processus** (`ARCHITECTURE.md` §12). Les compteurs vivent en
+mémoire ; avec `--workers N`, chaque processus a les siens et chaque plafond est multiplié par N.
+Compromis assumé : pas de Redis pour une association, et un limiteur imparfait vaut mieux que
+l'absence de limiteur. La décision est isolée dans `_verifier` : déplacer les compteurs dans un
+stockage partagé ne toucherait qu'elle.
+
+Pas de verrou : la boucle d'événements est mono-thread et `_verifier` ne fait aucun `await`, elle
+s'exécute donc atomiquement vis-à-vis des autres requêtes.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from typing import Final
+
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app.core.errors import CODE_RATE_LIMITED, reponse_erreur
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RegleDebit:
+    """Plafonds d'un chemin sur une fenêtre glissante.
+
+    `par_ip` protège les utilisateurs les uns des autres ; `par_chemin` est le garde-fou global
+    qui protège le **serveur** et les services amont — il tient même quand la clé par IP est
+    contournée (IP falsifiée par un voisin du réseau Docker, voir `_ip_client`).
+    """
+
+    par_ip: int
+    par_chemin: int
+    fenetre_secondes: float = 60.0
+
+
+# Chemins limités : ce qui est joignable sans compte, ou coûteux en appels amont. Une clé qui se
+# termine par `/` couvre tout le sous-arbre, et ses routes partagent **un seul** compteur.
+#
+# /api/v1/auth/login : anonyme ; chaque appel écrit en session, touche la base (liage abandonné)
+#   et démarre un aller-retour SSO vers ETIC Members. Mêmes valeurs que
+#   `/api/v1/auth/sso/authorize` côté ETIC Members (30/300) : un navigateur légitime n'y passe
+#   qu'une poignée de fois par session.
+# /api/v1/carte/ : signée par HubSpot, mais chaque requête coûte un appel HubSpot et, cache de
+#   droits froid, un `/authz/permissions` — plus deux appels d'annuaire pour un utilisateur non lié.
+#   Le plafond est **par IP et non par `hubspot_user_id`** : ce middleware tourne avant la
+#   vérification de signature, et un identifiant lu dans une requête non vérifiée serait une clé
+#   au choix de l'attaquant. Or ces requêtes sont relayées par `hubspot.fetch` : l'IP vue est
+#   celle de la sortie de HubSpot, partagée par tous les utilisateurs de la carte. Le plafond par
+#   IP est donc de fait un plafond sur tout le trafic de la carte, d'où des valeurs larges pour
+#   l'usage d'une association (60/min = une ouverture par seconde, soutenue). Le global (120/min)
+#   s'aligne sur le plafond par IP qu'ETIC Members applique à `/authz/permissions` (120/min) :
+#   tout notre trafic en sort depuis la seule IP du VPS, et le dépasser changerait nos 429 en
+#   leurs 429, rendus en 502.
+# /api/v1/incoherences/verifier : route d'administration authentifiée, mais qui relit dans
+#   HubSpot la transaction de **chaque** étude. C'est un bouton : quelques clics par minute
+#   suffisent largement ; au-delà, c'est un double-clic répété ou un script.
+REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
+    "/api/v1/auth/login": RegleDebit(par_ip=30, par_chemin=300),
+    "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120),
+    "/api/v1/incoherences/verifier": RegleDebit(par_ip=5, par_chemin=10),
+}
+
+# Au-delà, une source fait tourner sa clé (IP falsifiée) : la table par IP repart de zéro plutôt
+# que de grossir sans fin. Les compteurs globaux, eux, sont conservés — ils protègent le serveur.
+MAX_CLES_SUIVIES: Final[int] = 10_000
+
+#: Clé d'IP des compteurs globaux (une chaîne vide n'est jamais une IP).
+_GLOBAL: Final[str] = ""
+
+MESSAGE_LIMITE: Final[str] = "Trop de requêtes. Réessayez dans quelques instants."
+
+# État global du processus (`ARCHITECTURE.md` §11) : (ip, règle) -> horodatages retenus dans la
+# fenêtre. Au niveau du module, et non de l'instance, pour être purgé entre deux tests.
+_appels: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+
+def reinitialiser_limitation_debit() -> None:
+    """Oublie tous les compteurs (état global — `ARCHITECTURE.md` §11)."""
+    _appels.clear()
+
+
+def regle_du_chemin(chemin: str) -> tuple[str, RegleDebit] | None:
+    """(clé de compteur, règle) du chemin : correspondance exacte, sinon sous-arbre le plus long."""
+    regle = REGLES_DEBIT.get(chemin)
+    if regle is not None:
+        return chemin, regle
+    prefixes = [cle for cle in REGLES_DEBIT if cle.endswith("/") and chemin.startswith(cle)]
+    if not prefixes:
+        return None
+    cle = max(prefixes, key=len)
+    return cle, REGLES_DEBIT[cle]
+
+
+def _consommer(
+    cle: tuple[str, str], plafond: int, fenetre: float, maintenant: float
+) -> float | None:
+    """Enregistre un appel. Rend le délai d'attente si le plafond est atteint."""
+    appels = _appels[cle]
+    limite_basse = maintenant - fenetre
+    while appels and appels[0] <= limite_basse:
+        appels.popleft()
+    if len(appels) >= plafond:
+        return max(0.0, appels[0] + fenetre - maintenant)
+    appels.append(maintenant)
+    return None
+
+
+def _verifier(chemin: str, ip: str) -> float | None:
+    """`None` si la requête passe, sinon le nombre de secondes à attendre."""
+    trouvee = regle_du_chemin(chemin)
+    if trouvee is None:
+        return None
+    cle, regle = trouvee
+    maintenant = time.monotonic()
+
+    if len(_appels) > MAX_CLES_SUIVIES:
+        logger.warning("limitation_debit_table_purgee", extra={"cles": len(_appels)})
+        globaux = {k: v for k, v in _appels.items() if k[0] == _GLOBAL}
+        _appels.clear()
+        _appels.update(globaux)
+
+    # Le global d'abord : il est décompté même quand l'IP est déjà bloquée…
+    attente_globale = _consommer(
+        (_GLOBAL, cle), regle.par_chemin, regle.fenetre_secondes, maintenant
+    )
+    attente_ip = _consommer((ip, cle), regle.par_ip, regle.fenetre_secondes, maintenant)
+    # …et c'est le plus long des deux délais qui est rendu.
+    if attente_globale is None and attente_ip is None:
+        return None
+    return max(attente_globale or 0.0, attente_ip or 0.0)
+
+
+class LimitationDebitMiddleware:
+    """Répond `429 rate_limited` au-delà des plafonds de `REGLES_DEBIT` (`ARCHITECTURE.md` §3.3)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    @staticmethod
+    def _ip_client(scope: Scope) -> str:
+        """IP de l'appelant, telle que le serveur ASGI la voit.
+
+        `X-Forwarded-For` n'est **pas** lu ici : `uvicorn --proxy-headers` (`backend/Dockerfile`)
+        a déjà réécrit `scope["client"]` depuis cet en-tête, que le Traefik de Dokploy écrase à
+        l'entrée (`ARCHITECTURE.md` §12). Même lecture qu'ETIC Members. Un voisin du réseau
+        Docker qui forgerait l'en-tête choisirait sa clé par IP, mais pas le plafond global.
+        """
+        client = scope.get("client")
+        return client[0] if client else "inconnue"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        chemin = scope.get("path", "")
+        attente = _verifier(chemin, self._ip_client(scope))
+        if attente is None:
+            await self.app(scope, receive, send)
+            return
+
+        secondes = max(1, int(attente) + 1)
+        # Chemin seul : l'IP est une donnée personnelle, et le chemin suffit à voir l'attaque.
+        logger.warning("debit_limite", extra={"path": chemin, "retry_after_seconds": secondes})
+        reponse = reponse_erreur(
+            CODE_RATE_LIMITED,
+            MESSAGE_LIMITE,
+            429,
+            {"retry_after_seconds": secondes},
+            headers={"Retry-After": str(secondes)},
+        )
+        await reponse(scope, receive, send)

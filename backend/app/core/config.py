@@ -125,6 +125,10 @@ class Settings(BaseSettings):
     HUBSPOT_APP_SECRET: str = ""
     HUBSPOT_PRIVATE_APP_TOKEN: str = ""
     HUBSPOT_API_BASE: str = "https://api.hubapi.com"
+    # Identifiant du portail HubSpot d'ETIC (Hub ID) : seul portail dont la carte est acceptee.
+    # `hubspot_user_id` n'est unique qu'au sein d'un portail (`auth/hubspot_signature.py`).
+    # Pas un secret, mais exige hors dev comme eux (`check_startup_configuration`).
+    HUBSPOT_PORTAL_ID: str = ""
 
     # --- Google Drive --------------------------------------------------------------------
     # JSON complet du compte de service (INT-05), passe en une seule variable.
@@ -148,6 +152,11 @@ class Settings(BaseSettings):
     def _normaliser_niveau_log(cls, valeur: Any) -> Any:
         """Accepte `info`, `Info`, `INFO` : une casse inattendue ne bloque pas un deploiement."""
         return valeur.upper() if isinstance(valeur, str) else valeur
+
+    @field_validator("HUBSPOT_PORTAL_ID", mode="before")
+    @classmethod
+    def _sans_espaces(cls, valeur: Any) -> Any:
+        return valeur.strip() if isinstance(valeur, str) else valeur
 
     @field_validator("APP_ENV", "AUTH_MODE", mode="before")
     @classmethod
@@ -230,6 +239,8 @@ _SECRETS_REQUIS_HORS_DEV: Final[tuple[str, ...]] = (
 # Longueur minimale du secret de session hors dev. 32 caracteres correspondent a
 # `python -c "import secrets; print(secrets.token_urlsafe(32))"`, la commande documentee.
 _LONGUEUR_MIN_SESSION_SECRET: Final[int] = 32
+
+_MOTIF_PORTAL_ID: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
 
 _MOTIF_ORIGINE_LOCALE: Final[re.Pattern[str]] = re.compile(
     r"^https?://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?$", re.IGNORECASE
@@ -334,6 +345,18 @@ def check_startup_configuration(settings: Settings) -> None:
                     f"{nom} : {valeur!r} doit etre en HTTPS hors dev — le secret d'application "
                     "et les jetons ETIC Members ne transitent jamais en clair."
                 )
+
+    # 7. Portail HubSpot (AUTH-03) : `hubspot_user_id` n'est unique qu'au sein d'un portail, et
+    # `liaisons_compte` le tient pour unique globalement. Sans portail attendu, une installation
+    # de l'app sur un second portail (sandbox, reprise) ferait partager une liaison a deux
+    # utilisateurs distincts. Un Hub ID est un entier : toute autre valeur est une erreur.
+    if not settings.est_dev and not _MOTIF_PORTAL_ID.fullmatch(settings.HUBSPOT_PORTAL_ID):
+        detail = "absente" if not settings.HUBSPOT_PORTAL_ID else "non numerique"
+        problemes.append(
+            f"HUBSPOT_PORTAL_ID : variable {detail}. Renseigner le Hub ID du portail HubSpot "
+            "d'ETIC (voir .env.example) — les requetes de la carte venant d'un autre portail "
+            "sont refusees (AUTH-03)."
+        )
 
     if problemes:
         details = "\n".join(f"  - {probleme}" for probleme in problemes)

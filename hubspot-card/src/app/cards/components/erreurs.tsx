@@ -34,6 +34,7 @@ import {
   CODE_NOT_FOUND,
   CODE_NOT_IMPLEMENTED,
   CODE_PAYLOAD_TOO_LARGE,
+  CODE_RATE_LIMITED,
   CODE_STUDY_ALREADY_EXISTS,
   CODE_STUDY_IDENTIFIER_TAKEN,
   CODE_STUDY_NUMBER_MISMATCH,
@@ -245,6 +246,17 @@ function presenterErreur(erreur: ErreurApi): Presentation {
         reessayable: true,
       };
     }
+
+    // Limiteur de débit du backend : le plafond de la carte est partagé par tous ses
+    // utilisateurs (ARCHITECTURE.md §3.3). Rien n'est cassé, il suffit d'attendre.
+    case CODE_RATE_LIMITED:
+      return {
+        titre: 'Trop de requêtes',
+        message:
+          'ETIC Docs reçoit trop de requêtes en ce moment. Réessayez dans une minute.',
+        type: 'error',
+        reessayable: true,
+      };
 
     default:
       break;

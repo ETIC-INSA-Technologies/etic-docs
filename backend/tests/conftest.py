@@ -48,13 +48,14 @@ from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
 from app.core.config import get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import SessionLocal, engine
+from app.core.limitation_debit import reinitialiser_limitation_debit
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
-from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, SECRET_HUBSPOT
+from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDrive
 
@@ -79,6 +80,7 @@ def _purger_etats_globaux() -> None:
     vider_cache_introspection()
     vider_cache_droits()
     vider_cache_officiers()
+    reinitialiser_limitation_debit()
     reinitialiser_client_drive()
     FOURNISSEUR_SIGNATURE.reinitialiser()
     set_correlation_id(None)
@@ -313,8 +315,10 @@ def requete_carte(
 ) -> Callable[..., httpx.Response]:
     """Envoie une requête de la carte telle que HubSpot la relaie : signée, `userId` en query.
 
-    - `params` complètent la query string (`hubspot_deal_id`, `userEmail`, `portalId`…) ;
+    - `params` complètent la query string (`hubspot_deal_id`, `userEmail`…) ;
       `user_id=None` retire `userId`, pour une requête signée **sans identité** ;
+    - `portal_id` est le `portalId` que HubSpot ajoute toujours — celui d'ETIC par défaut ;
+      `None` le retire ;
     - `corps` (dictionnaire sérialisé en JSON, ou octets bruts) fait un `POST` par défaut ; les
       octets signés sont exactement ceux envoyés ;
     - `entetes_droits` : en-têtes du mode `mock` (`entetes_read`…) qui fixent les droits du compte
@@ -332,9 +336,10 @@ def requete_carte(
         methode: str | None = None,
         entetes_droits: dict[str, str] | None = None,
         user_id: str | None = USER_ID_CARTE,
+        portal_id: str | None = PORTAIL_HUBSPOT,
         **params: str | None,
     ) -> httpx.Response:
-        chemin = chemin_avec_params(chemin_base, **params, userId=user_id)
+        chemin = chemin_avec_params(chemin_base, **params, userId=user_id, portalId=portal_id)
         contenu = json.dumps(corps).encode() if isinstance(corps, dict) else corps
         methode = methode or ("GET" if contenu is None else "POST")
         entetes = {

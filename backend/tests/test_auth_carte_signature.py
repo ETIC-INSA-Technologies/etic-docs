@@ -26,7 +26,7 @@ from app.auth.hubspot_signature import (
 from app.core.constants import PERMISSION_READ
 from app.core.errors import AppError
 from app.models import LiaisonCompte
-from tests import BASE_TEST, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
+from tests import BASE_TEST, PORTAIL_HUBSPOT, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
 from tests.aides import chemin_avec_params, erreur, evenements_audit, signer_v3
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
@@ -62,10 +62,16 @@ def test_auth03_signature_couvre_la_query_string(
     seconde = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
 
     signe = chemin_avec_params(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=premiere.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=premiere.hubspot_deal_id,
+        userId="HS-1",
+        portalId=PORTAIL_HUBSPOT,
     )
     detourne = chemin_avec_params(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=seconde.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=seconde.hubspot_deal_id,
+        userId="HS-1",
+        portalId=PORTAIL_HUBSPOT,
     )
 
     reponse = client.get(detourne, headers=entetes_carte(signe))
@@ -79,7 +85,7 @@ def test_auth03_signature_couvre_le_corps(client, entetes_carte, make_liaison, m
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1")
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1", portalId=PORTAIL_HUBSPOT)
     signe = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
     altere = json.dumps({"hubspot_deal_id": "DEAL-AUTRE"}).encode()
 
@@ -116,7 +122,10 @@ def test_auth03_signature_refusee_donne_401(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+        portalId=PORTAIL_HUBSPOT,
     )
     maintenant_ms = int(time.time() * 1000)
 
@@ -161,7 +170,7 @@ def test_auth03_401_avant_tout_traitement_metier(
 
     valide = requete_carte(CHEMIN_CARTE_RESYNC, corps=corps, entetes_droits=entetes_manage)
     # Même requête, signée une heure plus tôt : seul l'horodatage diffère.
-    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1")
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1", portalId=PORTAIL_HUBSPOT)
     perime = client.post(
         chemin,
         content=corps,
@@ -191,7 +200,10 @@ def test_nfr01_mode_mock_ne_desactive_pas_la_signature(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-1"
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+        portalId=PORTAIL_HUBSPOT,
     )
 
     # Les en-têtes du mode mock, et rien d'autre : aucune signature.
@@ -219,7 +231,9 @@ def test_auth03_identite_lue_uniquement_de_sources_signees(
     """AUTH-03 : les en-têtes ne portent jamais l'identité — ils ne sont pas signés."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    chemin = chemin_avec_params(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id)
+    chemin = chemin_avec_params(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, portalId=PORTAIL_HUBSPOT
+    )
 
     reponse = client.get(chemin, headers={**entetes_carte(chemin), "X-HubSpot-User-Id": "HS-1"})
 
@@ -245,6 +259,58 @@ def test_auth03_identite_jamais_lue_du_corps(requete_carte, make_liaison, make_e
 
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "identite_hubspot_absente"
+
+
+# --- Portail : `userId` n'est unique qu'au sein d'un portail HubSpot ----------------------
+
+
+@pytest.mark.parametrize(
+    "portail", [pytest.param("999999", id="autre_portail"), pytest.param(None, id="absent")]
+)
+def test_auth03_portail_etranger_refuse(
+    requete_carte, make_liaison, make_etude, db: Session, portail: str | None
+) -> None:
+    """AUTH-03 : une requête **parfaitement signée** venant d'un autre portail — l'app installée
+    sur une sandbox — n'hérite pas de la liaison du `userId` homonyme du portail d'ETIC.
+
+    `portalId` absent : HubSpot le pose toujours, son absence n'est pas un « portail par
+    défaut ». Le refus précède la liaison : rien n'est écrit, l'annuaire n'est pas consulté
+    (aucune route `respx` déclarée — un appel échouerait bruyamment).
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    avant = len(list(evenements_audit(db)))
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, portal_id=portail
+    )
+
+    assert reponse.status_code == 401, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "unauthenticated"
+    assert corps["details"]["raison"] == "portail_inattendu"
+    assert "url_liage" not in corps["details"]
+    assert len(list(evenements_audit(db))) == avant
+
+
+def test_auth03_portail_etranger_sans_liaison_n_obtient_pas_de_lien_de_liage(
+    requete_carte, make_etude, db: Session
+) -> None:
+    """AUTH-03/AUTH-05 : un utilisateur d'un autre portail ne se voit jamais proposer le liage
+    — un jeton de liage l'aurait laissé se lier à un compte ETIC Members."""
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        user_id="HS-INCONNU",
+        portal_id="999999",
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "portail_inattendu"
+    db.expire_all()
+    assert db.query(LiaisonCompte).count() == 0
 
 
 # --- Vérification unitaire de la primitive ------------------------------------------------
@@ -301,7 +367,10 @@ def test_auth03_aucune_ecriture_sur_signature_refusee(
     """AUTH-03 : une requête refusée n'écrit rien — ni liaison, ni audit."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     chemin = chemin_avec_params(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, userId="HS-INCONNU"
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-INCONNU",
+        portalId=PORTAIL_HUBSPOT,
     )
 
     reponse = client.get(chemin, headers=entetes_carte(chemin, secret=SECRET_HUBSPOT_ETRANGER))
@@ -341,12 +410,13 @@ def test_auth03_uri_signee_decodee_comme_le_fait_hubspot(
     make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
     emise = (
-        "/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1"
+        f"/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1&portalId={PORTAIL_HUBSPOT}"
         "&userEmail=clara.dupont%40etic-insa.com&origine=a%3Ab%2fc%2A%28x%29%21%24%27%2C%3B%3F"
         "&espace=a%20b"
     )
     signee = (
         f"{BASE_TEST}/api/v1/carte/contexte?hubspot_deal_id=DEAL-0421&userId=HS-1"
+        f"&portalId={PORTAIL_HUBSPOT}"
         "&userEmail=clara.dupont@etic-insa.com&origine=a:b/c*(x)!$',;?"
         "&espace=a%20b"
     )

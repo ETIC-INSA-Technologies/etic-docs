@@ -199,7 +199,11 @@ def _titre(reste: str | None) -> str | None:
 
 
 def est_numero_valide(numero: object, type_contrat: str | None = None) -> bool:
-    """Vrai si `numero` est un identifiant canonique — pour un type donné, s'il est fourni."""
+    """Vrai si `numero` est un identifiant canonique — pour un type donné, s'il est fourni.
+
+    TODO(Lot 2 — AUTH-09, §4.5) : sans appelant dans l'application. Réservée au contrôle de
+    l'identifiant d'étude porté par le lien de dépôt du phasage, qui ne vaut que pour son étude.
+    """
     if not isinstance(numero, str):
         return False
     if type_contrat is None:

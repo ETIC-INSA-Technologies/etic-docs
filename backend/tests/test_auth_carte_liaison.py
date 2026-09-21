@@ -69,11 +69,11 @@ def test_auth04_liaison_creee_des_la_premiere_requete(
     make_etude,
     db: Session,
 ) -> None:
-    """AUTH-04 : e-mail concordant → liaison créée **sans aucune interaction** utilisateur."""
+    """AUTH-04 : `hubspot_id` concordant → liaison créée **sans aucune interaction**."""
     transaction_hubspot()
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    route = annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}])
 
     reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
@@ -84,9 +84,8 @@ def test_auth04_liaison_creee_des_la_premiere_requete(
     liaison = db.query(LiaisonCompte).one()
     assert liaison.hubspot_user_id == "HS-42"
     assert liaison.membre_id == MEMBRE_ID
-    assert liaison.methode == "rapprochement_email"
-    # `hubspot_id` d'abord (sans scope contact), puis l'e-mail (NFR-03, NFR-05).
-    assert route.call_count == 2
+    assert liaison.methode == "rapprochement_hubspot_id"
+    assert route.call_count == 1
 
 
 def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
@@ -97,7 +96,8 @@ def test_auth04_lookup_hubspot_id_prioritaire_et_sans_scope_contact(
     make_etude,
     db: Session,
 ) -> None:
-    """AUTH-04 : une correspondance par `hubspot_id` évite l'appel e-mail — et son scope."""
+    """AUTH-04 : `hubspot_id` est le seul critère — l'e-mail, même concordant ailleurs dans
+    l'annuaire, n'est jamais cherché, et le scope contact jamais exercé."""
     transaction_hubspot()
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     etude = make_etude(hubspot_deal_id="DEAL-0421")
@@ -132,7 +132,7 @@ def test_auth04_requetes_suivantes_sans_nouvel_appel_annuaire(
     transaction_hubspot()
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    route = annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}])
 
     premiere = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
     appels_apres_liage = route.call_count
@@ -158,7 +158,7 @@ def test_auth04_liaison_journalisee_une_seule_fois(
     transaction_hubspot()
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}])
 
     ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
     ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42")
@@ -169,8 +169,8 @@ def test_auth04_liaison_journalisee_une_seule_fois(
     assert entree.acteur_type == "membre"
     assert entree.acteur_id == MEMBRE_ID
     assert entree.cible_type == "liaison_compte"
-    assert entree.details["methode"] == "rapprochement_email"
-    assert entree.details["critere"] == "email"
+    assert entree.details["methode"] == "rapprochement_hubspot_id"
+    assert entree.details["critere"] == "hubspot_id"
 
 
 def test_nfr05_aucun_email_persiste(
@@ -181,47 +181,59 @@ def test_nfr05_aucun_email_persiste(
     make_etude,
     db: Session,
 ) -> None:
-    """NFR-05 : l'e-mail de rapprochement ne survit ni en base, ni dans l'audit, ni en réponse."""
+    """NFR-05 : l'e-mail HubSpot d'une requête liée ne survit ni en base, ni dans l'audit, ni
+    en réponse."""
     transaction_hubspot()
     droits_carte(MEMBRE_ID, permissions=(PERMISSION_READ,))
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}])
 
     reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
     assert reponse.status_code == 200
     assert EMAIL_MEMBRE not in reponse.text
-    assert not base_contient(EMAIL_MEMBRE), "l'e-mail de rapprochement est persisté en base"
+    assert not base_contient(EMAIL_MEMBRE), "l'e-mail HubSpot est persisté en base"
 
     entree = evenements_audit(db, action="compte.liage")[0]
     assert EMAIL_MEMBRE not in json.dumps(entree.details, ensure_ascii=False)
     assert not hasattr(db.query(LiaisonCompte).one(), "email")
 
 
-def test_auth04_correspondance_non_stricte_refusee(
+def test_auth04_email_seul_ne_lie_rien_en_silence(
     ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
-    """AUTH-04 : la recherche annuaire est textuelle — l'égalité stricte est revérifiée ici."""
+    """AUTH-04 : l'e-mail n'est **jamais** un critère de liaison silencieuse.
+
+    `userEmail` est signé par HubSpot, mais cela ne prouve pas que l'utilisateur possède la
+    boîte : un super-administrateur du portail peut créer un utilisateur à l'adresse d'un
+    membre. Même si l'annuaire connaît cette adresse, aucune liaison n'est écrite — l'annuaire
+    n'est d'ailleurs pas interrogé par e-mail — et la carte reçoit le lien du liage explicite,
+    qui exige la connexion du membre et sa confirmation (AUTH-05).
+    """
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    annuaire_route(par_email=[{"id": "autre-membre", "email": "clara.dupont@autre-domaine.test"}])
+    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
 
     reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
 
-    assert reponse.status_code == 401
-    assert erreur(reponse)["code"] == "account_link_required"
+    assert reponse.status_code == 401, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "account_link_required"
+    assert "/api/v1/auth/login?liage=" in corps["details"]["url_liage"]
+    assert all("search" not in appel.request.url.params for appel in route.calls)
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
+    assert list(evenements_audit(db, action="compte.liage")) == []
 
 
 def test_auth04_correspondance_ambigue_refusee(
     ouvrir_carte, annuaire_route, make_etude, db: Session
 ) -> None:
-    """AUTH-04 : deux membres pour un même e-mail → aucun liage, plutôt qu'un liage au hasard."""
+    """AUTH-04 : deux membres pour un même `hubspot_id` → aucun liage, plutôt qu'un au hasard."""
     etude = make_etude(hubspot_deal_id="DEAL-0421")
     annuaire_route(
-        par_email=[
-            {"id": "membre-a", "email": EMAIL_MEMBRE},
-            {"id": "membre-b", "email": EMAIL_MEMBRE},
+        par_hubspot_id=[
+            {"id": "membre-a", "hubspot_id": "HS-42"},
+            {"id": "membre-b", "hubspot_id": "HS-42"},
         ]
     )
 
@@ -258,7 +270,8 @@ def test_auth04_membre_deja_lie_n_est_pas_vole(
     """AUTH-04 : un membre ETIC Members n'est lié qu'à un seul utilisateur HubSpot."""
     make_liaison(hubspot_user_id="HS-PREMIER", membre_id=MEMBRE_ID)
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    # Fiche portant (à tort) le `hubspot_id` du second utilisateur : la liaison locale prime.
+    annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-SECOND"}])
 
     reponse = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-SECOND", email=EMAIL_MEMBRE)
 
@@ -288,10 +301,10 @@ def test_auth04_rapprochement_persiste_meme_si_la_requete_est_refusee(
 ) -> None:
     """AUTH-04 : le rapprochement est un fait établi par l'annuaire, pas un effet de la
     requête qui l'a déclenché. Un `403` (droits, statut) ne l'annule pas : sans quoi l'annuaire
-    serait réinterrogé — et l'e-mail relu — à **chaque** ouverture de la carte."""
+    serait réinterrogé à **chaque** ouverture de la carte."""
     droits_carte(MEMBRE_ID, **droits)
     etude = make_etude(hubspot_deal_id="DEAL-0421")
-    route = annuaire_route(par_email=[{"id": MEMBRE_ID, "email": EMAIL_MEMBRE}])
+    route = annuaire_route(par_hubspot_id=[{"id": MEMBRE_ID, "hubspot_id": "HS-42"}])
 
     premiere = ouvrir_carte(etude.hubspot_deal_id, user_id="HS-42", email=EMAIL_MEMBRE)
     appels = route.call_count
