@@ -4,6 +4,7 @@ import type {
   EtudeCreation,
   EtudeJson,
   EtudeJsonEcriture,
+  EtudeListe,
   IntervenantsConnus,
   Paginated,
   ParamsEtudes,
@@ -28,7 +29,7 @@ export function estIdentifiantEtude(saisie: string): boolean {
  *  `AAAA-MM-JJ`) et `intervenant` (identifiant de contact HubSpot exact) portent sur le
  *  JSON d'étude : une étude sans JSON en est exclue. */
 export function listerEtudes(filtres: ParamsEtudes, signal?: AbortSignal) {
-  return api.get<Paginated<Etude>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
+  return api.get<Paginated<EtudeListe>>(`/api/v1/etudes${queryString(filtres)}`, { signal });
 }
 
 /** Intervenants des JSON d'étude, avec leur nom HubSpot — options du filtre `intervenant`.

@@ -10,6 +10,7 @@ import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select } from "../components/Field";
+import { IconeAlerte } from "../components/Icones";
 import { Modal } from "../components/Modal";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
@@ -24,7 +25,7 @@ import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
 import type {
-  Etude,
+  EtudeListe,
   IntervenantConnu,
   ParamsEtudes,
   TriEtudes,
@@ -41,7 +42,7 @@ const CLES_TRI: readonly TriEtudes[] = [
 ];
 
 /** Colonnes facultatives de la liste — l'identifiant, lui, est toujours là. */
-const COLONNES: Colonne<Etude, TriEtudes>[] = [
+const COLONNES: Colonne<EtudeListe, TriEtudes>[] = [
   {
     cle: "titre",
     libelle: "Titre",
@@ -166,7 +167,7 @@ export function EtudesPage() {
 
   const { colonnesActives, selecteur } = useColonnes("etudes", COLONNES, VISIBLES_PAR_DEFAUT);
 
-  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: Etude) {
+  function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: EtudeListe) {
     if (!estActivationLigne(evenement)) return;
     naviguer(`/etudes/${etude.id}`);
   }
@@ -300,7 +301,12 @@ export function EtudesPage() {
             <tbody>
               {(etudes.data?.items ?? []).map((etude) => (
                 <Tr key={etude.id} onClick={(evenement) => ouvrir(evenement, etude)}>
-                  <Td className="font-mono font-medium text-ink">{etude.numero}</Td>
+                  <Td className="font-mono font-medium text-ink">
+                    <span className="inline-flex items-center gap-1.5">
+                      {etude.numero}
+                      <SignalIncoherences nombre={etude.incoherences_ouvertes} />
+                    </span>
+                  </Td>
                   <CellulesColonnes colonnes={colonnesActives} ligne={etude} />
                 </Tr>
               ))}
@@ -318,6 +324,21 @@ export function EtudesPage() {
 
       {creationOuverte && <ModaleCreation onFermer={() => setCreationOuverte(false)} />}
     </>
+  );
+}
+
+/**
+ * Pastille des incohérences ouvertes avec HubSpot (§5.1.1) : discrète, elle invite à ouvrir
+ * l'étude, dont la fiche détaille les écarts. Rien n'est rendu pour une étude cohérente.
+ */
+function SignalIncoherences({ nombre }: { nombre: number }) {
+  if (nombre === 0) return null;
+  const libelle =
+    nombre === 1 ? "1 incohérence non résolue" : `${nombre} incohérences non résolues`;
+  return (
+    <span role="img" aria-label={libelle} title={libelle} className="text-warn">
+      <IconeAlerte taille={13} />
+    </span>
   );
 }
 

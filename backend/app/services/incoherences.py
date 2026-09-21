@@ -111,7 +111,7 @@ def ouvertes_par_etude(db: Session, etude_ids: Collection[int]) -> dict[int, int
         .where(Incoherence.levee_at.is_(None))
         .group_by(Incoherence.etude_id)
     ).all()
-    return {etude_id: nombre for etude_id, nombre in lignes}
+    return dict(lignes)
 
 
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.incoherence.TriIncoherences`.

@@ -28,6 +28,7 @@ const ETUDES = {
       convention_cadre_id: null,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
+      incoherences_ouvertes: 0,
     },
     {
       id: 2,
@@ -39,6 +40,7 @@ const ETUDES = {
       convention_cadre_id: 1,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
+      incoherences_ouvertes: 2,
     },
   ],
   total: 2,
@@ -56,6 +58,17 @@ describe("page des études", () => {
     expect(screen.getByText("EDF")).toBeDefined();
     expect(screen.getAllByText("Bon de commande").length).toBeGreaterThan(1);
     expect(screen.queryByRole("columnheader", { name: "Convention cadre" })).toBeNull();
+  });
+
+  it("signale discrètement les études aux incohérences non résolues", async () => {
+    simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
+    rendrePage(<EtudesPage />, "/etudes");
+
+    await screen.findByText("41171");
+    const signaux = screen.getAllByRole("img", { name: /incohérences? non résolues?/ });
+    expect(signaux).toHaveLength(1);
+    expect(signaux[0].getAttribute("aria-label")).toBe("2 incohérences non résolues");
+    expect(signaux[0].closest("tr")?.textContent).toContain("41171");
   });
 
   it("relie un BC à sa convention cadre une fois la colonne activée", async () => {

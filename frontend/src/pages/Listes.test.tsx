@@ -19,6 +19,7 @@ const ETUDE = {
   convention_cadre_id: null,
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
+  incoherences_ouvertes: 0,
 };
 
 const DOCUMENT = {

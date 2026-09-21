@@ -35,7 +35,7 @@ export type OkResponse = S["OkResponse"];
  * L'enveloppe est dérivée d'une instanciation réelle du contrat plutôt que
  * recopiée : renommer `total` côté backend casse la compilation ici.
  */
-export type Paginated<T> = Omit<S["Paginated_EtudeOut_"], "items"> & { items: T[] };
+export type Paginated<T> = Omit<S["Paginated_EtudeListeOut_"], "items"> & { items: T[] };
 
 /** Sens d'un tri de liste (`?sens=`), commun à toutes les listes paginées. */
 export type SensTri = NonNullable<ParamsEtudes["sens"]>;
@@ -49,6 +49,8 @@ export type ParamsLogin = Query<"login_api_v1_auth_login_get">;
 /* -- Études --------------------------------------------------------------- */
 
 export type Etude = S["EtudeOut"];
+/** Ligne de la liste des études : l'étude et son nombre d'incohérences ouvertes. */
+export type EtudeListe = S["EtudeListeOut"];
 export type EtudeJson = S["EtudeJsonOut"];
 /** Schéma normatif versionné du JSON d'étude (MET-07). */
 export type EtudeJsonPayload = S["EtudeJsonV1"];

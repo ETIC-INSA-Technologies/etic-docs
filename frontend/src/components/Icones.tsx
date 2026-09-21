@@ -1,4 +1,4 @@
-/** Icônes en SVG inline, à trait : pas de bibliothèque d'icônes pour trois pictogrammes. */
+/** Icônes en SVG inline, à trait : pas de bibliothèque d'icônes pour quelques pictogrammes. */
 
 interface IconeProps {
   taille?: number;
@@ -65,6 +65,17 @@ export function IconeExterne({ taille = 14, className }: IconeProps) {
       <path d="M14 4h6v6" />
       <path d="M20 4 10 14" />
       <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+    </Trait>
+  );
+}
+
+/** Triangle d'avertissement : signale un écart à corriger (incohérence HubSpot). */
+export function IconeAlerte({ taille = 14, className }: IconeProps) {
+  return (
+    <Trait taille={taille} className={className}>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
     </Trait>
   );
 }

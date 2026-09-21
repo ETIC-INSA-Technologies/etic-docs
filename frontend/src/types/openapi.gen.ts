@@ -1085,6 +1085,47 @@ export interface components {
             transaction?: components["schemas"]["Transaction"];
         };
         /**
+         * EtudeListeOut
+         * @description Une ligne de la liste des études : l'étude et ce qui la signale dans la liste.
+         */
+        EtudeListeOut: {
+            /** Convention Cadre Id */
+            convention_cadre_id?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Id */
+            id: number;
+            /**
+             * Incoherences Ouvertes
+             * @default 0
+             */
+            incoherences_ouvertes: number;
+            /** Numero */
+            numero: string;
+            /** Titre */
+            titre?: string | null;
+            /**
+             * Type Contrat
+             * @enum {string}
+             */
+            type_contrat: "CE" | "CC" | "BC";
+            /**
+             * Type Contrat Libelle
+             * @description Type de contrat tel qu'il s'affiche (`core/libelles.py`).
+             */
+            readonly type_contrat_libelle: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
          * EtudeOut
          * @description Une étude telle qu'exposée par l'API.
          */
@@ -1515,10 +1556,10 @@ export interface components {
              */
             total: number;
         };
-        /** Paginated[EtudeOut] */
-        Paginated_EtudeOut_: {
+        /** Paginated[EtudeListeOut] */
+        Paginated_EtudeListeOut_: {
             /** Items */
-            items: components["schemas"]["EtudeOut"][];
+            items: components["schemas"]["EtudeListeOut"][];
             /**
              * Limit
              * @description Taille de page demandee.
@@ -3199,7 +3240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Paginated_EtudeOut_"];
+                    "application/json": components["schemas"]["Paginated_EtudeListeOut_"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
