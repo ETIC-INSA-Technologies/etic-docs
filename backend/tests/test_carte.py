@@ -250,11 +250,13 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     make_liaison,
     make_etude,
     transaction_hubspot,
+    contacts_hubspot,
 ) -> None:
     """HUB-04 : la carte affiche la fraîcheur du JSON (MET-08), date **et** provenance, et
     les intervenants (HUB-03) — rien d'autre du payload."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    transaction_hubspot()
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-7", ("intervenant",), {}),))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     ecriture = client.put(
         f"/api/v1/etudes/{etude.id}/json",
@@ -262,7 +264,8 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
             "payload": {
                 "synthese": {"description": "Refonte"},
                 "personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]},
-            }
+            },
+            "confirmation": True,
         },
         headers=entetes_manage,
     )

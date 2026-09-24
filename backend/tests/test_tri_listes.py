@@ -174,7 +174,7 @@ def test_audit_trie_par_action_croissante(client, entetes_manage, make_document)
         f"/api/v1/documents/{document.id}/statut", json={"statut": "envoye"}, headers=entetes_manage
     )
     client.put(
-        "/api/v1/parametres/taux.frais_gestion", json={"valeur": 0.05}, headers=entetes_manage
+        "/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage
     )
 
     reponse = client.get(
@@ -278,10 +278,16 @@ def test_documents_une_seule_jointure_par_table(client, entetes_manage, catalogu
     assert page.upper().count("JOIN TYPES_DOCUMENT") == 1
 
 
-def test_export_une_seule_jointure_sur_les_etudes(client, entetes_manage, make_etude) -> None:
+def test_export_une_seule_jointure_sur_les_etudes(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+) -> None:
     etude = make_etude()
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot()
     ecriture = client.put(
-        f"/api/v1/etudes/{etude.id}/json", json={"payload": {}}, headers=entetes_manage
+        f"/api/v1/etudes/{etude.id}/json",
+        json={"payload": {}, "confirmation": True},
+        headers=entetes_manage,
     )
     assert ecriture.status_code == 200, ecriture.text
 

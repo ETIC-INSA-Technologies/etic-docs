@@ -20,9 +20,11 @@ Deux règles gouvernent l'implémentation :
   `services/roles_hubspot.py`. Le nom interne `signataire` désigne le *client* et le
   signataire des documents porte `signataire_decideur` : aucun de ces noms n'apparaît ici.
 
-La synchronisation n'est pas faite ici : ce service **agrège**, il n'autorise rien.
-TODO(Lot 2 — MET-10) : chaque action (génération, phasage, rétribution) resynchronise d'abord
-le JSON, et refuse si HubSpot est indisponible ou l'étude incohérente.
+La synchronisation n'est pas faite ici : ce service **agrège**, il n'autorise rien. Avant une
+action — génération, phasage, rétribution —, l'appelant passe par
+`services/synchronisation_action.py` (MET-10), qui resynchronise le JSON et refuse l'action si
+HubSpot est indisponible ou si l'étude est incohérente avec sa transaction. Agréger reste
+possible dans les deux cas : la consultation ne produit aucun document (NFR-06).
 """
 
 from __future__ import annotations

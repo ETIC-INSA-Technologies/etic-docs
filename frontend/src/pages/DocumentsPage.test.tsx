@@ -194,8 +194,10 @@ async function ouvrirImport() {
   return within(screen.getByRole("dialog"));
 }
 
+/** Tout sauf l'étude : type, statut (ADM-02, décision §15.3) et fichier. */
 function remplirTypeEtFichier(modale: ReturnType<typeof within>) {
   fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
+  fireEvent.change(modale.getByLabelText("Statut du document"), { target: { value: "signe" } });
   fireEvent.change(modale.getByLabelText("Fichier"), {
     target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
   });
@@ -219,7 +221,12 @@ describe("import : l'étude visée est exactement celle saisie", () => {
     rendrePage(<DocumentsPage />, "/documents");
 
     const modale = await ouvrirImport();
-    await waitFor(() => expect(modale.getAllByRole("option").length).toBeGreaterThan(1));
+    // Attendre le référentiel : c'est le sélecteur de TYPE qui se remplit après la réponse.
+    await waitFor(() =>
+      expect(
+        within(modale.getByLabelText("Type de document")).getAllByRole("option").length,
+      ).toBeGreaterThan(1),
+    );
     remplirTypeEtFichier(modale);
 
     expect(boutonImporter(modale).disabled).toBe(true);
@@ -315,6 +322,73 @@ describe("import : l'étude visée est exactement celle saisie", () => {
   });
 });
 
+describe("import : le statut est choisi, jamais deviné (ADM-02, décision §15.3)", () => {
+  /** Simulation commune : le POST d'import garde le multipart envoyé. */
+  function simulerImport(corps: FormData[]) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES)],
+      ["/api/v1/etudes", etudesParNumero],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method !== "POST") return pageDocuments(url);
+          corps.push(init.body as FormData);
+          return reponseJson(document(99), 201);
+        },
+      ],
+    ]);
+  }
+
+  it("n'importe pas tant qu'aucun statut n'est choisi, et le dit", async () => {
+    const corps: FormData[] = [];
+    const simulation = simulerImport(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    // Tout est rempli SAUF le statut : l'import doit rester impossible.
+    fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
+    fireEvent.change(modale.getByLabelText("Fichier"), {
+      target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
+    await modale.findByText(/Étude 0421/);
+
+    const champ = modale.getByLabelText("Statut du document") as HTMLSelectElement;
+    // Aucune valeur présélectionnée : le choix vaut attestation, il ne se devine pas.
+    expect(champ.value).toBe("");
+    expect(modale.getByText(/un document ne s'importe pas sans son statut/i)).toBeDefined();
+    expect(boutonImporter(modale).disabled).toBe(true);
+
+    fireEvent.click(boutonImporter(modale));
+    expect(corps).toEqual([]);
+    expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(false);
+  });
+
+  it("envoie le statut choisi, sous sa valeur sans accent", async () => {
+    const corps: FormData[] = [];
+    simulerImport(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    const champ = modale.getByLabelText("Statut du document");
+    // Les statuts existants sont proposés avec leurs libellés accentués…
+    expect(within(champ).getByRole("option", { name: "Envoyé" })).toBeDefined();
+    expect(within(champ).getByRole("option", { name: "Signé" })).toBeDefined();
+    fireEvent.change(champ, { target: { value: "envoye" } });
+    fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: "1" } });
+    fireEvent.change(modale.getByLabelText("Fichier"), {
+      target: { files: [new File(["%PDF-1.7"], "convention.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
+    await modale.findByText(/Étude 0421/);
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    // … et transmis sous la valeur que la base connaît.
+    expect(corps[0]?.get("statut")).toBe("envoye");
+  });
+});
+
 const TYPE_DESACTIVE = {
   ...TYPES[0],
   id: 2,
@@ -372,8 +446,9 @@ describe("filtres de l'explorateur", () => {
 
     // L'import, lui, ne propose que les types actifs.
     const modale = await ouvrirImport();
-    await waitFor(() => expect(modale.getAllByRole("option")).toHaveLength(2));
-    expect(modale.queryByRole("option", { name: /Facture/ })).toBeNull();
+    const choixType = () => within(modale.getByLabelText("Type de document"));
+    await waitFor(() => expect(choixType().getAllByRole("option")).toHaveLength(2));
+    expect(choixType().queryByRole("option", { name: /Facture/ })).toBeNull();
   });
 
   it("garde visible un type de l'URL absent du référentiel", async () => {

@@ -78,9 +78,52 @@ def test_un_stub_repond_501_sans_donnee() -> None:
     assert "exigence" not in erreur.details
 
 
-def test_les_marqueurs_hors_backend_restent_grep_ables() -> None:
-    """Les points ouverts du front portent le même marqueur que ceux du backend (§1.1)."""
+#: Arbres hors backend qui portent, eux aussi, des points ouverts (§1.1).
+SOURCES_HORS_BACKEND: tuple[tuple[str, str], ...] = (
+    ("frontend/src", "*.ts*"),
+    ("hubspot-card/src", "*.ts*"),
+)
+
+#: Forme minimale d'un marqueur hors backend : lot, puis **au moins** une section du cahier.
+#: Le Lot 3 n'est pas spécifié (§3.4) — ses points ouverts n'ont pas d'exigence à citer ; ceux
+#: du Lot 2 en ont une, et `MARQUEUR_AVEC_EXIGENCE` l'exige.
+MARQUEUR_AVEC_RENVOI = re.compile(r"TODO\(Lot [23] — [^)]*§\d|" + MARQUEUR_AVEC_EXIGENCE.pattern)
+
+
+def _marqueurs_hors_backend() -> list[tuple[str, str]]:
+    """(chemin relatif, ligne) de chaque `TODO(Lot …)` du front et de la carte."""
     racine = Path(RACINE_APP).resolve().parent.parent
-    chemin = racine / "frontend" / "src" / "pages" / "ParametresPage.tsx"
-    if chemin.is_file():  # dépôt partiel (image backend seule)
-        assert "TODO(Lot " in chemin.read_text(encoding="utf-8")
+    return [
+        (str(chemin.relative_to(racine)), ligne.strip())
+        for dossier, motif in SOURCES_HORS_BACKEND
+        for chemin in sorted((racine / dossier).rglob(motif))
+        if chemin.is_file()
+        for ligne in chemin.read_text(encoding="utf-8").splitlines()
+        if "TODO(Lot" in ligne
+    ]
+
+
+def test_les_marqueurs_hors_backend_restent_grep_ables() -> None:
+    """Les points ouverts du front et de la carte portent le **même** marqueur (§1.1).
+
+    La règle vérifiée est la forme, pas la présence dans un fichier donné : un point livré fait
+    disparaître son marqueur, et nommer un fichier rendait ce test dépendant de l'ordre des
+    livraisons. Ce qui ne doit jamais arriver, c'est un marqueur qui ne renvoie nulle part : il
+    échapperait à l'inventaire de ce qui reste à faire.
+    """
+    fautifs = [
+        f"{chemin} : {ligne}"
+        for chemin, ligne in _marqueurs_hors_backend()
+        if not MARQUEUR_AVEC_RENVOI.search(ligne)
+    ]
+    assert not fautifs, "marqueurs sans renvoi au cahier :\n" + "\n".join(fautifs)
+
+
+def test_un_marqueur_de_lot_2_hors_backend_cite_son_exigence() -> None:
+    """Le Lot 2 est spécifié : chacun de ses points ouverts porte l'exigence qu'il tient."""
+    fautifs = [
+        f"{chemin} : {ligne}"
+        for chemin, ligne in _marqueurs_hors_backend()
+        if "TODO(Lot 2" in ligne and not MARQUEUR_AVEC_EXIGENCE.search(ligne)
+    ]
+    assert not fautifs, "marqueurs de Lot 2 sans exigence :\n" + "\n".join(fautifs)

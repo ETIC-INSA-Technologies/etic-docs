@@ -209,7 +209,11 @@ def test_le_dossier_drive_suit_l_etude_et_sert_aux_imports_suivants(
             "/api/v1/documents",
             headers=entetes_manage,
             files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-            data={"etude_id": etude.id, "type_document_id": type_document.id},
+            data={
+                "etude_id": etude.id,
+                "type_document_id": type_document.id,
+                "statut": "brouillon",
+            },
         )
 
     assert _importer().status_code == 201
@@ -255,7 +259,11 @@ def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
             "/api/v1/documents",
             headers=entetes_manage,
             files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-            data={"etude_id": etude_id, "type_document_id": type_document.id},
+            data={
+                "etude_id": etude_id,
+                "type_document_id": type_document.id,
+                "statut": "brouillon",
+            },
         )
 
     assert _importer(etude.id).status_code == 201

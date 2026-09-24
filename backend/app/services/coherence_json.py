@@ -1,0 +1,450 @@
+"""Cohérence du JSON d'étude avec sa transaction HubSpot — MET-17, PHA-04 (§5.4, §5.6).
+
+Ce module tient **la référence** : ce que valent, pour une transaction et ses contacts donnés,
+les blocs du JSON d'étude dont HubSpot fait foi (§5.4). La resynchronisation (MET-09) l'écrit,
+le contrôle d'incohérence (MET-17) la compare.
+
+Les deux partagent le **même code**, et c'est le point : une référence construite deux fois
+finirait par diverger sur un arrondi ou un format de date, et la resynchronisation cesserait de
+lever l'incohérence qu'une correction avait ouverte. Ici, « resynchroniser » et « ne plus
+diverger » sont la même égalité.
+
+Deux natures d'incohérence en sortent (§5.1.1) :
+
+- `json_divergent` — un bloc de provenance HubSpot corrigé par un administrateur (MET-17) ne
+  correspond plus à la transaction : montants, dates, personnes. Elle se lève d'elle-même dès
+  que la donnée cesse de diverger — typiquement à la resynchronisation suivante, qui réécrit
+  ces blocs ;
+- `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
+  (§5.6) : intervenant non associé à la transaction, total de JEH, prix total.
+
+Le module est **pur** : aucun accès base, aucune écriture. Les montants par défaut des
+Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Final
+
+from pydantic import TypeAdapter, ValidationError
+
+from app.core.constants import (
+    CHAMPS_JSON_HUBSPOT,
+    CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_PRIX_TOTAL,
+    CONTROLE_TOTAL_JEH,
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+)
+from app.integrations.hubspot import ContactAssocie
+from app.models import Etude
+from app.schemas.etude_json import DateISO, arrondir_montant
+from app.services import roles_hubspot
+from app.services.incoherences import Constat
+
+logger = logging.getLogger(__name__)
+
+#: Champ du bloc `transaction` → propriété HubSpot de la transaction (montants en euros).
+#: Relevé du portail du 2026-09-23, vérifié sur huit transactions :
+#: `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
+PROPRIETES_MONTANTS: Final[dict[str, str]] = {
+    "montant": "amount",
+    "total_signe_sans_frais": "total_signe_sans_frais",
+    "montant_frais_gestion": "frais_de_gestion",
+    "montant_eco_participation": "eco_participation",
+}
+
+#: Champs du bloc `transaction` qui **replient sur les Paramètres** (ADM-04, §5.4.4) quand la
+#: transaction ne porte pas la propriété : la transaction prime, le **montant par défaut**
+#: s'applique à défaut (décision §15.8, amendée le 2026-09-23). `montant` et
+#: `total_signe_sans_frais` n'y figurent pas — ils sont propres à l'étude, et aucune valeur
+#: par défaut n'aurait de sens.
+CHAMPS_REPLI_PARAMETRES: Final[tuple[str, ...]] = (
+    "montant_frais_gestion",
+    "montant_eco_participation",
+)
+
+#: Champ du bloc `dates` → propriété HubSpot de la transaction.
+PROPRIETES_DATES: Final[dict[str, str]] = {
+    "signature": "date_signature",
+    "fin_etude": "date_de_fin",
+}
+
+#: Nombre de JEH vendus, porté par la transaction : la somme des JEH des phases doit l'égaler
+#: (contrôle de cohérence du phasage, §5.6).
+PROPRIETE_NB_JEH: Final[str] = "nombre_de_jeh"
+
+#: Propriété à laquelle le **prix total des phases** est comparé (§5.6, décision du
+#: 2026-09-23) : `total_signe_sans_frais`, et non `amount`. `amount` porte les honoraires
+#: **plus** les frais de gestion et l'éco-participation (§5.4.1), quand `totaux.prix_total` ne
+#: somme que les phases : les comparer déclencherait le contrôle sur toute étude qui a des
+#: frais. `total_signe_sans_frais` vaut nombre de JEH × prix du JEH — le prix des phases.
+PROPRIETE_PRIX_TOTAL: Final[str] = PROPRIETES_MONTANTS["total_signe_sans_frais"]
+
+#: Écart toléré **par JEH** entre le prix des phases et le total signé (§5.6).
+#:
+#: L'écart ne vient pas du nombre de phases mais de l'**arrondi du prix unitaire du JEH** :
+#: un prix arrondi à l'euro décale le total d'autant de fois qu'il y a de JEH. La tolérance
+#: grandit donc avec le nombre de JEH, pas avec le découpage en phases — deux études de même
+#: volume découpées différemment doivent être jugées pareil. Relevé du portail : transaction
+#: 1779, 4 JEH à 338 € = 1352 € calculés contre 1350 € signés, soit 2 € d'écart pour 4 JEH.
+TOLERANCE_PAR_JEH: Final[float] = 1.0
+
+#: Plancher de la tolérance, pour une étude dont les phases ne portent aucun JEH : sans lui,
+#: un centime d'arrondi suffirait à ouvrir une incohérence.
+TOLERANCE_MINIMALE: Final[float] = 1.0
+
+
+def tolerance_prix_total(nb_jeh_total: Any) -> float:
+    """Écart admis, en euros, entre le prix des phases et le total signé sans frais (§5.6)."""
+    if (
+        isinstance(nb_jeh_total, (int, float))
+        and not isinstance(nb_jeh_total, bool)
+        and nb_jeh_total > 0
+    ):
+        return max(TOLERANCE_MINIMALE, TOLERANCE_PAR_JEH * float(nb_jeh_total))
+    return TOLERANCE_MINIMALE
+
+
+_ADAPTATEUR_DATE: Final[TypeAdapter[Any]] = TypeAdapter(DateISO)
+
+
+# --- Lecture des propriétés HubSpot -------------------------------------------------------
+
+
+def _nombre_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
+    """Nombre d'une propriété HubSpot (`"13790"`, `"9170.0"`), ou `None` si vide ou illisible.
+
+    HubSpot sert les nombres sous forme de chaînes, vides quand la propriété n'est pas
+    renseignée. Une valeur illisible est journalisée et laissée vide plutôt que de bloquer la
+    synchronisation des autres blocs : rien n'est inventé à sa place.
+    """
+    brut = proprietes.get(nom)
+    if brut is None or (isinstance(brut, str) and not brut.strip()):
+        return None
+    try:
+        valeur: float | None = float(brut)
+    except (TypeError, ValueError):
+        valeur = None
+    if valeur is None or not math.isfinite(valeur):
+        logger.warning("propriété HubSpot numérique illisible", extra={"propriete": nom})
+        return None
+    return valeur
+
+
+def montant_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
+    """Montant d'une propriété HubSpot, arrondi au centime, ou `None`."""
+    valeur = _nombre_hubspot(proprietes, nom)
+    return None if valeur is None else arrondir_montant(valeur)
+
+
+def date_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
+    """Date d'une propriété HubSpot (`"2026-01-07"`), ou `None` si vide ou illisible.
+
+    Une propriété de type date est servie en `AAAA-MM-JJ` ; un horodatage ISO complet est
+    ramené à sa date. Validée par le type du schéma, pour qu'une valeur inattendue côté CRM
+    laisse le champ vide au lieu de faire échouer la resynchronisation.
+    """
+    brut = proprietes.get(nom)
+    if not isinstance(brut, str) or not brut.strip():
+        return None
+    texte = brut.strip()[:10]
+    try:
+        _ADAPTATEUR_DATE.validate_python(texte)
+    except ValidationError:
+        logger.warning("propriété HubSpot de date illisible", extra={"propriete": nom})
+        return None
+    return texte
+
+
+# --- Référence : les blocs dont HubSpot fait foi -------------------------------------------
+
+
+def _bloc(
+    proprietes: Mapping[str, Any], lire: Callable[..., Any], champs: Mapping[str, str]
+) -> dict[str, Any]:
+    return {champ: lire(proprietes, nom) for champ, nom in champs.items()}
+
+
+def _dates(proprietes: Mapping[str, Any]) -> dict[str, Any]:
+    """Bloc `dates`, vidé en bloc quand les deux dates se contredisent.
+
+    Une fin d'étude antérieure à la signature ne passerait pas la validation du bloc et ferait
+    échouer toute la resynchronisation — Personnes compris. Rien ne dit laquelle des deux est
+    fausse : les deux restent vides jusqu'à correction dans HubSpot, et l'écart est journalisé.
+    """
+    dates = _bloc(proprietes, date_hubspot, PROPRIETES_DATES)
+    if dates["signature"] and dates["fin_etude"] and dates["fin_etude"] < dates["signature"]:
+        logger.warning(
+            "dates HubSpot incohérentes : fin d'étude antérieure à la signature",
+            extra={"signature": dates["signature"], "fin_etude": dates["fin_etude"]},
+        )
+        return dict.fromkeys(dates)
+    return dates
+
+
+def transaction_hubspot(
+    proprietes: Mapping[str, Any], *, defauts: Mapping[str, float | None]
+) -> dict[str, float | None]:
+    """Bloc `transaction` : **la transaction prime**, le paramètre s'applique à défaut (§5.4.4).
+
+    Les frais de gestion et l'éco-participation sont des **montants négociés au cas par cas**
+    (décision §15.8, amendée le 2026-09-23) : quand la propriété est vide, le montant par
+    défaut réglé dans les Paramètres (ADM-04) s'applique. `defauts` est indexé par les champs
+    du bloc, `None` quand la clé n'a jamais été réglée : le montant reste alors vide, et c'est
+    la génération qui refusera la donnée manquante (GEN-04). Inventer 200 € ici produirait des
+    devis faux à l'insu de leur auteur.
+
+    Le repli se décide sur `is None`, jamais sur la fausseté d'une valeur : `frais_de_gestion`
+    à `"0"` est un montant négocié à zéro, pas une propriété vide, et le paramètre ne doit pas
+    l'écraser.
+    """
+    bloc = _bloc(proprietes, montant_hubspot, PROPRIETES_MONTANTS)
+    for champ in CHAMPS_REPLI_PARAMETRES:
+        if bloc[champ] is None:
+            bloc[champ] = defauts.get(champ)
+    return bloc
+
+
+def _identifiants_par_role(contacts: Sequence[ContactAssocie]) -> dict[str, list[str]]:
+    """Identifiants de contact des intervenants et des clients, dans l'ordre des associations.
+
+    Les libellés d'association sont traduits **exclusivement** par
+    `roles_hubspot.role_metier_connu` (MET-03) : `signataire` côté HubSpot désigne le *client*,
+    et le signataire des documents porte `signataire_decideur`. Confondre les deux enverrait une
+    convention au mauvais contact — d'où l'interdiction d'interpréter un libellé ailleurs que
+    dans ce module de mapping.
+
+    Un libellé hors périmètre ETIC Docs est **ignoré** et non une erreur (NFR-06) : HubSpot peut
+    porter d'autres associations sans que la synchronisation en pâtisse. Un contact portant
+    plusieurs libellés apparaît dans chacune des listes correspondantes — c'est le cas d'un
+    client également payeur.
+    """
+    #: Seuls ces deux rôles ont une liste dans le bloc Personnes (§5.4.5). `signataire` et
+    #: `payeur` désignent des destinataires de documents, résolus à la génération (Lot 2).
+    par_role = {
+        roles_hubspot.ROLE_INTERVENANT: "intervenants",
+        roles_hubspot.ROLE_CLIENT: "clients",
+    }
+    listes: dict[str, list[str]] = {"intervenants": [], "clients": []}
+    for contact in contacts:
+        for libelle in contact.libelles:
+            liste = par_role.get(roles_hubspot.role_metier_connu(libelle) or "")
+            if liste is None or contact.contact_id in listes[liste]:
+                continue
+            listes[liste].append(contact.contact_id)
+    return listes
+
+
+def personnes_hubspot(
+    contacts: Sequence[ContactAssocie], *, retributions: Mapping[str, float | None]
+) -> dict[str, list[dict[str, Any]]]:
+    """Bloc Personnes reconstruit depuis les associations de la transaction (§5.2, §5.4.5).
+
+    `retributions` reporte le **taux de rétribution** déjà enregistré de chaque intervenant :
+    il appartient à la génération de la proposition commerciale (GEN-08), pas à HubSpot, et une
+    resynchronisation ne doit pas l'effacer (critère d'acceptation de MET-09). Un intervenant
+    que la transaction n'associe plus disparaît avec son taux : il n'est plus de l'étude.
+    """
+    listes = _identifiants_par_role(contacts)
+    return {
+        "intervenants": [
+            {
+                "hubspot_contact_id": identifiant,
+                "taux_retribution": retributions.get(identifiant),
+            }
+            for identifiant in listes["intervenants"]
+        ],
+        "clients": [
+            {"hubspot_contact_id": identifiant} for identifiant in listes["clients"]
+        ],
+    }
+
+
+def blocs_hubspot(
+    proprietes: Mapping[str, Any],
+    contacts: Sequence[ContactAssocie],
+    *,
+    montants_defauts: Mapping[str, float | None],
+    retributions: Mapping[str, float | None],
+) -> dict[str, Any]:
+    """Les trois blocs dont HubSpot fait foi (§5.4), prêts à être fusionnés dans un payload."""
+    return {
+        "transaction": transaction_hubspot(proprietes, defauts=montants_defauts),
+        "dates": _dates(proprietes),
+        "personnes": personnes_hubspot(contacts, retributions=retributions),
+    }
+
+
+def retributions_du_payload(payload: Mapping[str, Any]) -> dict[str, float | None]:
+    """Taux de rétribution enregistrés, par identifiant de contact — pour les reporter."""
+    personnes = payload.get("personnes")
+    intervenants = personnes.get("intervenants") if isinstance(personnes, dict) else None
+    if not isinstance(intervenants, list):
+        return {}
+    return {
+        str(intervenant.get("hubspot_contact_id")): intervenant.get("taux_retribution")
+        for intervenant in intervenants
+        if isinstance(intervenant, dict) and intervenant.get("hubspot_contact_id")
+    }
+
+
+# --- Comparaison : ce qu'une correction ferait diverger (MET-17) ---------------------------
+
+
+def _champs_divergents(payload: Mapping[str, Any], reference: Mapping[str, Any]) -> list[str]:
+    """Chemins des champs de provenance HubSpot qui ne correspondent plus à la transaction.
+
+    Le payload comparé est la forme **normalisée** (`payload_normalise`) : c'est elle qui est
+    persistée, et c'est la seule qui se compare à la référence sans faux positif de type
+    (`date` contre `"2026-09-01"`, `1600` contre `1600.0`).
+
+    Le bloc Personnes est comparé sur les seuls **identifiants de contact** : le taux de
+    rétribution qu'il porte vient de la génération (GEN-08), pas de HubSpot, et le compter comme
+    une divergence ouvrirait une incohérence à chaque rétribution confirmée.
+    """
+    divergents: list[str] = []
+    for bloc in ("transaction", "dates"):
+        actuel = payload.get(bloc) or {}
+        for champ, attendu in reference[bloc].items():
+            if actuel.get(champ) != attendu:
+                divergents.append(f"{bloc}.{champ}")
+
+    personnes = payload.get("personnes") or {}
+    for liste in ("intervenants", "clients"):
+        if _identifiants(personnes.get(liste)) != _identifiants(reference["personnes"][liste]):
+            divergents.append(f"personnes.{liste}")
+    return divergents
+
+
+def _identifiants(personnes: Any) -> set[str]:
+    if not isinstance(personnes, list):
+        return set()
+    return {
+        str(personne["hubspot_contact_id"])
+        for personne in personnes
+        if isinstance(personne, dict) and personne.get("hubspot_contact_id")
+    }
+
+
+def _controles_phasage_en_echec(
+    payload: Mapping[str, Any],
+    proprietes: Mapping[str, Any],
+    contacts: Sequence[ContactAssocie],
+) -> list[str]:
+    """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs déjà appliqués au JSON.
+
+    **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
+    ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
+    signalerait une incohérence à chaque étude neuve. De même, chaque contrôle est sauté quand
+    la propriété HubSpot qu'il compare n'est pas renseignée (une convention cadre n'a pas de
+    montant).
+
+    TODO(Lot 2 — PHA-04, §5.6) : le rapprochement d'un intervenant **par prénom et nom** est le
+    travail de l'analyse de phasage, qui n'existe pas encore ; ici, les intervenants sont déjà
+    des identifiants de contact, et le contrôle vérifie leur association. Le contrôle complet
+    d'un **résultat d'analyse**, avant application (états `en_attente` / `prete`), s'écrira avec
+    elle et réutilisera ces trois comparaisons.
+    """
+    phases = payload.get("phases")
+    if not isinstance(phases, list) or not phases:
+        return []
+
+    echecs: list[str] = []
+    associes = set(_identifiants_par_role(contacts)["intervenants"])
+    cites = {
+        str(intervenant["hubspot_contact_id"])
+        for phase in phases
+        if isinstance(phase, dict)
+        for intervenant in phase.get("intervenants") or []
+        if isinstance(intervenant, dict) and intervenant.get("hubspot_contact_id")
+    }
+    if cites - associes:
+        echecs.append(CONTROLE_INTERVENANT_NON_ASSOCIE)
+
+    totaux = payload.get("totaux") or {}
+    nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
+    if nb_jeh_vendus is not None and totaux.get("nb_jeh_total") != nb_jeh_vendus:
+        echecs.append(CONTROLE_TOTAL_JEH)
+
+    total_signe = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
+    prix_total = totaux.get("prix_total")
+    if (
+        total_signe is not None
+        and isinstance(prix_total, (int, float))
+        and abs(float(prix_total) - total_signe)
+        > tolerance_prix_total(totaux.get("nb_jeh_total"))
+    ):
+        echecs.append(CONTROLE_PRIX_TOTAL)
+    return echecs
+
+
+def constats(
+    payload: Mapping[str, Any],
+    *,
+    etude: Etude,
+    proprietes: Mapping[str, Any],
+    contacts: Sequence[ContactAssocie],
+    montants_defauts: Mapping[str, float | None],
+) -> list[Constat]:
+    """Incohérences que porte (ou que porterait) ce JSON d'étude — MET-17.
+
+    Sert deux appelants au mot près : la **simulation**, qui les annonce avant confirmation, et
+    l'**écriture**, qui les consigne. Même entrée, même sortie : ce qui est annoncé est ce qui
+    est ouvert, et une resynchronisation qui rétablit les blocs HubSpot rend la liste vide, donc
+    lève les épisodes ouverts.
+    """
+    reference = blocs_hubspot(
+        proprietes,
+        contacts,
+        montants_defauts=montants_defauts,
+        retributions=retributions_du_payload(payload),
+    )
+    resultat: list[Constat] = []
+
+    champs = _champs_divergents(payload, reference)
+    if champs:
+        resultat.append(
+            Constat(
+                nature=INCOHERENCE_JSON_DIVERGENT,
+                etude_id=etude.id,
+                details={"numero": etude.numero, "champs": champs},
+            )
+        )
+
+    controles = _controles_phasage_en_echec(payload, proprietes, contacts)
+    if controles:
+        resultat.append(
+            Constat(
+                nature=INCOHERENCE_PHASAGE_INCOHERENT,
+                etude_id=etude.id,
+                details={"numero": etude.numero, "controles": controles},
+            )
+        )
+    return resultat
+
+
+#: Natures que `constats` sait établir : ce que l'appelant peut lever quand la liste est vide.
+NATURES_JSON: Final[tuple[str, ...]] = (
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+)
+
+#: Garde-fou : les chemins comparés sont exactement ceux déclarés au domaine (`core/constants`),
+#: qui portent leurs libellés (`core/libelles.py`). Un champ ajouté au bloc `transaction` sans
+#: libellé sortirait sinon brut dans le message d'incohérence.
+CHAMPS_COMPARES: Final[tuple[str, ...]] = (
+    *(f"transaction.{champ}" for champ in PROPRIETES_MONTANTS),
+    *(f"dates.{champ}" for champ in PROPRIETES_DATES),
+    "personnes.intervenants",
+    "personnes.clients",
+)
+
+if set(CHAMPS_COMPARES) != set(CHAMPS_JSON_HUBSPOT):  # pragma: no cover - garde-fou d'import
+    raise RuntimeError(
+        "MET-17 : les champs comparés et core.constants.CHAMPS_JSON_HUBSPOT ont divergé — un "
+        "champ sans libellé sortirait brut dans le message d'incohérence."
+    )

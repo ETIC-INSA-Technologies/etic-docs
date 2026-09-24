@@ -271,7 +271,11 @@ def test_import_de_document_hors_de_la_boucle(
             "/api/v1/documents",
             headers=entetes_manage,
             files={"fichier": ("convention.pdf", b"%PDF-1.7 convention", "application/pdf")},
-            data={"etude_id": etude.id, "type_document_id": type_document.id},
+            data={
+                "etude_id": etude.id,
+                "type_document_id": type_document.id,
+                "statut": "brouillon",
+            },
         ),
         201,
     )

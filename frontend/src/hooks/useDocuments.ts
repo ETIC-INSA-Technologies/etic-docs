@@ -21,8 +21,8 @@ export function useChangerStatutDocument() {
   });
 }
 
-/** ADM-02 — statut encore fixé par un paramètre. TODO(Lot 2 — ADM-02, §8.2) : statut
- *  choisi obligatoirement à l'import, paramètre `documents.statut_import_defaut` retiré. */
+/** ADM-02 — le multipart porte le statut choisi à l'import (décision §15.3) ; sans lui, le
+ *  serveur refuse en `422`. Succès : la liste est relue, le document importé y apparaît. */
 export function useImporterDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, FormData>({

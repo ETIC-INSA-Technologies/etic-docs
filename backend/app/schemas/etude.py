@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 
 from app.core import libelles
 from app.core.libelles import libelle
-from app.schemas.etude_json import EtudeJsonV1, SyncSource
+from app.schemas.etude_json import EtudeJsonV2, SyncSource
+from app.schemas.incoherence import NatureIncoherence
 
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
 TypeContrat = Literal["CE", "CC", "BC"]
@@ -100,7 +101,7 @@ class FraicheurOut(BaseModel):
 class EtudeJsonOut(BaseModel):
     """JSON d'étude servi par l'API (ADM-05).
 
-    `payload` est typé `EtudeJsonV1` — pas `dict` — pour que le front reçoive la structure
+    `payload` est typé `EtudeJsonV2` — pas `dict` — pour que le front reçoive la structure
     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -108,26 +109,77 @@ class EtudeJsonOut(BaseModel):
 
     etude_id: int
     schema_version: int
-    payload: EtudeJsonV1
+    payload: EtudeJsonV2
     fraicheur: FraicheurOut
     updated_at: datetime
 
 
 class EtudeJsonIn(BaseModel):
-    """Édition du JSON d'étude (ADM-05).
+    """JSON d'étude soumis par l'admin — simulation d'une édition (ADM-05, MET-17).
 
     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-    détails métier (MET-07). Le typer en `EtudeJsonV1` ferait rejeter la requête par
+    détails métier (MET-07). Le typer en `EtudeJsonV2` ferait rejeter la requête par
     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
     l'utilisateur du message explicite exigé par MET-07.
 
-    Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06).
+    Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06), et
+    l'identité de l'étude est réécrite par le serveur (MET-13).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     payload: dict[str, Any]
+
+
+class EtudeJsonEditionIn(EtudeJsonIn):
+    """Enregistrement d'une édition du JSON d'étude (ADM-05, MET-17).
+
+    `confirmation` est **obligatoirement vrai** : l'enregistrement est précédé d'une simple
+    confirmation, que le serveur exige plutôt que de faire confiance à l'interface. Sans elle,
+    rien n'est enregistré et le champ est refusé (`422`, type `confirmation_requise`) sans
+    qu'aucune lecture de HubSpot n'ait lieu. L'interface
+    obtient d'abord de `POST /etudes/{id}/json/simulation` ce que l'enregistrement créerait,
+    l'annonce, puis renvoie le même payload avec `confirmation: true`.
+    """
+
+    confirmation: bool = False
+
+
+class IncoherencePrevue(BaseModel):
+    """Incohérence que l'enregistrement **créerait** — annoncée avant confirmation (MET-17).
+
+    Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`) : l'admin affiche
+    les deux de la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
+    """
+
+    nature: NatureIncoherence
+    #: Message rédigé par le serveur : ce qui diverge, et quoi faire pour le corriger.
+    message: str
+    #: Ce qui a été constaté (champs divergents, contrôles en échec) — de quoi surligner les
+    #: blocs concernés dans l'éditeur.
+    details: dict[str, Any] = Field(default_factory=dict)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def nature_libelle(self) -> str:
+        """Nature telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.NATURES_INCOHERENCE, self.nature)
+
+
+class SimulationEditionJsonOut(BaseModel):
+    """Ce que produirait l'enregistrement d'une édition, sans rien écrire (MET-17, ADM-05)."""
+
+    #: Le payload tel qu'il serait persisté : validé (MET-07) et recalculé (MET-06). L'admin
+    #: y lit les champs calculés qu'il obtiendra, sans les recalculer côté navigateur.
+    payload: EtudeJsonV2
+    #: Les incohérences que l'enregistrement créerait. Vide : rien à annoncer, la confirmation
+    #: reste une simple confirmation.
+    incoherences_prevues: list[IncoherencePrevue] = Field(default_factory=list)
+    #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas pu
+    #: être établies, et la liste vide ne veut alors pas dire « aucune ». L'édition reste
+    #: possible — c'est précisément quand le CRM est en panne qu'on veut corriger le JSON.
+    sources_indisponibles: list[str] = Field(default_factory=list)
 
 
 class IntervenantConnu(BaseModel):

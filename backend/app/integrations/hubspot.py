@@ -55,9 +55,16 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "dealstage",
     "pipeline",
     "amount",
-    # Montants et dates du JSON d'étude (blocs `transaction` et `dates`, §5.4.1).
+    # Montants et dates du JSON d'étude (blocs `transaction` et `dates`, §5.4.1). Frais de
+    # gestion et éco-participation sont des **montants** négociés au cas par cas (§15.8,
+    # amendée le 2026-09-23) ; `total_signe_sans_frais` porte le prix des phases, auquel le
+    # contrôle de cohérence du phasage compare `totaux.prix_total` (§5.6).
+    "total_signe_sans_frais",
     "frais_de_gestion",
     "eco_participation",
+    # Nombre de JEH vendus : hors du JSON d'étude (le total y est calculé depuis les phases),
+    # lu pour le contrôle de cohérence du phasage avec la transaction (§5.6).
+    "nombre_de_jeh",
     "date_signature",
     "date_de_fin",
     "closedate",

@@ -52,9 +52,22 @@ export type Etude = S["EtudeOut"];
 /** Ligne de la liste des études : l'étude et son nombre d'incohérences ouvertes. */
 export type EtudeListe = S["EtudeListeOut"];
 export type EtudeJson = S["EtudeJsonOut"];
-/** Schéma normatif versionné du JSON d'étude (MET-07). */
-export type EtudeJsonPayload = S["EtudeJsonV1"];
-export type EtudeJsonEcriture = S["EtudeJsonIn"];
+/** Schéma normatif versionné du JSON d'étude (MET-07), en version 2 depuis le Lot 2 :
+ *  intervenants des phases, JEH par intervenant, taux de rétribution, bloc Phasage. */
+export type EtudeJsonPayload = S["EtudeJsonV2"];
+/** Corps de la SIMULATION : le payload seul — le serveur n'écrit rien (MET-17). */
+export type EtudeJsonSimulationEcriture = S["EtudeJsonIn"];
+/** Corps de l'ÉCRITURE : le payload et la confirmation, que le serveur exige (MET-17). */
+export type EtudeJsonEcriture = S["EtudeJsonEditionIn"];
+/** Ce que l'enregistrement produirait, sans rien écrire (MET-17) : le payload validé et
+ *  recalculé, les incohérences qu'il créerait, et les sources dont le contrôle n'a pas
+ *  pu être fait — une liste d'incohérences vide n'y a pas le même sens. */
+export type SimulationEtudeJson = S["SimulationEditionJsonOut"];
+/** Incohérence qu'une édition créerait : même vocabulaire qu'une incohérence ouverte,
+ *  message déjà rédigé par le serveur. */
+export type IncoherencePrevue = S["IncoherencePrevue"];
+/** Intervenant du bloc Personnes : identifiant de contact et taux de rétribution (§5.4.5). */
+export type IntervenantEtude = S["Intervenant"];
 /** Livrables et éléments à fournir par le client : deux types DISTINCTS au
  *  contrat (sémantiques opposées), une seule forme d'affichage. */
 export type ElementEtude = S["Livrable"] | S["ElementClient"];

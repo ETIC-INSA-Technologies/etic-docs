@@ -75,6 +75,33 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "numero_divergent": "Transaction renommée",
         "type_contradictoire": "Type de contrat incohérent",
         "transaction_introuvable": "Transaction supprimée de HubSpot",
+        "json_divergent": "JSON d'étude corrigé, divergent de HubSpot",
+        "phasage_incoherent": "Phasage incohérent avec la transaction",
+    }
+)
+
+#: Champs du JSON d'étude dont HubSpot fait foi, tels qu'un message d'incohérence les nomme
+#: (`core/constants.py::CHAMPS_JSON_HUBSPOT`). Rédigés pour être lus dans une énumération :
+#: « … ne correspond plus à sa transaction (montant de la transaction, date de signature) ».
+CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "transaction.montant": "montant de la transaction",
+        "transaction.total_signe_sans_frais": "total signé sans frais",
+        "transaction.montant_frais_gestion": "montant des frais de gestion",
+        "transaction.montant_eco_participation": "montant de l'éco-participation",
+        "dates.signature": "date de signature",
+        "dates.fin_etude": "date de fin d'étude",
+        "personnes.intervenants": "intervenants",
+        "personnes.clients": "clients",
+    }
+)
+
+#: Contrôles de cohérence du phasage avec la transaction, tels qu'un message les nomme.
+CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "intervenant_non_associe": "un intervenant non associé à la transaction",
+        "total_jeh": "le nombre total de JEH",
+        "prix_total": "le prix total",
     }
 )
 

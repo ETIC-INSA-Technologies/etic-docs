@@ -11,7 +11,12 @@ from app.core import libelles
 from app.core.libelles import libelle
 
 NatureIncoherence = Literal[
-    "identifiant_en_double", "numero_divergent", "type_contradictoire", "transaction_introuvable"
+    "identifiant_en_double",
+    "numero_divergent",
+    "type_contradictoire",
+    "transaction_introuvable",
+    "json_divergent",
+    "phasage_incoherent",
 ]
 
 #: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.

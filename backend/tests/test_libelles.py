@@ -71,6 +71,8 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.ROLES_METIER, constants.ROLES_METIER),
         (libelles.SOURCES_SYNCHRONISATION, constants.SYNC_SOURCES),
         (libelles.NATURES_INCOHERENCE, constants.NATURES_INCOHERENCE),
+        (libelles.CHAMPS_JSON_ETUDE, constants.CHAMPS_JSON_HUBSPOT),
+        (libelles.CONTROLES_PHASAGE, constants.CONTROLES_PHASAGE),
         (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
         (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
         (
@@ -97,7 +99,7 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
         for nom, valeur in vars(libelles).items()
         if nom.isupper() and isinstance(valeur, Mapping)
     ]
-    assert len(tables) == 9
+    assert len(tables) == 11
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

@@ -262,7 +262,7 @@ def test_l_import_continue_malgre_une_incoherence(
         "/api/v1/documents",
         headers=entetes_manage,
         files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id},
+        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
     assert reponse.status_code == 201, reponse.text

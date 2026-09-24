@@ -3,7 +3,7 @@
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
 symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
-`v1` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
+`v2` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
 ------------------------------------------------------------------------------------------
 Procédure de migration de version de schéma (exigée par MET-07)
@@ -13,6 +13,13 @@ Chaque document persisté porte sa `schema_version`, dénormalisée dans la colo
 `etudes_json.schema_version` (`DATABASE.md` §4.2) précisément pour qu'une migration puisse
 cibler les lignes concernées sans parcourir tous les payloads.
 
+**Le paquet ne connaît qu'une version : la courante.** Une version remplacée est convertie
+**une fois**, par une migration de base, puis plus aucun code ne la relit (MET-07, règle du
+dépôt : pas de code de compatibilité). Conséquence directe, à tenir au déploiement : tant que
+la migration n'a pas tourné, une ligne restée dans l'ancienne version est refusée à la lecture
+par un `json_schema_invalid` explicite (« version de schéma inconnue »). La migration est donc
+un **prérequis de mise en service**, pas une opération de fond différable.
+
 **Ce qui reste dans la version publiée, ce qui impose une nouvelle version.** Le critère est
 unique : *tout payload déjà écrit dans la version N doit rester lisible par le module N.*
 
@@ -20,11 +27,11 @@ unique : *tout payload déjà écrit dans la version N doit rester lisible par l
   `Field(default_factory=…)`) : reste **dans la version N**, en modifiant son module en place.
   Les payloads écrits avant l'ajout se relisent, le nouveau champ prenant son défaut ; la
   réécriture suivante le matérialise. C'est ainsi que `etude.type_contrat`, `etude.titre` et le
-  bloc `transaction` ont rejoint la v1 (preuve : `test_met07_un_json_v1_d_avant_les_ajouts_*`).
+  bloc `transaction` avaient rejoint la v1.
 - **Changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type
   ou d'une contrainte (motif, borne, `Literal` réduit), changement de sens d'un champ — :
   **nouvelle version N+1**, selon la procédure ci-dessous. Garde-fou :
-  `test_met07_les_champs_requis_de_la_v1_publiee_sont_figes`.
+  `test_met07_les_champs_requis_de_la_v2_publiee_sont_figes`.
 - ⚠️ **Retour arrière du code non supporté après un ajout.** `extra="forbid"` rejette toute clé
   inconnue : un code antérieur à l'ajout ne relirait plus les payloads réécrits depuis — il y
   trouverait la nouvelle clé et répondrait `json_schema_invalid`. Revenir à une version de code
@@ -33,27 +40,26 @@ unique : *tout payload déjà écrit dans la version N doit rester lisible par l
 
 Passer de la version N à N+1 :
 
-1. **Créer `vN_plus_1.py`** en copiant le module de la version N, et l'y modifier. On ne
-   modifie **jamais** un module de version déjà publiée de façon cassante : des payloads en
-   base s'appuient dessus, et une relecture doit rester possible (seuls les ajouts optionnels
-   ci-dessus y sont admis).
-2. **Écrire la fonction de conversion** `migrer_vN_vers_vN_plus_1(payload: dict) -> dict`
-   dans le nouveau module. Elle est pure et testable, sans accès base.
-3. **Enregistrer la version** dans `SCHEMAS_PAR_VERSION` ci-dessous et porter
-   `SCHEMA_VERSION_COURANTE` à N+1.
+1. **Renommer `vN.py` en `vN_plus_1.py`** et l'y modifier. Le module de l'ancienne version ne
+   survit pas : aucun payload ne restera dans cette version une fois la migration jouée, et un
+   module que personne ne lit finirait par diverger sans que rien ne le signale.
+2. **Écrire la fonction de conversion dans la migration Alembic**, pas dans le paquet : elle
+   est un **instantané** du passage de N à N+1, comme les tables décrites dans les migrations
+   (`DATABASE.md` §8). La placer ici la ferait disparaître au passage suivant, et
+   `alembic upgrade head` sur une base neuve échouerait à l'import. Elle est pure — aucun accès
+   base, aucun import de `app.*` — et testée à ce titre (`test_etude_json_migration.py`, qui
+   charge le module de migration et revalide sa sortie avec le schéma N+1).
+3. **Porter `SCHEMA_VERSION_COURANTE` à N+1** et n'enregistrer que ce schéma dans
+   `SCHEMAS_PAR_VERSION`.
 4. **Migration Alembic de données** : pour chaque ligne de `etudes_json` en version N,
-   appliquer la conversion, revalider avec le schéma N+1, réécrire `payload` **et**
-   `schema_version`. Migration réversible (`downgrade` = conversion inverse) ou impossibilité
-   documentée dans la migration (`DATABASE.md` §8).
-5. **Mettre à jour `DATABASE.md`** (§8 et historique) dans le même commit.
+   appliquer la conversion et réécrire `payload` **et** `schema_version`. Migration réversible
+   (`downgrade` = conversion inverse) ou impossibilité documentée dans la migration
+   (`DATABASE.md` §8).
+5. **Mettre à jour `DATABASE.md`** (§8 et historique) dans le même lot de modifications.
 6. **Le type de réponse de l'API** (`schemas/etude.py::EtudeJsonOut.payload`) désigne le
    modèle courant : le porter à N+1 régénère `openapi.gen.ts` et fait apparaître les
    changements comme des erreurs de compilation côté front (§8), pas comme des `undefined`
    au runtime.
-
-Tant que l'étape 4 n'a pas été jouée sur un environnement, `valider_payload()` continue de
-relire les payloads en version N avec le schéma N : aucune lecture ne casse pendant la
-fenêtre de migration.
 """
 
 from __future__ import annotations
@@ -63,31 +69,35 @@ from typing import Any, Final
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
-from app.schemas.etude_json.v1 import (
+from app.schemas.etude_json.v2 import (
     DateISO,
     Dates,
     ElementClient,
-    EtudeJsonV1,
+    EtudeJsonV2,
     EtudeRef,
+    Intervenant,
+    IntervenantPhase,
+    JehIntervenant,
     Livrable,
     Personne,
     Personnes,
+    Phasage,
     Phase,
     SyncMeta,
     SyncSource,
     Synthese,
-    Taux,
     Totaux,
     Transaction,
     arrondir_montant,
 )
 
 #: Version utilisée pour **écrire** tout nouveau document (MET-07).
-SCHEMA_VERSION_COURANTE: Final[int] = 1
+SCHEMA_VERSION_COURANTE: Final[int] = 2
 
-#: Toutes les versions **relisibles**. Une version publiée n'en sort jamais : des payloads
-#: en base en dépendent tant que la migration de données (étape 4 ci-dessus) n'a pas tourné.
-SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {1: EtudeJsonV1}
+#: Versions **relisibles** — la courante, et elle seule. Les payloads en version 1 ont été
+#: convertis une fois par la migration `0010` (§5.4.3) ; une ligne qui y serait restée est
+#: refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
+SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV2}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste
 #: n'aide plus personne et alourdit la réponse.
@@ -134,14 +144,15 @@ def version_du_payload(payload: Any) -> int:
     return SCHEMA_VERSION_COURANTE
 
 
-def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV1:
+def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV2:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
     contourner la validation via l'API) et de toute relecture typée.
 
-    - `version` force le schéma de lecture (relecture d'un document ancien) ; à défaut,
-      la version déclarée par le payload, sinon `SCHEMA_VERSION_COURANTE`.
+    - `version` force le schéma de lecture (relecture d'une ligne dont la colonne
+      `schema_version` fait foi) ; à défaut, la version déclarée par le payload, sinon
+      `SCHEMA_VERSION_COURANTE`.
     - Rejet explicite → `AppError("json_schema_invalid", 422)` (MET-07), détails assainis.
     - Le recalcul des champs calculés (MET-06) est appliqué par le modèle lui-même : ce
       qui sort d'ici est cohérent, quoi qu'ait envoyé l'appelant.
@@ -173,7 +184,7 @@ def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV1:
     return valide  # type: ignore[return-value]
 
 
-def payload_normalise(modele: EtudeJsonV1) -> dict[str, Any]:
+def payload_normalise(modele: EtudeJsonV2) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
     `mode="json"` n'est pas cosmétique : c'est lui qui garantit que les dates arrivent en
@@ -189,16 +200,19 @@ __all__ = [
     "DateISO",
     "Dates",
     "ElementClient",
-    "EtudeJsonV1",
+    "EtudeJsonV2",
     "EtudeRef",
+    "Intervenant",
+    "IntervenantPhase",
+    "JehIntervenant",
     "Livrable",
     "Personne",
     "Personnes",
+    "Phasage",
     "Phase",
     "SyncMeta",
     "SyncSource",
     "Synthese",
-    "Taux",
     "Totaux",
     "Transaction",
     "arrondir_montant",

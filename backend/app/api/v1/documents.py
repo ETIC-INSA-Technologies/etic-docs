@@ -83,12 +83,15 @@ async def importer_document(
     etude_id: Annotated[int, Form(ge=1)],
     type_document_id: Annotated[int, Form(ge=1)],
     statut: Annotated[
-        StatutDocument | None,
-        Form(description="Statut à l'import ; à défaut, celui des paramètres applicatifs."),
-    ] = None,
+        StatutDocument,
+        Form(description="Statut du document importé, choisi par l'utilisateur."),
+    ],
 ) -> DocumentGestionOut:
     """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
     `41171 - BC1` — et le référence (INT-04).
+
+    Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
+    qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive.
 
     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.

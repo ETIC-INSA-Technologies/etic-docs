@@ -6,8 +6,9 @@ du scénario de recette §13.2, et c'est ce que ce fichier vérifie de bout en b
 Drive (simulé au niveau de l'API Google), référencement en base, apparition dans les deux
 surfaces de lecture.
 
-Le statut attribué à l'import est **paramétrable** en attendant d'être choisi obligatoirement
-(ADM-02, §8.2) : c'est ce comportement-là qui est testé — pas une valeur devinée.
+Le statut est **choisi obligatoirement** par l'utilisateur, sans présélection (ADM-02, §8.2,
+décision §15.3) : un import qui n'en porte pas est refusé, et le document porte le statut
+choisi — jamais une valeur devinée.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import Parametre
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
@@ -41,12 +41,18 @@ def etude_et_type(make_etude, make_type_document):
     return etude, type_document
 
 
-def _importer(client, entetes, etude, type_document, *, nom="convention.pdf", **champs):
+def _importer(
+    client, entetes, etude, type_document, *, nom="convention.pdf", statut="brouillon", **champs
+):
+    """Import complet. `statut=None` omet le champ : c'est le cas refusé (ADM-02)."""
+    donnees = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
+    if statut is not None:
+        donnees["statut"] = statut
     return client.post(
         RACINE,
         headers=entetes,
         files={"fichier": (nom, CONTENU, "application/pdf")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id, **champs},
+        data=donnees,
     )
 
 
@@ -159,60 +165,54 @@ def test_nfr04_l_import_est_journalise(
     assert entree.details["drive_file_id"] == corps["drive_file_id"]
 
 
-# --- Statut à l'import (ADM-02, ADM-04) --------------------------------------------------
+# --- Statut choisi obligatoirement à l'import (ADM-02, décision §15.3) --------------------
 
 
-def test_adm02_le_statut_par_defaut_vient_des_parametres(
-    client, entetes_manage, etude_et_type, drive_simule
+@pytest.mark.parametrize("statut", ["brouillon", "envoye", "signe"])
+def test_adm02_le_document_porte_le_statut_choisi(
+    client, entetes_manage, etude_et_type, drive_simule, statut: str
 ):
-    """Jusqu'au choix obligatoire (§8.2), le statut est **paramétrable**, ni deviné ni bloquant."""
-    etude, type_document = etude_et_type
-    client.put(
-        "/api/v1/parametres/documents.statut_import_defaut",
-        headers=entetes_manage,
-        json={"valeur": "signe"},
-    )
+    """« Le document importé porte le statut choisi » : les trois statuts sont recevables.
 
-    corps = _importer(client, entetes_manage, etude, type_document).json()
-
-    assert corps["statut"] == "signe"
-
-
-def test_adm02_sans_parametre_le_statut_est_celui_de_la_machine_a_etats(
-    client, entetes_manage, etude_et_type, drive_simule
-):
-    """Base neuve : repli sur le statut initial (DATA-03), jamais sur une valeur inventée."""
-    etude, type_document = etude_et_type
-
-    corps = _importer(client, entetes_manage, etude, type_document).json()
-
-    assert corps["statut"] == "brouillon"
-
-
-def test_adm02_un_statut_explicite_prime(client, entetes_manage, etude_et_type, drive_simule):
-    """Une facture déjà signée ne doit pas apparaître comme une action en attente."""
-    etude, type_document = etude_et_type
-
-    corps = _importer(client, entetes_manage, etude, type_document, statut="signe").json()
-
-    assert corps["statut"] == "signe"
-
-
-def test_adm02_un_parametre_hors_domaine_ne_bloque_pas_l_import(
-    client, entetes_manage, etude_et_type, drive_simule, db: Session
-):
-    """Un paramètre hors domaine ne doit ni bloquer l'import ni écrire un statut hors `CHECK`.
-
-    `PUT /parametres` le refuse désormais (422) : il ne peut venir que d'une valeur antérieure
-    à cette validation, ou écrite hors API — d'où l'écriture directe en base.
+    Une facture déjà signée ne doit pas apparaître comme une action en attente, et une
+    convention à envoyer ne doit pas être comptée comme signée.
     """
     etude, type_document = etude_et_type
-    db.add(Parametre(cle="documents.statut_import_defaut", valeur="archive"))
-    db.commit()
 
-    corps = _importer(client, entetes_manage, etude, type_document).json()
+    corps = _importer(client, entetes_manage, etude, type_document, statut=statut).json()
 
-    assert corps["statut"] == "brouillon"
+    assert corps["statut"] == statut
+
+
+def test_adm02_un_import_sans_statut_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_et_type, drive_simule, db: Session
+):
+    """« Un import sans statut est refusé » : aucune présélection ne le choisit à la place
+    de l'utilisateur, et le refus tombe **avant** le dépôt Drive."""
+    etude, type_document = etude_et_type
+
+    reponse = _importer(client, entetes_manage, etude, type_document, statut=None)
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "validation_error"
+    assert corps["details"]["errors"][0]["loc"] == ["body", "statut"]
+    assert drive_simule.fichiers == []
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm02_un_statut_hors_domaine_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_et_type, drive_simule, db: Session
+):
+    """Le choix se fait dans la liste des statuts existants : « archive » n'en est pas."""
+    etude, type_document = etude_et_type
+
+    reponse = _importer(client, entetes_manage, etude, type_document, statut="archive")
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["code"] == "validation_error"
+    assert drive_simule.fichiers == []
+    assert list(evenements_audit(db)) == []
 
 
 # --- Refus (gardes) ----------------------------------------------------------------------
@@ -228,7 +228,7 @@ def test_adm02_une_etude_inconnue_est_refusee_sans_rien_deposer(
         RACINE,
         headers=entetes_manage,
         files={"fichier": ("convention.pdf", CONTENU, "application/pdf")},
-        data={"etude_id": 999999, "type_document_id": type_document.id},
+        data={"etude_id": 999999, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
     assert reponse.status_code == 404, reponse.text
@@ -379,6 +379,38 @@ def test_met09_hubspot_indisponible_n_empeche_pas_l_import(
     assert sautee.etude_id == etude.id
 
 
+def test_une_etude_incoherente_n_empeche_pas_l_import(
+    client,
+    entetes_manage,
+    etude_et_type,
+    drive_simule,
+    transaction_hubspot,
+    contacts_hubspot,
+    db: Session,
+):
+    """§5.1.1 : « si HubSpot est indisponible — **ou si l\'étude est incohérente avec sa
+    transaction** —, l\'import est maintenu et la resynchronisation sautée ».
+
+    Règle inverse de MET-10, qui refuse une action sur une étude incohérente
+    (`test_synchronisation_action.py`) : le dossier Drive est désigné par l\'identifiant **en
+    base**, que rien ne modifie, donc l\'import reste sûr. Les deux doivent tenir ensemble.
+    """
+    etude, type_document = etude_et_type
+    transaction_hubspot("9999 - Transaction renommée dans HubSpot")
+    contacts_hubspot()
+
+    reponse = _importer(client, entetes_manage, etude, type_document)
+
+    assert reponse.status_code == 201, reponse.text
+    assert drive_simule.fichiers[-1]["name"] == "convention.pdf"
+    assert len(evenements_audit(db, action="document.import")) == 1
+    assert list(evenements_audit(db, action="json.resynchronisation")) == []
+    # L\'incohérence, elle, est bien consignée : l\'import n\'est pas une excuse pour l\'ignorer.
+    assert [e.details["nature"] for e in evenements_audit(db, action="incoherence.detection")] == [
+        "numero_divergent"
+    ]
+
+
 # --- Contrôle du format (liste blanche, type établi par le serveur) ----------------------
 
 
@@ -400,7 +432,7 @@ def test_adm02_un_format_hors_liste_blanche_est_refuse_sans_rien_deposer(
         RACINE,
         headers=entetes_manage,
         files={"fichier": (nom, contenu, "application/pdf")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id},
+        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
     assert reponse.status_code == 400, reponse.text
@@ -419,7 +451,7 @@ def test_adm02_un_contenu_deguise_est_refuse_sans_rien_deposer(
         RACINE,
         headers=entetes_manage,
         files={"fichier": (nom, b"<html><script>alert(1)</script></html>", "image/jpeg")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id},
+        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
     assert reponse.status_code == 400, reponse.text
@@ -437,7 +469,7 @@ def test_adm02_le_type_mime_declare_par_le_client_est_ignore(
         RACINE,
         headers=entetes_manage,
         files={"fichier": ("convention.pdf", CONTENU, "text/html")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id},
+        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
     assert reponse.status_code == 201, reponse.text

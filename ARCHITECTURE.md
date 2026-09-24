@@ -382,7 +382,10 @@ Session, en deux étages (`auth/session.py`) :
   horodatage, `redirect_uri`, chemin de retour, liage en cours) et une **clé opaque** de 256 bits.
 - **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jeton d'accès et jeton de
   rafraîchissement ETIC Members, **chiffrés au repos** (AES-256-GCM, clé dérivée de
-  `SESSION_SECRET` par HKDF, liée à la ligne), empreinte SHA-256 de la clé du cookie, échéances.
+  `SESSION_SECRET` par HKDF, liée à la ligne) — primitive partagée, `core/chiffrement.py`, avec
+  les secrets d'intégration des paramètres (`DATABASE.md` §4.8, NFR-02), chaque usage ayant son
+  **contexte HKDF** : la même clé d'infrastructure ne chiffre jamais deux choses avec la même
+  clé dérivée. Plus l'empreinte SHA-256 de la clé du cookie et les échéances.
   Clé neuve à chaque connexion ; sessions échues purgées à chaque ouverture ; durée absolue 12 h,
   jamais prolongée. Le secret d'application ne quitte jamais le backend.
 
@@ -666,7 +669,8 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
 | `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
 | `POST /api/v1/incoherences/verifier` | `manage` | §5.1.1 — relit la transaction de chaque étude : ouvre ou lève `transaction_introuvable` |
-| `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` | `manage` | ADM-05, MET-06/07 |
+| `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` (corps `{payload, confirmation}` — `confirmation: true` exigé, sinon `422` sur le champ, type `confirmation_requise`, sans rien écrire) | `manage` | ADM-05, MET-06/07, MET-17 |
+| `POST /api/v1/etudes/{id}/json/simulation` | `manage` | MET-17 — simule l'édition **sans écrire** et annonce les incohérences qu'elle créerait |
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |

@@ -1,17 +1,21 @@
 """Incohérences entre une étude et sa transaction HubSpot — cahier §5.1.1.
 
-Quatre natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
+Six natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
 l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
 MET-15), un type de contrat **contradictoire**, une transaction **introuvable** (supprimée ou
-fusionnée dans HubSpot : l'étude ne désigne plus rien). Elles se corrigent **dans HubSpot** — ou,
-quand HubSpot est déjà juste, en faisant **suivre l'étude** sur une action explicite de la carte
+fusionnée dans HubSpot : l'étude ne désigne plus rien), un JSON d'étude **divergent** et un
+phasage **incohérent** (les deux nés d'une correction d'administrateur, MET-17 —
+`services/coherence_json.py`). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
+juste, en faisant **suivre l'étude** sur une action explicite de la carte
 (`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
+Les deux dernières se corrigent en outre depuis l'éditeur JSON, ou par une resynchronisation,
+qui réécrit les blocs corrigés.
 
 Cycle de vie d'une incohérence, porté par ce module seul :
 
-- **détection** : à la création refusée, à la resynchronisation, à l'ouverture de la carte et,
-  pour une transaction introuvable, à la vérification de toutes les transactions
-  (`etudes.verifier_transactions`).
+- **détection** : à la création refusée, à la resynchronisation, à l'ouverture de la carte, à
+  l'écriture du JSON d'étude (MET-17) et, pour une transaction introuvable, à la vérification de
+  toutes les transactions (`etudes.verifier_transactions`).
   Un épisode ouvert existe au plus une fois par nature et par transaction (index unique partiel
   `uq_incoherences_ouverte`) ; une nouvelle détection du même écart ne fait que rafraîchir
   `verifiee_at` ;
@@ -32,7 +36,7 @@ Deux façons d'écrire, selon que l'opération appelante réussit ou échoue :
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -44,10 +48,13 @@ from sqlalchemy.orm import Session
 from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
+from app.core.horloge import en_utc
 from app.models import Etude, Incoherence
 from app.schemas.incoherence import IncoherenceOut
 from app.services import audit
@@ -171,6 +178,12 @@ def message(incoherence: Incoherence) -> str:
     nom = details.get("dealname")
     nom_cite = f" « {nom} »" if nom else ""
 
+    def _enumerer(table: Mapping[str, str], cle: str) -> str:
+        """Liste les éléments cités par `details[cle]`, chacun par son libellé affichable."""
+        valeurs = details.get(cle)
+        valeurs = valeurs if isinstance(valeurs, list) else []
+        return ", ".join(libelles.libelle(table, str(valeur)) for valeur in valeurs)
+
     if incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
         if details.get("detenteur_revendique") is False:
             return (
@@ -196,6 +209,19 @@ def message(incoherence: Incoherence) -> str:
             f"La transaction de l'étude {numero} n'existe plus dans HubSpot. Supprimée par "
             "erreur : restaurez-la depuis la corbeille HubSpot. Remplacée par une autre "
             "transaction : rattachez l'étude depuis la carte de celle-ci."
+        )
+    if incoherence.nature == INCOHERENCE_JSON_DIVERGENT:
+        return (
+            f"Le JSON de l'étude {details.get('numero', '?')} a été corrigé et ne correspond "
+            f"plus à sa transaction{nom_cite} ({_enumerer(libelles.CHAMPS_JSON_ETUDE, 'champs')}). "
+            "Resynchronisez l'étude pour reprendre les valeurs de HubSpot, ou corrigez d'abord "
+            "la transaction dans HubSpot."
+        )
+    if incoherence.nature == INCOHERENCE_PHASAGE_INCOHERENT:
+        return (
+            f"Le phasage de l'étude {details.get('numero', '?')} ne correspond pas à sa "
+            f"transaction{nom_cite} : {_enumerer(libelles.CONTROLES_PHASAGE, 'controles')}. "
+            "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
         )
     if incoherence.nature == INCOHERENCE_NUMERO_DIVERGENT:
         derive = details.get("numero_derive")
@@ -223,6 +249,19 @@ def message(incoherence: Incoherence) -> str:
         f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) ne correspond plus à "
         f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
         "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
+    )
+
+
+def message_constat(constat: Constat) -> str:
+    """Message d'un écart **pas encore consigné** — ce qu'annonce une simulation (MET-17).
+
+    Passe par `message` plutôt que d'en tenir une seconde version : ce qui est annoncé avant
+    confirmation doit être mot pour mot ce que l'écran des incohérences affichera ensuite.
+    L'objet construit ici n'est **pas ajouté à la session** : il ne sert qu'à porter la nature
+    et les détails jusqu'au rédacteur.
+    """
+    return message(
+        Incoherence(nature=constat.nature, etude_id=constat.etude_id, details=constat.details)
     )
 
 
@@ -354,7 +393,10 @@ def synchroniser(
             )
             del ouvertes[nature]
     db.flush()
-    return sorted(ouvertes.values(), key=lambda inc: (inc.detectee_at, inc.id or 0))
+    # `en_utc` sur la clé de tri : une incohérence relue de la base peut arriver **naïve** (SQLite
+    # ne porte pas de fuseau) à côté d'une autre ouverte à l'instant, elle aware. Les comparer
+    # telles quelles lève dès que deux natures sont ouvertes en même temps.
+    return sorted(ouvertes.values(), key=lambda inc: (en_utc(inc.detectee_at), inc.id or 0))
 
 
 def consigner_avant_refus(

@@ -122,6 +122,29 @@ def test_aucun_jeton_dans_le_cookie_ni_en_clair_en_base(client, route_token) -> 
     assert ligne.cle_hash not in contenu  # seule l'empreinte est en base
 
 
+#: Jeton chiffré par la version précédente du code, avec le secret de la suite de tests
+#: (`tests/__init__.py`) et lié à une empreinte connue. **Ne pas régénérer** : c'est
+#: précisément la valeur figée qui prouve que les sessions déjà en base restent lisibles.
+_JETON_CHIFFRE_DE_REFERENCE = "v1.0Eh0KlLL_0LA5fDokD9y11pqfjqEphN-w7xn7q0kdnfJpBC659Tyc9Vv8YzPWg=="
+_EMPREINTE_DE_REFERENCE = "empreinte-de-reference"
+
+
+def test_un_jeton_chiffre_avant_le_partage_de_la_primitive_reste_lisible() -> None:
+    """Le chiffrement est passé dans `core/chiffrement.py`, partagé avec les secrets des
+    paramètres (NFR-02) : contexte HKDF, préfixe et données authentifiées ne bougent pas.
+
+    Une session déjà ouverte survit donc au déploiement ; sinon, tous les administrateurs
+    connectés seraient déconnectés — et leurs lignes supprimées comme indéchiffrables.
+    """
+    clair = session_satellite._dechiffrer(
+        _JETON_CHIFFRE_DE_REFERENCE, lie_a=_EMPREINTE_DE_REFERENCE
+    )
+
+    assert clair == "jeton-de-reference"
+    # Lié à son empreinte : recopié dans la ligne d'une autre session, il ne vaut rien.
+    assert session_satellite._dechiffrer(_JETON_CHIFFRE_DE_REFERENCE, lie_a="autre") is None
+
+
 def test_session_ouverte_resout_le_principal(client, route_token, route_introspect) -> None:
     _connecter(client, route_token)
     route_introspect.mock(return_value=httpx.Response(200, json=_introspection()))

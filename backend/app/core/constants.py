@@ -42,15 +42,48 @@ MOTIF_NUMERO_ETUDE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}(?:[1-9][0-9
 # `type_contradictoire` : le type de contrat de la transaction ne correspond plus a l'etude, ou
 # contredit la forme de son nom. `transaction_introuvable` : la transaction d'une etude a ete
 # supprimee de HubSpot ou fusionnee dans une autre — l'etude ne designe plus rien.
+# `json_divergent` : un bloc du JSON d'etude dont HubSpot fait foi a ete corrige par un
+# administrateur et ne correspond plus a la transaction (MET-17). `phasage_incoherent` : un bloc
+# issu du phasage echoue aux controles de coherence avec la transaction (PHA-04).
 INCOHERENCE_IDENTIFIANT_EN_DOUBLE: Final[str] = "identifiant_en_double"
 INCOHERENCE_NUMERO_DIVERGENT: Final[str] = "numero_divergent"
 INCOHERENCE_TYPE_CONTRADICTOIRE: Final[str] = "type_contradictoire"
 INCOHERENCE_TRANSACTION_INTROUVABLE: Final[str] = "transaction_introuvable"
+INCOHERENCE_JSON_DIVERGENT: Final[str] = "json_divergent"
+INCOHERENCE_PHASAGE_INCOHERENT: Final[str] = "phasage_incoherent"
 NATURES_INCOHERENCE: Final[tuple[str, ...]] = (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+)
+
+# Champs du JSON d'etude dont HubSpot fait foi (§5.4.1), cites par une incoherence
+# `json_divergent` : ce sont les chemins compares a la transaction, et ceux qui portent un
+# libelle affichable (`core/libelles.py`). Le bloc `etude` n'y figure pas : le serveur le
+# reecrit a chaque ecriture (MET-13), il ne peut pas diverger.
+CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
+    "transaction.montant",
+    "transaction.total_signe_sans_frais",
+    "transaction.montant_frais_gestion",
+    "transaction.montant_eco_participation",
+    "dates.signature",
+    "dates.fin_etude",
+    "personnes.intervenants",
+    "personnes.clients",
+)
+
+# Controles de coherence du phasage avec la transaction (§5.6), cites par une incoherence
+# `phasage_incoherent`.
+CONTROLE_INTERVENANT_NON_ASSOCIE: Final[str] = "intervenant_non_associe"
+CONTROLE_TOTAL_JEH: Final[str] = "total_jeh"
+CONTROLE_PRIX_TOTAL: Final[str] = "prix_total"
+CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
+    CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_TOTAL_JEH,
+    CONTROLE_PRIX_TOTAL,
 )
 
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------

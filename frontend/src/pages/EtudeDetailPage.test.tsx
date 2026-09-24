@@ -1,12 +1,18 @@
 /**
- * Détail d'une étude — ADM-05, MET-06, MET-07.
+ * Détail d'une étude — ADM-05, MET-06, MET-07, MET-17.
  *
- * Propriété que l'écran doit tenir et qu'aucun test ne couvrait : un refus de
- * validation du serveur (`json_schema_invalid`) est rendu champ par champ, pas
- * résumé en un message générique — sans quoi l'utilisateur ne sait pas quoi
- * corriger (MET-07 exige une erreur explicite).
+ * Propriétés que l'écran doit tenir :
+ *   • rien n'est enregistré sans confirmation — le serveur l'exige, l'écran ne
+ *     doit pas prétendre l'avoir obtenue ;
+ *   • ce que la modification créerait est annoncé AVANT l'écriture, et une
+ *     incohérence annoncée ne bloque jamais l'enregistrement ;
+ *   • un contrôle qui n'a PAS pu avoir lieu se distingue d'un contrôle sans
+ *     écart : confondre les deux ferait confirmer sans filet quelqu'un qui croit
+ *     en avoir un ;
+ *   • un refus de validation du serveur (`json_schema_invalid`) est rendu champ
+ *     par champ, pas résumé en un message générique (MET-07).
  */
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
 import {
@@ -19,16 +25,64 @@ import {
   simulerApi,
 } from "../test/rendu";
 
-function routes(reponsePut?: () => Response): [string, (url: string, init?: RequestInit) => Response][] {
-  return [
-    ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+/** Corps d'une écriture, tel que le serveur le reçoit (`EtudeJsonEditionIn`). */
+interface Ecriture {
+  payload: Record<string, unknown>;
+  confirmation?: unknown;
+}
+
+/**
+ * Serveur simulé de la page d'une étude.
+ *
+ * ⚠️ `/json/simulation` est déclaré AVANT `/json` : la simulation de l'API retient
+ * la première correspondance, et `/json` capturerait sinon les deux routes.
+ */
+function simulerEtude({
+  simulation,
+  ecriture,
+  incoherences = [],
+}: {
+  simulation?: (corps: { payload: Record<string, unknown> }) => Response;
+  ecriture?: (corps: Ecriture) => Response;
+  incoherences?: unknown[];
+} = {}) {
+  const ecritures: Ecriture[] = [];
+  const simulations: { payload: Record<string, unknown> }[] = [];
+
+  const appels = simulerApi(MEMBRE_MANAGE, [
+    [
+      "/api/v1/incoherences",
+      () =>
+        reponseJson({ items: incoherences, total: incoherences.length, limit: 50, offset: 0 }),
+    ],
+    [
+      "/json/simulation",
+      (_url, init) => {
+        const corps = JSON.parse(String(init?.body)) as { payload: Record<string, unknown> };
+        simulations.push(corps);
+        // Par défaut : le payload revient tel quel, sans écart ni source manquante.
+        return simulation
+          ? simulation(corps)
+          : reponseJson({
+              payload: corps.payload,
+              incoherences_prevues: [],
+              sources_indisponibles: [],
+            });
+      },
+    ],
     [
       "/json",
-      (_url, init) =>
-        init?.method === "PUT" && reponsePut ? reponsePut() : reponseJson(JSON_ETUDE),
+      (_url, init) => {
+        if (init?.method !== "PUT") return reponseJson(JSON_ETUDE);
+        const corps = JSON.parse(String(init.body)) as Ecriture;
+        ecritures.push(corps);
+        return ecriture ? ecriture(corps) : reponseJson(JSON_ETUDE);
+      },
     ],
     ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
-  ];
+  ]);
+
+  return { appels, ecritures, simulations };
 }
 
 /** L'éditeur vit dans l'onglet « JSON d'étude », masqué à l'ouverture de la page. */
@@ -37,7 +91,22 @@ async function ouvrirEditeur() {
   return screen.getByRole("textbox", { name: "JSON d'étude" });
 }
 
-describe("détail d'une étude", () => {
+/** Ouvre l'éditeur et y saisit un payload. */
+async function saisir(payload: unknown) {
+  const editeur = await ouvrirEditeur();
+  fireEvent.change(editeur, { target: { value: JSON.stringify(payload) } });
+  return editeur;
+}
+
+function enregistrer() {
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+}
+
+async function confirmer() {
+  fireEvent.click(await screen.findByRole("button", { name: "Confirmer l'enregistrement" }));
+}
+
+describe("contenu d'une étude", () => {
   it("affiche le montant de la transaction à côté du prix total calculé", async () => {
     // Cas de l'étude 3732 : aucune phase saisie, donc un prix total calculé à
     // 0 €, alors que la transaction HubSpot porte 13 790 €.
@@ -45,7 +114,12 @@ describe("détail d'une étude", () => {
       ...JSON_ETUDE,
       payload: {
         ...JSON_ETUDE.payload,
-        transaction: { montant: 13790, montant_frais_gestion: 1360, montant_eco_participation: 130 },
+        transaction: {
+          montant: 13790,
+          total_signe_sans_frais: 12300,
+          montant_frais_gestion: 1360,
+          montant_eco_participation: 130,
+        },
         dates: { signature: "2026-01-07", fin_etude: "2026-04-29" },
       },
     };
@@ -59,40 +133,282 @@ describe("détail d'une étude", () => {
     const montant = await screen.findByText("Montant de la transaction");
     expect(montant.parentElement?.textContent).toMatch(/13\s790/);
     expect(screen.getByText("Prix total des phases").parentElement?.textContent).toMatch(/0,00/);
-    expect(screen.getByText("Frais de gestion facturés").parentElement?.textContent).toMatch(/1\s360/);
+    expect(screen.getByText("Total signé sans frais").parentElement?.textContent).toMatch(/12\s300/);
   });
 
-  it("rend un refus de validation champ par champ (MET-07)", async () => {
-    simulerApi(
-      MEMBRE_MANAGE,
-      routes(() =>
-        reponseErreur("json_schema_invalid", 422, {
-          errors: [{ loc: ["phases", 0, "nb_jeh"], msg: "Input should be greater than or equal to 0", type: "greater_than_equal" }],
-        }),
-      ),
-    );
+  it("présente les frais de gestion et l'éco-participation en MONTANTS, jamais en taux", async () => {
+    // Décision du 2026-09-23 (§5.4.4) : des montants négociés au cas par cas.
+    // Un pourcentage affiché ici serait un chiffre inventé.
+    const json = {
+      ...JSON_ETUDE,
+      payload: {
+        ...JSON_ETUDE.payload,
+        transaction: {
+          montant: 1805,
+          total_signe_sans_frais: 1800,
+          montant_frais_gestion: 200,
+          montant_eco_participation: 5,
+        },
+      },
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+      ["/json", () => reponseJson(json)],
+      ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+    ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    const editeur = await ouvrirEditeur();
-    fireEvent.change(editeur, {
-      target: { value: JSON.stringify({ ...JSON_ETUDE.payload, phases: [] }) },
+    const frais = await screen.findByText("Frais de gestion facturés");
+    expect(frais.parentElement?.textContent).toMatch(/200,00\s*€/);
+    expect(
+      screen.getByText("Éco-participation facturée").parentElement?.textContent,
+    ).toMatch(/5,00\s*€/);
+    // La carte « Taux » n'a plus d'objet : plus rien ne les présente en pourcentage.
+    expect(screen.queryByText("Taux")).toBeNull();
+    expect(screen.queryByText("Frais de gestion")).toBeNull();
+  });
+
+  it("montre les intervenants des phases, leurs JEH et leur taux de rétribution", async () => {
+    const json = {
+      ...JSON_ETUDE,
+      payload: {
+        ...JSON_ETUDE.payload,
+        phases: [
+          {
+            numero: 1,
+            titre: "Cadrage",
+            description: null,
+            nb_jeh: 4,
+            prix_jeh: 400,
+            prix_phase: 1600,
+            date_debut: null,
+            date_fin: null,
+            intervenants: [{ hubspot_contact_id: "CONTACT-1", nb_jeh: 4 }],
+          },
+        ],
+        totaux: {
+          prix_total: 1600,
+          nb_jeh_total: 4,
+          jeh_par_intervenant: [{ hubspot_contact_id: "CONTACT-1", nb_jeh: 4 }],
+        },
+        personnes: {
+          intervenants: [{ hubspot_contact_id: "CONTACT-1", taux_retribution: 0.55 }],
+          clients: [],
+        },
+        phasage: {
+          analyse_id: "an-7",
+          applique_le: "2026-09-10T08:00:00Z",
+          fichier: "phasage-0421.pdf",
+        },
+      },
+    };
+    simulerApi(MEMBRE_MANAGE, [
+      ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
+      ["/json", () => reponseJson(json)],
+      ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+    ]);
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    // L'identifiant de contact paraît deux fois : sous sa phase et dans « Personnes ».
+    expect((await screen.findAllByText("CONTACT-1")).length).toBe(2);
+    // Le taux de rétribution RESTE un pourcentage (§5.4.1), avec les JEH calculés.
+    expect(screen.getByText(/55 %\s*de rétribution/)).toBeDefined();
+    expect(screen.getByText("Phasage appliqué")).toBeDefined();
+    expect(screen.getByText("phasage-0421.pdf")).toBeDefined();
+  });
+
+  it("ne montre ni phasage ni rétribution tant qu'aucune analyse n'a été appliquée", async () => {
+    // Blocs alimentés par l'analyse du phasage, qui n'a pas encore eu lieu :
+    // l'étude n'est pas en défaut, et rien ne doit le laisser croire.
+    simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    expect(await screen.findByText("Phases")).toBeDefined();
+    expect(screen.queryByText("Phasage appliqué")).toBeNull();
+    expect(screen.queryByText(/% de rétribution/)).toBeNull();
+  });
+});
+
+describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
+  const CORRIGE = { ...JSON_ETUDE.payload, synthese: { description: "Refonte complète" } };
+
+  it("n'enregistre rien tant que la modification n'est pas confirmée", async () => {
+    const { appels, ecritures, simulations } = simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+
+    // Premier temps : le serveur simule. Aucune écriture, et l'écran le montre
+    // en demandant confirmation.
+    await waitFor(() => expect(simulations).toHaveLength(1));
+    expect(
+      await screen.findByRole("button", { name: "Confirmer l'enregistrement" }),
+    ).toBeDefined();
+    expect(screen.getByText("Avant d'enregistrer")).toBeDefined();
+    expect(appels.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+    expect(ecritures).toHaveLength(0);
+
+    // Second temps : la confirmation, que le serveur EXIGE dans le corps.
+    await confirmer();
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]?.confirmation).toBe(true);
+    expect(ecritures[0]?.payload).toEqual(CORRIGE);
+  });
+
+  it("annonce les incohérences que la modification créerait, sans bloquer (MET-17)", async () => {
+    const { ecritures } = simulerEtude({
+      simulation: (corps) =>
+        reponseJson({
+          payload: corps.payload,
+          incoherences_prevues: [
+            {
+              nature: "json_divergent",
+              nature_libelle: "JSON corrigé à la main",
+              message: "Le montant saisi (1 900 €) diffère de celui de la transaction (1 805 €).",
+              details: {},
+            },
+          ],
+          sources_indisponibles: [],
+        }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+
+    // Le message est celui du serveur, affiché tel quel.
+    expect(await screen.findByText(/diffère de celui de la transaction/)).toBeDefined();
+    expect(screen.getByText("Cette modification créera une incohérence :")).toBeDefined();
+
+    // Annoncée, jamais bloquante : l'administrateur tranche.
+    const confirmation = screen.getByRole("button", {
+      name: "Confirmer l'enregistrement",
+    }) as HTMLButtonElement;
+    expect(confirmation.disabled).toBe(false);
+    fireEvent.click(confirmation);
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]?.confirmation).toBe(true);
+  });
+
+  it("distingue un contrôle impossible d'une modification sans écart", async () => {
+    // `sources_indisponibles` non vide : la liste d'incohérences vide ne veut
+    // PAS dire « aucun écart », elle veut dire « on n'a pas pu regarder ».
+    simulerEtude({
+      simulation: (corps) =>
+        reponseJson({
+          payload: corps.payload,
+          incoherences_prevues: [],
+          sources_indisponibles: ["hubspot"],
+        }),
+    });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+
+    expect(await screen.findByText(/HubSpot est injoignable/)).toBeDefined();
+    expect(screen.getByText(/le contrôle n'a pas pu avoir lieu/)).toBeDefined();
+    // Surtout pas le message rassurant de l'autre cas.
+    expect(screen.queryByText(/ne crée aucune incohérence/)).toBeNull();
+    // L'enregistrement reste possible : une donnée fausse ne doit pas attendre
+    // que HubSpot revienne.
+    expect(screen.getByRole("button", { name: "Confirmer l'enregistrement" })).toBeDefined();
+  });
+
+  it("dit qu'aucune incohérence n'est créée quand le contrôle a bien eu lieu", async () => {
+    simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+
+    expect(await screen.findByText(/ne crée aucune incohérence/)).toBeDefined();
+    expect(screen.queryByText(/injoignable/)).toBeNull();
+  });
+
+  it("annonce les champs que le serveur recalculera avant de les appliquer (MET-06)", async () => {
+    simulerEtude({
+      // Le payload simulé est exactement ce que l'écriture produira : le prix de
+      // phase y est recalculé depuis les JEH saisis.
+      simulation: (corps) =>
+        reponseJson({
+          payload: {
+            ...corps.payload,
+            phases: [{ numero: 1, titre: "Cadrage", nb_jeh: 4, prix_jeh: 400, prix_phase: 1600 }],
+          },
+          incoherences_prevues: [],
+          sources_indisponibles: [],
+        }),
+    });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir({
+      ...JSON_ETUDE.payload,
+      phases: [{ numero: 1, titre: "Cadrage", nb_jeh: 4, prix_jeh: 400, prix_phase: 0 }],
+    });
+    enregistrer();
+
+    expect(await screen.findByText("phases.0.prix_phase")).toBeDefined();
+  });
+
+  it("périme l'annonce dès que la saisie change", async () => {
+    // Sans cela, on confirmerait un texte différent de celui qui a été annoncé.
+    const { ecritures } = simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const editeur = await saisir(CORRIGE);
+    enregistrer();
+    expect(
+      await screen.findByRole("button", { name: "Confirmer l'enregistrement" }),
+    ).toBeDefined();
+
+    fireEvent.change(editeur, {
+      target: { value: JSON.stringify({ ...CORRIGE, synthese: { description: "Autre chose" } }) },
+    });
+
+    expect(screen.queryByRole("button", { name: "Confirmer l'enregistrement" })).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Enregistrer" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(ecritures).toHaveLength(0);
+  });
+
+  it("rend un refus de validation champ par champ, avant toute confirmation (MET-07)", async () => {
+    const { appels } = simulerEtude({
+      simulation: () =>
+        reponseErreur("json_schema_invalid", 422, {
+          errors: [
+            {
+              loc: ["phases", 0, "nb_jeh"],
+              msg: "Input should be greater than or equal to 0",
+              type: "greater_than_equal",
+            },
+          ],
+        }),
+    });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir({ ...JSON_ETUDE.payload, phases: [] });
+    enregistrer();
 
     // Le chemin fautif est affiché : « une erreur est survenue » ne dirait pas
     // quoi corriger.
     expect(await screen.findByText(/phases\.0\.nb_jeh/)).toBeDefined();
+    // Et rien n'est proposé à la confirmation : le refus est définitif en l'état.
+    expect(screen.queryByRole("button", { name: "Confirmer l'enregistrement" })).toBeNull();
+    expect(appels.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
 
   it("refuse localement un texte qui n'est même pas du JSON", async () => {
-    const simulation = simulerApi(MEMBRE_MANAGE, routes());
+    const { appels } = simulerEtude();
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
     const editeur = await ouvrirEditeur();
     fireEvent.change(editeur, { target: { value: "{ pas du json" } });
 
     expect(await screen.findByRole("alert")).toBeDefined();
-    expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
+    expect(appels.appels.some((appel) => appel.methode !== "GET")).toBe(false);
   });
 
   /**
@@ -101,33 +417,29 @@ describe("détail d'une étude", () => {
    * fait que l'éditeur se réaligne sur le serveur — et donc qui rend visible (ou
    * non) ce que le serveur a réécrit.
    */
-  function reponseEnregistrement(payload: Record<string, unknown>) {
+  function reponseEnregistrement() {
     return reponseJson({
       ...JSON_ETUDE,
-      payload: { ...payload, sync: { updated_at: "2026-09-02T11:00:00Z", source: "admin" } },
+      payload: {
+        ...JSON_ETUDE.payload,
+        sync: { updated_at: "2026-09-02T11:00:00Z", source: "admin" },
+      },
     });
   }
 
   it("nomme les champs que le serveur a réécrits au lieu de les perdre en silence", async () => {
-    // MET-13 : le bloc `etude` est recopié depuis la base à chaque écriture, donc
-    // un `type_contrat` saisi ici est ignoré. Sans ce retour, l'enregistrement
+    // MET-13 : le bloc `etude` est dérivé de la transaction à chaque écriture,
+    // donc un `type_contrat` saisi ici est ignoré. Sans ce retour, l'écriture
     // réussit, la saisie disparaît, et l'édition passe pour cassée.
-    simulerApi(
-      MEMBRE_MANAGE,
-      routes(() => reponseEnregistrement(JSON_ETUDE.payload)),
-    );
+    simulerEtude({ ecriture: reponseEnregistrement });
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    const editeur = await ouvrirEditeur();
-    fireEvent.change(editeur, {
-      target: {
-        value: JSON.stringify({
-          ...JSON_ETUDE.payload,
-          etude: { ...JSON_ETUDE.payload.etude, type_contrat: "CC" },
-        }),
-      },
+    await saisir({
+      ...JSON_ETUDE.payload,
+      etude: { ...JSON_ETUDE.payload.etude, type_contrat: "CC" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    enregistrer();
+    await confirmer();
 
     expect(await screen.findByText("etude.type_contrat")).toBeDefined();
   });
@@ -136,29 +448,19 @@ describe("détail d'une étude", () => {
     // Le serveur renvoie chaque champ optionnel à `null` : supprimer la ligne
     // `"objectifs": null` ne change rien, et le signaler ferait crier au loup à
     // chaque enregistrement.
-    simulerApi(
-      MEMBRE_MANAGE,
-      routes(() => reponseEnregistrement(JSON_ETUDE.payload)),
-    );
+    simulerEtude({ ecriture: reponseEnregistrement });
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    const editeur = await ouvrirEditeur();
-    fireEvent.change(editeur, {
-      target: {
-        value: JSON.stringify({
-          ...JSON_ETUDE.payload,
-          synthese: { description: "Refonte du site" },
-        }),
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await saisir({ ...JSON_ETUDE.payload, synthese: { description: "Refonte du site" } });
+    enregistrer();
+    await confirmer();
 
     expect(await screen.findByText(/JSON enregistré, revalidé/)).toBeDefined();
     expect(screen.queryByText("synthese.objectifs")).toBeNull();
   });
 
   it("conserve une saisie non enregistrée quand on change d'onglet", async () => {
-    simulerApi(MEMBRE_MANAGE, routes());
+    simulerEtude();
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
     fireEvent.change(await ouvrirEditeur(), { target: { value: "{}" } });
@@ -172,33 +474,23 @@ describe("détail d'une étude", () => {
 
 describe("incohérences sur la page d'une étude", () => {
   it("affiche le bandeau des incohérences ouvertes (§5.1.1)", async () => {
-    simulerApi(MEMBRE_MANAGE, [
-      [
-        "/api/v1/incoherences",
-        () =>
-          reponseJson({
-            items: [
-              {
-                id: 1,
-                nature: "numero_divergent",
-                nature_libelle: "Transaction renommée",
-                hubspot_deal_id: "DEAL-0421",
-                etude_id: 42,
-                etude_numero: "0421",
-                message: "Corrigez le nom de la transaction dans HubSpot.",
-                details: {},
-                detectee_at: "2026-09-13T10:00:00Z",
-                verifiee_at: "2026-09-13T10:00:00Z",
-                levee_at: null,
-              },
-            ],
-            total: 1,
-            limit: 50,
-            offset: 0,
-          }),
+    simulerEtude({
+      incoherences: [
+        {
+          id: 1,
+          nature: "numero_divergent",
+          nature_libelle: "Transaction renommée",
+          hubspot_deal_id: "DEAL-0421",
+          etude_id: 42,
+          etude_numero: "0421",
+          message: "Corrigez le nom de la transaction dans HubSpot.",
+          details: {},
+          detectee_at: "2026-09-13T10:00:00Z",
+          verifiee_at: "2026-09-13T10:00:00Z",
+          levee_at: null,
+        },
       ],
-      ...routes().slice(1),
-    ]);
+    });
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
     expect(await screen.findByText("Étude incohérente avec sa transaction HubSpot")).toBeDefined();

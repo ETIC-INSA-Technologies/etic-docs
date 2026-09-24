@@ -1,15 +1,24 @@
-"""JSON d'étude — schéma normatif, **version 1** (MET-06, MET-07, MET-11, cahier §5.4).
+"""JSON d'étude — schéma normatif, **version 2** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Ce module est le schéma **normatif** du JSON d'étude. L'exemple JSON du cahier §5.4.1 est
 explicitement *illustratif, non normatif* : en cas d'écart, c'est ce fichier qui fait foi.
 
+Ce que la version 2 ajoute à la version 1 (§5.4.1) : les **intervenants de chaque phase** avec
+leur nombre de JEH, les **JEH par intervenant** dans les totaux calculés, le **taux de
+rétribution** de chaque intervenant dans le bloc Personnes, le **total signé sans frais** de la
+transaction, et le bloc **Phasage** (analyse appliquée, date d'application, fichier source).
+Ce qu'elle retire : le bloc `taux`. Les frais de gestion et l'éco-participation sont des
+**montants négociés au cas par cas**, jamais des taux (décision §15.8, amendée le 2026-09-23) :
+ils vivent désormais dans le bloc Transaction, en euros. Les payloads en version 1 ont été
+convertis une fois par la migration `0010` ; plus aucun code ne les relit.
+
 Deux règles structurent l'ensemble :
 
-- **MET-06 — les champs calculés ne sont jamais saisis.** `prix_phase`, `prix_total` et
-  `nb_jeh_total` sont recalculés à **chaque** validation, donc à chaque écriture. Toute
-  valeur fournie par le client est ignorée et remplacée. Le recalcul vit dans un
-  `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut le
-  contourner, pas même `EtudeJsonV1(...)` appelé directement dans un test.
+- **MET-06 — les champs calculés ne sont jamais saisis.** `prix_phase`, `prix_total`,
+  `nb_jeh_total` et `jeh_par_intervenant` sont recalculés à **chaque** validation, donc à
+  chaque écriture. Toute valeur fournie par le client est ignorée et remplacée. Le recalcul
+  vit dans un `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut
+  le contourner, pas même `EtudeJsonV2(...)` appelé directement dans un test.
 - **MET-11 — pas de personne anonyme.** `hubspot_contact_id` est obligatoire et non vide
   sur chaque intervenant et chaque client ; c'est lui qui rend possibles les requêtes
   ultérieures vers le CRM, et c'est la seule donnée personnelle conservée (NFR-05).
@@ -36,8 +45,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from app.core.constants import SYNC_SOURCES
 
 #: Version de ce schéma. `SCHEMA_VERSION_COURANTE` (paquet) désigne la version *utilisée à
-#: l'écriture* ; les deux coïncident tant qu'il n'existe qu'une version.
-SCHEMA_VERSION: Final[int] = 1
+#: l'écriture* ; les deux coïncident tant qu'il n'existe qu'une version relisible.
+SCHEMA_VERSION: Final[int] = 2
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
 #: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
@@ -102,6 +111,17 @@ MontantCalcule = Annotated[float, BeforeValidator(_ignorer_valeur_fournie)]
 #: Entier d'un champ calculé (MET-06) — même règle que `MontantCalcule`.
 EntierCalcule = Annotated[int, BeforeValidator(_ignorer_valeur_fournie)]
 
+
+def _ignorer_liste_fournie(_valeur: Any) -> list[Any]:
+    """MET-06 : une **liste** calculée est reconstruite, quoi qu'ait envoyé l'appelant.
+
+    Même politique que `_ignorer_valeur_fournie`, au cran au-dessus : `jeh_par_intervenant`
+    se déduit entièrement des phases. Valider le contenu reçu ne servirait qu'à rejeter (422)
+    ce que l'exigence demande d'écraser en silence.
+    """
+    return []
+
+
 #: Provenance de la dernière écriture (MET-08).
 SyncSource = Literal["hubspot", "admin"]
 
@@ -132,8 +152,9 @@ class EtudeRef(_Bloc):
     Ces deux champs sont **détenus par le serveur** : le numéro est dérivé du `dealname`
     (MET-13, `services/numero_etude.py`) et l'identifiant de transaction appartient à la
     ligne `etudes`. `services/etudes_json.py` les réécrit depuis la base à chaque écriture ;
-    les modifier via l'éditeur JSON n'a donc aucun effet — c'est voulu : le JSON d'étude ne
-    doit pas devenir une seconde voie d'attribution du numéro (MET-13).
+    les modifier via l'éditeur JSON n'a donc aucun effet, **seule exception** à l'édition
+    libre de MET-17 — c'est voulu : le JSON d'étude ne doit pas devenir une seconde voie
+    d'attribution du numéro (MET-13).
     """
 
     numero: str = Field(pattern=_MOTIF_NUMERO_ETUDE)
@@ -159,8 +180,9 @@ class Dates(_Bloc):
     """Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
 
     **Détenues par HubSpot** (propriétés de transaction `date_signature` et `date_de_fin`) :
-    `services/etudes_json.py` les réécrit à chaque resynchronisation et conserve les valeurs
-    en place lors d'une édition — elles se corrigent dans HubSpot, pas dans l'éditeur JSON.
+    `services/etudes_json.py` les réécrit à chaque resynchronisation. Un administrateur peut
+    les corriger (MET-17), jusqu'à la prochaine resynchronisation, qui reprend HubSpot ;
+    l'écart est alors annoncé puis listé en incohérence (§5.1.1).
     """
 
     signature: DateISO | None = None
@@ -174,37 +196,48 @@ class Dates(_Bloc):
 
 
 class Transaction(_Bloc):
-    """Données financières de la transaction HubSpot, en euros (§5.4.1).
+    """Données financières de la transaction HubSpot, **en euros** (§5.4.1).
 
     **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
-    conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
-    les phases (MET-06) : le montant signé et le total du devis peuvent diverger, et c'est
+    corrigibles par un administrateur d'ici là (MET-17). Distinctes des `totaux`, **calculés**
+    depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
     justement ce qu'il faut pouvoir constater.
 
+    Frais de gestion et éco-participation sont des **montants négociés au cas par cas**, jamais
+    des taux (décision §15.8, amendée le 2026-09-23) : quand la transaction ne porte pas la
+    propriété, le **montant par défaut** réglé dans les Paramètres s'applique (ADM-04, §5.4.4).
+    Aucun paramètre réglé, le champ reste `None` : rien n'est inventé ici, et c'est la
+    génération qui refuse une donnée manquante (GEN-04).
+
     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
-    bloquer la synchronisation des autres blocs. `None` quand HubSpot n'a pas de valeur —
+    bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
     une convention cadre n'a pas de montant (§5.1.1).
     """
 
-    #: Montant de la transaction (`amount`) : honoraires, frais de gestion et éco-participation.
+    #: Montant de la transaction (`amount`) = total signé sans frais + frais de gestion +
+    #: éco-participation (relevé du portail du 2026-09-23, vérifié sur huit transactions).
     montant: float | None = None
-    #: Frais de gestion facturés (`frais_de_gestion`) — un montant, pas le taux de `taux`.
+    #: Total signé sans les frais (`total_signe_sans_frais`) = nombre de JEH × prix du JEH,
+    #: donc **le prix des phases** : c'est à lui, et non à `montant`, que se compare
+    #: `totaux.prix_total` (PHA-04, §5.6).
+    total_signe_sans_frais: float | None = None
+    #: Frais de gestion facturés (`frais_de_gestion`), en euros — repli sur les Paramètres.
     montant_frais_gestion: float | None = None
-    #: Éco-participation facturée (`eco_participation`) — un montant, pas le taux de `taux`.
+    #: Éco-participation facturée (`eco_participation`), en euros — repli sur les Paramètres.
     montant_eco_participation: float | None = None
 
 
-class Taux(_Bloc):
-    """Taux appliqués à l'étude, exprimés en fraction (0.05 = 5 %).
+class IntervenantPhase(_Bloc):
+    """Intervenant d'une phase et **son** nombre de JEH sur cette phase (§5.4.1).
 
-    TODO(Lot 2 — ADM-04, §5.4.4) : taux lus dans la transaction HubSpot, avec repli sur les
-    valeurs par défaut des Paramètres quand elle est vide. En attendant, les champs sont
-    **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à l'insu de
-    leur auteur.
+    Écrit par l'application d'une analyse de phasage (PHA-06), qui rapproche chaque nom cité
+    d'un contact associé à la transaction (PHA-04). Comme partout ailleurs, la personne n'est
+    désignée que par son identifiant de contact (MET-11, MET-18).
     """
 
-    frais_gestion: float | None = Field(default=None, ge=0, le=1)
-    eco_participation: float | None = Field(default=None, ge=0, le=1)
+    hubspot_contact_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
+    #: JEH de cet intervenant **sur cette phase** — pas son total, qui est calculé (`totaux`).
+    nb_jeh: int = Field(ge=0)
 
 
 class Phase(_Bloc):
@@ -226,6 +259,11 @@ class Phase(_Bloc):
 
     date_debut: DateISO | None = None
     date_fin: DateISO | None = None
+
+    #: Intervenants de la phase et leurs JEH (§5.4.1). Vide tant qu'aucune analyse de phasage
+    #: n'a été appliquée : la répartition n'est **pas** déduite de `nb_jeh`, qui ne dit pas
+    #: qui fait quoi.
+    intervenants: list[IntervenantPhase] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _coherence(self) -> Phase:
@@ -253,6 +291,22 @@ class ElementClient(Livrable):
     """
 
 
+class JehIntervenant(_Bloc):
+    """JEH **calculés** d'un intervenant, toutes phases confondues (MET-06, §5.4.1).
+
+    Construit par `appliquer_calculs` seul : aucun appelant ne fournit ces objets, et la
+    liste qui les porte remplace ce qu'on lui donne.
+    """
+
+    hubspot_contact_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
+    nb_jeh: int = Field(ge=0)
+
+
+#: Liste **calculée** (MET-06) : son contenu est reconstruit à chaque validation, ce qui est
+#: fourni est ignoré — y compris quand ce n'est pas une liste.
+JehParIntervenant = Annotated[list[JehIntervenant], BeforeValidator(_ignorer_liste_fournie)]
+
+
 class Totaux(_Bloc):
     """Totaux **calculés** de l'étude (MET-06). Aucune valeur fournie n'est conservée."""
 
@@ -260,6 +314,10 @@ class Totaux(_Bloc):
     prix_total: MontantCalcule = 0.0
     #: CALCULÉ = somme des `nb_jeh` des phases.
     nb_jeh_total: EntierCalcule = 0
+    #: CALCULÉ = pour chaque intervenant cité par une phase, la somme de ses JEH sur toutes
+    #: les phases. Ordre de première apparition dans les phases : le JSON persisté ne doit
+    #: pas changer d'une écriture à l'autre sans que rien n'ait changé.
+    jeh_par_intervenant: JehParIntervenant = Field(default_factory=list)
 
 
 class Personne(_Bloc):
@@ -275,11 +333,43 @@ class Personne(_Bloc):
     hubspot_contact_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
 
 
+class Intervenant(Personne):
+    """Intervenant de l'étude et son **taux de rétribution** (§5.4.1, §5.4.5).
+
+    Le taux est le pourcentage du prix du JEH facturé au client qui revient à l'intervenant,
+    exprimé en fraction (0.55 = 55 %). Il est **fixé à la génération de la proposition
+    commerciale** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui en dépend
+    est alors refusé (GEN-04) plutôt que rempli d'une valeur inventée.
+
+    Seule donnée personnelle admise à côté de l'identifiant de contact (MET-18) : c'est une
+    donnée contractuelle d'ETIC Docs, pas une copie de fiche CRM.
+    """
+
+    taux_retribution: float | None = Field(default=None, ge=0, le=1)
+
+
 class Personnes(_Bloc):
     """Bloc Personnes : intervenants et clients (cahier §5.4.5)."""
 
-    intervenants: list[Personne] = Field(default_factory=list)
+    intervenants: list[Intervenant] = Field(default_factory=list)
     clients: list[Personne] = Field(default_factory=list)
+
+
+class Phasage(_Bloc):
+    """Analyse de phasage appliquée au JSON (§5.4.1, PHA-06).
+
+    Trace **quelle** analyse a produit les blocs de provenance phasage : sans elle, une
+    synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les trois champs sont
+    posés ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune
+    ne l'a été.
+    """
+
+    #: Identifiant de l'analyse appliquée (table des analyses de phasage, Lot 2).
+    analyse_id: str | None = Field(default=None, max_length=_LONGUEUR_MAX_ID_EXTERNE)
+    applique_le: datetime | None = None
+    #: Fichier source de l'analyse — le phasage technique déposé (PHA-01), désigné par son
+    #: identifiant Drive ou son nom de fichier.
+    fichier: str | None = Field(default=None, max_length=_LONGUEUR_MAX_COURTE)
 
 
 class SyncMeta(_Bloc):
@@ -305,35 +395,39 @@ class SyncMeta(_Bloc):
 # --- Document complet ------------------------------------------------------------------
 
 
-class EtudeJsonV1(_Bloc):
-    """JSON d'étude, version 1 — source de vérité de suivi de l'étude (cahier §5.4)."""
+class EtudeJsonV2(_Bloc):
+    """JSON d'étude, version 2 — source de vérité de suivi de l'étude (cahier §5.4)."""
 
-    schema_version: Literal[1] = SCHEMA_VERSION
+    schema_version: Literal[2] = SCHEMA_VERSION
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
     transaction: Transaction = Field(default_factory=Transaction)
     dates: Dates = Field(default_factory=Dates)
-    taux: Taux = Field(default_factory=Taux)
     phases: list[Phase] = Field(default_factory=list)
     livrables: list[Livrable] = Field(default_factory=list)
     elements_client: list[ElementClient] = Field(default_factory=list)
     totaux: Totaux = Field(default_factory=Totaux)
     personnes: Personnes = Field(default_factory=Personnes)
+    phasage: Phasage = Field(default_factory=Phasage)
     sync: SyncMeta
 
     @model_validator(mode="after")
-    def _appliquer_champs_calcules(self) -> EtudeJsonV1:
+    def _appliquer_champs_calcules(self) -> EtudeJsonV2:
         """MET-06 : recalcul systématique, quel que soit le chemin de construction."""
         appliquer_calculs(self)
         return self
 
 
-def appliquer_calculs(modele: EtudeJsonV1) -> None:
+def appliquer_calculs(modele: EtudeJsonV2) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` ·
-    `nb_jeh_total = Σ nb_jeh`.
+    `nb_jeh_total = Σ nb_jeh` · `jeh_par_intervenant = Σ des JEH de chacun sur les phases`.
+
+    Les JEH par intervenant se déduisent des **intervenants des phases**, jamais du bloc
+    Personnes : une personne associée à la transaction sans phase n'a pas de JEH, et l'y
+    faire figurer à zéro laisserait croire que la répartition est connue.
 
     L'affectation directe des attributs est sûre ici : `validate_assignment` est désactivé
     (défaut Pydantic v2), donc écrire dans un `model_validator(mode="after")` ne relance pas
@@ -341,11 +435,23 @@ def appliquer_calculs(modele: EtudeJsonV1) -> None:
     """
     prix_total = 0.0
     nb_jeh_total = 0
+    #: `dict` et non `Counter` : l'ordre d'insertion est celui de la première apparition, et
+    #: c'est lui qui rend le payload persisté stable d'une écriture à l'autre.
+    jeh_par_intervenant: dict[str, int] = {}
 
     for phase in modele.phases:
         phase.prix_phase = arrondir_montant(phase.nb_jeh * phase.prix_jeh)
         prix_total += phase.prix_phase
         nb_jeh_total += phase.nb_jeh
+        for intervenant in phase.intervenants:
+            identifiant = intervenant.hubspot_contact_id
+            jeh_par_intervenant[identifiant] = (
+                jeh_par_intervenant.get(identifiant, 0) + intervenant.nb_jeh
+            )
 
     modele.totaux.prix_total = arrondir_montant(prix_total)
     modele.totaux.nb_jeh_total = nb_jeh_total
+    modele.totaux.jeh_par_intervenant = [
+        JehIntervenant(hubspot_contact_id=identifiant, nb_jeh=nb_jeh)
+        for identifiant, nb_jeh in jeh_par_intervenant.items()
+    ]

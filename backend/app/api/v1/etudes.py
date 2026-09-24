@@ -12,21 +12,25 @@ les paramètres — est construite de même. Les autres routes sont `def`.
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Final
 
 from fastapi import APIRouter, Path, Query, Request, status
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
+from app.core.errors import champ_refuse
 from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
+    EtudeJsonEditionIn,
     EtudeJsonIn,
     EtudeJsonOut,
     EtudeListeOut,
     EtudeOut,
+    IncoherencePrevue,
     IntervenantsConnus,
+    SimulationEditionJsonOut,
     TransactionHubSpotIn,
     TriEtudes,
     TypeContrat,
@@ -44,6 +48,11 @@ from app.services import (
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant technique de l'étude.")]
+
+#: `details.errors[0].type` d'une édition reçue sans sa confirmation (MET-17). Chaîne machine
+#: stable, sur laquelle l'admin branche sa confirmation — le code d'erreur reste
+#: `validation_error`, puisque c'est bien un champ du corps qui est refusé.
+TYPE_CONFIRMATION_REQUISE: Final[str] = "confirmation_requise"
 
 
 @router.get("", summary="Liste les études")
@@ -170,24 +179,63 @@ def obtenir_json(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeJ
     return etudes_json.sortie(etudes_json.obtenir(db, etude_id))
 
 
-@router.put("/{etude_id}/json", summary="Remplace le JSON d'étude (ADM-05, MET-06/07)")
-def remplacer_json(
+@router.post(
+    "/{etude_id}/json/simulation",
+    summary="Simule une édition du JSON d'étude, sans rien écrire (MET-17)",
+)
+async def simuler_edition_json(
+    db: SessionDb, principal: Gestion, etude_id: IdEtude, donnees: EtudeJsonIn
+) -> SimulationEditionJsonOut:
+    """Ce que l'enregistrement produirait : payload recalculé et incohérences créées (ADM-05).
+
+    À appeler **avant** la confirmation : la validation est celle de l'enregistrement, donc une
+    saisie invalide est refusée ici (`json_schema_invalid`, 422) et non après confirmation.
+    Aucune écriture, aucune entrée d'audit — rien n'a eu lieu.
+    """
+    simulation = await etudes_json.simuler_edition(db, etude_id=etude_id, payload=donnees.payload)
+    return SimulationEditionJsonOut(
+        payload=simulation.modele,
+        incoherences_prevues=[
+            IncoherencePrevue(
+                nature=constat.nature,  # type: ignore[arg-type]
+                message=incoherences.message_constat(constat),
+                details=dict(constat.details),
+            )
+            for constat in simulation.constats
+        ],
+        sources_indisponibles=simulation.sources_indisponibles,
+    )
+
+
+@router.put("/{etude_id}/json", summary="Enregistre une édition confirmée (ADM-05, MET-17)")
+async def remplacer_json(
     db: SessionDb,
     principal: Gestion,
     request: Request,
     etude_id: IdEtude,
-    donnees: EtudeJsonIn,
+    donnees: EtudeJsonEditionIn,
 ) -> EtudeJsonOut:
-    """Valide (MET-07), recalcule les champs calculés (MET-06) et journalise (NFR-04)."""
-    ligne, modele = etudes_json.remplacer(
+    """Valide (MET-07), recalcule (MET-06), consigne les incohérences créées et journalise.
+
+    `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
+    `422 validation_error` sur le champ `confirmation` (`details.errors[0].type` vaut
+    `confirmation_requise`), émis avant toute lecture de HubSpot et toute écriture. Ce
+    qu'annonce la confirmation vient de `POST /etudes/{id}/json/simulation`.
+    """
+    if not donnees.confirmation:
+        raise champ_refuse(
+            "confirmation",
+            "Cette modification doit être confirmée avant d'être enregistrée.",
+            type_=TYPE_CONFIRMATION_REQUISE,
+        )
+    ligne, modele = await etudes_json.editer(
         db,
         etude_id=etude_id,
         payload=donnees.payload,
         principal=principal,
-        source=etudes_json.SOURCE_ADMIN,
         request=request,
     )
-    return etudes_json.sortie(ligne, modele)
+    return await run_in_threadpool(etudes_json.sortie, ligne, modele)
 
 
 @router.post("/{etude_id}/resynchroniser", summary="Resynchronise avec HubSpot (MET-09)")

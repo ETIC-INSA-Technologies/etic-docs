@@ -1,21 +1,26 @@
-"""JSON d'étude — lecture, édition et resynchronisation HubSpot (ADM-05, MET-09).
+"""JSON d'étude — lecture, édition libre et resynchronisation HubSpot (ADM-05, MET-09, MET-17).
 
 Ce module est le seul chemin d'écriture du JSON d'étude (DATA-01). Toute écriture passe par
 `schemas/etude_json.valider_payload()`, qui valide **et** recalcule (MET-06, MET-07), puis
 est journalisée (NFR-04). Les colonnes dénormalisées `schema_version`, `sync_source` et
 `sync_at` sont maintenues cohérentes avec le payload à chaque écriture (`DATABASE.md` §4.2).
 
-**Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne
-touche à rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs
-`transaction` (montants) et `dates`, lus dans les propriétés de la transaction. Phases,
-livrables, éléments client, synthèse et taux sont **saisis dans ETIC Docs** — les écraser
-depuis HubSpot ferait perdre un devis à la première synchronisation.
+**Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne touche à
+rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs `transaction`
+(montants) et `dates`. Les montants de frais de gestion et d'éco-participation replient sur le
+**montant par défaut** des Paramètres quand la transaction ne porte pas la propriété (§5.4.4,
+décision §15.8, amendée le 2026-09-23). Les **taux de rétribution** des
+intervenants sont reportés : ils appartiennent à la génération de la proposition commerciale
+(GEN-08), pas au CRM. Synthèse, phases, livrables et éléments client viennent du phasage
+(PHA-06) : les écraser depuis HubSpot ferait perdre un devis à la première synchronisation.
 
-Les blocs détenus par HubSpot ne s'éditent pas : une édition (ADM-05) conserve leur valeur en
-place, exactement comme le bloc `etude`. Ils se corrigent dans HubSpot, puis se resynchronisent.
-
-TODO(Lot 2 — MET-17, §5.4) : blocs techniques issus du phasage (PHA-06), taux lus dans HubSpot
-avec repli sur les paramètres, et édition libre de tout bloc par l'admin.
+**Édition libre (MET-17, ADM-05).** Un administrateur `eticdocs.manage` corrige **tout bloc**,
+y compris ceux dont HubSpot fait foi ; seule l'identité de l'étude reste détenue par le serveur
+(MET-13). Une correction vaut **jusqu'à la prochaine écriture du bloc par sa provenance**. Avant
+l'enregistrement, `simuler_edition` annonce les incohérences que la modification créerait
+(`services/coherence_json.py`) ; l'écriture les consigne, et une resynchronisation ultérieure
+les lève en rétablissant les blocs HubSpot. HubSpot indisponible, l'édition reste possible :
+le contrôle est sauté et journalisé — une donnée fausse ne doit pas bloquer une correction.
 
 **Fraîcheur (MET-08).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
 la **dernière lecture de HubSpot**, pas la dernière écriture : une édition les conserve tels
@@ -30,12 +35,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
-from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
@@ -44,18 +47,17 @@ from app.auth.deps import Principal
 from app.core.constants import INCOHERENCE_TRANSACTION_INTROUVABLE
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.core.horloge import en_utc
+from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.models import Etude, EtudeJson
 from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
-    DateISO,
-    EtudeJsonV1,
-    arrondir_montant,
+    EtudeJsonV2,
     payload_normalise,
     valider_payload,
 )
-from app.services import audit, etudes, incoherences, parametres, roles_hubspot
+from app.services import audit, coherence_json, etudes, incoherences, parametres
 
 logger = logging.getLogger(__name__)
 
@@ -69,22 +71,6 @@ SOURCE_HUBSPOT: Final[str] = "hubspot"
 #: tout seul : le JSON se resynchronise à l'action (MET-10) ou sur demande, jamais
 #: automatiquement (§5.4.4).
 SEUIL_FRAICHEUR_SECONDES: Final[float] = 24 * 3600.0
-
-#: Champ du bloc `transaction` → propriété HubSpot de la transaction (montants en euros).
-_PROPRIETES_MONTANTS: Final[dict[str, str]] = {
-    "montant": "amount",
-    "montant_frais_gestion": "frais_de_gestion",
-    "montant_eco_participation": "eco_participation",
-}
-
-#: Champ du bloc `dates` → propriété HubSpot de la transaction.
-_PROPRIETES_DATES: Final[dict[str, str]] = {
-    "signature": "date_signature",
-    "fin_etude": "date_de_fin",
-}
-
-_ADAPTATEUR_DATE: Final[TypeAdapter[Any]] = TypeAdapter(DateISO)
-
 
 # --- Lecture ----------------------------------------------------------------------------
 
@@ -108,7 +94,7 @@ def obtenir(db: Session, etude_id: int) -> EtudeJson:
     return ligne
 
 
-def modele_valide(ligne: EtudeJson) -> EtudeJsonV1:
+def modele_valide(ligne: EtudeJson) -> EtudeJsonV2:
     """Relit le payload persisté avec le schéma de **sa** version (MET-07).
 
     Un payload en base non conforme produit `json_schema_invalid` (422) plutôt qu'une
@@ -162,7 +148,7 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     )
 
 
-def sortie(ligne: EtudeJson, modele: EtudeJsonV1 | None = None) -> EtudeJsonOut:
+def sortie(ligne: EtudeJson, modele: EtudeJsonV2 | None = None) -> EtudeJsonOut:
     """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
     fraîcheur (MET-07, MET-08).
 
@@ -201,27 +187,29 @@ def _appliquer_identite_serveur(payload: dict[str, Any], etude: Any) -> dict[str
     return fusionne
 
 
-def _persister(
-    db: Session,
-    *,
-    etude: Etude,
-    ligne: EtudeJson | None,
-    payload: dict[str, Any],
-    source: str,
-) -> tuple[EtudeJson, EtudeJsonV1, bool]:
-    """Valide, recalcule et écrit le JSON d'une étude — chemin d'écriture **unique**.
+@dataclass(frozen=True, slots=True)
+class _Ecriture:
+    """Écriture préparée : payload validé, recalculé et normalisé, prêt à être posé.
 
-    Édition (ADM-05) et resynchronisation (MET-09) se distinguent par ce qu'elles mettent
-    dans `payload` et par l'entrée d'audit qu'elles produisent, jamais par la façon dont la
-    ligne est écrite : une seconde implémentation finirait par valider moins, ou par oublier
-    une colonne dénormalisée.
-
-    `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
-    l'a déjà lue. Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état
-    partiel.
+    Préparer et écrire sont deux étapes distinctes parce que l'édition (MET-17) doit **valider
+    avant** d'appeler HubSpot : une saisie invalide se refuse sans dépendre du CRM, et la
+    simulation la refuse exactement comme l'enregistrement le ferait.
     """
-    if source != SOURCE_HUBSPOT:
-        payload = _conserver_blocs_hubspot(payload, ligne)
+
+    charge: dict[str, Any]
+    modele: EtudeJsonV2
+    horodatage: datetime
+    source_sync: str
+
+
+def _preparer(
+    *, etude: Etude, ligne: EtudeJson | None, payload: dict[str, Any], source: str
+) -> _Ecriture:
+    """Fusionne l'identité et la fraîcheur, valide et recalcule — **sans rien écrire** (MET-07).
+
+    Lève `json_schema_invalid` (422) si le payload est invalide : l'appelant n'a alors rien
+    écrit, et rien n'a été demandé à HubSpot.
+    """
     charge = _appliquer_identite_serveur(payload, etude)
     # Métadonnées de fraîcheur (MET-08) posées par le serveur : une provenance déclarée par
     # le client ne prouverait rien. Elles datent la dernière lecture de HubSpot : une édition
@@ -235,22 +223,71 @@ def _persister(
     charge["schema_version"] = SCHEMA_VERSION_COURANTE
 
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
-    charge_normalisee = payload_normalise(modele)
+    return _Ecriture(
+        charge=payload_normalise(modele),
+        modele=modele,
+        horodatage=horodatage,
+        source_sync=source_sync,
+    )
 
+
+def _ecrire(
+    db: Session, *, etude: Etude, ligne: EtudeJson | None, ecriture: _Ecriture
+) -> tuple[EtudeJson, bool]:
+    """Pose une écriture préparée — chemin d'écriture **unique** du JSON d'étude.
+
+    Édition (ADM-05) et resynchronisation (MET-09) se distinguent par ce qu'elles mettent
+    dans le payload et par l'entrée d'audit qu'elles produisent, jamais par la façon dont la
+    ligne est écrite : une seconde implémentation finirait par valider moins, ou par oublier
+    une colonne dénormalisée.
+    """
     creation = ligne is None
     if ligne is None:
         ligne = EtudeJson(etude_id=etude.id)
         db.add(ligne)
 
-    ligne.payload = charge_normalisee
+    ligne.payload = ecriture.charge
     ligne.schema_version = SCHEMA_VERSION_COURANTE
-    ligne.sync_source = source_sync
-    ligne.sync_at = horodatage
+    ligne.sync_source = ecriture.source_sync
+    ligne.sync_at = ecriture.horodatage
     db.flush()
-    return ligne, modele, creation
+    return ligne, creation
 
 
-def _empreinte(modele: EtudeJsonV1) -> dict[str, Any]:
+def _persister(
+    db: Session,
+    *,
+    etude: Etude,
+    ligne: EtudeJson | None,
+    payload: dict[str, Any],
+    source: str,
+) -> tuple[EtudeJson, EtudeJsonV2, bool]:
+    """Valide, recalcule et écrit en une fois — pour les appelants qui n'ont rien à intercaler.
+
+    `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
+    l'a déjà lue. Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état
+    partiel.
+    """
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=payload, source=source)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+    return ligne, ecriture.modele, creation
+
+
+def montants_defauts(db: Session) -> dict[str, float | None]:
+    """Montants par défaut des Paramètres (ADM-04), en euros — `None` pour une clé jamais réglée.
+
+    Repli des frais de gestion et de l'éco-participation du bloc `transaction` quand la
+    transaction HubSpot ne porte pas la propriété (§5.4.4, décision §15.8 amendée le
+    2026-09-23). Indexé par les **champs du bloc**, pour que le repli soit une simple
+    recherche côté `services/coherence_json.py`.
+    """
+    return {
+        "montant_frais_gestion": parametres.montant_frais_gestion_defaut(db),
+        "montant_eco_participation": parametres.montant_eco_participation_defaut(db),
+    }
+
+
+def _empreinte(modele: EtudeJsonV2) -> dict[str, Any]:
     """Compteurs décrivant le contenu écrit, pour l'audit.
 
     Empreinte plutôt que contenu : le JSON d'étude porte des identifiants de contacts
@@ -267,169 +304,197 @@ def _empreinte(modele: EtudeJsonV1) -> dict[str, Any]:
     }
 
 
-def _montant_hubspot(proprietes: dict[str, Any], nom: str) -> float | None:
-    """Montant d'une propriété HubSpot (`"13790"`, `"9170.0"`), ou `None` si vide ou illisible.
+# --- Édition libre par l'administrateur (MET-17, ADM-05) --------------------------------
 
-    HubSpot sert les nombres sous forme de chaînes, vides quand la propriété n'est pas
-    renseignée. Une valeur illisible est journalisée et laissée vide plutôt que de bloquer la
-    synchronisation des autres blocs : rien n'est inventé à sa place.
+
+@dataclass(frozen=True, slots=True)
+class Simulation:
+    """Ce que produirait l'enregistrement d'une édition, **sans rien écrire** (MET-17).
+
+    L'admin l'affiche dans sa confirmation : le payload tel qu'il serait persisté, champs
+    calculés compris (MET-06), et les incohérences que la modification créerait.
     """
-    brut = proprietes.get(nom)
-    if brut is None or (isinstance(brut, str) and not brut.strip()):
-        return None
-    try:
-        valeur: float | None = float(brut)
-    except (TypeError, ValueError):
-        valeur = None
-    if valeur is None or not math.isfinite(valeur):
-        logger.warning("propriété HubSpot numérique illisible", extra={"propriete": nom})
-        return None
-    return arrondir_montant(valeur)
+
+    modele: EtudeJsonV2
+    constats: list[incoherences.Constat] = field(default_factory=list)
+    #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas
+    #: pu être établies, et la liste est vide sans que cela veuille dire « aucune ».
+    sources_indisponibles: list[str] = field(default_factory=list)
 
 
-def _date_hubspot(proprietes: dict[str, Any], nom: str) -> str | None:
-    """Date d'une propriété HubSpot (`"2026-01-07"`), ou `None` si vide ou illisible.
+def _preparer_edition(
+    db: Session, etude_id: int, payload: dict[str, Any]
+) -> tuple[Etude, EtudeJson | None, _Ecriture]:
+    """Étude, ligne actuelle et écriture validée — avant tout appel à HubSpot (MET-07)."""
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=payload, source=SOURCE_ADMIN)
 
-    Une propriété de type date est servie en `AAAA-MM-JJ` ; un horodatage ISO complet est
-    ramené à sa date. Validée par le type du schéma, pour qu'une valeur inattendue côté CRM
-    laisse le champ vide au lieu de faire échouer la resynchronisation.
+
+async def _lire_pour_coherence(
+    client: HubSpotClient, etude: Etude
+) -> tuple[dict[str, Any], list[ContactAssocie]] | None:
+    """Transaction et contacts de l'étude, ou `None` si la lecture n'a pas abouti.
+
+    **Aucune lecture ratée ne refuse une édition** (MET-17) : corriger le JSON est précisément
+    ce qu'on veut pouvoir faire quand le CRM est en panne ou que la transaction est fausse. Le
+    contrôle d'incohérence est alors sauté et journalisé — « je ne sais pas » ne vaut ni
+    « c'est cohérent » ni « c'est incohérent », et rien ne sera donc ni ouvert ni levé.
     """
-    brut = proprietes.get(nom)
-    if not isinstance(brut, str) or not brut.strip():
-        return None
-    texte = brut.strip()[:10]
-    try:
-        _ADAPTATEUR_DATE.validate_python(texte)
-    except ValidationError:
-        logger.warning("propriété HubSpot de date illisible", extra={"propriete": nom})
-        return None
-    return texte
-
-
-#: Blocs du payload dont HubSpot fait foi, avec leur lecture : écrits par la resynchronisation,
-#: conservés par l'édition. Le bloc `etude` est à part : il vient de la ligne `etudes` (MET-13).
-_BLOCS_HUBSPOT: Final[dict[str, tuple[Callable[[dict[str, Any], str], Any], dict[str, str]]]] = {
-    "transaction": (_montant_hubspot, _PROPRIETES_MONTANTS),
-    "dates": (_date_hubspot, _PROPRIETES_DATES),
-}
-
-
-def _blocs_depuis_transaction(proprietes: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Blocs détenus par HubSpot, lus dans les propriétés de la transaction.
-
-    Une fin d'étude antérieure à la signature ne passerait pas la validation du bloc `dates` et
-    ferait échouer toute la resynchronisation — Personnes compris — sans recours dans l'éditeur,
-    qui conserve ces blocs. Rien ne dit laquelle des deux dates est fausse : les deux restent
-    vides jusqu'à correction dans HubSpot, et l'écart est journalisé.
-    """
-    blocs = {
-        bloc: {champ: lire(proprietes, nom) for champ, nom in champs.items()}
-        for bloc, (lire, champs) in _BLOCS_HUBSPOT.items()
-    }
-    dates = blocs["dates"]
-    if dates["signature"] and dates["fin_etude"] and dates["fin_etude"] < dates["signature"]:
+    # `return_exceptions` : les deux lectures partent ensemble, et un échec de l'une ne doit pas
+    # laisser l'autre en vol avec une exception que personne ne relit (« Task exception was never
+    # retrieved »). Chaque résultat est jugé ici.
+    objet, contacts = await asyncio.gather(
+        etudes.lire_transaction(client, etude.hubspot_deal_id),
+        client.contacts_associes(etude.hubspot_deal_id, proprietes=()),
+        return_exceptions=True,
+    )
+    for resultat in (objet, contacts):
+        if not isinstance(resultat, BaseException):
+            continue
+        if not isinstance(resultat, (IntegrationError, AppError)):
+            raise resultat  # défaut du code, pas une indisponibilité : il doit se voir
         logger.warning(
-            "dates HubSpot incohérentes : fin d'étude antérieure à la signature",
-            extra={"signature": dates["signature"], "fin_etude": dates["fin_etude"]},
+            "cohérence du JSON d'étude non vérifiée : transaction illisible",
+            extra={
+                "etude_id": etude.id,
+                "code": getattr(resultat, "code", "inconnu"),
+                "service": getattr(resultat, "service", SERVICE_HUBSPOT),
+            },
         )
-        blocs["dates"] = dict.fromkeys(dates)
-    return blocs
+        return None
+    return etudes.proprietes_transaction(objet), contacts  # type: ignore[arg-type]
 
 
-def _conserver_blocs_hubspot(
-    payload: dict[str, Any], ligne_actuelle: EtudeJson | None
-) -> dict[str, Any]:
-    """Remet dans un payload édité les blocs détenus par HubSpot tels qu'ils sont en base.
+def _constats_coherence(
+    db: Session,
+    *,
+    etude: Etude,
+    charge: dict[str, Any],
+    lecture: tuple[dict[str, Any], list[ContactAssocie]],
+) -> list[incoherences.Constat]:
+    """Incohérences que porte ce payload, par le module qui tient aussi la référence HubSpot."""
+    proprietes, contacts = lecture
+    return coherence_json.constats(
+        charge,
+        etude=etude,
+        proprietes=proprietes,
+        contacts=contacts,
+        montants_defauts=montants_defauts(db),
+    )
 
-    Même règle que le bloc `etude` : l'éditeur JSON ne doit pas devenir une seconde source de
-    ces données, que la resynchronisation suivante écraserait sans prévenir. Une étude sans
-    JSON n'a encore rien reçu de HubSpot : ces blocs restent vides.
+
+async def simuler_edition(
+    db: Session,
+    *,
+    etude_id: int,
+    payload: dict[str, Any],
+    hubspot: HubSpotClient | None = None,
+) -> Simulation:
+    """Simule une édition : valide, recalcule, annonce les incohérences — **sans écrire**.
+
+    C'est ce que l'admin appelle avant d'afficher sa confirmation (MET-17). La validation est
+    celle de l'enregistrement, au même appel près : une saisie invalide est donc refusée
+    **avant** la confirmation, avec le même `json_schema_invalid` (422), et non après.
     """
-    actuel = ligne_actuelle.payload if ligne_actuelle is not None else {}
-    fusionne = dict(payload)
-    for bloc in _BLOCS_HUBSPOT:
-        if bloc in actuel:
-            fusionne[bloc] = actuel[bloc]
-        else:
-            fusionne.pop(bloc, None)
-    return fusionne
+    etude, _, ecriture = await run_in_threadpool(_preparer_edition, db, etude_id, payload)
+    lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
+    if lecture is None:
+        return Simulation(modele=ecriture.modele, sources_indisponibles=[SERVICE_HUBSPOT])
+    constats = await run_in_threadpool(
+        _constats_coherence, db, etude=etude, charge=ecriture.charge, lecture=lecture
+    )
+    return Simulation(modele=ecriture.modele, constats=constats)
 
 
-def remplacer(
+async def editer(
     db: Session,
     *,
     etude_id: int,
     payload: dict[str, Any],
     principal: Principal,
-    source: str = SOURCE_ADMIN,
+    hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV1]:
-    """Valide, recalcule et persiste le JSON d'une étude (ADM-05, MET-06, MET-07).
+) -> tuple[EtudeJson, EtudeJsonV2]:
+    """Valide, recalcule, persiste et journalise une édition **confirmée** (ADM-05, MET-17).
 
-    Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur,
-    le travail se fait dans la transaction ouverte par `get_db`, l'audit la rejoint par
-    `flush`. Un échec de validation lève **avant** toute écriture : pas d'écriture partielle.
+    Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur et
+    la confirmation par le routeur aussi — une écriture qui arrive ici est confirmée. La
+    validation lève **avant** toute écriture (MET-07) : pas d'écriture partielle.
 
-    Crée la ligne `etudes_json` si l'étude n'en a pas encore : `PUT` pose l'état voulu,
+    Les incohérences sont **recalculées ici**, jamais reprises de la simulation : la transaction
+    a pu changer entre les deux, et un client ne peut pas décider de ce qui sera consigné.
+
+    Crée la ligne `etudes_json` si l'étude n'en a pas encore : l'édition pose l'état voulu,
     qu'il ait ou non un prédécesseur. Rend la ligne écrite et son modèle validé (`sortie`).
     """
-    etude = etudes.obtenir(db, etude_id)
-    ligne, modele, creation = _persister(
-        db, etude=etude, ligne=chercher(db, etude_id), payload=payload, source=source
+    etude, ligne, ecriture = await run_in_threadpool(_preparer_edition, db, etude_id, payload)
+    lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
+    return await run_in_threadpool(
+        _ecrire_edition,
+        db,
+        etude=etude,
+        ligne=ligne,
+        ecriture=ecriture,
+        lecture=lecture,
+        principal=principal,
+        request=request,
     )
+
+
+def _ecrire_edition(
+    db: Session,
+    *,
+    etude: Etude,
+    ligne: EtudeJson | None,
+    ecriture: _Ecriture,
+    lecture: tuple[dict[str, Any], list[ContactAssocie]] | None,
+    principal: Principal,
+    request: Any,
+) -> tuple[EtudeJson, EtudeJsonV2]:
+    """Écriture d'une édition confirmée : payload, incohérences créées ou levées, audit.
+
+    Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
+    transaction de l'édition (`flush`) : consignées si l'écriture aboutit, annulées avec elle
+    sinon. L'entrée d'audit vient en dernier, pour citer les natures créées.
+    """
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    natures: list[str] = []
+    if lecture is not None:
+        constats = _constats_coherence(db, etude=etude, charge=ecriture.charge, lecture=lecture)
+        # Les deux natures sont **entièrement** vérifiées ici : celles qui ne sont plus
+        # constatées sont levées, ce qui suffit à faire disparaître une correction corrigée.
+        incoherences.synchroniser(
+            db,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            natures_verifiees=coherence_json.NATURES_JSON,
+            constats=constats,
+            request=request,
+        )
+        natures = [constat.nature for constat in constats]
 
     audit.enregistrer_membre(
         db,
         principal,
         action=audit.ACTION_JSON_EDITION,
         cible_type=audit.CIBLE_ETUDE,
-        cible_id=str(etude_id),
+        cible_id=str(etude.id),
         details={
             "numero": etude.numero,
             "creation": creation,
-            "source": source,
+            "source": SOURCE_ADMIN,
             "schema_version": SCHEMA_VERSION_COURANTE,
-            **_empreinte(modele),
+            "incoherences": natures,
+            "coherence_verifiee": lecture is not None,
+            **_empreinte(ecriture.modele),
         },
         request=request,
     )
-    return ligne, modele
+    return ligne, ecriture.modele
 
 
 # --- Resynchronisation HubSpot (MET-09) -------------------------------------------------
-
-
-def _personnes_depuis_contacts(contacts: list[ContactAssocie]) -> dict[str, list[dict[str, str]]]:
-    """Bloc Personnes reconstruit depuis les associations de la transaction (§5.2, §5.4.5).
-
-    Les libellés d'association sont traduits **exclusivement** par
-    `roles_hubspot.role_metier_connu` (MET-03) : `signataire` côté HubSpot désigne le
-    *client*, et le signataire des documents porte `signataire_decideur`. Confondre les deux
-    enverrait une convention au mauvais contact — d'où l'interdiction d'interpréter un
-    libellé ailleurs que dans ce module de mapping.
-
-    Un libellé hors périmètre ETIC Docs est **ignoré** et non une erreur (NFR-06) : HubSpot
-    peut porter d'autres associations sans que la synchronisation en pâtisse. Un contact
-    portant plusieurs libellés apparaît dans chacune des listes correspondantes — c'est le
-    cas d'un client également payeur.
-    """
-    listes: dict[str, list[dict[str, str]]] = {"intervenants": [], "clients": []}
-    #: Seuls ces deux rôles ont une liste dans le bloc Personnes (§5.4.5). `signataire` et
-    #: `payeur` désignent des destinataires de documents, résolus à la génération (Lot 2).
-    par_role = {
-        roles_hubspot.ROLE_INTERVENANT: "intervenants",
-        roles_hubspot.ROLE_CLIENT: "clients",
-    }
-
-    deja_vus: dict[str, set[str]] = {"intervenants": set(), "clients": set()}
-    for contact in contacts:
-        for libelle in contact.libelles:
-            liste = par_role.get(roles_hubspot.role_metier_connu(libelle) or "")
-            if liste is None or contact.contact_id in deja_vus[liste]:
-                continue
-            deja_vus[liste].add(contact.contact_id)
-            listes[liste].append({"hubspot_contact_id": contact.contact_id})
-    return listes
 
 
 async def resynchroniser(
@@ -441,13 +506,18 @@ async def resynchroniser(
     transaction: dict[str, Any] | None = None,
     natures_levees: tuple[str, ...] = (),
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV1]:
+) -> tuple[EtudeJson, EtudeJsonV2]:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
 
     Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`
-    et `dates`. Phases, livrables, éléments client, synthèse et taux sont saisis dans ETIC
-    Docs et **préservés tels quels** — les écraser depuis HubSpot ferait perdre un devis à
-    chaque synchronisation.
+    et `dates` (§5.4.4). Synthèse, phases, livrables et éléments client viennent du
+    phasage et sont **préservés tels quels** — les écraser depuis HubSpot ferait perdre un
+    devis à chaque synchronisation —, de même que les **taux de rétribution** des intervenants
+    encore associés, qui appartiennent à la génération de la proposition commerciale (GEN-08).
+
+    Une correction d'administrateur portant sur ces blocs (MET-17) est donc reprise ici, et
+    l'incohérence `json_divergent` qu'elle avait ouverte est **levée** par le contrôle qui suit
+    l'écriture : c'est la même comparaison qui l'avait ouverte (`services/coherence_json.py`).
 
     TODO(Lot 2 — §5.4.1, NFR-05) : l'étape du pipeline ne fait pas partie du JSON ; lue pour
     la seule empreinte d'audit, elle cessera d'être lue.
@@ -577,7 +647,7 @@ def _ecrire_resynchronisation(
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV1]:
+) -> tuple[EtudeJson, EtudeJsonV2]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
     JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`."""
     # La vérification a abouti sans écart : une incohérence restée ouverte est levée ici.
@@ -594,11 +664,33 @@ def _ecrire_resynchronisation(
     etude.titre = etudes.identifiant_transaction(objet).titre
     ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
-    payload["personnes"] = _personnes_depuis_contacts(contacts)
-    payload.update(_blocs_depuis_transaction(proprietes))
+    payload.update(
+        coherence_json.blocs_hubspot(
+            proprietes,
+            contacts,
+            montants_defauts=montants_defauts(db),
+            retributions=coherence_json.retributions_du_payload(payload),
+        )
+    )
 
     ligne, modele, creation = _persister(
         db, etude=etude, ligne=ligne_actuelle, payload=payload, source=SOURCE_HUBSPOT
+    )
+
+    # Après l'écriture seulement : les blocs HubSpot valent de nouveau la transaction, donc
+    # `json_divergent` se lève ; le phasage, lui, n'a pas bougé et peut rester incohérent.
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=coherence_json.NATURES_JSON,
+        constats=coherence_json.constats(
+            ligne.payload,
+            etude=etude,
+            proprietes=proprietes,
+            contacts=contacts,
+            montants_defauts=montants_defauts(db),
+        ),
+        request=request,
     )
 
     audit.enregistrer_membre(

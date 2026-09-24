@@ -305,6 +305,9 @@ export interface paths {
          * @description Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
          *     `41171 - BC1` — et le référence (INT-04).
          *
+         *     Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
+         *     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive.
+         *
          *     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
          *     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
          */
@@ -448,11 +451,40 @@ export interface paths {
         /** JSON d'étude (ADM-05) */
         get: operations["obtenir_json_api_v1_etudes__etude_id__json_get"];
         /**
-         * Remplace le JSON d'étude (ADM-05, MET-06/07)
-         * @description Valide (MET-07), recalcule les champs calculés (MET-06) et journalise (NFR-04).
+         * Enregistre une édition confirmée (ADM-05, MET-17)
+         * @description Valide (MET-07), recalcule (MET-06), consigne les incohérences créées et journalise.
+         *
+         *     `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
+         *     `422 validation_error` sur le champ `confirmation` (`details.errors[0].type` vaut
+         *     `confirmation_requise`), émis avant toute lecture de HubSpot et toute écriture. Ce
+         *     qu'annonce la confirmation vient de `POST /etudes/{id}/json/simulation`.
          */
         put: operations["remplacer_json_api_v1_etudes__etude_id__json_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/etudes/{etude_id}/json/simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simule une édition du JSON d'étude, sans rien écrire (MET-17)
+         * @description Ce que l'enregistrement produirait : payload recalculé et incohérences créées (ADM-05).
+         *
+         *     À appeler **avant** la confirmation : la validation est celle de l'enregistrement, donc une
+         *     saisie invalide est refusée ici (`json_schema_invalid`, 422) et non après confirmation.
+         *     Aucune écriture, aucune entrée d'audit — rien n'a eu lieu.
+         */
+        post: operations["simuler_edition_json_api_v1_etudes__etude_id__json_simulation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -558,8 +590,14 @@ export interface paths {
         /**
          * Crée ou met à jour un paramètre (ADM-04)
          * @description `PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
-         *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04). Valeur non admise d'une clé
-         *     connue (`documents.statut_import_defaut`, `seuil.fraicheur_heures`) : 422.
+         *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
+         *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
+         *     (`seuil.fraicheur_heures`, `montant.frais_gestion_defaut`,
+         *     `montant.eco_participation_defaut`,
+         *     `ia.cle_api`, `ia.modele`) : 422.
+         *
+         *     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle
+         *     n'est plus jamais restituée en clair — la réponse n'en porte que l'aperçu.
          */
         put: operations["definir_parametre_api_v1_parametres__cle__put"];
         post?: never;
@@ -745,9 +783,10 @@ export interface components {
             fichier: string;
             /**
              * Statut
-             * @description Statut à l'import ; à défaut, celui des paramètres applicatifs.
+             * @description Statut du document importé, choisi par l'utilisateur.
+             * @enum {string}
              */
-            statut?: ("brouillon" | "envoye" | "signe") | null;
+            statut: "brouillon" | "envoye" | "signe";
             /** Type Document Id */
             type_document_id: number;
         };
@@ -847,8 +886,9 @@ export interface components {
          * @description Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
          *
          *     **Détenues par HubSpot** (propriétés de transaction `date_signature` et `date_de_fin`) :
-         *     `services/etudes_json.py` les réécrit à chaque resynchronisation et conserve les valeurs
-         *     en place lors d'une édition — elles se corrigent dans HubSpot, pas dans l'éditeur JSON.
+         *     `services/etudes_json.py` les réécrit à chaque resynchronisation. Un administrateur peut
+         *     les corriger (MET-17), jusqu'à la prochaine resynchronisation, qui reprend HubSpot ;
+         *     l'écart est alors annoncé puis listé en incohérence (§5.1.1).
          */
         Dates: {
             /** Fin Etude */
@@ -1019,16 +1059,39 @@ export interface components {
             numero: string;
         };
         /**
+         * EtudeJsonEditionIn
+         * @description Enregistrement d'une édition du JSON d'étude (ADM-05, MET-17).
+         *
+         *     `confirmation` est **obligatoirement vrai** : l'enregistrement est précédé d'une simple
+         *     confirmation, que le serveur exige plutôt que de faire confiance à l'interface. Sans elle,
+         *     rien n'est enregistré et le champ est refusé (`422`, type `confirmation_requise`) sans
+         *     qu'aucune lecture de HubSpot n'ait lieu. L'interface
+         *     obtient d'abord de `POST /etudes/{id}/json/simulation` ce que l'enregistrement créerait,
+         *     l'annonce, puis renvoie le même payload avec `confirmation: true`.
+         */
+        EtudeJsonEditionIn: {
+            /**
+             * Confirmation
+             * @default false
+             */
+            confirmation: boolean;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * EtudeJsonIn
-         * @description Édition du JSON d'étude (ADM-05).
+         * @description JSON d'étude soumis par l'admin — simulation d'une édition (ADM-05, MET-17).
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV1` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV2` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
-         *     Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06).
+         *     Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06), et
+         *     l'identité de l'étude est réécrite par le serveur (MET-13).
          */
         EtudeJsonIn: {
             /** Payload */
@@ -1040,7 +1103,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV1` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV2` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -1049,7 +1112,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV1"];
+            payload: components["schemas"]["EtudeJsonV2"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -1059,10 +1122,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * EtudeJsonV1
-         * @description JSON d'étude, version 1 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV2
+         * @description JSON d'étude, version 2 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV1: {
+        EtudeJsonV2: {
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
@@ -1070,17 +1133,17 @@ export interface components {
             /** Livrables */
             livrables?: components["schemas"]["Livrable"][];
             personnes?: components["schemas"]["Personnes"];
+            phasage?: components["schemas"]["Phasage"];
             /** Phases */
             phases?: components["schemas"]["Phase"][];
             /**
              * Schema Version
-             * @default 1
+             * @default 2
              * @constant
              */
-            schema_version: 1;
+            schema_version: 2;
             sync: components["schemas"]["SyncMeta"];
             synthese?: components["schemas"]["Synthese"];
-            taux?: components["schemas"]["Taux"];
             totaux?: components["schemas"]["Totaux"];
             transaction?: components["schemas"]["Transaction"];
         };
@@ -1168,8 +1231,9 @@ export interface components {
          *     Ces deux champs sont **détenus par le serveur** : le numéro est dérivé du `dealname`
          *     (MET-13, `services/numero_etude.py`) et l'identifiant de transaction appartient à la
          *     ligne `etudes`. `services/etudes_json.py` les réécrit depuis la base à chaque écriture ;
-         *     les modifier via l'éditeur JSON n'a donc aucun effet — c'est voulu : le JSON d'étude ne
-         *     doit pas devenir une seconde voie d'attribution du numéro (MET-13).
+         *     les modifier via l'éditeur JSON n'a donc aucun effet, **seule exception** à l'édition
+         *     libre de MET-17 — c'est voulu : le JSON d'étude ne doit pas devenir une seconde voie
+         *     d'attribution du numéro (MET-13).
          */
         EtudeRef: {
             /** Hubspot Deal Id */
@@ -1389,7 +1453,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
@@ -1400,6 +1464,49 @@ export interface components {
              * Format: date-time
              */
             verifiee_at: string;
+        };
+        /**
+         * IncoherencePrevue
+         * @description Incohérence que l'enregistrement **créerait** — annoncée avant confirmation (MET-17).
+         *
+         *     Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`) : l'admin affiche
+         *     les deux de la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
+         */
+        IncoherencePrevue: {
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            };
+            /** Message */
+            message: string;
+            /**
+             * Nature
+             * @enum {string}
+             */
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent";
+            /**
+             * Nature Libelle
+             * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
+             */
+            readonly nature_libelle: string;
+        };
+        /**
+         * Intervenant
+         * @description Intervenant de l'étude et son **taux de rétribution** (§5.4.1, §5.4.5).
+         *
+         *     Le taux est le pourcentage du prix du JEH facturé au client qui revient à l'intervenant,
+         *     exprimé en fraction (0.55 = 55 %). Il est **fixé à la génération de la proposition
+         *     commerciale** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui en dépend
+         *     est alors refusé (GEN-04) plutôt que rempli d'une valeur inventée.
+         *
+         *     Seule donnée personnelle admise à côté de l'identifiant de contact (MET-18) : c'est une
+         *     donnée contractuelle d'ETIC Docs, pas une copie de fiche CRM.
+         */
+        Intervenant: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Taux Retribution */
+            taux_retribution?: number | null;
         };
         /**
          * IntervenantCarteOut
@@ -1423,6 +1530,20 @@ export interface components {
             nom?: string | null;
         };
         /**
+         * IntervenantPhase
+         * @description Intervenant d'une phase et **son** nombre de JEH sur cette phase (§5.4.1).
+         *
+         *     Écrit par l'application d'une analyse de phasage (PHA-06), qui rapproche chaque nom cité
+         *     d'un contact associé à la transaction (PHA-04). Comme partout ailleurs, la personne n'est
+         *     désignée que par son identifiant de contact (MET-11, MET-18).
+         */
+        IntervenantPhase: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number;
+        };
+        /**
          * IntervenantsConnus
          * @description Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier).
          */
@@ -1431,6 +1552,19 @@ export interface components {
             items: components["schemas"]["IntervenantConnu"][];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
+        };
+        /**
+         * JehIntervenant
+         * @description JEH **calculés** d'un intervenant, toutes phases confondues (MET-06, §5.4.1).
+         *
+         *     Construit par `appliquer_calculs` seul : aucun appelant ne fournit ces objets, et la
+         *     liste qui les porte remplace ce qu'on lui donne.
+         */
+        JehIntervenant: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number;
         };
         /**
          * JsonEtudeCarteOut
@@ -1648,6 +1782,10 @@ export interface components {
         /**
          * ParametreOut
          * @description Un paramètre persisté. `valeur` est un JSON libre (scalaire ou objet).
+         *
+         *     **Sauf un secret d'intégration** (clé API du fournisseur d'IA, ADM-04) : sa valeur porte
+         *     un chiffré, jamais sérialisé. L'API en rend `{"secret": true, "apercu": "sk-ant…"}` —
+         *     les premiers caractères, suivis de points, tels qu'ils s'affichent (NFR-02).
          */
         ParametreOut: {
             /** Cle */
@@ -1682,7 +1820,24 @@ export interface components {
             /** Clients */
             clients?: components["schemas"]["Personne"][];
             /** Intervenants */
-            intervenants?: components["schemas"]["Personne"][];
+            intervenants?: components["schemas"]["Intervenant"][];
+        };
+        /**
+         * Phasage
+         * @description Analyse de phasage appliquée au JSON (§5.4.1, PHA-06).
+         *
+         *     Trace **quelle** analyse a produit les blocs de provenance phasage : sans elle, une
+         *     synthèse ou des phases venues d'un PDF ne se rattachent à rien. Les trois champs sont
+         *     posés ensemble par l'application d'une analyse confirmée, et restent nuls tant qu'aucune
+         *     ne l'a été.
+         */
+        Phasage: {
+            /** Analyse Id */
+            analyse_id?: string | null;
+            /** Applique Le */
+            applique_le?: string | null;
+            /** Fichier */
+            fichier?: string | null;
         };
         /**
          * Phase
@@ -1695,6 +1850,8 @@ export interface components {
             date_fin?: string | null;
             /** Description */
             description?: string | null;
+            /** Intervenants */
+            intervenants?: components["schemas"]["IntervenantPhase"][];
             /** Nb Jeh */
             nb_jeh: number;
             /** Numero */
@@ -1730,6 +1887,17 @@ export interface components {
             libelle: string;
             /** Membre Du Ca */
             membre_du_ca: boolean;
+        };
+        /**
+         * SimulationEditionJsonOut
+         * @description Ce que produirait l'enregistrement d'une édition, sans rien écrire (MET-17, ADM-05).
+         */
+        SimulationEditionJsonOut: {
+            /** Incoherences Prevues */
+            incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
+            payload: components["schemas"]["EtudeJsonV2"];
+            /** Sources Indisponibles */
+            sources_indisponibles?: string[];
         };
         /**
          * SyncMeta
@@ -1771,25 +1939,12 @@ export interface components {
             objectifs?: string | null;
         };
         /**
-         * Taux
-         * @description Taux appliqués à l'étude, exprimés en fraction (0.05 = 5 %).
-         *
-         *     TODO(Lot 2 — ADM-04, §5.4.4) : taux lus dans la transaction HubSpot, avec repli sur les
-         *     valeurs par défaut des Paramètres quand elle est vide. En attendant, les champs sont
-         *     **optionnels et sans défaut** : inventer 5 % ici produirait des devis faux à l'insu de
-         *     leur auteur.
-         */
-        Taux: {
-            /** Eco Participation */
-            eco_participation?: number | null;
-            /** Frais Gestion */
-            frais_gestion?: number | null;
-        };
-        /**
          * Totaux
          * @description Totaux **calculés** de l'étude (MET-06). Aucune valeur fournie n'est conservée.
          */
         Totaux: {
+            /** Jeh Par Intervenant */
+            jeh_par_intervenant?: components["schemas"]["JehIntervenant"][];
             /**
              * Nb Jeh Total
              * @default 0
@@ -1803,15 +1958,21 @@ export interface components {
         };
         /**
          * Transaction
-         * @description Données financières de la transaction HubSpot, en euros (§5.4.1).
+         * @description Données financières de la transaction HubSpot, **en euros** (§5.4.1).
          *
          *     **Détenues par HubSpot**, comme le bloc `dates` : réécrites à chaque resynchronisation,
-         *     conservées telles quelles lors d'une édition. Distinctes des `totaux`, **calculés** depuis
-         *     les phases (MET-06) : le montant signé et le total du devis peuvent diverger, et c'est
+         *     corrigibles par un administrateur d'ici là (MET-17). Distinctes des `totaux`, **calculés**
+         *     depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
          *     justement ce qu'il faut pouvoir constater.
          *
+         *     Frais de gestion et éco-participation sont des **montants négociés au cas par cas**, jamais
+         *     des taux (décision §15.8, amendée le 2026-09-23) : quand la transaction ne porte pas la
+         *     propriété, le **montant par défaut** réglé dans les Paramètres s'applique (ADM-04, §5.4.4).
+         *     Aucun paramètre réglé, le champ reste `None` : rien n'est inventé ici, et c'est la
+         *     génération qui refuse une donnée manquante (GEN-04).
+         *
          *     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
-         *     bloquer la synchronisation des autres blocs. `None` quand HubSpot n'a pas de valeur —
+         *     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
          *     une convention cadre n'a pas de montant (§5.1.1).
          */
         Transaction: {
@@ -1821,6 +1982,8 @@ export interface components {
             montant_eco_participation?: number | null;
             /** Montant Frais Gestion */
             montant_frais_gestion?: number | null;
+            /** Total Signe Sans Frais */
+            total_signe_sans_frais?: number | null;
         };
         /**
          * TransactionHubSpot
@@ -3834,7 +3997,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EtudeJsonIn"];
+                "application/json": components["schemas"]["EtudeJsonEditionIn"];
             };
         };
         responses: {
@@ -3845,6 +4008,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EtudeJsonOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    simuler_edition_json_api_v1_etudes__etude_id__json_simulation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant technique de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EtudeJsonIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationEditionJsonOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

@@ -61,10 +61,15 @@ def test_nfr04_changement_de_statut_produit_une_entree_exacte(
 
 
 def test_nfr04_edition_du_json_produit_une_entree_exacte(
-    client, entetes_manage, make_etude, db: Session
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
 ) -> None:
-    """NFR-04 : `json.edition` cible l'étude et porte une empreinte, jamais le contenu."""
+    """NFR-04 : `json.edition` cible l'étude et porte une empreinte, jamais le contenu.
+
+    HubSpot est déclaré **cohérent** avec l'édition : le contrôle d'incohérence (MET-17) ne
+    constate rien, et l'édition reste la seule entrée du journal."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-1", ("signataire",), {}),))
 
     reponse = client.put(
         f"/api/v1/etudes/{etude.id}/json",
@@ -72,7 +77,8 @@ def test_nfr04_edition_du_json_produit_une_entree_exacte(
             "payload": {
                 "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 100.0}],
                 "personnes": {"clients": [{"hubspot_contact_id": "C-1"}]},
-            }
+            },
+            "confirmation": True,
         },
         headers=entetes_manage,
     )
@@ -98,10 +104,10 @@ def test_nfr04_modification_de_parametre_journalise_avant_et_apres(
 ) -> None:
     """NFR-04 : un paramètre change le comportement du système — l'audit dit qui et depuis quoi."""
     client.put(
-        "/api/v1/parametres/taux.frais_gestion", json={"valeur": 0.05}, headers=entetes_manage
+        "/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage
     )
     client.put(
-        "/api/v1/parametres/taux.frais_gestion", json={"valeur": 0.07}, headers=entetes_manage
+        "/api/v1/parametres/essai.reglage", json={"valeur": 0.07}, headers=entetes_manage
     )
 
     entrees = list(evenements_audit(db, action="parametre.modification"))
@@ -109,7 +115,7 @@ def test_nfr04_modification_de_parametre_journalise_avant_et_apres(
     assert entrees[0].details == {"creation": True, "valeur_avant": None, "valeur_apres": 0.05}
     assert entrees[1].details == {"creation": False, "valeur_avant": 0.05, "valeur_apres": 0.07}
     assert entrees[1].cible_type == "parametre"
-    assert entrees[1].cible_id == "taux.frais_gestion"
+    assert entrees[1].cible_id == "essai.reglage"
 
 
 def test_nfr08_correlation_id_capture(client, entetes_manage, make_document, db: Session) -> None:
@@ -176,7 +182,7 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
         "/api/v1/documents",
         headers=entetes_manage,
         files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id},
+        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
     assert import_.status_code == 201, import_.text
 
@@ -195,7 +201,7 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
         client.put(
             f"/api/v1/etudes/{etude.id}/json",
             headers=entetes_manage,
-            json={"payload": {"synthese": {"description": "Refonte"}}},
+            json={"payload": {"synthese": {"description": "Refonte"}}, "confirmation": True},
         ).status_code
         == 200
     )

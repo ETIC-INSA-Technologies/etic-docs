@@ -1,8 +1,13 @@
-"""Paramètres applicatifs — ADM-04 (`DATABASE.md` §4.8).
+"""Paramètres applicatifs — ADM-04, NFR-02 (`DATABASE.md` §4.8).
 
 Le critère d'acceptation d'ADM-04 est explicite : « valeur relue après redémarrage de
 l'application ». Le test le simule en relisant depuis la base avec une session neuve, hors de
 tout cache de processus.
+
+Le Lot 2 y ajoute trois réglages et une exigence de plus : les **montants par défaut**
+(§5.4.4), le **modèle** du fournisseur d'IA et sa **clé API** — celle-ci en écriture seule,
+chiffrée au repos, jamais restituée en clair par l'API, l'écran, les logs ni le journal
+d'audit (NFR-02).
 """
 
 from __future__ import annotations
@@ -12,15 +17,24 @@ import json
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core.chiffrement import apercu
 from app.core.db import SessionLocal
+from app.core.errors import AppError
+from app.models import Parametre
 from app.services import parametres
-from tests.aides import erreur, evenements_audit, requetes_sql
+from app.services.audit import VALEUR_REDIGEE
+from tests.aides import base_contient, erreur, evenements_audit, requetes_sql
+
+_CLE_FRAIS = parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT
+_CLE_ECO = parametres.CLE_MONTANT_ECO_PARTICIPATION_DEFAUT
 
 
 def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
     """ADM-04 : la valeur vit en base, jamais dans un cache mémoire du processus."""
     reponse = client.put(
-        "/api/v1/parametres/taux.frais_gestion", json={"valeur": 0.05}, headers=entetes_manage
+        f"/api/v1/parametres/{parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT}",
+        json={"valeur": 200},
+        headers=entetes_manage,
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -28,7 +42,7 @@ def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
     # Session neuve : ce que verrait le processus après un redémarrage.
     session = SessionLocal()
     try:
-        assert parametres.valeur(session, "taux.frais_gestion") == 0.05
+        assert parametres.montant_frais_gestion_defaut(session) == 200.0
     finally:
         session.close()
 
@@ -60,7 +74,9 @@ def test_adm04_valeur_json_libre(client, entetes_manage, valeur) -> None:
     assert reponse.json()["valeur"] == valeur
 
 
-@pytest.mark.parametrize("cle", ["Taux.Frais", "taux frais", "1taux", "taux..frais", "taux-frais"])
+@pytest.mark.parametrize(
+    "cle", ["Essai.Cle", "essai cle", "1essai", "essai..cle", "essai-cle"]
+)
 def test_adm04_cle_mal_formee_refusee(client, entetes_manage, cle: str) -> None:
     """ADM-04 : les clés restent utilisables comme identifiants côté front et lisibles en audit."""
     reponse = client.put(f"/api/v1/parametres/{cle}", json={"valeur": 1}, headers=entetes_manage)
@@ -83,41 +99,6 @@ def test_adm04_parametre_absent_vaut_le_defaut(db: Session) -> None:
 
 
 # --- Paramètres aux valeurs admises connues -------------------------------------------------
-
-
-@pytest.mark.parametrize("valeur", ["signé", "archive", "", None, 1, ["brouillon"]])
-def test_adm04_un_statut_d_import_hors_domaine_est_refuse_a_l_ecriture(
-    client, entetes_manage, db: Session, valeur
-) -> None:
-    """« signé » accentué était accepté, puis ignoré à l'import au profit de « brouillon ».
-
-    Le paramètre est lu par l'import (ADM-02) : une valeur que l'import ne sait pas
-    appliquer est refusée **à la saisie**, là où l'on peut la corriger.
-    """
-    reponse = client.put(
-        "/api/v1/parametres/documents.statut_import_defaut",
-        json={"valeur": valeur},
-        headers=entetes_manage,
-    )
-
-    assert reponse.status_code == 422, reponse.text
-    corps = erreur(reponse)
-    assert corps["code"] == "validation_error"
-    assert corps["details"]["errors"][0]["loc"] == ["body", "valeur"]
-    assert corps["details"]["valeurs_admises"] == ["brouillon", "envoye", "signe"]
-    assert parametres.chercher(db, "documents.statut_import_defaut") is None
-    assert list(evenements_audit(db)) == []
-
-
-@pytest.mark.parametrize("valeur", ["brouillon", "envoye", "signe"])
-def test_adm04_un_statut_d_import_du_domaine_est_accepte(client, entetes_manage, valeur) -> None:
-    reponse = client.put(
-        "/api/v1/parametres/documents.statut_import_defaut",
-        json={"valeur": valeur},
-        headers=entetes_manage,
-    )
-
-    assert reponse.status_code == 200, reponse.text
 
 
 @pytest.mark.parametrize("valeur", [0, -1, "24", True, None, float("inf")])
@@ -144,6 +125,274 @@ def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage,
     assert reponse.status_code == 200, reponse.text
 
 
+# --- Montants par défaut (ADM-04, §5.4.4) ---------------------------------------------------
+#
+# Représentation : **euros**, celle du bloc `transaction` du JSON d'étude (200 = 200 €). Les
+# frais de gestion et l'éco-participation sont des montants négociés au cas par cas, jamais des
+# taux (décision §15.8, amendée le 2026-09-23) : le portail ne porte que des montants, et le
+# pourcentage qu'ils représentent varie d'une étude à l'autre sans règle.
+
+
+@pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO])
+@pytest.mark.parametrize(
+    "valeur",
+    [-0.01, -200, "200", True, None, float("nan"), float("inf")],
+    ids=["negatif_petit", "negatif", "texte", "bool", "null", "nan", "infini"],
+)
+def test_adm04_un_montant_negatif_est_refuse(
+    client, entetes_manage, db: Session, cle: str, valeur
+) -> None:
+    """ADM-04 : « un montant négatif est refusé ». Des frais négatifs allégeraient le devis
+    de toutes les études dont la transaction ne porte pas la propriété."""
+    reponse = client.put(
+        f"/api/v1/parametres/{cle}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "validation_error"
+    assert corps["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert corps["details"]["minimum"] == 0
+    assert parametres.chercher(db, cle) is None
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm04_le_refus_d_un_montant_parle_d_euros(client, entetes_manage) -> None:
+    """Le message est celui que lira l'administrateur : des euros, ni fraction ni pourcentage."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": -1}, headers=entetes_manage
+    )
+
+    message = erreur(reponse)["message"]
+    assert "euros" in message
+    assert "%" not in message
+    assert "fraction" not in message.lower()
+
+
+@pytest.mark.parametrize("valeur", [0, 5, 200, 1360.5])
+def test_adm04_un_montant_positif_ou_nul_est_accepte(client, entetes_manage, valeur) -> None:
+    """Zéro est un réglage licite — une étude sans frais de gestion — et il n'y a pas de
+    plafond : les montants sont négociés au cas par cas."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": valeur}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["valeur"] == valeur
+
+
+def test_adm04_les_montants_par_defaut_se_lisent_en_euros(client, entetes_manage, db: Session):
+    """Les deux accesseurs que lit le JSON d'étude quand la transaction ne porte pas le
+    montant."""
+    assert parametres.montant_frais_gestion_defaut(db) is None
+    assert parametres.montant_eco_participation_defaut(db) is None
+
+    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 200}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 5}, headers=entetes_manage)
+
+    db.expire_all()
+    assert parametres.montant_frais_gestion_defaut(db) == 200.0
+    assert parametres.montant_eco_participation_defaut(db) == 5.0
+
+
+def test_adm04_un_montant_ecrit_hors_api_est_ignore_plutot_qu_applique(db: Session) -> None:
+    """Négatif, il ne peut venir que d'une écriture hors API : ignoré, jamais appliqué."""
+    db.add(Parametre(cle=_CLE_FRAIS, valeur=-12))
+    db.flush()
+
+    assert parametres.montant_frais_gestion_defaut(db) is None
+
+
+# --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------
+
+_CLE_API = "sk-ant-api03-jeton-de-test-que-rien-ne-doit-restituer"
+
+
+def _enregistrer_cle_api(client, entetes_manage, valeur: str = _CLE_API):
+    return client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_CLE_API}",
+        json={"valeur": valeur},
+        headers=entetes_manage,
+    )
+
+
+def test_nfr02_la_cle_api_n_est_jamais_restituee_en_clair(
+    client, entetes_manage, db: Session
+) -> None:
+    """ADM-04 : « après enregistrement de la clé, ni l'API ni l'écran ni le journal d'audit
+    ne la restituent en clair ». NFR-02 ajoute la base : elle y est chiffrée au repos.
+
+    La réponse de l'écriture compte autant que la lecture : c'est elle que l'écran affiche
+    juste après l'enregistrement.
+    """
+    ecriture = _enregistrer_cle_api(client, entetes_manage)
+
+    assert ecriture.status_code == 200, ecriture.text
+    liste = client.get("/api/v1/parametres", headers=entetes_manage)
+    servi = [ligne for ligne in liste.json() if ligne["cle"] == parametres.CLE_IA_CLE_API]
+    assert [ecriture.json()["valeur"]] == [ligne["valeur"] for ligne in servi]
+    assert ecriture.json()["valeur"] == {"secret": True, "apercu": "sk-ant…"}
+    assert _CLE_API not in ecriture.text
+    assert _CLE_API not in liste.text
+    # Ni en clair en base, ni lisible : la colonne ne porte qu'un chiffré (NFR-02).
+    assert not base_contient(_CLE_API)
+    stocke = parametres.valeur(db, parametres.CLE_IA_CLE_API)
+    assert set(stocke) == {"chiffre", "apercu"}
+    assert stocke["chiffre"].startswith("v1.")
+
+
+def test_nfr04_la_valeur_d_un_secret_n_entre_pas_au_journal(
+    client, entetes_manage, db: Session
+) -> None:
+    """NFR-04 journalise « la modification d'un paramètre, sans la valeur d'un secret ».
+
+    À la rotation, ni la nouvelle valeur ni l'ancienne : l'entrée dit qu'elle a changé, qui
+    l'a changée et quand, ce qui suffit à diagnostiquer un incident.
+    """
+    _enregistrer_cle_api(client, entetes_manage)
+    _enregistrer_cle_api(client, entetes_manage, "sk-ant-api03-la-cle-qui-remplace-la-premiere")
+
+    entrees = evenements_audit(db, action="parametre.modification")
+    assert [entree.details["creation"] for entree in entrees] == [True, False]
+    for entree in entrees:
+        assert entree.cible_id == parametres.CLE_IA_CLE_API
+        assert entree.details["valeur_avant"] in (None, VALEUR_REDIGEE)
+        assert entree.details["valeur_apres"] == VALEUR_REDIGEE
+    assert not base_contient("sk-ant-api03")
+
+
+def test_nfr02_l_apercu_ne_montre_que_les_premiers_caracteres(client, entetes_manage) -> None:
+    """« Le champ affiche ses premiers caractères suivis de points » : six, pas davantage —
+    de quoi reconnaître le préfixe d'une clé, rien de sa partie aléatoire."""
+    apercu = _enregistrer_cle_api(client, entetes_manage).json()["valeur"]["apercu"]
+
+    assert apercu == _CLE_API[:6] + "…"
+    assert len(apercu.rstrip("…")) == 6
+
+
+def test_nfr02_un_secret_court_ne_devoile_aucun_caractere() -> None:
+    """Sur une valeur courte, six caractères en découvriraient une part appréciable : la
+    règle vaut pour tout secret à venir, pas seulement pour la clé du fournisseur d'IA."""
+    assert apercu("sk-court") == "…"
+    assert apercu(_CLE_API) == "sk-ant…"
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    ["", "   ", "sk-court", 1, None, {"secret": True, "apercu": "sk-ant…"}],
+    ids=["vide", "blancs", "trop_courte", "entier", "null", "apercu_renvoye"],
+)
+def test_nfr02_une_cle_api_inexploitable_est_refusee(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """Le champ étant en écriture seule, l'écran renvoie l'aperçu là où il afficherait une
+    valeur : l'accepter effacerait la clé enregistrée par sa propre représentation."""
+    reponse = client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_CLE_API}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert parametres.chercher(db, parametres.CLE_IA_CLE_API) is None
+
+
+def test_nfr02_un_refus_ne_cite_jamais_la_cle_soumise(client, entetes_manage) -> None:
+    """Citer la valeur refusée, ce serait renvoyer un secret dans une réponse d'API — à
+    l'endroit même qui doit l'en empêcher. Ici, une clé valide mais démesurée."""
+    demesuree = "sk-ant-api03-" + "z" * 600
+
+    reponse = _enregistrer_cle_api(client, entetes_manage, demesuree)
+
+    assert reponse.status_code == 422, reponse.text
+    assert "zzzz" not in reponse.text
+
+
+def test_int09_la_cle_api_se_relit_en_clair_pour_l_appel_sortant(client, entetes_manage) -> None:
+    """Un secret en écriture seule reste utilisable : il se déchiffre pour l'appel, et là
+    seulement. Session neuve — ce que verrait le processus après un redémarrage (ADM-04)."""
+    _enregistrer_cle_api(client, entetes_manage)
+
+    session = SessionLocal()
+    try:
+        assert parametres.cle_api_ia(session) == _CLE_API
+    finally:
+        session.close()
+
+
+def test_int09_sans_cle_api_l_action_est_refusee_avec_un_message_explicite(db: Session) -> None:
+    """INT-09 : « sans clé configurée, l'analyse est refusée avec un message invitant un
+    administrateur à la renseigner » — jamais une clé vide passée au fournisseur."""
+    with pytest.raises(AppError) as refus:
+        parametres.cle_api_ia(db)
+
+    assert refus.value.http_status == 404
+    assert "administrateur" in refus.value.message
+    assert "paramètres" in refus.value.message
+
+
+def test_int09_une_cle_api_illisible_est_refusee_comme_une_cle_absente(
+    client, entetes_manage, db: Session
+) -> None:
+    """Secret d'infrastructure changé, ligne altérée, chiffré recopié d'un autre paramètre :
+    le remède est le même qu'une clé absente — l'enregistrer de nouveau."""
+    _enregistrer_cle_api(client, entetes_manage)
+    db.expire_all()
+    ligne = db.get(Parametre, parametres.CLE_IA_CLE_API)
+    ligne.valeur = {**ligne.valeur, "chiffre": "v1.ZmF1eC1jaGlmZnJl"}
+    db.flush()
+
+    with pytest.raises(AppError) as refus:
+        parametres.cle_api_ia(db)
+
+    assert refus.value.http_status == 404
+    assert "administrateur" in refus.value.message
+
+
+# --- Modèle du fournisseur d'IA (ADM-04, INT-09) --------------------------------------------
+
+
+def test_adm04_le_modele_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: Session) -> None:
+    """Le modèle est un paramètre : réglable sans redéploiement, avec un défaut connu."""
+    assert parametres.modele_ia(db) == "claude-opus-5"
+
+    reponse = client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_MODELE}",
+        json={"valeur": "claude-opus-4-5-20251101"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert parametres.modele_ia(db) == "claude-opus-4-5-20251101"
+
+
+@pytest.mark.parametrize(
+    "valeur", ["", " ", "le plus récent", "claude opus 5", 5, None, ["claude-opus-5"]]
+)
+def test_adm04_un_modele_ia_inexploitable_est_refuse(client, entetes_manage, valeur) -> None:
+    """Un modèle est un identifiant, pas une phrase : refusé à la saisie, là où on le corrige."""
+    reponse = client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_MODELE}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+
+
+def test_adm04_un_modele_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) -> None:
+    """Repli sur le défaut plutôt qu'un appel au fournisseur avec un modèle inexistant."""
+    db.add(Parametre(cle=parametres.CLE_IA_MODELE, valeur="modèle maison"))
+    db.flush()
+
+    assert parametres.modele_ia(db) == parametres.MODELE_IA_DEFAUT
+
+
 # --- Création stricte (ADM-04) --------------------------------------------------------------
 
 
@@ -151,15 +400,15 @@ def test_adm04_creation_stricte_d_un_parametre(client, entetes_manage, db: Sessi
     """`POST` crée la clé et journalise `parametre.modification` avec `creation: true`."""
     reponse = client.post(
         "/api/v1/parametres",
-        json={"cle": "taux.frais_gestion", "valeur": 0.05},
+        json={"cle": "essai.reglage", "valeur": 0.05},
         headers=entetes_manage,
     )
 
     assert reponse.status_code == 201, reponse.text
-    assert reponse.json()["cle"] == "taux.frais_gestion"
+    assert reponse.json()["cle"] == "essai.reglage"
     assert reponse.json()["valeur"] == 0.05
     (entree,) = evenements_audit(db, action="parametre.modification")
-    assert entree.cible_id == "taux.frais_gestion"
+    assert entree.cible_id == "essai.reglage"
     assert entree.details["creation"] is True
     assert entree.details["valeur_apres"] == 0.05
 
@@ -186,18 +435,18 @@ def test_adm04_creer_une_cle_existante_repond_409_sans_l_ecraser(
 def test_adm04_la_creation_stricte_applique_les_memes_regles(client, entetes_manage) -> None:
     """Clé mal formée : 400 (`details.attendu`) ; valeur non admise d'une clé connue : 422."""
     cle_invalide = client.post(
-        "/api/v1/parametres", json={"cle": "Taux Frais", "valeur": 1}, headers=entetes_manage
+        "/api/v1/parametres", json={"cle": "Frais Gestion", "valeur": 1}, headers=entetes_manage
     )
     valeur_invalide = client.post(
         "/api/v1/parametres",
-        json={"cle": "documents.statut_import_defaut", "valeur": "signé"},
+        json={"cle": parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT, "valeur": -5},
         headers=entetes_manage,
     )
 
     assert cle_invalide.status_code == 400, cle_invalide.text
     assert erreur(cle_invalide)["details"]["attendu"]
     assert valeur_invalide.status_code == 422, valeur_invalide.text
-    assert erreur(valeur_invalide)["details"]["valeurs_admises"] == ["brouillon", "envoye", "signe"]
+    assert erreur(valeur_invalide)["details"]["minimum"] == 0
 
 
 def test_adm04_la_creation_stricte_est_reservee_a_un_manage(

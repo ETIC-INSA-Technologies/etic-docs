@@ -5,17 +5,31 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.chiffrement import vue_publique
 
 
 class ParametreOut(BaseModel):
-    """Un paramètre persisté. `valeur` est un JSON libre (scalaire ou objet)."""
+    """Un paramètre persisté. `valeur` est un JSON libre (scalaire ou objet).
+
+    **Sauf un secret d'intégration** (clé API du fournisseur d'IA, ADM-04) : sa valeur porte
+    un chiffré, jamais sérialisé. L'API en rend `{"secret": true, "apercu": "sk-ant…"}` —
+    les premiers caractères, suivis de points, tels qu'ils s'affichent (NFR-02).
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     cle: str
     valeur: Any
     updated_at: datetime
+
+    @field_validator("valeur", mode="before")
+    @classmethod
+    def _masquer_les_secrets(cls, valeur: Any) -> Any:
+        """L'invariant porte sur la **forme** : une valeur qui porte un chiffré ne sort pas
+        telle quelle, quelle que soit la route qui construit le schéma."""
+        return vue_publique(valeur)
 
 
 class ParametreMajIn(BaseModel):

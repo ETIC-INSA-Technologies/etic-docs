@@ -211,16 +211,36 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   propriétés de contact des intervenants (deux dernières lignes). Toute
   propriété ajoutée est une donnée de plus copiée hors du CRM (NFR-05). **HubSpot fait foi** sur
   celles que la resynchronisation écrit (cahier §5.4) : elles se corrigent dans HubSpot, puis se
-  resynchronisent. L'éditeur JSON de l'admin conserve aujourd'hui leur valeur en place ; le cahier
-  prévoit au Lot 2 leur édition libre par un administrateur, avec contrôle d'incohérence (MET-17).
+  resynchronisent. Un administrateur les **corrige librement** depuis l'éditeur JSON (MET-17), jusqu'à la
+  resynchronisation suivante qui les réécrit ; l'écart qu'une correction crée est annoncé avant
+  confirmation, puis listé en incohérence `json_divergent` et levé dès qu'il disparaît.
+
+  **Frais de gestion et éco-participation : des montants, jamais des taux** (relevé du portail du
+  2026-09-23, décision §15.8 du cahier amendée le même jour). `frais_de_gestion` et
+  `eco_participation` portent des **montants en euros** négociés au cas par cas (200 €, 5 €) ; les
+  pourcentages qu'ils représentent varient d'une étude à l'autre sans règle (7,3 %, 10,9 %, 4,4 %).
+  La transaction prime ; quand la propriété est vide, le **montant par défaut** réglé dans les
+  paramètres (ADM-04, clés `montant.frais_gestion_defaut` et `montant.eco_participation_defaut`)
+  s'applique. Le repli se décide sur l'absence de propriété, jamais sur la valeur : un
+  `frais_de_gestion` à `0` est un montant négocié à zéro, que le paramètre n'écrase pas. Aucun
+  paramètre réglé, le champ reste vide — la génération refuse alors la donnée manquante (GEN-04).
+
+  **Relation entre les montants** (vérifiée sur huit transactions, dont la 1850 : 2945, 2740, 200,
+  5) : `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
+  `total_signe_sans_frais` vaut nombre de JEH × prix du JEH, donc **le prix des phases** : c'est à
+  lui, et non à `amount`, que le contrôle de cohérence du phasage compare `totaux.prix_total`
+  (cahier §5.6). L'écart admis couvre l'arrondi du prix unitaire du JEH : **un euro par JEH**, au
+  moins un euro (transaction 1779 : 4 JEH à 338 € = 1352 € calculés contre 1350 € signés).
 
   | Propriété HubSpot | Sens | Écrite dans |
   |---|---|---|
   | `dealname` | nom de la transaction | identifiant d'étude et `etudes.titre` (dérivés, §5.1.1), bloc `etude` du JSON |
   | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
-  | `amount` | montant de la transaction (€) | `transaction.montant` |
-  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion` |
-  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation` |
+  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` |
+  | `total_signe_sans_frais` | total signé hors frais (€) = nombre de JEH × prix du JEH, soit le prix des phases | `transaction.total_signe_sans_frais` ; c'est à lui que le contrôle de cohérence du phasage compare `totaux.prix_total` (cahier §5.6) |
+  | `frais_de_gestion` | montant des frais de gestion (€), négocié au cas par cas | `transaction.montant_frais_gestion` ; propriété vide → **montant par défaut** des paramètres (`montant.frais_gestion_defaut`, ADM-04) |
+  | `eco_participation` | montant de l'éco-participation (€), négocié au cas par cas | `transaction.montant_eco_participation` ; propriété vide → `montant.eco_participation_defaut` |
+  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6). Le total du JSON reste **calculé** depuis les phases (MET-06) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `dealstage` | étape du pipeline | nulle part : tracée dans l'empreinte d'audit de `json.resynchronisation`. L'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) : sa lecture cessera au Lot 2 si elle n'a pas d'autre usage (NFR-05) |
@@ -601,3 +621,4 @@ documentation Anthropic, avec URL et date de consultation, lors de l'implémenta
 | 2026-09-18 | §1.5 : propriétés de transaction lues et écrites (décision partielle de §15.5 : HubSpot fait foi sur l'identité, le bloc Personnes, les montants et les dates) ; §1.2 : la resynchronisation écrit aussi `transaction` et `dates`, toujours sans `crm.schemas.*` ; §3.1 : nommage des dossiers d'étude de §5.1.1 (`0421 - CE`, `41171 - BC1`) ; §7 (alors §6) : points 3 et 6 tranchés, scope Drive décidé, point 8 ajouté |
 | 2026-09-18 | §7 (alors §6) : point 8 tranché par Lino (`date_signature` fait foi) ; §1.5 : lecture de `firstname` / `lastname` des intervenants par `GET /api/v1/etudes/intervenants`, sans stockage |
 | 2026-09-18 | Renvois alignés sur le cahier réécrit (Lot 2 cadré, Lot 3 ; §15 entièrement tranchée). §1.2 : lecture seule aux Lots 1 et 2, devis et lignes de produit au Lot 3 (§7.4) ; §1.4 : §15.4 tranchée ; §1.5 : renvois §5.4, propriétés de contact de l'intervenant lues à la génération sans persistance (GEN-07) ; §3 : Docs et Slides au Lot 2, sous-dossier `Intervenants/` ; §4 : LiveConsent au Lot 3 ; **§6 nouvelle** : Anthropic (Claude) ; l'ancien §6 devient **§7**, points 9 à 11 ajoutés |
+| 2026-09-23 | §1.5 : décision §15.8 du cahier amendée — les frais de gestion et l'éco-participation sont des **montants en euros** négociés au cas par cas, jamais des taux (relevé du portail) ; `total_signe_sans_frais` ajouté aux propriétés lues, c'est lui qui porte le prix des phases et auquel `totaux.prix_total` se compare (cahier §5.6), avec une tolérance d'un euro par JEH ; repli sur les paramètres `montant.frais_gestion_defaut` / `montant.eco_participation_defaut` quand la propriété est vide |

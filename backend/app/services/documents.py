@@ -30,21 +30,12 @@ from app.services import (
     audit,
     etudes,
     etudes_json,
-    parametres,
     statuts_document,
     types_document,
 )
 from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
-
-#: Clé du paramètre applicatif portant le statut attribué aux documents importés (ADM-04).
-#:
-#: TODO(Lot 2 — ADM-02, §8.2) : le statut sera choisi obligatoirement à l'import, sans
-#: présélection, et ce paramètre disparaîtra. D'ici là, la valeur est **paramétrable** au lieu
-#: d'être devinée : l'association la règle depuis l'écran Paramètres.
-#: Déclarée dans `services/parametres.py`, qui en valide la valeur à l'écriture.
-CLE_STATUT_IMPORT: Final[str] = parametres.CLE_STATUT_IMPORT
 
 _LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
 
@@ -365,26 +356,6 @@ def type_mime_controle(nom_fichier: str, flux: BinaryIO) -> str:
     return mime
 
 
-def statut_import_par_defaut(db: Session) -> str:
-    """Statut attribué à un document importé sans statut explicite (ADM-02).
-
-    Lu dans les paramètres applicatifs (ADM-04), avec le statut initial de la machine à
-    états pour repli : une base neuve importe donc en « brouillon », et l'association peut
-    changer ce choix sans redéploiement, jusqu'au statut obligatoire à l'import (§8.2).
-    """
-    valeur = parametres.valeur(db, CLE_STATUT_IMPORT, statuts_document.statut_initial())
-    if not statuts_document.statut_connu(valeur):
-        # Refusée à l'écriture depuis `PUT /parametres` ; ne subsiste qu'une valeur antérieure
-        # à cette validation ou écrite hors API. Elle ne doit ni bloquer les imports ni écrire
-        # un statut hors domaine que le `CHECK` refuserait en 500.
-        logger.warning(
-            "statut d'import paramétré inconnu, repli sur le statut initial",
-            extra={"cle": CLE_STATUT_IMPORT, "statut_parametre": valeur},
-        )
-        return statuts_document.statut_initial()
-    return str(valeur)
-
-
 async def _resynchroniser_sans_bloquer(
     db: Session,
     *,
@@ -416,13 +387,18 @@ async def importer(
     type_document_id: int,
     nom_fichier: str | None,
     flux: BinaryIO,
-    statut: str | None = None,
+    statut: str,
     principal: Principal,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> Document:
     """Importe un document non généré par ETIC Docs et le rattache à une étude (ADM-02).
+
+    Le `statut` est **choisi par l'utilisateur** (décision §15.3) : il n'a ni présélection ni
+    valeur de repli, et un import qui n'en porte pas est refusé. Deviner le statut d'un
+    document qu'ETIC Docs n'a pas produit, c'est afficher une facture signée comme une action
+    en attente — ou l'inverse.
 
     Chemin complet : resynchronisation du JSON d'étude (cahier §5.1.1), dépôt dans
     `ETIC Docs/Etudes/<identifiant> - <type>` — dossier créé s'il n'existe pas (INT-03) —,
@@ -484,9 +460,9 @@ async def importer(
 
 
 def _verifier_import(
-    db: Session, *, etude_id: int, type_document_id: int, statut: str | None
+    db: Session, *, etude_id: int, type_document_id: int, statut: str
 ) -> tuple[Etude, TypeDocument, str]:
-    """Contrôles d'un import avant tout dépôt : étude, type actif et statut effectif."""
+    """Contrôles d'un import avant tout dépôt : étude, type actif et statut choisi."""
     etude = etudes.obtenir(db, etude_id)
     type_document = types_document.obtenir(db, type_document_id)
     if not type_document.actif:
@@ -496,12 +472,7 @@ def _verifier_import(
             code=type_document.code,
         )
 
-    statut_effectif = (
-        statuts_document.exiger_statut_connu(statut, champ="statut")
-        if statut
-        else statut_import_par_defaut(db)
-    )
-    return etude, type_document, statut_effectif
+    return etude, type_document, statuts_document.exiger_statut_connu(statut, champ="statut")
 
 
 def _referencer(

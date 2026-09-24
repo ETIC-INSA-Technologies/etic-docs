@@ -11,7 +11,13 @@ import { Onglets } from "../components/Onglets";
 import { PageHeader } from "../components/PageHeader";
 import { Table, Td, Th, Tr } from "../components/Table";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
-import { useEnregistrerEtudeJson, useEtude, useEtudeJson, useResynchroniserEtude } from "../hooks/useEtudes";
+import {
+  useEnregistrerEtudeJson,
+  useEtude,
+  useEtudeJson,
+  useResynchroniserEtude,
+  useSimulerEtudeJson,
+} from "../hooks/useEtudes";
 import {
   depuis,
   formaterDate,
@@ -23,7 +29,13 @@ import {
 import { erreursChamps } from "../lib/erreurs";
 import { numeroConventionCadre } from "../lib/etudes";
 import { useIncoherences } from "../hooks/useIncoherences";
-import type { ElementEtude, EtudeJson, EtudeJsonPayload } from "../types/api";
+import type {
+  ElementEtude,
+  EtudeJson,
+  EtudeJsonPayload,
+  IntervenantEtude,
+  SimulationEtudeJson,
+} from "../types/api";
 
 /**
  * ADM-05 — Consultation et édition contrôlée du JSON d'étude.
@@ -134,9 +146,10 @@ export function EtudeDetailPage() {
 /* -- Incohérences avec la transaction (§5.1.1) ----------------------------- */
 
 /**
- * Bandeau des incohérences OUVERTES de l'étude. Aucune action ici : la
- * correction se fait dans HubSpot, et l'incohérence se lève d'elle-même à la
- * resynchronisation suivante.
+ * Bandeau des incohérences OUVERTES de l'étude — y compris celles qu'une édition
+ * confirmée vient de créer (§5.1.1). Aucune action ici : chacune se lève d'elle-même
+ * quand sa cause disparaît, que la correction ait lieu dans HubSpot ou dans
+ * l'éditeur de JSON.
  */
 function IncoherencesEtude({ id }: { id: string }) {
   const incoherences = useIncoherences({ etude: Number(id), ouvertes_seulement: true });
@@ -159,7 +172,8 @@ function IncoherencesEtude({ id }: { id: string }) {
         ))}
       </ul>
       <p className="mt-2 text-xs text-muted">
-        La resynchronisation reste bloquée tant que la transaction n'est pas corrigée dans HubSpot.
+        Chaque incohérence se lève d'elle-même dès que sa cause disparaît : une transaction
+        corrigée dans HubSpot, ou une resynchronisation qui rétablit un bloc corrigé à la main.
       </p>
     </div>
   );
@@ -180,7 +194,6 @@ function ContenuEtude({ json }: { json: EtudeJson }) {
       <div className="min-w-0 space-y-4">
         <Fraicheur json={json} />
         <Transaction payload={payload} />
-        <Taux payload={payload} />
         <Personnes payload={payload} />
       </div>
     </div>
@@ -225,8 +238,8 @@ function Phases({ payload }: { payload: EtudeJsonPayload }) {
     <Card>
       <CardHeader
         titre="Phases"
-        description="Le prix de phase et les totaux sont recalculés par le serveur à chaque écriture."
-        actions={<Badge ton="neutre">Lecture seule</Badge>}
+        description="Le prix de phase et les totaux sont recalculés par le serveur à chaque écriture. Les phases et leurs intervenants viennent de l'analyse du phasage technique."
+        actions={<Badge ton="neutre">Calculs en lecture seule</Badge>}
       />
 
       {phases.length === 0 ? (
@@ -247,7 +260,10 @@ function Phases({ payload }: { payload: EtudeJsonPayload }) {
             {phases.map((phase, index) => (
               <Tr key={phase.numero ?? index}>
                 <Td className="font-mono">{formaterNombre(phase.numero)}</Td>
-                <Td className="font-medium text-ink">{phase.titre || "—"}</Td>
+                <Td className="font-medium text-ink">
+                  {phase.titre || "—"}
+                  <IntervenantsPhase intervenants={phase.intervenants} />
+                </Td>
                 <Td className={NUMERIQUE}>{formaterNombre(phase.nb_jeh)}</Td>
                 <Td className={NUMERIQUE}>{formaterEuros(phase.prix_jeh)}</Td>
                 <Td className={`bg-canvas/60 font-medium ${NUMERIQUE}`}>
@@ -277,6 +293,32 @@ function Phases({ payload }: { payload: EtudeJsonPayload }) {
         </Table>
       )}
     </Card>
+  );
+}
+
+/**
+ * Intervenants d'une phase et leurs JEH — écrits par l'application d'une analyse
+ * de phasage (PHA-06).
+ *
+ * Rien n'est rendu tant qu'aucune analyse n'a été appliquée : une phase sans
+ * répartition n'est pas une phase en défaut, et un « aucun intervenant » sur
+ * chaque ligne ferait passer l'état normal d'une étude pour une alerte.
+ */
+function IntervenantsPhase({
+  intervenants,
+}: {
+  intervenants: NonNullable<EtudeJsonPayload["phases"]>[number]["intervenants"];
+}) {
+  if (!intervenants || intervenants.length === 0) return null;
+  return (
+    <ul className="mt-1 space-y-0.5 text-xs font-normal text-muted">
+      {intervenants.map((intervenant, index) => (
+        <li key={intervenant.hubspot_contact_id || index}>
+          <span className="font-mono">{intervenant.hubspot_contact_id}</span> ·{" "}
+          {formaterNombre(intervenant.nb_jeh)} JEH
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -338,6 +380,15 @@ function ListeElements({
 /** MET-08, ADM-05 — fraîcheur du JSON d'étude. La resynchronisation elle-même
  *  se déclenche depuis l'en-tête de page. */
 function Fraicheur({ json }: { json: EtudeJson }) {
+  // Bloc `phasage` : posé par l'application d'une analyse confirmée (PHA-06), nul
+  // tant qu'aucune ne l'a été. Rien n'est affiché dans ce cas : une étude sans
+  // phasage n'est pas une étude en défaut, c'est une étude qui n'en est pas là.
+  //
+  // TODO(Lot 2 — ADM-05, §8.5) : état de l'analyse de phasage EN COURS, quand le
+  // suivi des analyses existera. Le JSON ne porte que l'analyse appliquée.
+  const phasage = json.payload.phasage;
+  const phasageApplique = Boolean(phasage?.applique_le ?? phasage?.analyse_id);
+
   return (
     <Card>
       <CardHeader titre="Synchronisation" />
@@ -362,21 +413,39 @@ function Fraicheur({ json }: { json: EtudeJson }) {
           </Badge>
         </Donnee>
         <Donnee libelle="Version du schéma">{formaterNombre(json.schema_version)}</Donnee>
+        {phasageApplique && (
+          <Donnee libelle="Phasage appliqué" indice={phasage?.fichier ?? undefined}>
+            {formaterDateHeure(phasage?.applique_le)}
+          </Donnee>
+        )}
       </dl>
       <p className="border-t border-line px-4 py-3 text-xs text-muted">
         La resynchronisation met à jour l'identité de l'étude, les montants, les dates et les
-        personnes. Phases, livrables, synthèse et taux saisis ici ne sont pas modifiés.
+        personnes : une correction faite à la main sur ces blocs est alors remplacée.
       </p>
     </Card>
   );
 }
 
-/** Montants et dates recopiés de la transaction : ils se corrigent dans HubSpot. */
+/**
+ * Montants et dates recopiés de la transaction (§5.4.1).
+ *
+ * Frais de gestion et éco-participation sont des MONTANTS en euros, négociés au
+ * cas par cas, jamais des pourcentages (décision du 2026-09-23) : le portail ne
+ * porte que « 200 € de frais », et le taux que cela représente change à chaque
+ * étude. Les afficher en pourcentage inventerait un chiffre.
+ */
 function Transaction({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
       <CardHeader titre="Transaction" actions={<Badge ton="accent">HubSpot</Badge>} />
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
+        <div className="col-span-2">
+          {/* Ce que les phases doivent totaliser : le montant, lui, y ajoute les frais. */}
+          <Donnee libelle="Total signé sans frais" indice="hors frais de gestion et éco-participation">
+            {formaterEuros(payload.transaction?.total_signe_sans_frais)}
+          </Donnee>
+        </div>
         <Donnee libelle="Frais de gestion facturés">
           {formaterEuros(payload.transaction?.montant_frais_gestion)}
         </Donnee>
@@ -387,73 +456,107 @@ function Transaction({ payload }: { payload: EtudeJsonPayload }) {
         <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
       </dl>
       <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        Recopiés depuis la transaction à chaque synchronisation : ils se corrigent dans HubSpot.
+        Montants recopiés depuis la transaction ; quand elle ne porte pas les frais de gestion ou
+        l'éco-participation, les montants par défaut des paramètres s'appliquent. Une correction
+        faite ici tient jusqu'à la resynchronisation suivante.
       </p>
     </Card>
   );
 }
 
-function Taux({ payload }: { payload: EtudeJsonPayload }) {
-  return (
-    <Card>
-      <CardHeader titre="Taux" />
-      <dl className="grid grid-cols-2 gap-4 px-4 py-4">
-        <Donnee libelle="Frais de gestion">{formaterPourcentage(payload.taux?.frais_gestion)}</Donnee>
-        <Donnee libelle="Éco-participation">
-          {formaterPourcentage(payload.taux?.eco_participation)}
-        </Donnee>
-      </dl>
-    </Card>
-  );
-}
-
-/** MET-11 — chaque personne porte son identifiant de contact HubSpot. Le front
- *  n'affiche que cet identifiant : aucune donnée personnelle du CRM n'est
- *  répliquée côté ETIC Docs (NFR-05). */
+/** MET-11, MET-18 — chaque personne porte son identifiant de contact HubSpot, et
+ *  l'intervenant son taux de rétribution. Le front n'affiche rien d'autre :
+ *  aucune donnée personnelle du CRM n'est répliquée côté ETIC Docs (NFR-05). */
 function Personnes({ payload }: { payload: EtudeJsonPayload }) {
   const intervenants = payload.personnes?.intervenants ?? [];
   const clients = payload.personnes?.clients ?? [];
+
+  // JEH par intervenant : CALCULÉS (MET-06), toutes phases confondues. Vides tant
+  // qu'aucune analyse de phasage n'a été appliquée — la ligne se réduit alors à
+  // l'identifiant, comme avant le phasage.
+  const jehParIntervenant = new Map(
+    (payload.totaux?.jeh_par_intervenant ?? []).map((entree) => [
+      entree.hubspot_contact_id,
+      entree.nb_jeh,
+    ]),
+  );
 
   return (
     <Card>
       <CardHeader
         titre="Personnes"
-        description="Identifiants de contacts HubSpot uniquement : aucune donnée personnelle du CRM n'est recopiée dans ETIC Docs."
+        description="Identifiants de contacts HubSpot uniquement : aucune donnée personnelle du CRM n'est recopiée dans ETIC Docs. Le taux de rétribution est fixé à la génération de la proposition commerciale ; les JEH sont calculés depuis les phases."
       />
       <CardBody className="space-y-4">
-        {(
-          [
-            ["Intervenants", intervenants],
-            ["Clients", clients],
-          ] as const
-        ).map(([titre, liste]) => (
-          <div key={titre}>
-            <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-              {titre}
-            </h3>
-            {liste.length === 0 ? (
-              <p className="text-sm text-muted">Aucun contact référencé.</p>
-            ) : (
-              <ul className="space-y-1">
-                {liste.map((personne, index) => (
-                  <li key={personne.hubspot_contact_id ?? index} className="font-mono text-sm">
-                    {personne.hubspot_contact_id ?? "identifiant manquant"}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
+        <div>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
+            Intervenants
+          </h3>
+          {intervenants.length === 0 ? (
+            <p className="text-sm text-muted">Aucun contact référencé.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {intervenants.map((intervenant, index) => (
+                <li key={intervenant.hubspot_contact_id || index} className="text-sm">
+                  <span className="font-mono">{intervenant.hubspot_contact_id}</span>
+                  <DetailIntervenant
+                    intervenant={intervenant}
+                    nbJeh={jehParIntervenant.get(intervenant.hubspot_contact_id)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
+            Clients
+          </h3>
+          {clients.length === 0 ? (
+            <p className="text-sm text-muted">Aucun contact référencé.</p>
+          ) : (
+            <ul className="space-y-1">
+              {clients.map((client, index) => (
+                <li key={client.hubspot_contact_id || index} className="font-mono text-sm">
+                  {client.hubspot_contact_id}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </CardBody>
     </Card>
   );
 }
 
-/* -- Édition contrôlée (ADM-05, MET-07) ----------------------------------- */
+/**
+ * Rétribution et JEH d'un intervenant, quand ils existent.
+ *
+ * Le taux de rétribution RESTE un pourcentage — c'est la part du prix du JEH qui
+ * revient à l'intervenant (§5.4.1), et le contrat l'exprime en fraction (0,55 pour
+ * 55 %) : le convertir en euros n'aurait aucun sens. Tant que la rétribution n'est
+ * pas fixée et qu'aucun phasage n'est appliqué, rien ne s'affiche.
+ */
+function DetailIntervenant({
+  intervenant,
+  nbJeh,
+}: {
+  intervenant: IntervenantEtude;
+  nbJeh: number | undefined;
+}) {
+  const details = [
+    typeof intervenant.taux_retribution === "number"
+      ? `${formaterPourcentage(intervenant.taux_retribution)} de rétribution`
+      : null,
+    typeof nbJeh === "number" ? `${formaterNombre(nbJeh)} JEH` : null,
+  ].filter((detail): detail is string => detail !== null);
 
-/* TODO(Lot 2 — MET-17, §5.4) : édition libre de TOUT bloc, y compris ceux de
-   provenance HubSpot que le serveur réécrit encore, après une confirmation
-   légère qui annonce les incohérences que la modification créerait. */
+  if (details.length === 0) return null;
+  return <span className="ml-2 text-xs text-muted">{details.join(" · ")}</span>;
+}
+
+/* -- Édition libre et confirmation (ADM-05, MET-07, MET-17) --------------- */
 
 /**
  * Chemins des feuilles qui diffèrent entre deux valeurs JSON
@@ -484,6 +587,7 @@ function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
 }
 
 function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
+  const simulation = useSimulerEtudeJson(id);
   const enregistrement = useEnregistrerEtudeJson(id);
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
@@ -491,6 +595,10 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
   // suit d'elle-même une nouvelle version (recalcul MET-06, resynchronisation). Une
   // saisie en cours, elle, n'est jamais écrasée.
   const [saisie, setSaisie] = useState<string | null>(null);
+  // Texte EXACTEMENT simulé. L'annonce est liée à lui et non à un drapeau : une
+  // frappe de plus la périme d'elle-même, et l'on ne peut donc jamais confirmer
+  // autre chose que ce qui vient d'être annoncé.
+  const [texteSimule, setTexteSimule] = useState<string | null>(null);
   const texte = saisie ?? texteInitial;
 
   const modifie = texte !== texteInitial;
@@ -515,18 +623,59 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     }
   }, [texte, modifie]);
 
+  // Ce que le serveur a annoncé POUR CE TEXTE-LÀ, ou rien.
+  const annonce = simulation.isSuccess && texteSimule === texte ? simulation.data : null;
+
   // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que
   // l'utilisateur a saisi de ce que le serveur a réécrit tout seul.
   const avantEnvoi = useRef<unknown>(null);
 
-  function enregistrer() {
+  function oublierAnnonce() {
+    setTexteSimule(null);
+    simulation.reset();
+  }
+
+  /** Premier temps (MET-17) : le serveur valide, recalcule et contrôle — sans rien écrire. */
+  function simuler() {
+    if (erreurLocale) return;
+    // Le refus d'une écriture précédente ne concerne plus ce texte : l'afficher
+    // sous une confirmation fraîche ferait lire un refus pour l'annonce en cours.
+    enregistrement.reset();
+    setTexteSimule(texte);
+    simulation.mutate(JSON.parse(texte) as Record<string, unknown>);
+  }
+
+  /** Second temps : l'écriture, que le serveur refuse tant qu'elle n'est pas confirmée. */
+  function confirmer() {
     if (erreurLocale) return;
     avantEnvoi.current = json.payload;
     // Enregistrée, la saisie laisse la place à la version renvoyée par le serveur.
     enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>, {
-      onSuccess: () => setSaisie(null),
+      onSuccess: () => {
+        setSaisie(null);
+        oublierAnnonce();
+      },
     });
   }
+
+  /**
+   * Champs que l'écriture ne retiendra PAS tels quels, montrés avant de confirmer.
+   *
+   * Le payload simulé est exactement ce que l'écriture produira : le comparer à
+   * la saisie donne, sans rien deviner, les champs recalculés (MET-06) et ceux
+   * que le serveur détient (identité de l'étude, métadonnées). Contrairement au
+   * retour d'après écriture, aucune intersection avec ce que l'utilisateur a
+   * modifié : un `prix_phase` recalculé depuis un `nb_jeh` saisi est justement ce
+   * qu'il faut annoncer.
+   */
+  const champsRecalcules = useMemo(() => {
+    if (annonce === null) return [];
+    try {
+      return cheminsDivergents(JSON.parse(texte), annonce.payload);
+    } catch {
+      return [];
+    }
+  }, [annonce, texte]);
 
   /**
    * Champs que l'utilisateur a modifiés et que le serveur n'a PAS retenus :
@@ -549,24 +698,29 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
   return (
     <Card>
       <CardHeader
-        titre="Édition contrôlée du JSON"
-        description="La saisie est validée par le serveur. Les blocs « etude », « transaction » et « dates », les métadonnées de synchronisation, la version de schéma et les champs calculés sont réécrits par le serveur : les modifier ici n'a aucun effet."
+        titre="Édition du JSON"
+        description="Tout bloc se corrige ici. Une correction tient jusqu'à ce que sa source réécrive le bloc : une resynchronisation pour les données venues de HubSpot, une application de phasage pour le contenu technique. Le serveur garde la main sur l'identité de l'étude, les métadonnées de synchronisation et les champs calculés. L'enregistrement est précédé d'une confirmation qui annonce ce que la modification créerait."
         actions={
           <div className="flex gap-2">
             <Button
               taille="sm"
               variante="secondaire"
               disabled={!modifie || enregistrement.isPending}
-              onClick={() => setSaisie(null)}
+              onClick={() => {
+                setSaisie(null);
+                oublierAnnonce();
+              }}
             >
               Annuler les modifications
             </Button>
             <Button
               taille="sm"
               variante="primaire"
-              disabled={!modifie || erreurLocale !== null}
-              occupe={enregistrement.isPending}
-              onClick={enregistrer}
+              // Neutralisé tant qu'une annonce attend sa suite : l'action a
+              // basculé dans la barre de confirmation, sous l'éditeur.
+              disabled={!modifie || erreurLocale !== null || annonce !== null}
+              occupe={simulation.isPending}
+              onClick={simuler}
             >
               Enregistrer
             </Button>
@@ -586,6 +740,20 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           <p role="alert" className="text-sm text-danger">
             {erreurLocale}
           </p>
+        )}
+
+        {/* La saisie est refusée à la SIMULATION, donc avant toute confirmation :
+            l'utilisateur ne confirme jamais une édition que le serveur rejettera. */}
+        {simulation.error && <RejetValidation erreur={simulation.error} />}
+
+        {annonce && (
+          <BarreConfirmation
+            annonce={annonce}
+            champsRecalcules={champsRecalcules}
+            occupe={enregistrement.isPending}
+            onConfirmer={confirmer}
+            onAbandonner={oublierAnnonce}
+          />
         )}
 
         {enregistrement.error && <RejetValidation erreur={enregistrement.error} />}
@@ -609,25 +777,135 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
               ))}
             </ul>
             <p className="mt-2 text-xs text-muted">
-              Le bloc <code>etude</code> appartient à la transaction HubSpot : il se corrige
-              dans HubSpot, puis en appliquant la correction proposée sur la carte HubSpot de
-              la transaction — la resynchronisation, elle, refuse une étude qui ne correspond
-              plus à la sienne. Les blocs <code>transaction</code> et <code>dates</code> se
-              corrigent aussi dans HubSpot, puis se resynchronisent. Les métadonnées <code>sync</code> et <code>schema_version</code>{" "}
-              sont posées à chaque écriture, et <code>prix_phase</code>, <code>prix_total</code>{" "}
-              et <code>nb_jeh_total</code> sont recalculés depuis <code>nb_jeh</code> et{" "}
-              <code>prix_jeh</code>.
+              Le bloc <code>etude</code> est dérivé de la transaction HubSpot : il se corrige dans
+              HubSpot, puis en appliquant la correction proposée sur la carte de la transaction.
+              Les métadonnées <code>sync</code> et <code>schema_version</code> sont posées à chaque
+              écriture, et <code>prix_phase</code>, <code>prix_total</code>,{" "}
+              <code>nb_jeh_total</code> et <code>jeh_par_intervenant</code> sont recalculés depuis{" "}
+              <code>nb_jeh</code> et <code>prix_jeh</code>.
             </p>
           </div>
         )}
 
-        {modifie && !erreurLocale && (
+        {modifie && !erreurLocale && annonce === null && (
           <p className="text-xs text-muted">
             Modifications non enregistrées. Quitter la page demandera confirmation.
           </p>
         )}
       </CardBody>
     </Card>
+  );
+}
+
+/** Nom affichable d'une source dont le contrôle dépend. Une seule aujourd'hui ;
+ *  un nom inconnu s'affiche tel quel plutôt que d'être tu. */
+const NOMS_SOURCES: Record<string, string> = { hubspot: "HubSpot" };
+
+/**
+ * Barre de confirmation (MET-17) — élément léger, JAMAIS une fenêtre bloquante :
+ * la saisie reste lisible et modifiable juste au-dessus de ce qu'on confirme.
+ *
+ * Elle dit trois choses distinctes, et la distinction est le cœur du sujet :
+ *   • les incohérences que la modification créera — annoncées, jamais bloquantes :
+ *     l'administrateur tranche, et une resynchronisation ultérieure les lèvera ;
+ *   • l'absence d'écart, qui n'a de sens que si le contrôle a EU LIEU ;
+ *   • l'impossibilité de contrôler, quand la source est injoignable : une liste
+ *     d'incohérences vide ne veut alors rien dire, et le taire ferait confirmer
+ *     sans filet quelqu'un qui croit avoir un filet.
+ */
+function BarreConfirmation({
+  annonce,
+  champsRecalcules,
+  occupe,
+  onConfirmer,
+  onAbandonner,
+}: {
+  annonce: SimulationEtudeJson;
+  champsRecalcules: string[];
+  occupe: boolean;
+  onConfirmer: () => void;
+  onAbandonner: () => void;
+}) {
+  const incoherences = annonce.incoherences_prevues ?? [];
+  const sourcesIndisponibles = annonce.sources_indisponibles ?? [];
+
+  return (
+    <div className="rounded-lg border border-accent/40 bg-accent/5 px-4 py-3">
+      <p className="text-sm font-semibold text-ink">Avant d'enregistrer</p>
+
+      <div role="status" className="mt-2 space-y-2">
+        {sourcesIndisponibles.length > 0 ? (
+          <div className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
+            <p className="text-sm text-ink">
+              Cohérence non vérifiée :{" "}
+              {sourcesIndisponibles.map((source) => NOMS_SOURCES[source] ?? source).join(", ")} est
+              injoignable.
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Ce n'est pas une modification sans écart : le contrôle n'a pas pu avoir lieu, et rien
+              ne dit si cette saisie s'écarte de la transaction. L'enregistrement reste possible.
+            </p>
+          </div>
+        ) : incoherences.length === 0 ? (
+          <p className="text-sm text-ok">
+            Cohérence vérifiée : cette modification ne crée aucune incohérence.
+          </p>
+        ) : (
+          <div className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
+            <p className="text-sm text-ink">
+              {incoherences.length === 1
+                ? "Cette modification créera une incohérence :"
+                : `Cette modification créera ${incoherences.length} incohérences :`}
+            </p>
+            <ul className="mt-1 space-y-1 text-sm text-ink">
+              {/* Le message est rédigé par le serveur, prêt à afficher : le
+                  recopier ici ferait deux vérités pour une même incohérence. */}
+              {incoherences.map((incoherence, index) => (
+                <li key={`${incoherence.nature}-${index}`}>
+                  <span className="font-medium">{incoherence.nature_libelle} :</span>{" "}
+                  {incoherence.message}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-muted">
+              Vous pouvez enregistrer malgré tout : chaque incohérence rejoindra celles de l'étude
+              et se lèvera d'elle-même quand sa cause disparaîtra.
+            </p>
+          </div>
+        )}
+
+        {champsRecalcules.length > 0 && (
+          <div>
+            <p className="text-sm text-ink">
+              Ces champs seront recalculés ou réécrits par le serveur ; le reste de la saisie sera
+              enregistré tel quel :
+            </p>
+            <ul className="mt-1 space-y-0.5 font-mono text-xs text-ink">
+              {champsRecalcules.map((chemin) => (
+                <li key={chemin}>{chemin}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          taille="sm"
+          variante="primaire"
+          // « Enregistrer » vient d'être neutralisé : sans ce déplacement, le
+          // focus clavier retomberait sur la page, loin de l'action à faire.
+          autoFocus
+          occupe={occupe}
+          onClick={onConfirmer}
+        >
+          Confirmer l'enregistrement
+        </Button>
+        <Button taille="sm" variante="secondaire" disabled={occupe} onClick={onAbandonner}>
+          Revenir à la saisie
+        </Button>
+      </div>
+    </div>
   );
 }
 

@@ -28,8 +28,13 @@ export function changerStatutDocument(id: number, statut: StatutDocument) {
   return api.patch<Document>(`/api/v1/documents/${id}/statut`, corps);
 }
 
-/** ADM-02 — statut encore fixé par un paramètre. TODO(Lot 2 — ADM-02, §8.2) : statut
- *  choisi obligatoirement à l'import, paramètre `documents.statut_import_defaut` retiré. */
+/**
+ * ADM-02 — import multipart (`fichier`, `etude_id`, `type_document_id`, `statut`).
+ *
+ * Le `statut` est **obligatoire et sans défaut** au contrat (décision §15.3) : un envoi qui
+ * ne le porte pas revient en `422`, avant tout dépôt sur le Drive. Le formulaire le refuse
+ * donc lui aussi, plutôt que de laisser partir un import voué à l'échec.
+ */
 export function importerDocument(formulaire: FormData) {
   return api.post<Document>("/api/v1/documents", undefined, { bodyBrut: formulaire });
 }

@@ -558,10 +558,12 @@ function ModaleStatut({
  * ADM-02 — Import d'un document non généré par ETIC Docs.
  *
  * Le formulaire ne porte que ce que l'exigence demande : un fichier, l'étude de
- * rattachement et le type. Le STATUT est encore absent de la saisie : le serveur
- * applique le paramètre applicatif (le champ existe déjà au contrat).
- * TODO(Lot 2 — ADM-02, §8.2) : statut choisi obligatoirement, sans présélection
- * (décision §15.3).
+ * rattachement, le type et le STATUT.
+ *
+ * Le statut est choisi **obligatoirement**, sans valeur présélectionnée (décision §15.3) :
+ * aucune option n'est cochée d'avance et l'import ne part pas tant qu'aucune ne l'est. Le
+ * serveur refuserait de toute façon en `422` ; le dire ici évite un aller-retour et un
+ * message technique.
  *
  * L'étude est désignée par son IDENTIFIANT (MET-13, §5.1.1) : c'est ainsi que
  * les membres la connaissent. La résolution numéro → identifiant se fait par la
@@ -580,6 +582,8 @@ function FormulaireImport({
 }) {
   const [numero, setNumero] = useState(numeroEtudePrerempli);
   const [typeId, setTypeId] = useState("");
+  // Aucune présélection : `""` n'est pas un statut, c'est l'absence de choix.
+  const [statut, setStatut] = useState<StatutDocument | "">("");
   const [fichier, setFichier] = useState<File | null>(null);
   // L'étude désignée est celle qui porte EXACTEMENT l'identifiant saisi, résolue pour
   // cette saisie-là : ni « la première étude » quand la saisie est incomplète, ni l'étude
@@ -590,7 +594,7 @@ function FormulaireImport({
   const etude = numeroValide && recherche.isSuccess ? recherche.data : null;
   const importation = useImporterDocument();
 
-  const pret = fichier !== null && typeId !== "" && etude !== null;
+  const pret = fichier !== null && typeId !== "" && statut !== "" && etude !== null;
 
   function indiceEtude(): string {
     if (saisieNumero === "") {
@@ -606,11 +610,13 @@ function FormulaireImport({
   }
 
   function envoyer() {
-    if (!fichier || !etude) return;
+    if (!fichier || !etude || statut === "") return;
     const formulaire = new FormData();
     formulaire.append("fichier", fichier);
     formulaire.append("etude_id", String(etude.id));
     formulaire.append("type_document_id", typeId);
+    // Valeur SANS accent (`envoye`, `signe`) : le libellé accentué est un affichage.
+    formulaire.append("statut", statut);
     importation.mutate(formulaire, { onSuccess: onFermer });
   }
 
@@ -656,6 +662,34 @@ function FormulaireImport({
               {types.map((type) => (
                 <option key={type.id} value={String(type.id)}>
                   {type.code} — {type.libelle}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+
+        {/* Liste des statuts existants, dans l'ordre du cycle de vie, libellés accentués
+            (« Envoyé », « Signé ») pour des valeurs qui ne le sont jamais. Aucune option
+            n'est présélectionnée : le statut atteste l'état réel du document importé, il ne
+            se devine pas. */}
+        <Field
+          libelle="Statut du document"
+          indice={
+            statut === ""
+              ? "À choisir : un document ne s'importe pas sans son statut."
+              : "Modifiable ensuite depuis la liste, statut par statut."
+          }
+        >
+          {(id) => (
+            <Select
+              id={id}
+              value={statut}
+              onChange={(e) => setStatut(e.target.value as StatutDocument | "")}
+            >
+              <option value="">Choisir un statut…</option>
+              {STATUTS_DOCUMENT.map((valeur) => (
+                <option key={valeur} value={valeur}>
+                  {libelleStatut(valeur)}
                 </option>
               ))}
             </Select>

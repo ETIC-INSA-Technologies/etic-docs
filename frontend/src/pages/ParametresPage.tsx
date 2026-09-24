@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { ApiError } from "../api/client";
+import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
-import { Card } from "../components/Card";
+import { Card, CardBody, CardHeader } from "../components/Card";
+import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input } from "../components/Field";
@@ -11,18 +13,51 @@ import { Table, Td, Th, Tr } from "../components/Table";
 import { useCreerParametre, useEnregistrerParametre, useParametres } from "../hooks/useParametres";
 import { erreursChamps } from "../lib/erreurs";
 import { formaterDateHeure } from "../lib/format";
-import { LONGUEUR_MAX_CLE_PARAMETRE, cleParametreValide, formeCanonique } from "../lib/parametres";
+import {
+  CLES_REGLAGES,
+  CLE_IA_CLE_API,
+  CLE_IA_MODELE,
+  CLE_MONTANT_ECO_PARTICIPATION,
+  CLE_MONTANT_FRAIS_GESTION,
+  LONGUEUR_MAX_CLE_API,
+  LONGUEUR_MAX_CLE_PARAMETRE,
+  analyserMontant,
+  apercuSecret,
+  cleApiValide,
+  cleParametreValide,
+  formeCanonique,
+  modeleIaValide,
+  montantArrondi,
+  montantDepuisValeur,
+  montantValide,
+} from "../lib/parametres";
 import type { Parametre } from "../types/api";
 
 /**
- * ADM-04 — Paramètres applicatifs persistés, page volontairement extensible :
- * elle rend la table `parametres` telle qu'elle est, sans liste codée en dur,
- * et permet d'y créer une clé. Comme le reste de l'admin, elle est réservée à
- * `eticdocs.manage` par le routeur — il n'en existe aucune variante en lecture.
+ * ADM-04 — Paramètres applicatifs persistés, page volontairement extensible.
+ *
+ * Deux niveaux, et c'est voulu :
+ *   • les réglages que le code CONSOMME (montants par défaut, clé API et modèle
+ *     du fournisseur d'IA) ont leur libellé, leur unité et leur validation
+ *     propres : un montant se saisit en euros, une clé API ne se relit pas ;
+ *   • tout le reste est rendu tel qu'il est stocké, sans liste codée en dur, et
+ *     une clé s'y crée à la main — c'est ce qui rend la page extensible.
+ *
+ * Un réglage du premier groupe n'apparaît PAS dans le tableau : deux chemins
+ * d'écriture pour une même clé, c'est une valeur brute qui contourne sa propre
+ * validation — et, pour la clé API, un champ prérempli de l'aperçu que le
+ * serveur refuse (422).
+ *
+ * Comme le reste de l'admin, la page est réservée à `eticdocs.manage` par le
+ * routeur — il n'en existe aucune variante en lecture.
  */
 export function ParametresPage() {
   const parametres = useParametres();
   const [creationOuverte, setCreationOuverte] = useState(false);
+
+  const tous = parametres.data ?? [];
+  const parCle = new Map(tous.map((parametre) => [parametre.cle, parametre]));
+  const autres = tous.filter((parametre) => !CLES_REGLAGES.includes(parametre.cle));
 
   return (
     <>
@@ -38,52 +73,362 @@ export function ParametresPage() {
         }
       />
 
-      <Card>
-        <EtatRequete
-          chargement={parametres.isPending}
-          erreur={parametres.error}
-          vide={(parametres.data?.length ?? 0) === 0}
-          onReessayer={() => void parametres.refetch()}
-          titreVide="Aucun paramètre enregistré"
-          // Seul énoncé exact : sans clé en base, chaque traitement applique la
-          // valeur de repli écrite dans le code du backend (le statut à
-          // l'import retombe par exemple sur le statut initial). Rien ne vient
-          // du fichier .env.
-          descriptionVide="Tant qu'une clé n'est pas enregistrée, l'application applique la valeur de repli prévue dans son code. Créez une clé pour la remplacer."
-          lignesSquelette={4}
-        >
-          <Table>
-            <thead>
-              <tr>
-                <Th>Clé</Th>
-                <Th>Valeur (JSON)</Th>
-                <Th>Modifié le</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {(parametres.data ?? []).map((parametre) => (
-                <LigneParametre key={parametre.cle} parametre={parametre} />
-              ))}
-            </tbody>
-          </Table>
-        </EtatRequete>
-      </Card>
+      {/* `vide` est faux par construction : les réglages ci-dessous s'affichent
+          même quand aucune clé n'est enregistrée — c'est là qu'on vient les
+          régler pour la première fois. L'état vide est celui du seul tableau. */}
+      <EtatRequete
+        chargement={parametres.isPending}
+        erreur={parametres.error}
+        vide={false}
+        onReessayer={() => void parametres.refetch()}
+        titreVide="Aucun paramètre enregistré"
+        lignesSquelette={8}
+      >
+        <div className="grid gap-4">
+          <Card>
+            <CardHeader
+              titre="Montants par défaut"
+              description="Appliqués quand la transaction HubSpot ne porte pas le montant. Celui de la transaction prime toujours, et se corrige dans HubSpot."
+            />
+            <CardBody className="grid gap-4 sm:grid-cols-2">
+              <ReglageMontant
+                cle={CLE_MONTANT_FRAIS_GESTION}
+                libelle="Frais de gestion"
+                parametre={parCle.get(CLE_MONTANT_FRAIS_GESTION)}
+              />
+              <ReglageMontant
+                cle={CLE_MONTANT_ECO_PARTICIPATION}
+                libelle="Éco-participation"
+                parametre={parCle.get(CLE_MONTANT_ECO_PARTICIPATION)}
+              />
+            </CardBody>
+          </Card>
 
-      {/* TODO(Lot 2 — ADM-04, §5.4.4) : taux par défaut (0 à 100 %) appliqués quand la transaction
-          HubSpot ne les porte pas (décision §15.8). */}
-      <p className="mt-4 text-xs text-muted">
-        Les taux (frais de gestion, éco-participation) ne sont encore lus par aucun traitement : une
-        clé créée à leur nom resterait sans effet.
-      </p>
+          <Card>
+            <CardHeader
+              titre="Analyse du phasage"
+              description="Clé et modèle Claude utilisés pour lire le phasage technique déposé."
+            />
+            <CardBody className="grid gap-5">
+              <ReglageCleApi parametre={parCle.get(CLE_IA_CLE_API)} />
+              <ReglageModele parametre={parCle.get(CLE_IA_MODELE)} />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              titre="Autres paramètres"
+              description="Valeurs enregistrées telles quelles, en JSON."
+            />
+            {autres.length === 0 ? (
+              <CardBody>
+                <EmptyState
+                  titre="Aucun autre paramètre enregistré"
+                  // Seul énoncé exact : sans clé en base, chaque traitement
+                  // applique la valeur de repli écrite dans le code du backend
+                  // (le seuil de fraîcheur retombe par exemple sur 24 h). Rien
+                  // ne vient du fichier .env.
+                  description="Tant qu'une clé n'est pas enregistrée, l'application applique la valeur de repli prévue dans son code. Créez une clé pour la remplacer."
+                />
+              </CardBody>
+            ) : (
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Clé</Th>
+                    <Th>Valeur (JSON)</Th>
+                    <Th>Modifié le</Th>
+                    <Th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {autres.map((parametre) => (
+                    <LigneParametre key={parametre.cle} parametre={parametre} />
+                  ))}
+                </tbody>
+              </Table>
+            )}
+          </Card>
+        </div>
+      </EtatRequete>
 
       {creationOuverte && (
         <ModaleParametre
-          clesExistantes={(parametres.data ?? []).map((parametre) => parametre.cle)}
+          clesExistantes={tous.map((parametre) => parametre.cle)}
           onFermer={() => setCreationOuverte(false)}
         />
       )}
     </>
+  );
+}
+
+/**
+ * Montant par défaut de frais de gestion ou d'éco-participation (§5.4.4), en EUROS.
+ *
+ * Décision du 2026-09-23 : ces montants sont négociés au cas par cas — « 200 € de
+ * frais », « 5 € d'éco-participation » — et le pourcentage qu'ils représentent
+ * change d'une étude à l'autre sans règle. Il n'y a donc plus rien à convertir :
+ * ce qui est saisi est ce qui est stocké, et ce qui s'applique quand la
+ * transaction ne porte pas la propriété.
+ *
+ * Un champ vidé n'efface rien : « Enregistrer » reste inactif. La suppression
+ * d'une clé n'existe pas au contrat, et un montant effacé par mégarde changerait
+ * en silence ce qui s'applique aux études suivantes.
+ */
+function ReglageMontant({
+  cle,
+  libelle,
+  parametre,
+}: {
+  cle: string;
+  libelle: string;
+  parametre: Parametre | undefined;
+}) {
+  const enregistrement = useEnregistrerParametre();
+  const [texte, setTexte] = useState(() => montantDepuisValeur(parametre?.valeur));
+
+  const saisie = texte.trim();
+  const montant = analyserMontant(texte);
+  const admis = montant !== null && montantValide(montant);
+
+  let erreurLocale: string | null = null;
+  if (saisie !== "" && montant === null) {
+    erreurLocale = "Ce montant s'écrit en chiffres : 200 pour 200 €.";
+  } else if (montant !== null && !admis) {
+    // Même refus que le serveur : des frais négatifs allégeraient le devis.
+    erreurLocale = "Ce montant se règle en euros, positif ou nul : 200 pour 200 €.";
+  }
+
+  const valeur = admis ? montantArrondi(montant) : null;
+  const modifie = valeur !== null && formeCanonique(valeur) !== formeCanonique(parametre?.valeur);
+
+  // Une valeur enregistrée qui n'est pas un nombre laisserait le champ vide : le
+  // dire, plutôt que de faire croire à un réglage absent. Le serveur refuse cette
+  // écriture ; il n'en subsiste qu'une posée hors de l'API, qu'il ignore.
+  const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "number";
+
+  function indice(): string {
+    if (parametre === undefined) {
+      return "Aucun montant par défaut : la valeur manquante est signalée au moment de s'en servir.";
+    }
+    if (valeurInexploitable) {
+      return "La valeur enregistrée n'est pas un montant : elle est ignorée tant qu'elle n'est pas corrigée ici.";
+    }
+    return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
+  }
+
+  return (
+    <div>
+      <Field libelle={libelle} indice={indice()}>
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Input
+                id={id}
+                value={texte}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="200"
+                aria-invalid={erreurLocale !== null || undefined}
+                aria-describedby={`${id}-unite`}
+                className="pr-8"
+                onChange={(e) => setTexte(e.target.value)}
+              />
+              <span
+                id={`${id}-unite`}
+                className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted"
+              >
+                €
+              </span>
+            </div>
+            <Button
+              taille="sm"
+              variante="primaire"
+              aria-label={`Enregistrer le montant « ${libelle} »`}
+              disabled={!modifie}
+              occupe={enregistrement.isPending}
+              onClick={() => enregistrement.mutate({ cle, valeur })}
+            >
+              Enregistrer
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
+
+/**
+ * Clé API du fournisseur d'IA — **écriture seule** (NFR-02).
+ *
+ * L'API ne renvoie jamais le secret : sa valeur arrive sous la forme d'un aperçu
+ * (premiers caractères, suivis de points). L'écran affiche donc cet aperçu comme
+ * un état, jamais comme une valeur modifiable, et le champ de saisie part
+ * toujours vide : ce qu'on y écrit REMPLACE la clé enregistrée. Renvoyer
+ * l'aperçu, ce serait effacer la clé par sa propre représentation — le serveur
+ * refuse d'ailleurs cette écriture (422).
+ */
+function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
+  const enregistrement = useEnregistrerParametre();
+  const [texte, setTexte] = useState("");
+
+  const apercu = apercuSecret(parametre?.valeur);
+  const saisie = texte.trim();
+  const erreurLocale =
+    saisie !== "" && !cleApiValide(texte)
+      ? "Cette clé semble incomplète : collez-la en entier, telle que le fournisseur l'a délivrée."
+      : null;
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {parametre === undefined ? (
+          <>
+            <Badge ton="warn">Aucune clé enregistrée</Badge>
+            <span className="text-xs text-muted">
+              Sans clé, l'analyse du phasage ne peut pas être lancée.
+            </span>
+          </>
+        ) : (
+          <>
+            <Badge ton="ok">Clé enregistrée</Badge>
+            {apercu && <code className="font-mono text-xs text-ink">{apercu}</code>}
+            <span className="text-xs text-muted">
+              Modifiée le {formaterDateHeure(parametre.updated_at)}.
+            </span>
+          </>
+        )}
+      </div>
+
+      <Field
+        libelle={parametre === undefined ? "Clé API" : "Remplacer la clé API"}
+        indice="La clé ne se relit pas : seuls ses premiers caractères s'affichent. Ce qui est saisi ici remplace la clé enregistrée."
+      >
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              // Écriture seule : le champ ne porte JAMAIS la valeur enregistrée,
+              // et le navigateur n'a rien à préremplir ici.
+              type="password"
+              value={texte}
+              maxLength={LONGUEUR_MAX_CLE_API}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Coller la clé API Claude"
+              aria-invalid={erreurLocale !== null || undefined}
+              className="min-w-0 flex-1 font-mono"
+              onChange={(e) => setTexte(e.target.value)}
+            />
+            <Button
+              taille="sm"
+              variante="primaire"
+              // Champ vide : rien à envoyer. Un enregistrement à vide n'efface
+              // pas la clé, il ne part simplement pas.
+              disabled={saisie === "" || erreurLocale !== null}
+              occupe={enregistrement.isPending}
+              onClick={() =>
+                enregistrement.mutate(
+                  { cle: CLE_IA_CLE_API, valeur: saisie },
+                  { onSuccess: () => setTexte("") },
+                )
+              }
+            >
+              {parametre === undefined ? "Enregistrer la clé" : "Remplacer la clé"}
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
+
+/** Modèle utilisé pour l'analyse du phasage : un identifiant de modèle, sans espace. */
+function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
+  const enregistrement = useEnregistrerParametre();
+  const [texte, setTexte] = useState(() =>
+    typeof parametre?.valeur === "string" ? parametre.valeur : "",
+  );
+
+  const saisie = texte.trim();
+  const erreurLocale =
+    saisie !== "" && !modeleIaValide(saisie)
+      ? "Un modèle se désigne par son identifiant, sans espace (par exemple claude-opus-5)."
+      : null;
+  const modifie =
+    saisie !== "" &&
+    erreurLocale === null &&
+    formeCanonique(saisie) !== formeCanonique(parametre?.valeur);
+
+  // Comme pour un montant : une valeur enregistrée hors de l'API, ici inexploitable,
+  // se dit plutôt que de laisser un champ vide passer pour un réglage absent.
+  const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "string";
+
+  function indice(): string {
+    if (parametre === undefined) {
+      return "Aucun modèle enregistré : l'application utilise claude-opus-5.";
+    }
+    if (valeurInexploitable) {
+      return "La valeur enregistrée n'est pas un modèle : l'application utilise claude-opus-5.";
+    }
+    return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
+  }
+
+  return (
+    <div>
+      <Field libelle="Modèle" indice={indice()}>
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              value={texte}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="claude-opus-5"
+              aria-invalid={erreurLocale !== null || undefined}
+              className="min-w-0 flex-1 font-mono"
+              onChange={(e) => setTexte(e.target.value)}
+            />
+            <Button
+              taille="sm"
+              variante="primaire"
+              aria-label="Enregistrer le modèle"
+              disabled={!modifie}
+              occupe={enregistrement.isPending}
+              onClick={() => enregistrement.mutate({ cle: CLE_IA_MODELE, valeur: saisie })}
+            >
+              Enregistrer
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
+
+/** Refus d'un réglage : la saisie d'abord — tant qu'elle est fautive, rien n'est parti. */
+function MessageReglage({
+  erreurLocale,
+  erreurServeur,
+}: {
+  erreurLocale: string | null;
+  erreurServeur: unknown;
+}) {
+  if (erreurLocale !== null) {
+    return (
+      <p role="alert" className="mt-1 text-sm text-danger">
+        {erreurLocale}
+      </p>
+    );
+  }
+  if (!erreurServeur) return null;
+  return (
+    <div className="mt-2">
+      <ErreurEnregistrement erreur={erreurServeur} />
+    </div>
   );
 }
 
@@ -180,6 +525,10 @@ function ModaleParametre({
     erreurCle =
       "Clé invalide : minuscules, chiffres et « _ », segments séparés par des points, " +
       `${LONGUEUR_MAX_CLE_PARAMETRE} caractères au plus.`;
+  } else if (CLES_REGLAGES.includes(cleSaisie)) {
+    // Ces clés ont leur champ, leur unité et leur validation : les créer en JSON
+    // brut contournerait tout cela.
+    erreurCle = "Ce réglage se modifie dans son propre champ, en haut de la page.";
   } else if (clesExistantes.includes(cleSaisie)) {
     erreurCle = "Cette clé existe déjà : modifiez sa valeur dans la liste.";
   }
@@ -210,7 +559,7 @@ function ModaleParametre({
       <div className="grid gap-3">
         <Field
           libelle="Clé"
-          indice="Minuscules, chiffres et « _ », segments séparés par des points : documents.statut_import_defaut."
+          indice="Minuscules, chiffres et « _ », segments séparés par des points : seuil.fraicheur_heures."
         >
           {(id) => (
             <Input

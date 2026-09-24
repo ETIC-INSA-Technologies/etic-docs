@@ -9,8 +9,16 @@ import {
   listerEtudes,
   listerIntervenants,
   resynchroniserEtude,
+  simulerEtudeJson,
 } from "../api/etudes";
-import type { Etude, EtudeJson, IntervenantsConnus, Paginated, ParamsEtudes } from "../types/api";
+import type {
+  Etude,
+  EtudeJson,
+  IntervenantsConnus,
+  Paginated,
+  ParamsEtudes,
+  SimulationEtudeJson,
+} from "../types/api";
 import { useListePaginee } from "./useListePaginee";
 
 const clesEtudes = {
@@ -74,15 +82,30 @@ export function useEtudeJson(id: string) {
   });
 }
 
-/** ADM-05 — édition contrôlée. Le serveur valide (MET-07) et recalcule (MET-06) :
- *  on réinjecte SA réponse dans le cache plutôt que l'objet envoyé, sinon
- *  l'écran afficherait des champs calculés obsolètes. */
+/**
+ * MET-17 — ce que l'enregistrement produirait, avant de le proposer à la
+ * confirmation. Aucune écriture : rien n'est donc invalidé ni réinjecté dans le
+ * cache, et surtout pas le payload simulé, qui n'est pas l'état persisté.
+ */
+export function useSimulerEtudeJson(id: string) {
+  return useMutation<SimulationEtudeJson, ApiError, Record<string, unknown>>({
+    mutationFn: (payload) => simulerEtudeJson(id, payload),
+  });
+}
+
+/** ADM-05, MET-17 — édition libre confirmée. Le serveur valide (MET-07) et
+ *  recalcule (MET-06) : on réinjecte SA réponse dans le cache plutôt que l'objet
+ *  envoyé, sinon l'écran afficherait des champs calculés obsolètes. */
 export function useEnregistrerEtudeJson(id: string) {
   const queryClient = useQueryClient();
   return useMutation<EtudeJson, ApiError, Record<string, unknown>>({
     mutationFn: (payload) => enregistrerEtudeJson(id, payload),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
+      // Une édition confirmée malgré les incohérences annoncées les CONSIGNE :
+      // sans cette relecture, le bandeau de la page resterait muet sur ce que
+      // l'administrateur vient d'accepter (§5.1.1).
+      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
     },
   });
 }

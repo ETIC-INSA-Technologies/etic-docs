@@ -4,10 +4,12 @@ import type {
   EtudeCreation,
   EtudeJson,
   EtudeJsonEcriture,
+  EtudeJsonSimulationEcriture,
   EtudeListe,
   IntervenantsConnus,
   Paginated,
   ParamsEtudes,
+  SimulationEtudeJson,
 } from "../types/api";
 import { api, queryString } from "./client";
 
@@ -59,20 +61,47 @@ export function getEtudeJson(id: string, signal?: AbortSignal) {
 }
 
 /**
- * `PUT /api/v1/etudes/{id}/json` — édition contrôlée (ADM-05).
+ * `POST /api/v1/etudes/{id}/json/simulation` — ce que l'enregistrement produirait,
+ * SANS rien écrire (MET-17).
+ *
+ * Premier temps du parcours d'édition libre : le serveur valide, recalcule et
+ * confronte la saisie à la transaction, puis rend le payload tel qu'il serait
+ * persisté, les incohérences que la modification créerait, et les sources dont
+ * le contrôle n'a PAS pu être fait. Aucune écriture, aucune entrée d'audit.
+ *
+ * `sources_indisponibles` non vide et `incoherences_prevues` vide ne veut PAS
+ * dire « aucun écart » : le contrôle n'a simplement pas eu lieu, et l'écran doit
+ * le dire autrement.
+ */
+export function simulerEtudeJson(id: string, payload: Record<string, unknown>) {
+  const corps: EtudeJsonSimulationEcriture = { payload };
+  return api.post<SimulationEtudeJson>(
+    `/api/v1/etudes/${encodeURIComponent(id)}/json/simulation`,
+    corps,
+  );
+}
+
+/**
+ * `PUT /api/v1/etudes/{id}/json` — édition libre CONFIRMÉE (ADM-05, MET-17).
+ *
+ * L'administrateur modifie tout bloc ; sa correction tient jusqu'à ce que la
+ * source du bloc le réécrive (resynchronisation, application d'un phasage).
  * Le serveur valide contre le schéma Pydantic versionné (MET-07) et RECALCULE
  * les champs calculés (MET-06) : toute valeur envoyée pour `prix_phase`,
- * `prix_total` ou `nb_jeh_total` est ignorée. Le front les affiche donc en
- * lecture seule plutôt que de prétendre les piloter.
+ * `prix_total`, `nb_jeh_total` ou `jeh_par_intervenant` est ignorée, tout comme
+ * l'identité de l'étude, que le serveur dérive de la transaction.
  *
- * `payload` est un objet libre AU CONTRAT (`EtudeJsonIn.payload: dict`) : la
- * validation métier appartient au serveur, qui répond `json_schema_invalid`
- * (422) avec le détail des champs fautifs. Le typer plus finement ici ferait
- * refuser côté front des payloads que le serveur sait rejeter en expliquant
- * pourquoi.
+ * `confirmation: true` est EXIGÉ par le serveur : sans lui, rien n'est
+ * enregistré. La confirmation n'est donc jamais une politesse d'interface — elle
+ * fait partie du contrat, et ce qu'elle annonce vient de `simulerEtudeJson`.
+ *
+ * `payload` est un objet libre AU CONTRAT (`payload: dict`) : la validation
+ * métier appartient au serveur, qui répond `json_schema_invalid` (422) avec le
+ * détail des champs fautifs. Le typer plus finement ici ferait refuser côté
+ * front des payloads que le serveur sait rejeter en expliquant pourquoi.
  */
 export function enregistrerEtudeJson(id: string, payload: Record<string, unknown>) {
-  const corps: EtudeJsonEcriture = { payload };
+  const corps: EtudeJsonEcriture = { payload, confirmation: true };
   return api.put<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, corps);
 }
 

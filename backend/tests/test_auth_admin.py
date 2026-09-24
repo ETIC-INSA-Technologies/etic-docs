@@ -42,7 +42,8 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/types-document/1/balises", {}),
     ("GET", "/api/v1/parametres", {}),
     ("POST", "/api/v1/etudes", {"json": {"hubspot_deal_id": "DEAL-NEW"}}),
-    ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}}}),
+    ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}, "confirmation": True}}),
+    ("POST", "/api/v1/etudes/{etude}/json/simulation", {"json": {"payload": {}}}),
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
     ("GET", "/api/v1/etudes/export", {}),
     ("PATCH", "/api/v1/documents/{document}/statut", {"json": {"statut": "envoye"}}),
@@ -60,7 +61,7 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ),
     ("PATCH", "/api/v1/types-document/1", {"json": {"actif": False}}),
     ("PUT", "/api/v1/types-document/1/balises", {"json": {"balises": []}}),
-    ("PUT", "/api/v1/parametres/taux.frais_gestion", {"json": {"valeur": 0.05}}),
+    ("PUT", "/api/v1/parametres/essai.reglage", {"json": {"valeur": 0.05}}),
     ("GET", "/api/v1/audit", {}),
 ]
 

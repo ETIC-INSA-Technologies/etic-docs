@@ -2,9 +2,9 @@
 
 **Délibérément minimal** : il ne crée que ce **sans quoi l'application ne fonctionne
 pas** — le référentiel des six types de documents (MET-04, MET-05) et les deux paramètres
-applicatifs que le socle lit (ADM-02, MET-08). Aucune donnée de démonstration, aucune
-étude : une base d'exemple qui se réinstalle à chaque démarrage est une base qu'on n'ose
-plus nettoyer.
+applicatifs dont le code porte déjà le repli (MET-08, INT-09). Aucune donnée de
+démonstration, aucune étude : une base d'exemple qui se réinstalle à chaque démarrage est
+une base qu'on n'ose plus nettoyer.
 
 Il ne **duplique pas** la liste des types : il rejoue la fonction *create-only* de la
 migration de données `0002_seed_types_document`. Il y a donc une seule définition du
@@ -60,14 +60,21 @@ def _charger_migration_seed() -> ModuleType:
 
 #: Paramètres applicatifs posés à l'initialisation (ADM-04).
 #:
-#: Deux, les seuls que le code lit (`services/parametres.py::_VALIDATEURS`) :
+#: **Règle du seed** : il pose les réglages dont le code a déjà une valeur de repli, et
+#: n'invente pas ceux qui n'en ont pas.
 #:
-#: - `documents.statut_import_defaut` porte le statut attribué aux documents importés, en
-#:   attendant le statut obligatoire à l'import (ADM-02, §8.2) ;
 #: - `seuil.fraicheur_heures` porte le seuil au-delà duquel un JSON d'étude est signalé
 #:   périmé (MET-08). 24 h est la valeur de repli du code
-#:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) : le seed rend le réglage visible
-#:   sans en changer l'effet.
+#:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) ;
+#: - `ia.modele` porte le modèle du fournisseur d'IA (INT-09), lui aussi repli du code
+#:   (`services/parametres.py::MODELE_IA_DEFAUT`).
+#:
+#: Dans les deux cas, le seed rend le réglage **visible et modifiable** sans en changer
+#: l'effet. À l'inverse, les **montants par défaut** (ADM-04, §5.4.4) et la **clé API** du
+#: fournisseur d'IA ne sont pas semés : des frais posés ici s'appliqueraient en silence aux
+#: devis dont la transaction ne porte pas la propriété, et ils seraient faux — les montants
+#: sont négociés au cas par cas, et la génération refuse une donnée manquante, elle ne
+#: rattrape pas une donnée inventée.
 #:
 #: Les rendre paramétrables suppose qu'ils **existent** ; sans ce seed, la page Paramètres
 #: afficherait « Aucun paramètre enregistré » sur une base neuve et une valeur ne serait
@@ -75,8 +82,8 @@ def _charger_migration_seed() -> ModuleType:
 #: persisté »). Clés recopiées en littéral : le seed peut tourner hors de l'application, et
 #: `tests/test_seed.py` vérifie qu'elles restent celles de `services/parametres.py`.
 PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
-    ("documents.statut_import_defaut", "brouillon"),
     ("seuil.fraicheur_heures", 24),
+    ("ia.modele", "claude-opus-5"),
 )
 
 

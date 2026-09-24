@@ -277,7 +277,7 @@ def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
     client.put(
         f"/api/v1/etudes/{etude.id}/json",
         headers=entetes_manage,
-        json={"payload": {"synthese": {"description": "Refonte"}}},
+        json={"payload": {"synthese": {"description": "Refonte"}}, "confirmation": True},
     )
 
     corps = _contexte(client, entetes_manage, etude.id).json()

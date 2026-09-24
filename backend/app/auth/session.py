@@ -30,26 +30,19 @@ octet** : la rejouer depuis la session évite toute reconstruction divergente au
 
 from __future__ import annotations
 
-import base64
 import logging
-import os
 import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import lru_cache
 from typing import Any, Final
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from app.core.config import get_settings
+from app.core.chiffrement import Chiffreur, secret_chiffrement
 from app.core.db import SessionLocal
 from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError, unauthenticated
@@ -106,21 +99,22 @@ MARGE_RAFRAICHISSEMENT: Final = timedelta(minutes=5)
 
 #: Contexte HKDF de la clé de chiffrement des jetons : dérivée de `SESSION_SECRET` mais
 #: distincte de la clé de signature du cookie. Changer `SESSION_SECRET` invalide les deux.
+#: **Figés** avec le préfixe : les sessions déjà en base se relisent à ces deux valeurs près.
 _CONTEXTE_CHIFFREMENT: Final = b"eticdocs/sessions_admin/jetons/v1"
 _PREFIXE_CHIFFRE: Final = "v1."
 
-#: Repli **par processus** quand `SESSION_SECRET` est vide — tests en `AUTH_MODE=mock` et export
-#: OpenAPI seulement : `check_startup_configuration` interdit de servir du trafic réel sans lui.
-_SECRET_DE_REPLI: Final = secrets.token_urlsafe(32)
+#: Chiffrement des jetons (`core/chiffrement.py`) — la primitive est partagée avec les
+#: secrets d'intégration des paramètres (NFR-02), le contexte HKDF ne l'est pas.
+_CHIFFREUR: Final = Chiffreur(contexte=_CONTEXTE_CHIFFREMENT, prefixe=_PREFIXE_CHIFFRE)
 
 
 def secret_session() -> str:
-    """Secret de signature du cookie et de dérivation de la clé des jetons (NFR-02).
+    """Secret de signature du cookie, celui-là même dont dérivent les clés de chiffrement.
 
     Vide, il est remplacé par un secret **aléatoire par processus** plutôt que par une chaîne
     vide : les sessions ne survivent pas à un redémarrage, mais elles ne sont pas forgeables.
     """
-    return get_settings().SESSION_SECRET or _SECRET_DE_REPLI
+    return secret_chiffrement()
 
 
 # --------------------------------------------------------------------------------------
@@ -498,26 +492,11 @@ def purger_session(request: Request) -> None:
 # --------------------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=4)
-def _aead(secret: str) -> AESGCM:
-    cle = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_CONTEXTE_CHIFFREMENT)
-    return AESGCM(cle.derive(secret.encode("utf-8")))
-
-
 def _chiffrer(clair: str, *, lie_a: str) -> str:
     """AES-256-GCM, nonce aléatoire. `lie_a` (l'empreinte de la clé de session) est authentifié :
     un chiffré recopié dans la ligne d'une autre session ne se déchiffre pas."""
-    nonce = os.urandom(12)
-    chiffre = _aead(secret_session()).encrypt(nonce, clair.encode("utf-8"), lie_a.encode("ascii"))
-    return _PREFIXE_CHIFFRE + base64.urlsafe_b64encode(nonce + chiffre).decode("ascii")
+    return _CHIFFREUR.chiffrer(clair, lie_a=lie_a)
 
 
 def _dechiffrer(valeur: str, *, lie_a: str) -> str | None:
-    if not valeur.startswith(_PREFIXE_CHIFFRE):
-        return None
-    try:
-        brut = base64.urlsafe_b64decode(valeur[len(_PREFIXE_CHIFFRE) :])
-        clair = _aead(secret_session()).decrypt(brut[:12], brut[12:], lie_a.encode("ascii"))
-    except (InvalidTag, ValueError):
-        return None
-    return clair.decode("utf-8")
+    return _CHIFFREUR.dechiffrer(valeur, lie_a=lie_a)

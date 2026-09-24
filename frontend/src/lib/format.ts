@@ -30,7 +30,8 @@ export function formaterNombre(valeur: number | null | undefined): string {
 
 export function formaterPourcentage(valeur: number | null | undefined): string {
   if (typeof valeur !== "number" || !Number.isFinite(valeur)) return "—";
-  // Les taux du JSON d'étude sont exprimés en fraction (0.05 = 5 %).
+  // Le taux de rétribution du JSON d'étude est exprimé en FRACTION (0,55 = 55 %) —
+  // seul pourcentage qu'il porte encore, les frais étant des montants (§5.4.4).
   return `${(valeur * 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
 }
 

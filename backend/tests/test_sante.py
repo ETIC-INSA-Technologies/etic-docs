@@ -107,7 +107,7 @@ def test_l_import_de_documents_garde_son_plafond_de_25_mo(
         "/api/v1/documents",
         headers=entetes_manage,
         files={"fichier": ("gros.pdf", b"%PDF-" + b"0" * (2 * 1024 * 1024), "application/pdf")},
-        data={"etude_id": "999999", "type_document_id": "1"},
+        data={"etude_id": "999999", "type_document_id": "1", "statut": "brouillon"},
     )
 
     # 404 : l'étude n'existe pas — la requête a donc passé le plafond de taille.

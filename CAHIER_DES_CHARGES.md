@@ -85,7 +85,7 @@ Le Lot 2 couvre :
 2. **Analyse du phasage technique** par Claude : dépôt du PDF, extraction structurée, signalement des manques, contrôle de cohérence avec HubSpot, aperçu et confirmation (§5.6).
 3. **Documents intervenants** : documents rattachés à un intervenant de l'étude, rangés par intervenant sur le Drive, affichés par intervenant sur la carte (§5.3, §6.3, §7.3).
 4. **Génération pré-remplie** des documents d'étude (PC, NDA, CE, CC, BC, avenants) et des documents intervenants (RM, avenants) : copie de template Google Docs/Slides, remplacement de balises, export PDF à la demande (§5.5).
-5. **Paramètres** : taux par défaut, clé API et modèle Claude (§8.4).
+5. **Paramètres** : montants par défaut de frais de gestion et d'éco-participation, clé API et modèle Claude (§8.4).
 6. **Import** avec choix obligatoire du statut (§8.2).
 7. **Synchronisation à l'action** : le JSON est resynchronisé avant chaque action ETIC Docs et sur demande, jamais automatiquement (MET-10).
 
@@ -251,7 +251,7 @@ Chaque étude possède un **JSON d'étude** : document structuré, stocké en JS
 
 | Provenance | Blocs | Mise à jour |
 |---|---|---|
-| **HubSpot** | identité de l'étude, transaction, dates, taux (avec repli sur les paramètres), personnes | Resynchronisation (MET-09) |
+| **HubSpot** | identité de l'étude, transaction (montants, avec repli sur les paramètres), dates, personnes | Resynchronisation (MET-09) |
 | **Phasage technique** analysé par IA (§5.6) | synthèse, phases (avec leurs intervenants), livrables, éléments à fournir par le client | Application d'une analyse confirmée (PHA-06) |
 | **Génération de la proposition commerciale** (GEN-08) | taux de rétribution de chaque intervenant | Confirmation de la fenêtre de rétribution |
 | **Calcul** | prix de phase, totaux, JEH par intervenant | À chaque écriture (MET-06) |
@@ -265,9 +265,8 @@ Chaque étude possède un **JSON d'étude** : document structuré, stocké en JS
 | Bloc | Champs | Provenance |
 |---|---|---|
 | **Étude** | numéro, identifiant de transaction, type de contrat, titre | HubSpot |
-| **Transaction** | montant, montants de frais de gestion et d'éco-participation | HubSpot |
+| **Transaction** | montant, total signé sans frais, montant de frais de gestion, montant d'éco-participation | HubSpot, montants de frais et d'éco-participation sinon paramètres (ADM-04) |
 | **Dates** | date de signature, date de fin de l'étude | HubSpot |
-| **Taux** | taux de frais de gestion, taux d'éco-participation | HubSpot, sinon paramètres (ADM-04) |
 | **Synthèse** | description courte de l'étude ; texte « objectifs de l'étude » ; texte « limites de l'étude » (ces deux textes cadrent le périmètre contractuel) | Phasage |
 | **Phases** (liste) | numéro, titre, description, nombre de JEH, prix unitaire du JEH, **prix de la phase (calculé** = nb JEH × prix unitaire du JEH**)**, date de début, date de fin, **intervenants de la phase** avec, pour chacun, son identifiant de contact HubSpot et **son nombre de JEH sur la phase** | Phasage |
 | **Livrables** (liste — fournis au client) | nom, fonctionnalités, utilisation, ressources, format (champs texte) | Phasage |
@@ -285,7 +284,8 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
   "etude": { "numero": "0421", "hubspot_deal_id": "…", "type_contrat": "CE", "titre": "…" },
   "synthese": { "description": "…", "objectifs": "…", "limites": "…" },
   "dates": { "signature": "2026-09-01", "fin_etude": "2026-12-15" },
-  "taux": { "frais_gestion": 0.05, "eco_participation": 0.01 },
+  "transaction": { "montant": 1805.0, "total_signe_sans_frais": 1800.0,
+                   "montant_frais_gestion": 0.0, "montant_eco_participation": 5.0 },
   "phases": [
     { "numero": 1, "titre": "…", "description": "…", "nb_jeh": 4,
       "prix_jeh": 400.0, "prix_phase": 1600.0,
@@ -319,7 +319,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
 - **MET-17** — **Édition libre par l'administrateur** : un utilisateur `eticdocs.manage` modifie librement tout bloc du JSON depuis l'admin (ADM-05). L'enregistrement est précédé d'une **simple confirmation**, sous la forme d'un élément d'interface léger, et non d'une fenêtre bloquante. Toute édition reste validée par le schéma (MET-07). Les champs calculés sont recalculés (MET-06). Chaque édition est journalisée. En dehors de l'admin, le JSON n'est écrit que par les trois voies prévues : resynchronisation (MET-09), application d'une analyse de phasage (PHA-06), confirmation de la rétribution (GEN-08).
 
   **Contrôle d'incohérence à la confirmation** (2026-09-18) : avant l'enregistrement, le backend vérifie si la modification **créerait une incohérence**. Deux cas sont contrôlés :
-  - un champ de provenance HubSpot qui ne correspondrait plus à la transaction (identité, montants, dates, taux, personnes) ;
+  - un champ de provenance HubSpot qui ne correspondrait plus à la transaction (identité, montants, dates, personnes) ;
   - un bloc de provenance phasage qui échouerait aux contrôles de PHA-04 : intervenant non associé à la transaction, total de JEH, prix total.
 
   Les incohérences prévues sont **annoncées dans l'élément de confirmation**. L'administrateur **peut confirmer malgré tout**. La modification est alors enregistrée et chaque incohérence créée rejoint les **incohérences de l'étude** (§5.1.1) : elle est listée dans l'admin, signalée sur la carte, et levée automatiquement quand sa cause disparaît, par exemple quand une resynchronisation réécrit le bloc corrigé.
@@ -338,7 +338,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
 - **MET-09** — Le socle expose une opération de **resynchronisation** du JSON avec HubSpot (données de la transaction, contacts et associations concernés), déclenchable depuis la carte (HUB-04) et l'admin (ADM-05). Elle ne modifie que les blocs de provenance HubSpot (§5.4). *CA : après resynchronisation, les données issues de HubSpot et les métadonnées de fraîcheur sont à jour, les blocs issus du phasage et les taux de rétribution sont inchangés ; l'opération est journalisée (NFR-04).*
 - **MET-10** — **Synchronisation à l'action** (amendée le 2026-09-18) : **avant toute action ETIC Docs** qui lit ou écrit le JSON — génération d'un document, lancement, revérification ou application d'une analyse de phasage, confirmation de la rétribution —, le JSON est **resynchronisé** avec HubSpot. Si HubSpot est indisponible ou si l'étude est incohérente avec sa transaction (§5.1.1), l'action est **refusée** avec une erreur explicite, sans écriture. *CA : une génération sur une transaction modifiée dans HubSpot produit un document à jour ; HubSpot simulé indisponible → action refusée, aucune écriture ; étude incohérente → action refusée.*
 - **Tranché** (§15.7, 2026-09-18) — au Lot 2, le JSON n'est synchronisé **que** lors d'une action ETIC Docs (MET-10) et par le bouton « Rafraîchir la synchro » (HUB-04, ADM-05) ; aucune synchronisation périodique ni déclenchée par HubSpot. La synchronisation automatique, complète ou partielle, est étudiée au Lot 3 (§3.4).
-- **Tranché** (§15.8, 2026-09-18) — les taux de frais de gestion et d'éco-participation proviennent de la transaction HubSpot ; quand la propriété est vide, la valeur par défaut réglée dans les **paramètres** (ADM-04) s'applique.
+- **Tranché** (§15.8, 2026-09-18, **amendé le 2026-09-23**) — les frais de gestion et l'éco-participation sont des **montants négociés au cas par cas**, jamais des taux : le portail ne porte que des montants (« 200 € de frais », « 5 € d'éco-participation »), et les pourcentages qu'ils représentent varient d'une étude à l'autre sans règle. Le JSON reprend donc les **montants** de la transaction HubSpot ; quand la propriété est vide, le **montant par défaut** réglé dans les **paramètres** (ADM-04) s'applique. *Justification : ETIC Docs reflète la façon dont l'équipe commerciale travaille ; un taux calculé à partir du montant n'aurait aucun sens métier et divergerait à chaque étude.*
 
 #### 5.4.5 Personnes
 
@@ -378,7 +378,7 @@ Une analyse de phasage concerne une étude de type **CE** ou **BC** ; une CC, sa
 - **PHA-04** — **Cohérence avec HubSpot — bloquante.** Un résultat complet est confronté à HubSpot, après resynchronisation (MET-10) :
   - chaque intervenant cité est **rapproché par prénom et nom** d'un contact associé à la transaction avec le libellé « Intervenant.e » ; un nom sans contact correspondant, ou correspondant à plusieurs contacts, est un écart ;
   - la somme des JEH des phases doit égaler le nombre de JEH de la transaction quand il est renseigné ;
-  - le prix total doit égaler le montant de la transaction quand il est renseigné, à l'arrondi près.
+  - le prix total doit égaler le **total signé sans frais** de la transaction quand il est renseigné (décision du 2026-09-23) : c'est la propriété qui porte le prix des phases, quand le **montant** de la transaction y ajoute les frais de gestion et l'éco-participation. L'écart admis couvre l'**arrondi du prix du JEH** — un prix unitaire arrondi à l'euro décale le total d'autant de fois qu'il y a de JEH.
 
   Tout écart met l'analyse **en attente** : rien n'est appliqué, le résultat est **conservé**. *CA : phasage citant un intervenant non associé → analyse en attente avec l'écart nommé ; total de JEH différent → en attente ; aucun cas n'écrit dans le JSON.*
 - **PHA-05** — **Sortie de l'attente, sans perdre le travail fait.** Une analyse `incomplete` ou `en_attente` propose trois issues à l'utilisateur `eticdocs.write` :
@@ -494,11 +494,11 @@ L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticd
 ### 8.4 Paramètres
 
 - **ADM-04** — Page de **paramètres** applicatifs, extensible au fil du développement. Le Lot 2 y ajoute, avec un libellé et une validation propres :
-  - les **taux par défaut** de frais de gestion et d'éco-participation (entre 0 et 100 %), appliqués quand la transaction ne les porte pas (§5.4.4) ;
+  - les **montants par défaut** de frais de gestion et d'éco-participation (en euros, positifs ou nuls), appliqués quand la transaction ne les porte pas (§5.4.4) ;
   - la **clé API Claude**, en **écriture seule** : une fois enregistrée, elle n'est plus jamais renvoyée en clair ; le champ affiche ses **premiers caractères suivis de points** ;
   - le **modèle Claude** utilisé pour l'analyse du phasage.
 
-  *CA : la page permet de modifier chaque paramètre, relu après redémarrage de l'application ; un taux hors bornes est refusé ; après enregistrement de la clé, ni l'API ni l'écran ni le journal d'audit ne la restituent en clair.*
+  *CA : la page permet de modifier chaque paramètre, relu après redémarrage de l'application ; un montant négatif est refusé ; après enregistrement de la clé, ni l'API ni l'écran ni le journal d'audit ne la restituent en clair.*
 
 ### 8.5 JSON d'étude
 
@@ -651,7 +651,7 @@ Le Lot 2 est accepté quand : (1) chaque exigence nouvelle ou amendée au Lot 2 
 
 ### 13.4 Scénario de recette bout-en-bout — Lot 2
 
-1. Dans l'admin, un utilisateur `manage` règle les taux par défaut et la clé API Claude ; l'écran n'affiche ensuite que les premiers caractères de la clé (ADM-04, NFR-02).
+1. Dans l'admin, un utilisateur `manage` règle les montants par défaut et la clé API Claude ; l'écran n'affiche ensuite que les premiers caractères de la clé (ADM-04, NFR-02).
 2. Sur une transaction CE de test, un utilisateur `write` ouvre la page de dépôt depuis la carte et dépose un phasage qui cite un intervenant non associé à la transaction : l'analyse passe en attente avec l'écart nommé (AUTH-09, PHA-01 à PHA-04).
 3. Il associe le contact dans HubSpot puis « revérifie » : l'analyse passe à « prête » sans nouvel appel à l'IA (PHA-05).
 4. Il consulte l'aperçu et confirme : le JSON porte les phases, livrables, objectifs, limites et JEH par intervenant ; « Rafraîchir la synchro » ne les modifie pas (PHA-06, MET-09).
@@ -692,7 +692,7 @@ Toutes les questions ouvertes à ce jour sont tranchées ; les décisions figure
 | 15.5 | ~~**Répartition champ par champ** du JSON d'étude entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs (§5.4.4)~~ — **tranchée** (2026-09-18) | Aucune saisie manuelle dans le flux courant, édition libre par un administrateur (MET-17). HubSpot, qui fait foi et se corrige à la source : bloc Personnes, identité de l'étude, montants, dates et taux (repli sur les paramètres). Phasage technique analysé par IA : synthèse, phases et leurs intervenants, livrables, éléments client. Génération de la PC : taux de rétribution. Voir §5.4. |
 | 15.6 | ~~Procédure de **création d'une étude** et de rattachement à sa transaction (§5.1)~~ — **tranchée** (2026-09-13) | Création depuis la carte par un `write` et depuis l'admin par un `manage` ; trois types de contrat (CE, CC, BC) lus dans `type_de_contrat` ; identifiant à 5 chiffres ou plus pour un BC ; création automatique de la CC d'un BC ; incohérences listées et signalées, corrigées uniquement dans HubSpot. Création automatique : Lot 3. Voir §5.1.1. |
 | 15.7 | ~~**Resynchronisation automatique** périodique du JSON, en complément de l'action manuelle (§5.4.4)~~ — **tranchée** (2026-09-18) | Aucune au Lot 2 : synchronisation à l'action (MET-10) et manuelle. Synchronisation automatique étudiée au Lot 3. |
-| 15.8 | ~~Valeurs par défaut des **taux** (frais de gestion, éco-participation) et leur lieu de configuration~~ — **tranchée** (2026-09-18) | Page Paramètres (ADM-04) ; la valeur de la transaction HubSpot prime, le paramètre s'applique quand elle est vide. |
+| 15.8 | ~~Valeurs par défaut des frais de gestion et de l'éco-participation et leur lieu de configuration~~ — **tranchée** (2026-09-18), **amendée** (2026-09-23) | Page Paramètres (ADM-04) ; ce sont des **montants**, pas des taux (§5.4.4). La valeur de la transaction HubSpot prime, le paramètre s'applique quand elle est vide. |
 | 15.9 | ~~Politique de **rétention et d'archivage** des études clôturées et de leurs documents~~ — **tranchée** (2026-09-18) | Conservation illimitée, sans archivage (§9.4). |
 | 15.10 | ~~Objectifs de **performance** chiffrés~~ — **tranchée** (2026-09-18) | Seuils simples : carte < 3 s, génération < 60 s, analyse de phasage < 120 s (NFR-10). |
  

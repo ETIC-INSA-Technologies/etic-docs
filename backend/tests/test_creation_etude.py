@@ -80,7 +80,9 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
         "type_contrat": "CE",
         "titre": "Audit",
     }
-    assert json_etude["payload"]["personnes"]["intervenants"] == [{"hubspot_contact_id": "C-1"}]
+    assert json_etude["payload"]["personnes"]["intervenants"] == [
+        {"hubspot_contact_id": "C-1", "taux_retribution": None}
+    ]
 
 
 def test_la_creation_est_journalisee(client, entetes_manage, transaction_hubspot, db: Session):

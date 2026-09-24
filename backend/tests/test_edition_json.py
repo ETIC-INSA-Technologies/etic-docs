@@ -1,0 +1,570 @@
+"""Édition libre du JSON d'étude et contrôle d'incohérence — MET-17, ADM-05 (§5.4.3, §8.5).
+
+Les critères d'acceptation de MET-17, un par test :
+
+- un administrateur corrige un livrable, confirme, et la correction est persistée et journalisée ;
+- sans confirmation, rien n'est enregistré ;
+- une édition invalide est rejetée avec un message explicite — **avant** la confirmation ;
+- un utilisateur `read` ou `write` reçoit 403 sur la route d'édition ;
+- un montant modifié à une valeur différente de la transaction est annoncé comme incohérence
+  avant confirmation, puis figure dans la liste des incohérences de l'admin et sur la carte ;
+- une resynchronisation ultérieure réécrit les blocs HubSpot corrigés, **et eux seuls**, et lève
+  l'incohérence.
+
+La transaction de référence porte un montant et des dates : c'est elle qui rend une correction
+divergente. Un JSON vide lui est donc déjà divergent — les tests qui ne portent pas sur la
+divergence partent d'une transaction vide (`_transaction_vide`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+from starlette.testclient import TestClient
+
+from tests.aides import erreur, evenements_audit
+from tests.conftest import CHEMIN_CARTE_CONTEXTE
+
+#: Propriétés de la transaction de référence — montant, total signé sans frais, frais et dates
+#: renseignés. `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`, comme
+#: sur le portail : c'est le **total signé sans frais** qui porte le prix des phases (§5.6).
+TRANSACTION = {
+    "amount": "13790",
+    "total_signe_sans_frais": "12300",
+    "frais_de_gestion": "1360",
+    "eco_participation": "130",
+    "date_signature": "2026-01-07",
+    "date_de_fin": "2026-04-29",
+}
+
+CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
+
+
+def _simuler(client: TestClient, entetes: dict[str, str], etude_id: int, payload: dict[str, Any]):
+    return client.post(
+        f"/api/v1/etudes/{etude_id}/json/simulation", json={"payload": payload}, headers=entetes
+    )
+
+
+def _editer(
+    client: TestClient,
+    entetes: dict[str, str],
+    etude_id: int,
+    payload: dict[str, Any],
+    *,
+    confirmation: bool = True,
+):
+    return client.put(
+        f"/api/v1/etudes/{etude_id}/json",
+        json={"payload": payload, "confirmation": confirmation},
+        headers=entetes,
+    )
+
+
+@pytest.fixture
+def etude_synchronisee(client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot):
+    """Étude dont le JSON vient d'être resynchronisé depuis `TRANSACTION` et `CONTACTS`."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes=TRANSACTION)
+    contacts_hubspot(CONTACTS)
+    reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+    assert reponse.status_code == 200, reponse.text
+    return etude
+
+
+@pytest.fixture
+def _transaction_vide(transaction_hubspot, contacts_hubspot) -> None:
+    """Transaction sans montant ni date, sans contact : cohérente avec un JSON vide."""
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot()
+
+
+def _ouvertes(client, entetes_manage, etude_id: int) -> list[dict[str, Any]]:
+    reponse = client.get(f"/api/v1/incoherences?etude={etude_id}", headers=entetes_manage)
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()["items"]
+
+
+# --- Édition confirmée, persistée et journalisée ------------------------------------------
+
+
+@pytest.mark.usefixtures("_transaction_vide")
+def test_met17_une_correction_confirmee_est_persistee_et_journalisee(
+    client, entetes_manage, make_etude, db: Session
+) -> None:
+    """CA : « un administrateur corrige un livrable, confirme, et la correction est persistée
+    et journalisée »."""
+    etude = make_etude()
+
+    reponse = _editer(
+        client, entetes_manage, etude.id, {"livrables": [{"nom": "Maquettes corrigées"}]}
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["payload"]["livrables"][0]["nom"] == "Maquettes corrigées"
+    relecture = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert relecture["payload"]["livrables"][0]["nom"] == "Maquettes corrigées"
+    (entree,) = evenements_audit(db, action="json.edition")
+    assert entree.acteur_id == "membre-gestionnaire"
+    assert entree.details["nb_livrables"] == 1
+
+
+@pytest.mark.usefixtures("_transaction_vide")
+def test_met17_sans_confirmation_rien_n_est_enregistre(
+    client, entetes_manage, make_etude, db: Session
+) -> None:
+    """CA : « sans confirmation, rien n'est enregistré »."""
+    etude = make_etude()
+
+    reponse = _editer(
+        client,
+        entetes_manage,
+        etude.id,
+        {"synthese": {"description": "Refonte"}},
+        confirmation=False,
+    )
+
+    assert reponse.status_code == 422
+    corps = erreur(reponse)
+    assert corps["details"]["errors"][0]["loc"] == ["body", "confirmation"]
+    assert corps["details"]["errors"][0]["type"] == "confirmation_requise"
+    assert client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).status_code == 404
+    assert list(evenements_audit(db)) == []
+
+
+def test_met17_un_refus_de_confirmation_n_appelle_pas_hubspot(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+) -> None:
+    """Le refus précède toute lecture : une confirmation manquante ne coûte pas un appel au CRM."""
+    etude = make_etude()
+    route = transaction_hubspot(proprietes=TRANSACTION)
+    contacts_hubspot(CONTACTS)
+
+    reponse = _editer(client, entetes_manage, etude.id, {}, confirmation=False)
+
+    assert reponse.status_code == 422
+    assert not route.called
+
+
+@pytest.mark.usefixtures("_transaction_vide")
+@pytest.mark.parametrize(
+    ("cas", "payload"),
+    [
+        ("phase-sans-titre", {"phases": [{"numero": 1, "nb_jeh": 1}]}),
+        ("cle-inconnue", {"cle_inventee": 1}),
+        (
+            "intervenant-de-phase-sans-jeh",
+            {
+                "phases": [
+                    {
+                        "numero": 1,
+                        "titre": "P",
+                        "nb_jeh": 1,
+                        "intervenants": [{"hubspot_contact_id": "C"}],
+                    }
+                ]
+            },
+        ),
+    ],
+)
+def test_met17_une_edition_invalide_est_rejetee_avant_et_apres_confirmation(
+    client, entetes_manage, make_etude, cas: str, payload: dict[str, Any]
+) -> None:
+    """CA : « une édition invalide est rejetée avec un message explicite ».
+
+    Le même rejet, au même code, que la simulation soit appelée ou non : une saisie invalide est
+    refusée **avant** la confirmation, jamais après.
+    """
+    etude = make_etude()
+
+    simulation = _simuler(client, entetes_manage, etude.id, payload)
+    ecriture = _editer(client, entetes_manage, etude.id, payload)
+
+    assert simulation.status_code == 422, f"{cas} : {simulation.text}"
+    assert ecriture.status_code == 422, f"{cas} : {ecriture.text}"
+    assert erreur(simulation)["code"] == "json_schema_invalid"
+    assert erreur(simulation)["details"]["erreurs"]
+    assert erreur(ecriture)["code"] == "json_schema_invalid"
+
+
+@pytest.mark.parametrize("nom_entetes", ["entetes_read", "entetes_write"])
+def test_met17_read_et_write_recoivent_403_sur_l_edition(
+    client, make_etude, request: pytest.FixtureRequest, nom_entetes: str
+) -> None:
+    """CA : « un utilisateur `read` ou `write` reçoit 403 sur la route d'édition »."""
+    etude = make_etude()
+    en_tetes = request.getfixturevalue(nom_entetes)
+
+    edition = _editer(client, en_tetes, etude.id, {})
+    simulation = _simuler(client, en_tetes, etude.id, {})
+
+    assert edition.status_code == 403
+    assert simulation.status_code == 403
+    assert erreur(edition)["code"] == "forbidden"
+
+
+# --- Contrôle d'incohérence : annonce, consignation, levée ---------------------------------
+
+
+def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
+    client, entetes_manage, etude_synchronisee, db: Session
+) -> None:
+    """CA : « un montant modifié à une valeur différente de la transaction est annoncé comme
+    incohérence avant confirmation, puis, une fois la modification confirmée, figure dans la
+    liste des incohérences de l'admin » — et une resynchronisation la lève."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {**lu, "transaction": {**lu["transaction"], "montant": 9000.0}}
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+    assert annonce.status_code == 200, annonce.text
+    prevues = annonce.json()["incoherences_prevues"]
+    assert [p["nature"] for p in prevues] == ["json_divergent"]
+    assert prevues[0]["details"]["champs"] == ["transaction.montant"]
+    assert prevues[0]["message"]
+    assert annonce.json()["sources_indisponibles"] == []
+    # Rien n'est écrit par une simulation : ni incohérence, ni JSON, ni journal.
+    assert _ouvertes(client, entetes_manage, etude.id) == []
+
+    assert _editer(client, entetes_manage, etude.id, corrige).status_code == 200
+    ouvertes = _ouvertes(client, entetes_manage, etude.id)
+    assert [inc["nature"] for inc in ouvertes] == ["json_divergent"]
+    assert ouvertes[0]["etude_numero"] == "0421"
+    assert "0421" in ouvertes[0]["message"]
+
+    reprise = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+
+    assert reprise.status_code == 200, reprise.text
+    assert reprise.json()["payload"]["transaction"]["montant"] == 13790.0
+    assert _ouvertes(client, entetes_manage, etude.id) == []
+    assert {e.action for e in evenements_audit(db)} >= {
+        "incoherence.detection",
+        "incoherence.levee",
+    }
+
+
+def test_met17_une_incoherence_creee_est_signalee_sur_la_carte(
+    client,
+    entetes_manage,
+    entetes_read,
+    etude_synchronisee,
+    requete_carte,
+    liaison_carte,
+) -> None:
+    """CA : l'incohérence créée « figure dans la liste des incohérences de l'admin **et sur la
+    carte** » — la carte la sert avec son libellé et son message."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {**lu, "dates": {**lu["dates"], "signature": "2026-02-02"}}
+    assert _editer(client, entetes_manage, etude.id, corrige).status_code == 200
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    incoherences_carte = reponse.json()["incoherences"]
+    assert [inc["nature_libelle"] for inc in incoherences_carte] == [
+        "JSON d'étude corrigé, divergent de HubSpot"
+    ]
+    assert "date de signature" in incoherences_carte[0]["message"]
+
+
+def test_met17_corriger_la_correction_leve_l_incoherence_sans_resynchronisation(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """L'incohérence est **portée par la donnée**, pas par un drapeau posé une fois : remettre
+    la valeur de HubSpot la lève à l'écriture suivante, sans resynchroniser."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    assert _editer(
+        client, entetes_manage, etude.id, {**lu, "transaction": {**lu["transaction"], "montant": 1}}
+    ).status_code == 200
+    assert len(_ouvertes(client, entetes_manage, etude.id)) == 1
+
+    assert _editer(client, entetes_manage, etude.id, lu).status_code == 200
+
+    assert _ouvertes(client, entetes_manage, etude.id) == []
+
+
+def test_met17_une_personne_ajoutee_a_la_main_diverge_de_la_transaction(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """Le bloc Personnes est comparé sur les identifiants de contact : un intervenant que la
+    transaction n'associe pas est une divergence."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {
+        **lu,
+        "personnes": {
+            **lu["personnes"],
+            "intervenants": [*lu["personnes"]["intervenants"], {"hubspot_contact_id": "C-99"}],
+        },
+    }
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+
+    assert [p["details"]["champs"] for p in annonce.json()["incoherences_prevues"]] == [
+        ["personnes.intervenants"]
+    ]
+
+
+def test_met09_un_taux_de_retribution_n_est_pas_une_divergence(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """Le taux de rétribution vient de la génération (GEN-08), pas de HubSpot : le compter comme
+    une divergence ouvrirait une incohérence à chaque rétribution confirmée. La
+    resynchronisation le **conserve** (critère d'acceptation de MET-09)."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {
+        **lu,
+        "personnes": {
+            **lu["personnes"],
+            "intervenants": [{"hubspot_contact_id": "C-2", "taux_retribution": 0.55}],
+        },
+    }
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+    assert annonce.json()["incoherences_prevues"] == []
+    assert _editer(client, entetes_manage, etude.id, corrige).status_code == 200
+
+    reprise = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+
+    assert reprise.json()["payload"]["personnes"]["intervenants"] == [
+        {"hubspot_contact_id": "C-2", "taux_retribution": 0.55}
+    ]
+    assert _ouvertes(client, entetes_manage, etude.id) == []
+
+
+# --- Contrôles de cohérence du phasage (§5.6) ----------------------------------------------
+
+
+def test_met17_un_intervenant_de_phase_non_associe_est_une_incoherence_de_phasage(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """§5.6 : « un intervenant non associé à la transaction » — contrôlé sur les blocs déjà
+    appliqués, en attendant l'analyse de phasage elle-même."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {
+        **lu,
+        "phases": [
+            {
+                "numero": 1,
+                "titre": "Cadrage",
+                "nb_jeh": 30,
+                "prix_jeh": 410.0,
+                "intervenants": [{"hubspot_contact_id": "INCONNU", "nb_jeh": 30}],
+            }
+        ],
+    }
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+
+    prevues = annonce.json()["incoherences_prevues"]
+    assert "phasage_incoherent" in [p["nature"] for p in prevues]
+    phasage = next(p for p in prevues if p["nature"] == "phasage_incoherent")
+    assert "intervenant_non_associe" in phasage["details"]["controles"]
+
+
+def test_met17_un_prix_total_different_du_total_signe_est_une_incoherence_de_phasage(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """§5.6 : « le prix total doit égaler le **total signé sans frais** de la transaction quand
+    il est renseigné » (décision du 2026-09-23). La comparaison ne porte pas sur le montant,
+    qui ajoute au prix des phases les frais de gestion et l'éco-participation."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {
+        **lu,
+        "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 400.0}],
+    }
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+
+    phasage = next(
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+    )
+    assert phasage["details"]["controles"] == ["prix_total"]
+
+
+def test_un_prix_total_egal_au_montant_mais_pas_au_total_signe_est_incoherent(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """Le contrôle vise `total_signe_sans_frais`, pas `amount` : des phases qui totaliseraient
+    le montant **frais compris** ne valent pas le prix signé des phases."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    corrige = {
+        **lu,
+        "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 10, "prix_jeh": 1379.0}],
+    }
+
+    annonce = _simuler(client, entetes_manage, etude.id, corrige)
+
+    phasage = next(
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+    )
+    assert "prix_total" in phasage["details"]["controles"]
+
+
+# La tolérance du contrôle de prix couvre l'**arrondi du prix unitaire du JEH** : elle vaut un
+# euro par JEH (§5.6). Relevé du portail : transaction 1779, 4 JEH à 338 € = 1352 € calculés
+# contre 1350 € signés.
+
+
+@pytest.mark.parametrize(
+    ("prix_jeh", "attendu"),
+    [(338.0, False), (339.5, True)],
+    ids=["ecart_d_arrondi_tolere", "ecart_trop_grand_signale"],
+)
+def test_la_tolerance_du_prix_total_vaut_un_euro_par_jeh(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, prix_jeh, attendu
+) -> None:
+    """4 JEH tolèrent 4 € d'écart : 1352 € passent contre 1350 € signés, 1358 € non."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1350"})
+    contacts_hubspot()
+
+    annonce = _simuler(
+        client,
+        entetes_manage,
+        etude.id,
+        {"phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": prix_jeh}]},
+    )
+
+    controles = [
+        controle
+        for p in annonce.json()["incoherences_prevues"]
+        if p["nature"] == "phasage_incoherent"
+        for controle in p["details"]["controles"]
+    ]
+    assert ("prix_total" in controles) is attendu
+
+
+@pytest.mark.parametrize(
+    ("total_signe", "attendu"),
+    [("1", False), ("1.5", True)],
+    ids=["un_euro_tolere", "au_dela_signale"],
+)
+def test_sans_jeh_la_tolerance_du_prix_total_reste_d_un_euro(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, total_signe, attendu
+) -> None:
+    """Une étude dont les phases ne portent aucun JEH garde un euro de tolérance : sans ce
+    plancher, un centime d'arrondi ouvrirait une incohérence."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": total_signe})
+    contacts_hubspot()
+
+    annonce = _simuler(
+        client,
+        entetes_manage,
+        etude.id,
+        {"phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 0, "prix_jeh": 0.0}]},
+    )
+
+    controles = [
+        controle
+        for p in annonce.json()["incoherences_prevues"]
+        if p["nature"] == "phasage_incoherent"
+        for controle in p["details"]["controles"]
+    ]
+    assert ("prix_total" in controles) is attendu
+
+
+def test_une_etude_sans_phase_n_est_jamais_incoherente_avec_son_phasage(
+    client, entetes_manage, etude_synchronisee
+) -> None:
+    """Sans phase, aucun contrôle : une étude qui n'a pas encore reçu d'analyse ne doit pas se
+    signaler incohérente à chaque resynchronisation."""
+    etude = etude_synchronisee
+
+    ouvertes = _ouvertes(client, entetes_manage, etude.id)
+
+    assert ouvertes == []
+
+
+def test_un_total_de_jeh_different_de_la_transaction_est_une_incoherence_de_phasage(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+) -> None:
+    """§5.6 : « la somme des JEH des phases doit égaler le nombre de JEH de la transaction »."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "", "nombre_de_jeh": "10"})
+    contacts_hubspot()
+
+    annonce = _simuler(
+        client,
+        entetes_manage,
+        etude.id,
+        {"phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 400.0}]},
+    )
+
+    phasage = next(
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+    )
+    assert phasage["details"]["controles"] == ["total_jeh"]
+
+
+# --- HubSpot indisponible : l'édition reste possible ---------------------------------------
+
+
+def test_met17_hubspot_indisponible_ne_bloque_pas_une_correction(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
+) -> None:
+    """Corriger le JSON est précisément ce qu'on veut pouvoir faire quand le CRM est en panne.
+
+    Le contrôle est alors **sauté** : rien n'est ouvert, rien n'est levé — « je ne sais pas » ne
+    vaut ni « c'est cohérent » ni « c'est incohérent ».
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(statut_http=500)
+    contacts_hubspot(statut_http=500)
+
+    simulation = _simuler(client, entetes_manage, etude.id, {"transaction": {"montant": 1.0}})
+    ecriture = _editer(client, entetes_manage, etude.id, {"transaction": {"montant": 1.0}})
+
+    assert simulation.status_code == 200, simulation.text
+    assert simulation.json()["sources_indisponibles"] == ["hubspot"]
+    assert simulation.json()["incoherences_prevues"] == []
+    assert ecriture.status_code == 200, ecriture.text
+    assert ecriture.json()["payload"]["transaction"]["montant"] == 1.0
+    assert _ouvertes(client, entetes_manage, etude.id) == []
+    (entree,) = evenements_audit(db, action="json.edition")
+    assert entree.details["coherence_verifiee"] is False
+
+
+@pytest.mark.usefixtures("_transaction_vide")
+def test_met06_la_simulation_rend_les_champs_calcules_qu_elle_produirait(
+    client, entetes_manage, make_etude, db: Session
+) -> None:
+    """MET-06 : l'admin lit dans la simulation les champs calculés qu'il obtiendra — sans que
+    la simulation écrive quoi que ce soit."""
+    etude = make_etude()
+
+    reponse = _simuler(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 4,
+                    "prix_jeh": 400.0,
+                    "prix_phase": 1.0,
+                    "intervenants": [{"hubspot_contact_id": "C-2", "nb_jeh": 4}],
+                }
+            ]
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    payload = reponse.json()["payload"]
+    assert payload["totaux"]["prix_total"] == 1600.0
+    assert payload["totaux"]["jeh_par_intervenant"] == [{"hubspot_contact_id": "C-2", "nb_jeh": 4}]
+    assert client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).status_code == 404
+    assert list(evenements_audit(db)) == []
