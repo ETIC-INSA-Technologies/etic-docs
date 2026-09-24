@@ -21,16 +21,26 @@ relations des documents se chargent en base à la lecture).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.deps import Principal, get_principal_carte
+from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.core import chronometrage, libelles
-from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
+from app.core.constants import (
+    FAMILLE_AUTRE,
+    FAMILLE_COMMERCIAL,
+    FAMILLE_CONTRACTUEL,
+    FAMILLE_INTERVENANT,
+    FAMILLE_TRESORERIE,
+    FAMILLES_DOCUMENT,
+    PERMISSION_MANAGE,
+    PERMISSION_READ,
+    PERMISSION_WRITE,
+)
 from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
@@ -44,7 +54,6 @@ from app.schemas.carte import (
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
-    JsonEtudeCarteOut,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
 from app.services import (
@@ -59,6 +68,11 @@ from app.services import (
 router = APIRouter(prefix="/carte", tags=["carte"])
 
 Carte = Annotated[Principal, Depends(get_principal_carte)]
+#: Principal d'une **action** de la carte : même garde, plus l'anti-rejeu (NFR-09). Toute
+#: route d'écriture de ce routeur l'emploie — celles du Lot 2 (génération, phasage,
+#: rétribution) comme celles d'aujourd'hui ; un contrôle structurel le vérifie
+#: (`tests/test_auth_carte_signature.py`). Les lectures gardent `Carte`.
+CarteAction = Annotated[Principal, Depends(get_principal_carte_action)]
 DealId = Annotated[IdentifiantTransaction, Query(description="Transaction HubSpot.")]
 
 MESSAGE_SANS_ETUDE = "Aucune étude ETIC Docs n'est encore rattachée à cette transaction."
@@ -100,19 +114,19 @@ def _etude_de(db: Session, hubspot_deal_id: str) -> Etude:
 # --- Contexte servi à la carte --------------------------------------------------------------
 
 
-def _intervenants(payload: Any) -> list[IntervenantCarteOut]:
-    """Intervenants lisibles du payload **tel qu'il est stocké**, sans revalidation.
+def _identifiants_intervenants(payload: Any) -> list[str]:
+    """Identifiants de contact du bloc Personnes, **tels qu'ils sont stockés**, sans revalidation.
 
-    Un payload non conforme ne fait pas échouer la carte (voir `JsonEtudeCarteOut`) : chaque
-    entrée est lue défensivement, et celle qui ne porte pas d'identifiant de contact lisible est
-    écartée plutôt qu'affichée sous un nom inventé.
+    Un payload non conforme ne fait pas échouer la carte (voir `CarteContexteOut.intervenants`) :
+    chaque entrée est lue défensivement, et celle qui ne porte pas d'identifiant de contact
+    lisible est écartée plutôt qu'affichée sous un nom inventé.
     """
     personnes = payload.get("personnes") if isinstance(payload, dict) else None
     liste = personnes.get("intervenants") if isinstance(personnes, dict) else None
     if not isinstance(liste, list):
         return []
     return [
-        IntervenantCarteOut(hubspot_contact_id=personne["hubspot_contact_id"])
+        personne["hubspot_contact_id"]
         for personne in liste
         if isinstance(personne, dict)
         and isinstance(personne.get("hubspot_contact_id"), str)
@@ -120,15 +134,67 @@ def _intervenants(payload: Any) -> list[IntervenantCarteOut]:
     ]
 
 
-def _json_etude_out(ligne: EtudeJson) -> JsonEtudeCarteOut:
-    return JsonEtudeCarteOut(
-        fraicheur=FraicheurCarteOut(
-            sync_at=en_utc(ligne.sync_at),
-            sync_source_libelle=libelles.libelle(
-                libelles.SOURCES_SYNCHRONISATION, ligne.sync_source
-            ),
-        ),
-        intervenants=_intervenants(ligne.payload),
+def _jeh_par_intervenant(payload: Any) -> dict[str, int]:
+    """JEH calculés par intervenant (`totaux.jeh_par_intervenant`, MET-06), lus défensivement.
+
+    Relu du payload plutôt que recalculé : `schemas/etude_json` reconstruit ce bloc à chaque
+    validation, et le refaire ici en ferait une seconde définition du même calcul.
+
+    Un intervenant absent de ce bloc n'a **pas** de JEH connus — l'analyse du phasage ne l'a pas
+    encore renseigné, ou aucune phase ne le cite : il est absent du résultat, et la carte
+    n'affiche rien. Un `0` se lirait comme une répartition connue et nulle.
+    """
+    totaux = payload.get("totaux") if isinstance(payload, dict) else None
+    liste = totaux.get("jeh_par_intervenant") if isinstance(totaux, dict) else None
+    if not isinstance(liste, list):
+        return {}
+    return {
+        entree["hubspot_contact_id"]: entree["nb_jeh"]
+        for entree in liste
+        if isinstance(entree, dict)
+        and isinstance(entree.get("hubspot_contact_id"), str)
+        and entree["hubspot_contact_id"]
+        # `bool` est un `int` : `True` passerait pour un nombre de JEH.
+        and isinstance(entree.get("nb_jeh"), int)
+        and not isinstance(entree["nb_jeh"], bool)
+    }
+
+
+def _intervenants_out(
+    payload: Any, documents_intervenant: Sequence[Document]
+) -> list[IntervenantCarteOut]:
+    """Section « Gestion intervenants » (HUB-03) : les personnes, leurs JEH, leurs documents.
+
+    Le rapprochement est fait ici, une fois : la carte reçoit chaque intervenant avec ce qu'elle
+    affiche sous lui (MET-16) et n'a aucune liste à recouper.
+
+    L'ordre est celui du JSON d'étude ; viennent ensuite les contacts qu'un document intervenant
+    désigne sans figurer (ou sans figurer encore) dans le bloc Personnes — un intervenant
+    dissocié de la transaction depuis l'import de son RM. Les masquer ferait disparaître de la
+    carte un document pourtant référencé.
+    """
+    jeh = _jeh_par_intervenant(payload)
+    par_contact: dict[str, list[DocumentCarteOut]] = {}
+    for ligne in documents_intervenant:
+        # MET-16 : un document de cette famille désigne un intervenant. La base ne peut pas
+        # l'imposer (`models/document.py`) ; un document qui n'en désigne aucun n'est affichable
+        # sous personne, et `_documents_out` le fait compter comme écarté.
+        if ligne.hubspot_contact_id:
+            par_contact.setdefault(ligne.hubspot_contact_id, []).append(_document_out(ligne))
+    return [
+        IntervenantCarteOut(
+            hubspot_contact_id=contact,
+            nb_jeh=jeh.get(contact),
+            documents=par_contact.get(contact, []),
+        )
+        for contact in dict.fromkeys([*_identifiants_intervenants(payload), *par_contact])
+    ]
+
+
+def _fraicheur_out(ligne: EtudeJson) -> FraicheurCarteOut:
+    return FraicheurCarteOut(
+        sync_at=en_utc(ligne.sync_at),
+        sync_source_libelle=libelles.libelle(libelles.SOURCES_SYNCHRONISATION, ligne.sync_source),
     )
 
 
@@ -142,38 +208,68 @@ def _document_out(document: Document) -> DocumentCarteOut:
     )
 
 
-def _documents_out(db: Session, etude: Etude) -> CarteDocumentsOut:
-    """Documents de l'étude répartis par famille (HUB-01, HUB-02).
+def _par_famille(lignes: Sequence[Document]) -> dict[str, list[Document]]:
+    """Documents lus, rangés par famille du référentiel des types (`DATABASE.md` §4.3).
+
+    Les cinq familles sont toujours présentes, fût-ce vides : la répartition qui suit n'a pas à
+    savoir laquelle a des documents. Un `CHECK` de la base ferme le domaine de `famille`.
+    """
+    par_famille: dict[str, list[Document]] = {famille: [] for famille in FAMILLES_DOCUMENT}
+    for ligne in lignes:
+        par_famille[ligne.type_document.famille].append(ligne)
+    return par_famille
+
+
+def _documents_out(
+    par_famille: Mapping[str, list[Document]],
+    *,
+    total: int,
+    intervenants: Sequence[IntervenantCarteOut],
+) -> CarteDocumentsOut:
+    """Documents d'étude répartis par section (HUB-01, HUB-02), intervenants exclus (HUB-03).
 
     Le classement vient du référentiel des types : la carte n'applique aucune règle.
+
+    `tronque` compare `total` aux documents **effectivement servis** — sections et intervenants
+    confondus —, et non aux lignes lues : un document que la carte ne peut afficher nulle part
+    lui fait annoncer une liste incomplète, au lieu de le perdre en silence.
     """
-    lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
-    par_famille: dict[str, list[DocumentCarteOut]] = {
-        "contractuel": [],
-        "tresorerie": [],
-        "autre": [],
+    sections = {
+        famille: [_document_out(ligne) for ligne in par_famille[famille]]
+        for famille in (
+            FAMILLE_COMMERCIAL,
+            FAMILLE_CONTRACTUEL,
+            FAMILLE_TRESORERIE,
+            FAMILLE_AUTRE,
+        )
     }
-    for ligne in lignes:
-        par_famille[ligne.type_document.famille].append(_document_out(ligne))
+    rendus = sum(len(liste) for liste in sections.values()) + sum(
+        len(intervenant.documents) for intervenant in intervenants
+    )
     return CarteDocumentsOut(
-        contractuels=par_famille["contractuel"],
-        tresorerie=par_famille["tresorerie"],
-        autres=par_famille["autre"],
+        commerciaux=sections[FAMILLE_COMMERCIAL],
+        contractuels=sections[FAMILLE_CONTRACTUEL],
+        tresorerie=sections[FAMILLE_TRESORERIE],
+        autres=sections[FAMILLE_AUTRE],
         total=total,
-        tronque=total > len(lignes),
+        tronque=total > rendus,
     )
 
 
 def _sans_document() -> CarteDocumentsOut:
     """Documents d'une transaction sans étude : rien à lire."""
-    return CarteDocumentsOut(contractuels=[], tresorerie=[], autres=[], total=0, tronque=False)
+    return CarteDocumentsOut(
+        commerciaux=[], contractuels=[], tresorerie=[], autres=[], total=0, tronque=False
+    )
 
 
 def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
+    texte = incoherences.redaction(incoherence)
     return IncoherenceCarteOut(
         id=incoherence.id,
         nature_libelle=libelles.libelle(libelles.NATURES_INCOHERENCE, incoherence.nature),
-        message=incoherences.message(incoherence),
+        comparaison=texte.comparaison,
+        message=texte.message,
     )
 
 
@@ -193,21 +289,33 @@ def _contexte_out(
     """Contexte complet de la carte, à partir de l'étude et de ses incohérences ouvertes.
 
     Sans étude, rien n'est lu de plus : ni JSON, ni documents (HUB-06).
+
+    Le JSON et les documents sont lus **une fois** et servent deux fois : le JSON donne la
+    fraîcheur (HUB-04) et les intervenants avec leurs JEH (HUB-03), les documents se répartissent
+    entre les sections d'étude (HUB-01, HUB-02) et leur intervenant (MET-16).
     """
-    json_etude = None
+    fraicheur = None
+    intervenants: list[IntervenantCarteOut] = []
+    sections = _sans_document()
     if etude is not None:
         ligne = etudes_json.chercher(db, etude.id)
-        json_etude = None if ligne is None else _json_etude_out(ligne)
+        payload = None if ligne is None else ligne.payload
+        fraicheur = None if ligne is None else _fraicheur_out(ligne)
+        lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
+        par_famille = _par_famille(lignes)
+        intervenants = _intervenants_out(payload, par_famille[FAMILLE_INTERVENANT])
+        sections = _documents_out(par_famille, total=total, intervenants=intervenants)
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
-        json_etude=json_etude,
+        fraicheur=fraicheur,
+        intervenants=intervenants,
         lien_admin=etudes.lien_admin(etude.id)
         if etude is not None and principal.a_permission(PERMISSION_MANAGE)
         else None,
         permissions=sorted(principal.permissions_effectives),
         incoherences=[_incoherence_out(incoherence) for incoherence in ouvertes],
         correction=_correction_out(db, principal, etude, ouvertes),
-        documents=_sans_document() if etude is None else _documents_out(db, etude),
+        documents=sections,
     )
 
 
@@ -271,7 +379,7 @@ async def contexte(
 )
 async def creer_etude(
     db: SessionDb,
-    principal: Carte,
+    principal: CarteAction,
     request: Request,
     response: Response,
     donnees: TransactionHubSpotIn,
@@ -296,7 +404,7 @@ async def creer_etude(
 @router.post("/resynchroniser", summary="« Rafraîchir la synchro » (HUB-04, MET-09)")
 async def resynchroniser(
     db: SessionDb,
-    principal: Carte,
+    principal: CarteAction,
     request: Request,
     response: Response,
     donnees: TransactionHubSpotIn,
@@ -326,7 +434,7 @@ async def resynchroniser(
 )
 async def corriger(
     db: SessionDb,
-    principal: Carte,
+    principal: CarteAction,
     request: Request,
     response: Response,
     donnees: TransactionHubSpotIn,

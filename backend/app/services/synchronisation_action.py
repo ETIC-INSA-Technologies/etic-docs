@@ -18,10 +18,12 @@ Deux refus, deux natures :
 - une incohérence qui **survit** à la resynchronisation — en pratique un phasage incohérent avec
   la transaction (§5.6), que la resynchronisation ne réécrit pas — fait refuser l'action ici.
 
-**Ce module n'est pas le chemin de l'import de document** (§5.1.1) : un import garde sa
-resynchronisation *non bloquante* (`services/documents.py`), parce que le dossier Drive est
-désigné par l'identifiant en base, que rien ne modifie. Le travail documentaire ne dépend pas
-du CRM ; la production de documents, si.
+**L'import d'un document passe ici comme les autres** (§5.1.1, 2026-09-24). Il en était
+dispensé — l'import était maintenu, la resynchronisation sautée — au motif que le dossier Drive
+était désigné par l'identifiant **en base**, que rien ne modifie. Ce motif est tombé avec les
+documents intervenants : leur dossier s'appelle « Prénom Nom », lu dans HubSpot et jamais
+stocké (MET-18, INT-03). Sans le CRM, il n'y a pas de dossier où déposer. Une règle unique vaut
+mieux qu'une exception dont la justification ne tient plus.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ RAISON_ETUDE_INCOHERENTE: Final[str] = "etude_incoherente"
 ACTION_GENERATION: Final[str] = "generation_document"
 ACTION_PHASAGE: Final[str] = "analyse_phasage"
 ACTION_RETRIBUTION: Final[str] = "confirmation_retribution"
+ACTION_IMPORT: Final[str] = "import_document"
 
 
 def _refus_incoherent(numero: str, natures: list[str]) -> AppError:
@@ -75,7 +78,7 @@ def _natures_ouvertes(db: Session, hubspot_deal_id: str) -> list[str]:
 
 
 def _refuser_si_incoherente(
-    db: Session, *, etude_id: int, hubspot_deal_id: str, numero: str
+    db: Session, *, etude_id: int, hubspot_deal_id: str, numero: str, action: str
 ) -> None:
     """Valide la resynchronisation faite, puis refuse si une incohérence reste ouverte.
 
@@ -91,7 +94,7 @@ def _refuser_si_incoherente(
     db.commit()
     logger.warning(
         "action refusée : étude incohérente avec sa transaction",
-        extra={"etude_id": etude_id, "natures": natures},
+        extra={"etude_id": etude_id, "action": action, "natures": natures},
     )
     raise _refus_incoherent(numero, natures)
 
@@ -127,6 +130,7 @@ async def resynchroniser_avant(
         etude_id=etude_id,
         hubspot_deal_id=modele.etude.hubspot_deal_id,
         numero=modele.etude.numero,
+        action=action,
     )
     logger.info(
         "JSON d'étude resynchronisé avant une action",

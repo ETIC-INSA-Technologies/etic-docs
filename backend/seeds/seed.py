@@ -1,15 +1,15 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
 **Délibérément minimal** : il ne crée que ce **sans quoi l'application ne fonctionne
-pas** — le référentiel des six types de documents (MET-04, MET-05) et les deux paramètres
+pas** — le référentiel des douze types de documents (MET-04, MET-05) et les deux paramètres
 applicatifs dont le code porte déjà le repli (MET-08, INT-09). Aucune donnée de
 démonstration, aucune étude : une base d'exemple qui se réinstalle à chaque démarrage est
 une base qu'on n'ose plus nettoyer.
 
-Il ne **duplique pas** la liste des types : il rejoue la fonction *create-only* de la
-migration de données `0002_seed_types_document`. Il y a donc une seule définition du
-référentiel dans tout le dépôt, et un redéploiement n'écrase jamais ce qu'un
-administrateur a modifié (ADM-03).
+Il ne **duplique pas** la liste des types : il rejoue les fonctions *create-only* des
+migrations de données qui la portent — `0002` pour les six types du Lot 1, `0011` pour les
+six du Lot 2. Il y a donc une seule définition du référentiel dans tout le dépôt, et un
+redéploiement n'écrase jamais ce qu'un administrateur a modifié (ADM-03).
 
 Usage (depuis `backend/`, après `alembic upgrade head`) :
 
@@ -33,25 +33,31 @@ from sqlalchemy.engine import Connection, Engine
 
 logger = logging.getLogger("eticdocs.seed")
 
-#: Migration de données qui fait autorité sur le référentiel initial (DATABASE.md §7).
-MIGRATION_SEED = (
-    Path(__file__).resolve().parent.parent / "alembic" / "versions" / "0002_seed_types_document.py"
+_VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
+
+#: Migrations de données qui font autorité sur le référentiel (DATABASE.md §7), dans l'ordre
+#: des révisions : `0002` pose les six types du Lot 1, `0011` les six du Lot 2. Chacune
+#: expose une `appliquer_types_document(connexion)` *create-only*. Un type ajouté plus tard
+#: viendra avec sa propre migration, à inscrire ici — et nulle part ailleurs.
+MIGRATIONS_SEED: tuple[Path, ...] = (
+    _VERSIONS / "0002_seed_types_document.py",
+    _VERSIONS / "0011_types_lot2_documents_intervenant.py",
 )
 
 
-def _charger_migration_seed() -> ModuleType:
-    """Charge la migration de données par chemin.
+def _charger_migration_seed(chemin: Path) -> ModuleType:
+    """Charge une migration de données par chemin.
 
     `alembic/versions/` n'est pas un paquet importable (les noms de fichiers commencent
     par un chiffre, et Alembic charge lui-même ses révisions) : le chargement par chemin
     est le seul moyen de **réutiliser** la migration au lieu de la recopier.
     """
-    if not MIGRATION_SEED.is_file():
-        raise RuntimeError(f"Migration de seed introuvable : {MIGRATION_SEED}")
+    if not chemin.is_file():
+        raise RuntimeError(f"Migration de seed introuvable : {chemin}")
 
-    spec = importlib.util.spec_from_file_location("eticdocs_seed_0002", MIGRATION_SEED)
+    spec = importlib.util.spec_from_file_location(f"eticdocs_seed_{chemin.stem}", chemin)
     if spec is None or spec.loader is None:  # pragma: no cover - défensif
-        raise RuntimeError(f"Migration de seed illisible : {MIGRATION_SEED}")
+        raise RuntimeError(f"Migration de seed illisible : {chemin}")
 
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -117,9 +123,11 @@ def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     Prend une connexion en paramètre pour rester testable et réutilisable (transaction
     portée par l'appelant, y compris depuis les tests sur SQLite en mémoire).
     """
-    migration = _charger_migration_seed()
+    types_crees: list[str] = []
+    for chemin in MIGRATIONS_SEED:
+        types_crees += _charger_migration_seed(chemin).appliquer_types_document(connexion)
     return {
-        "types_document_crees": migration.appliquer_types_document(connexion),
+        "types_document_crees": types_crees,
         "parametres_crees": appliquer_parametres(connexion),
     }
 

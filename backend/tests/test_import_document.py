@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import logging
 
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from tests.aides import erreur, evenements_audit
+from app.models import Document
+from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
 
@@ -87,8 +89,6 @@ def test_int04_la_base_ne_stocke_que_la_reference(
 
     assert corps["drive_file_id"] == drive_simule.fichiers[-1]["id"]
     assert corps["lien_drive"].endswith(corps["drive_file_id"])
-    from app.models import Document
-
     document = db.get(Document, corps["id"])
     assert not any("PDF" in str(valeur) for valeur in document.__dict__.values())
 
@@ -343,10 +343,10 @@ def test_int03_le_client_drive_est_partage_d_un_import_a_l_autre(
     assert dossiers_crees == ["Etudes", "0421 - CE"]
 
 
-# --- Indisponibilité de HubSpot (MET-09, décision §15.6) ---------------------------------
+# --- Refus de l'import faute de synchronisation (MET-10, cahier §5.1.1) -----------------
 
 
-def test_met09_hubspot_indisponible_n_empeche_pas_l_import(
+def test_met10_hubspot_indisponible_refuse_l_import(
     client,
     entetes_manage,
     etude_et_type,
@@ -356,30 +356,31 @@ def test_met09_hubspot_indisponible_n_empeche_pas_l_import(
     db: Session,
     caplog,
 ):
-    """HubSpot en `503` : l'import aboutit, la resynchronisation est sautée **et journalisée**.
+    """HubSpot en `503` : l'import est **refusé** (502), rien n'est déposé ni écrit.
 
-    Le travail documentaire ne dépend pas du CRM (§15.6) ; mais une resynchronisation sautée
-    en silence laisserait croire le JSON à jour.
+    L'import suivait une exception — il était maintenu, la resynchronisation sautée —, au motif
+    que le dossier Drive était désigné par l'identifiant en base. Les documents intervenants
+    ont périmé ce motif (leur dossier est nommé depuis HubSpot, MET-18) : l'import suit
+    désormais MET-10 comme toute autre action. L'incident reste journalisé (NFR-06).
     """
     etude, type_document = etude_et_type
     transaction_hubspot(statut_http=503)
     contacts_hubspot(statut_http=503)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.documents"):
+    with caplog.at_level(logging.ERROR, logger="app.main"):
         reponse = _importer(client, entetes_manage, etude, type_document)
 
-    assert reponse.status_code == 201, reponse.text
-    assert drive_simule.fichiers[-1]["name"] == "convention.pdf"
-    assert len(evenements_audit(db, action="document.import")) == 1
-    assert list(evenements_audit(db, action="json.resynchronisation")) == []
-    (sautee,) = [
-        r for r in caplog.records if r.getMessage() == "resynchronisation sautée pendant un import"
-    ]
-    assert sautee.service == "hubspot"
-    assert sautee.etude_id == etude.id
+    assert reponse.status_code == 502, reponse.text
+    (incident,) = [r for r in caplog.records if r.getMessage() == "integration_error_non_traduite"]
+    assert incident.service == "hubspot"
+    assert erreur(reponse)["details"]["service"] == "hubspot"
+    assert drive_simule.fichiers == []
+    assert db.query(Document).count() == 0
+    assert evenements_audit(db, action="document.import") == []
+    assert evenements_audit(db, action="json.resynchronisation") == []
 
 
-def test_une_etude_incoherente_n_empeche_pas_l_import(
+def test_une_etude_incoherente_refuse_l_import(
     client,
     entetes_manage,
     etude_et_type,
@@ -387,28 +388,36 @@ def test_une_etude_incoherente_n_empeche_pas_l_import(
     transaction_hubspot,
     contacts_hubspot,
     db: Session,
+    caplog,
 ):
-    """§5.1.1 : « si HubSpot est indisponible — **ou si l\'étude est incohérente avec sa
-    transaction** —, l\'import est maintenu et la resynchronisation sautée ».
+    """Transaction renommée : la resynchronisation refuse (MET-15), donc l'import aussi.
 
-    Règle inverse de MET-10, qui refuse une action sur une étude incohérente
-    (`test_synchronisation_action.py`) : le dossier Drive est désigné par l\'identifiant **en
-    base**, que rien ne modifie, donc l\'import reste sûr. Les deux doivent tenir ensemble.
+    Même verdict que MET-10 sur toute autre action (`test_synchronisation_action.py`) : une
+    règle unique, plus d'exception à faire tenir avec elle. L'incohérence, elle, est consignée
+    et l'incident journalisé — un refus muet laisserait l'utilisateur sans rien à corriger.
     """
     etude, type_document = etude_et_type
     transaction_hubspot("9999 - Transaction renommée dans HubSpot")
     contacts_hubspot()
 
-    reponse = _importer(client, entetes_manage, etude, type_document)
+    with caplog.at_level(logging.WARNING, logger="app.services.etudes_json"):
+        reponse = _importer(client, entetes_manage, etude, type_document)
 
-    assert reponse.status_code == 201, reponse.text
-    assert drive_simule.fichiers[-1]["name"] == "convention.pdf"
-    assert len(evenements_audit(db, action="document.import")) == 1
-    assert list(evenements_audit(db, action="json.resynchronisation")) == []
-    # L\'incohérence, elle, est bien consignée : l\'import n\'est pas une excuse pour l\'ignorer.
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["code"] == "study_number_mismatch"
+    assert drive_simule.fichiers == []
+    assert db.query(Document).count() == 0
+    assert evenements_audit(db, action="document.import") == []
+    assert evenements_audit(db, action="json.resynchronisation") == []
     assert [e.details["nature"] for e in evenements_audit(db, action="incoherence.detection")] == [
         "numero_divergent"
     ]
+    (refus,) = [
+        r
+        for r in caplog.records
+        if r.getMessage() == "resynchronisation refusée : étude incohérente avec sa transaction"
+    ]
+    assert refus.etude_id == etude.id
 
 
 # --- Contrôle du format (liste blanche, type établi par le serveur) ----------------------
@@ -477,3 +486,262 @@ def test_adm02_le_type_mime_declare_par_le_client_est_ignore(
         appel for appel in drive_simule.parametres("create") if appel.get("media_body") is not None
     ]
     assert televersements[-1]["media_body"].mimetype() == "application/pdf"
+
+
+# --- MET-16 : documents intervenants ------------------------------------------------------
+#
+# « Un document intervenant désigne un intervenant de l'étude, par son identifiant de contact
+# HubSpot, présent dans le bloc Personnes du JSON au moment de son import » (§5.3). Les
+# intervenants de l'étude viennent de la resynchronisation que l'import déclenche : ce sont les
+# contacts que HubSpot associe à la transaction sous le libellé « Intervenant.e ».
+
+CONTACT_JEANNE = "CONTACT-JEANNE"
+CONTACT_INCONNU = "CONTACT-ETRANGER"
+
+
+@pytest.fixture
+def etude_avec_intervenant(
+    make_etude, make_type_document, transaction_hubspot, contacts_hubspot, entreprise_hubspot
+):
+    """Une étude dont HubSpot associe Jeanne Martin comme **intervenante**, et un type RM.
+
+    Les libellés déclarés sont les **noms internes** HubSpot : `intervenant` ici, traduit par
+    `services/roles_hubspot.py`. Prénom et nom ne servent qu'à nommer le dossier Drive — ils ne
+    sont persistés nulle part (MET-18, NFR-05).
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    recapitulatif = make_type_document(
+        code="RM",
+        libelle="Récapitulatif de mission",
+        famille="intervenant",
+        role_destinataire="intervenant",
+    )
+    transaction_hubspot()
+    contacts_hubspot(
+        ((CONTACT_JEANNE, ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"}),)
+    )
+    entreprise_hubspot()
+    return etude, recapitulatif
+
+
+def test_met16_un_rm_atterrit_dans_le_dossier_de_son_intervenant(
+    client, entetes_manage, etude_avec_intervenant, drive_simule, db: Session
+):
+    """INT-03 : `ETIC Docs/Etudes/0421 - CE/Intervenants/Jeanne Martin`, créé s'il n'existe pas."""
+    etude, recapitulatif = etude_avec_intervenant
+
+    reponse = _importer(
+        client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    noms_dossiers = [
+        appel["body"]["name"]
+        for appel in drive_simule.parametres("create")
+        if appel["body"].get("mimeType", "").endswith("folder")
+    ]
+    assert noms_dossiers == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
+    assert reponse.json()["hubspot_contact_id"] == CONTACT_JEANNE
+
+
+def test_met16_le_rm_apparait_sous_son_intervenant_dans_l_explorateur(
+    client, entetes_manage, etude_avec_intervenant, drive_simule
+):
+    """Seconde moitié du critère : filtrable par intervenant dans l'admin (ADM-01)."""
+    etude, recapitulatif = etude_avec_intervenant
+    _importer(client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE)
+
+    liste = client.get(
+        RACINE, params={"intervenant": CONTACT_JEANNE}, headers=entetes_manage
+    ).json()
+
+    assert [ligne["type_code"] for ligne in liste["items"]] == ["RM"]
+    assert liste["items"][0]["hubspot_contact_id"] == CONTACT_JEANNE
+
+
+def test_met18_ni_le_prenom_ni_le_nom_de_l_intervenant_n_entrent_en_base(
+    client, entetes_manage, etude_avec_intervenant, drive_simule
+):
+    """MET-18 / NFR-05 : le nom sert à nommer un dossier Drive, puis disparaît — ni colonne,
+    ni payload JSON, ni entrée d'audit ne le portent."""
+    etude, recapitulatif = etude_avec_intervenant
+    _importer(client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE)
+
+    assert not base_contient("Jeanne")
+    assert not base_contient("Martin")
+    assert base_contient(CONTACT_JEANNE)
+
+
+def test_met16_un_rm_sans_intervenant_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_avec_intervenant, drive_simule, db: Session
+):
+    """« Import d'un RM sans intervenant → refus explicite » : 422 sur le champ fautif, et
+    rien n'est déposé sur le Drive."""
+    etude, recapitulatif = etude_avec_intervenant
+
+    reponse = _importer(client, entetes_manage, etude, recapitulatif)
+
+    assert reponse.status_code == 422, reponse.text
+    details = erreur(reponse)["details"]
+    assert details["errors"][0]["loc"] == ["body", "hubspot_contact_id"]
+    assert details["errors"][0]["type"] == "intervenant_obligatoire"
+    assert drive_simule.fichiers == []
+
+
+def test_met16_un_rm_pour_un_contact_hors_etude_est_refuse_sans_rien_deposer(
+    client, entetes_manage, etude_avec_intervenant, drive_simule
+):
+    """« … ou pour un contact qui n'est pas intervenant de l'étude → refus explicite »."""
+    etude, recapitulatif = etude_avec_intervenant
+
+    reponse = _importer(
+        client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_INCONNU
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    details = erreur(reponse)["details"]
+    assert details["errors"][0]["type"] == "intervenant_hors_etude"
+    assert drive_simule.fichiers == []
+
+
+def test_met16_un_document_d_une_autre_famille_ne_designe_aucun_intervenant(
+    client, entetes_manage, etude_avec_intervenant, make_type_document, drive_simule
+):
+    """« Un document d'une autre famille ne désigne aucun intervenant » : le poser sur une
+    convention d'étude est refusé, pas ignoré en silence."""
+    etude, _ = etude_avec_intervenant
+    convention = make_type_document(code="CE", famille="contractuel")
+
+    reponse = _importer(
+        client, entetes_manage, etude, convention, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    details = erreur(reponse)["details"]
+    assert details["errors"][0]["type"] == "intervenant_non_attendu"
+    assert drive_simule.fichiers == []
+
+
+def test_met16_un_document_d_une_autre_famille_reste_a_la_racine_de_l_etude(
+    client, entetes_manage, etude_avec_intervenant, make_type_document, drive_simule
+):
+    """Sans intervenant, rien ne change : la convention part dans `0421 - CE`, sans détour par
+    `Intervenants/`."""
+    etude, _ = etude_avec_intervenant
+    convention = make_type_document(code="CE", famille="contractuel")
+
+    reponse = _importer(client, entetes_manage, etude, convention)
+
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["hubspot_contact_id"] is None
+    noms_dossiers = [
+        appel["body"]["name"]
+        for appel in drive_simule.parametres("create")
+        if appel["body"].get("mimeType", "").endswith("folder")
+    ]
+    assert noms_dossiers == ["Etudes", "0421 - CE"]
+
+
+def test_met16_un_intervenant_sans_nom_dans_hubspot_est_refuse(
+    client,
+    entetes_manage,
+    make_etude,
+    make_type_document,
+    drive_simule,
+    transaction_hubspot,
+    contacts_hubspot,
+    entreprise_hubspot,
+):
+    """Le dossier s'appelle `<Prénom Nom>` (INT-03) : sans aucun des deux, il n'y a pas de
+    dossier à nommer, et déposer sous un nom vide perdrait le fichier."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    transaction_hubspot()
+    contacts_hubspot(((CONTACT_JEANNE, ("intervenant",), {}),))
+    entreprise_hubspot()
+
+    reponse = _importer(
+        client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "intervenant_sans_nom"
+    assert drive_simule.fichiers == []
+
+
+def test_met16_un_rm_sur_une_etude_sans_intervenant_est_refuse(
+    client,
+    entetes_manage,
+    make_etude,
+    make_type_document,
+    drive_simule,
+    transaction_hubspot,
+    contacts_hubspot,
+    entreprise_hubspot,
+):
+    """Une étude encore sans JSON reçoit le sien de la resynchronisation qui ouvre l'import ;
+    la transaction n'associant aucun intervenant, le refus est explicite plutôt qu'un
+    rattachement au hasard."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    transaction_hubspot()
+    contacts_hubspot()
+    entreprise_hubspot()
+
+    reponse = _importer(
+        client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "intervenant_hors_etude"
+    assert drive_simule.fichiers == []
+
+
+def test_nfr04_l_import_d_un_rm_journalise_l_identifiant_et_pas_le_nom(
+    client, entetes_manage, etude_avec_intervenant, drive_simule, db: Session
+):
+    """NFR-04 / MET-18 : l'entrée d'audit porte l'identifiant de contact, jamais le nom."""
+    etude, recapitulatif = etude_avec_intervenant
+    _importer(client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE)
+
+    entree = evenements_audit(db, action="document.import")[-1]
+    assert entree.details["hubspot_contact_id"] == CONTACT_JEANNE
+    assert "Jeanne" not in str(entree.details)
+
+
+def test_nfr06_hubspot_indisponible_bloque_un_import_intervenant(
+    client,
+    entetes_manage,
+    make_etude,
+    make_type_document,
+    drive_simule,
+    db: Session,
+    transaction_hubspot,
+    contacts_hubspot,
+    entreprise_hubspot,
+):
+    """Le CRM tombe **après** la resynchronisation, au moment de nommer le dossier.
+
+    Le dossier d'un intervenant s'appelle `<Prénom Nom>` (INT-03) et ces deux champs ne
+    vivent que dans HubSpot (MET-18) : sans le CRM, il n'y a pas de dossier à nommer. L'import
+    répond `502 service=hubspot` plutôt que de déposer sous un nom inventé, et rien n'est
+    déposé. La resynchronisation, elle, a abouti : c'est bien la **lecture du nom** qui échoue
+    — le second appel à HubSpot du même import.
+    """
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    transaction_hubspot()
+    entreprise_hubspot()
+    # Associations servies (la resynchronisation pose l'intervenant dans le JSON), lecture
+    # groupée des contacts en panne : c'est elle qui porte `firstname` / `lastname`.
+    contacts_hubspot(((CONTACT_JEANNE, ("intervenant",), {}),)).mock(
+        return_value=httpx.Response(503)
+    )
+
+    reponse = _importer(
+        client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "hubspot"
+    assert drive_simule.fichiers == []

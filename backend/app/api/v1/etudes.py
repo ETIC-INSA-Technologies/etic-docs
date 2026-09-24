@@ -198,10 +198,12 @@ async def simuler_edition_json(
         incoherences_prevues=[
             IncoherencePrevue(
                 nature=constat.nature,  # type: ignore[arg-type]
-                message=incoherences.message_constat(constat),
+                comparaison=texte.comparaison,
+                message=texte.message,
                 details=dict(constat.details),
             )
             for constat in simulation.constats
+            for texte in [incoherences.redaction_constat(constat)]
         ],
         sources_indisponibles=simulation.sources_indisponibles,
     )

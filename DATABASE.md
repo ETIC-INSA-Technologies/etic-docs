@@ -68,11 +68,12 @@ erDiagram
         bigint type_document_id FK
         text drive_file_id UK
         text statut
+        text hubspot_contact_id "famille intervenant seulement"
     }
     TYPES_DOCUMENT {
         bigint id PK
         text code UK
-        text famille
+        text famille "commercial, contractuel, intervenant, tresorerie, autre"
         text role_destinataire
         text template_drive_file_id
     }
@@ -109,9 +110,14 @@ erDiagram
         text hubspot_user_id
         timestamptz expire_at
     }
+    EMPREINTES_REQUETES_CARTE {
+        bigint id PK
+        text empreinte UK
+        timestamptz expire_at
+    }
 ```
 
-`liaisons_compte`, `evenements_audit`, `parametres`, `sessions_admin` et `jetons_liage` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
+`liaisons_compte`, `evenements_audit`, `parametres`, `sessions_admin`, `jetons_liage` et `empreintes_requetes_carte` sont volontairement **sans clé étrangère** vers les tables métier : les liaisons référencent des identités externes (HubSpot, ETIC Members) et les entrées d'audit doivent survivre à la suppression de leur cible (§4.7).
 
 Les **fichiers** ne sont jamais stockés en base : PostgreSQL porte métadonnées, références et JSON d'étude ; le Drive partagé « ETIC Docs » porte les fichiers (INT-04). Aucune table ne comporte de colonne de contenu binaire.
 
@@ -160,9 +166,9 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
-| `code` | `text` | `NOT NULL`, `UNIQUE` | Code court (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`, …) |
+| `code` | `text` | `NOT NULL`, `UNIQUE` | Code court (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`, `PT`, …) |
 | `libelle` | `text` | `NOT NULL` | Libellé affiché |
-| `famille` | `text` | `NOT NULL`, `CHECK (famille IN ('contractuel','tresorerie','autre'))` | Famille de document |
+| `famille` | `text` | `NOT NULL`, `CHECK (famille IN ('commercial','contractuel','intervenant','tresorerie','autre'))` | Famille de document (§5.3 du cahier). **Elle décide du comportement, pas le code** : seuls les types de la famille `intervenant` portent un intervenant sur leurs documents (MET-16, §4.5). Élargie de trois à cinq valeurs par `0011` |
 | `role_destinataire` | `text` | `NOT NULL`, `CHECK (role_destinataire IN ('client','intervenant','signataire','payeur'))` | **Clé de rôle métier** (§2) — jamais le nom interne HubSpot (MET-03, MET-05) |
 | `template_drive_file_id` | `text` | `NULL` | Fichier template dans `ETIC Docs/Templates` (ADM-03) ; nul tant qu'aucun template n'est associé |
 | `actif` | `boolean` | `NOT NULL DEFAULT true` | Désactivation logique (ADM-03) — jamais de suppression d'un type référencé |
@@ -194,10 +200,13 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 | `drive_file_id` | `text` | `NOT NULL`, `UNIQUE` | Identifiant du fichier sur le Drive partagé — l'ouverture passe par le lien Drive, jamais par un contenu en base |
 | `nom_fichier` | `text` | `NOT NULL` | Nom du fichier au moment du référencement |
 | `statut` | `text` | `NOT NULL`, `CHECK (statut IN ('brouillon','envoye','signe'))` | Statut de suivi (DATA-03, INT-06) — transitions contrôlées par la machine à états applicative (§6) |
+| `hubspot_contact_id` | `text` | `NULL`, `CHECK (hubspot_contact_id IS NULL OR hubspot_contact_id <> '')` | Intervenant **désigné** par un document intervenant (MET-16, §5.3 du cahier), par son identifiant de contact HubSpot. Indexé : filtre intervenant de l'explorateur (ADM-01, DATA-02). Aucun nom, aucune adresse, aucune date de naissance, aucun numéro de sécurité sociale (MET-18, NFR-05, §10) |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
 `ON DELETE RESTRICT` : on ne supprime ni une étude ni un type tant que des documents les référencent — la suppression de documents est un acte explicite, journalisé.
+
+**Invariant applicatif de `hubspot_contact_id`** (MET-16) : renseigné exactement pour les documents dont le type appartient à la famille `intervenant` (§4.3), nul pour tous les autres. La base **ne peut pas** le garantir — la famille vit sur `types_document`, et un `CHECK` ne franchit pas la table ; un déclencheur coûterait plus qu'il ne rapporterait pour un invariant que toutes les écritures traversent déjà. Il est tenu par `services/documents.py`, avant tout dépôt sur le Drive : un RM sans intervenant, un RM pour un contact absent du bloc Personnes du JSON d'étude, ou un intervenant posé sur une convention ou une facture sont refusés en `422` sur ce champ. Le `CHECK` de la base dit seulement qu'un identifiant présent n'est pas vide — sans quoi « pas d'intervenant » aurait deux formes.
 
 ### 4.6 `liaisons_compte`
 
@@ -308,7 +317,22 @@ Cycle de vie : ligne créée par la garde de la carte, avec le refus `account_li
 
 **Minimisation (NFR-05)** : l'e-mail HubSpot ne quitte pas cette table — ni dans le lien (qui ne porte que le nonce), ni dans le cookie (qui ne porte que `id`), ni dans un journal — et disparaît avec la ligne, au plus tard à son échéance suivie d'une écriture.
 
-### 4.12 `alembic_version`
+### 4.12 `empreintes_requetes_carte`
+
+Anti-rejeu des actions non idempotentes de la carte HubSpot (NFR-09, `ARCHITECTURE.md` §5.2). Une requête signée par HubSpot reste valable cinq minutes (fenêtre de la signature v3) : dans le socle, la rejouer ne faisait que refaire converger l'étude vers ce que porte HubSpot. Les actions du Lot 2 — génération d'un document, dépôt et application d'un phasage, confirmation d'une rétribution — ne convergent pas : cette table les rend consommables **une fois**.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `empreinte` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la signature v3 de la requête — jamais la signature. Celle-ci étant déjà le HMAC de la méthode, de l'URI, du corps et de l'horodatage, son empreinte désigne une requête signée et une seule, sans rien en restituer |
+| `expire_at` | `timestamptz` | `NOT NULL` | Horodatage **signé** de la requête + 5 min : l'instant où la vérification de signature rejette déjà la requête d'elle-même, et où garder l'empreinte ne protège donc plus de rien |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+Cycle de vie : ligne insérée — **dans sa propre transaction** — par la garde d'action de la carte (`auth/deps.py::get_principal_carte_action`), après vérification de la signature et avant tout traitement métier ; une seconde présentation de la même requête bute sur `uq_empreintes_requetes_carte_empreinte` et reçoit `401` sans avoir rien déclenché. **C'est l'`INSERT` qui tranche**, jamais une lecture suivie d'une écriture : deux requêtes identiques arrivant en même temps sur deux workers se départagent dessus, et un redémarrage n'oublie rien — même principe que `jetons_liage` (§4.11) et que les codes SSO d'ETIC Members. Les lignes échues sont purgées au début de chaque écriture sur la table, c'est-à-dire à chaque action de la carte : aucune tâche planifiée, et la table ne contient jamais plus de quelques minutes d'actions. Les **lectures** de la carte (`GET /carte/contexte`, la requête la plus fréquente) n'écrivent rien ici : rejouer une lecture ne produit rien de plus qu'elle-même.
+
+**Minimisation (NFR-05)** : aucune donnée personnelle, aucune identité HubSpot, ni chemin ni corps de requête — une empreinte et une échéance. Rien dans cette table ne désigne un utilisateur ni ne se rejoue.
+
+### 4.13 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
 
@@ -335,6 +359,7 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `documents` | `ix_documents_etude_id` | B-tree | Documents d'une étude (carte, explorateur) |
 | `documents` | `ix_documents_type_document_id` | B-tree | Filtre par type |
 | `documents` | `ix_documents_statut` | B-tree | Filtre par statut |
+| `documents` | `ix_documents_hubspot_contact_id` | B-tree | Filtre **intervenant** de l'explorateur (ADM-01, MET-16) : égalité sur l'identifiant de contact |
 | `documents` | `uq_documents_drive_file_id` | unique B-tree | Unicité de la référence Drive |
 | `balises` | `uq_balises_type_cle` | unique B-tree composite | Unicité de la clé par type |
 | `liaisons_compte` | `uq_liaisons_compte_hubspot_user_id` | unique B-tree | Résolution de l'identité de la carte à chaque requête |
@@ -346,6 +371,8 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `sessions_admin` | `ix_sessions_admin_expire_at` | B-tree | Purge des sessions échues |
 | `jetons_liage` | `uq_jetons_liage_nonce_hash` | unique B-tree | Réclamation du lien de liage à `/auth/login` — usage unique |
 | `jetons_liage` | `ix_jetons_liage_expire_at` | B-tree | Purge des liages échus |
+| `empreintes_requetes_carte` | `uq_empreintes_requetes_carte_empreinte` | unique B-tree | Anti-rejeu des actions de la carte — c'est cette contrainte qui tranche entre deux requêtes identiques (NFR-09) |
+| `empreintes_requetes_carte` | `ix_empreintes_requetes_carte_expire_at` | B-tree | Purge des empreintes périmées |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
 
@@ -367,18 +394,26 @@ brouillon ──► envoye ──► signe
 
 ## 7. Données d'initialisation (seed)
 
-Le seed est porté par une **migration de données Alembic** (rejouable en environnement neuf) et fournit le référentiel exigé par MET-04 et MET-05 :
+Le seed est porté par des **migrations de données Alembic** (rejouables en environnement neuf) et fournit le référentiel exigé par MET-04 et MET-05 — **douze types** après `0011` :
 
-| `code` | `libelle` | `famille` | `role_destinataire` | `actif` |
-|---|---|---|---|---|
-| `CE` | Convention d'étude | `contractuel` | `signataire` | `true` |
-| `CC` | Convention cadre | `contractuel` | `signataire` | `true` |
-| `BC` | Bon de commande | `contractuel` | `signataire` | `true` |
-| `FA` | Facture d'acompte | `tresorerie` | `payeur` | `true` |
-| `FI` | Facture intermédiaire | `tresorerie` | `payeur` | `true` |
-| `FS` | Facture de solde | `tresorerie` | `payeur` | `true` |
+| `code` | `libelle` | `famille` | `role_destinataire` | `actif` | Migration |
+|---|---|---|---|---|---|
+| `PC` | Proposition commerciale | `commercial` | `client` | `true` | `0011` |
+| `NDA` | Accord de confidentialité | `contractuel` | `signataire` | `true` | `0011` |
+| `CE` | Convention d'étude | `contractuel` | `signataire` | `true` | `0002` |
+| `CC` | Convention cadre | `contractuel` | `signataire` | `true` | `0002` |
+| `BC` | Bon de commande | `contractuel` | `signataire` | `true` | `0002` |
+| `AV` | Avenant | `contractuel` | `signataire` | `true` | `0011` |
+| `RM` | Récapitulatif de mission | `intervenant` | `intervenant` | `true` | `0011` |
+| `ARM` | Avenant au récapitulatif de mission | `intervenant` | `intervenant` | `true` | `0011` |
+| `FA` | Facture d'acompte | `tresorerie` | `payeur` | `true` | `0002` |
+| `FI` | Facture intermédiaire | `tresorerie` | `payeur` | `true` | `0002` |
+| `FS` | Facture de solde | `tresorerie` | `payeur` | `true` | `0002` |
+| `PT` | Phasage technique | `autre` | `intervenant` | `true` | `0011` |
 
-`template_drive_file_id` est nul au seed : l'association d'un template se fait dans l'admin (ADM-03). Les balises ne sont pas seedées.
+`role_destinataire` porte des **clés de rôle métier** (§2) : `signataire` y désigne le signataire des documents légaux, dont le nom interne HubSpot est `signataire_decideur` (MET-03, §5.2 du cahier). `PT` (phasage technique) est un document de travail **jamais généré** (§5.3 du cahier) : il est référencé comme un document d'étude, et le rôle qu'il porte est celui de l'intervenant qui l'a rédigé.
+
+`template_drive_file_id` est nul au seed : l'association d'un template se fait dans l'admin (ADM-03). Les balises ne sont pas seedées. `seeds/seed.py` rejoue les fonctions *create-only* des deux migrations plutôt que de recopier la liste : une seule définition du référentiel dans le dépôt.
 
 ## 8. Migrations Alembic
 
@@ -417,9 +452,11 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | Donnée | Table / champ | Finalité | Base de minimisation |
 |---|---|---|---|
 | Identifiants de contacts HubSpot | `etudes_json.payload` (bloc Personnes) | Rattacher intervenants et clients à l'étude ; requêtes ultérieures | Référence pseudonymisée — aucune réplication des fiches CRM (nom, email, téléphone restent dans HubSpot ; le filtre intervenant de la liste des études lit prénom et nom à la demande, sans les stocker, §5). **HubSpot fait foi** : le bloc est reconstruit depuis les associations de la transaction à chaque resynchronisation, que déclenchent aussi chaque import et chaque création d'étude |
+| Identifiant de contact HubSpot | `documents.hubspot_contact_id` **et sa copie** dans `evenements_audit.details` des entrées `document.import` | Désigner l'intervenant d'un document intervenant (MET-16) ; filtre intervenant de l'explorateur (ADM-01) | Référence pseudonymisée, **seul champ écrit** : prénom et nom sont lus dans HubSpot le temps de nommer le dossier Drive `…/Intervenants/<Prénom Nom>` (INT-03) et ne sont persistés nulle part (MET-18). Contrairement au bloc Personnes, cette valeur **ne suit pas** HubSpot : elle date l'import et ne se corrige pas par resynchronisation — voir l'étape 5 de la procédure |
 | `hubspot_user_id` | `liaisons_compte` | Attribuer les requêtes de la carte à un membre | Identifiant technique seul. L'email de rapprochement n'est **ni persisté en base, ni écrit dans les journaux** : HubSpot l'ajoute à chaque appel de la carte (`userEmail`), et le log d'accès du serveur l'écrivait en clair jusqu'au masquage des query strings (`core/logging.py`, 2026-09-18) |
 | `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id`, `sessions_admin` | Droits, traçabilité des actions, session de l'admin | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
 | E-mail HubSpot, `hubspot_user_id` | `jetons_liage` | Montrer, sur la page de confirmation du liage, quel utilisateur HubSpot va être lié — un lien transmis par un tiers doit se reconnaître | **Transitoire** : quelques minutes au plus (§4.11). Supprimé à la confirmation, à l'annulation ou à l'abandon, et purgé à l'échéance ; jamais dans le lien, le cookie ni les journaux |
+| *(aucune)* | `empreintes_requetes_carte` | Anti-rejeu des actions de la carte (NFR-09) | Une empreinte de signature et une échéance : **rien de personnel**, aucune identité HubSpot, aucun chemin ni corps de requête. Mentionnée ici pour que la revue soit exhaustive (§4.12) |
 | Noms de fichiers | `documents.nom_fichier` **et sa copie** dans `evenements_audit.details` des entrées `document.import` | Identification des documents ; preuve de ce qui a été importé | Peut contenir des noms de personnes selon les conventions de nommage. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure. Un nom de fichier sans nom de personne (`0421 - CE - Convention.pdf`) évite le problème à la source |
 | Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
@@ -445,7 +482,7 @@ Sur demande d'une personne concernée, dans cet ordre. **Chaque étape indique p
 | 2 | **Resynchroniser** chaque étude concernée : le bloc Personnes est reconstruit sans le contact | Admin (« Rafraîchir la synchro ») ou `POST /api/v1/etudes/{id}/resynchroniser` | **Oui** — `json.resynchronisation`, avec son acteur |
 | 3 | **Vérifier** qu'aucun JSON ne cite plus le contact — requête servie par l'index GIN de §5 : `SELECT etude_id FROM etudes_json WHERE payload @> '{"personnes":{"intervenants":[{"hubspot_contact_id":"<id>"}]}}' OR payload @> '{"personnes":{"clients":[{"hubspot_contact_id":"<id>"}]}}'` doit être vide ; sinon, reprendre l'étape 2 pour les études listées | **SQL** en lecture (rôle `eticdocs_app` suffit) | Non (lecture) |
 | 4 | Supprimer la liaison de compte le cas échéant | **SQL direct** sur `liaisons_compte` (rôle `eticdocs_owner`) | **Non** — aucune route de suppression n'existe ; consigner l'exécution hors application |
-| 5 | Traiter les fichiers Drive concernés et leurs lignes `documents` (suppression, ou renommage si seul le nom de fichier pose problème), puis **vider la corbeille** du Drive partagé pour ces fichiers | **Console Drive** + **SQL direct** | **Non** — idem |
+| 5 | Traiter les fichiers Drive concernés et leurs lignes `documents` (suppression, ou renommage si seul le nom de fichier pose problème), **y compris le dossier `…/Intervenants/<Prénom Nom>`** dont le nom porte celui de la personne, puis **vider la corbeille** du Drive partagé pour ces fichiers. `SELECT id, etude_id, nom_fichier FROM documents WHERE hubspot_contact_id = '<id>'` (index de §5) liste les lignes à traiter ; leur `hubspot_contact_id` ne part pas tout seul — l'étape 2 ne le touche pas | **Console Drive** + **SQL direct** | **Non** — idem |
 | 6 | **Journal d'audit : rien n'est effacé.** Les entrées restent — identifiants techniques, `hubspot_user_id` recopié dans `details` des entrées `compte.liage`, **`nom_fichier` recopié dans `details` des entrées `document.import`**, nom de transaction des entrées `incoherence.*` | — | Sans objet : le journal est append-only et le rôle applicatif ne peut ni le modifier ni le purger (§9) |
 | 7 | Journaux et sauvegardes : ne rien réécrire à la main. Les journaux sortent par rotation (5 × 10 Mo) ou à la recréation du conteneur `api` ; les dumps, à l'expiration de leur rétention | — | — |
 
@@ -455,7 +492,7 @@ Les étapes 4 et 5 sont **délibérément hors application** : leur ouvrir un en
 
 ## 11. Décisions du cahier et évolutions prévues du schéma
 
-Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18). Leurs effets sur le schéma relèvent du Lot 2 et ne sont **pas encore réalisés** :
+Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18). Leurs effets sur le schéma relèvent du Lot 2, et sont réalisés au fil de ses livraisons :
 
 | Décision (sections du cahier) | Impact à venir sur le schéma (sections de ce document) |
 |---|---|
@@ -468,8 +505,8 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 **Évolutions du Lot 2** (entités du cahier §9.2), à décrire ici avec la migration qui les porte :
 
 - une table des **analyses de phasage** : étude, document PT source, état (PHA-03), résultat, manques, écarts, contextes complémentaires, auteur — conservée après application ou abandon (PHA-07, §9.4) ;
-- `documents` : **intervenant** pour un document intervenant (MET-16, indexé — DATA-02), identifiant Drive du **PDF exporté** (GEN-05), **origine** (importé ou généré) ;
-- `types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05) ;
+- `documents` : identifiant Drive du **PDF exporté** (GEN-05) et **origine** (importé ou généré), à ajouter avec la génération qui les lira ; ~~**intervenant** pour un document intervenant (MET-16, indexé — DATA-02)~~ **fait** (`0011`, §4.5) ;
+- ~~`types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05)~~ **fait** (`0011`, §4.3 et §7) ;
 - `balises` : **source** et **format** de chaque balise (GEN-02, ADM-03) ;
 - ~~`parametres` : valeur **chiffrée au repos** pour un secret d'intégration — clé API Claude (NFR-02, ADM-04)~~ **faite**, sans migration : la clé `ia.cle_api` range son chiffré dans la valeur JSON existante (§4.8) ;
 - ~~JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, total signé sans frais de la transaction, bloc Phasage, retrait du bloc `taux` ; les `payload` v1 migrés une fois, selon la procédure de §8~~ **faite** (`0010`) ; la même migration élargit le `CHECK` de `incoherences.nature` (§4.9).
@@ -496,3 +533,5 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 | 2026-09-18 | *(inchangée)* | Renvois alignés sur le cahier réécrit, dont §15 entièrement tranchée : §4.8, `documents.statut_import_defaut` appelé à disparaître (ADM-02) et `seuil.fraicheur_heures` rattaché à l'affichage de la fraîcheur (MET-08) ; §10, conservation illimitée (§9.4 du cahier) ; §11 réécrite — décisions et évolutions prévues aux Lots 2 et 3. Aucun changement de schéma |
 | 2026-09-23 | `0009` | Décision §15.3 du cahier : le statut d'un document importé est **choisi obligatoirement** par l'utilisateur (ADM-02) ; le paramètre `documents.statut_import_defaut` n'est plus lu par personne et sa ligne est supprimée (§4.8) — migration de données seule, le schéma ne change pas. `downgrade` : la valeur d'origine (`brouillon`) est reposée en *create-only*. §4.8 : clés du Lot 2 ajoutées (`montant.frais_gestion_defaut`, `montant.eco_participation_defaut`, `ia.cle_api`, `ia.modele`) et **secret d'intégration chiffré au repos** décrit (NFR-02) — aucune migration, la valeur JSON existante porte le chiffré |
 | 2026-09-23 | `0010` (tête) | **JSON d'étude v2** (MET-07, cahier §5.4.1) : intervenants de chaque phase avec leur nombre de JEH, JEH par intervenant dans les totaux calculés, taux de rétribution de chaque intervenant, `transaction.total_signe_sans_frais`, bloc Phasage — et **retrait du bloc `taux`** (décision §15.8 du cahier, amendée le 2026-09-23 : les frais de gestion et l'éco-participation sont des montants négociés au cas par cas, portés en euros par `transaction`). Les `payload` en v1 sont convertis **une fois** par cette migration : le bloc `taux` est supprimé sans se convertir — un montant ne se déduit pas d'un taux — et `total_signe_sans_frais` naît vide, que la resynchronisation suivante lit dans HubSpot ; aucun autre bloc issu de HubSpot n'est touché, et plus aucun code ne lit la v1 (§8). `incoherences.nature` admet `json_divergent` et `phasage_incoherent` (§4.9), les écarts que crée une correction libre du JSON par un administrateur (MET-17). `downgrade` : conversion inverse, **avec perte** (répartition des JEH, rétributions, analyse appliquée, total signé sans frais ; le bloc `taux` revient vide) et suppression des épisodes des deux natures retirées. Exercée sur SQLite (`upgrade`, `downgrade 0009`, `upgrade`, données vérifiées) **avant** l'amendement du 2026-09-24 (retrait de `taux`, initialisation de `total_signe_sans_frais`) ; depuis, la conversion de données est exercée aller-retour sur une table SQLite réelle et couverte par `tests/test_etude_json_migration.py` — la reprise complète par `alembic upgrade` **reste à exercer**, sur SQLite comme sur PostgreSQL |
+| 2026-09-24 | `0012` (tête) | Table `empreintes_requetes_carte` (§4.12) : anti-rejeu des actions non idempotentes de la carte (NFR-09). Le socle s'en passait — dans la fenêtre de 5 min de la signature v3, une requête rejouée ne faisait que refaire converger l'étude vers ce que porte HubSpot — mais les actions du Lot 2 (génération d'un document, dépôt et application d'un phasage, confirmation d'une rétribution) ne convergent pas. La règle remplace l'analyse route par route : **toute route d'écriture de la carte** passe par la garde d'action, qui insère l'empreinte SHA-256 de la signature avant tout traitement ; une lecture n'écrit rien. Rétention bornée à l'horodatage signé + 5 min, purge à l'écriture suivante, sans tâche planifiée. Aucune donnée à reprendre : la table naît vide. `downgrade` : index et table supprimés, sans perte (les lignes désignent des requêtes de toute façon périmées). Exercée sur PostgreSQL 18 (`upgrade head`, `downgrade -1`, `upgrade`, `downgrade base`, `upgrade head`, plus huit insertions **vraiment concurrentes** de la même empreinte : une acceptée, sept rejetées) et sur SQLite par la suite de tests |
+| 2026-09-24 | `0011` | **Référentiel du Lot 2 et intervenant d'un document** (cahier §5.3). `types_document.famille` admet `commercial` et `intervenant` (§4.3) ; six types s'ajoutent en *create-only* — PC, NDA, AV, RM, ARM, PT —, portant le référentiel à **douze** (§7, MET-04, MET-05). `documents.hubspot_contact_id` (§4.5), nullable, indexée (§5) : l'intervenant que désigne un document intervenant (MET-16), par son seul identifiant de contact — jamais son nom (MET-18, NFR-05, §10). L'invariant « famille `intervenant` ⇔ intervenant renseigné » est **applicatif** : il franchit deux tables, un `CHECK` ne le peut pas ; la base garantit seulement qu'un identifiant présent n'est pas vide. `downgrade` : colonne, index et `CHECK` retirés — les intervenants désignés sont perdus avec eux —, types du Lot 2 supprimés seulement s'ils sont restés identiques au seed et référencés par rien, les survivants rebasculés en famille `autre` avant que le `CHECK` resserré ne soit reposé (leur famille d'origine est perdue, et le seed *create-only* ne la rend pas au prochain `upgrade` : elle se corrige dans l'admin). **Exercée sur PostgreSQL 18** (conteneur jetable, données représentatives posées avant) : `upgrade 0010` → données → `upgrade head`, douze types vérifiés avec leur famille et leur rôle, les deux `CHECK` éprouvés par insertion refusée (identifiant vide, famille inconnue), `downgrade 0010` avec un type `RM` renommé **et** référencé par un document (conservé, rebasculé en `autre`, `CHECK` resserré reposé sans échec), puis `upgrade head` de nouveau ; `seeds.seed` joué deux fois (idempotent) ; `alembic upgrade 0010:0011 --sql` (mode hors-ligne) vérifié ; `alembic check` sans dérive **hors les écarts documentés de `0001`** (identity `always`, trois index d'expression/GIN du JSON d'étude déclarés en SQL explicite) |

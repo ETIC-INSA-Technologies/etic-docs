@@ -17,6 +17,7 @@ from app.models.base import (
     check_in,
 )
 from app.models.document import Document
+from app.models.empreinte_requete_carte import EmpreinteRequeteCarte
 from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.models.evenement_audit import EvenementAudit
@@ -34,6 +35,7 @@ __all__ = [
     "Base",
     "CreatedAtMixin",
     "Document",
+    "EmpreinteRequeteCarte",
     "Etude",
     "EtudeJson",
     "EvenementAudit",

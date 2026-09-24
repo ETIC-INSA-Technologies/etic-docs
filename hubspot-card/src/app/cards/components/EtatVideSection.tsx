@@ -14,9 +14,20 @@ interface ProprietesEtatVideSection {
   message: string;
 }
 
+/** Largeur de l'illustration, en pixels. Le SDK part sur 250 : dans une carte de fiche
+ *  Transaction, large de quelques centaines de pixels, une section vide occuperait alors plus
+ *  de place qu'une section pleine. L'illustration reste lisible bien plus bas, et la
+ *  disposition horizontale la range à côté du texte plutôt qu'au-dessus. */
+const LARGEUR_ILLUSTRATION = 72;
+
 export function EtatVideSection({ image, message }: ProprietesEtatVideSection) {
   return (
-    <EmptyState layout="vertical" imageName={image} flush>
+    <EmptyState
+      layout="horizontal"
+      imageName={image}
+      imageWidth={LARGEUR_ILLUSTRATION}
+      flush
+    >
       <Text variant="microcopy">{message}</Text>
     </EmptyState>
   );

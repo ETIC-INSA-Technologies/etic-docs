@@ -258,9 +258,7 @@ def personnes_hubspot(
             }
             for identifiant in listes["intervenants"]
         ],
-        "clients": [
-            {"hubspot_contact_id": identifiant} for identifiant in listes["clients"]
-        ],
+        "clients": [{"hubspot_contact_id": identifiant} for identifiant in listes["clients"]],
     }
 
 
@@ -295,8 +293,12 @@ def retributions_du_payload(payload: Mapping[str, Any]) -> dict[str, float | Non
 # --- Comparaison : ce qu'une correction ferait diverger (MET-17) ---------------------------
 
 
-def _champs_divergents(payload: Mapping[str, Any], reference: Mapping[str, Any]) -> list[str]:
-    """Chemins des champs de provenance HubSpot qui ne correspondent plus à la transaction.
+def _champs_divergents(
+    payload: Mapping[str, Any], reference: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Champs de provenance HubSpot qui ne correspondent plus à la transaction, par chemin, avec
+    la valeur de chaque côté (`etic_docs`, `hubspot`) — de quoi montrer l'écart, pas seulement
+    le nommer.
 
     Le payload comparé est la forme **normalisée** (`payload_normalise`) : c'est elle qui est
     persistée, et c'est la seule qui se compare à la référence sans faux positif de type
@@ -306,17 +308,22 @@ def _champs_divergents(payload: Mapping[str, Any], reference: Mapping[str, Any])
     rétribution qu'il porte vient de la génération (GEN-08), pas de HubSpot, et le compter comme
     une divergence ouvrirait une incohérence à chaque rétribution confirmée.
     """
-    divergents: list[str] = []
+    divergents: dict[str, dict[str, Any]] = {}
     for bloc in ("transaction", "dates"):
         actuel = payload.get(bloc) or {}
         for champ, attendu in reference[bloc].items():
             if actuel.get(champ) != attendu:
-                divergents.append(f"{bloc}.{champ}")
+                divergents[f"{bloc}.{champ}"] = {"etic_docs": actuel.get(champ), "hubspot": attendu}
 
     personnes = payload.get("personnes") or {}
     for liste in ("intervenants", "clients"):
-        if _identifiants(personnes.get(liste)) != _identifiants(reference["personnes"][liste]):
-            divergents.append(f"personnes.{liste}")
+        actuels = _identifiants(personnes.get(liste))
+        attendus = _identifiants(reference["personnes"][liste])
+        if actuels != attendus:
+            divergents[f"personnes.{liste}"] = {
+                "etic_docs": sorted(actuels),
+                "hubspot": sorted(attendus),
+            }
     return divergents
 
 
@@ -334,8 +341,9 @@ def _controles_phasage_en_echec(
     payload: Mapping[str, Any],
     proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
-) -> list[str]:
-    """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs déjà appliqués au JSON.
+) -> dict[str, dict[str, Any]]:
+    """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs déjà appliqués au JSON,
+    avec la valeur de chaque côté (`etic_docs`, `hubspot`).
 
     **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
     ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
@@ -351,9 +359,9 @@ def _controles_phasage_en_echec(
     """
     phases = payload.get("phases")
     if not isinstance(phases, list) or not phases:
-        return []
+        return {}
 
-    echecs: list[str] = []
+    echecs: dict[str, dict[str, Any]] = {}
     associes = set(_identifiants_par_role(contacts)["intervenants"])
     cites = {
         str(intervenant["hubspot_contact_id"])
@@ -363,22 +371,27 @@ def _controles_phasage_en_echec(
         if isinstance(intervenant, dict) and intervenant.get("hubspot_contact_id")
     }
     if cites - associes:
-        echecs.append(CONTROLE_INTERVENANT_NON_ASSOCIE)
+        echecs[CONTROLE_INTERVENANT_NON_ASSOCIE] = {
+            "etic_docs": sorted(cites - associes),
+            "hubspot": None,
+        }
 
     totaux = payload.get("totaux") or {}
     nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
     if nb_jeh_vendus is not None and totaux.get("nb_jeh_total") != nb_jeh_vendus:
-        echecs.append(CONTROLE_TOTAL_JEH)
+        echecs[CONTROLE_TOTAL_JEH] = {
+            "etic_docs": totaux.get("nb_jeh_total"),
+            "hubspot": nb_jeh_vendus,
+        }
 
     total_signe = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
     prix_total = totaux.get("prix_total")
     if (
         total_signe is not None
         and isinstance(prix_total, (int, float))
-        and abs(float(prix_total) - total_signe)
-        > tolerance_prix_total(totaux.get("nb_jeh_total"))
+        and abs(float(prix_total) - total_signe) > tolerance_prix_total(totaux.get("nb_jeh_total"))
     ):
-        echecs.append(CONTROLE_PRIX_TOTAL)
+        echecs[CONTROLE_PRIX_TOTAL] = {"etic_docs": prix_total, "hubspot": total_signe}
     return echecs
 
 
@@ -411,7 +424,7 @@ def constats(
             Constat(
                 nature=INCOHERENCE_JSON_DIVERGENT,
                 etude_id=etude.id,
-                details={"numero": etude.numero, "champs": champs},
+                details={"numero": etude.numero, "champs": list(champs), "valeurs": champs},
             )
         )
 
@@ -421,7 +434,11 @@ def constats(
             Constat(
                 nature=INCOHERENCE_PHASAGE_INCOHERENT,
                 etude_id=etude.id,
-                details={"numero": etude.numero, "controles": controles},
+                details={
+                    "numero": etude.numero,
+                    "controles": list(controles),
+                    "valeurs": controles,
+                },
             )
         )
     return resultat

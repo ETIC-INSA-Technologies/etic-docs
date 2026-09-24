@@ -275,7 +275,15 @@ def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
         identifiant for (_, nom), identifiant in drive_simule.dossiers.items() if nom == "4118 - CC"
     )
 
+    # La transaction du successeur revendique `4117` : sans elle, la resynchronisation qui
+    # ouvre l'import (MET-10) refuserait une étude incohérente, et rien ne serait déposé.
     successeur = make_etude(numero="4117", hubspot_deal_id="DEAL-4117-BIS", type_contrat="CE")
+    transaction_hubspot(
+        transactions={
+            "DEAL-4117": ("4118 - EDF", "CC"),
+            "DEAL-4117-BIS": ("4117 - EDF", "CE"),
+        }
+    )
     assert _importer(successeur.id).status_code == 201
 
     crees = [

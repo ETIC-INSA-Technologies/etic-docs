@@ -555,13 +555,24 @@ n'écrit rien.
 > l'identité : l'app installée sur un second portail (sandbox, reprise) ne peut pas hériter des
 > liaisons du portail d'ETIC.
 
-> **Décision — pas de registre de nonces au Lot 1 (AUTH-03).** Une requête signée est rejouable
-> pendant la tolérance de 5 min. Le raisonnement, route par route, est écrit au-dessus de
-> `TOLERANCE_SECONDES` (`auth/hubspot_signature.py`) : les lectures et `/carte/resynchroniser`
-> sont idempotentes, `/carte/etudes` répond `409` au second passage, et `/carte/corriger` converge
-> — le serveur recalcule la correction depuis HubSpot à chaque appel et répond `conflict` quand il
-> n'y a plus rien à corriger. Toute nouvelle route mutante de la carte s'y ajoute, ou justifie le
-> registre — attendu au Lot 2 avec les actions non idempotentes (`TODO(Lot 2 — NFR-09)`).
+> **Décision — anti-rejeu des actions de la carte (NFR-09), Lot 2.** Une requête signée reste
+> valable pendant la tolérance de 5 min, donc rejouable. Le socle l'assumait, avec un
+> raisonnement route par route : les lectures et `/carte/resynchroniser` sont idempotentes,
+> `/carte/etudes` répond `409` au second passage, et `/carte/corriger` converge — le serveur
+> recalcule la correction depuis HubSpot à chaque appel. Les actions du Lot 2 cassent cette
+> propriété : générer un document, déposer ou appliquer un phasage, confirmer une rétribution ne
+> convergent pas, et tenir à jour une liste de convergence à chaque route nouvelle est exactement
+> ce qu'on oublie. La règle qui remplace l'analyse : **toute route d'écriture de la carte** passe
+> par `get_principal_carte_action` (`auth/deps.py`), qui consigne l'empreinte SHA-256 de la
+> signature v3 dans `empreintes_requetes_carte` (`DATABASE.md` §4.12) — après vérification de la
+> signature, avant tout traitement métier. C'est la contrainte d'unicité qui tranche, jamais une
+> lecture suivie d'une écriture : la même requête présentée deux fois reçoit `401` au second
+> passage, sans effet, quel que soit le worker. Les lectures gardent `get_principal_carte` et
+> n'écrivent rien — rejouer une lecture ne produit rien de plus qu'elle-même. La rétention
+> s'arrête à l'horodatage signé plus la tolérance, au-delà de quoi l'horodatage rejette déjà la
+> requête ; la purge se fait à l'écriture suivante sur la table, sans tâche planifiée. Un contrôle
+> structurel vérifie qu'aucune écriture de la carte n'y échappe
+> (`tests/test_auth_carte_signature.py`).
 
 > **Mécanisme du liage — un jeton à usage unique, jamais un cookie (AUTH-05).** Les deux moitiés
 > du liage n'arrivent pas par le même canal : l'identité HubSpot n'existe que sur une requête

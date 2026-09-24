@@ -296,7 +296,11 @@ export interface paths {
         };
         /**
          * Explorateur de documents (ADM-01)
-         * @description Les trois filtres sont **combinables** (critère d'acceptation ADM-01).
+         * @description Les quatre filtres sont **combinables** (critère d'acceptation ADM-01).
+         *
+         *     `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
+         *     (MET-16) : seuls les documents de la famille `intervenant` en portent un, les autres sont
+         *     donc écartés dès que ce filtre est posé.
          */
         get: operations["lister_documents_api_v1_documents_get"];
         put?: never;
@@ -305,8 +309,20 @@ export interface paths {
          * @description Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
          *     `41171 - BC1` — et le référence (INT-04).
          *
+         *     Un document intervenant part dans `…/Intervenants/<Prénom Nom>` (INT-03, MET-16), le nom
+         *     étant lu dans HubSpot le temps de créer le dossier — jamais persisté.
+         *
          *     Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
-         *     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive.
+         *     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
+         *     l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
+         *     refusé sans que rien ne soit déposé.
+         *
+         *     L'import **resynchronise** d'abord le JSON d'étude et suit MET-10 comme toute autre action
+         *     (cahier §5.1.1) : HubSpot indisponible (`502`, `details.service = "hubspot"`), transaction
+         *     renommée, de type contradictoire ou disparue (`409 study_number_mismatch`,
+         *     `409 contract_type_mismatch`, `404`), ou étude restée incohérente
+         *     (`409`, `details.raison = "etude_incoherente"`) — l'import est **refusé**, sans rien
+         *     déposer sur le Drive ni écrire en base.
          *
          *     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
          *     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
@@ -782,6 +798,11 @@ export interface components {
              */
             fichier: string;
             /**
+             * Hubspot Contact Id
+             * @description Intervenant désigné par le document, par son identifiant de contact HubSpot. Obligatoire pour un type de la famille « intervenant » (RM, ARM), refusé pour les autres.
+             */
+            hubspot_contact_id?: string | null;
+            /**
              * Statut
              * @description Statut du document importé, choisi par l'utilisateur.
              * @enum {string}
@@ -801,9 +822,11 @@ export interface components {
             correction: components["schemas"]["CorrectionOut"] | null;
             documents: components["schemas"]["CarteDocumentsOut"];
             etude: components["schemas"]["EtudeCarteOut"] | null;
+            fraicheur: components["schemas"]["FraicheurCarteOut"] | null;
             /** Incoherences */
             incoherences: components["schemas"]["IncoherenceCarteOut"][];
-            json_etude: components["schemas"]["JsonEtudeCarteOut"] | null;
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantCarteOut"][];
             /** Lien Admin */
             lien_admin: string | null;
             /** Permissions */
@@ -811,16 +834,22 @@ export interface components {
         };
         /**
          * CarteDocumentsOut
-         * @description Documents d'une étude, prêts pour les sections de la carte (§7.1).
+         * @description Documents d'**étude** prêts pour les sections de la carte (§7.1).
          *
          *     Répartis par famille pour que la carte n'ait aucune règle métier à appliquer :
-         *     « Documents d'étude » lit `contractuels` + `autres` (HUB-01), « Gestion trésorerie »
-         *     lit `tresorerie` (HUB-02). La famille vient du référentiel des types (`DATABASE.md`
-         *     §4.3), pas d'une heuristique sur le nom de fichier. Listes vides sans étude.
+         *     « Documents d'étude » lit `commerciaux` + `contractuels` + `autres` (HUB-01),
+         *     « Gestion trésorerie » lit `tresorerie` (HUB-02). La famille vient du référentiel des types
+         *     (`DATABASE.md` §4.3), pas d'une heuristique sur le nom de fichier. Listes vides sans étude.
+         *
+         *     Les documents de la famille `intervenant` n'y figurent pas : ils s'affichent **sous leur
+         *     intervenant** (HUB-03, MET-16) et sont donc portés par `CarteContexteOut.intervenants`.
+         *     Ils comptent en revanche dans `total`.
          */
         CarteDocumentsOut: {
             /** Autres */
             autres: components["schemas"]["DocumentCarteOut"][];
+            /** Commerciaux */
+            commerciaux: components["schemas"]["DocumentCarteOut"][];
             /** Contractuels */
             contractuels: components["schemas"]["DocumentCarteOut"][];
             /** Total */
@@ -944,6 +973,8 @@ export interface components {
             etude_id: number;
             /** Etude Numero */
             etude_numero?: string | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
             /** Id */
             id: number;
             /** Lien Drive */
@@ -1410,9 +1441,11 @@ export interface components {
         /**
          * IncoherenceCarteOut
          * @description Incohérence ouverte entre l'étude et sa transaction (§5.1.1), telle que le bandeau de la
-         *     carte l'affiche : un titre (la nature) et un message qui dit quoi corriger dans HubSpot.
+         *     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir.
          */
         IncoherenceCarteOut: {
+            /** Comparaison */
+            comparaison: components["schemas"]["LigneComparaison"][];
             /** Id */
             id: number;
             /** Message */
@@ -1424,10 +1457,12 @@ export interface components {
          * IncoherenceOut
          * @description Incohérence constatée entre une étude et sa transaction HubSpot.
          *
-         *     `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : ETIC Docs ne
-         *     renumérote jamais une étude.
+         *     `comparaison` montre l'écart, ligne à ligne ; `message` dit, en une phrase, quoi faire.
+         *     Les deux sont rédigés par le serveur.
          */
         IncoherenceOut: {
+            /** Comparaison */
+            comparaison: components["schemas"]["LigneComparaison"][];
             /** Details */
             details?: {
                 [key: string]: unknown;
@@ -1473,6 +1508,8 @@ export interface components {
          *     les deux de la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
          */
         IncoherencePrevue: {
+            /** Comparaison */
+            comparaison: components["schemas"]["LigneComparaison"][];
             /** Details */
             details?: {
                 [key: string]: unknown;
@@ -1510,12 +1547,23 @@ export interface components {
         };
         /**
          * IntervenantCarteOut
-         * @description Intervenant du bloc Personnes (MET-11). **Seul l'identifiant de contact est servi** :
-         *     ETIC Docs ne réplique pas les fiches CRM (NFR-05), le nom vit dans HubSpot au bout du lien.
+         * @description Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
+         *
+         *     **Aucun nom, aucune donnée personnelle** (MET-18, NFR-05) : seul l'identifiant de contact
+         *     est servi, le nom vit dans HubSpot au bout du lien de la carte.
+         *
+         *     L'entrée vient du bloc Personnes du JSON d'étude (MET-11) ; s'y ajoute, en fin de liste, tout
+         *     contact qu'un document intervenant désigne (MET-16) sans qu'il figure (ou ne figure plus)
+         *     dans le JSON : un document référencé ne doit disparaître d'aucune vue, et la carte n'a pas à
+         *     rapprocher deux listes pour l'afficher.
          */
         IntervenantCarteOut: {
+            /** Documents */
+            documents: components["schemas"]["DocumentCarteOut"][];
             /** Hubspot Contact Id */
             hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number | null;
         };
         /**
          * IntervenantConnu
@@ -1567,19 +1615,19 @@ export interface components {
             nb_jeh: number;
         };
         /**
-         * JsonEtudeCarteOut
-         * @description Ce que la carte lit du JSON d'étude : sa fraîcheur et ses intervenants (HUB-03, HUB-04).
+         * LigneComparaison
+         * @description Une ligne de l'écart : ce que porte ETIC Docs, ce que porte HubSpot, côte à côte.
          *
-         *     **Payload non conforme au schéma.** Le payload n'est pas revalidé pour la carte : les
-         *     intervenants sont relus défensivement, et seuls ceux qui portent un identifiant de contact
-         *     lisible sont servis — éventuellement aucun. La carte reste donc entière (documents,
-         *     incohérences, fraîcheur) ; la non-conformité est signalée là où elle se corrige, dans l'admin,
-         *     qui valide le payload à chaque lecture (MET-07).
+         *     Valeurs rédigées par le serveur (libellés, montants, dates) : l'admin et la carte les
+         *     affichent telles quelles.
          */
-        JsonEtudeCarteOut: {
-            fraicheur: components["schemas"]["FraicheurCarteOut"];
-            /** Intervenants */
-            intervenants: components["schemas"]["IntervenantCarteOut"][];
+        LigneComparaison: {
+            /** Etic Docs */
+            etic_docs: string;
+            /** Hubspot */
+            hubspot: string;
+            /** Libelle */
+            libelle: string;
         };
         /**
          * Livrable
@@ -2025,7 +2073,7 @@ export interface components {
              * Famille
              * @enum {string}
              */
-            famille: "contractuel" | "tresorerie" | "autre";
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Libelle */
             libelle: string;
             /**
@@ -2051,7 +2099,7 @@ export interface components {
             /** Actif */
             actif?: boolean | null;
             /** Famille */
-            famille?: ("contractuel" | "tresorerie" | "autre") | null;
+            famille?: ("commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre") | null;
             /** Libelle */
             libelle?: string | null;
             /** Role Destinataire */
@@ -2083,7 +2131,7 @@ export interface components {
              * Famille
              * @enum {string}
              */
-            famille: "contractuel" | "tresorerie" | "autre";
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /**
              * Famille Libelle
              * @description Famille telle qu'elle s'affiche (`core/libelles.py`).
@@ -3098,6 +3146,8 @@ export interface operations {
                 type?: string | null;
                 /** @description Filtre par statut. */
                 statut?: ("brouillon" | "envoye" | "signe") | null;
+                /** @description Identifiant de contact HubSpot exact d'un intervenant (voir `GET /etudes/intervenants`) : les documents intervenants qui le désignent. */
+                intervenant?: string | null;
                 /** @description Saisie libre sur le nom de fichier. */
                 recherche?: string | null;
                 /** @description Colonne de tri. */

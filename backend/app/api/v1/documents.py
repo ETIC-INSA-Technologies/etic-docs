@@ -41,6 +41,14 @@ def lister_documents(
         Query(alias="type", max_length=20, description="Filtre par code de type (`CE`, `FA`…)."),
     ] = None,
     statut: Annotated[StatutDocument | None, Query(description="Filtre par statut.")] = None,
+    intervenant: Annotated[
+        str | None,
+        Query(
+            max_length=128,
+            description="Identifiant de contact HubSpot exact d'un intervenant "
+            "(voir `GET /etudes/intervenants`) : les documents intervenants qui le désignent.",
+        ),
+    ] = None,
     recherche: Annotated[
         str | None, Query(max_length=255, description="Saisie libre sur le nom de fichier.")
     ] = None,
@@ -49,13 +57,19 @@ def lister_documents(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Paginated[DocumentGestionOut]:
-    """Les trois filtres sont **combinables** (critère d'acceptation ADM-01)."""
+    """Les quatre filtres sont **combinables** (critère d'acceptation ADM-01).
+
+    `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
+    (MET-16) : seuls les documents de la famille `intervenant` en portent un, les autres sont
+    donc écartés dès que ce filtre est posé.
+    """
     lignes, total = documents.lister(
         db,
         etude_id=etude_id,
         etude_numero=etude_numero,
         type_code=type_code,
         statut=statut,
+        intervenant=intervenant,
         recherche=recherche,
         tri=tri,
         sens=sens,
@@ -86,12 +100,33 @@ async def importer_document(
         StatutDocument,
         Form(description="Statut du document importé, choisi par l'utilisateur."),
     ],
+    hubspot_contact_id: Annotated[
+        str | None,
+        Form(
+            max_length=128,
+            description="Intervenant désigné par le document, par son identifiant de contact "
+            "HubSpot. Obligatoire pour un type de la famille « intervenant » (RM, ARM), "
+            "refusé pour les autres.",
+        ),
+    ] = None,
 ) -> DocumentGestionOut:
     """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
     `41171 - BC1` — et le référence (INT-04).
 
+    Un document intervenant part dans `…/Intervenants/<Prénom Nom>` (INT-03, MET-16), le nom
+    étant lu dans HubSpot le temps de créer le dossier — jamais persisté.
+
     Le `statut` est **obligatoire** et sans présélection (ADM-02, décision §15.3) : un import
-    qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive.
+    qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
+    l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
+    refusé sans que rien ne soit déposé.
+
+    L'import **resynchronise** d'abord le JSON d'étude et suit MET-10 comme toute autre action
+    (cahier §5.1.1) : HubSpot indisponible (`502`, `details.service = "hubspot"`), transaction
+    renommée, de type contradictoire ou disparue (`409 study_number_mismatch`,
+    `409 contract_type_mismatch`, `404`), ou étude restée incohérente
+    (`409`, `details.raison = "etude_incoherente"`) — l'import est **refusé**, sans rien
+    déposer sur le Drive ni écrire en base.
 
     `fichier.file` est passé tel quel : le téléversement est **en flux**, le contenu ne
     devient jamais un `bytes` en mémoire et n'atteint jamais PostgreSQL.
@@ -103,6 +138,7 @@ async def importer_document(
         nom_fichier=fichier.filename,
         flux=fichier.file,
         statut=statut,
+        hubspot_contact_id=hubspot_contact_id,
         principal=principal,
         request=request,
     )

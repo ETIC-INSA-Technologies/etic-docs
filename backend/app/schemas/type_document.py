@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from app.core import libelles
 from app.core.libelles import libelle
 
-FamilleDocument = Literal["contractuel", "tresorerie", "autre"]
+#: Familles du référentiel (cahier §5.3, MET-04). Miroir de `core/constants.FAMILLES_DOCUMENT`,
+#: lui-même miroir du `CHECK` de `types_document.famille`. La correspondance des deux listes
+#: est figée par `tests/test_types_document.py`
+#: (`test_met04_le_contrat_d_entree_admet_exactement_le_domaine_de_la_base`).
+FamilleDocument = Literal["commercial", "contractuel", "intervenant", "tresorerie", "autre"]
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
 
 _DESCRIPTION_TEMPLATE = (

@@ -374,9 +374,10 @@ def test_creation_depuis_l_etat_vide_de_la_carte(
     assert [etude.numero for etude in _etudes(db)] == ["3732"]
     contexte = reponse.json()
     assert contexte["etude"] == {"numero": "3732"}
-    assert contexte["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert contexte["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert (contexte["incoherences"], contexte["correction"]) == ([], None)
     assert contexte["documents"] == {
+        "commerciaux": [],
         "contractuels": [],
         "tresorerie": [],
         "autres": [],

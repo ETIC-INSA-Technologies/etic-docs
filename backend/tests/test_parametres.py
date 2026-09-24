@@ -74,9 +74,7 @@ def test_adm04_valeur_json_libre(client, entetes_manage, valeur) -> None:
     assert reponse.json()["valeur"] == valeur
 
 
-@pytest.mark.parametrize(
-    "cle", ["Essai.Cle", "essai cle", "1essai", "essai..cle", "essai-cle"]
-)
+@pytest.mark.parametrize("cle", ["Essai.Cle", "essai cle", "1essai", "essai..cle", "essai-cle"])
 def test_adm04_cle_mal_formee_refusee(client, entetes_manage, cle: str) -> None:
     """ADM-04 : les clés restent utilisables comme identifiants côté front et lisibles en audit."""
     reponse = client.put(f"/api/v1/parametres/{cle}", json={"valeur": 1}, headers=entetes_manage)

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 from app.core import libelles
 from app.core.libelles import libelle
 from app.schemas.etude_json import EtudeJsonV2, SyncSource
-from app.schemas.incoherence import NatureIncoherence
+from app.schemas.incoherence import LigneComparaison, NatureIncoherence
 
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
 TypeContrat = Literal["CE", "CC", "BC"]
@@ -154,7 +154,8 @@ class IncoherencePrevue(BaseModel):
     """
 
     nature: NatureIncoherence
-    #: Message rédigé par le serveur : ce qui diverge, et quoi faire pour le corriger.
+    #: Ce qui diverge, côte à côte, et quoi faire pour le corriger — rédigés par le serveur.
+    comparaison: list[LigneComparaison]
     message: str
     #: Ce qui a été constaté (champs divergents, contrôles en échec) — de quoi surligner les
     #: blocs concernés dans l'éditeur.

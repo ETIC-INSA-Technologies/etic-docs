@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, computed_field
 from app.core import libelles
 from app.core.libelles import libelle
 from app.schemas.document import StatutDocument
+from app.schemas.incoherence import LigneComparaison
 
 
 class EtudeCarteOut(BaseModel):
@@ -44,27 +45,6 @@ class FraicheurCarteOut(BaseModel):
     sync_source_libelle: str
 
 
-class IntervenantCarteOut(BaseModel):
-    """Intervenant du bloc Personnes (MET-11). **Seul l'identifiant de contact est servi** :
-    ETIC Docs ne réplique pas les fiches CRM (NFR-05), le nom vit dans HubSpot au bout du lien."""
-
-    hubspot_contact_id: str
-
-
-class JsonEtudeCarteOut(BaseModel):
-    """Ce que la carte lit du JSON d'étude : sa fraîcheur et ses intervenants (HUB-03, HUB-04).
-
-    **Payload non conforme au schéma.** Le payload n'est pas revalidé pour la carte : les
-    intervenants sont relus défensivement, et seuls ceux qui portent un identifiant de contact
-    lisible sont servis — éventuellement aucun. La carte reste donc entière (documents,
-    incohérences, fraîcheur) ; la non-conformité est signalée là où elle se corrige, dans l'admin,
-    qui valide le payload à chaque lecture (MET-07).
-    """
-
-    fraicheur: FraicheurCarteOut
-    intervenants: list[IntervenantCarteOut]
-
-
 class DocumentCarteOut(BaseModel):
     """Document référencé, tel que la carte l'affiche (HUB-01, HUB-02 ; le fichier vit sur le
     Drive, INT-04)."""
@@ -85,32 +65,62 @@ class DocumentCarteOut(BaseModel):
         return libelle(libelles.STATUTS_DOCUMENT, self.statut)
 
 
-class CarteDocumentsOut(BaseModel):
-    """Documents d'une étude, prêts pour les sections de la carte (§7.1).
+class IntervenantCarteOut(BaseModel):
+    """Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
 
-    Répartis par famille pour que la carte n'ait aucune règle métier à appliquer :
-    « Documents d'étude » lit `contractuels` + `autres` (HUB-01), « Gestion trésorerie »
-    lit `tresorerie` (HUB-02). La famille vient du référentiel des types (`DATABASE.md`
-    §4.3), pas d'une heuristique sur le nom de fichier. Listes vides sans étude.
+    **Aucun nom, aucune donnée personnelle** (MET-18, NFR-05) : seul l'identifiant de contact
+    est servi, le nom vit dans HubSpot au bout du lien de la carte.
+
+    L'entrée vient du bloc Personnes du JSON d'étude (MET-11) ; s'y ajoute, en fin de liste, tout
+    contact qu'un document intervenant désigne (MET-16) sans qu'il figure (ou ne figure plus)
+    dans le JSON : un document référencé ne doit disparaître d'aucune vue, et la carte n'a pas à
+    rapprocher deux listes pour l'afficher.
     """
 
+    hubspot_contact_id: str
+    #: JEH de l'intervenant, tous phases confondues (`totaux.jeh_par_intervenant`, MET-06).
+    #: `null` tant qu'aucun phasage n'est analysé, ou pour un intervenant qu'aucune phase ne
+    #: cite : la carte n'affiche alors **rien**, plutôt qu'un zéro qui se lirait comme une
+    #: répartition connue et nulle.
+    nb_jeh: int | None
+    #: Documents intervenants de cette personne (RM, ARM — MET-16), les plus récents d'abord.
+    #: Vide tant qu'elle n'en a aucun.
+    documents: list[DocumentCarteOut]
+
+
+class CarteDocumentsOut(BaseModel):
+    """Documents d'**étude** prêts pour les sections de la carte (§7.1).
+
+    Répartis par famille pour que la carte n'ait aucune règle métier à appliquer :
+    « Documents d'étude » lit `commerciaux` + `contractuels` + `autres` (HUB-01),
+    « Gestion trésorerie » lit `tresorerie` (HUB-02). La famille vient du référentiel des types
+    (`DATABASE.md` §4.3), pas d'une heuristique sur le nom de fichier. Listes vides sans étude.
+
+    Les documents de la famille `intervenant` n'y figurent pas : ils s'affichent **sous leur
+    intervenant** (HUB-03, MET-16) et sont donc portés par `CarteContexteOut.intervenants`.
+    Ils comptent en revanche dans `total`.
+    """
+
+    commerciaux: list[DocumentCarteOut]
     contractuels: list[DocumentCarteOut]
     tresorerie: list[DocumentCarteOut]
     autres: list[DocumentCarteOut]
-    #: Nombre de documents référencés pour l'étude, **avant** la limite d'affichage.
+    #: Nombre de documents référencés pour l'étude, **avant** la limite d'affichage, familles
+    #: intervenant comprises.
     total: int
-    #: Vrai quand les trois listes ne portent qu'une partie des `total` documents : la carte n'en
-    #: reçoit qu'un nombre borné, les plus récents. Elle le signale et renvoie vers l'admin plutôt
-    #: que de présenter une liste coupée comme complète.
+    #: Vrai quand la carte ne reçoit qu'une partie des `total` documents — les plus récents,
+    #: bornés par `LIMITE_DOCUMENTS_CARTE`. Elle le signale et renvoie vers l'admin plutôt que
+    #: de présenter une liste coupée comme complète.
     tronque: bool
 
 
 class IncoherenceCarteOut(BaseModel):
     """Incohérence ouverte entre l'étude et sa transaction (§5.1.1), telle que le bandeau de la
-    carte l'affiche : un titre (la nature) et un message qui dit quoi corriger dans HubSpot."""
+    carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir."""
 
     id: int
     nature_libelle: str
+    comparaison: list[LigneComparaison]
     message: str
 
 
@@ -135,8 +145,22 @@ class CarteContexteOut(BaseModel):
     #: `null` si la transaction n'est associée à aucune étude ETIC Docs (HUB-06).
     etude: EtudeCarteOut | None
 
-    #: `null` si l'étude n'a pas encore de JSON, ou s'il n'y a pas d'étude.
-    json_etude: JsonEtudeCarteOut | None
+    #: Fraîcheur du JSON d'étude (MET-08), affichée par l'en-tête (HUB-04). `null` si l'étude
+    #: n'a pas encore de JSON, ou s'il n'y a pas d'étude : la carte affiche alors « jamais
+    #: synchronisé ».
+    fraicheur: FraicheurCarteOut | None
+
+    #: Intervenants de la section « Gestion intervenants » (HUB-03), **JEH et documents
+    #: compris** : le JSON d'étude donne les personnes et les JEH, la base les documents, et le
+    #: serveur les assemble ici pour que la carte n'ait aucun rapprochement à faire. Vide sans
+    #: étude, et tant que le JSON ne porte ni intervenant ni document intervenant.
+    #:
+    #: **Payload non conforme au schéma.** Le payload n'est pas revalidé pour la carte : il est
+    #: relu défensivement, et seuls les intervenants qui portent un identifiant de contact
+    #: lisible — et les JEH lisibles — sont servis. La carte reste donc entière (documents,
+    #: incohérences, fraîcheur) ; la non-conformité se signale et se corrige dans l'admin, qui
+    #: valide le payload à chaque lecture (MET-07).
+    intervenants: list[IntervenantCarteOut]
 
     #: Lien profond vers la vue de l'étude dans l'admin (HUB-05). Servi aux seuls comptes
     #: `eticdocs.manage` (AUTH-08) — un `read` ou un `write` n'y verrait que sa page de profil —
@@ -162,7 +186,8 @@ class CarteContexteOut(BaseModel):
     #: comptes `eticdocs.write`, qui peuvent l'appliquer ; `null` sinon.
     correction: CorrectionOut | None
 
-    #: Documents de l'étude, déjà répartis par section (HUB-01, HUB-02). Embarqués ici pour que
+    #: Documents d'étude, déjà répartis par section (HUB-01, HUB-02) — ceux des intervenants
+    #: sont portés par `intervenants` (HUB-03). Embarqués ici pour que
     #: l'ouverture de la carte tienne en **un seul** aller-retour : chaque appel
     #: `hubspot.fetch()` est relayé par les serveurs de HubSpot et coûte à lui seul une
     #: fraction de seconde, avant même que le backend ne réponde.

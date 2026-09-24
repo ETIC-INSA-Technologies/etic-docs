@@ -21,16 +21,11 @@ import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { numeroConventionCadre } from "../lib/etudes";
+import { libelleContactInconnu, libelleIntervenant } from "../lib/intervenants";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
-import type {
-  EtudeListe,
-  IntervenantConnu,
-  ParamsEtudes,
-  TriEtudes,
-  TypeContrat,
-} from "../types/api";
+import type { EtudeListe, ParamsEtudes, TriEtudes, TypeContrat } from "../types/api";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriEtudes[] = [
@@ -106,10 +101,6 @@ function dateUrl(valeur: string | null): string {
 /** Paramètres d'URL des filtres sur le JSON d'étude — les noms du contrat. */
 const CLES_PERIODES = ["signature_du", "signature_au", "fin_etude_du", "fin_etude_au"] as const;
 type ClePeriode = (typeof CLES_PERIODES)[number];
-
-function libelleIntervenant(intervenant: IntervenantConnu): string {
-  return intervenant.nom ?? `Contact HubSpot ${intervenant.hubspot_contact_id}`;
-}
 
 /**
  * Études — une étude ↔ une transaction HubSpot (cahier §5.1, §5.1.1).
@@ -245,7 +236,7 @@ export function EtudesPage() {
                     ))}
                     {intervenantHorsListe && (
                       <option value={saisie.intervenant}>
-                        {`Contact HubSpot ${saisie.intervenant}`}
+                        {libelleContactInconnu(saisie.intervenant)}
                       </option>
                     )}
                   </Select>

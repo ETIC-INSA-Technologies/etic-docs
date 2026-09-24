@@ -1,0 +1,261 @@
+"""Rédaction d'une incohérence pour l'affichage — cahier §5.1.1.
+
+Une incohérence se lit en deux temps, et c'est tout ce qu'elle affiche :
+
+- une **comparaison**, ligne à ligne : ce que porte ETIC Docs, ce que porte HubSpot ;
+- un **message** d'une phrase : quoi faire.
+
+Rédigée à la lecture, depuis la nature et les détails consignés, pour pouvoir évoluer sans
+reprendre les épisodes déjà ouverts. Une incohérence déjà consignée et un écart seulement
+annoncé (simulation d'une édition du JSON, MET-17) passent par la même fonction : ce qui est
+annoncé avant confirmation est mot pour mot ce que l'écran des incohérences affichera ensuite.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from app.core import libelles
+from app.core.constants import (
+    CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_PRIX_TOTAL,
+    CONTROLE_TOTAL_JEH,
+    INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
+    INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_NUMERO_DIVERGENT,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_TRANSACTION_INTROUVABLE,
+)
+from app.core.errors import CODE_INVALID_CONTRACT_TYPE
+from app.schemas.incoherence import LigneComparaison
+
+#: Côté sur lequel la donnée n'existe pas (ETIC Docs ne stocke pas le nom de la transaction).
+SANS_OBJET: Final[str] = "—"
+#: Donnée attendue mais vide.
+NON_RENSEIGNE: Final[str] = "Non renseigné"
+
+#: Consigne commune aux écarts que la carte sait corriger en faisant suivre l'étude.
+_SUIVRE_OU_CORRIGER: Final[str] = (
+    "Si HubSpot est juste, {action} depuis la carte HubSpot ; sinon, {correction} dans HubSpot."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Redaction:
+    comparaison: list[LigneComparaison]
+    message: str
+
+
+def _ligne(libelle: str, etic_docs: object, hubspot: object) -> LigneComparaison:
+    return LigneComparaison(
+        libelle=libelle,
+        etic_docs=NON_RENSEIGNE if etic_docs in (None, "") else str(etic_docs),
+        hubspot=NON_RENSEIGNE if hubspot in (None, "") else str(hubspot),
+    )
+
+
+# --- Valeurs ------------------------------------------------------------------------------
+
+
+def _nombre(valeur: object) -> str | None:
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        return None
+    if float(valeur).is_integer():
+        return f"{int(valeur):,}".replace(",", " ")
+    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def _montant(valeur: object) -> str | None:
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        return None
+    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",") + " €"
+
+
+def _date(valeur: object) -> str | None:
+    """`2026-09-01` → `01/09/2026` ; toute autre forme est rendue telle quelle."""
+    if not isinstance(valeur, str) or not valeur:
+        return None
+    annee, _, reste = valeur[:10].partition("-")
+    mois, _, jour = reste.partition("-")
+    return f"{jour}/{mois}/{annee}" if jour else valeur
+
+
+def _contacts(valeur: object) -> str:
+    nombre = len(valeur) if isinstance(valeur, list) else 0
+    if nombre == 0:
+        return "Aucun"
+    return f"{nombre} contact" + ("s" if nombre > 1 else "")
+
+
+def _type(code: object) -> str | None:
+    return libelles.TYPES_CONTRAT.get(str(code)) if code else None
+
+
+def _valeurs(details: Mapping[str, Any], cle: str) -> dict[str, Any] | None:
+    """Valeurs consignées des deux côtés pour `cle` (`etic_docs`, `hubspot`), ou `None` pour un
+    épisode consigné sans elles."""
+    valeurs = details.get("valeurs")
+    paire = valeurs.get(cle) if isinstance(valeurs, dict) else None
+    return paire if isinstance(paire, dict) else None
+
+
+def _cles(details: Mapping[str, Any], cle: str) -> list[str]:
+    valeurs = details.get(cle)
+    return [str(valeur) for valeur in valeurs] if isinstance(valeurs, list) else []
+
+
+# --- Natures ------------------------------------------------------------------------------
+
+
+def _identifiant_en_double(details: Mapping[str, Any]) -> Redaction:
+    detenteur = details.get("hubspot_deal_id_detenteur")
+    nom = details.get("dealname")
+    comparaison = [
+        _ligne(
+            f"Identifiant {details.get('numero', '?')}",
+            f"Étude de la transaction {detenteur}"
+            if detenteur
+            else "Étude d'une autre transaction",
+            f"Revendiqué par « {nom} »" if nom else "Revendiqué par cette transaction",
+        )
+    ]
+    if details.get("detenteur_revendique") is False:
+        message = (
+            "L'ancienne transaction ne désigne plus l'étude : rattachez-la à celle-ci depuis la "
+            "carte HubSpot."
+        )
+    else:
+        message = (
+            "Deux transactions désignent la même étude : renommez l'une des deux dans HubSpot."
+        )
+    return Redaction(comparaison, message)
+
+
+def _transaction_introuvable(details: Mapping[str, Any], hubspot_deal_id: str | None) -> Redaction:
+    survivante = details.get("hubspot_deal_id_survivant")
+    comparaison = [
+        _ligne(
+            "Transaction",
+            hubspot_deal_id or SANS_OBJET,
+            f"Fusionnée dans {survivante}" if survivante else "Supprimée",
+        )
+    ]
+    if survivante:
+        message = f"Rattachez l'étude depuis la carte HubSpot de la transaction {survivante}."
+    else:
+        message = (
+            "Restaurez la transaction depuis la corbeille HubSpot, ou rattachez l'étude à sa "
+            "remplaçante depuis la carte de celle-ci."
+        )
+    return Redaction(comparaison, message)
+
+
+def _json_divergent(details: Mapping[str, Any]) -> Redaction:
+    comparaison = []
+    for chemin in _cles(details, "champs"):
+        libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, chemin)
+        paire = _valeurs(details, chemin)
+        if paire is None:
+            comparaison.append(_ligne(libelle, SANS_OBJET, SANS_OBJET))
+            continue
+        etic_docs, hubspot = paire.get("etic_docs"), paire.get("hubspot")
+        if chemin.startswith("personnes."):
+            docs_affiche, hubspot_affiche = _contacts(etic_docs), _contacts(hubspot)
+            if docs_affiche == hubspot_affiche:
+                hubspot_affiche += " (pas les mêmes)"
+        elif chemin.startswith("dates."):
+            docs_affiche, hubspot_affiche = _date(etic_docs), _date(hubspot)
+        else:
+            docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
+        comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))
+    return Redaction(
+        comparaison,
+        "Resynchronisez l'étude pour reprendre HubSpot, ou corrigez la transaction dans HubSpot.",
+    )
+
+
+def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
+    comparaison = []
+    for controle in _cles(details, "controles"):
+        libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, controle)
+        paire = _valeurs(details, controle) or {}
+        etic_docs, hubspot = paire.get("etic_docs"), paire.get("hubspot")
+        if not paire:
+            ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
+        elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
+            ligne = _ligne(libelle, _contacts(etic_docs), "Non associés à la transaction")
+        elif controle == CONTROLE_TOTAL_JEH:
+            ligne = _ligne(libelle, _nombre(etic_docs), _nombre(hubspot))
+        elif controle == CONTROLE_PRIX_TOTAL:
+            ligne = _ligne(libelle, _montant(etic_docs), _montant(hubspot))
+        else:
+            ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
+        comparaison.append(ligne)
+    return Redaction(
+        comparaison, "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
+    )
+
+
+def _numero_divergent(details: Mapping[str, Any]) -> Redaction:
+    en_base = details.get("numero_en_base")
+    derive = details.get("numero_derive")
+    if derive:
+        return Redaction(
+            [_ligne("Identifiant", en_base, derive)],
+            _SUIVRE_OU_CORRIGER.format(
+                action="renumérotez l'étude", correction="renommez la transaction"
+            ),
+        )
+    return Redaction(
+        [
+            _ligne("Identifiant", en_base, "Illisible dans le nom"),
+            _ligne("Nom de la transaction", SANS_OBJET, details.get("dealname")),
+        ],
+        "Le nom doit commencer par l'identifiant (« NNNN - libellé », ou « NNNN - BC n » pour "
+        "un bon de commande) : corrigez-le dans HubSpot.",
+    )
+
+
+def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
+    en_base = _type(details.get("type_en_base"))
+    brut = details.get("type_hubspot")
+    raison = details.get("raison")
+    if raison == CODE_INVALID_CONTRACT_TYPE:
+        return Redaction(
+            [_ligne("Type de contrat", en_base, f"Inconnu (« {brut} »)" if brut else None)],
+            "Renseignez le type de contrat de la transaction dans HubSpot.",
+        )
+    if raison:
+        return Redaction(
+            [
+                _ligne("Type de contrat", en_base, _type(brut) or brut),
+                _ligne("Nom de la transaction", SANS_OBJET, details.get("dealname")),
+            ],
+            "Le type de contrat ne correspond pas à la forme du nom : corrigez l'un ou l'autre "
+            "dans HubSpot.",
+        )
+    return Redaction(
+        [_ligne("Type de contrat", en_base, _type(brut))],
+        _SUIVRE_OU_CORRIGER.format(
+            action="alignez l'étude", correction="corrigez le type de contrat"
+        ),
+    )
+
+
+def rediger(
+    nature: str, details: Mapping[str, Any], *, hubspot_deal_id: str | None = None
+) -> Redaction:
+    """Comparaison et message d'une incohérence, depuis sa nature et ses détails."""
+    if nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
+        return _identifiant_en_double(details)
+    if nature == INCOHERENCE_TRANSACTION_INTROUVABLE:
+        return _transaction_introuvable(details, hubspot_deal_id)
+    if nature == INCOHERENCE_JSON_DIVERGENT:
+        return _json_divergent(details)
+    if nature == INCOHERENCE_PHASAGE_INCOHERENT:
+        return _phasage_incoherent(details)
+    if nature == INCOHERENCE_NUMERO_DIVERGENT:
+        return _numero_divergent(details)
+    return _type_contradictoire(details)

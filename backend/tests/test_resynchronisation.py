@@ -374,10 +374,10 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     assert reponse.status_code == 200, reponse.text
     contexte = reponse.json()
     assert contexte["etude"] == {"numero": "0421"}
-    assert contexte["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
-    assert contexte["json_etude"]["intervenants"] == [
-        {"hubspot_contact_id": "C-2"},
-        {"hubspot_contact_id": "C-3"},
+    assert contexte["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert contexte["intervenants"] == [
+        {"hubspot_contact_id": "C-2", "nb_jeh": None, "documents": []},
+        {"hubspot_contact_id": "C-3", "nb_jeh": None, "documents": []},
     ]
     assert contexte["incoherences"] == []
     assert contexte["documents"]["total"] == 0

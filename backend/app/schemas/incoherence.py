@@ -23,11 +23,23 @@ NatureIncoherence = Literal[
 TriIncoherences = Literal["detectee_at", "nature", "etude_numero", "hubspot_deal_id", "levee_at"]
 
 
+class LigneComparaison(BaseModel):
+    """Une ligne de l'écart : ce que porte ETIC Docs, ce que porte HubSpot, côte à côte.
+
+    Valeurs rédigées par le serveur (libellés, montants, dates) : l'admin et la carte les
+    affichent telles quelles.
+    """
+
+    libelle: str
+    etic_docs: str
+    hubspot: str
+
+
 class IncoherenceOut(BaseModel):
     """Incohérence constatée entre une étude et sa transaction HubSpot.
 
-    `message` est rédigé par le serveur et dit **quoi corriger dans HubSpot** : ETIC Docs ne
-    renumérote jamais une étude.
+    `comparaison` montre l'écart, ligne à ligne ; `message` dit, en une phrase, quoi faire.
+    Les deux sont rédigés par le serveur.
     """
 
     id: int
@@ -36,6 +48,7 @@ class IncoherenceOut(BaseModel):
     etude_id: int | None = None
     #: Identifiant de l'étude concernée, dénormalisé pour l'affichage.
     etude_numero: str | None = None
+    comparaison: list[LigneComparaison]
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
     detectee_at: datetime

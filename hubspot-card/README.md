@@ -302,7 +302,7 @@ hubspot-card/
       sections/
         SectionDocumentsEtude.tsx       # HUB-01
         SectionTresorerie.tsx           # HUB-02
-        SectionIntervenants.tsx         # HUB-03
+        SectionIntervenants.tsx         # HUB-03 — intervenants, JEH et documents rattachés
       package.json, tsconfig.json, eslint.config.js, .prettierrc.json
 ```
 
@@ -394,7 +394,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 |---|---|
 | **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
-| **HUB-03** Gestion intervenants — bloc Personnes du JSON, lien fiche contact. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `sections/SectionIntervenants.tsx` |
+| **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, ARM — MET-16), servis déjà assemblés par le serveur. Aucun nom affiché (MET-18) : il vit dans HubSpot, au bout du lien. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin. La **génération** d'un document intervenant reste à venir (HUB-09, §7.3) | `sections/SectionIntervenants.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
 | **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
@@ -570,8 +570,8 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
-| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `json_etude.fraicheur` (date et provenance rédigée, HUB-04), `json_etude.intervenants` (HUB-03), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
-| Documents référencés | champ `documents` du contexte, toujours présent | `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
+| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date et provenance rédigée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Documents référencés | champ `documents` du contexte, toujours présent | `commerciaux` + `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; les documents intervenants n'y sont pas, ils arrivent sous leur intervenant (`intervenants[].documents`, HUB-03) mais comptent dans `total` ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
@@ -638,7 +638,8 @@ Plus aucune question du cahier ne reste ouverte pour la carte :
 - **§15.4** — refus ou échec du liage : carte bloquée, message explicite, relance du liage, aucune
   donnée (§4.3). C'est le comportement actuel (`EtatLiageRequis.tsx`).
 - **§15.2** — « Gestion trésorerie » reste un affichage ; ses actions relèvent du Lot 3 (§7.4).
-  « Gestion intervenants » portera les JEH et les documents de chaque intervenant (HUB-03).
+  « Gestion intervenants » porte les JEH et les documents de chaque intervenant (HUB-03) ; leur
+  génération suit avec HUB-09.
 
 Le Lot 2 ajoute aux emplacements d'actions (§7.3), réservées à `eticdocs.write` et désactivées
 tant qu'une incohérence est signalée (§7.1) : le phasage technique, du dépôt à l'application

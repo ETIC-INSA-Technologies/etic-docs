@@ -1,4 +1,4 @@
-"""Synchronisation à l'action — MET-10 (§5.4.4), et la nuance de l'import (§5.1.1).
+"""Synchronisation à l'action — MET-10 (§5.4.4), import de document compris (§5.1.1).
 
 Critères d'acceptation de MET-10 :
 
@@ -7,9 +7,10 @@ Critères d'acceptation de MET-10 :
 - étude incohérente → action refusée.
 
 Aucune des actions visées (génération, phasage, rétribution) n'existe encore : c'est le service
-que leurs auteurs appelleront qui est éprouvé ici, directement, comme ils l'appelleront. Le
-nuance inverse — à l'**import** d'un document, HubSpot indisponible ou étude incohérente ne
-bloque rien — est tenue par `test_import_document.py`, qui a les aides de l'import.
+que leurs auteurs appelleront qui est éprouvé ici, directement, comme ils l'appelleront.
+L'**import** d'un document passe par le même service depuis le 2026-09-24 (§5.1.1) et obtient
+donc les mêmes refus ; ils sont vérifiés de bout en bout par `test_import_document.py`, qui a
+les aides de l'import.
 """
 
 from __future__ import annotations

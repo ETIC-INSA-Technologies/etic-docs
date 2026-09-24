@@ -1,9 +1,19 @@
 """Documents — explorateur, import manuel et statuts (ADM-01, ADM-02, DATA-03).
 
-`ADM-01` (filtres combinables étude / type / statut) et `DATA-03` (transitions de statut)
-sont le cœur consultable du socle et la garantie que le suivi de signature existe dès le
-Lot 1 (INT-06). `ADM-02` dépose le fichier sur le Drive partagé (INT-03) et n'en référence
-que les métadonnées (INT-04) — **aucun contenu binaire n'entre en base**.
+`ADM-01` (filtres combinables étude / type / statut / intervenant) et `DATA-03` (transitions
+de statut) sont le cœur consultable du socle et la garantie que le suivi de signature existe
+dès le Lot 1 (INT-06). `ADM-02` dépose le fichier sur le Drive partagé (INT-03) et n'en
+référence que les métadonnées (INT-04) — **aucun contenu binaire n'entre en base**.
+
+**Documents intervenants (MET-16)** : un document de la famille `intervenant` désigne un
+intervenant de l'étude, par son identifiant de contact HubSpot, et n'est accepté que si cet
+intervenant figure dans le bloc Personnes du JSON d'étude au moment de l'import. Un document
+d'une autre famille n'en désigne aucun. La base ne peut pas porter cet invariant — la famille
+vit sur `types_document` — il est donc tenu ici, avant tout dépôt sur le Drive.
+
+Le **nom** de l'intervenant est lu dans HubSpot le temps de nommer son dossier Drive
+(`…/Intervenants/<Prénom Nom>`, INT-03) et n'est écrit nulle part : la base ne garde que
+l'identifiant de contact (MET-18, NFR-05).
 """
 
 from __future__ import annotations
@@ -18,10 +28,15 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
+from app.core.constants import FAMILLE_INTERVENANT
 from app.core.db import conflit_si_doublon
-from app.core.errors import AppError, invalid_request, not_found
-from app.integrations.base import IntegrationError
-from app.integrations.drive import DriveClient, FichierDrive, client_drive_partage
+from app.core.errors import champ_refuse, invalid_request, not_found
+from app.integrations.drive import (
+    DriveClient,
+    FichierDrive,
+    client_drive_partage,
+    nom_dossier_intervenant,
+)
 from app.integrations.drive import lien_fichier as drive_lien_fichier
 from app.integrations.hubspot import HubSpotClient
 from app.models import Document, Etude, TypeDocument
@@ -31,6 +46,7 @@ from app.services import (
     etudes,
     etudes_json,
     statuts_document,
+    synchronisation_action,
     types_document,
 )
 from app.services.tri import motif_recherche, ordonner, paginer
@@ -108,6 +124,7 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
         drive_file_id=document.drive_file_id,
         nom_fichier=document.nom_fichier,
         statut=document.statut,  # type: ignore[arg-type]
+        hubspot_contact_id=document.hubspot_contact_id,
         created_at=document.created_at,
         updated_at=document.updated_at,
         lien_drive=lien_drive(document.drive_file_id),
@@ -166,13 +183,15 @@ def _filtrer(
     type_document_id: int | None,
     type_code: str | None,
     statut: str | None,
+    intervenant: str | None,
     recherche: str | None,
 ) -> Select[Any]:
     """Filtres **combinables** de l'explorateur (ADM-01).
 
-    Chaque filtre s'ajoute aux autres : les trois index `ix_documents_etude_id`,
-    `ix_documents_type_document_id` et `ix_documents_statut` (`DATABASE.md` §5) couvrent
-    les parcours correspondants.
+    Chaque filtre s'ajoute aux autres : les quatre index `ix_documents_etude_id`,
+    `ix_documents_type_document_id`, `ix_documents_statut` et
+    `ix_documents_hubspot_contact_id` (`DATABASE.md` §5) couvrent les parcours
+    correspondants.
     """
     if etude_id is not None:
         requete = requete.where(Document.etude_id == etude_id)
@@ -195,6 +214,12 @@ def _filtrer(
         )
     if statut:
         requete = requete.where(Document.statut == statut)
+    if intervenant:
+        # Égalité stricte sur l'identifiant de contact HubSpot (MET-16), comme le filtre
+        # intervenant de la liste des études : un membre choisit un nom dans une liste
+        # d'options (`GET /etudes/intervenants`), jamais une saisie approchante. Les documents
+        # des autres familles, qui ne désignent personne, sont écartés par construction.
+        requete = requete.where(Document.hubspot_contact_id == intervenant)
     if recherche:
         # Saisie libre sur le nom de fichier : c'est ce qu'un membre voit dans le Drive.
         requete = requete.where(
@@ -211,6 +236,7 @@ def lister(
     type_document_id: int | None = None,
     type_code: str | None = None,
     statut: str | None = None,
+    intervenant: str | None = None,
     recherche: str | None = None,
     tri: str = "created_at",
     sens: str = "desc",
@@ -232,6 +258,7 @@ def lister(
         type_document_id=type_document_id,
         type_code=type_code,
         statut=statut,
+        intervenant=intervenant,
         recherche=recherche,
     )
     return paginer(
@@ -356,30 +383,6 @@ def type_mime_controle(nom_fichier: str, flux: BinaryIO) -> str:
     return mime
 
 
-async def _resynchroniser_sans_bloquer(
-    db: Session,
-    *,
-    etude_id: int,
-    principal: Principal,
-    hubspot: HubSpotClient | None,
-    request: Any,
-) -> None:
-    """Resynchronise le JSON d'étude à l'occasion d'un import, sans jamais le faire échouer."""
-    try:
-        await etudes_json.resynchroniser(
-            db, etude_id=etude_id, principal=principal, hubspot=hubspot, request=request
-        )
-    except (IntegrationError, AppError) as erreur:
-        logger.warning(
-            "resynchronisation sautée pendant un import",
-            extra={
-                "etude_id": etude_id,
-                "code": erreur.code,
-                "service": getattr(erreur, "service", None),
-            },
-        )
-
-
 async def importer(
     db: Session,
     *,
@@ -389,6 +392,7 @@ async def importer(
     flux: BinaryIO,
     statut: str,
     principal: Principal,
+    hubspot_contact_id: str | None = None,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
@@ -400,21 +404,36 @@ async def importer(
     document qu'ETIC Docs n'a pas produit, c'est afficher une facture signée comme une action
     en attente — ou l'inverse.
 
-    Chemin complet : resynchronisation du JSON d'étude (cahier §5.1.1), dépôt dans
-    `ETIC Docs/Etudes/<identifiant> - <type>` — dossier créé s'il n'existe pas (INT-03) —,
-    référencement en base (INT-04) et journalisation `document.import` (NFR-04). Le fichier est
-    téléversé **en flux** : son contenu ne devient jamais un `bytes` en mémoire et ne touche
-    jamais PostgreSQL.
+    `hubspot_contact_id` désigne l'**intervenant** du document (MET-16) : obligatoire pour un
+    type de la famille `intervenant` (RM, ARM), refusé pour tout autre, et vérifié présent dans
+    le bloc Personnes du JSON d'étude. Un récapitulatif de mission sans intervenant, ou au nom
+    d'un contact qui n'intervient pas sur l'étude, n'a pas de destinataire : il est refusé
+    (422), pas rattaché au hasard.
 
-    La resynchronisation **ne conditionne pas** l'import (décision §15.6) : HubSpot
-    indisponible, ou étude incohérente avec sa transaction, l'import se poursuit et la
-    resynchronisation sautée est journalisée. Le travail documentaire ne dépend pas du CRM, et
-    le dossier Drive est désigné par l'identifiant **en base**, qui ne change que par un
-    alignement explicite — lequel renomme le dossier avec lui.
+    Chemin complet : resynchronisation du JSON d'étude (cahier §5.1.1), dépôt dans
+    `ETIC Docs/Etudes/<identifiant> - <type>` — ou
+    `…/Intervenants/<Prénom Nom>` pour un document intervenant —, dossiers créés s'ils
+    n'existent pas (INT-03), référencement en base (INT-04) et journalisation
+    `document.import` (NFR-04). Le fichier est téléversé **en flux** : son contenu ne devient
+    jamais un `bytes` en mémoire et ne touche jamais PostgreSQL.
+
+    **L'import suit MET-10 comme toute autre action** (§5.1.1, 2026-09-24) : la
+    resynchronisation le **conditionne**. HubSpot indisponible (`502`), ou étude incohérente
+    avec sa transaction (`409`), et l'import est refusé — rien n'est déposé sur le Drive, rien
+    n'est écrit en base (NFR-06). Une exception existait : l'import était maintenu et la
+    resynchronisation sautée, au motif que le dossier de dépôt était désigné par l'identifiant
+    **en base**, que rien ne modifie. Les documents intervenants l'ont périmée — leur dossier
+    s'appelle `<Prénom Nom>` (INT-03), lu dans HubSpot et jamais stocké (MET-18) : sans le CRM,
+    il n'y a pas de dossier où déposer. Plutôt qu'une règle par famille de document, une seule,
+    celle de `services/synchronisation_action.py`.
+
+    Un document intervenant relit HubSpot une seconde fois, **après** la resynchronisation, le
+    temps de nommer son dossier : un CRM qui tombe entre les deux fait répondre `502
+    service=hubspot` plutôt qu'inventer un nom ou déposer à la racine de l'étude.
 
     Ordre des opérations, et le compromis qu'il porte : tout ce qui peut refuser l'import
-    (étude, type, statut) est vérifié **avant** le téléversement, pour ne pas laisser un
-    fichier sur le Drive au nom d'un import refusé. Le dépôt Drive précède ensuite
+    (étude, type, statut, intervenant) est vérifié **avant** le téléversement, pour ne pas
+    laisser un fichier sur le Drive au nom d'un import refusé. Le dépôt Drive précède ensuite
     l'insertion, faute d'identifiant à référencer autrement ; si l'insertion échoue, la
     transaction est annulée et le fichier déposé devient orphelin — l'incident est
     journalisé avec son identifiant Drive pour qu'il soit retrouvable.
@@ -428,24 +447,50 @@ async def importer(
     nom = _nom_fichier_sur(nom_fichier)
     type_mime = type_mime_controle(nom, flux)
 
-    # Avant toute autre écriture : une incohérence constatée ici est validée hors de la
+    # Avant toute autre écriture : l'import est refusé ici quand HubSpot est injoignable ou
+    # l'étude incohérente (MET-10), et l'incohérence alors constatée est validée hors de la
     # transaction de l'import (`incoherences.consigner_avant_refus`), ce qui suppose que rien
     # d'autre ne soit encore écrit.
-    await _resynchroniser_sans_bloquer(
-        db, etude_id=etude.id, principal=principal, hubspot=hubspot, request=request
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude.id,
+        action=synchronisation_action.ACTION_IMPORT,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+
+    # Après la resynchronisation : un intervenant que HubSpot vient d'associer à la
+    # transaction est alors dans le JSON, et son document passe du premier coup.
+    intervenant = await run_in_threadpool(
+        _verifier_intervenant,
+        db,
+        etude=etude,
+        type_document=type_document,
+        hubspot_contact_id=hubspot_contact_id,
     )
 
     # Client **du processus** : son cache de dossiers et son verrou évitent, dans un worker, que
     # deux imports simultanés créent deux dossiers homonymes (voir `DriveClient._dossier`). Il
     # ne détient pas de connexion persistante : rien à refermer.
     client = drive or client_drive_partage()
-    fichier = await client.televerser_dans_etude(
-        etude.numero,
-        etude.type_contrat,
-        nom=nom,
-        flux=flux,
-        mime_type=type_mime,
-    )
+    if intervenant is None:
+        fichier = await client.televerser_dans_etude(
+            etude.numero,
+            etude.type_contrat,
+            nom=nom,
+            flux=flux,
+            mime_type=type_mime,
+        )
+    else:
+        fichier = await client.televerser_dans_intervenant(
+            etude.numero,
+            etude.type_contrat,
+            nom_intervenant=await _nom_dossier_intervenant(intervenant, hubspot=hubspot),
+            nom=nom,
+            flux=flux,
+            mime_type=type_mime,
+        )
     return await run_in_threadpool(
         _referencer,
         db,
@@ -454,9 +499,114 @@ async def importer(
         fichier=fichier,
         nom=nom,
         statut=statut_effectif,
+        hubspot_contact_id=intervenant,
         principal=principal,
         request=request,
     )
+
+
+def _verifier_intervenant(
+    db: Session,
+    *,
+    etude: Etude,
+    type_document: TypeDocument,
+    hubspot_contact_id: str | None,
+) -> str | None:
+    """Invariant de MET-16, tenu avant tout dépôt sur le Drive.
+
+    Trois refus, chacun `422` sur le champ `hubspot_contact_id` pour que l'écran le signale :
+
+    - un type de la famille `intervenant` (RM, ARM) **sans** intervenant : le document n'a pas
+      de destinataire, et il n'y a pas de dossier où le déposer ;
+    - un intervenant sur un type d'une **autre** famille : une convention d'étude ou une
+      facture ne désigne personne en particulier, et l'accepter ferait apparaître le document
+      sous un intervenant qui n'en est pas le sujet ;
+    - un contact absent du bloc Personnes du JSON d'étude : il n'intervient pas sur cette
+      étude. Le cas d'un JSON encore inexistant tombe dans le même refus — l'étude n'a alors
+      aucun intervenant connu ; défensif depuis que la resynchronisation conditionne l'import,
+      puisqu'elle écrit le JSON ou refuse.
+
+    Rend l'identifiant à référencer, ou `None` quand le document n'en désigne aucun. La
+    famille est lue sur le type, jamais devinée depuis son code : l'administrateur peut
+    rattacher un type à une autre famille (ADM-03), et c'est la famille qui fait règle (§5.3).
+    """
+    fourni = (hubspot_contact_id or "").strip() or None
+    if type_document.famille != FAMILLE_INTERVENANT:
+        if fourni is None:
+            return None
+        raise champ_refuse(
+            "hubspot_contact_id",
+            f"Un document de type « {type_document.code} » ne désigne pas d'intervenant.",
+            type_="intervenant_non_attendu",
+            type_code=type_document.code,
+            famille=type_document.famille,
+        )
+
+    if fourni is None:
+        raise champ_refuse(
+            "hubspot_contact_id",
+            f"Un document de type « {type_document.code} » doit désigner un intervenant "
+            "de l'étude.",
+            type_="intervenant_obligatoire",
+            type_code=type_document.code,
+        )
+
+    if fourni not in _intervenants_de_l_etude(db, etude_id=etude.id):
+        raise champ_refuse(
+            "hubspot_contact_id",
+            "Ce contact n'est pas intervenant de l'étude : choisissez un intervenant de "
+            "l'étude, ou associez-le d'abord à la transaction dans HubSpot.",
+            type_="intervenant_hors_etude",
+            etude_numero=etude.numero,
+            hubspot_contact_id=fourni,
+        )
+    return fourni
+
+
+def _intervenants_de_l_etude(db: Session, *, etude_id: int) -> frozenset[str]:
+    """Identifiants de contact du bloc Personnes du JSON d'étude (MET-11, MET-16).
+
+    Vide si l'étude n'a pas encore de JSON : sans JSON, aucun intervenant n'est connu, et
+    aucun document intervenant ne peut donc être rattaché. `chercher` plutôt qu'`obtenir` —
+    un JSON absent n'est pas une ressource introuvable ici, c'est un refus d'import motivé.
+    Sur le chemin de l'import, la resynchronisation qui précède a déjà écrit le JSON — ou
+    refusé l'import.
+    """
+    ligne = etudes_json.chercher(db, etude_id)
+    if ligne is None:
+        return frozenset()
+    modele = etudes_json.modele_valide(ligne)
+    return frozenset(
+        intervenant.hubspot_contact_id for intervenant in modele.personnes.intervenants
+    )
+
+
+async def _nom_dossier_intervenant(
+    hubspot_contact_id: str, *, hubspot: HubSpotClient | None
+) -> str:
+    """Nom du dossier Drive d'un intervenant, **lu dans HubSpot** (INT-03, MET-18).
+
+    Prénom et nom sont lus au moment où ils servent et repartis avec la réponse : ils ne sont
+    ni stockés (NFR-05) ni journalisés. Deux seules propriétés demandées — la minimisation
+    vaut aussi pour ce qu'on demande au CRM.
+
+    Un contact sans prénom ni nom dans HubSpot est refusé : un dossier anonyme sous
+    `Intervenants/` ne désignerait personne, et le fichier y serait perdu. HubSpot
+    indisponible remonte en `IntegrationError`, donc `502 service=hubspot` (NFR-06).
+    """
+    client = hubspot or HubSpotClient()
+    contacts = await client.contacts([hubspot_contact_id], proprietes=etudes.PROPRIETES_NOM_CONTACT)
+    proprietes = contacts.get(hubspot_contact_id) or {}
+    try:
+        return nom_dossier_intervenant(proprietes.get("firstname"), proprietes.get("lastname"))
+    except ValueError as exc:
+        raise champ_refuse(
+            "hubspot_contact_id",
+            "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant "
+            "d'importer son document.",
+            type_="intervenant_sans_nom",
+            hubspot_contact_id=hubspot_contact_id,
+        ) from exc
 
 
 def _verifier_import(
@@ -483,16 +633,23 @@ def _referencer(
     fichier: FichierDrive,
     nom: str,
     statut: str,
+    hubspot_contact_id: str | None,
     principal: Principal,
     request: Any,
 ) -> Document:
-    """Référence en base le fichier déposé (INT-04) et journalise l'import (NFR-04)."""
+    """Référence en base le fichier déposé (INT-04) et journalise l'import (NFR-04).
+
+    De l'intervenant, seul son **identifiant de contact** est écrit — en base comme dans
+    l'entrée d'audit (MET-18, NFR-05). Le nom qui vient de servir à créer son dossier Drive
+    n'est repris nulle part.
+    """
     document = Document(
         etude_id=etude.id,
         type_document_id=type_document.id,
         drive_file_id=fichier.id,
         nom_fichier=fichier.nom or nom,
         statut=statut,
+        hubspot_contact_id=hubspot_contact_id,
     )
     db.add(document)
     try:
@@ -520,6 +677,7 @@ def _referencer(
             "nom_fichier": document.nom_fichier,
             "drive_file_id": document.drive_file_id,
             "statut": document.statut,
+            "hubspot_contact_id": document.hubspot_contact_id,
         },
         request=request,
     )

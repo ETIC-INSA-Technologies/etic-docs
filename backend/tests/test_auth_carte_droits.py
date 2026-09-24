@@ -58,7 +58,7 @@ def test_auth06_membre_manage_peut_declencher_la_resynchronisation(
     reponse = resynchroniser()
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert reponse.json()["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert reponse.json()["lien_admin"] == f"https://docs.test/etudes/{etude.id}"
 
 
@@ -80,7 +80,7 @@ def test_auth06_membre_write_peut_declencher_la_resynchronisation(
     assert lecture.json()["permissions"] == [PERMISSION_READ, PERMISSION_WRITE]
     assert lecture.json()["lien_admin"] is None
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert reponse.json()["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert reponse.json()["lien_admin"] is None
 
 

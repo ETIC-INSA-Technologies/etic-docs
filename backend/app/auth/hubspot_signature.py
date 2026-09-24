@@ -1,4 +1,4 @@
-"""Requêtes signées de la carte HubSpot (AUTH-03, NFR-01).
+"""Requêtes signées de la carte HubSpot (AUTH-03, NFR-01, NFR-09).
 
 Toute requête issue de la carte (`hubspot.fetch()` → `/api/v1/carte/*`) est signée par
 HubSpot. La vérification a lieu **avant tout traitement métier** et n'a **aucun mode de
@@ -10,6 +10,10 @@ Ce module est également le **point d'extraction unique** de l'identité HubSpot
 (`extraire_identite_hubspot`) : elle n'est lue que des paramètres que **HubSpot lui-même**
 ajoute à la query string, seule source à la fois couverte par la signature et non choisie par
 l'extension.
+
+Il porte enfin l'**anti-rejeu** des actions non idempotentes de la carte
+(`consigner_requete_non_rejouable`, NFR-09) : une requête signée ne déclenche une action
+qu'une fois.
 """
 
 from __future__ import annotations
@@ -21,12 +25,19 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.core.empreinte import empreinte_sha256
 from app.core.errors import unauthenticated
+from app.models.empreinte_requete_carte import EmpreinteRequeteCarte
 
 logger = logging.getLogger(__name__)
 
@@ -34,32 +45,30 @@ logger = logging.getLogger(__name__)
 EN_TETE_SIGNATURE_V3: Final = "X-HubSpot-Signature-v3"
 EN_TETE_HORODATAGE: Final = "X-HubSpot-Request-Timestamp"
 
-#: Fenêtre anti-rejeu (5 minutes), en secondes.
-#:
-#: **Pas de nonce, et c'est un choix réévalué** : rejouer une requête signée dans cette fenêtre
-#: est possible. Ce que cela permet, route par route (`api/v1/carte.py`) :
-#:
-#: - les **lectures** (`GET /carte/contexte`) : sans effet ;
-#: - `POST /carte/resynchroniser` : **réécrit les mêmes données** depuis HubSpot — idempotent,
-#:   rien n'est créé ni consommé ;
-#: - `POST /carte/etudes` : la création échoue au second passage (`409`, unicité de la
-#:   transaction en base) — le rejeu ne crée pas de doublon ;
-#: - `POST /carte/corriger` : la seule qui **mute l'étude et écrit une entrée d'audit**. Elle
-#:   converge pourtant : la carte ne transmet que la transaction, et le serveur **recalcule** la
-#:   correction depuis HubSpot à chaque appel. Rejouée, elle refait prendre à l'étude ce que
-#:   porte HubSpot — déjà fait — ou répond `conflict` faute de correction à proposer.
-#:
-#: Le rejeu n'ouvre donc aucun abus que la requête d'origine n'autorisait déjà. Un registre de
-#: nonces coûterait un stockage partagé entre workers. Toute nouvelle route mutante de la carte
-#: doit être ajoutée à cette liste avec la raison de sa convergence, ou justifier le registre.
-#: TODO(Lot 2 — NFR-09) : il devient nécessaire avec les actions **non idempotentes** de la
-#: carte (génération, dépôt ou application d'un phasage, rétribution).
+#: Fenêtre de validité de la signature (5 minutes), en secondes. Au-delà, une requête signée est
+#: rejetée sur son seul horodatage : c'est la borne au-delà de laquelle le rejeu est impossible,
+#: et donc aussi la durée de rétention de `empreintes_requetes_carte` (voir ci-dessous).
 TOLERANCE_SECONDES: Final = 300
 
 
 # --------------------------------------------------------------------------------------
 # Vérification de la signature
 # --------------------------------------------------------------------------------------
+
+
+def horodatage_en_ms(horodatage: str) -> int:
+    """`X-HubSpot-Request-Timestamp` en millisecondes ; `401` s'il n'est pas un entier.
+
+    **Point unique de lecture de cet en-tête** : la vérification de signature et l'anti-rejeu
+    (NFR-09) en tirent la même valeur, au lieu d'en interpréter chacun sa version.
+    """
+    try:
+        return int(str(horodatage).strip())
+    except (TypeError, ValueError):
+        raise unauthenticated(
+            "Horodatage de signature HubSpot illisible.",
+            raison="horodatage_invalide",
+        ) from None
 
 
 def verifier_signature_v3(
@@ -89,13 +98,7 @@ def verifier_signature_v3(
             raison="signature_absente",
         )
 
-    try:
-        horodatage_ms = int(str(horodatage).strip())
-    except (TypeError, ValueError):
-        raise unauthenticated(
-            "Horodatage de signature HubSpot illisible.",
-            raison="horodatage_invalide",
-        ) from None
+    horodatage_ms = horodatage_en_ms(horodatage)
 
     ecart_ms = abs(int(time.time() * 1000) - horodatage_ms)
     if ecart_ms > tolerance_secondes * 1000:
@@ -210,6 +213,116 @@ async def verifier_requete_carte(request: Request) -> None:
         horodatage=request.headers.get(EN_TETE_HORODATAGE, ""),
         secret=secret,
     )
+
+
+# --------------------------------------------------------------------------------------
+# Anti-rejeu des actions non idempotentes de la carte (NFR-09)
+# --------------------------------------------------------------------------------------
+#
+# **Ce qui a changé depuis le Lot 1.** Le socle assumait de n'avoir aucun registre : dans la
+# fenêtre de 5 minutes, une requête signée était rejouable, et le raisonnement tenait route par
+# route — les lectures sont sans effet, `/carte/resynchroniser` réécrit les mêmes données,
+# `/carte/etudes` bute sur l'unicité de la transaction, `/carte/corriger` recalcule sa correction
+# depuis HubSpot et converge. Le rejeu n'ouvrait donc aucun abus que la requête d'origine
+# n'autorisait déjà, et un registre aurait coûté un stockage partagé entre workers sans rien
+# protéger.
+#
+# Le Lot 2 casse cette propriété : générer un document, déposer ou appliquer un phasage,
+# confirmer une rétribution ne convergent pas — rejouées, ces actions produisent un second
+# document, une seconde application, une seconde confirmation. L'argument de convergence n'est
+# plus tenable action par action, et la tenir à jour à chaque route nouvelle est exactement le
+# genre de liste qu'on oublie. D'où la règle, plus simple à respecter que l'ancienne analyse :
+# **toute route d'écriture de la carte passe par la garde d'action**, qui consigne l'empreinte de
+# la requête signée avant tout traitement (`auth/deps.py::get_principal_carte_action`) ; un
+# contrôle structurel le vérifie (`tests/test_auth_carte_signature.py`).
+#
+# **Ce qui n'a pas changé** : une lecture ne paie rien. `GET /carte/contexte` garde la garde
+# simple et n'écrit pas une ligne par affichage de la carte — elle n'en a pas besoin, une lecture
+# rejouée ne produisant rien de plus qu'elle-même.
+
+
+def _echeance(horodatage_ms: int) -> datetime:
+    """Instant au-delà duquel l'empreinte ne protège plus de rien.
+
+    C'est l'horodatage **signé** plus la tolérance : passé ce point, la vérification de
+    signature rejette la requête sur son seul horodatage, et garder l'empreinte n'ajouterait
+    rien. L'horodatage signé, et non l'heure courante : une requête signée « en avance » dans
+    la tolérance reste valable jusqu'à `horodatage + tolérance`, soit plus tard que
+    `maintenant + tolérance` — une rétention calée sur l'horloge locale rouvrirait cet écart.
+    """
+    return datetime.fromtimestamp(horodatage_ms / 1000, UTC) + timedelta(seconds=TOLERANCE_SECONDES)
+
+
+def purger_empreintes_echues(db: Session, maintenant: datetime | None = None) -> None:
+    """Supprime les empreintes dont la requête est de toute façon périmée.
+
+    Appelée au début de chaque écriture sur la table — c'est-à-dire à chaque action non
+    idempotente de la carte. La table ne contient donc jamais que quelques minutes d'actions,
+    et aucun worker ni tâche planifiée n'est nécessaire (hors périmètre du Lot 2).
+    """
+    db.execute(
+        delete(EmpreinteRequeteCarte)
+        .where(EmpreinteRequeteCarte.expire_at <= (maintenant or datetime.now(UTC)))
+        .execution_options(synchronize_session=False)
+    )
+
+
+def consigner_requete_non_rejouable(request: Request) -> None:
+    """Consomme la requête signée courante : `401` si elle l'a déjà été (NFR-09).
+
+    **Appelée après `verifier_requete_carte`, jamais avant.** N'enregistrer que des requêtes
+    dont la signature est vérifiée est ce qui empêche un tiers de remplir la table — ou, pire,
+    d'y poser d'avance l'empreinte d'une requête légitime pour la faire refuser.
+
+    Ce qui identifie la requête est l'**empreinte SHA-256 de sa signature v3**, et non ses
+    composants : la signature est déjà le HMAC de la méthode, de l'URI, du corps et de
+    l'horodatage — deux requêtes identiques ont la même, deux requêtes qui diffèrent par un
+    octet ne l'ont pas. Son empreinte suffit à la reconnaître, alors la signature elle-même
+    n'est pas stockée : même règle que `jetons_liage.nonce_hash` et que les codes SSO d'ETIC
+    Members.
+
+    **C'est la base qui tranche** : un `INSERT` sous contrainte d'unicité, sans lecture
+    préalable — une lecture serait déjà périmée au moment d'écrire. Deux requêtes identiques
+    arrivant en même temps sur deux workers se départagent donc dessus, et une seule passe.
+
+    La ligne est validée dans sa **propre transaction**, comme `jetons_liage` : l'action est
+    consommée même si le handler échoue ensuite. La carte n'y perd rien — un nouveau clic est
+    une nouvelle requête, signée à un nouvel horodatage — et c'est le sens à donner à une action
+    non idempotente dont on ignore si elle a produit son effet.
+    """
+    signature = request.headers.get(EN_TETE_SIGNATURE_V3, "")
+    horodatage = request.headers.get(EN_TETE_HORODATAGE, "")
+    if not signature or not horodatage:
+        # Inatteignable : la signature a été vérifiée juste avant. On échoue bruyamment plutôt
+        # que de laisser passer une action non idempotente sans la consigner.
+        raise RuntimeError(
+            "Requête de carte sans signature au moment de la consigner : l'anti-rejeu des "
+            "actions de la carte doit suivre la vérification de signature (NFR-09)."
+        )
+
+    ligne = EmpreinteRequeteCarte(
+        empreinte=empreinte_sha256(signature),
+        expire_at=_echeance(horodatage_en_ms(horodatage)),
+    )
+    try:
+        with SessionLocal.begin() as db:
+            purger_empreintes_echues(db)
+            db.add(ligne)
+    except IntegrityError:
+        # Ni empreinte ni signature dans le journal : l'une désigne l'autre, et un journal se
+        # lit. Le chemin suffit à diagnostiquer un rejeu.
+        logger.warning(
+            "action de carte rejouée",
+            extra={
+                "service": "hubspot",
+                "chemin": request.url.path,
+                "raison": "requete_deja_traitee",
+            },
+        )
+        raise unauthenticated(
+            "Cette action a déjà été prise en compte. Rechargez la carte.",
+            raison="requete_deja_traitee",
+        ) from None
 
 
 # --------------------------------------------------------------------------------------

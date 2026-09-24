@@ -64,7 +64,11 @@ from .etic_members import (
     EticMembersClient,
     Introspection,
 )
-from .hubspot_signature import extraire_identite_hubspot, verifier_requete_carte
+from .hubspot_signature import (
+    consigner_requete_non_rejouable,
+    extraire_identite_hubspot,
+    verifier_requete_carte,
+)
 from .liaison import resoudre_liaison
 from .session import SessionOuverte
 
@@ -489,6 +493,28 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
         origine="carte",
         hubspot_user_id=identite.hubspot_user_id,
     )
+
+
+async def get_principal_carte_action(
+    request: Request, principal: Annotated[Principal, Depends(get_principal_carte)]
+) -> Principal:
+    """Garde des **actions** de la carte : `get_principal_carte`, plus l'anti-rejeu (NFR-09).
+
+    Toute route d'écriture de la carte passe par ici, et par elle seule : une requête signée ne
+    déclenche une action non idempotente qu'une fois — génération d'un document, dépôt ou
+    application d'un phasage, confirmation d'une rétribution. Présentée deux fois, la seconde
+    reçoit `401` **sans effet**, la consignation précédant tout traitement métier.
+
+    L'ordre est celui de la dépendance : signature, identité, liaison et droits d'abord
+    (`get_principal_carte`), consignation ensuite. Une requête refusée avant — signature
+    invalide, portail étranger, compte non lié — n'écrit donc rien, et ne peut pas servir à
+    occuper l'empreinte d'une requête légitime.
+
+    Les lectures gardent `get_principal_carte` : rejouer une lecture ne produit rien de plus
+    qu'elle-même, et l'ouverture de la carte n'a pas à payer une écriture en base.
+    """
+    await run_in_threadpool(consigner_requete_non_rejouable, request)
+    return principal
 
 
 # --------------------------------------------------------------------------------------

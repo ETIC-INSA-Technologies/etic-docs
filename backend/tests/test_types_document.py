@@ -12,11 +12,13 @@ route ne supprime un type (`DATABASE.md` §4.3), et toute écriture laisse une e
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core import constants
+from app.schemas.type_document import FamilleDocument, RoleMetier
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit
 from tests.faux_drive import erreur_http
@@ -36,6 +38,30 @@ def _creation(**remplacements: Any) -> dict[str, Any]:
         "role_destinataire": "signataire",
         **remplacements,
     }
+
+
+# --- Listes contrôlées (MET-04, MET-05) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("contrat", "domaine"),
+    [
+        (FamilleDocument, constants.FAMILLES_DOCUMENT),
+        (RoleMetier, constants.ROLES_METIER),
+    ],
+    ids=["famille", "role_destinataire"],
+)
+def test_met04_le_contrat_d_entree_admet_exactement_le_domaine_de_la_base(
+    contrat: Any, domaine: tuple[str, ...]
+) -> None:
+    """Le `Literal` du schéma et le `CHECK` de la table décrivent la même liste.
+
+    Le `CHECK` est bâti sur `core/constants.py` (`models/base.py::check_in`) : une valeur
+    admise par le schéma mais absente du `CHECK` sortirait en `500` à l'écriture, et une
+    valeur du `CHECK` absente du schéma serait inatteignable depuis l'admin (ADM-03) —
+    exactement le cas des familles `commercial` et `intervenant` ajoutées au Lot 2.
+    """
+    assert set(get_args(contrat)) == set(domaine)
 
 
 # --- Lecture (ADM-03, MET-04) -----------------------------------------------------------

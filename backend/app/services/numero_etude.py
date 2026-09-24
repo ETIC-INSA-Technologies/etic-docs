@@ -322,11 +322,10 @@ def constater_ecarts(
                 nature=INCOHERENCE_TYPE_CONTRADICTOIRE,
                 erreur=AppError(
                     CODE_CONTRACT_TYPE_MISMATCH,
-                    "Le type de contrat de la transaction HubSpot "
-                    f"({libelles.TYPES_CONTRAT[identifiant.type_contrat]}) ne correspond plus à "
-                    f"celui de l'étude enregistrée ({libelles.TYPES_CONTRAT[type_en_base]}). "
-                    "Si HubSpot est juste, alignez l'étude sur ce type depuis la carte "
-                    "HubSpot ; sinon, corrigez le type de contrat dans HubSpot.",
+                    f"Type de contrat : {libelles.TYPES_CONTRAT[type_en_base]} dans ETIC Docs, "
+                    f"{libelles.TYPES_CONTRAT[identifiant.type_contrat]} dans HubSpot. Si HubSpot "
+                    "est juste, alignez l'étude depuis la carte HubSpot ; sinon, corrigez le type "
+                    "de contrat dans HubSpot.",
                     409,
                     details={
                         "type_en_base": type_en_base,
@@ -347,11 +346,9 @@ def constater_ecarts(
                 nature=INCOHERENCE_NUMERO_DIVERGENT,
                 erreur=AppError(
                     CODE_STUDY_NUMBER_MISMATCH,
-                    f"Le nom de la transaction HubSpot « {_citer(dealname)} » désigne désormais "
-                    f"l'identifiant {identifiant.numero}, alors que l'étude enregistrée porte "
-                    f"l'identifiant {numero_en_base}. Si HubSpot est juste, renumérotez l'étude "
-                    "depuis la carte HubSpot ; sinon, corrigez le nom de la transaction dans "
-                    "HubSpot.",
+                    f"Identifiant : {numero_en_base} dans ETIC Docs, {identifiant.numero} dans "
+                    "HubSpot. Si HubSpot est juste, renumérotez l'étude depuis la carte HubSpot ; "
+                    "sinon, renommez la transaction dans HubSpot.",
                     409,
                     details={
                         "numero_en_base": numero_en_base,

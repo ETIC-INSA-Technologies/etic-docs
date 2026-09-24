@@ -12,7 +12,7 @@
  *   • un refus de validation du serveur (`json_schema_invalid`) est rendu champ
  *     par champ, pas résumé en un message générique (MET-07).
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
 import {
@@ -265,7 +265,14 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
             {
               nature: "json_divergent",
               nature_libelle: "JSON corrigé à la main",
-              message: "Le montant saisi (1 900 €) diffère de celui de la transaction (1 805 €).",
+              comparaison: [
+                {
+                  libelle: "Montant de la transaction",
+                  etic_docs: "1 900,00 €",
+                  hubspot: "1 805,00 €",
+                },
+              ],
+              message: "Resynchronisez l'étude pour reprendre HubSpot.",
               details: {},
             },
           ],
@@ -277,8 +284,11 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     await saisir(CORRIGE);
     enregistrer();
 
-    // Le message est celui du serveur, affiché tel quel.
-    expect(await screen.findByText(/diffère de celui de la transaction/)).toBeDefined();
+    // Écart et consigne sont ceux du serveur, affichés tels quels, côte à côte.
+    expect(await screen.findByText("Montant de la transaction")).toBeDefined();
+    expect(screen.getByText("1 900,00 €")).toBeDefined();
+    expect(screen.getByText("1 805,00 €")).toBeDefined();
+    expect(screen.getByText("Resynchronisez l'étude pour reprendre HubSpot.")).toBeDefined();
     expect(screen.getByText("Cette modification créera une incohérence :")).toBeDefined();
 
     // Annoncée, jamais bloquante : l'administrateur tranche.
@@ -483,6 +493,7 @@ describe("incohérences sur la page d'une étude", () => {
           hubspot_deal_id: "DEAL-0421",
           etude_id: 42,
           etude_numero: "0421",
+          comparaison: [{ libelle: "Identifiant", etic_docs: "0421", hubspot: "0422" }],
           message: "Corrigez le nom de la transaction dans HubSpot.",
           details: {},
           detectee_at: "2026-09-13T10:00:00Z",
@@ -495,6 +506,10 @@ describe("incohérences sur la page d'une étude", () => {
 
     expect(await screen.findByText("Étude incohérente avec sa transaction HubSpot")).toBeDefined();
     expect(screen.getByText(/Corrigez le nom de la transaction dans HubSpot/)).toBeDefined();
+    // L'écart se lit côte à côte : ETIC Docs d'un côté, HubSpot de l'autre.
+    const ligne = screen.getByRole("row", { name: /Identifiant/ });
+    expect(within(ligne).getByText("0421")).toBeDefined();
+    expect(within(ligne).getByText("0422")).toBeDefined();
     // La resynchronisation est ce qui lève l'incohérence une fois HubSpot corrigé :
     // l'écran ne doit pas la bloquer.
     const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });

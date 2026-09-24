@@ -24,7 +24,7 @@ import {
   type CorrectionCarte,
   type DocumentCarte,
   type Incoherence,
-  type PersonneEtude,
+  type IntervenantCarte,
 } from '../api/types.ts';
 import { PERMISSION_WRITE } from '../config.ts';
 
@@ -33,7 +33,7 @@ type StatutCarte = 'chargement' | 'pret' | 'erreur';
 export interface EtatCarte {
   statut: StatutCarte;
   contexte: ContexteCarte | null;
-  /** HUB-01 — documents contractuels et autres, deja classes par le serveur. */
+  /** HUB-01 — documents commerciaux, contractuels et autres, deja classes par le serveur. */
   documentsEtude: DocumentCarte[];
   /** HUB-02 — documents de tresorerie, meme source de classement (referentiel des types). */
   documentsTresorerie: DocumentCarte[];
@@ -42,8 +42,8 @@ export interface EtatCarte {
    * sur combien. `null` quand la liste est complete.
    */
   documentsTronques: { affiches: number; total: number } | null;
-  /** HUB-03 — intervenants du bloc Personnes du JSON d'etude (MET-11). */
-  intervenants: PersonneEtude[];
+  /** HUB-03 — intervenants de l'etude, avec leurs JEH et leurs documents (MET-16). */
+  intervenants: IntervenantCarte[];
   erreur: ErreurApi | null;
   /** Vrai pendant l'exécution de « Rafraîchir la synchro » (HUB-04). */
   resynchronisationEnCours: boolean;
@@ -270,34 +270,41 @@ export function useCarte(hubspotDealId: string): EtatCarte {
 
   const incoherences = useMemo(() => contexte?.incoherences ?? [], [contexte]);
 
-  /** HUB-03 — intervenants du JSON d'étude ; absent ⇒ section vide explicite, pas d'erreur. */
-  const intervenants = useMemo(
-    () => contexte?.json_etude?.intervenants ?? [],
-    [contexte],
-  );
+  /**
+   * HUB-03 — intervenants de l'étude, servis assemblés : la personne, ses JEH et ses documents
+   * (MET-16). Aucun ⇒ section vide explicite, pas d'erreur.
+   */
+  const intervenants = useMemo(() => contexte?.intervenants ?? [], [contexte]);
 
   /**
-   * HUB-01 = contractuels + autres, HUB-02 = trésorerie. Le classement vient du référentiel des
-   * types, côté serveur : la carte ne le refait pas. Une liste bornée par le serveur se dit
-   * incomplète plutôt que de passer pour complète.
+   * HUB-01 = commerciaux + contractuels + autres, HUB-02 = trésorerie, HUB-03 = les documents
+   * portés par chaque intervenant. Le classement vient du référentiel des types, côté serveur :
+   * la carte ne le refait pas. Une liste bornée par le serveur se dit incomplète plutôt que de
+   * passer pour complète — le compte affiché inclut donc les documents des intervenants.
    */
   const documents = useMemo(() => {
     const servis = contexte?.documents;
     if (!servis) {
       return { etude: [], tresorerie: [], tronques: null };
     }
-    const etude = [...servis.contractuels, ...servis.autres];
+    const etude = [
+      ...servis.commerciaux,
+      ...servis.contractuels,
+      ...servis.autres,
+    ];
+    const affiches =
+      etude.length +
+      servis.tresorerie.length +
+      intervenants.reduce(
+        (total, intervenant) => total + intervenant.documents.length,
+        0,
+      );
     return {
       etude,
       tresorerie: servis.tresorerie,
-      tronques: servis.tronque
-        ? {
-            affiches: etude.length + servis.tresorerie.length,
-            total: servis.total,
-          }
-        : null,
+      tronques: servis.tronque ? { affiches, total: servis.total } : null,
     };
-  }, [contexte]);
+  }, [contexte, intervenants]);
 
   const urlLiage = erreur?.details?.url_liage;
 

@@ -16,7 +16,13 @@ if TYPE_CHECKING:
 
 
 class TypeDocument(TimestampMixin, Base):
-    """Type de document (`CE`, `CC`, `BC`, `FA`, `FI`, `FS`, …) — MET-04, §8.3."""
+    """Type de document (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`,
+    `PT`, …) — MET-04, MET-05, §8.3.
+
+    La `famille` classe le type et **décide de son comportement** : seuls les types de la
+    famille `intervenant` (RM, ARM) portent un intervenant sur leurs documents (MET-16).
+    Elle est administrable (ADM-03) : le code d'un type ne présume de rien.
+    """
 
     __tablename__ = "types_document"
     __table_args__ = (

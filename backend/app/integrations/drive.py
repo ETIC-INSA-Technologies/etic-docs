@@ -3,7 +3,7 @@
 INT-03/04/05, NFR-03, NFR-07. Ce module :
 
 - résout et crée l'arborescence imposée par INT-03 et le cahier §5.1.1 —
-  `Etudes/<identifiant> - <type>` et
+  `Etudes/<identifiant> - <type>`, `Etudes/<identifiant> - <type>/Intervenants/<Prénom Nom>` et
   `Templates` — **dans le Drive partagé** identifié par `GOOGLE_SHARED_DRIVE_ID`, sous le dossier
   `GOOGLE_DRIVE_ROOT_FOLDER_ID` si cette variable est renseignée (elle confine aujourd'hui toutes
   les écritures dans « ETIC Docs TEMPORARY ») et à la racine du Drive partagé sinon ;
@@ -76,6 +76,9 @@ BASE_LIEN_DRIVE: Final[str] = "https://drive.google.com/open?id="
 #: devinée ici.
 SOUS_DOSSIER_ETUDES: Final[str] = "Etudes"
 SOUS_DOSSIER_TEMPLATES: Final[str] = "Templates"
+#: Niveau intermédiaire des documents intervenants (INT-03) :
+#: `Etudes/<identifiant> - <type>/Intervenants/<Prénom Nom>`.
+SOUS_DOSSIER_INTERVENANTS: Final[str] = "Intervenants"
 
 #: Blocs de 5 Mio : compromis usuel entre nombre de requêtes et empreinte mémoire par téléversement.
 TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
@@ -142,6 +145,26 @@ def nom_dossier_etude(numero: str, type_contrat: str) -> str:
     return f"{numero} - {type_contrat}"
 
 
+def nom_dossier_intervenant(prenom: str | None, nom: str | None) -> str:
+    """Nom du dossier Drive d'un intervenant (INT-03) : `Jeanne Martin`.
+
+    Prénom et nom viennent de HubSpot et ne servent **qu'à nommer ce dossier** : ETIC Docs ne
+    les persiste nulle part (MET-18, NFR-05). Les espaces multiples sont réduits et les
+    caractères de contrôle écartés — un nom de dossier Drive tolère presque tout, mais un
+    « Jeanne\\nMartin » rendrait le dossier irretrouvable à l'œil.
+
+    `ValueError` si les deux champs sont vides : un dossier sans nom ne désigne personne, et
+    déposer un récapitulatif de mission dans un « Intervenants/ » anonyme serait pire que
+    refuser l'import. L'appelant traduit ce refus en erreur métier.
+    """
+    parties = [" ".join(str(champ or "").split()) for champ in (prenom, nom)]
+    complet = " ".join(partie for partie in parties if partie)
+    complet = "".join(caractere for caractere in complet if caractere.isprintable())
+    if not complet:
+        raise ValueError("Prénom et nom de l'intervenant absents : aucun dossier à nommer.")
+    return complet
+
+
 def _echapper_q(valeur: str) -> str:
     """Échappe une valeur littérale du langage de requête Drive (`q=`)."""
     return valeur.replace("\\", "\\\\").replace("'", "\\'")
@@ -194,6 +217,46 @@ class DriveClient:
             parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
             return await self._dossier(parent, nom)
 
+    async def dossier_intervenant(
+        self, numero: str, type_contrat: str, *, nom_intervenant: str
+    ) -> str:
+        """Identifiant du dossier d'un intervenant, **créé s'il n'existe pas** (INT-03).
+
+        `Etudes/<identifiant> - <type>/Intervenants/<Prénom Nom>` : les quatre niveaux sont
+        résolus ou créés sous **une seule** prise du verrou. `self._verrou` est un
+        `asyncio.Lock`, donc **non réentrant** : appeler `dossier_etude()` d'ici se bloquerait
+        sur lui-même — la chaîne est déroulée sur place, elle ne délègue pas.
+
+        Aucun renommage automatique n'accompagne cette création : contrairement au dossier
+        d'étude, dont l'ancien nom se redérive de la base (`renommer_dossier_etude`), le nom
+        d'un intervenant n'est **stocké nulle part** (MET-18) — il n'y a pas d'ancien nom à
+        chercher. Un contact renommé dans HubSpot reçoit donc un nouveau dossier au prochain
+        import ; les documents déjà déposés restent désignés par leur identifiant Drive
+        (INT-04) et restent ouvrables. Le regroupement, s'il est voulu, est manuel.
+        """
+        nom_etude = nom_dossier_etude(numero, type_contrat)
+        async with self._verrou:
+            etudes = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
+            etude = await self._dossier(etudes, nom_etude)
+            intervenants = await self._dossier(etude, SOUS_DOSSIER_INTERVENANTS)
+            return await self._dossier(intervenants, nom_intervenant)
+
+    async def televerser_dans_intervenant(
+        self,
+        numero: str,
+        type_contrat: str,
+        *,
+        nom_intervenant: str,
+        nom: str,
+        flux: BinaryIO,
+        mime_type: str,
+    ) -> FichierDrive:
+        """Dépose un document intervenant dans son dossier (INT-03, MET-16, ADM-02)."""
+        dossier_id = await self.dossier_intervenant(
+            numero, type_contrat, nom_intervenant=nom_intervenant
+        )
+        return await self.televerser(dossier_id=dossier_id, nom=nom, flux=flux, mime_type=mime_type)
+
     async def renommer_dossier_etude(
         self, *, ancien_numero: str, ancien_type: str, nouveau_numero: str, nouveau_type: str
     ) -> str | None:
@@ -205,6 +268,9 @@ class DriveClient:
         rien à renommer — aucun dossier à l'ancien nom (jamais d'import), ou un dossier au nouveau
         nom déjà présent, qu'on ne double pas d'un homonyme : ce cas est journalisé pour reprise
         manuelle.
+
+        Le sous-arbre `Intervenants/<Prénom Nom>` suit le dossier renommé : il en est un enfant,
+        et Drive ne déplace rien quand un parent change de nom.
         """
         ancien_nom = nom_dossier_etude(ancien_numero, ancien_type)
         nouveau_nom = nom_dossier_etude(nouveau_numero, nouveau_type)

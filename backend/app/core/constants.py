@@ -109,7 +109,23 @@ IMPLICATIONS_PERMISSIONS: Final[Mapping[str, frozenset[str]]] = MappingProxyType
 # restent la responsabilite de `services/statuts_document.py`.
 STATUTS_DOCUMENT: Final[tuple[str, ...]] = ("brouillon", "envoye", "signe")
 
-FAMILLES_DOCUMENT: Final[tuple[str, ...]] = ("contractuel", "tresorerie", "autre")
+# Familles du referentiel des types de documents (MET-04, cahier §5.3). Cinq depuis le Lot 2 :
+# `commercial` (PC) et `intervenant` (RM, ARM) s'ajoutent aux trois du Lot 1. L'ordre est celui
+# du cahier ; `autre` ferme la liste, c'est la famille d'un type cree a la main dans l'admin.
+FAMILLE_COMMERCIAL: Final[str] = "commercial"
+FAMILLE_CONTRACTUEL: Final[str] = "contractuel"
+#: Famille des documents qui **designent un intervenant** de l'etude (MET-16) : RM et ARM. Seule
+#: famille dont un document porte un `documents.hubspot_contact_id`.
+FAMILLE_INTERVENANT: Final[str] = "intervenant"
+FAMILLE_TRESORERIE: Final[str] = "tresorerie"
+FAMILLE_AUTRE: Final[str] = "autre"
+FAMILLES_DOCUMENT: Final[tuple[str, ...]] = (
+    FAMILLE_COMMERCIAL,
+    FAMILLE_CONTRACTUEL,
+    FAMILLE_INTERVENANT,
+    FAMILLE_TRESORERIE,
+    FAMILLE_AUTRE,
+)
 
 # Cles de role **metier** (MET-03). La base ne stocke jamais les noms internes des libelles
 # d'association HubSpot (`signataire_decideur`, ...) : la traduction passe exclusivement par le

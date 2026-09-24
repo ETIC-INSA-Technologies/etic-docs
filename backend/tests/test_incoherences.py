@@ -57,10 +57,13 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
 
     assert reponse.status_code == 200, reponse.text
     (incoherence,) = reponse.json()["incoherences"]
-    # La carte ne reçoit que ce que son bandeau affiche : un titre et un message.
-    assert set(incoherence) == {"id", "nature_libelle", "message"}
+    # La carte ne reçoit que ce que son bandeau affiche : un titre, l'écart côte à côte et la
+    # conduite à tenir.
+    assert set(incoherence) == {"id", "nature_libelle", "comparaison", "message"}
     assert incoherence["nature_libelle"] == "Transaction renommée"
-    assert "0999" in incoherence["message"]
+    assert incoherence["comparaison"] == [
+        {"libelle": "Identifiant", "etic_docs": "0421", "hubspot": "0999"}
+    ]
     assert "HubSpot" in incoherence["message"]
     # La consultation reste possible (décision : bandeau + consultation).
     assert reponse.json()["etude"]["numero"] == "0421"
@@ -207,7 +210,7 @@ def test_doublon_signale_puis_leve_a_l_ouverture_de_la_carte(
     assert len(evenements_audit(db, action="incoherence.levee")) == 1
 
 
-# --- Écritures bloquées, import maintenu --------------------------------------------------
+# --- Écritures bloquées, import compris --------------------------------------------------
 
 
 def test_la_resynchronisation_est_refusee_et_l_incoherence_consignee(
@@ -240,7 +243,7 @@ def test_la_resynchronisation_leve_une_incoherence_corrigee(
     assert _lignes(db)[0].levee_at is not None
 
 
-def test_l_import_continue_malgre_une_incoherence(
+def test_l_import_est_refuse_par_une_incoherence(
     client,
     entetes_manage,
     sources_externes,
@@ -249,10 +252,12 @@ def test_l_import_continue_malgre_une_incoherence(
     drive_simule,
     db: Session,
 ):
-    """Décision : le travail documentaire ne dépend pas du CRM — resynchronisation sautée.
+    """Décision du 2026-09-24 (cahier §5.1.1) : l'import suit MET-10 comme toute autre action.
 
-    Le dossier Drive est désigné par l'identifiant **en base** (`0421 - CE`), jamais par le nom
-    renommé : c'est ce qui rend l'import sûr malgré l'écart.
+    Il était auparavant maintenu, la resynchronisation sautée, parce que le dossier Drive était
+    désigné par l'identifiant **en base** (`0421 - CE`). Les documents intervenants, dont le
+    dossier est nommé depuis HubSpot (MET-18), ont périmé ce motif : une seule règle, et
+    l'incohérence reste consignée pour être corrigée.
     """
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     type_document = make_type_document(code="CE")
@@ -265,11 +270,11 @@ def test_l_import_continue_malgre_une_incoherence(
         data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
     )
 
-    assert reponse.status_code == 201, reponse.text
-    noms = [a["body"]["name"] for a in drive_simule.parametres("create")]
-    assert "0421 - CE" in noms
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["code"] == "study_number_mismatch"
+    assert drive_simule.fichiers == []
     assert evenements_audit(db, action="json.resynchronisation") == []
-    assert len(evenements_audit(db, action="document.import")) == 1
+    assert evenements_audit(db, action="document.import") == []
     assert [ligne.nature for ligne in _lignes(db)] == ["numero_divergent"]
 
 

@@ -1,9 +1,10 @@
 /**
  * HUB-01 — « Documents d'étude ».
  *
- * Liste les documents contractuels (CE, CC, BC) **et les autres fichiers** référencés dans
- * ETIC Docs pour l'étude, avec type, statut et lien d'ouverture Drive. Les documents de
- * trésorerie sont exclus : ils ont leur propre section (HUB-02).
+ * Liste les documents commerciaux (PC), contractuels (NDA, CE, CC, BC, AV) **et les autres
+ * fichiers** référencés dans ETIC Docs pour l'étude, avec type, statut et lien d'ouverture Drive.
+ * Deux familles en sont exclues, chacune ayant sa section : la trésorerie (HUB-02) et les
+ * documents intervenants, affichés sous leur intervenant (HUB-03, MET-16).
  */
 
 import { SectionCarte } from '../components/SectionCarte.tsx';

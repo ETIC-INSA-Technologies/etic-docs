@@ -273,7 +273,13 @@ def entetes_carte() -> Callable[..., dict[str, str]]:
     `chemin` doit être **exactement** la chaîne passée au client : la signature porte sur
     l'URI émise, query string comprise (`aides.chemin_avec_params` sert à construire les
     deux depuis la même source).
+
+    L'horodatage par défaut est **strictement croissant** d'un appel à l'autre : deux requêtes
+    identiques signées dans la même milliseconde porteraient la même signature, et l'anti-rejeu
+    des actions de la carte (NFR-09) refuserait la seconde. Un test qui veut *vraiment* rejouer
+    une requête réutilise le même dictionnaire d'en-têtes, ce qui le dit explicitement.
     """
+    dernier_ms = 0
 
     def _entetes_carte(
         chemin: str,
@@ -284,7 +290,10 @@ def entetes_carte() -> Callable[..., dict[str, str]]:
         horodatage_ms: int | None = None,
         signature: str | None = None,
     ) -> dict[str, str]:
-        horodatage = str(int(time.time() * 1000) if horodatage_ms is None else horodatage_ms)
+        nonlocal dernier_ms
+        if horodatage_ms is None:
+            horodatage_ms = dernier_ms = max(int(time.time() * 1000), dernier_ms + 1)
+        horodatage = str(horodatage_ms)
         if signature is None:
             signature = signer_v3(
                 methode=methode,
@@ -763,7 +772,12 @@ def make_document(
     make_etude: Callable[..., Etude],
     make_type_document: Callable[..., TypeDocument],
 ) -> Callable[..., Document]:
-    """Crée un document. Étude et type par défaut sont créés une fois puis réutilisés."""
+    """Crée un document. Étude et type par défaut sont créés une fois puis réutilisés.
+
+    `hubspot_contact_id` pose l'intervenant désigné (MET-16) ; la fabrique ne vérifie pas la
+    famille du type — c'est le rôle du service d'import, qu'un test de filtre n'a pas à
+    traverser pour se donner un jeu de données.
+    """
     compteur = itertools.count(1)
     defauts: dict[str, Any] = {}
 
@@ -774,6 +788,7 @@ def make_document(
         statut: str = "brouillon",
         nom_fichier: str | None = None,
         drive_file_id: str | None = None,
+        hubspot_contact_id: str | None = None,
     ) -> Document:
         # Pas de `setdefault(…, make_etude())` : l'argument serait évalué à chaque appel et
         # créerait une étude et un type orphelins par document.
@@ -792,6 +807,7 @@ def make_document(
             drive_file_id=drive_file_id or f"drive-file-{rang}",
             nom_fichier=nom_fichier or f"document-{rang}.pdf",
             statut=statut,
+            hubspot_contact_id=hubspot_contact_id,
         )
         db.add(document)
         db.commit()

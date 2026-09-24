@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { ApiError } from "../api/client";
 import { estIdentifiantEtude } from "../api/etudes";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -25,20 +26,28 @@ import {
   useDocuments,
   useImporterDocument,
 } from "../hooks/useDocuments";
-import { useEtudeParNumero } from "../hooks/useEtudes";
+import { useEtudeParNumero, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useTypesDocument } from "../hooks/useTypesDocument";
+import { erreursChamps } from "../lib/erreurs";
 import { libelleEtude } from "../lib/etudes";
+import { libelleContact, libelleContactInconnu, libelleIntervenant } from "../lib/intervenants";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
-import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
+import { STATUTS_DOCUMENT, libelleRole, libelleStatut, tonStatut } from "../lib/libelles";
 import type {
   Document,
+  FamilleDocument,
   ParamsDocuments,
   StatutDocument,
   TriDocuments,
   TypeDocument,
 } from "../types/api";
+
+/** Famille dont les types (RM, ARM) désignent un intervenant de l'étude — et eux seuls
+ *  (cahier §5.3, MET-16). La famille est lue sur le type, jamais devinée de son code :
+ *  l'administrateur peut rattacher un type à une autre famille (ADM-03). */
+const FAMILLE_INTERVENANT: FamilleDocument = "intervenant";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriDocuments[] = [
@@ -94,6 +103,15 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
     classe: "whitespace-nowrap text-muted",
   },
   {
+    cle: "intervenant",
+    libelle: "Intervenant",
+    // Seuls les documents intervenants (RM, ARM) en désignent un : partout ailleurs la
+    // colonne est vide, d'où son absence des colonnes par défaut — la liste porte surtout
+    // des documents d'étude. Elle s'affiche à la demande, et le filtre par intervenant la
+    // rend d'un coup utile.
+    rendu: (document) => <CelluleIntervenant hubspotContactId={document.hubspot_contact_id} />,
+  },
+  {
     cle: "drive_file_id",
     libelle: "Identifiant Drive",
     rendu: (document) => <span className="font-mono text-xs text-muted">{document.drive_file_id}</span>,
@@ -121,7 +139,7 @@ function ordonnerTypesFiltre(types: TypeDocument[]): TypeDocument[] {
 
 /**
  * ADM-01 — Explorateur de TOUS les documents référencés, filtrable par étude,
- * type et statut, filtres COMBINABLES, triable par en-tête de colonne.
+ * type, statut et intervenant, filtres COMBINABLES, triable par en-tête de colonne.
  *
  * Les filtres, le tri et la page vivent dans l'URL (`useParametresListe`) et non
  * dans un état local : une vue filtrée est ainsi partageable, rechargeable et
@@ -145,6 +163,9 @@ export function DocumentsPage() {
     etude: params.get("etude") ?? "",
     type: params.get("type") ?? "",
     statut: (params.get("statut") ?? "") as StatutDocument | "",
+    // Identifiant de contact HubSpot exact : il est CHOISI dans la liste des intervenants
+    // connus, jamais saisi — un membre ne connaît pas cet identifiant.
+    intervenant: params.get("intervenant") ?? "",
     recherche: params.get("recherche") ?? "",
   };
 
@@ -160,6 +181,9 @@ export function DocumentsPage() {
     etude_numero: etudeValide ? numero : undefined,
     type: saisie.type === "" ? undefined : saisie.type,
     statut: saisie.statut === "" ? undefined : saisie.statut,
+    // Posé, il ne reste que des documents intervenants : les autres familles n'en
+    // désignent aucun. Combinable avec tous les autres filtres, comme eux.
+    intervenant: saisie.intervenant === "" ? undefined : saisie.intervenant,
     recherche: saisie.recherche === "" ? undefined : saisie.recherche,
     tri: liste.tri,
     sens: liste.sens,
@@ -169,6 +193,18 @@ export function DocumentsPage() {
 
   const documents = useDocuments(filtres);
   useRecadrerPage(liste, documents.isPlaceholderData ? undefined : documents.data);
+  // Options du filtre par intervenant : identifiants de contact des JSON d'étude, nommés
+  // depuis HubSpot à chaque lecture (MET-18 — aucun nom n'est stocké ici). La même requête
+  // nomme les intervenants des lignes : react-query la mutualise.
+  const intervenants = useIntervenants();
+  const optionsIntervenants = intervenants.data?.items ?? [];
+  const nomsIndisponibles = (intervenants.data?.sources_indisponibles ?? []).length > 0;
+  // Un `?intervenant=` absent de la liste (lien ancien, liste pas encore chargée, HubSpot
+  // muet) reste affiché : le menu ne doit pas dire « Tous » pendant qu'il filtre.
+  const intervenantHorsListe =
+    saisie.intervenant !== "" &&
+    !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
+
   // Le référentiel COMPLET alimente le sélecteur de type : les documents d'un type
   // désactivé restent à retrouver (seul l'import se limite aux types actifs). S'il est
   // indisponible, le filtre retombe sur une saisie libre du code — le `select` vide
@@ -188,7 +224,11 @@ export function DocumentsPage() {
 
   // Seuls les filtres réellement envoyés comptent : un identifiant incomplet n'en est pas un.
   const filtresActifs =
-    etudeValide || saisie.type !== "" || saisie.statut !== "" || saisie.recherche !== "";
+    etudeValide ||
+    saisie.type !== "" ||
+    saisie.statut !== "" ||
+    saisie.intervenant !== "" ||
+    saisie.recherche !== "";
 
   function demanderStatut(document: Document, vers: StatutDocument) {
     setStatutChange(null);
@@ -299,6 +339,40 @@ export function DocumentsPage() {
                 )}
               </Field>
             </div>
+            {/* Filtre par `?intervenant=` : l'identifiant de contact HubSpot, choisi par
+                son nom. Seuls les récapitulatifs de mission et leurs avenants en portent
+                un : le menu le dit, pour que la liste qui se vide ne surprenne pas. */}
+            <div className="w-56">
+              <Field libelle="Intervenant" invisible>
+                {(id) => (
+                  <Select
+                    id={id}
+                    value={saisie.intervenant}
+                    title={
+                      nomsIndisponibles
+                        ? "HubSpot n'a pas répondu : les intervenants sont listés sans leur nom."
+                        : "Ne retient que les documents rattachés à un intervenant (récapitulatifs de mission et avenants)."
+                    }
+                    onChange={(e) => liste.definirFiltre("intervenant", e.target.value)}
+                  >
+                    <option value="">Tous les intervenants</option>
+                    {optionsIntervenants.map((intervenant) => (
+                      <option
+                        key={intervenant.hubspot_contact_id}
+                        value={intervenant.hubspot_contact_id}
+                      >
+                        {libelleIntervenant(intervenant)}
+                      </option>
+                    ))}
+                    {intervenantHorsListe && (
+                      <option value={saisie.intervenant}>
+                        {libelleContactInconnu(saisie.intervenant)}
+                      </option>
+                    )}
+                  </Select>
+                )}
+              </Field>
+            </div>
           </ChampRecherche>
         }
       >
@@ -329,7 +403,9 @@ export function DocumentsPage() {
           titreVide={filtresActifs ? "Aucun document pour ces filtres" : "Aucun document référencé"}
           descriptionVide={
             filtresActifs
-              ? "Aucun document ne correspond à la combinaison recherche / étude / type / statut choisie."
+              ? saisie.intervenant !== ""
+                ? "Aucun document ne correspond à ces filtres. Le filtre par intervenant ne retient que les documents qui lui sont rattachés : récapitulatifs de mission et avenants."
+                : "Aucun document ne correspond à la combinaison recherche / étude / type / statut choisie."
               : "Les documents apparaîtront ici dès qu'un premier fichier sera importé et rattaché à une étude."
           }
           lignesSquelette={6}
@@ -392,6 +468,22 @@ export function DocumentsPage() {
       )}
     </>
   );
+}
+
+/**
+ * Intervenant désigné par un document (MET-16), nommé depuis HubSpot.
+ *
+ * Le document ne porte que l'identifiant de contact : le nom est LU dans la liste des
+ * intervenants connus — la requête du filtre, mutualisée par react-query — et jamais
+ * stocké par ETIC Docs (MET-18). Liste absente ou HubSpot muet : l'identifiant s'affiche,
+ * ce qui reste vrai, plutôt qu'un vide qui laisserait croire à un document d'étude.
+ *
+ * Un document d'une autre famille ne désigne personne : la cellule reste un tiret.
+ */
+function CelluleIntervenant({ hubspotContactId }: { hubspotContactId: string | null | undefined }) {
+  const intervenants = useIntervenants();
+  if (!hubspotContactId) return <span className="text-muted">—</span>;
+  return <>{libelleContact(hubspotContactId, intervenants.data?.items)}</>;
 }
 
 /**
@@ -524,6 +616,16 @@ function ModaleStatut({
           <dd className="min-w-0 break-words font-medium">{document.nom_fichier}</dd>
           <dt className="text-muted">Étude</dt>
           <dd>{libelleEtude(document.etude_numero, document.etude_id)}</dd>
+          {/* Un document intervenant atteste l'état d'une mission : dire de qui il s'agit
+              avant de confirmer évite de faire passer à « Signé » le RM d'un autre. */}
+          {document.hubspot_contact_id && (
+            <>
+              <dt className="text-muted">Intervenant</dt>
+              <dd>
+                <CelluleIntervenant hubspotContactId={document.hubspot_contact_id} />
+              </dd>
+            </>
+          )}
           <dt className="text-muted">Statut</dt>
           <dd className="flex items-center gap-2">
             <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>
@@ -569,6 +671,16 @@ function ModaleStatut({
  * les membres la connaissent. La résolution numéro → identifiant se fait par la
  * liste des études, pas par une saisie d'identifiant technique.
  *
+ * MET-16 — l'INTERVENANT est demandé quand, et seulement quand, le type choisi appartient
+ * à la famille `intervenant` (RM, ARM) : le champ apparaît au choix du type et disparaît
+ * dès qu'un autre type est choisi, la valeur retenue partant avec lui. Le serveur refuse
+ * en effet les deux erreurs symétriques — un document intervenant sans intervenant, un
+ * intervenant posé sur une autre famille — et le formulaire ne peut donc en produire
+ * aucune. Les options sont les intervenants CONNUS, toutes études confondues : ceux de
+ * l'étude ne sont pas filtrables ici sans relire son JSON, que le serveur resynchronise
+ * de toute façon avant de trancher — un contact que HubSpot vient d'associer à la
+ * transaction passe ainsi du premier coup.
+ *
  * `types` : les types ACTIFS du référentiel, seuls à pouvoir recevoir un document.
  */
 function FormulaireImport({
@@ -584,7 +696,13 @@ function FormulaireImport({
   const [typeId, setTypeId] = useState("");
   // Aucune présélection : `""` n'est pas un statut, c'est l'absence de choix.
   const [statut, setStatut] = useState<StatutDocument | "">("");
+  const [intervenantId, setIntervenantId] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
+  const typeChoisi = types.find((type) => String(type.id) === typeId);
+  const documentIntervenant = typeChoisi?.famille === FAMILLE_INTERVENANT;
+  const intervenants = useIntervenants();
+  const optionsIntervenants = intervenants.data?.items ?? [];
+  const nomsIndisponibles = (intervenants.data?.sources_indisponibles ?? []).length > 0;
   // L'étude désignée est celle qui porte EXACTEMENT l'identifiant saisi, résolue pour
   // cette saisie-là : ni « la première étude » quand la saisie est incomplète, ni l'étude
   // de la saisie précédente pendant la frappe.
@@ -594,7 +712,12 @@ function FormulaireImport({
   const etude = numeroValide && recherche.isSuccess ? recherche.data : null;
   const importation = useImporterDocument();
 
-  const pret = fichier !== null && typeId !== "" && statut !== "" && etude !== null;
+  const pret =
+    fichier !== null &&
+    typeId !== "" &&
+    statut !== "" &&
+    etude !== null &&
+    (!documentIntervenant || intervenantId !== "");
 
   function indiceEtude(): string {
     if (saisieNumero === "") {
@@ -609,6 +732,27 @@ function FormulaireImport({
     return `Étude ${etude.numero} — transaction ${etude.hubspot_deal_id}`;
   }
 
+  /** Le type commande le champ « Intervenant » : changer de type oublie la personne
+   *  choisie, pour qu'un intervenant retenu sur un RM ne parte jamais avec une convention
+   *  d'étude — ce que le serveur refuserait, à raison. */
+  function choisirType(valeur: string) {
+    setTypeId(valeur);
+    setIntervenantId("");
+  }
+
+  function indiceIntervenant(): string {
+    if (intervenants.isError) {
+      return "La liste des intervenants n'a pas pu être lue : réessayez dans quelques instants.";
+    }
+    if (nomsIndisponibles) {
+      return "HubSpot n'a pas répondu : les intervenants sont proposés sans leur nom.";
+    }
+    if (intervenants.isSuccess && optionsIntervenants.length === 0) {
+      return `Aucun intervenant n'est connu pour le moment. Associez le contact à la transaction dans HubSpot avec le libellé « ${libelleRole("intervenant")} », puis resynchronisez l'étude depuis sa fiche.`;
+    }
+    return `La liste réunit les intervenants connus de toutes les études : choisissez celui de cette étude-ci, le fichier est déposé dans son dossier. S'il n'y figure pas, associez-le à la transaction dans HubSpot avec le libellé « ${libelleRole("intervenant")} », puis resynchronisez l'étude depuis sa fiche.`;
+  }
+
   function envoyer() {
     if (!fichier || !etude || statut === "") return;
     const formulaire = new FormData();
@@ -617,6 +761,9 @@ function FormulaireImport({
     formulaire.append("type_document_id", typeId);
     // Valeur SANS accent (`envoye`, `signe`) : le libellé accentué est un affichage.
     formulaire.append("statut", statut);
+    // Le champ n'est ENVOYÉ que pour la famille qui l'attend : sur une autre, même vide,
+    // il vaudrait un intervenant fourni et ferait refuser l'import.
+    if (documentIntervenant) formulaire.append("hubspot_contact_id", intervenantId);
     importation.mutate(formulaire, { onSuccess: onFermer });
   }
 
@@ -655,9 +802,18 @@ function FormulaireImport({
           )}
         </Field>
 
-        <Field libelle="Type de document">
+        {/* L'indice dit POURQUOI le champ suivant vient d'apparaître : c'est la famille du
+            type, et elle seule, qui décide qu'un document désigne un intervenant. */}
+        <Field
+          libelle="Type de document"
+          indice={
+            documentIntervenant && typeChoisi
+              ? `Famille « ${typeChoisi.famille_libelle} » : ce document est celui d'un intervenant de l'étude, à choisir ci-dessous.`
+              : undefined
+          }
+        >
           {(id) => (
-            <Select id={id} value={typeId} onChange={(e) => setTypeId(e.target.value)}>
+            <Select id={id} value={typeId} onChange={(e) => choisirType(e.target.value)}>
               <option value="">Choisir un type…</option>
               {types.map((type) => (
                 <option key={type.id} value={String(type.id)}>
@@ -667,6 +823,30 @@ function FormulaireImport({
             </Select>
           )}
         </Field>
+
+        {/* Demandé quand, et seulement quand, le type choisi appartient à la famille
+            « intervenant » : un document d'une autre famille n'en désigne aucun. */}
+        {documentIntervenant && (
+          <Field libelle="Intervenant de l'étude" indice={indiceIntervenant()}>
+            {(id) => (
+              <Select
+                id={id}
+                value={intervenantId}
+                onChange={(e) => setIntervenantId(e.target.value)}
+              >
+                <option value="">Choisir un intervenant…</option>
+                {optionsIntervenants.map((intervenant) => (
+                  <option
+                    key={intervenant.hubspot_contact_id}
+                    value={intervenant.hubspot_contact_id}
+                  >
+                    {libelleIntervenant(intervenant)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
 
         {/* Liste des statuts existants, dans l'ordre du cycle de vie, libellés accentués
             (« Envoyé », « Signé ») pour des valeurs qui ne le sont jamais. Aucune option
@@ -709,8 +889,81 @@ function FormulaireImport({
           )}
         </Field>
 
-        {importation.error && <ErrorState erreur={importation.error} compact />}
+        {importation.error && <ErreurImport erreur={importation.error} />}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Refus d'un import portant sur l'intervenant (MET-16), dits en langage métier.
+ *
+ * Le serveur répond `422` sur le champ `hubspot_contact_id` avec un motif machine ; ce
+ * motif, et non le texte, décide du message — un libellé change, un code est un contrat.
+ * Chaque message dit OÙ se fait la correction : dans le formulaire pour un choix manquant
+ * ou de trop, DANS HUBSPOT quand le contact n'intervient pas sur l'étude ou n'a pas de
+ * nom — ETIC Docs ne peut rien y faire, et réessayer à l'identique échouerait.
+ */
+const REFUS_INTERVENANT: Record<string, { titre: string; message: string }> = {
+  intervenant_obligatoire: {
+    titre: "Intervenant à choisir",
+    message:
+      "Un récapitulatif de mission, comme son avenant, est le document d'un intervenant " +
+      "de l'étude : choisissez-le avant d'importer.",
+  },
+  intervenant_non_attendu: {
+    titre: "Ce type de document ne désigne pas d'intervenant",
+    message:
+      "Seuls les récapitulatifs de mission et leurs avenants sont rattachés à une " +
+      "personne. Choisissez un type de cette famille, ou importez ce document sans " +
+      "intervenant.",
+  },
+  intervenant_hors_etude: {
+    titre: "Ce contact n'est pas intervenant de cette étude",
+    message:
+      "HubSpot ne le compte pas parmi les intervenants de l'étude. La correction se fait " +
+      `dans HubSpot : associez-le à la transaction avec le libellé « ${libelleRole("intervenant")} », ` +
+      "puis relancez l'import. Rien n'a été déposé.",
+  },
+  intervenant_sans_nom: {
+    titre: "Fiche HubSpot incomplète",
+    message:
+      "Ce contact n'a ni prénom ni nom dans HubSpot : son dossier ne désignerait " +
+      "personne. Complétez sa fiche dans HubSpot, puis relancez l'import. Rien n'a été " +
+      "déposé.",
+  },
+};
+
+function ErreurImport({ erreur }: { erreur: unknown }) {
+  if (erreur instanceof ApiError) {
+    const motif = erreursChamps(erreur).find(
+      (champ) => champ.chemin === "body.hubspot_contact_id" && champ.type !== null,
+    );
+    const refus = motif?.type ? REFUS_INTERVENANT[motif.type] : undefined;
+    if (refus) return <AlerteRefus titre={refus.titre} message={refus.message} />;
+    // Un import intervenant lit le prénom et le nom dans HubSpot, le temps de nommer le
+    // dossier de dépôt : le CRM muet, l'import s'arrête AVANT tout dépôt. Le Drive, lui,
+    // peut aussi être indisponible — l'état commun le dit alors sans se tromper de service.
+    if (erreur.estServiceExterneIndisponible && erreur.details?.["service"] === "hubspot") {
+      return (
+        <AlerteRefus
+          titre="HubSpot est injoignable"
+          message={
+            "Le dossier de l'intervenant porte son prénom et son nom, lus dans HubSpot, " +
+            "qui ne répond pas. Rien n'a été déposé : réessayez dans quelques instants."
+          }
+        />
+      );
+    }
+  }
+  return <ErrorState erreur={erreur} compact />;
+}
+
+function AlerteRefus({ titre, message }: { titre: string; message: string }) {
+  return (
+    <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-3">
+      <p className="text-sm font-semibold text-danger">{titre}</p>
+      <p className="mt-1 max-w-prose text-sm text-ink">{message}</p>
+    </div>
   );
 }

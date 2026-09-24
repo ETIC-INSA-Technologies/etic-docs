@@ -36,7 +36,7 @@ Deux façons d'écrire, selon que l'opération appelante réussit ou échoue :
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -45,19 +45,16 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import libelles
 from app.core.constants import (
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
-    INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
-    INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
 )
 from app.core.horloge import en_utc
 from app.models import Etude, Incoherence
 from app.schemas.incoherence import IncoherenceOut
-from app.services import audit
+from app.services import audit, redaction_incoherences
 from app.services.numero_etude import Ecart
 from app.services.tri import jointure_externe, ordonner, paginer
 
@@ -168,101 +165,22 @@ def _joindre_etude(requete: Select[Any]) -> Select[Any]:
     return requete.outerjoin(Etude, Etude.id == Incoherence.etude_id)
 
 
-def message(incoherence: Incoherence) -> str:
-    """Message affiché à l'utilisateur — rédigé à la lecture, pour pouvoir évoluer.
-
-    Le message dit **quoi corriger dans HubSpot** — ou, pour un type de contrat que HubSpot porte
-    déjà correctement, que l'étude peut s'aligner dessus.
-    """
-    details = incoherence.details or {}
-    nom = details.get("dealname")
-    nom_cite = f" « {nom} »" if nom else ""
-
-    def _enumerer(table: Mapping[str, str], cle: str) -> str:
-        """Liste les éléments cités par `details[cle]`, chacun par son libellé affichable."""
-        valeurs = details.get(cle)
-        valeurs = valeurs if isinstance(valeurs, list) else []
-        return ", ".join(libelles.libelle(table, str(valeur)) for valeur in valeurs)
-
-    if incoherence.nature == INCOHERENCE_IDENTIFIANT_EN_DOUBLE:
-        if details.get("detenteur_revendique") is False:
-            return (
-                f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, "
-                "attribué à une étude dont la transaction ne la désigne plus (supprimée, "
-                "fusionnée ou renommée dans HubSpot). Si l'étude correspond à cette transaction, "
-                "rattachez-la depuis la carte HubSpot."
-            )
-        return (
-            f"La transaction{nom_cite} désigne l'identifiant {details.get('numero', '?')}, déjà "
-            "attribué à l'étude d'une autre transaction. Corrigez le nom de l'une des deux "
-            "transactions dans HubSpot."
-        )
-    if incoherence.nature == INCOHERENCE_TRANSACTION_INTROUVABLE:
-        numero = details.get("numero", "?")
-        survivante = details.get("hubspot_deal_id_survivant")
-        if survivante:
-            return (
-                f"La transaction de l'étude {numero} a été fusionnée dans la transaction "
-                f"{survivante}. Rattachez l'étude depuis la carte HubSpot de celle-ci."
-            )
-        return (
-            f"La transaction de l'étude {numero} n'existe plus dans HubSpot. Supprimée par "
-            "erreur : restaurez-la depuis la corbeille HubSpot. Remplacée par une autre "
-            "transaction : rattachez l'étude depuis la carte de celle-ci."
-        )
-    if incoherence.nature == INCOHERENCE_JSON_DIVERGENT:
-        return (
-            f"Le JSON de l'étude {details.get('numero', '?')} a été corrigé et ne correspond "
-            f"plus à sa transaction{nom_cite} ({_enumerer(libelles.CHAMPS_JSON_ETUDE, 'champs')}). "
-            "Resynchronisez l'étude pour reprendre les valeurs de HubSpot, ou corrigez d'abord "
-            "la transaction dans HubSpot."
-        )
-    if incoherence.nature == INCOHERENCE_PHASAGE_INCOHERENT:
-        return (
-            f"Le phasage de l'étude {details.get('numero', '?')} ne correspond pas à sa "
-            f"transaction{nom_cite} : {_enumerer(libelles.CONTROLES_PHASAGE, 'controles')}. "
-            "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
-        )
-    if incoherence.nature == INCOHERENCE_NUMERO_DIVERGENT:
-        derive = details.get("numero_derive")
-        if not derive:
-            return (
-                f"Le nom de la transaction{nom_cite} ne permet plus de retrouver l'identifiant "
-                f"de l'étude {details.get('numero_en_base', '?')}. Corrigez le nom de la "
-                "transaction dans HubSpot."
-            )
-        return (
-            f"Le nom de la transaction{nom_cite} désigne l'identifiant {derive}, alors que "
-            f"l'étude enregistrée porte l'identifiant {details.get('numero_en_base', '?')}. "
-            "Si HubSpot est juste, renumérotez l'étude depuis la carte HubSpot ; sinon, corrigez "
-            "le nom de la transaction dans HubSpot."
-        )
-    type_hubspot = libelles.TYPES_CONTRAT.get(str(details.get("type_hubspot")), "non renseigné")
-    type_en_base = libelles.TYPES_CONTRAT.get(str(details.get("type_en_base")), "?")
-    if details.get("raison"):
-        return (
-            f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) est absent ou "
-            "contredit la forme de son nom. Corrigez le type de contrat ou le nom de la "
-            "transaction dans HubSpot."
-        )
-    return (
-        f"Le type de contrat de la transaction{nom_cite} ({type_hubspot}) ne correspond plus à "
-        f"celui de l'étude enregistrée ({type_en_base}). Si HubSpot est juste, alignez l'étude "
-        "sur ce type depuis la carte HubSpot ; sinon, corrigez le type de contrat dans HubSpot."
+def redaction(incoherence: Incoherence) -> redaction_incoherences.Redaction:
+    """Comparaison « ETIC Docs / HubSpot » et consigne d'une incohérence consignée."""
+    return redaction_incoherences.rediger(
+        incoherence.nature,
+        incoherence.details or {},
+        hubspot_deal_id=incoherence.hubspot_deal_id,
     )
 
 
-def message_constat(constat: Constat) -> str:
-    """Message d'un écart **pas encore consigné** — ce qu'annonce une simulation (MET-17).
+def redaction_constat(constat: Constat) -> redaction_incoherences.Redaction:
+    """Rédaction d'un écart **pas encore consigné** — ce qu'annonce une simulation (MET-17).
 
-    Passe par `message` plutôt que d'en tenir une seconde version : ce qui est annoncé avant
-    confirmation doit être mot pour mot ce que l'écran des incohérences affichera ensuite.
-    L'objet construit ici n'est **pas ajouté à la session** : il ne sert qu'à porter la nature
-    et les détails jusqu'au rédacteur.
+    Même rédacteur que `redaction` : ce qui est annoncé avant confirmation doit être mot pour
+    mot ce que l'écran des incohérences affichera ensuite.
     """
-    return message(
-        Incoherence(nature=constat.nature, etude_id=constat.etude_id, details=constat.details)
-    )
+    return redaction_incoherences.rediger(constat.nature, constat.details)
 
 
 def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:
@@ -273,21 +191,25 @@ def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[Incoher
         if ids
         else {}
     )
-    return [
-        IncoherenceOut(
-            id=ligne.id,
-            nature=ligne.nature,  # type: ignore[arg-type]
-            hubspot_deal_id=ligne.hubspot_deal_id,
-            etude_id=ligne.etude_id,
-            etude_numero=numeros.get(ligne.etude_id),
-            message=message(ligne),
-            details=dict(ligne.details or {}),
-            detectee_at=ligne.detectee_at,
-            verifiee_at=ligne.verifiee_at,
-            levee_at=ligne.levee_at,
+    sorties = []
+    for ligne in lignes:
+        texte = redaction(ligne)
+        sorties.append(
+            IncoherenceOut(
+                id=ligne.id,
+                nature=ligne.nature,  # type: ignore[arg-type]
+                hubspot_deal_id=ligne.hubspot_deal_id,
+                etude_id=ligne.etude_id,
+                etude_numero=numeros.get(ligne.etude_id),
+                comparaison=texte.comparaison,
+                message=texte.message,
+                details=dict(ligne.details or {}),
+                detectee_at=ligne.detectee_at,
+                verifiee_at=ligne.verifiee_at,
+                levee_at=ligne.levee_at,
+            )
         )
-        for ligne in lignes
-    ]
+    return sorties
 
 
 # --- Écriture ---------------------------------------------------------------------------

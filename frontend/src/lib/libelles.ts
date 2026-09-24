@@ -39,7 +39,9 @@ export function tonStatut(statut: StatutDocument): TonBadge {
 }
 
 const LIBELLES_FAMILLE: Record<FamilleDocument, string> = {
+  commercial: "Commercial",
   contractuel: "Contractuel",
+  intervenant: "Intervenant",
   tresorerie: "Trésorerie",
   autre: "Autre",
 };

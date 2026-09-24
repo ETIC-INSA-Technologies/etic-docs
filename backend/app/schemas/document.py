@@ -55,6 +55,13 @@ class DocumentGestionOut(BaseModel):
     #: l'explorateur (ADM-01) afficherait `#42` ou imposerait une requête par ligne listée.
     etude_numero: str | None = None
 
+    #: Intervenant désigné par le document (MET-16), par son identifiant de contact HubSpot —
+    #: renseigné pour les seuls documents de la famille `intervenant`, nul pour les autres.
+    #: **Jamais de nom** : l'explorateur affiche le nom en le lisant dans HubSpot, comme la
+    #: liste des études (`GET /etudes/intervenants`), et ETIC Docs n'en persiste aucun
+    #: (MET-18, NFR-05).
+    hubspot_contact_id: str | None = None
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def statut_libelle(self) -> str:

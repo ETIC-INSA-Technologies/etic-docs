@@ -103,12 +103,8 @@ def test_nfr04_modification_de_parametre_journalise_avant_et_apres(
     client, entetes_manage, db: Session
 ) -> None:
     """NFR-04 : un paramètre change le comportement du système — l'audit dit qui et depuis quoi."""
-    client.put(
-        "/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage
-    )
-    client.put(
-        "/api/v1/parametres/essai.reglage", json={"valeur": 0.07}, headers=entetes_manage
-    )
+    client.put("/api/v1/parametres/essai.reglage", json={"valeur": 0.05}, headers=entetes_manage)
+    client.put("/api/v1/parametres/essai.reglage", json={"valeur": 0.07}, headers=entetes_manage)
 
     entrees = list(evenements_audit(db, action="parametre.modification"))
     assert len(entrees) == 2

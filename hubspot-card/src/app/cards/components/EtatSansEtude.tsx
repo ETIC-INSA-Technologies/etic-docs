@@ -44,10 +44,14 @@ export function EtatSansEtude({
     <Flex direction="column" gap="small">
       {children}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
+      {/* Illustration réduite et rangée à côté du texte : à la largeur par défaut du SDK
+          (250 px), elle repousserait le bouton de création hors de la partie visible de la
+          carte. */}
       <EmptyState
         title="Aucune étude ETIC Docs"
-        layout="vertical"
+        layout="horizontal"
         imageName="deals"
+        imageWidth={112}
       >
         <Text>
           Cette transaction n’est rattachée à aucune étude dans ETIC Docs.

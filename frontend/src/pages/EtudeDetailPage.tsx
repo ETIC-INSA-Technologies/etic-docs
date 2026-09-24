@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader, Donnee } from "../components/Card";
+import { EcartIncoherence } from "../components/EcartIncoherence";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
@@ -161,13 +162,11 @@ function IncoherencesEtude({ id }: { id: string }) {
       <p className="text-sm font-semibold text-danger">
         Étude incohérente avec sa transaction HubSpot
       </p>
-      <ul className="mt-1 space-y-1 text-sm text-ink">
+      <ul className="mt-2 space-y-3">
         {ouvertes.map((incoherence) => (
           <li key={incoherence.id}>
-            <span className="font-medium">
-              {incoherence.nature_libelle} :
-            </span>{" "}
-            {incoherence.message}
+            <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
+            <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
           </li>
         ))}
       </ul>
@@ -412,7 +411,6 @@ function Fraicheur({ json }: { json: EtudeJson }) {
             {json.fraicheur.perimee ? "Périmée" : "À jour"}
           </Badge>
         </Donnee>
-        <Donnee libelle="Version du schéma">{formaterNombre(json.schema_version)}</Donnee>
         {phasageApplique && (
           <Donnee libelle="Phasage appliqué" indice={phasage?.fichier ?? undefined}>
             {formaterDateHeure(phasage?.applique_le)}
@@ -857,13 +855,16 @@ function BarreConfirmation({
                 ? "Cette modification créera une incohérence :"
                 : `Cette modification créera ${incoherences.length} incohérences :`}
             </p>
-            <ul className="mt-1 space-y-1 text-sm text-ink">
-              {/* Le message est rédigé par le serveur, prêt à afficher : le
+            <ul className="mt-2 space-y-3">
+              {/* Écart et consigne sont rédigés par le serveur, prêts à afficher : les
                   recopier ici ferait deux vérités pour une même incohérence. */}
               {incoherences.map((incoherence, index) => (
                 <li key={`${incoherence.nature}-${index}`}>
-                  <span className="font-medium">{incoherence.nature_libelle} :</span>{" "}
-                  {incoherence.message}
+                  <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
+                  <EcartIncoherence
+                    comparaison={incoherence.comparaison}
+                    message={incoherence.message}
+                  />
                 </li>
               ))}
             </ul>

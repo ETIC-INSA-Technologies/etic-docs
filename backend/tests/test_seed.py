@@ -20,14 +20,61 @@ def _seeder() -> dict[str, list[str]]:
         return executer_seed(connexion)
 
 
-def test_met04_le_seed_cree_les_six_types_du_referentiel(db: Session) -> None:
-    """MET-04 : les six types de `DATABASE.md` §7 existent dès l'initialisation."""
+#: Référentiel complet (`DATABASE.md` §7, cahier §5.3) : code → (famille, rôle destinataire).
+#: Les rôles sont des **clés métier** : `signataire` y désigne le signataire des documents
+#: légaux, dont le nom interne HubSpot est `signataire_decideur` (MET-03).
+REFERENTIEL_ATTENDU: dict[str, tuple[str, str]] = {
+    "PC": ("commercial", "client"),
+    "NDA": ("contractuel", "signataire"),
+    "CE": ("contractuel", "signataire"),
+    "CC": ("contractuel", "signataire"),
+    "BC": ("contractuel", "signataire"),
+    "AV": ("contractuel", "signataire"),
+    "RM": ("intervenant", "intervenant"),
+    "ARM": ("intervenant", "intervenant"),
+    "FA": ("tresorerie", "payeur"),
+    "FI": ("tresorerie", "payeur"),
+    "FS": ("tresorerie", "payeur"),
+    "PT": ("autre", "intervenant"),
+}
+
+
+def test_met04_le_seed_cree_les_douze_types_du_referentiel(db: Session) -> None:
+    """MET-04 : les douze types de `DATABASE.md` §7 existent dès l'initialisation.
+
+    Six viennent de `0002` (Lot 1), six de `0011` (Lot 2) : le seed rejoue les deux migrations
+    de données plutôt que de recopier la liste.
+    """
     resultat = _seeder()
 
     db.expire_all()
     codes = {ligne.code for ligne in db.query(TypeDocument).all()}
-    assert codes == {"CE", "CC", "BC", "FA", "FI", "FS"}
+    assert codes == set(REFERENTIEL_ATTENDU)
     assert sorted(resultat["types_document_crees"]) == sorted(codes)
+
+
+def test_met05_chaque_type_porte_sa_famille_et_son_role_destinataire(db: Session) -> None:
+    """MET-05 : PC → Client ; NDA/CE/CC/BC/AV → Signataire ; RM/ARM → Intervenant ;
+    FA/FI/FS → payeur. Chacun dans sa famille (MET-04)."""
+    _seeder()
+
+    db.expire_all()
+    obtenu = {
+        ligne.code: (ligne.famille, ligne.role_destinataire)
+        for ligne in db.query(TypeDocument).all()
+    }
+    assert obtenu == REFERENTIEL_ATTENDU
+
+
+def test_met04_le_type_de_phasage_technique_est_reference(db: Session) -> None:
+    """Le phasage technique (PT) est **référencé** comme un document d'étude, jamais généré
+    (§5.3) : il existe au référentiel, sans template associé."""
+    _seeder()
+
+    db.expire_all()
+    phasage = db.query(TypeDocument).filter_by(code="PT").one()
+    assert phasage.actif is True
+    assert phasage.template_drive_file_id is None
 
 
 def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Session) -> None:

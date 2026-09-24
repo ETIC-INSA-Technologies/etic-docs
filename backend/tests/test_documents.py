@@ -1,8 +1,8 @@
 """Explorateur de documents et cycle de vie — ADM-01, DATA-03, INT-04.
 
-ADM-01 exige des filtres **combinables** ; le test le prouve en croisant les trois, pas en
-les vérifiant un par un. DATA-03 est repris ici au niveau de l'API : la machine à états n'a
-d'intérêt que si le endpoint la respecte.
+ADM-01 exige des filtres **combinables** ; le test le prouve en croisant les quatre — étude,
+type, statut et intervenant (MET-16) —, pas en les vérifiant un par un. DATA-03 est repris ici
+au niveau de l'API : la machine à états n'a d'intérêt que si le endpoint la respecte.
 """
 
 from __future__ import annotations
@@ -12,26 +12,51 @@ from sqlalchemy.orm import Session
 
 from tests.aides import erreur, evenements_audit
 
+#: Intervenants du catalogue, par leur seul identifiant de contact HubSpot (MET-18) : la base
+#: n'en connaît rien d'autre, et le filtre d'ADM-01 porte sur cet identifiant.
+CONTACT_JEANNE = "CONTACT-1"
+CONTACT_PAUL = "CONTACT-2"
+
 
 @pytest.fixture
 def catalogue(make_etude, make_type_document, make_document) -> dict[str, object]:
-    """Deux études, deux types, quatre documents — de quoi croiser tous les filtres."""
+    """Trois études, trois types, six documents — de quoi croiser tous les filtres.
+
+    Les deux récapitulatifs de mission vivent sur une **troisième** étude : le filtre
+    intervenant se croise ainsi avec les autres sans changer ce que les autres retournent
+    seuls.
+    """
     etude_a = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     etude_b = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    etude_c = make_etude(numero="0423", hubspot_deal_id="DEAL-0423")
     convention = make_type_document(
         code="CE", famille="contractuel", role_destinataire="signataire"
     )
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
+    recapitulatif = make_type_document(
+        code="RM", famille="intervenant", role_destinataire="intervenant"
+    )
 
     return {
         "etude_a": etude_a,
         "etude_b": etude_b,
+        "etude_c": etude_c,
         "ce": convention,
         "fa": facture,
+        "rm": recapitulatif,
         "a_ce_brouillon": make_document(etude=etude_a, type_document=convention),
         "a_ce_envoye": make_document(etude=etude_a, type_document=convention, statut="envoye"),
         "a_fa_brouillon": make_document(etude=etude_a, type_document=facture),
         "b_ce_brouillon": make_document(etude=etude_b, type_document=convention),
+        "c_rm_jeanne": make_document(
+            etude=etude_c, type_document=recapitulatif, hubspot_contact_id=CONTACT_JEANNE
+        ),
+        "c_rm_paul": make_document(
+            etude=etude_c,
+            type_document=recapitulatif,
+            statut="envoye",
+            hubspot_contact_id=CONTACT_PAUL,
+        ),
     }
 
 
@@ -47,8 +72,8 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> 
     reponse = client.get("/api/v1/documents", headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["total"] == 4
-    assert len(reponse.json()["items"]) == 4
+    assert reponse.json()["total"] == 6
+    assert len(reponse.json()["items"]) == 6
 
 
 @pytest.mark.parametrize(
@@ -59,14 +84,29 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> 
         ({"etude_numero": "0422"}, {"b_ce_brouillon"}),
         ({"type": "CE"}, {"a_ce_brouillon", "a_ce_envoye", "b_ce_brouillon"}),
         ({"type": "FA"}, {"a_fa_brouillon"}),
-        ({"statut": "brouillon"}, {"a_ce_brouillon", "a_fa_brouillon", "b_ce_brouillon"}),
-        ({"statut": "envoye"}, {"a_ce_envoye"}),
+        (
+            {"statut": "brouillon"},
+            {"a_ce_brouillon", "a_fa_brouillon", "b_ce_brouillon", "c_rm_jeanne"},
+        ),
+        ({"statut": "envoye"}, {"a_ce_envoye", "c_rm_paul"}),
         ({"etude_numero": "0421", "type": "CE"}, {"a_ce_brouillon", "a_ce_envoye"}),
         ({"etude_numero": "0421", "statut": "brouillon"}, {"a_ce_brouillon", "a_fa_brouillon"}),
         ({"type": "CE", "statut": "brouillon"}, {"a_ce_brouillon", "b_ce_brouillon"}),
         ({"etude": "{etude_a}", "type": "CE", "statut": "brouillon"}, {"a_ce_brouillon"}),
         ({"etude_numero": "0421", "type": "CE", "statut": "signe"}, set()),
         ({"etude": "{etude_b}", "etude_numero": "0421"}, set()),
+        ({"intervenant": CONTACT_JEANNE}, {"c_rm_jeanne"}),
+        ({"intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
+        ({"intervenant": "CONTACT-INCONNU"}, set()),
+        ({"etude_numero": "0423", "intervenant": CONTACT_JEANNE}, {"c_rm_jeanne"}),
+        ({"etude_numero": "0421", "intervenant": CONTACT_JEANNE}, set()),
+        ({"type": "RM", "intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
+        ({"intervenant": CONTACT_PAUL, "statut": "brouillon"}, set()),
+        (
+            {"etude": "{etude_c}", "type": "RM", "statut": "envoye", "intervenant": CONTACT_PAUL},
+            {"c_rm_paul"},
+        ),
+        ({"type": "CE", "intervenant": CONTACT_JEANNE}, set()),
     ],
     ids=[
         "etude",
@@ -82,16 +122,27 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> 
         "etude+type+statut",
         "combinaison-vide",
         "cles-contradictoires",
+        "intervenant-jeanne",
+        "intervenant-paul",
+        "intervenant-inconnu",
+        "etude+intervenant",
+        "etude+intervenant-sans-croisement",
+        "type+intervenant",
+        "intervenant+statut",
+        "etude+type+statut+intervenant",
+        "intervenant-sur-famille-sans-intervenant",
     ],
 )
 def test_adm01_filtres_combinables(
     client, entetes_manage, catalogue, filtres: dict[str, str], attendus: set[str]
 ) -> None:
-    """ADM-01 : `etude` / `etude_numero` / `type` / `statut` se cumulent et s'intersectent."""
+    """ADM-01 : `etude` / `etude_numero` / `type` / `statut` / `intervenant` se cumulent et
+    s'intersectent."""
     params = {
         cle: valeur.format(
             etude_a=catalogue["etude_a"].id,  # type: ignore[attr-defined]
             etude_b=catalogue["etude_b"].id,  # type: ignore[attr-defined]
+            etude_c=catalogue["etude_c"].id,  # type: ignore[attr-defined]
         )
         for cle, valeur in filtres.items()
     }
@@ -111,6 +162,20 @@ def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_manage, 
     document = reponse.json()["items"][0]
     assert document["type_code"] == "FA"
     assert document["etude_numero"] == "0421"
+
+
+def test_met16_seul_un_document_intervenant_porte_un_intervenant(
+    client, entetes_manage, catalogue
+) -> None:
+    """MET-16 : l'explorateur sert l'identifiant de contact d'un document intervenant, et `null`
+    pour les autres familles — jamais un nom (MET-18)."""
+    charge = client.get("/api/v1/documents", headers=entetes_manage).json()["items"]
+    intervenants = {ligne["type_code"]: ligne["hubspot_contact_id"] for ligne in charge}
+
+    assert intervenants["CE"] is None
+    assert intervenants["FA"] is None
+    assert intervenants["RM"] in {CONTACT_JEANNE, CONTACT_PAUL}
+    assert not any("Jeanne" in str(valeur) for ligne in charge for valeur in ligne.values())
 
 
 def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(
@@ -147,7 +212,7 @@ def test_adm01_pagination(client, entetes_manage, catalogue) -> None:
     )
 
     charge = reponse.json()
-    assert charge["total"] == 4
+    assert charge["total"] == 6
     assert len(charge["items"]) == 2
     assert (charge["limit"], charge["offset"]) == (2, 1)
 

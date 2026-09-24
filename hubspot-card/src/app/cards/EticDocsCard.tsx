@@ -130,7 +130,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     <Flex direction="column" gap="medium">
       <EnTeteCarte
         etude={contexte.etude}
-        fraicheur={contexte.json_etude?.fraicheur ?? null}
+        fraicheur={contexte.fraicheur}
         lienAdmin={lienAdmin}
         // §5.1.1 — tant qu'une incohérence est ouverte, la carte reste consultable mais
         // n'offre plus d'écriture : la correction se fait dans HubSpot.

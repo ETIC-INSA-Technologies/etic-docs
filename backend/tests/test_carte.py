@@ -18,7 +18,14 @@ from tests.aides import erreur, evenements_audit, requetes_sql
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
 #: Documents d'une transaction sans étude : sections présentes, vides (HUB-06).
-SANS_DOCUMENT = {"contractuels": [], "tresorerie": [], "autres": [], "total": 0, "tronque": False}
+SANS_DOCUMENT = {
+    "commerciaux": [],
+    "contractuels": [],
+    "tresorerie": [],
+    "autres": [],
+    "total": 0,
+    "tronque": False,
+}
 
 # Les routes de lecture exigent `eticdocs.read` (AUTH-06) : un test HUB-xx qui ne parle pas
 # d'autorisation passe donc les droits du compte lié (`entetes_droits=entetes_read`), sans quoi
@@ -46,7 +53,8 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["etude"] is None
-    assert charge["json_etude"] is None
+    assert charge["fraicheur"] is None
+    assert charge["intervenants"] == []
     assert charge["lien_admin"] is None
     assert charge["incoherences"] == []
     assert charge["correction"] is None
@@ -57,7 +65,7 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
 def test_hub06_etude_sans_json_est_aussi_un_etat_vide(
     requete_carte, entetes_read, make_liaison, make_etude, transaction_hubspot
 ) -> None:
-    """HUB-06 : une étude sans JSON se signale par `json_etude: null`, pas par une erreur."""
+    """HUB-06 : une étude sans JSON se signale par `fraicheur: null`, pas par une erreur."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
@@ -69,7 +77,8 @@ def test_hub06_etude_sans_json_est_aussi_un_etat_vide(
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["etude"] == {"numero": "0421"}
-    assert charge["json_etude"] is None
+    assert charge["fraicheur"] is None
+    assert charge["intervenants"] == []
 
 
 # --- MET-15 et §5.1.1 : les incohérences sont couvertes par `tests/test_incoherences.py` ---
@@ -96,9 +105,11 @@ def test_hub01_hub02_documents_repartis_par_famille(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    proposition = make_type_document(code="PC", famille="commercial", role_destinataire="client")
     convention = make_type_document(code="CE", famille="contractuel")
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
     divers = make_type_document(code="ZZ", famille="autre", role_destinataire="client")
+    make_document(etude=etude, type_document=proposition)
     make_document(etude=etude, type_document=convention)
     make_document(etude=etude, type_document=facture)
     make_document(etude=etude, type_document=divers)
@@ -109,8 +120,9 @@ def test_hub01_hub02_documents_repartis_par_famille(
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()["documents"]
-    assert charge["total"] == 3
+    assert charge["total"] == 4
     assert charge["tronque"] is False
+    assert [d["type_code"] for d in charge["commerciaux"]] == ["PC"]
     assert [d["type_code"] for d in charge["contractuels"]] == ["CE"]
     assert [d["type_code"] for d in charge["tresorerie"]] == ["FA"]
     assert [d["type_code"] for d in charge["autres"]] == ["ZZ"]
@@ -275,12 +287,13 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
     )
 
-    json_etude = reponse.json()["json_etude"]
-    assert set(json_etude) == {"fraicheur", "intervenants"}
-    assert set(json_etude["fraicheur"]) == {"sync_at", "sync_source_libelle"}
-    assert json_etude["fraicheur"]["sync_at"]
-    assert json_etude["fraicheur"]["sync_source_libelle"] == "Saisie dans l'admin"
-    assert json_etude["intervenants"] == [{"hubspot_contact_id": "C-7"}]
+    charge = reponse.json()
+    assert set(charge["fraicheur"]) == {"sync_at", "sync_source_libelle"}
+    assert charge["fraicheur"]["sync_at"]
+    assert charge["fraicheur"]["sync_source_libelle"] == "Saisie dans l'admin"
+    assert charge["intervenants"] == [
+        {"hubspot_contact_id": "C-7", "nb_jeh": None, "documents": []}
+    ]
     assert "Refonte" not in reponse.text
 
 
@@ -297,7 +310,8 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
 
     Le payload n'est pas revalidé pour la carte : documents, incohérences et fraîcheur restent
     servis, et seuls les intervenants lisibles — porteurs d'un identifiant de contact — le
-    sont. La non-conformité se signale et se corrige dans l'admin (MET-07).
+    sont, JEH illisibles écartés. La non-conformité se signale et se corrige dans l'admin
+    (MET-07).
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     # Transaction renommée : une incohérence est ouverte à l'ouverture de la carte.
@@ -318,6 +332,12 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
                         "pas une personne",
                     ]
                 },
+                "totaux": {
+                    "jeh_par_intervenant": [
+                        {"hubspot_contact_id": "C-1", "nb_jeh": "beaucoup"},
+                        "pas une entrée",
+                    ]
+                },
             },
             schema_version=1,
             sync_source="hubspot",
@@ -332,10 +352,203 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
-    assert charge["json_etude"]["intervenants"] == [{"hubspot_contact_id": "C-1"}]
-    assert charge["json_etude"]["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert charge["intervenants"] == [
+        {"hubspot_contact_id": "C-1", "nb_jeh": None, "documents": []}
+    ]
+    assert charge["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert charge["documents"]["total"] == 1
     assert [i["nature_libelle"] for i in charge["incoherences"]] == ["Transaction renommée"]
+
+
+def _ecrire_json(client, entetes_manage, etude, payload) -> None:
+    """Écrit le JSON d'étude par la route de l'admin (ADM-05) : pas de payload forgé en base."""
+    reponse = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        json={"payload": payload, "confirmation": True},
+        headers=entetes_manage,
+    )
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_met16_un_rm_apparait_sous_son_intervenant(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    make_type_document,
+    make_document,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """MET-16, critère d'acceptation côté carte : « un RM apparaît sous son intervenant ».
+
+    Le rapprochement est fait par le serveur : le document intervenant sort des sections
+    d'étude (HUB-01) et se range sous la personne qu'il désigne (HUB-03). Il compte toujours
+    dans `total` — la carte annonce ce qu'elle référence, pas ce qu'elle a rangé.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-7", ("intervenant",), {}), ("C-8", ("intervenant",), {})))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {
+            "personnes": {
+                "intervenants": [{"hubspot_contact_id": "C-7"}, {"hubspot_contact_id": "C-8"}]
+            }
+        },
+    )
+    recapitulatif = make_type_document(
+        code="RM", famille="intervenant", role_destinataire="intervenant"
+    )
+    convention = make_type_document(code="CE", famille="contractuel")
+    make_document(
+        etude=etude,
+        type_document=recapitulatif,
+        nom_fichier="RM C-7.docx",
+        hubspot_contact_id="C-7",
+    )
+    make_document(etude=etude, type_document=convention)
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    premier, second = charge["intervenants"]
+    assert premier["hubspot_contact_id"] == "C-7"
+    assert [document["nom_fichier"] for document in premier["documents"]] == ["RM C-7.docx"]
+    assert premier["documents"][0]["type_code"] == "RM"
+    assert premier["documents"][0]["statut_libelle"] == "Brouillon"
+    assert premier["documents"][0]["lien_drive"]
+    # Un intervenant sans document n'est pas un intervenant absent (HUB-03).
+    assert second == {"hubspot_contact_id": "C-8", "nb_jeh": None, "documents": []}
+
+    documents_etude = charge["documents"]
+    assert [d["type_code"] for d in documents_etude["contractuels"]] == ["CE"]
+    assert documents_etude["commerciaux"] == []
+    assert documents_etude["autres"] == []
+    assert documents_etude["total"] == 2
+    assert documents_etude["tronque"] is False
+
+
+def test_hub03_les_jeh_par_intervenant_viennent_du_phasage(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """HUB-03 : les JEH servis sont ceux du JSON (MET-06), intervenant par intervenant.
+
+    Un intervenant qu'aucune phase ne cite n'a **pas** de JEH : `null`, et non `0`. Tant que
+    l'analyse du phasage n'a rien produit, la section n'en affiche donc aucun — ce n'est pas un
+    manque, c'est ce que l'étude sait d'elle-même.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-7", ("intervenant",), {}), ("C-8", ("intervenant",), {})))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {
+            "personnes": {
+                "intervenants": [{"hubspot_contact_id": "C-7"}, {"hubspot_contact_id": "C-8"}]
+            },
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 3,
+                    "prix_jeh": 300,
+                    "intervenants": [{"hubspot_contact_id": "C-7", "nb_jeh": 3}],
+                },
+                {
+                    "numero": 2,
+                    "titre": "Réalisation",
+                    "nb_jeh": 4,
+                    "prix_jeh": 300,
+                    "intervenants": [{"hubspot_contact_id": "C-7", "nb_jeh": 4}],
+                },
+            ],
+        },
+    )
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["intervenants"] == [
+        {"hubspot_contact_id": "C-7", "nb_jeh": 7, "documents": []},
+        {"hubspot_contact_id": "C-8", "nb_jeh": None, "documents": []},
+    ]
+
+
+def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    make_type_document,
+    make_document,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """Un RM survit au retrait de son intervenant du JSON — et reste visible sous lui.
+
+    MET-16 contrôle l'intervenant **à l'import** ; une dissociation du contact dans HubSpot le
+    fait ensuite sortir du bloc Personnes à la resynchronisation. Le document, lui, demeure
+    référencé : le masquer le rendrait introuvable depuis la carte. Il est donc servi sous son
+    contact, après les intervenants du JSON, sans JEH.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot((("C-7", ("intervenant",), {}),))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}},
+    )
+    recapitulatif = make_type_document(
+        code="RM", famille="intervenant", role_destinataire="intervenant"
+    )
+    make_document(
+        etude=etude,
+        type_document=recapitulatif,
+        nom_fichier="RM C-9.docx",
+        hubspot_contact_id="C-9",
+    )
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert [intervenant["hubspot_contact_id"] for intervenant in charge["intervenants"]] == [
+        "C-7",
+        "C-9",
+    ]
+    parti = charge["intervenants"][1]
+    assert parti["nb_jeh"] is None
+    assert [document["nom_fichier"] for document in parti["documents"]] == ["RM C-9.docx"]
+    assert charge["documents"]["total"] == 1
+    assert charge["documents"]["tronque"] is False
 
 
 # --- AUTH-06 : les droits sont ceux du compte lié ---------------------------------------------

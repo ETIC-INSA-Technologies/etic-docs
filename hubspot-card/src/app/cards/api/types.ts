@@ -78,36 +78,48 @@ export interface EtudeCarte {
   numero: string;
 }
 
-/** Intervenant du bloc Personnes du JSON d'etude (`IntervenantCarteOut`, MET-11, NFR-05). */
-export interface PersonneEtude {
-  /**
-   * **Seul champ servi**, et c'est voulu : ETIC Docs ne replique pas les fiches CRM
-   * (DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section HUB-03.
-   */
-  hubspot_contact_id: string;
-}
-
 /**
- * Ce que la carte lit du JSON d'etude (`JsonEtudeCarteOut`) : sa fraicheur et ses intervenants.
+ * Intervenant de la section « Gestion intervenants » (`IntervenantCarteOut`, HUB-03), **deja
+ * assemble par le serveur** : la personne, ses JEH et ses documents arrivent ensemble, la carte
+ * n'a aucune liste a recouper.
  *
- * Un JSON non conforme au schema ne fait pas echouer la carte : le serveur n'y relit que les
- * intervenants qui portent un identifiant de contact lisible (eventuellement aucun), et la
+ * Un JSON non conforme au schema ne fait pas echouer la carte : le serveur n'en relit que les
+ * intervenants porteurs d'un identifiant de contact lisible (eventuellement aucun), et la
  * non-conformite se corrige dans l'admin, qui la signale.
  */
-export interface JsonEtude {
-  fraicheur: Fraicheur;
-  intervenants: PersonneEtude[];
+export interface IntervenantCarte {
+  /**
+   * **Seule donnee d'identite servie**, et c'est voulu : ETIC Docs ne replique pas les fiches
+   * CRM (MET-18, DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section.
+   */
+  hubspot_contact_id: string;
+  /**
+   * JEH de l'intervenant, toutes phases confondues (MET-06). `null` tant qu'aucun phasage n'est
+   * analyse, ou pour un intervenant qu'aucune phase ne cite : la carte n'affiche alors rien —
+   * un zero se lirait comme une repartition connue et nulle.
+   */
+  nb_jeh: number | null;
+  /** Documents intervenants de cette personne (RM, ARM — MET-16). Vide tant qu'elle n'en a pas. */
+  documents: DocumentCarte[];
 }
 
 /**
  * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceCarteOut`, §5.1.1) :
- * identifiant en double, transaction renommee, type de contrat contradictoire. Titre et
- * `message` sont rediges par le serveur ; le message dit quoi corriger DANS HUBSPOT — ETIC Docs
- * ne renumerote jamais de lui-meme.
+ * identifiant en double, transaction renommee, type de contrat contradictoire. Titre, ecart
+ * (`comparaison`, ETIC Docs / HubSpot) et `message` (quoi faire, en une phrase) sont rediges par
+ * le serveur — ETIC Docs ne renumerote jamais de lui-meme.
  */
+/** Une ligne de l'ecart (`LigneComparaison`) : ce que porte chaque cote, redige par le serveur. */
+export interface LigneComparaison {
+  libelle: string;
+  etic_docs: string;
+  hubspot: string;
+}
+
 export interface Incoherence {
   id: number;
   nature_libelle: string;
+  comparaison: LigneComparaison[];
   message: string;
 }
 
@@ -127,8 +139,16 @@ export interface CorrectionCarte {
 export interface ContexteCarte {
   /** `null` : la transaction n'est associee a aucune etude ETIC Docs (HUB-06). */
   etude: EtudeCarte | null;
-  /** `null` : l'etude n'a pas encore de JSON, ou il n'y a pas d'etude. */
-  json_etude: JsonEtude | null;
+  /**
+   * Fraicheur du JSON d'etude (MET-08), affichee par l'en-tete (HUB-04). `null` : l'etude n'a
+   * pas encore de JSON, ou il n'y a pas d'etude — la carte affiche « jamais synchronise ».
+   */
+  fraicheur: Fraicheur | null;
+  /**
+   * Intervenants de la section « Gestion intervenants » (HUB-03), **JEH et documents compris**.
+   * Vide sans etude, et tant que ni le JSON ni aucun document ne designe d'intervenant.
+   */
+  intervenants: IntervenantCarte[];
   /**
    * Lien profond vers l'etude dans l'admin (HUB-05), construit par le serveur depuis
    * `ADMIN_BASE_URL` : la carte ne connait pas le domaine de l'admin. Servi aux seuls comptes
@@ -174,14 +194,18 @@ export interface DocumentCarte {
 }
 
 /**
- * Documents de la transaction (`CarteDocumentsOut`), champ `documents` du contexte.
+ * Documents d'**etude** (`CarteDocumentsOut`), champ `documents` du contexte.
  *
  * **La repartition par famille est faite par le serveur**, a partir du referentiel des types
  * (DATABASE.md §4.3) : la carte n'applique aucune heuristique sur le nom de fichier. Section
- * « Documents d'etude » = `contractuels` + `autres` (HUB-01) ; « Gestion tresorerie » =
- * `tresorerie` (HUB-02).
+ * « Documents d'etude » = `commerciaux` + `contractuels` + `autres` (HUB-01) ;
+ * « Gestion tresorerie » = `tresorerie` (HUB-02).
+ *
+ * Les documents intervenants (RM, ARM) n'y sont pas : ils s'affichent sous leur intervenant
+ * (`ContexteCarte.intervenants`, HUB-03), mais comptent dans `total`.
  */
 export interface DocumentsCarte {
+  commerciaux: DocumentCarte[];
   contractuels: DocumentCarte[];
   tresorerie: DocumentCarte[];
   autres: DocumentCarte[];

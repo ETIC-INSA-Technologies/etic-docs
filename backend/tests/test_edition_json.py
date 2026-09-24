@@ -223,6 +223,14 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     prevues = annonce.json()["incoherences_prevues"]
     assert [p["nature"] for p in prevues] == ["json_divergent"]
     assert prevues[0]["details"]["champs"] == ["transaction.montant"]
+    # L'écart se montre valeur contre valeur, pas seulement par le nom du champ.
+    assert prevues[0]["comparaison"] == [
+        {
+            "libelle": "Montant de la transaction",
+            "etic_docs": "9\u202f000,00\u00a0€",
+            "hubspot": "13\u202f790,00\u00a0€",
+        }
+    ]
     assert prevues[0]["message"]
     assert annonce.json()["sources_indisponibles"] == []
     # Rien n'est écrit par une simulation : ni incohérence, ni JSON, ni journal.
@@ -232,7 +240,9 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     ouvertes = _ouvertes(client, entetes_manage, etude.id)
     assert [inc["nature"] for inc in ouvertes] == ["json_divergent"]
     assert ouvertes[0]["etude_numero"] == "0421"
-    assert "0421" in ouvertes[0]["message"]
+    # Ce qui a été annoncé avant confirmation est mot pour mot ce qui est listé.
+    assert ouvertes[0]["comparaison"] == prevues[0]["comparaison"]
+    assert ouvertes[0]["message"] == prevues[0]["message"]
 
     reprise = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
 
@@ -269,7 +279,10 @@ def test_met17_une_incoherence_creee_est_signalee_sur_la_carte(
     assert [inc["nature_libelle"] for inc in incoherences_carte] == [
         "JSON d'étude corrigé, divergent de HubSpot"
     ]
-    assert "date de signature" in incoherences_carte[0]["message"]
+    (ligne,) = incoherences_carte[0]["comparaison"]
+    assert ligne["libelle"] == "Date de signature"
+    assert ligne["etic_docs"] == "02/02/2026"
+    assert ligne["hubspot"] != ligne["etic_docs"]
 
 
 def test_met17_corriger_la_correction_leve_l_incoherence_sans_resynchronisation(
@@ -279,9 +292,15 @@ def test_met17_corriger_la_correction_leve_l_incoherence_sans_resynchronisation(
     la valeur de HubSpot la lève à l'écriture suivante, sans resynchroniser."""
     etude = etude_synchronisee
     lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
-    assert _editer(
-        client, entetes_manage, etude.id, {**lu, "transaction": {**lu["transaction"], "montant": 1}}
-    ).status_code == 200
+    assert (
+        _editer(
+            client,
+            entetes_manage,
+            etude.id,
+            {**lu, "transaction": {**lu["transaction"], "montant": 1}},
+        ).status_code
+        == 200
+    )
     assert len(_ouvertes(client, entetes_manage, etude.id)) == 1
 
     assert _editer(client, entetes_manage, etude.id, lu).status_code == 200

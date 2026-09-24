@@ -1,12 +1,17 @@
 """Référentiel des types de documents et de leurs balises — ADM-03 (cahier §8.3).
 
-Le référentiel *existe* en base : les six types CE, CC, BC, FA, FI, FS sont posés par la
-migration de données `0002` (MET-04, MET-05, `DATABASE.md` §7). Ce module en livre
-l'**administration** : lecture, création, modification, désactivation, association d'un
-template Drive et édition des balises.
+Le référentiel *existe* en base : les douze types du cahier §5.3 sont posés par deux
+migrations de données — `0002` pour CE, CC, BC, FA, FI, FS, et `0011` pour PC, NDA, AV, RM,
+ARM, PT (MET-04, MET-05, `DATABASE.md` §7). Ce module en livre l'**administration** :
+lecture, création, modification, désactivation, association d'un template Drive et édition
+des balises.
 
 Trois invariants tiennent tout le module :
 
+- la `famille` (`commercial`, `contractuel`, `intervenant`, `tresorerie`, `autre`) décide
+  du comportement, pas le code : c'est la famille `intervenant` qui fait qu'un document
+  désigne un intervenant (MET-16), et un administrateur peut rattacher un type à une autre
+  famille (§5.3) ;
 - `role_destinataire` est une **clé de rôle métier** (`client`, `intervenant`, `signataire`,
   `payeur`), jamais un nom interne HubSpot : la traduction appartient exclusivement à
   `services/roles_hubspot.py` (MET-03, `DATABASE.md` §2). Le contrat d'entrée

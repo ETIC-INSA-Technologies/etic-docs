@@ -45,6 +45,7 @@ const INCOHERENCE = {
   hubspot_deal_id: "DEAL-0421",
   etude_id: 3,
   etude_numero: "0421",
+  comparaison: [{ libelle: "Identifiant", etic_docs: "0421", hubspot: "0422" }],
   message: "Corrigez le nom de la transaction dans HubSpot.",
   details: {},
   detectee_at: "2026-09-13T10:00:00Z",

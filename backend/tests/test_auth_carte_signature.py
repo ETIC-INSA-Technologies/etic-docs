@@ -1,9 +1,13 @@
-"""Requêtes signées de la carte HubSpot — AUTH-03, NFR-01.
+"""Requêtes signées de la carte HubSpot — AUTH-03, NFR-01, NFR-09.
 
 La vérification de signature n'a **aucun mode de contournement** : elle a lieu avant tout
 traitement métier, et `AUTH_MODE=mock` ne la désactive pas. Les tests le prouvent en visant
 une route dont le traitement métier a une réponse *distincte* de 401 (un stub à 501, un
 contexte à 200) : si la réponse était celle du métier, c'est que la garde aurait été franchie.
+
+La signature vérifiée, il reste à ce qu'une requête ne serve qu'une fois : l'anti-rejeu des
+actions non idempotentes de la carte (NFR-09) est éprouvé en fin de fichier, du critère
+d'acceptation au contrôle structurel qui le tiendra sur les routes du Lot 2.
 """
 
 from __future__ import annotations
@@ -13,22 +17,55 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 import pytest
+from fastapi import APIRouter, Depends, FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy.orm import Session
+from starlette.requests import Request
 
+from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.auth.hubspot_signature import (
     EN_TETE_HORODATAGE,
     EN_TETE_SIGNATURE_V3,
     TOLERANCE_SECONDES,
+    consigner_requete_non_rejouable,
     verifier_signature_v3,
 )
 from app.core.constants import PERMISSION_READ
+from app.core.db import SessionLocal
+from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError
-from app.models import LiaisonCompte
+from app.core.horloge import en_utc
+from app.models import EmpreinteRequeteCarte, LiaisonCompte
 from tests import BASE_TEST, PORTAIL_HUBSPOT, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
 from tests.aides import chemin_avec_params, erreur, evenements_audit, signer_v3
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
+
+#: `details.raison` d'un refus pour rejeu — le front et la carte n'en voient que le message.
+RAISON_REJEU = "requete_deja_traitee"
+
+#: Méthodes HTTP d'écriture : ce sont elles qui font d'une route de carte une **action**.
+METHODES_ECRITURE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+#: Gardes de carte telles qu'une route les déclare — pour les applications factices qui
+#: éprouvent les contrôles structurels ci-dessous (résolues par nom de module, d'où le niveau).
+PrincipalCarteFactice = Annotated[Principal, Depends(get_principal_carte)]
+PrincipalActionFactice = Annotated[Principal, Depends(get_principal_carte_action)]
+
+
+def _gardes(dependant: Dependant) -> set[str]:
+    """Noms des dépendances d'une route, à toute profondeur."""
+    noms: set[str] = set()
+    for dependance in dependant.dependencies:
+        noms.add(getattr(dependance.call, "__name__", ""))
+        noms |= _gardes(dependance)
+    return noms
+
 
 # --- Signature valide : le traitement normal a lieu ---------------------------------------
 
@@ -456,3 +493,264 @@ def test_auth03_signature_calculee_sur_l_uri_brute_refusee(
 
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "signature_invalide"
+
+
+# --- NFR-09 : anti-rejeu des actions non idempotentes de la carte --------------------------
+
+
+def test_nfr09_une_action_rejouee_est_refusee_sans_effet(
+    client, entetes_carte, entetes_write, sources_externes, make_liaison, make_etude, db: Session
+) -> None:
+    """NFR-09, critère d'acceptation : la **même** requête signée présentée deux fois — la
+    seconde `401`, et **sans effet**.
+
+    Les en-têtes sont construits une fois et réémis tels quels : c'est exactement ce que fait
+    un rejeu, là où `requete_carte` re-signe chaque appel et n'en produirait donc jamais.
+    L'absence d'effet se lit dans le journal d'audit : une seule entrée pour deux requêtes.
+    """
+    sources_externes()
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1", portalId=PORTAIL_HUBSPOT)
+    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
+    entetes = {
+        **entetes_carte(chemin, methode="POST", corps=corps),
+        **entetes_write,
+        "Content-Type": "application/json",
+    }
+
+    premiere = client.post(chemin, content=corps, headers=entetes)
+    seconde = client.post(chemin, content=corps, headers=entetes)
+
+    assert premiere.status_code == 200, premiere.text
+    assert seconde.status_code == 401, seconde.text
+    assert erreur(seconde)["code"] == "unauthenticated"
+    assert erreur(seconde)["details"]["raison"] == RAISON_REJEU
+    # Une seule resynchronisation pour deux requêtes : la seconde n'a rien déclenché.
+    assert [entree.action for entree in evenements_audit(db)] == ["json.resynchronisation"]
+
+
+def test_nfr09_une_action_signee_de_nouveau_passe(
+    requete_carte, sources_externes, entetes_write, make_liaison, make_etude
+) -> None:
+    """NFR-09 : ce qui est consommé est **une requête**, pas un utilisateur ni une route.
+
+    La même action signée de nouveau — ce que produit un second clic sur la carte — passe
+    normalement : sans quoi l'anti-rejeu interdirait de resynchroniser deux fois.
+    """
+    sources_externes()
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    corps = {"hubspot_deal_id": etude.hubspot_deal_id}
+
+    premiere = requete_carte(CHEMIN_CARTE_RESYNC, corps=corps, entetes_droits=entetes_write)
+    seconde = requete_carte(CHEMIN_CARTE_RESYNC, corps=corps, entetes_droits=entetes_write)
+
+    assert premiere.status_code == 200, premiere.text
+    assert seconde.status_code == 200, seconde.text
+
+
+def test_nfr09_une_lecture_rejouee_reste_servie_sans_rien_consigner(
+    client, entetes_carte, transaction_hubspot, droits_carte, make_liaison, make_etude, db: Session
+) -> None:
+    """NFR-09 : une lecture ne paie pas d'écriture — ni refus au second passage, ni ligne.
+
+    L'ouverture de la carte est la requête la plus fréquente de toutes : elle garde la garde
+    simple. Rejouée, elle rend la même chose, ce qui est la définition d'une lecture.
+    """
+    transaction_hubspot()
+    droits_carte("M-1", permissions=(PERMISSION_READ,))
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    chemin = chemin_avec_params(
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        userId="HS-1",
+        portalId=PORTAIL_HUBSPOT,
+    )
+    entetes = entetes_carte(chemin)
+
+    premiere = client.get(chemin, headers=entetes)
+    seconde = client.get(chemin, headers=entetes)
+
+    assert premiere.status_code == 200, premiere.text
+    assert seconde.status_code == 200, seconde.text
+    db.expire_all()
+    assert db.query(EmpreinteRequeteCarte).count() == 0
+
+
+def test_nfr09_rien_n_est_consigne_pour_une_signature_refusee(
+    client, entetes_carte, make_etude, db: Session
+) -> None:
+    """NFR-09 : seule une requête **dont la signature est vérifiée** est consignée.
+
+    Sinon un tiers remplirait la table à volonté — ou, plus grave, y poserait d'avance
+    l'empreinte d'une requête légitime pour la faire refuser.
+    """
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+    chemin = chemin_avec_params(CHEMIN_CARTE_RESYNC, userId="HS-1", portalId=PORTAIL_HUBSPOT)
+    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
+
+    reponse = client.post(
+        chemin,
+        content=corps,
+        headers={
+            **entetes_carte(chemin, methode="POST", corps=corps, secret=SECRET_HUBSPOT_ETRANGER),
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "signature_invalide"
+    db.expire_all()
+    assert db.query(EmpreinteRequeteCarte).count() == 0
+
+
+# --- NFR-09 : la primitive, et ce qu'elle stocke -------------------------------------------
+
+
+def _requete_signee(*, signature: str = "signature-v3-de-test", horodatage_ms: int = 0) -> Request:
+    """Requête minimale portant les deux en-têtes que lit l'anti-rejeu."""
+    horodatage = str(horodatage_ms or int(time.time() * 1000))
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "root_path": "",
+            "path": CHEMIN_CARTE_RESYNC,
+            "query_string": b"",
+            "headers": [
+                (EN_TETE_SIGNATURE_V3.lower().encode(), signature.encode()),
+                (EN_TETE_HORODATAGE.lower().encode(), horodatage.encode()),
+            ],
+        }
+    )
+
+
+def test_nfr09_la_base_tranche_entre_deux_consignations_identiques() -> None:
+    """NFR-09 : c'est l'`INSERT` sous contrainte d'unicité qui départage, pas une lecture.
+
+    Éprouvé sur la primitive, deux appels de suite : le second ne lit rien avant d'écrire, il
+    tente l'écriture et la base la refuse. Deux workers concurrents ne font rien d'autre — les
+    insertions vraiment simultanées sont exercées sur PostgreSQL avec la migration, pas ici où
+    la suite tourne sur une base mémoire à connexion unique.
+    """
+    requete = _requete_signee()
+
+    consigner_requete_non_rejouable(requete)
+
+    with pytest.raises(AppError) as capture:
+        consigner_requete_non_rejouable(requete)
+    assert capture.value.http_status == 401
+    assert capture.value.details["raison"] == RAISON_REJEU
+
+
+def test_nfr09_la_signature_n_est_jamais_stockee_en_clair(db: Session) -> None:
+    """NFR-09 : la table ne garde que l'empreinte — même règle que `jetons_liage.nonce_hash`."""
+    consigner_requete_non_rejouable(_requete_signee(signature="signature-v3-secrete"))
+
+    db.expire_all()
+    lignes = db.query(EmpreinteRequeteCarte).all()
+
+    assert [ligne.empreinte for ligne in lignes] == [empreinte_sha256("signature-v3-secrete")]
+    assert "signature-v3-secrete" not in repr(lignes[0])
+
+
+def test_nfr09_l_empreinte_vit_le_temps_ou_la_signature_reste_valable(db: Session) -> None:
+    """NFR-09 : rétention = horodatage **signé** + tolérance, pas l'heure courante.
+
+    Une requête signée « en avance » dans la tolérance reste valable plus tard que
+    `maintenant + tolérance` : caler la rétention sur l'horloge locale rouvrirait cet écart.
+    """
+    horodatage_ms = int(time.time() * 1000) + (TOLERANCE_SECONDES - 10) * 1000
+
+    consigner_requete_non_rejouable(_requete_signee(horodatage_ms=horodatage_ms))
+
+    db.expire_all()
+    ligne = db.query(EmpreinteRequeteCarte).one()
+    attendu = datetime.fromtimestamp(horodatage_ms / 1000, UTC) + timedelta(
+        seconds=TOLERANCE_SECONDES
+    )
+    assert abs((en_utc(ligne.expire_at) - attendu).total_seconds()) < 1
+
+
+def test_nfr09_les_empreintes_echues_sont_purgees_a_l_ecriture_suivante(db: Session) -> None:
+    """NFR-09 : la purge se fait à chaque écriture sur la table — aucune tâche planifiée.
+
+    Au-delà de son échéance, une empreinte ne protège plus de rien : la vérification de
+    signature rejette déjà la requête sur son seul horodatage. La table ne contient donc
+    jamais plus de quelques minutes d'actions.
+    """
+    with SessionLocal.begin() as ecriture:
+        ecriture.add(
+            EmpreinteRequeteCarte(
+                empreinte=empreinte_sha256("signature-d-hier"),
+                expire_at=datetime.now(UTC) - timedelta(hours=1),
+            )
+        )
+
+    consigner_requete_non_rejouable(_requete_signee(signature="signature-du-jour"))
+
+    db.expire_all()
+    restantes = {ligne.empreinte for ligne in db.query(EmpreinteRequeteCarte).all()}
+    assert restantes == {empreinte_sha256("signature-du-jour")}
+
+
+# --- NFR-09, structurel : aucune action de carte sans anti-rejeu ---------------------------
+
+
+def _ecarts_anti_rejeu(application: FastAPI) -> list[str]:
+    """Routes d'écriture de la carte dont la garde ne porte pas l'anti-rejeu."""
+    routes_carte = [
+        (contexte.path, contexte.original_route)
+        for contexte in iter_route_contexts(application.routes)
+        if isinstance(contexte.original_route, APIRoute)
+        and (contexte.path or "").startswith("/api/v1/carte")
+    ]
+    assert routes_carte, "aucune route de carte trouvée : le filtre ne voit plus l'API"
+
+    return [
+        f"{sorted(route.methods)} {chemin} : action de carte sans anti-rejeu"
+        for chemin, route in routes_carte
+        if route.methods & METHODES_ECRITURE
+        and "get_principal_carte_action" not in _gardes(route.dependant)
+    ]
+
+
+def test_nfr09_aucune_action_de_carte_sans_anti_rejeu(application: FastAPI) -> None:
+    """NFR-09, **structurel** : toute route d'écriture de la carte passe par la garde d'action.
+
+    C'est la règle qui remplace l'analyse de convergence route par route du Lot 1 : elle ne se
+    relit pas à chaque ajout. Les actions non idempotentes du Lot 2 — génération d'un document,
+    dépôt et application d'un phasage, confirmation d'une rétribution — en héritent en étant
+    simplement déclarées comme écritures de ce routeur.
+    """
+    assert _ecarts_anti_rejeu(application) == []
+
+
+def test_nfr09_le_controle_structurel_voit_une_action_sans_anti_rejeu() -> None:
+    """Garde-fou du test précédent : une écriture de carte gardée par le seul
+    `get_principal_carte` est détectée, une lecture ne l'est pas."""
+    routeur = APIRouter(prefix="/api/v1/carte")
+
+    @routeur.post("/action-sans-anti-rejeu")
+    async def action_sans_anti_rejeu(principal: PrincipalCarteFactice) -> None:
+        return None
+
+    @routeur.get("/lecture")
+    async def lecture(principal: PrincipalCarteFactice) -> None:
+        return None
+
+    @routeur.post("/action")
+    async def action_gardee(principal: PrincipalActionFactice) -> None:
+        return None
+
+    factice = FastAPI()
+    factice.include_router(routeur)
+
+    ecarts = _ecarts_anti_rejeu(factice)
+
+    assert len(ecarts) == 1
+    assert "action-sans-anti-rejeu" in ecarts[0]

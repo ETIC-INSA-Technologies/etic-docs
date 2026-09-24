@@ -4,6 +4,7 @@ import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
+import { EcartIncoherence } from "../components/EcartIncoherence";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
@@ -58,10 +59,12 @@ const COLONNES: Colonne<Incoherence, TriIncoherences>[] = [
   },
   {
     cle: "message",
-    libelle: "À corriger dans HubSpot",
+    libelle: "Écart",
     // Rédigé par le serveur à la lecture : rien à trier.
-    rendu: (incoherence) => incoherence.message,
-    classe: "max-w-md text-sm",
+    rendu: (incoherence) => (
+      <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
+    ),
+    classe: "max-w-xl",
   },
   {
     cle: "detectee_at",

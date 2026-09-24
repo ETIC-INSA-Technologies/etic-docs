@@ -38,10 +38,12 @@ TYPES_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Familles du référentiel des types de document.
+#: Familles du référentiel des types de document (cahier §5.3).
 FAMILLES_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
     {
+        "commercial": "Commercial",
         "contractuel": "Contractuel",
+        "intervenant": "Intervenant",
         "tresorerie": "Trésorerie",
         "autre": "Autre",
     }
@@ -80,28 +82,27 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Champs du JSON d'étude dont HubSpot fait foi, tels qu'un message d'incohérence les nomme
-#: (`core/constants.py::CHAMPS_JSON_HUBSPOT`). Rédigés pour être lus dans une énumération :
-#: « … ne correspond plus à sa transaction (montant de la transaction, date de signature) ».
+#: Champs du JSON d'étude dont HubSpot fait foi, tels qu'une comparaison d'incohérence les
+#: nomme en tête de ligne (`core/constants.py::CHAMPS_JSON_HUBSPOT`).
 CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "transaction.montant": "montant de la transaction",
-        "transaction.total_signe_sans_frais": "total signé sans frais",
-        "transaction.montant_frais_gestion": "montant des frais de gestion",
-        "transaction.montant_eco_participation": "montant de l'éco-participation",
-        "dates.signature": "date de signature",
-        "dates.fin_etude": "date de fin d'étude",
-        "personnes.intervenants": "intervenants",
-        "personnes.clients": "clients",
+        "transaction.montant": "Montant de la transaction",
+        "transaction.total_signe_sans_frais": "Total signé sans frais",
+        "transaction.montant_frais_gestion": "Frais de gestion",
+        "transaction.montant_eco_participation": "Éco-participation",
+        "dates.signature": "Date de signature",
+        "dates.fin_etude": "Date de fin d'étude",
+        "personnes.intervenants": "Intervenants",
+        "personnes.clients": "Clients",
     }
 )
 
-#: Contrôles de cohérence du phasage avec la transaction, tels qu'un message les nomme.
+#: Contrôles de cohérence du phasage avec la transaction, tels qu'une comparaison les nomme.
 CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "intervenant_non_associe": "un intervenant non associé à la transaction",
-        "total_jeh": "le nombre total de JEH",
-        "prix_total": "le prix total",
+        "intervenant_non_associe": "Intervenants des phases",
+        "total_jeh": "Nombre total de JEH",
+        "prix_total": "Prix total",
     }
 )
 

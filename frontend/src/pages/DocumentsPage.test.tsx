@@ -56,6 +56,32 @@ const TYPES = [
   },
 ];
 
+/** Type de la famille « intervenant » (MET-16) : le seul qui fasse apparaître le champ
+ *  intervenant à l'import. La famille est ce qui compte, jamais le code. */
+const TYPE_RM = {
+  ...TYPES[0],
+  id: 3,
+  code: "RM",
+  libelle: "Récapitulatif de mission",
+  famille: "intervenant",
+  famille_libelle: "Intervenant",
+  role_destinataire: "intervenant",
+  role_destinataire_libelle: "Intervenant.e",
+};
+
+/** Référentiel des tests qui touchent à l'intervenant : une CE et un RM, tous deux actifs. */
+const TYPES_AVEC_RM = [...TYPES, TYPE_RM];
+
+/** Options du filtre et du formulaire : identifiant de contact HubSpot et nom LU dans
+ *  HubSpot (MET-18 — jamais stocké par ETIC Docs). */
+const INTERVENANTS = {
+  items: [
+    { hubspot_contact_id: "102", nom: "Adam Durand", nb_etudes: 2 },
+    { hubspot_contact_id: "101", nom: "Zoé Martin", nb_etudes: 1 },
+  ],
+  sources_indisponibles: [],
+};
+
 /** 30 documents : au-delà de la page de 25, donc la pagination est réellement offerte. */
 function pageDocuments(url: string) {
   const offset = Number(new URL(url, "http://test").searchParams.get("offset") ?? 0);
@@ -169,6 +195,9 @@ const ETUDES_PAR_NUMERO: Record<string, EtudeMinimale> = {
 };
 
 function etudesParNumero(url: string) {
+  // `/etudes/intervenants` est servi par la même racine que la liste des études : le faux
+  // serveur les distingue comme le vrai, sinon les options du filtre recevraient des études.
+  if (url.includes("/etudes/intervenants")) return reponseJson(INTERVENANTS);
   const numero = new URL(url, "http://test").searchParams.get("numero");
   const trouvee = numero === null ? ETUDES_PAR_NUMERO["0421"] : ETUDES_PAR_NUMERO[numero];
   const items = trouvee
@@ -207,8 +236,11 @@ function boutonImporter(modale: ReturnType<typeof within>) {
   return modale.getByRole("button", { name: "Importer" }) as HTMLButtonElement;
 }
 
+/** Recherches d'étude — pas les options du filtre par intervenant, servies par la même racine. */
 function appelsEtudes(simulation: { appels: { url: string }[] }) {
-  return simulation.appels.filter((appel) => appel.url.includes("/api/v1/etudes"));
+  return simulation.appels.filter(
+    (appel) => appel.url.includes("/api/v1/etudes") && !appel.url.includes("/intervenants"),
+  );
 }
 
 describe("import : l'étude visée est exactement celle saisie", () => {
@@ -394,7 +426,10 @@ const TYPE_DESACTIVE = {
   id: 2,
   code: "FA",
   libelle: "Facture",
-  famille: "financier",
+  famille: "tresorerie",
+  famille_libelle: "Trésorerie",
+  role_destinataire: "payeur",
+  role_destinataire_libelle: "Payeur",
   actif: false,
 };
 
@@ -625,5 +660,365 @@ describe("changement de statut d'un document", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(lecturesListe(simulation)).toBeGreaterThan(lecturesAvant));
     expect(appels).toHaveLength(1);
+  });
+});
+
+/** Requêtes de LISTE des documents (pas les imports), dans l'ordre. */
+function lecturesDocuments(simulation: { appels: { url: string; methode: string }[] }) {
+  return simulation.appels
+    .filter((appel) => appel.methode === "GET" && appel.url.includes("/api/v1/documents"))
+    .map((appel) => appel.url);
+}
+
+describe("filtre par intervenant de l'explorateur (ADM-01)", () => {
+  it("se combine à tous les autres filtres et nomme la personne choisie", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(
+      <DocumentsPage />,
+      "/documents?etude=0421&type=RM&statut=signe&intervenant=101&recherche=mission",
+    );
+
+    await screen.findByText("document-1.pdf");
+    // L'URL ne porte que l'identifiant de contact ; le nom vient de HubSpot à l'affichage.
+    await waitFor(() => {
+      const menu = screen.getByLabelText("Intervenant") as HTMLSelectElement;
+      expect(menu.value).toBe("101");
+      expect(menu.selectedOptions[0]?.textContent).toContain("Zoé Martin");
+    });
+
+    const url = new URL(lecturesDocuments(simulation).at(-1) ?? "", "http://test");
+    expect(url.searchParams.get("intervenant")).toBe("101");
+    expect(url.searchParams.get("etude_numero")).toBe("0421");
+    expect(url.searchParams.get("type")).toBe("RM");
+    expect(url.searchParams.get("statut")).toBe("signe");
+    expect(url.searchParams.get("recherche")).toBe("mission");
+  });
+
+  it("choisit un intervenant par son nom, le porte dans l'URL et revient en première page", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    const { router } = rendrePage(<DocumentsPage />, "/documents?statut=signe&offset=25");
+
+    await screen.findByRole("option", { name: /Adam Durand/ });
+    fireEvent.change(screen.getByLabelText("Intervenant"), { target: { value: "102" } });
+
+    await waitFor(() =>
+      expect(
+        lecturesDocuments(simulation).some(
+          (url) =>
+            url.includes("intervenant=102") &&
+            url.includes("statut=signe") &&
+            !url.includes("offset=25"),
+        ),
+      ).toBe(true),
+    );
+    expect(router.state.location.search).toContain("intervenant=102");
+    // Le filtre se retire comme les autres, sans toucher au reste de la disposition.
+    fireEvent.click(screen.getByRole("button", { name: "Réinitialiser" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("intervenant"));
+  });
+
+  it("garde visible un intervenant filtré absent de la liste des options", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents?intervenant=999");
+
+    await screen.findByText("document-1.pdf");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Intervenant") as HTMLSelectElement).value).toBe("999"),
+    );
+    expect(screen.getByRole("option", { name: "Contact HubSpot 999" })).toBeDefined();
+  });
+
+  it("montre l'intervenant d'un document dans la colonne dédiée, un tiret ailleurs", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes", etudesParNumero],
+      [
+        "/api/v1/documents",
+        () =>
+          reponseJson({
+            items: [
+              document(1, { nom_fichier: "rm.pdf", type_code: "RM", hubspot_contact_id: "101" }),
+              document(2, { nom_fichier: "convention.pdf" }),
+            ],
+            total: 2,
+            limit: 25,
+            offset: 0,
+          }),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("rm.pdf");
+    // La colonne n'est pas affichée par défaut : la liste porte surtout des documents d'étude.
+    expect(screen.queryByRole("columnheader", { name: "Intervenant" })).toBeNull();
+
+    fireEvent.click(screen.getByText("Colonnes"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Intervenant" }));
+
+    expect(await screen.findByRole("columnheader", { name: "Intervenant" })).toBeDefined();
+    await waitFor(() =>
+      expect(within(screen.getByText("rm.pdf").closest("tr")!).getByText("Zoé Martin")).toBeDefined(),
+    );
+    // Un document d'étude ne désigne personne : la cellule reste vide de nom.
+    expect(
+      within(screen.getByText("convention.pdf").closest("tr")!).getByText("—"),
+    ).toBeDefined();
+  });
+
+  it("nomme l'intervenant avant de confirmer un changement de statut", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      ["/api/v1/etudes", etudesParNumero],
+      [
+        "/api/v1/documents",
+        () =>
+          reponseJson({
+            items: [document(1, { nom_fichier: "rm.pdf", hubspot_contact_id: "101" })],
+            total: 1,
+            limit: 25,
+            offset: 0,
+          }),
+      ],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("rm.pdf");
+    fireEvent.click(ligneDe("rm.pdf").getByRole("button", { name: /Envoyé/ }));
+
+    const modale = within(screen.getByRole("dialog"));
+    expect(modale.getByText("Intervenant")).toBeDefined();
+    expect(await modale.findByText("Zoé Martin")).toBeDefined();
+  });
+});
+
+/** Import : référentiel avec un RM, études et intervenants nommés ; le POST est enregistré
+ *  et sa réponse choisie par le test. */
+function simulerImportIntervenant(
+  corps: FormData[],
+  reponsePost: () => Response = () => reponseJson(document(99), 201),
+) {
+  return simulerApi(MEMBRE_MANAGE, [
+    ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+    ["/api/v1/etudes", etudesParNumero],
+    [
+      "/api/v1/documents",
+      (url, init) => {
+        if (init?.method !== "POST") return pageDocuments(url);
+        corps.push(init.body as FormData);
+        return reponsePost();
+      },
+    ],
+  ]);
+}
+
+/** Choisit un type une fois le référentiel chargé : un `select` ne retient pas une valeur
+ *  dont l'option n'existe pas encore. */
+async function choisirType(modale: ReturnType<typeof within>, id: string, libelle: RegExp) {
+  await modale.findByRole("option", { name: libelle });
+  fireEvent.change(modale.getByLabelText("Type de document"), { target: { value: id } });
+}
+
+/** Tout sauf le type et l'intervenant : étude résolue, statut et fichier. */
+async function remplirResteImport(modale: ReturnType<typeof within>) {
+  fireEvent.change(modale.getByLabelText("Statut du document"), { target: { value: "signe" } });
+  fireEvent.change(modale.getByLabelText("Fichier"), {
+    target: { files: [new File(["%PDF-1.7"], "recap.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.change(modale.getByLabelText("Étude de rattachement"), { target: { value: "0421" } });
+  await modale.findByText(/Étude 0421/);
+}
+
+describe("import : l'intervenant est demandé selon la famille du type (ADM-02, MET-16)", () => {
+  it("ne demande pas d'intervenant pour un type qui n'en désigne aucun", async () => {
+    const corps: FormData[] = [];
+    simulerImportIntervenant(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(modale, "1", /Convention d'étude/);
+    await remplirResteImport(modale);
+
+    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
+    expect(boutonImporter(modale).disabled).toBe(false);
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    // Pas même une valeur vide : un intervenant fourni ferait refuser l'import.
+    expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
+  });
+
+  it("demande l'intervenant dès qu'un type de la famille intervenant est choisi, et l'envoie", async () => {
+    const corps: FormData[] = [];
+    simulerImportIntervenant(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(modale, "3", /Récapitulatif de mission/);
+    await remplirResteImport(modale);
+
+    // Le champ apparaît, et l'écran dit POURQUOI : c'est la famille du type.
+    const champ = await modale.findByLabelText("Intervenant de l'étude");
+    expect(modale.getByText(/Famille « Intervenant »/)).toBeDefined();
+    // Tant qu'aucune personne n'est choisie, l'import ne part pas.
+    expect(boutonImporter(modale).disabled).toBe(true);
+
+    fireEvent.change(champ, { target: { value: "101" } });
+    expect(boutonImporter(modale).disabled).toBe(false);
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("hubspot_contact_id")).toBe("101");
+    expect(corps[0]?.get("type_document_id")).toBe("3");
+  });
+
+  it("oublie l'intervenant choisi quand le type redevient un document d'étude", async () => {
+    const corps: FormData[] = [];
+    simulerImportIntervenant(corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(modale, "3", /Récapitulatif de mission/);
+    await remplirResteImport(modale);
+    fireEvent.change(await modale.findByLabelText("Intervenant de l'étude"), {
+      target: { value: "101" },
+    });
+
+    await choisirType(modale, "1", /Convention d'étude/);
+    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
+
+    // Rouvert sur un RM, le champ repart sans personne choisie : la précédente ne se
+    // rattache pas en silence à un autre document.
+    await choisirType(modale, "3", /Récapitulatif de mission/);
+    const champ = (await modale.findByLabelText("Intervenant de l'étude")) as HTMLSelectElement;
+    expect(champ.value).toBe("");
+    expect(boutonImporter(modale).disabled).toBe(true);
+
+    await choisirType(modale, "1", /Convention d'étude/);
+    fireEvent.click(boutonImporter(modale));
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
+  });
+
+  it("propose les intervenants sans leur nom quand HubSpot n'a pas répondu", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson(TYPES_AVEC_RM)],
+      [
+        "/api/v1/etudes/intervenants",
+        () =>
+          reponseJson({
+            items: [{ hubspot_contact_id: "101", nom: null, nb_etudes: 1 }],
+            sources_indisponibles: ["hubspot"],
+          }),
+      ],
+      ["/api/v1/etudes", etudesParNumero],
+      ["/api/v1/documents", pageDocuments],
+    ]);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(modale, "3", /Récapitulatif de mission/);
+
+    expect(await modale.findByRole("option", { name: "Contact HubSpot 101" })).toBeDefined();
+    expect(modale.getByText(/HubSpot n'a pas répondu/)).toBeDefined();
+  });
+});
+
+/** Refus du serveur sur le champ `hubspot_contact_id` : `422 validation_error`, motif
+ *  machine dans `details.errors[0].type`. */
+function refusIntervenant(type: string) {
+  return reponseErreur("validation_error", 422, {
+    errors: [
+      { loc: ["body", "hubspot_contact_id"], msg: "Message technique du serveur.", type },
+    ],
+  });
+}
+
+describe("import : chaque refus lié à l'intervenant se dit en langage métier", () => {
+  async function importerEtLireLeRefus(reponsePost: () => Response, typeId = "3") {
+    simulerImportIntervenant([], reponsePost);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(
+      modale,
+      typeId,
+      typeId === "3" ? /Récapitulatif de mission/ : /Convention d'étude/,
+    );
+    await remplirResteImport(modale);
+    if (typeId === "3") {
+      fireEvent.change(await modale.findByLabelText("Intervenant de l'étude"), {
+        target: { value: "101" },
+      });
+    }
+    fireEvent.click(boutonImporter(modale));
+    return modale;
+  }
+
+  it("dit qu'un récapitulatif de mission doit désigner quelqu'un", async () => {
+    const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_obligatoire"));
+
+    expect(await modale.findByText("Intervenant à choisir")).toBeDefined();
+    expect(modale.getByText(/choisissez-le avant d'importer/)).toBeDefined();
+  });
+
+  it("dit qu'un document d'étude ne désigne pas d'intervenant", async () => {
+    const modale = await importerEtLireLeRefus(
+      () => refusIntervenant("intervenant_non_attendu"),
+      "1",
+    );
+
+    expect(await modale.findByText("Ce type de document ne désigne pas d'intervenant")).toBeDefined();
+    expect(modale.getByText(/récapitulatifs de mission et leurs avenants/)).toBeDefined();
+  });
+
+  it("renvoie vers HubSpot quand le contact n'intervient pas sur l'étude", async () => {
+    const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_hors_etude"));
+
+    expect(await modale.findByText("Ce contact n'est pas intervenant de cette étude")).toBeDefined();
+    // La correction se fait dans le CRM, pas dans le formulaire.
+    expect(modale.getByText(/associez-le à la transaction avec le libellé « Intervenant.e »/)).toBeDefined();
+  });
+
+  it("demande de compléter une fiche HubSpot sans prénom ni nom", async () => {
+    const modale = await importerEtLireLeRefus(() => refusIntervenant("intervenant_sans_nom"));
+
+    expect(await modale.findByText("Fiche HubSpot incomplète")).toBeDefined();
+    expect(modale.getByText(/Complétez sa fiche dans HubSpot/)).toBeDefined();
+  });
+
+  it("dit que HubSpot est injoignable et que rien n'a été déposé", async () => {
+    const modale = await importerEtLireLeRefus(() =>
+      reponseErreur("external_service_unavailable", 502, {
+        service: "hubspot",
+        service_libelle: "HubSpot",
+      }),
+    );
+
+    expect(await modale.findByText("HubSpot est injoignable")).toBeDefined();
+    expect(modale.getByText(/Rien n'a été déposé : réessayez/)).toBeDefined();
+  });
+
+  it("laisse l'état d'erreur commun traiter un refus qui ne porte pas sur l'intervenant", async () => {
+    const modale = await importerEtLireLeRefus(() =>
+      reponseErreur("external_service_unavailable", 502, {
+        service: "drive",
+        service_libelle: "Google Drive",
+      }),
+    );
+
+    expect(await modale.findByText("Service externe indisponible")).toBeDefined();
+    expect(modale.queryByText("HubSpot est injoignable")).toBeNull();
   });
 });
