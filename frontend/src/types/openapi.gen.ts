@@ -265,6 +265,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/phasage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * État de l'analyse de phasage d'une transaction (HUB-07)
+         * @description État courant de l'analyse, ses manques, ses écarts et — si elle est `prete` — l'aperçu.
+         *
+         *     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
+         *     action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
+         *     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
+         *     à toutes les transactions, y compris celles qui n'ont pas de phasage.
+         *
+         *     Rien n'est lu de HubSpot ici : l'état et le rapprochement sont en base (NFR-10).
+         */
+        get: operations["phasage_api_v1_carte_phasage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/abandonner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandonne l'analyse ouverte (PHA-03)
+         * @description Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
+         */
+        post: operations["phasage_abandonner_api_v1_carte_phasage_abandonner_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/appliquer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Applique l'analyse prête au JSON d'étude (PHA-06)
+         * @description Écrit les blocs de provenance phasage du JSON d'étude — **c'est la confirmation**.
+         *
+         *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
+         *     depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
+         */
+        post: operations["phasage_appliquer_api_v1_carte_phasage_appliquer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/completer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relance l'analyse avec un contexte (PHA-05)
+         * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
+         *
+         *     1000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
+         *     traitement et sans le moindre appel sortant.
+         */
+        post: operations["phasage_completer_api_v1_carte_phasage_completer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/lien-depot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lien de dépôt du phasage (AUTH-09, HUB-07)
+         * @description Émet un lien de dépôt **à usage unique et de courte durée** pour cette étude (AUTH-09).
+         *
+         *     `eticdocs.write` requis : un `read` reçoit `403` et n'obtient donc aucun lien. L'identité
+         *     du membre vient de la signature et de la liaison de compte, jamais du corps : le lien
+         *     n'autorise un dépôt qu'au nom de celui qui l'a demandé, et que pour cette étude-là.
+         *
+         *     Une écriture comme les autres (`CarteAction`, NFR-09) : la même requête signée ne peut pas
+         *     émettre deux liens.
+         */
+        post: operations["lien_depot_api_v1_carte_phasage_lien_depot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/reverifier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revérifie l'analyse sans appeler l'IA (PHA-05)
+         * @description Recontrôle la cohérence du résultat conservé après correction de HubSpot (PHA-05).
+         *
+         *     Aucun appel au fournisseur d'IA. MET-10 s'applique : `502` si HubSpot est indisponible,
+         *     `409 etude_incoherente` si l'étude ne concorde pas avec sa transaction.
+         */
+        post: operations["phasage_reverifier_api_v1_carte_phasage_reverifier_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/resynchroniser": {
         parameters: {
             query?: never;
@@ -623,6 +766,179 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/phasage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dépose un phasage depuis l'admin (PHA-01, ADM-06)
+         * @description Même dépôt que depuis la page, pour un `eticdocs.manage` qui agit depuis l'admin.
+         *
+         *     `reprise` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur une étude qui a
+         *     déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
+         *     ouverte est abandonnée et la nouvelle commence, dans la même transaction.
+         */
+        post: operations["deposer_depuis_admin_api_v1_phasage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/depot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)
+         * @description Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
+         *
+         *     Le jeton est **réclamé d'abord** : il fixe l'étude et le membre, et il est consommé avant
+         *     que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé, altéré ou présenté pour
+         *     une autre étude reçoit `401` (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
+         *
+         *     Le lien est consommé même si le dépôt échoue ensuite (fichier refusé, HubSpot
+         *     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
+         *     redemande un depuis la carte.
+         *
+         *     Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
+         *     (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
+         *     `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
+         *     ceux de MET-10 portés par l'import (`502` HubSpot, `409 etude_incoherente`).
+         */
+        post: operations["deposer_depuis_lien_api_v1_phasage_depot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * État de l'analyse de phasage d'une étude (PHA-03, ADM-06)
+         * @description État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
+         *
+         *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
+         *     une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
+         *     l'état `prete`, jamais à chaque consultation.
+         */
+        get: operations["etat_api_v1_phasage__etude_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/abandonner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandonne l'analyse ouverte (PHA-03)
+         * @description Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
+         *
+         *     Le résultat et le document sont conservés pour la traçabilité (§9.4, PHA-07).
+         */
+        post: operations["abandonner_api_v1_phasage__etude_id__abandonner_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/appliquer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Applique une analyse prête au JSON (PHA-06)
+         * @description Écrit les blocs de provenance phasage du JSON d'étude — **c'est la confirmation**.
+         *
+         *     Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
+         *     apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
+         *     resynchronisation préalable suit MET-10.
+         */
+        post: operations["appliquer_api_v1_phasage__etude_id__appliquer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/completer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relance l'analyse avec un contexte (PHA-05)
+         * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
+         *
+         *     Le contexte est limité à 1000 caractères : au-delà, `422` sur le champ `contexte`, avant
+         *     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
+         */
+        post: operations["completer_api_v1_phasage__etude_id__completer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/reverifier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revérifie une analyse sans appeler l'IA (PHA-05)
+         * @description Recontrôle la cohérence du **résultat conservé** après correction de HubSpot (PHA-05).
+         *
+         *     Aucun appel au fournisseur d'IA : le travail déjà fait est re-jugé, pas refait. La
+         *     resynchronisation préalable suit MET-10 (`502` HubSpot, `409 etude_incoherente`).
+         */
+        post: operations["reverifier_api_v1_phasage__etude_id__reverifier_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/types-document": {
         parameters: {
             query?: never;
@@ -734,6 +1050,137 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AnalyseCarteOut
+         * @description État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
+         *
+         *     Le même état que l'admin (`AnalyseBaseOut`), au seul aperçu près.
+         */
+        AnalyseCarteOut: {
+            apercu?: components["schemas"]["ApercuCarteOut"] | null;
+            /** Applique Le */
+            applique_le?: string | null;
+            /** Contextes */
+            contextes?: components["schemas"]["ContexteOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ecarts */
+            ecarts?: components["schemas"]["EcartOut"][];
+            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
+            /** Etat */
+            etat: string;
+            /** Etat Libelle */
+            etat_libelle: string;
+            /** Etude Id */
+            etude_id: number;
+            /** Fichier */
+            fichier: string;
+            /** Id */
+            id: number;
+            /** Manques */
+            manques?: components["schemas"]["ManqueOut"][];
+            /** Modele */
+            modele?: string | null;
+            /**
+             * Nb Appels Ia
+             * @default 0
+             */
+            nb_appels_ia: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * AnalyseOut
+         * @description État d'une analyse, tel que l'admin et la page de dépôt l'affichent (PHA-03, ADM-06).
+         *
+         *     C'est la forme servie par toutes les routes de phasage de ces deux surfaces — dépôt, suivi,
+         *     sortie d'attente, application : un écran qui l'applique une fois l'applique partout, et une
+         *     action rend l'état qui en résulte sans second aller-retour.
+         *
+         *     `apercu` n'est renseigné que dans l'état `prete` : ailleurs, il n'y a rien à montrer
+         *     puisqu'il n'y a rien à appliquer.
+         */
+        AnalyseOut: {
+            apercu?: components["schemas"]["ApercuOut"] | null;
+            /** Applique Le */
+            applique_le?: string | null;
+            /** Contextes */
+            contextes?: components["schemas"]["ContexteOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ecarts */
+            ecarts?: components["schemas"]["EcartOut"][];
+            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
+            /** Etat */
+            etat: string;
+            /** Etat Libelle */
+            etat_libelle: string;
+            /** Etude Id */
+            etude_id: number;
+            /** Fichier */
+            fichier: string;
+            /** Id */
+            id: number;
+            /** Manques */
+            manques?: components["schemas"]["ManqueOut"][];
+            /** Modele */
+            modele?: string | null;
+            /**
+             * Nb Appels Ia
+             * @default 0
+             */
+            nb_appels_ia: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ApercuCarteOut
+         * @description Aperçu d'une analyse `prete`, tel que la carte l'affiche (PHA-06, HUB-07).
+         *
+         *     Les blocs de provenance phasage, et eux seuls. L'admin reçoit le payload complet
+         *     (`ApercuOut.json_etude`) parce que son écran l'affiche entier ; la carte n'en lit que
+         *     cette part, et `hubspot.fetch` plafonne à 1 Mo par requête (§4.5) — l'aperçu d'un gros
+         *     phasage n'a aucune raison d'y transporter des blocs que personne ne regarde.
+         *
+         *     Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+         */
+        ApercuCarteOut: {
+            /** Elements Client */
+            elements_client: components["schemas"]["LivrableCarteOut"][];
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantApercuOut"][];
+            /** Livrables */
+            livrables: components["schemas"]["LivrableCarteOut"][];
+            /** Phases */
+            phases: components["schemas"]["PhaseCarteOut"][];
+            synthese: components["schemas"]["SyntheseCarteOut"];
+            totaux: components["schemas"]["TotauxCarteOut"];
+        };
+        /**
+         * ApercuOut
+         * @description L'aperçu d'une analyse `prete` (PHA-06) — exactement ce qui serait écrit.
+         *
+         *     `json_etude` est le payload complet, champs calculés compris : l'écran y lit la synthèse,
+         *     les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
+         *     totaux. Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+         */
+        ApercuOut: {
+            /** Intervenants */
+            intervenants?: components["schemas"]["IntervenantApercuOut"][];
+            json_etude: components["schemas"]["EtudeJsonV2"];
+        };
+        /**
          * BaliseIn
          * @description Balise soumise par l'admin. La sémantique d'exécution relève du Lot 2 (GEN-02).
          */
@@ -787,6 +1234,38 @@ export interface components {
              * @description Jeton de la page de confirmation.
              */
             jeton_confirmation?: string | null;
+        };
+        /** Body_deposer_depuis_admin_api_v1_phasage_post */
+        Body_deposer_depuis_admin_api_v1_phasage_post: {
+            /**
+             * Etude Id
+             * @description Étude qui reçoit le phasage.
+             */
+            etude_id: number;
+            /**
+             * Fichier
+             * @description Phasage technique, au format PDF.
+             */
+            fichier: string;
+            /**
+             * Reprise
+             * @description Abandonne l'analyse ouverte et en commence une nouvelle (PHA-05).
+             * @default false
+             */
+            reprise: boolean;
+        };
+        /** Body_deposer_depuis_lien_api_v1_phasage_depot_post */
+        Body_deposer_depuis_lien_api_v1_phasage_depot_post: {
+            /**
+             * Fichier
+             * @description Phasage technique, au format PDF.
+             */
+            fichier: string;
+            /**
+             * Jeton
+             * @description Jeton du lien de dépôt, à usage unique.
+             */
+            jeton: string;
         };
         /** Body_importer_document_api_v1_documents_post */
         Body_importer_document_api_v1_documents_post: {
@@ -874,6 +1353,21 @@ export interface components {
             role_metier?: string | null;
         };
         /**
+         * ContexteCarteIn
+         * @description Corps de « compléter » depuis la carte (PHA-05, HUB-07).
+         *
+         *     `TransactionHubSpotIn` plus le contexte complémentaire : la carte ne connaît que
+         *     l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 1000
+         *     caractères est la même que celle de l'admin et que celle de l'abstraction d'IA —
+         *     déclarée une fois, dans `integrations/ia/base.py`.
+         */
+        ContexteCarteIn: {
+            /** Contexte */
+            contexte: string;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+        };
+        /**
          * ContexteEtude
          * @description Tout ce qu'il faut pour générer un document d'étude (GEN-01).
          *
@@ -897,6 +1391,31 @@ export interface components {
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
             transaction?: components["schemas"]["TransactionHubSpot"] | null;
+        };
+        /**
+         * ContexteIn
+         * @description Contexte complémentaire de PHA-05 — 1000 caractères au plus.
+         *
+         *     Borné ici **et** par le service : le schéma refuse la saisie au bord (`422`), le service
+         *     refuse la chaîne vide après nettoyage, et l'abstraction du fournisseur borne une dernière
+         *     fois — un appel sortant ne peut pas dépasser la limite, quel que soit le chemin.
+         */
+        ContexteIn: {
+            /** Contexte */
+            contexte: string;
+        };
+        /**
+         * ContexteOut
+         * @description Un contexte complémentaire déjà pris en compte (PHA-05, PHA-07).
+         *
+         *     Le texte est rendu : il a été écrit par un utilisateur pour être relu, et l'écran doit
+         *     pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
+         */
+        ContexteOut: {
+            /** Ajoute Le */
+            ajoute_le?: string | null;
+            /** Texte */
+            texte: string;
         };
         /**
          * CorrectionOut
@@ -1018,6 +1537,24 @@ export interface components {
             statut: "brouillon" | "envoye" | "signe";
         };
         /**
+         * EcartOut
+         * @description Un écart entre le résultat et la transaction HubSpot (PHA-04).
+         *
+         *     `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
+         *     `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
+         *     comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+         */
+        EcartOut: {
+            /** Ecart */
+            ecart: string;
+            /** Ecart Libelle */
+            ecart_libelle: string;
+            /** Valeurs */
+            valeurs?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * ElementClient
          * @description Élément à fournir **par le client** — prérequis, même forme qu'un livrable.
          *
@@ -1052,6 +1589,16 @@ export interface components {
             };
         };
         /**
+         * ErreurAnalyseOut
+         * @description Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06).
+         */
+        ErreurAnalyseOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
          * ErrorBody
          * @description Contenu de la cle `error` de toute reponse d'erreur.
          */
@@ -1080,6 +1627,47 @@ export interface components {
          */
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
+        };
+        /**
+         * EtatPhasageCarteOut
+         * @description Ce que l'étude a comme analyse, pour la carte (HUB-07).
+         *
+         *     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
+         *     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
+         */
+        EtatPhasageCarteOut: {
+            analyse?: components["schemas"]["AnalyseCarteOut"] | null;
+            /**
+             * Depot Possible
+             * @default true
+             */
+            depot_possible: boolean;
+            /**
+             * Phasage Attendu
+             * @default true
+             */
+            phasage_attendu: boolean;
+        };
+        /**
+         * EtatPhasageOut
+         * @description Ce qu'une étude a comme analyse — ou rien (PHA-03, ADM-06 ; la carte a sa forme, cf.
+         *     `carte.py`, `EtatPhasageCarteOut`).
+         *
+         *     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
+         *     cas de départ, et l'écran y affiche une invitation à déposer, pas un message d'échec.
+         */
+        EtatPhasageOut: {
+            analyse?: components["schemas"]["AnalyseOut"] | null;
+            /**
+             * Depot Possible
+             * @default true
+             */
+            depot_possible: boolean;
+            /**
+             * Phasage Attendu
+             * @default true
+             */
+            phasage_attendu: boolean;
         };
         /**
          * EtudeCarteOut
@@ -1546,6 +2134,19 @@ export interface components {
             taux_retribution?: number | null;
         };
         /**
+         * IntervenantApercuOut
+         * @description Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
+         *
+         *     Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
+         *     que l'utilisateur vérifie le rapprochement avant de confirmer.
+         */
+        IntervenantApercuOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nom Document */
+            nom_document: string;
+        };
+        /**
          * IntervenantCarteOut
          * @description Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
          *
@@ -1592,6 +2193,16 @@ export interface components {
             nb_jeh: number;
         };
         /**
+         * IntervenantPhaseCarteOut
+         * @description Un intervenant d'une phase et **ses** JEH sur cette phase — pas son total (MET-06).
+         */
+        IntervenantPhaseCarteOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number;
+        };
+        /**
          * IntervenantsConnus
          * @description Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier).
          */
@@ -1613,6 +2224,29 @@ export interface components {
             hubspot_contact_id: string;
             /** Nb Jeh */
             nb_jeh: number;
+        };
+        /**
+         * JehIntervenantCarteOut
+         * @description JEH **calculés** d'un intervenant, toutes phases confondues (MET-06).
+         */
+        JehIntervenantCarteOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number;
+        };
+        /**
+         * LienDepotOut
+         * @description Le lien de dépôt rendu à la carte (AUTH-09) : à usage unique et de courte durée.
+         */
+        LienDepotOut: {
+            /**
+             * Expire Le
+             * Format: date-time
+             */
+            expire_le: string;
+            /** Url */
+            url: string;
         };
         /**
          * LigneComparaison
@@ -1644,6 +2278,40 @@ export interface components {
             ressources?: string | null;
             /** Utilisation */
             utilisation?: string | null;
+        };
+        /**
+         * LivrableCarteOut
+         * @description Un livrable — et, à champs identiques, un élément à fournir par le client.
+         *
+         *     Un seul schéma pour les deux listes : la carte les affiche sous deux titres, avec la même
+         *     mise en forme. Le JSON d'étude les sépare (`Livrable`, `ElementClient`) parce que leurs
+         *     sémantiques s'opposent et que l'admin en dérive ses types ; ici, deux schémas jumeaux ne
+         *     diraient rien de plus.
+         */
+        LivrableCarteOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Nom */
+            nom: string;
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
+        /**
+         * ManqueOut
+         * @description Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
+         *
+         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
+         *     s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+         */
+        ManqueOut: {
+            /** Champ */
+            champ: string;
+            /** Raison */
+            raison: string;
         };
         /**
          * MeOut
@@ -1918,6 +2586,30 @@ export interface components {
             titre: string;
         };
         /**
+         * PhaseCarteOut
+         * @description Une phase de l'aperçu. `prix_phase` est calculé par le serveur (MET-06).
+         */
+        PhaseCarteOut: {
+            /** Date Debut */
+            date_debut: string | null;
+            /** Date Fin */
+            date_fin: string | null;
+            /** Description */
+            description: string | null;
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantPhaseCarteOut"][];
+            /** Nb Jeh */
+            nb_jeh: number;
+            /** Numero */
+            numero: number;
+            /** Prix Jeh */
+            prix_jeh: number;
+            /** Prix Phase */
+            prix_phase: number;
+            /** Titre */
+            titre: string;
+        };
+        /**
          * PosteAnnuaire
          * @description Poste tenu sur l'année de mandat — `ExtPositionBrief` d'ETIC Members (AUTH-07).
          *
@@ -1987,6 +2679,18 @@ export interface components {
             objectifs?: string | null;
         };
         /**
+         * SyntheseCarteOut
+         * @description Synthèse telle que la confirmation l'écrirait (§5.4.1) : trois textes, ou rien.
+         */
+        SyntheseCarteOut: {
+            /** Description */
+            description: string | null;
+            /** Limites */
+            limites: string | null;
+            /** Objectifs */
+            objectifs: string | null;
+        };
+        /**
          * Totaux
          * @description Totaux **calculés** de l'étude (MET-06). Aucune valeur fournie n'est conservée.
          */
@@ -2002,6 +2706,18 @@ export interface components {
              * Prix Total
              * @default 0
              */
+            prix_total: number;
+        };
+        /**
+         * TotauxCarteOut
+         * @description Totaux **calculés** de l'aperçu (MET-06) : aucune valeur du document n'y survit.
+         */
+        TotauxCarteOut: {
+            /** Jeh Par Intervenant */
+            jeh_par_intervenant: components["schemas"]["JehIntervenantCarteOut"][];
+            /** Nb Jeh Total */
+            nb_jeh_total: number;
+            /** Prix Total */
             prix_total: number;
         };
         /**
@@ -2981,6 +3697,527 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_api_v1_carte_phasage_get: {
+        parameters: {
+            query: {
+                /** @description Transaction HubSpot. */
+                hubspot_deal_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtatPhasageCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_abandonner_api_v1_carte_phasage_abandonner_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_appliquer_api_v1_carte_phasage_appliquer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_completer_api_v1_carte_phasage_completer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContexteCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lien_depot_api_v1_carte_phasage_lien_depot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LienDepotOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_reverifier_api_v1_carte_phasage_reverifier_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -4671,6 +5908,614 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParametreOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deposer_depuis_admin_api_v1_phasage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_deposer_depuis_admin_api_v1_phasage_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deposer_depuis_lien_api_v1_phasage_depot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_deposer_depuis_lien_api_v1_phasage_depot_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    etat_api_v1_phasage__etude_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtatPhasageOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    abandonner_api_v1_phasage__etude_id__abandonner_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    appliquer_api_v1_phasage__etude_id__appliquer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completer_api_v1_phasage__etude_id__completer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContexteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reverifier_api_v1_phasage__etude_id__reverifier_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

@@ -6,6 +6,7 @@ import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader, Donnee } from "../components/Card";
 import { EcartIncoherence } from "../components/EcartIncoherence";
 import { ErrorState } from "../components/ErrorState";
+import { PhasageEtude } from "../components/PhasageEtude";
 import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
 import { Onglets } from "../components/Onglets";
@@ -134,6 +135,10 @@ export function EtudeDetailPage() {
             libelle="Vues de l'étude"
             onglets={[
               { libelle: "Contenu de l'étude", contenu: <ContenuEtude json={json.data} /> },
+              // ADM-06 — dépôt et suivi du phasage, les mêmes actions que la carte.
+              // Monté même masqué : l'interrogation de l'état d'une analyse en
+              // cours continue pendant qu'on lit le JSON de l'onglet voisin.
+              { libelle: "Phasage technique", contenu: <PhasageEtude etudeId={id} /> },
               // Monté même masqué : la retenue de navigation reste armée.
               { libelle: "JSON d'étude", contenu: <EditeurJson id={id} json={json.data} /> },
             ]}
@@ -208,13 +213,13 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
       <dl className="grid gap-4 px-4 py-4 sm:grid-cols-3 [&_dd]:text-xl [&_dd]:font-semibold">
-        <Donnee libelle="Montant de la transaction" indice="HubSpot — frais inclus">
+        <Donnee libelle="Montant de la transaction">
           {formaterEuros(payload.transaction?.montant)}
         </Donnee>
-        <Donnee libelle="Prix total des phases" indice="calculé — somme des prix de phases">
+        <Donnee libelle="Prix total des phases">
           {formaterEuros(payload.totaux?.prix_total)}
         </Donnee>
-        <Donnee libelle="Nombre total de JEH" indice="calculé — somme des JEH des phases">
+        <Donnee libelle="Nombre total de JEH">
           {formaterNombre(payload.totaux?.nb_jeh_total)}
         </Donnee>
       </dl>
@@ -382,9 +387,8 @@ function Fraicheur({ json }: { json: EtudeJson }) {
   // Bloc `phasage` : posé par l'application d'une analyse confirmée (PHA-06), nul
   // tant qu'aucune ne l'a été. Rien n'est affiché dans ce cas : une étude sans
   // phasage n'est pas une étude en défaut, c'est une étude qui n'en est pas là.
-  //
-  // TODO(Lot 2 — ADM-05, §8.5) : état de l'analyse de phasage EN COURS, quand le
-  // suivi des analyses existera. Le JSON ne porte que l'analyse appliquée.
+  // L'analyse EN COURS, elle, ne vit pas dans le JSON : son état se suit dans
+  // l'onglet « Phasage technique », qui l'interroge tant qu'elle travaille.
   const phasage = json.payload.phasage;
   const phasageApplique = Boolean(phasage?.applique_le ?? phasage?.analyse_id);
 
@@ -440,7 +444,7 @@ function Transaction({ payload }: { payload: EtudeJsonPayload }) {
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <div className="col-span-2">
           {/* Ce que les phases doivent totaliser : le montant, lui, y ajoute les frais. */}
-          <Donnee libelle="Total signé sans frais" indice="hors frais de gestion et éco-participation">
+          <Donnee libelle="Total signé sans frais">
             {formaterEuros(payload.transaction?.total_signe_sans_frais)}
           </Donnee>
         </div>

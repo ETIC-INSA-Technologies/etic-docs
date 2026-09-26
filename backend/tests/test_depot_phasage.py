@@ -1,0 +1,377 @@
+"""Lien de dépôt du phasage technique — AUTH-09 (cahier §4.5), et le parcours de la carte.
+
+Le lien de dépôt est le seul moyen, pour un intervenant qui n'ouvre jamais l'admin, de faire
+entrer dans ETIC Docs un fichier que `hubspot.fetch()` ne peut pas transporter (§4.5). Il est
+donc à la fois une **autorisation** — un dépôt, pour une étude, au nom d'un membre — et un
+**porteur** : quiconque l'ouvre en dispose. Les critères d'AUTH-09 découlent des deux :
+
+- un lien expiré, déjà utilisé, altéré ou présenté pour une autre étude est refusé (401) ;
+- un utilisateur `read` n'en obtient pas (403) ;
+- le dépôt est journalisé au nom du membre qui a demandé le lien ;
+- la page n'accède à aucune autre donnée ni action.
+
+Ce fichier couvre aussi les routes de phasage de la carte (HUB-07) : ce sont les mêmes services
+que ceux de l'admin, mais gardés par la signature v3 et l'anti-rejeu (NFR-09).
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.auth import depot_phasage
+from app.models import AnalysePhasage, JetonDepot
+from app.schemas.extraction_phasage import ExtractionPhasage
+from app.services import audit
+from tests.aides import erreur, evenements_audit
+from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
+
+CHEMIN_LIEN = "/api/v1/carte/phasage/lien-depot"
+CHEMIN_DEPOT = "/api/v1/phasage/depot"
+CHEMIN_CARTE_PHASAGE = "/api/v1/carte/phasage"
+
+JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
+PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+
+
+@pytest.fixture(autouse=True)
+def type_phasage(make_type_document):
+    """Le type PT du référentiel (§5.3)."""
+    return make_type_document(
+        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _liaison(liaison_carte):
+    """La carte parle au nom d'un compte lié (AUTH-04) : `HS-1` ↔ membre `M-1`."""
+    return liaison_carte
+
+
+@pytest.fixture
+def etude(make_etude):
+    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+
+@pytest.fixture
+def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
+    def _installer(
+        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
+        *,
+        proprietes: dict[str, str] | None = None,
+    ) -> None:
+        transaction_hubspot(proprietes={**PROPRIETES_CONCORDANTES, **(proprietes or {})})
+        contacts_hubspot(contacts)
+        entreprise_hubspot()
+        officiers_annuaire()
+
+    return _installer
+
+
+def _demander_lien(requete_carte, entetes_droits, etude) -> Any:
+    return requete_carte(
+        CHEMIN_LIEN,
+        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        entetes_droits=entetes_droits,
+    )
+
+
+def _jeton_de(url: str) -> str:
+    return url.rsplit("jeton=", 1)[-1]
+
+
+def _deposer(client, jeton: str, *, contenu: bytes = PDF_PHASAGE, nom: str = "phasage.pdf"):
+    return client.post(
+        CHEMIN_DEPOT,
+        files={"fichier": (nom, contenu, "application/pdf")},
+        data={"jeton": jeton},
+    )
+
+
+# --- AUTH-09 : émission du lien ------------------------------------------------------------
+
+
+def test_auth09_un_write_obtient_un_lien_de_depot_de_courte_duree(
+    requete_carte, entetes_write, etude, db: Session
+):
+    """AUTH-09 : le lien est signé, rattaché à l'étude et au membre qui l'a demandé."""
+    reponse = _demander_lien(requete_carte, entetes_write, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["url"].endswith(_jeton_de(corps["url"]))
+    assert depot_phasage.CHEMIN_PAGE_DEPOT in corps["url"]
+    ligne = db.query(JetonDepot).one()
+    assert ligne.etude_id == etude.id
+    assert ligne.membre_id == "M-1"
+    assert ligne.consomme_at is None
+    # Ni le nonce en clair, ni la moindre donnée personnelle (NFR-05).
+    assert _jeton_de(corps["url"]) not in ligne.nonce_hash
+
+
+def test_auth09_un_read_n_obtient_pas_de_lien(requete_carte, entetes_read, etude, db: Session):
+    """CA d'AUTH-09 : un utilisateur `read` reçoit 403, et aucun lien n'est émis."""
+    reponse = _demander_lien(requete_carte, entetes_read, etude)
+
+    assert reponse.status_code == 403
+    assert erreur(reponse)["details"]["required_permission"] == "eticdocs.write"
+    assert db.query(JetonDepot).count() == 0
+
+
+def test_auth09_une_transaction_sans_etude_n_obtient_pas_de_lien(
+    requete_carte, entetes_write, db: Session
+):
+    """HUB-06 : sans étude, il n'y a rien où déposer — `404`, jamais un refus de permission."""
+    reponse = requete_carte(
+        CHEMIN_LIEN, corps={"hubspot_deal_id": "DEAL-INCONNUE"}, entetes_droits=entetes_write
+    )
+
+    assert reponse.status_code == 404
+    assert db.query(JetonDepot).count() == 0
+
+
+def test_nfr09_la_demande_de_lien_est_une_action_non_rejouable(
+    client, entetes_carte, etude, entetes_write, db: Session
+):
+    """NFR-09 : la même requête signée n'émet pas deux liens."""
+    import json as _json
+
+    from tests import PORTAIL_HUBSPOT
+    from tests.aides import chemin_avec_params
+    from tests.conftest import USER_ID_CARTE
+
+    chemin = chemin_avec_params(CHEMIN_LIEN, userId=USER_ID_CARTE, portalId=PORTAIL_HUBSPOT)
+    corps = _json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
+    entetes = {
+        **entetes_carte(chemin, methode="POST", corps=corps),
+        **entetes_write,
+        "Content-Type": "application/json",
+    }
+
+    premiere = client.post(chemin, content=corps, headers=entetes)
+    seconde = client.post(chemin, content=corps, headers=entetes)
+
+    assert premiere.status_code == 200
+    assert seconde.status_code == 401
+    assert db.query(JetonDepot).count() == 1
+
+
+# --- AUTH-09 : consommation du lien --------------------------------------------------------
+
+
+def test_auth09_le_depot_par_le_lien_est_journalise_au_nom_du_membre(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA d'AUTH-09 : le dépôt a lieu au nom du membre qui a demandé le lien."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
+
+    reponse = _deposer(client, _jeton_de(url))
+
+    assert reponse.status_code == 200, reponse.text
+    # Le dépôt rend la main aussitôt : l'analyse est `en_cours`, la tâche de fond suit (NFR-10).
+    assert reponse.json()["etat"] == "en_cours"
+    depot = evenements_audit(db, action=audit.ACTION_PHASAGE_DEPOT)[0]
+    assert depot.acteur_id == "M-1"
+    assert depot.acteur_type == "membre"
+    assert db.query(AnalysePhasage).one().membre_id == "M-1"
+
+
+def test_auth09_un_lien_deja_utilise_est_refuse(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA d'AUTH-09 : usage unique, tranché par la base — le second dépôt reçoit 401."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    assert _deposer(client, jeton).status_code == 200
+
+    reponse = _deposer(client, jeton, nom="phasage-bis.pdf")
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_deja_utilise"
+    assert db.query(AnalysePhasage).count() == 1
+
+
+def test_auth09_un_lien_altere_est_refuse_sans_interroger_la_base(
+    client, requete_carte, entetes_write, etude, drive_simule, db: Session
+):
+    """CA d'AUTH-09 : une valeur forgée est rejetée par la signature, avant toute lecture."""
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    reponse = _deposer(client, jeton[:-3] + "AAA")
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_invalide"
+    assert db.query(JetonDepot).one().consomme_at is None
+
+
+def test_auth09_un_lien_expire_est_refuse(
+    client, requete_carte, entetes_write, etude, drive_simule, db: Session, monkeypatch
+):
+    """CA d'AUTH-09 : au-delà de sa courte durée de vie, le lien ne vaut plus rien."""
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    plus_tard = time.time() + depot_phasage.DUREE_JETON_SECONDES + 1
+    monkeypatch.setattr(depot_phasage.time, "time", lambda: plus_tard)
+
+    reponse = _deposer(client, jeton)
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_expire"
+    assert db.query(AnalysePhasage).count() == 0
+
+
+def test_auth09_un_lien_ne_vaut_que_pour_son_etude(
+    client, requete_carte, entetes_write, etude, make_etude, hubspot, drive_simule, db: Session
+):
+    """CA d'AUTH-09 : le lien est rattaché à **une** étude — il n'en ouvre aucune autre.
+
+    Vérifié sur le service, là où le contrôle vit : la route en tire l'étude du jeton, donc
+    aucun appel HTTP ne peut présenter un jeton pour une autre étude.
+    """
+    autre = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    from app.core.errors import AppError
+
+    with pytest.raises(AppError) as refus:
+        depot_phasage.consommer_jeton(jeton, etude_id=autre.id)
+
+    assert refus.value.http_status == 401
+    assert db.query(JetonDepot).one().consomme_at is None
+
+
+def test_auth09_la_page_de_depot_n_ouvre_aucune_autre_donnee(
+    client, requete_carte, entetes_write, etude, drive_simule, db: Session
+):
+    """CA d'AUTH-09 : le jeton n'authentifie rien d'autre que le dépôt.
+
+    Le lien ne donne ni session admin ni signature de carte : les routes de lecture de l'étude
+    restent inaccessibles, même en présentant le jeton.
+    """
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    assert client.get(f"/api/v1/phasage/{etude.id}", params={"jeton": jeton}).status_code == 401
+    assert client.get(f"/api/v1/etudes/{etude.id}", params={"jeton": jeton}).status_code == 401
+    assert client.get(f"/api/v1/etudes/{etude.id}/json").status_code == 401
+
+
+def test_pha01_le_depot_par_le_lien_refuse_un_fichier_non_pdf(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-01 : le refus est le même des deux côtés — le service est commun."""
+    hubspot()
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    reponse = _deposer(client, jeton, contenu=b"PK\x03\x04zip", nom="phasage.docx")
+
+    assert reponse.status_code == 400
+    assert erreur(reponse)["details"]["raison"] == "format_non_accepte"
+    assert drive_simule.fichiers == []
+
+
+# --- HUB-07 : le parcours depuis la carte ---------------------------------------------------
+
+
+def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de HUB-07 et §13.4 étapes 2 à 4 : du dépôt à l'application, sans quitter la carte."""
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    # 2. dépôt depuis la page ouverte par la carte : un intervenant n'est pas associé.
+    # Le dépôt rend `en_cours` sans attendre le fournisseur ; la carte suit l'état ensuite.
+    url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
+    assert _deposer(client, _jeton_de(url)).json()["etat"] == "en_cours"
+
+    suivi = requete_carte(
+        CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    assert suivi["analyse"]["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+
+    # 3. le contact est associé dans HubSpot, puis « revérifier » — sans appel à l'IA.
+    hubspot(contacts=(JEANNE, PAUL))
+    appels_avant = len(ia_factice.appels)
+    reverification = requete_carte(
+        "/api/v1/carte/phasage/reverifier",
+        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        entetes_droits=entetes_write,
+    )
+    assert reverification.status_code == 200, reverification.text
+    assert reverification.json()["etat"] == "prete"
+    assert len(ia_factice.appels) == appels_avant
+
+    # 4. aperçu puis confirmation.
+    apercu = requete_carte(
+        CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()["analyse"]["apercu"]
+    # L'aperçu de la carte ne porte que les blocs que la confirmation écrit (PHA-06) : le reste
+    # du JSON d'étude ne change pas, et n'a donc rien à faire dans une réponse de carte.
+    assert set(apercu) == {
+        "synthese",
+        "phases",
+        "livrables",
+        "elements_client",
+        "totaux",
+        "intervenants",
+    }
+    assert apercu["totaux"]["nb_jeh_total"] == 20
+
+    application = requete_carte(
+        "/api/v1/carte/phasage/appliquer",
+        corps={"hubspot_deal_id": etude.hubspot_deal_id},
+        entetes_droits=entetes_write,
+    )
+    assert application.status_code == 200, application.text
+    assert application.json()["etat"] == "appliquee"
+
+
+def test_hub07_un_read_voit_l_etat_sans_aucune_action(
+    client, requete_carte, entetes_write, entetes_read, etude, hubspot, drive_simule, ia_factice
+):
+    """CA de HUB-07 : un utilisateur `read` voit l'état de l'analyse, et rien d'autre."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
+    _deposer(client, _jeton_de(url))
+
+    lecture = requete_carte(
+        CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert lecture.status_code == 200
+    assert lecture.json()["analyse"]["etat"] == "prete"
+    for chemin in ("reverifier", "completer", "appliquer", "abandonner"):
+        corps = {"hubspot_deal_id": etude.hubspot_deal_id}
+        if chemin == "completer":
+            corps["contexte"] = "Un complément."
+        refus = requete_carte(
+            f"{CHEMIN_CARTE_PHASAGE}/{chemin}", corps=corps, entetes_droits=entetes_read
+        )
+        assert refus.status_code == 403, chemin
+
+
+def test_pha05_la_carte_refuse_un_contexte_de_plus_de_1000_caracteres(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice
+):
+    """PHA-05 : la borne est la même sur la carte que dans l'admin, et refusée au bord."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
+    _deposer(client, _jeton_de(url))
+    appels_avant = len(ia_factice.appels)
+
+    reponse = requete_carte(
+        f"{CHEMIN_CARTE_PHASAGE}/completer",
+        corps={"hubspot_deal_id": etude.hubspot_deal_id, "contexte": "a" * 1001},
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.status_code == 422
+    assert len(ia_factice.appels) == appels_avant

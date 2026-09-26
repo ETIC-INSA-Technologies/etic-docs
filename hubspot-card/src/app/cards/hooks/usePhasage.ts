@@ -1,0 +1,322 @@
+/**
+ * État de l'analyse du phasage technique dans la carte (HUB-07, §5.6).
+ *
+ * Isolé de `useCarte` pour deux raisons, l'une de performance et l'autre de périmètre :
+ *
+ * - **la carte ne doit jamais attendre l'analyse** (NFR-10, PHA-03). Le contexte d'étude tient
+ *   en un aller-retour et s'affiche seul ; l'état du phasage arrive ensuite, dans sa section,
+ *   avec son propre indicateur. Une convention cadre, qui n'a pas de phases, ne paie même pas
+ *   cet appel une fois la réponse connue ;
+ * - **rien ne pousse**. Après un dépôt, l'analyse est `en_cours` côté serveur et personne ne
+ *   préviendra la carte : c'est elle qui **interroge**, à cadence fixe, et qui **s'arrête** dès
+ *   que l'état devient terminal — ou après un plafond d'interrogations, pour qu'une fiche
+ *   laissée ouverte une nuit ne consomme pas indéfiniment le plafond de débit partagé par tous
+ *   les utilisateurs de la carte (`backend/app/core/limitation_debit.py`).
+ */
+
+import { logger } from '@hubspot/ui-extensions';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import {
+  ErreurApi,
+  abandonnerPhasage,
+  appliquerPhasage,
+  chargerPhasage,
+  completerPhasage,
+  demanderLienDepot,
+  normaliserErreur,
+  reverifierPhasage,
+} from '../api/client.ts';
+import {
+  ETATS_ANALYSE_OUVERTS,
+  ETAT_ANALYSE_EN_COURS,
+  type AnalysePhasage,
+  type EtatPhasage,
+  type LienDepot,
+} from '../api/types.ts';
+
+/**
+ * Intervalle entre deux interrogations pendant une analyse (PHA-03).
+ *
+ * Six secondes : une analyse courante aboutit en moins de 120 s (NFR-10), l'attente perçue
+ * reste donc de quelques secondes, et le coût est de dix requêtes par minute et par fiche
+ * ouverte. Le plafond du backend pour la carte est de 60 requêtes par minute **par IP** —
+ * c'est-à-dire, en pratique, pour tout le trafic de la carte, puisque HubSpot relaie depuis ses
+ * propres serveurs : une cadence plus soutenue ferait qu'une poignée de fiches ouvertes en même
+ * temps suffirait à le saturer.
+ */
+const CADENCE_SUIVI_MS = 6_000;
+
+/**
+ * Nombre maximal d'interrogations consécutives pour une même analyse : trois minutes de suivi,
+ * soit largement le temps prévu par NFR-10. Au-delà, la carte cesse d'interroger et propose le
+ * rafraîchissement manuel — une analyse qui dépasse ce délai relève de l'incident, pas de
+ * l'attente, et une fiche oubliée ouverte ne doit pas interroger le serveur pour rien.
+ */
+const INTERROGATIONS_MAX = 30;
+
+/** Action d'écriture en cours, pour n'animer que le bouton qui l'a déclenchée. */
+export type ActionPhasage =
+  'lien' | 'reverification' | 'completion' | 'application' | 'reprise';
+
+export interface EtatPhasageCarte {
+  /**
+   * Faux pour une convention cadre : elle n'a pas de phases, la section n'affiche donc rien du
+   * phasage (§5.6). Vrai tant que la réponse n'est pas connue — mieux vaut un indicateur de
+   * chargement bref qu'un bloc qui apparaît après coup.
+   */
+  affichable: boolean;
+  /** Premier chargement : rien n'est encore connu de l'analyse. */
+  chargement: boolean;
+  /** Analyse la plus récente de l'étude, ou `null` : l'étude n'en a jamais reçu (PHA-03). */
+  analyse: AnalysePhasage | null;
+  /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
+  depotPossible: boolean;
+  /** Échec de la lecture de l'état, affiché sans effacer ce qui est déjà connu (NFR-06). */
+  erreur: ErreurApi | null;
+  /** Échec de la dernière action, affiché sous les boutons qui l'ont déclenchée. */
+  erreurAction: ErreurApi | null;
+  actionEnCours: ActionPhasage | null;
+  /**
+   * Lien de dépôt obtenu (AUTH-09), tant que l'utilisateur ne déclare pas son retour. À usage
+   * unique : il n'est jamais réaffiché après coup, et un nouveau dépôt en redemande un.
+   */
+  lienDepot: LienDepot | null;
+  /** La cadence d'interrogation s'est arrêtée d'elle-même : à l'utilisateur de rafraîchir. */
+  suiviInterrompu: boolean;
+  recharger: () => void;
+  /** Demande un lien de dépôt et l'affiche : c'est l'entrée du parcours (PHA-01). */
+  ouvrirDepot: () => void;
+  /** L'utilisateur déclare avoir déposé son PDF : la carte relit l'état. */
+  confirmerDepot: () => void;
+  /** Première issue de l'attente (PHA-05) : recontrôler après correction de HubSpot. */
+  reverifier: () => void;
+  /** Deuxième issue (PHA-05) : relancer l'analyse avec un contexte complémentaire. */
+  completer: (texte: string) => void;
+  /** Troisième issue (PHA-05) : abandonner l'analyse et demander un lien pour un nouveau PDF. */
+  reprendreDeZero: () => void;
+  /** Confirmation de PHA-06 : écrire les blocs de phasage du JSON d'étude. */
+  appliquer: () => void;
+}
+
+interface OptionsPhasage {
+  /**
+   * Faux tant que la transaction n'a pas d'étude : la route répondrait `404`, et la carte
+   * affiche alors son état vide (HUB-06). Faux aussi tant que le liage de compte est requis,
+   * puisque la carte ne montre rien d'autre que l'écran de liage (AUTH-05).
+   */
+  actif: boolean;
+  /**
+   * Appelée après une application réussie : les JEH par intervenant de la section « Gestion
+   * intervenants » viennent du JSON d'étude, que la confirmation vient de réécrire (HUB-03).
+   */
+  onApplique: () => void;
+}
+
+export function usePhasage(
+  hubspotDealId: string,
+  options: OptionsPhasage,
+): EtatPhasageCarte {
+  const { actif, onApplique } = options;
+
+  const [etat, setEtat] = useState<EtatPhasage | null>(null);
+  const [erreur, setErreur] = useState<ErreurApi | null>(null);
+  const [erreurAction, setErreurAction] = useState<ErreurApi | null>(null);
+  const [actionEnCours, setActionEnCours] = useState<ActionPhasage | null>(
+    null,
+  );
+  const [lienDepot, setLienDepot] = useState<LienDepot | null>(null);
+
+  /** Jeton de lecture : l'incrémenter est le **seul** chemin menant à une lecture de l'état. */
+  const [jetonLecture, setJetonLecture] = useState(0);
+  /** Interrogations déjà faites pour l'analyse suivie, remises à zéro à chaque nouvelle. */
+  const [interrogations, setInterrogations] = useState(0);
+  /**
+   * Analyse actuellement suivie. Sert à deux choses : détecter qu'une **autre** analyse est
+   * apparue (un dépôt fait sur la page, hors de la carte) pour relancer le compteur, et nommer
+   * l'analyse concernée dans le journal quand une action est refusée — le backend journalise
+   * les mêmes identifiants, c'est ce qui permet de recoudre les deux côtés côté support.
+   */
+  const analyseSuivie = useRef<AnalysePhasage | null>(null);
+
+  const relire = useCallback(() => {
+    setJetonLecture((jeton) => jeton + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!actif) {
+      return;
+    }
+    // Évite d'appliquer une réponse périmée : changer de transaction ou relancer une lecture
+    // pendant qu'une requête est en vol ne doit pas écraser l'état courant.
+    let vivant = true;
+
+    void (async () => {
+      try {
+        const recu = await chargerPhasage(hubspotDealId);
+        if (!vivant) {
+          return;
+        }
+        if (recu.analyse?.id !== analyseSuivie.current?.id) {
+          setInterrogations(0);
+        }
+        analyseSuivie.current = recu.analyse ?? null;
+        setEtat(recu);
+        setErreur(null);
+      } catch (cause) {
+        if (!vivant) {
+          return;
+        }
+        // Ce qui est déjà affiché reste affiché : l'échec est signalé au-dessus, la
+        // consultation continue (NFR-06).
+        setErreur(normaliserErreur(cause));
+      }
+    })();
+
+    return () => {
+      vivant = false;
+    };
+  }, [hubspotDealId, actif, jetonLecture]);
+
+  const analyse = etat?.analyse ?? null;
+  const enCours = analyse?.etat === ETAT_ANALYSE_EN_COURS;
+  const suiviEpuise = interrogations >= INTERROGATIONS_MAX;
+
+  useEffect(() => {
+    if (!actif || !enCours || suiviEpuise) {
+      return;
+    }
+    const minuteur = setTimeout(() => {
+      setInterrogations((faites) => faites + 1);
+      setJetonLecture((jeton) => jeton + 1);
+    }, CADENCE_SUIVI_MS);
+    return () => {
+      clearTimeout(minuteur);
+    };
+    // `interrogations` est dans les dépendances : chaque tour reprogramme le suivant, et
+    // quitter l'état `en_cours` — ou démonter la carte — annule le minuteur en attente.
+  }, [actif, enCours, suiviEpuise, interrogations]);
+
+  /**
+   * Applique l'analyse rendue par une action, sans relire : le backend sert l'état d'après.
+   * `depot_possible` s'en déduit — une étude n'a qu'une analyse ouverte à la fois (PHA-03) —
+   * et `phasage_attendu`, qui tient au type de contrat, est conservé tel quel.
+   */
+  const appliquerAnalyse = useCallback((servie: AnalysePhasage) => {
+    analyseSuivie.current = servie;
+    setInterrogations(0);
+    setEtat((precedent) => ({
+      ...(precedent ?? {}),
+      analyse: servie,
+      depot_possible: !ETATS_ANALYSE_OUVERTS.includes(servie.etat),
+    }));
+    setErreur(null);
+  }, []);
+
+  /**
+   * Exécute une action d'écriture en n'animant que son bouton. Un refus **fait relire l'état** :
+   * il signale souvent que l'analyse a bougé depuis l'affichage — une application refusée en
+   * `409` parce qu'un écart est apparu laisse l'analyse `en_attente`, et la carte doit le
+   * montrer plutôt que de garder un aperçu périmé à l'écran.
+   */
+  const executer = useCallback(
+    (action: ActionPhasage, travail: () => Promise<void>) => {
+      void (async () => {
+        setActionEnCours(action);
+        setErreurAction(null);
+        try {
+          await travail();
+        } catch (cause) {
+          const refus = normaliserErreur(cause);
+          // L'utilisateur lit le message rédigé par le serveur ; le journal, lui, garde de quoi
+          // retrouver la ligne correspondante côté backend, qui porte les mêmes identifiants.
+          logger.warn(
+            `[ETIC Docs] phasage : action « ${action} » refusée (${refus.code}) sur l'analyse ${
+              analyseSuivie.current?.id ?? 'inconnue'
+            } de l'étude ${analyseSuivie.current?.etude_id ?? 'inconnue'}`,
+          );
+          setErreurAction(refus);
+          setJetonLecture((jeton) => jeton + 1);
+        } finally {
+          setActionEnCours(null);
+        }
+      })();
+    },
+    [],
+  );
+
+  const ouvrirDepot = useCallback(() => {
+    executer('lien', async () => {
+      setLienDepot(await demanderLienDepot(hubspotDealId));
+    });
+  }, [executer, hubspotDealId]);
+
+  const confirmerDepot = useCallback(() => {
+    // Le lien a servi — ou a expiré. Dans les deux cas il ne vaut plus rien : l'oublier évite
+    // qu'un second clic mène à un refus (AUTH-09).
+    setLienDepot(null);
+    setErreurAction(null);
+    relire();
+  }, [relire]);
+
+  const reverifier = useCallback(() => {
+    executer('reverification', async () => {
+      appliquerAnalyse(await reverifierPhasage(hubspotDealId));
+    });
+  }, [executer, appliquerAnalyse, hubspotDealId]);
+
+  const completer = useCallback(
+    (texte: string) => {
+      executer('completion', async () => {
+        appliquerAnalyse(await completerPhasage(hubspotDealId, texte));
+      });
+    },
+    [executer, appliquerAnalyse, hubspotDealId],
+  );
+
+  const reprendreDeZero = useCallback(() => {
+    executer('reprise', async () => {
+      // Deux écritures pour une seule décision : l'analyse en cours est abandonnée d'abord —
+      // sans quoi le dépôt serait refusé (une seule analyse ouverte à la fois) —, puis le lien
+      // du nouveau PDF est demandé. L'abandon est définitif dès ce clic, même si l'utilisateur
+      // ne dépose finalement rien : le résultat reste consultable côté serveur (PHA-07).
+      appliquerAnalyse(await abandonnerPhasage(hubspotDealId));
+      setLienDepot(await demanderLienDepot(hubspotDealId));
+    });
+  }, [executer, appliquerAnalyse, hubspotDealId]);
+
+  const appliquer = useCallback(() => {
+    executer('application', async () => {
+      appliquerAnalyse(await appliquerPhasage(hubspotDealId));
+      onApplique();
+    });
+  }, [executer, appliquerAnalyse, hubspotDealId, onApplique]);
+
+  const recharger = useCallback(() => {
+    setErreurAction(null);
+    setInterrogations(0);
+    relire();
+  }, [relire]);
+
+  return {
+    affichable: etat?.phasage_attendu !== false,
+    chargement: actif && etat === null && erreur === null,
+    analyse,
+    // Tant que la lecture n'a pas abouti, on ne sait pas si l'étude a déjà une analyse
+    // ouverte : proposer le dépôt reviendrait à afficher un bouton qui disparaît une demi-
+    // seconde plus tard — ou, si la lecture échoue, à en proposer un voué au refus.
+    depotPossible: etat !== null && etat.depot_possible !== false,
+    erreur,
+    erreurAction,
+    actionEnCours,
+    lienDepot,
+    suiviInterrompu: enCours && suiviEpuise,
+    recharger,
+    ouvrirDepot,
+    confirmerDepot,
+    reverifier,
+    completer,
+    reprendreDeZero,
+    appliquer,
+  };
+}

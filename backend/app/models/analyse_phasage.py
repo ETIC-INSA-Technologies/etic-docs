@@ -1,0 +1,140 @@
+"""Table `analyses_phasage` — analyse du phasage technique (DATABASE.md §4.14)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.constants import ETATS_ANALYSE, ETATS_ANALYSE_OUVERTS
+from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk, check_in
+
+if TYPE_CHECKING:
+    from app.models.document import Document
+    from app.models.etude import Etude
+
+#: Nom de l'index unique partiel qui tient « une seule analyse ouverte par étude » (PHA-03).
+#: Cité tel quel dans le message de conflit : c'est lui que `conflit_si_doublon` rapporte.
+INDEX_ANALYSE_OUVERTE = "uq_analyses_phasage_ouverte"
+
+
+def _etats_ouverts_sql() -> str:
+    """Prédicat de l'index partiel, dérivé de la liste d'états — jamais recopié à la main."""
+    valeurs = ", ".join(f"'{etat}'" for etat in ETATS_ANALYSE_OUVERTS)
+    return f"etat IN ({valeurs})"
+
+
+class AnalysePhasage(TimestampMixin, Base):
+    """Une analyse du phasage technique d'une étude, de son dépôt à son application (§5.6).
+
+    **Traitement asynchrone à état persisté** (PHA-03) : l'analyse est lancée par le dépôt du
+    PDF (PHA-01), traitée en arrière-plan, et son état comme son résultat vivent ici. La carte
+    et l'admin la suivent en relisant cette ligne — jamais en attendant le fournisseur d'IA.
+
+    **Une seule analyse ouverte par étude**, et c'est la base qui le tient : un index unique
+    **partiel** sur `etude_id` restreint aux états ouverts. Deux dépôts simultanés se
+    départagent dessus, quel que soit le nombre de workers ; les états terminaux
+    (`appliquee`, `abandonnee`, `echouee`) en sortent, si bien qu'une étude accumule autant
+    d'analyses closes que son histoire en compte — elles sont conservées sans limite de durée
+    pour la traçabilité (§9.4, PHA-07).
+
+    **Ce qui n'est pas ici : le PDF.** Le fichier vit sur le Drive (INT-04) et n'est désigné
+    que par son `document_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
+    garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
+
+    **Ce qui n'est pas ici non plus : une donnée personnelle du CRM** (NFR-05). Le résultat
+    d'extraction porte les prénoms et noms **lus dans le PDF** — c'est le document lui-même,
+    pas l'annuaire — et le rapprochement avec les contacts de la transaction (PHA-04) n'ajoute
+    que des identifiants de contact.
+    """
+
+    __tablename__ = "analyses_phasage"
+    __table_args__ = (
+        sa.CheckConstraint(check_in("etat", ETATS_ANALYSE), name="etat"),
+        # Index unique **partiel** : l'unicité ne vaut que pour les états ouverts. Déclaré pour
+        # les deux dialectes — sans le `sqlite_where`, la suite de tests n'exercerait pas
+        # l'invariant qu'elle est censée garantir.
+        sa.Index(
+            INDEX_ANALYSE_OUVERTE,
+            "etude_id",
+            unique=True,
+            postgresql_where=sa.text(_etats_ouverts_sql()),
+            sqlite_where=sa.text(_etats_ouverts_sql()),
+        ),
+    )
+
+    id: Mapped[int] = bigint_pk()
+
+    etude_id: Mapped[int] = mapped_column(
+        sa.BigInteger().with_variant(sa.Integer, "sqlite"),
+        sa.ForeignKey("etudes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    #: Document de type PT déposé sur le Drive (PHA-01) — la source analysée. `NULL` seulement
+    #: si ce document a été supprimé du référentiel : l'analyse reste alors lisible, mais son
+    #: résultat ne se recalcule plus.
+    document_id: Mapped[int | None] = mapped_column(
+        sa.BigInteger().with_variant(sa.Integer, "sqlite"),
+        sa.ForeignKey("documents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    #: État courant (PHA-03) — voir `core/constants.ETATS_ANALYSE`.
+    etat: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Résultat d'extraction conservé, conforme à `schemas/extraction_phasage.ExtractionPhasage`
+    #: (PHA-02). `NULL` tant que le fournisseur n'a pas répondu, ou quand il a échoué. Conservé
+    #: dans tous les états d'attente : c'est lui que « revérifier » recontrôle sans nouvel appel
+    #: et que « compléter » renvoie au fournisseur (PHA-05).
+    resultat: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
+
+    #: Rapprochement des intervenants au dernier contrôle (PHA-04) : liste d'objets
+    #: `{"nom": <tel que le document l'écrit>, "hubspot_contact_id": …}`, dans l'ordre de
+    #: première apparition. Conservé pour que l'aperçu (PHA-06) se construise **sans rappeler
+    #: HubSpot** : il reste lisible quand le CRM est indisponible, et une consultation d'écran
+    #: ne coûte pas une lecture du CRM (NFR-10). Il peut donc dater — l'application, elle,
+    #: relit HubSpot et refait le rapprochement avant d'écrire quoi que ce soit.
+    #: Les noms ne sont **pas** des données persistées du CRM : ils viennent du PDF (NFR-05).
+    rapprochement: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
+
+    #: Écarts avec la transaction constatés au dernier contrôle (PHA-04) : liste d'objets
+    #: `{"ecart": …, "valeurs": {…}}`. Vide quand le résultat concorde.
+    ecarts: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
+
+    #: Contextes complémentaires rédigés par les utilisateurs (PHA-05), dans l'ordre :
+    #: `{"texte": …, "membre_id": …, "ajoute_le": …}`. Conservés pour la traçabilité (PHA-07) :
+    #: ils expliquent pourquoi un résultat a changé d'un appel à l'autre.
+    contextes: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
+
+    #: Cause d'un échec (`etat = 'echouee'`) : `{"code": …, "message": …}`, message déjà
+    #: rédigé pour l'utilisateur. `NULL` dans tout autre état.
+    erreur: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
+
+    #: Nom du fichier analysé, tel qu'il a été déposé — recopié dans le bloc Phasage du JSON
+    #: d'étude à l'application (§5.4.1). Gardé ici pour que l'aperçu dise ce qu'il analyse même
+    #: si le document est supprimé.
+    nom_fichier: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05).
+    membre_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Traçabilité des appels au fournisseur (PHA-07) : modèle réellement servi au dernier
+    #: appel, nombre d'appels et consommations cumulées. Les logs applicatifs portent le détail
+    #: appel par appel ; ces colonnes donnent le total d'une analyse d'un coup d'œil.
+    modele: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    nb_appels_ia: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    consommation_entree: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    consommation_sortie: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+
+    #: Instant de l'application confirmée (PHA-06) ; `NULL` dans tout autre état.
+    applique_le: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+
+    etude: Mapped[Etude] = relationship("Etude")
+    document: Mapped[Document | None] = relationship("Document")
+
+    def __repr__(self) -> str:  # pragma: no cover - confort de débogage
+        return f"<AnalysePhasage id={self.id!r} etude_id={self.etude_id!r} etat={self.etat!r}>"

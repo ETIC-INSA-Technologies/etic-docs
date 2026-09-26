@@ -1,0 +1,86 @@
+/**
+ * Analyse du phasage technique — page de dépôt (AUTH-09) et admin (ADM-06).
+ *
+ * Deux surfaces, un seul contrat : toutes les routes rendent la MÊME forme
+ * (`AnalysePhasage`, `EtatPhasage`). Un écran qui sait afficher l'état après un
+ * dépôt sait l'afficher après une revérification, sans second aller-retour.
+ *
+ * ⚠️ `deposerAvecJeton` est le SEUL appel de tout le front qui ne s'appuie pas
+ * sur la session : le jeton du lien porte à lui seul l'authentification, et le
+ * serveur ne rend rien d'autre que l'analyse qu'il vient d'ouvrir — ni le nom de
+ * l'étude, ni son identifiant d'étude. La page de dépôt n'a donc rien à afficher
+ * de l'étude, et ce n'est pas un oubli.
+ */
+import type { AnalysePhasage, ContexteEcriture, EtatPhasage } from "../types/api";
+import { api } from "./client";
+
+/**
+ * Taille maximale d'un phasage. Miroir de la borne du serveur
+ * (`TAILLE_MAX_PHASAGE_OCTETS`) : la contrôler ici évite de CONSOMMER le lien de
+ * dépôt — à usage unique — pour un fichier que le serveur refusera de toute façon.
+ */
+export const TAILLE_MAX_PHASAGE_OCTETS = 20 * 1024 * 1024;
+
+/** Longueur maximale d'un contexte complémentaire (PHA-05) : au-delà, le serveur
+ *  refuse le corps en 422, avant tout appel au fournisseur d'IA. */
+export const TAILLE_MAX_CONTEXTE = 1000;
+
+/**
+ * `POST /api/v1/phasage/depot` — dépôt depuis la page ouverte par le lien (AUTH-09).
+ *
+ * Le jeton est réclamé AVANT tout dépôt : il fixe l'étude et le membre, et il est
+ * **consommé dès qu'il est présenté**. Un refus ultérieur (fichier non conforme,
+ * HubSpot injoignable) ne le rend pas — l'utilisateur doit redemander un lien
+ * depuis la carte. C'est la principale surprise possible de ce parcours, et
+ * l'écran doit la dire.
+ */
+export function deposerAvecJeton(formulaire: FormData) {
+  return api.post<AnalysePhasage>("/api/v1/phasage/depot", undefined, {
+    bodyBrut: formulaire,
+  });
+}
+
+/**
+ * `POST /api/v1/phasage` — dépôt depuis l'admin (ADM-06), multipart
+ * `fichier` + `etude_id` + `reprise`.
+ *
+ * `reprise: true` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur
+ * une étude qui a déjà une analyse ouverte revient en 409 `analyse_deja_ouverte`.
+ */
+export function deposerDepuisAdmin(formulaire: FormData) {
+  return api.post<AnalysePhasage>("/api/v1/phasage", undefined, { bodyBrut: formulaire });
+}
+
+/** `GET /api/v1/phasage/{etude_id}` — état courant, manques, écarts et, dans le
+ *  seul état `prete`, l'aperçu. `analyse: null` est le cas de départ, pas une erreur. */
+export function getEtatPhasage(etudeId: string, signal?: AbortSignal) {
+  return api.get<EtatPhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}`, { signal });
+}
+
+/** PHA-05 — recontrôle la cohérence du résultat conservé, **sans appel à l'IA** :
+ *  la correction a eu lieu dans HubSpot, le travail déjà fait n'est pas refait. */
+export function reverifierPhasage(etudeId: string) {
+  return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/reverifier`);
+}
+
+/** PHA-05 — le fournisseur reprend le résultat conservé et le document à la
+ *  lumière d'un contexte rédigé par l'utilisateur. L'analyse repasse `en_cours`. */
+export function completerPhasage(etudeId: string, contexte: string) {
+  const corps: ContexteEcriture = { contexte };
+  return api.post<AnalysePhasage>(
+    `/api/v1/phasage/${encodeURIComponent(etudeId)}/completer`,
+    corps,
+  );
+}
+
+/** PHA-06 — la confirmation : écrit les blocs de provenance phasage du JSON
+ *  d'étude. Refusée en 409 si un écart est apparu depuis l'aperçu. */
+export function appliquerPhasage(etudeId: string) {
+  return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/appliquer`);
+}
+
+/** Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
+ *  Le résultat et le document sont conservés pour la traçabilité. */
+export function abandonnerPhasage(etudeId: string) {
+  return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/abandonner`);
+}

@@ -52,9 +52,11 @@ from app.core.limitation_debit import reinitialiser_limitation_debit
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
+from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
+from app.services import analyse_phasage, parametres
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDrive
@@ -707,6 +709,35 @@ def drive_simule(monkeypatch: pytest.MonkeyPatch) -> FauxServiceDrive:
 # --------------------------------------------------------------------------------------
 # Fabriques (`ARCHITECTURE.md` §11)
 # --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ia_factice(
+    monkeypatch: pytest.MonkeyPatch, db: Session, principal_manage: Principal
+) -> FournisseurIAFactice:
+    """Le double du fournisseur d'IA, câblé à la place du vrai (INT-08, §5.6).
+
+    Deux effets, tous deux nécessaires à un dépôt de phasage :
+
+    - `analyse_phasage.fournisseur_ia` rend ce double, et **aucun appel réseau ne part**
+      (`respx_router` le vérifierait de toute façon) ;
+    - la clé API est enregistrée : le dépôt la lit avant de toucher au Drive, et la refuserait
+      sinon (INT-09).
+
+    Rien n'est programmé par défaut : un test qui déclenche une analyse sans dire ce que l'IA
+    rend obtient `reponse_non_programmee`, donc une analyse `echouee` — un double qui
+    inventerait une extraction plausible serait le défaut que PHA-02 écarte.
+    """
+    fournisseur = FournisseurIAFactice()
+    parametres.definir(
+        db,
+        cle=parametres.CLE_IA_CLE_API,
+        valeur="sk-test-cle-api-factice-0421",
+        principal=principal_manage,
+    )
+    db.commit()
+    monkeypatch.setattr(analyse_phasage, "fournisseur_ia", lambda _db: fournisseur)
+    return fournisseur
 
 
 @pytest.fixture

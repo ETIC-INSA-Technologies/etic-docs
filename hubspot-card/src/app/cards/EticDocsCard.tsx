@@ -29,6 +29,7 @@ import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
 import { EtatSansEtude } from './components/EtatSansEtude.tsx';
 import type { EmplacementCarte, ProprietesExtension } from './extension.ts';
 import { useCarte } from './hooks/useCarte.ts';
+import { usePhasage } from './hooks/usePhasage.ts';
 import { SectionDocumentsEtude } from './sections/SectionDocumentsEtude.tsx';
 import { SectionIntervenants } from './sections/SectionIntervenants.tsx';
 import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
@@ -71,11 +72,24 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     liageRequis,
     urlLiage,
     recharger,
+    rafraichirContexte,
     lancerResynchronisation,
     lancerCreation,
     lancerCorrection,
     finaliserLiaison,
   } = useCarte(hubspotDealId);
+
+  /*
+   * HUB-07 — l'analyse du phasage a son propre appel, et c'est voulu : la carte ne doit jamais
+   * attendre après elle (NFR-10). Il n'est lancé qu'une fois l'étude connue — sans étude, la
+   * route répondrait 404, et l'écran de liage (AUTH-05) ne montre rien d'autre que lui-même.
+   */
+  const phasage = usePhasage(hubspotDealId, {
+    actif: statut === 'pret' && Boolean(contexte?.etude),
+    // L'application d'une analyse réécrit le JSON d'étude : les JEH par intervenant de la
+    // section « Gestion intervenants » (HUB-03) viennent d'en changer.
+    onApplique: rafraichirContexte,
+  });
 
   if (statut === 'chargement') {
     return <LoadingSpinner label="Chargement des documents ETIC Docs…" />;
@@ -157,6 +171,8 @@ function CarteEticDocs({ context }: ProprietesExtension) {
       <SectionDocumentsEtude
         documents={documentsEtude}
         peutEcrire={ecritureOuverte}
+        phasage={phasage}
+        portalId={context.portal.id}
       />
 
       <SectionTresorerie

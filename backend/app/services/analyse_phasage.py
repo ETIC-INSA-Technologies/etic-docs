@@ -1,0 +1,1257 @@
+"""Analyse du phasage technique — dépôt, états, cohérence, application (cahier §5.6).
+
+Ce module tient la **machine à états** de PHA-03 et les cinq actions qui la font avancer :
+déposer un PDF (PHA-01), le faire analyser en arrière-plan (PHA-02), confronter le résultat à
+HubSpot (PHA-04), sortir de l'attente (PHA-05) et appliquer ce qui a été validé (PHA-06).
+
+**Ce qu'il ne fait pas lui-même.** Il n'appelle aucun fournisseur d'IA directement — il passe
+par l'abstraction `integrations/ia` (INT-08) ; il ne dépose aucun fichier — il passe par
+`services/documents.importer`, qui suit INT-03/INT-04 et MET-10 ; il n'écrit pas le JSON
+d'étude — il passe par `services/etudes_json`, chemin d'écriture unique (DATA-01) ; et il ne
+réinvente aucune comparaison avec la transaction — celles de `services/coherence_json` servent
+aussi bien avant l'application qu'après (MET-17).
+
+**Le traitement est asynchrone, mais il ne quitte pas le processus** (PHA-03) : une
+`BackgroundTask` de FastAPI, lancée après que la réponse est partie, ouvre sa propre session
+et écrit l'état dans `analyses_phasage`. Ni worker, ni file, ni tâche planifiée : le Lot 2 s'en
+tient au processus, et la carte ne fait jamais qu'interroger une ligne de base — elle n'attend
+jamais le fournisseur (NFR-10).
+
+**Un redémarrage ne laisse rien en suspens** (PHA-03, NFR-06). Une analyse `en_cours` désigne
+une tâche qui vivait dans un processus qui n'existe plus : au démarrage, elle passe à
+`echouee`, relançable. C'est le seul état qui ne survit pas à un redémarrage, et c'est
+précisément celui qui n'a plus personne pour l'achever.
+
+**Une seule analyse ouverte par étude** (PHA-03), et c'est la base qui tranche : l'index unique
+partiel de `analyses_phasage`. Un second dépôt sur une analyse ouverte est refusé, sauf reprise
+de zéro (PHA-05) — qui abandonne l'analyse en cours dans la même transaction que la nouvelle.
+
+**Traçabilité** (PHA-07) : dépôt, appel à l'IA, contexte complémentaire, revérification et
+application laissent chacun une entrée d'audit ; le socle IA consigne déjà modèle et
+consommation dans les logs applicatifs, et les cumuls sont repris sur la ligne d'analyse.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import PurePosixPath
+from typing import Any, Final
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.auth.deps import Principal
+from app.core.constants import (
+    CODE_TYPE_PHASAGE,
+    ETAT_ANALYSE_ABANDONNEE,
+    ETAT_ANALYSE_APPLIQUEE,
+    ETAT_ANALYSE_ECHOUEE,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_EN_COURS,
+    ETAT_ANALYSE_INCOMPLETE,
+    ETAT_ANALYSE_PRETE,
+    ETATS_ANALYSE_OUVERTS,
+    TYPE_CONTRAT_BC,
+    TYPE_CONTRAT_CE,
+)
+from app.core.db import SessionLocal, conflit_si_doublon
+from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
+from app.integrations.base import IntegrationError
+from app.integrations.drive import DriveClient, client_drive_partage
+from app.integrations.hubspot import ContactAssocie, HubSpotClient
+from app.integrations.ia.base import (
+    TAILLE_MAX_CONTEXTE,
+    DemandeAnalyse,
+    DocumentAAnalyser,
+    FournisseurIA,
+)
+from app.models import AnalysePhasage, Document, Etude, TypeDocument
+from app.schemas.extraction_phasage import ExtractionPhasage
+from app.services import (
+    audit,
+    coherence_json,
+    documents,
+    etudes,
+    etudes_json,
+    parametres,
+    phasage_resultat,
+    synchronisation_action,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Types de contrat qui ont un phasage technique (§5.6) : une convention cadre n'a pas de
+#: phases propres, ses bons de commande en ont.
+TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
+
+#: Extension et type MIME du seul format accepté (PHA-01). Le contrôle du **contenu** reste
+#: celui de l'import (`documents.type_mime_controle`) : un HTML renommé `.pdf` est refusé là.
+EXTENSION_PDF: Final[str] = ".pdf"
+
+#: Taille maximale du phasage déposé, en octets. Alignée sur ce que le fournisseur accepte :
+#: au-delà, l'analyse échouerait après coup, une fois le fichier déposé sur le Drive et
+#: l'utilisateur parti. Recopiée ici plutôt qu'importée de `integrations/ia/claude` : importer
+#: ce module tirerait le SDK Anthropic dans tout chemin qui touche au phasage.
+#: Doit rester égale à `integrations.ia.claude.TAILLE_MAX_PDF_OCTETS` — un test le vérifie.
+TAILLE_MAX_PHASAGE_OCTETS: Final[int] = 20 * 1024 * 1024
+
+#: Statut du document PT déposé. Un phasage technique n'est ni envoyé ni signé par ETIC Docs :
+#: il entre dans le dossier de l'étude comme pièce de travail, au premier statut de la machine
+#: à états (DATA-03). Le statut n'est pas demandé à l'utilisateur, contrairement à un import
+#: (ADM-02) : le dépôt de phasage n'a qu'un seul sens possible.
+STATUT_DOCUMENT_PHASAGE: Final[str] = "brouillon"
+
+MESSAGE_SANS_ANALYSE: Final[str] = "Cette étude n'a aucune analyse de phasage en cours."
+MESSAGE_ANALYSE_OUVERTE: Final[str] = (
+    "Une analyse de phasage est déjà en cours pour cette étude. Terminez-la, abandonnez-la, "
+    "ou reprenez de zéro en déposant un nouveau fichier."
+)
+MESSAGE_FORMAT: Final[str] = "Le phasage technique doit être un fichier PDF."
+MESSAGE_TAILLE: Final[str] = (
+    "Ce fichier dépasse la taille maximale analysable "
+    f"({TAILLE_MAX_PHASAGE_OCTETS // (1024 * 1024)} Mo)."
+)
+MESSAGE_TYPE_CONTRAT: Final[str] = (
+    "Une convention cadre n'a pas de phasage technique : ses bons de commande en ont un."
+)
+MESSAGE_PAS_APPLICABLE: Final[str] = (
+    "Cette analyse n'est pas prête : corrigez ce qui est signalé, puis revérifiez."
+)
+MESSAGE_ANALYSE_EN_COURS: Final[str] = (
+    "L'analyse est en cours : attendez son résultat avant d'agir dessus."
+)
+MESSAGE_SANS_RESULTAT: Final[str] = (
+    "Cette analyse n'a pas de résultat à reprendre : déposez de nouveau le phasage."
+)
+MESSAGE_DOCUMENT_PERDU: Final[str] = (
+    "Le fichier de cette analyse n'est plus accessible : déposez-le de nouveau."
+)
+
+#: Messages rendus à l'utilisateur pour les défaillances du fournisseur d'IA (NFR-06). La
+#: ligne d'analyse les porte telles quelles : l'écran affiche l'état, pas un code. Les codes
+#: sont ceux du contrat de `integrations/ia` ; tout autre code prend le message générique.
+MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
+    "timeout": "L'analyse a dépassé le temps imparti. Relancez-la.",
+    "network_error": "Le service d'analyse est injoignable. Relancez l'analyse plus tard.",
+    "cle_api_invalide": (
+        "La clé API du service d'analyse est refusée : un administrateur doit la vérifier "
+        "dans les paramètres."
+    ),
+    "modele_inconnu": (
+        "Le modèle d'analyse configuré n'existe pas : un administrateur doit le corriger "
+        "dans les paramètres."
+    ),
+    "document_trop_volumineux": MESSAGE_TAILLE,
+    "reponse_tronquee": (
+        "Le document est trop long pour être analysé en une fois. Réduisez-le, ou déposez "
+        "le phasage seul."
+    ),
+    "refus_fournisseur": (
+        "Le service d'analyse a refusé de traiter ce document. Vérifiez qu'il s'agit bien "
+        "d'un phasage technique."
+    ),
+    "reponse_invalide": (
+        "Le résultat de l'analyse est inexploitable. Relancez-la ; si cela se reproduit, "
+        "signalez-le à un administrateur."
+    ),
+}
+MESSAGE_ECHEC_IA_GENERIQUE: Final[str] = (
+    "L'analyse n'a pas abouti. Relancez-la ; si cela se reproduit, signalez-le à un administrateur."
+)
+MESSAGE_CRM_INDISPONIBLE: Final[str] = (
+    "Le résultat n'a pas pu être confronté à HubSpot, momentanément indisponible. "
+    "Revérifiez dans un moment : rien n'est perdu."
+)
+
+
+# --- Fournisseur d'IA -------------------------------------------------------------------
+
+
+def fournisseur_ia(db: Session) -> FournisseurIA:
+    """Le fournisseur d'IA câblé, construit depuis les paramètres (ADM-04, INT-09).
+
+    Point d'entrée **unique** : c'est lui que la suite de tests remplace par le double
+    (`FournisseurIAFactice`), et c'est lui qui garantit qu'aucun appel réseau ne part d'un
+    test. L'import du module Anthropic est fait ici, et non en tête de fichier : tout chemin
+    qui touche au phasage sans analyser tirerait sinon le SDK.
+
+    `cle_api_ia` refuse avec un message explicite quand la clé n'est pas enregistrée — c'est
+    **avant** tout dépôt sur le Drive que cet appel a lieu, pour ne pas laisser un fichier
+    derrière une analyse qui ne pourra jamais commencer (NFR-06).
+    """
+    from app.integrations.ia.claude import FournisseurIAClaude
+
+    return FournisseurIAClaude(cle_api=parametres.cle_api_ia(db), modele=parametres.modele_ia(db))
+
+
+# --- Lecture ----------------------------------------------------------------------------
+
+
+def ouverte(db: Session, etude_id: int) -> AnalysePhasage | None:
+    """L'analyse **ouverte** d'une étude, ou `None` — au plus une, tenue par la base."""
+    return db.execute(
+        select(AnalysePhasage).where(
+            AnalysePhasage.etude_id == etude_id,
+            AnalysePhasage.etat.in_(ETATS_ANALYSE_OUVERTS),
+        )
+    ).scalar_one_or_none()
+
+
+def derniere(db: Session, etude_id: int) -> AnalysePhasage | None:
+    """L'analyse ouverte, à défaut la dernière close — ce que l'écran affiche.
+
+    Une étude dont l'analyse a été appliquée n'a plus d'analyse ouverte, mais l'écran doit
+    pouvoir dire « appliquée le … » plutôt que « aucune analyse » : les analyses closes sont
+    conservées sans limite de durée (§9.4), et la plus récente est celle qui raconte l'étude.
+    """
+    ligne = ouverte(db, etude_id)
+    if ligne is not None:
+        return ligne
+    return db.execute(
+        select(AnalysePhasage)
+        .where(AnalysePhasage.etude_id == etude_id)
+        .order_by(AnalysePhasage.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def obtenir_ouverte(db: Session, etude_id: int) -> AnalysePhasage:
+    """L'analyse ouverte d'une étude, ou `404` — l'action demandée n'a pas d'objet."""
+    ligne = ouverte(db, etude_id)
+    if ligne is None:
+        raise not_found(MESSAGE_SANS_ANALYSE, etude_id=etude_id)
+    return ligne
+
+
+def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
+    """Résultat conservé, relu avec son schéma (PHA-02), ou `None` s'il n'y en a pas.
+
+    Un résultat en base non conforme est traité comme absent et journalisé : l'analyse reste
+    reprenable par un nouveau dépôt, là où une exception rendrait l'étude inutilisable.
+    """
+    if ligne.resultat is None:
+        return None
+    try:
+        return ExtractionPhasage.model_validate(ligne.resultat)
+    except ValueError:
+        logger.error(
+            "résultat d'analyse de phasage illisible en base",
+            extra={"analyse_id": ligne.id, "etude_id": ligne.etude_id},
+        )
+        return None
+
+
+# --- Aperçu (PHA-06) ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Apercu:
+    """Ce que l'application produirait, **sans rien écrire** (PHA-06).
+
+    `modele` est le JSON d'étude tel qu'il serait persisté, champs calculés compris (MET-06) :
+    l'écran y lit la synthèse, les phases avec leurs intervenants rapprochés et leurs JEH, les
+    livrables, les éléments client et les totaux. Ce n'est pas une seconde représentation du
+    résultat — c'est le payload lui-même, passé par la même préparation que l'écriture.
+
+    `intervenants` donne, pour chaque identifiant de contact retenu, le nom tel que le
+    **document** l'écrit : de quoi vérifier d'un coup d'œil que le rapprochement est le bon,
+    sans rien persister de ce nom (NFR-05).
+    """
+
+    modele: Any
+    intervenants: Mapping[str, str]
+
+
+def _noms_retenus(
+    extraction: ExtractionPhasage, rapprochement: phasage_resultat.Rapprochement
+) -> dict[str, str]:
+    """Identifiant de contact → nom tel que le document l'écrit.
+
+    Indexé par identifiant : un contact cité par trois phases n'apparaît qu'une fois, sous le
+    premier nom que le document lui donne. Ces noms ne sont là que pour que l'utilisateur
+    vérifie le rapprochement — ils ne rejoignent jamais le JSON d'étude (MET-18).
+    """
+    noms: dict[str, str] = {}
+    for phase in extraction.phases:
+        for intervenant in phase.intervenants:
+            cle = phasage_resultat.cle_nom(intervenant.prenom, intervenant.nom)
+            contact_id = rapprochement.par_cle.get(cle)
+            if contact_id is not None:
+                noms.setdefault(contact_id, phasage_resultat.nom_affiche(intervenant))
+    return noms
+
+
+def apercu(db: Session, ligne: AnalysePhasage) -> Apercu | None:
+    """Aperçu d'une analyse `prete`, ou `None` si son résultat ne s'applique pas (PHA-06).
+
+    Construit **sans appeler HubSpot** : le rapprochement a été conservé au dernier contrôle
+    (PHA-04), et le rejouer à chaque consultation ferait payer une lecture du CRM à l'ouverture
+    d'un écran (NFR-10) et rendrait l'aperçu illisible dès que le CRM tousse (NFR-06). Il peut
+    donc dater d'un contrôle ; c'est sans conséquence, puisque l'application relit HubSpot et
+    refait le rapprochement avant d'écrire.
+    """
+    extraction = resultat_valide(ligne)
+    if extraction is None or phasage_resultat.manques(extraction):
+        return None
+    rapprochement = rapprochement_conserve(ligne)
+    if rapprochement is None:
+        return None
+
+    blocs = phasage_resultat.blocs_phasage(extraction, rapprochement)
+    _, _, ecriture = etudes_json.projeter_phasage(
+        db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
+    )
+    return Apercu(modele=ecriture.modele, intervenants=_noms_retenus(extraction, rapprochement))
+
+
+def rapprochement_conserve(ligne: AnalysePhasage) -> phasage_resultat.Rapprochement | None:
+    """Rapprochement rangé au dernier contrôle, relu — ou `None` s'il n'y en a pas.
+
+    Persisté sous une forme lisible (`nom`, `hubspot_contact_id`) plutôt que sous la clé
+    normalisée : une ligne de base doit se relire sans rejouer la normalisation qui l'a
+    produite, et la clé se recalcule ici à partir du nom.
+    """
+    entrees = ligne.rapprochement or []
+    if not entrees:
+        return None
+    par_cle = {
+        phasage_resultat.cle_nom(None, entree["nom"]): str(entree["hubspot_contact_id"])
+        for entree in entrees
+        if isinstance(entree, dict) and entree.get("nom") and entree.get("hubspot_contact_id")
+    }
+    return phasage_resultat.Rapprochement(par_cle=par_cle) if par_cle else None
+
+
+def _rapprochement_persiste(
+    extraction: ExtractionPhasage, rapprochement: phasage_resultat.Rapprochement
+) -> list[dict[str, str]]:
+    """Forme persistée du rapprochement : le nom du document et l'identifiant retenu."""
+    return [
+        {"nom": nom, "hubspot_contact_id": contact_id}
+        for contact_id, nom in _noms_retenus(extraction, rapprochement).items()
+    ]
+
+
+def _bloc_phasage(ligne: AnalysePhasage) -> dict[str, Any]:
+    """Bloc Phasage du JSON d'étude (§5.4.1) : analyse appliquée, date, fichier source.
+
+    `applique_le` reste **nul tant que l'analyse ne l'est pas** : l'aperçu projette le même
+    bloc que l'écriture, et y afficher une date d'application qui n'a pas eu lieu ferait
+    exactement ce que PHA-06 écarte — laisser croire que quelque chose est écrit. C'est
+    l'application qui pose la date, juste avant d'appeler ce constructeur.
+    """
+    return {
+        "analyse_id": str(ligne.id),
+        "applique_le": ligne.applique_le.isoformat() if ligne.applique_le else None,
+        "fichier": ligne.nom_fichier,
+    }
+
+
+# --- Dépôt (PHA-01) ----------------------------------------------------------------------
+
+
+def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
+    """Refuse un fichier qui n'est pas un PDF, ou trop volumineux (PHA-01) — avant tout dépôt.
+
+    Deux refus explicites et distincts : l'utilisateur doit savoir s'il s'est trompé de
+    fichier ou s'il doit l'alléger. Le contrôle du **contenu** (signature `%PDF-`) est celui
+    de l'import, appliqué juste après : un HTML renommé `.pdf` n'ira pas plus loin.
+    """
+    extension = PurePosixPath(str(nom_fichier or "")).suffix.lower()
+    if extension != EXTENSION_PDF:
+        raise invalid_request(MESSAGE_FORMAT, raison="format_non_accepte", extension=extension)
+    if len(contenu) > TAILLE_MAX_PHASAGE_OCTETS:
+        raise invalid_request(
+            MESSAGE_TAILLE,
+            raison="fichier_trop_volumineux",
+            taille_max_octets=TAILLE_MAX_PHASAGE_OCTETS,
+        )
+
+
+def _verifier_etude(db: Session, etude_id: int) -> Etude:
+    """Étude éligible à une analyse de phasage — une CC n'en a pas (§5.6)."""
+    etude = etudes.obtenir(db, etude_id)
+    if etude.type_contrat not in TYPES_AVEC_PHASAGE:
+        raise conflict(
+            MESSAGE_TYPE_CONTRAT,
+            raison="type_contrat_sans_phasage",
+            numero=etude.numero,
+        )
+    return etude
+
+
+def _type_phasage(db: Session) -> TypeDocument:
+    """Type de document PT du référentiel (§5.3), posé par le seed."""
+    type_document = db.execute(
+        select(TypeDocument).where(TypeDocument.code == CODE_TYPE_PHASAGE)
+    ).scalar_one_or_none()
+    if type_document is None:  # pragma: no cover - le seed le garantit
+        raise not_found(
+            "Le type de document « Phasage technique » est absent du référentiel : "
+            "un administrateur doit le rétablir.",
+            code=CODE_TYPE_PHASAGE,
+        )
+    return type_document
+
+
+def _ouvrir_analyse(
+    db: Session,
+    *,
+    etude: Etude,
+    document: Document,
+    membre_id: str,
+    reprise: bool,
+    request: Any,
+) -> AnalysePhasage:
+    """Crée la ligne d'analyse, en abandonnant l'ouverte si c'est une reprise de zéro (PHA-05).
+
+    L'abandon et la création sont dans la **même transaction** : une reprise n'a jamais deux
+    analyses ouvertes, ni zéro. L'index unique partiel tranche les dépôts concurrents — deux
+    utilisateurs qui déposent en même temps, et le second reçoit `409`, sans que rien de son
+    fichier n'ait été référencé.
+    """
+    if reprise:
+        precedente = ouverte(db, etude.id)
+        if precedente is not None:
+            _cloturer(db, precedente, ETAT_ANALYSE_ABANDONNEE)
+            audit.enregistrer_systeme(
+                db,
+                action=audit.ACTION_PHASAGE_ABANDON,
+                cible_type=audit.CIBLE_ANALYSE_PHASAGE,
+                cible_id=str(precedente.id),
+                details={"etude_id": etude.id, "raison": "reprise_de_zero"},
+                request=request,
+            )
+            db.flush()
+
+    ligne = AnalysePhasage(
+        etude_id=etude.id,
+        document_id=document.id,
+        etat=ETAT_ANALYSE_EN_COURS,
+        ecarts=[],
+        contextes=[],
+        nom_fichier=document.nom_fichier,
+        membre_id=membre_id,
+    )
+    db.add(ligne)
+    try:
+        with conflit_si_doublon(MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte"):
+            db.flush()
+    except AppError:
+        # Le fichier est déjà sur le Drive : l'annulation de la transaction retire sa ligne
+        # `documents`, pas lui. Course rarissime — une analyse ouverte est contrôlée avant le
+        # dépôt — mais l'incident doit être retrouvable (NFR-06), comme pour l'import.
+        logger.error(
+            "fichier de phasage déposé sur le Drive sans analyse ouverte",
+            extra={
+                "etude_id": etude.id,
+                "drive_file_id": document.drive_file_id,
+                "service": "drive",
+            },
+        )
+        raise
+    return ligne
+
+
+async def deposer(
+    db: Session,
+    *,
+    etude_id: int,
+    nom_fichier: str | None,
+    contenu: bytes,
+    principal: Principal,
+    reprise: bool = False,
+    drive: DriveClient | None = None,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Dépose un phasage et ouvre l'analyse qu'il lance (PHA-01, PHA-03).
+
+    Ordre des opérations, et ce qu'il garantit (NFR-06) :
+
+    1. l'étude est éligible, le fichier est un PDF de taille acceptable, et la **clé du
+       fournisseur d'IA est lisible** — tout ce qui peut refuser le dépôt est vérifié avant que
+       quoi que ce soit ne soit déposé ou écrit ;
+    2. une analyse déjà ouverte refuse le dépôt (`409`), sauf reprise de zéro (PHA-05) ;
+    3. l'import dépose le fichier sur le Drive et le référence en base (INT-03, INT-04). Il
+       porte **MET-10** : il resynchronise le JSON d'étude et refuse tout si HubSpot est
+       indisponible ou l'étude incohérente — ce qui est exactement ce que le lancement d'une
+       analyse exige, d'où l'absence d'une seconde resynchronisation ici ;
+    4. la ligne d'analyse naît `en_cours` ; l'appelant lance la tâche de fond sur son
+       identifiant, une fois la transaction validée.
+
+    Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
+    bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu.
+    """
+    etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+    verifier_fichier(nom_fichier, contenu)
+
+    # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser un
+    # fichier derrière une analyse qui échouerait aussitôt.
+    await run_in_threadpool(parametres.cle_api_ia, db)
+
+    ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
+    if ouverte_avant is not None and not reprise:
+        raise conflict(
+            MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
+        )
+
+    type_document = await run_in_threadpool(_type_phasage, db)
+    document = await documents.importer(
+        db,
+        etude_id=etude.id,
+        type_document_id=type_document.id,
+        nom_fichier=nom_fichier,
+        flux=BytesIO(contenu),
+        statut=STATUT_DOCUMENT_PHASAGE,
+        principal=principal,
+        drive=drive,
+        hubspot=hubspot,
+        request=request,
+    )
+    return await run_in_threadpool(
+        _referencer_depot,
+        db,
+        etude=etude,
+        document=document,
+        principal=principal,
+        reprise=reprise,
+        request=request,
+    )
+
+
+def _referencer_depot(
+    db: Session,
+    *,
+    etude: Etude,
+    document: Document,
+    principal: Principal,
+    reprise: bool,
+    request: Any,
+) -> AnalysePhasage:
+    """Ouvre l'analyse et journalise le dépôt (PHA-07) — synchrone, dans la transaction."""
+    ligne = _ouvrir_analyse(
+        db,
+        etude=etude,
+        document=document,
+        membre_id=principal.membre_id,
+        reprise=reprise,
+        request=request,
+    )
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_PHASAGE_DEPOT,
+        cible_type=audit.CIBLE_ANALYSE_PHASAGE,
+        cible_id=str(ligne.id),
+        details={
+            "etude_id": etude.id,
+            "numero": etude.numero,
+            "document_id": document.id,
+            "fichier": document.nom_fichier,
+            "reprise": reprise,
+        },
+        request=request,
+    )
+    return ligne
+
+
+# --- Analyse en arrière-plan (PHA-02, PHA-03) --------------------------------------------
+
+
+async def traiter(analyse_id: int, *, contexte: str | None = None) -> None:
+    """Fait analyser le document et pose l'état qui en résulte — **tâche de fond** (PHA-03).
+
+    Ouvre sa **propre** session : celle de la requête est fermée quand la réponse part. Ne
+    lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
+    se lire dans l'état de l'analyse, pas dans une trace que nul ne relit (NFR-06).
+
+    `contexte` est le contexte complémentaire de PHA-05 : sa présence fait joindre à la
+    demande le résultat conservé, pour que le fournisseur le reprenne au lieu de repartir de
+    zéro.
+    """
+    try:
+        await _traiter(analyse_id, contexte=contexte)
+    except Exception:  # filet de la tâche de fond : rien ne doit s'en échapper
+        logger.exception("analyse de phasage interrompue", extra={"analyse_id": analyse_id})
+        await run_in_threadpool(
+            _echouer_par_id,
+            analyse_id,
+            code="interne",
+            message=MESSAGE_ECHEC_IA_GENERIQUE,
+        )
+
+
+async def _traiter(analyse_id: int, *, contexte: str | None) -> None:
+    """Corps de la tâche : lire le document, appeler le fournisseur, poser l'état."""
+    with SessionLocal() as db:
+        contexte_appel = await run_in_threadpool(_preparer_appel, db, analyse_id, contexte)
+        if contexte_appel is None:
+            return
+        fournisseur, demande_source, etude_id = contexte_appel
+
+        try:
+            contenu = await _contenu_du_document(db, analyse_id)
+        except IntegrationError as exc:
+            await run_in_threadpool(
+                _echouer, db, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU
+            )
+            return
+        if contenu is None:
+            await run_in_threadpool(
+                _echouer, db, analyse_id, code="document_absent", message=MESSAGE_DOCUMENT_PERDU
+            )
+            return
+
+        demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
+            document=DocumentAAnalyser(nom=demande_source[0], contenu=contenu),
+            schema=ExtractionPhasage,
+            contexte_complementaire=contexte,
+            resultat_precedent=demande_source[1] if contexte else None,
+        )
+        logger.info(
+            "appel au fournisseur d'IA pour un phasage",
+            extra={
+                "analyse_id": analyse_id,
+                "etude_id": etude_id,
+                "avec_contexte": contexte is not None,
+            },
+        )
+        try:
+            resultat = await fournisseur.analyser(demande)
+        except IntegrationError as exc:
+            await run_in_threadpool(
+                _echouer,
+                db,
+                analyse_id,
+                code=exc.code,
+                message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
+            )
+            return
+
+        await run_in_threadpool(_consigner_resultat, db, analyse_id, resultat)
+        await evaluer(db, analyse_id=analyse_id)
+
+
+def _preparer_appel(
+    db: Session, analyse_id: int, contexte: str | None
+) -> tuple[FournisseurIA, tuple[str, ExtractionPhasage | None], int] | None:
+    """Fournisseur, nom du fichier, résultat conservé et étude — ou `None` si rien à faire."""
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
+        logger.warning(
+            "analyse de phasage introuvable ou close au moment de la traiter",
+            extra={"analyse_id": analyse_id},
+        )
+        return None
+    if ligne.etat != ETAT_ANALYSE_EN_COURS:
+        _poser(db, ligne, etat=ETAT_ANALYSE_EN_COURS)
+        db.commit()
+    return fournisseur_ia(db), (ligne.nom_fichier, resultat_valide(ligne)), ligne.etude_id
+
+
+async def _contenu_du_document(db: Session, analyse_id: int) -> bytes | None:
+    """Relit le PDF depuis le Drive (INT-04) — il n'est jamais en base."""
+    drive_file_id = await run_in_threadpool(_drive_file_id, db, analyse_id)
+    if drive_file_id is None:
+        return None
+    return await client_drive_partage().telecharger(drive_file_id)
+
+
+def _drive_file_id(db: Session, analyse_id: int) -> str | None:
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None or ligne.document_id is None:
+        return None
+    document = db.get(Document, ligne.document_id)
+    return None if document is None else document.drive_file_id
+
+
+def _consigner_resultat(db: Session, analyse_id: int, resultat: Any) -> None:
+    """Range le résultat et les compteurs de consommation (PHA-07) — sans décider de l'état."""
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None:  # pragma: no cover - l'étude aurait été supprimée entre-temps
+        return
+    ligne.resultat = resultat.resultat.model_dump(mode="json")
+    ligne.modele = resultat.modele
+    ligne.nb_appels_ia += 1
+    ligne.consommation_entree += resultat.consommation_entree
+    ligne.consommation_sortie += resultat.consommation_sortie
+    audit.enregistrer_systeme(
+        db,
+        action=audit.ACTION_PHASAGE_ANALYSE,
+        cible_type=audit.CIBLE_ANALYSE_PHASAGE,
+        cible_id=str(ligne.id),
+        details={
+            "etude_id": ligne.etude_id,
+            "modele": resultat.modele,
+            "nb_manques": len(resultat.manques),
+        },
+    )
+    db.commit()
+
+
+# --- Cohérence avec HubSpot (PHA-04) -----------------------------------------------------
+
+
+async def evaluer(
+    db: Session,
+    *,
+    analyse_id: int,
+    hubspot: HubSpotClient | None = None,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]] | None = None,
+) -> AnalysePhasage | None:
+    """Pose l'état d'une analyse à partir de son résultat conservé (PHA-03, PHA-04).
+
+    Trois issues, dans cet ordre :
+
+    - des **manques** — ceux du document (PHA-02) et ceux que l'application impose (MET-06) —
+      et l'analyse est `incomplete` : rien n'est confronté à HubSpot, il n'y a pas encore de
+      résultat complet à confronter ;
+    - un résultat complet qui **s'écarte** de la transaction : `en_attente`, écarts nommés,
+      résultat **conservé** (PHA-04) ;
+    - un résultat complet et concordant : `prete`, l'aperçu est disponible (PHA-06).
+
+    **Aucun appel au fournisseur d'IA ici** : c'est ce qui fait de la revérification de PHA-05
+    une opération gratuite et vérifiable dans les journaux. `lecture` permet à l'appelant de
+    passer la transaction et les contacts qu'il vient de lire, pour ne pas les relire.
+
+    HubSpot indisponible : l'analyse reste `en_attente` avec l'indisponibilité pour motif —
+    rien n'est appliqué, rien n'est perdu, et une revérification ultérieure conclura (NFR-06).
+    """
+    prealable = await run_in_threadpool(_prealable_evaluation, db, analyse_id)
+    if prealable is None:
+        return await run_in_threadpool(db.get, AnalysePhasage, analyse_id)
+    etude, extraction = prealable
+
+    if lecture is None:
+        try:
+            lecture = await _lire_transaction(etude, hubspot)
+        except (IntegrationError, AppError) as exc:
+            logger.warning(
+                "cohérence d'une analyse de phasage non établie : HubSpot illisible",
+                extra={"analyse_id": analyse_id, "code": getattr(exc, "code", "inconnu")},
+            )
+            return await run_in_threadpool(
+                _poser_par_id,
+                analyse_id,
+                etat=ETAT_ANALYSE_EN_ATTENTE,
+                erreur={"code": "hubspot_indisponible", "message": MESSAGE_CRM_INDISPONIBLE},
+            )
+
+    return await run_in_threadpool(
+        _conclure, db, analyse_id=analyse_id, extraction=extraction, lecture=lecture
+    )
+
+
+def _prealable_evaluation(db: Session, analyse_id: int) -> tuple[Etude, ExtractionPhasage] | None:
+    """Étude et résultat exploitable, ou `None` après avoir posé l'état qui s'impose."""
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
+        return None
+
+    extraction = resultat_valide(ligne)
+    if extraction is None:
+        _poser(
+            db,
+            ligne,
+            etat=ETAT_ANALYSE_ECHOUEE,
+            erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
+        )
+        db.commit()
+        return None
+
+    if phasage_resultat.manques(extraction):
+        _poser(db, ligne, etat=ETAT_ANALYSE_INCOMPLETE, ecarts=[])
+        db.commit()
+        return None
+
+    return db.get(Etude, ligne.etude_id), extraction  # type: ignore[return-value]
+
+
+async def _lire_transaction(
+    etude: Etude, hubspot: HubSpotClient | None
+) -> tuple[Mapping[str, Any], Sequence[ContactAssocie]]:
+    """Transaction et contacts associés, **avec leurs prénoms et noms** (PHA-04).
+
+    Les propriétés de contact sont demandées ici, contrairement au contrôle d'incohérence qui
+    s'en passe : le rapprochement se fait par prénom et nom, il lui faut les deux. Elles ne
+    sont ni persistées ni journalisées (NFR-05, MET-18) — elles ne servent qu'à décider quel
+    identifiant de contact écrire.
+    """
+    client = hubspot or HubSpotClient()
+    objet, contacts = await asyncio.gather(
+        etudes.lire_transaction(client, etude.hubspot_deal_id),
+        client.contacts_associes(etude.hubspot_deal_id),
+    )
+    return etudes.proprietes_transaction(objet), contacts
+
+
+def _conclure(
+    db: Session,
+    *,
+    analyse_id: int,
+    extraction: ExtractionPhasage,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+) -> AnalysePhasage | None:
+    """Confronte le résultat complet à la transaction et pose `en_attente` ou `prete`."""
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None:  # pragma: no cover - supprimée entre-temps
+        return None
+    controle = controler(db, ligne, extraction, lecture)
+    ligne.rapprochement = _rapprochement_persiste(extraction, controle.rapprochement)
+    _poser(
+        db,
+        ligne,
+        etat=ETAT_ANALYSE_EN_ATTENTE if controle.ecarts else ETAT_ANALYSE_PRETE,
+        ecarts=controle.ecarts,
+        erreur=None,
+    )
+    db.commit()
+    db.refresh(ligne)
+    return ligne
+
+
+@dataclass(frozen=True, slots=True)
+class Controle:
+    """Ce que le contrôle de cohérence d'un résultat complet établit (PHA-04).
+
+    `ecarts` vide vaut « applicable » ; `rapprochement` est conservé dans les deux cas, pour
+    que l'aperçu et l'écran des écarts disent la même chose que le contrôle qui vient d'avoir
+    lieu.
+    """
+
+    ecarts: list[dict[str, Any]]
+    rapprochement: phasage_resultat.Rapprochement
+
+
+def controler(
+    db: Session,
+    ligne: AnalysePhasage,
+    extraction: ExtractionPhasage,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+) -> Controle:
+    """Confronte un résultat **complet** à la transaction (PHA-04).
+
+    Deux familles, et une seule règle pour la seconde : le rapprochement par prénom et nom,
+    propre à l'analyse (`services/phasage_resultat.py`), puis les comparaisons de totaux de
+    `services/coherence_json.py` — les mêmes, exactement, que celles qui ouvriront une
+    incohérence `phasage_incoherent` si le JSON s'en écarte plus tard (MET-17). Elles sont
+    appliquées au payload que l'application **produirait**, pas au payload courant : c'est ce
+    qui garantit qu'une analyse déclarée prête n'ouvre pas une incohérence en étant appliquée.
+
+    Un rapprochement incomplet arrête là : sans identifiant de contact, il n'y a pas de payload
+    à projeter, et les totaux seraient comparés sur des phases amputées.
+    """
+    proprietes, contacts = lecture
+    rapprochement = phasage_resultat.rapprocher(extraction, contacts)
+    ecarts = phasage_resultat.ecarts_de_rapprochement(rapprochement)
+    if ecarts:
+        return Controle(ecarts=ecarts, rapprochement=rapprochement)
+
+    blocs = phasage_resultat.blocs_phasage(extraction, rapprochement)
+    _, _, ecriture = etudes_json.projeter_phasage(
+        db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
+    )
+    controles = coherence_json.controles_phasage_en_echec(ecriture.charge, proprietes, contacts)
+    return Controle(
+        ecarts=[{"ecart": code, "valeurs": valeurs} for code, valeurs in controles.items()],
+        rapprochement=rapprochement,
+    )
+
+
+# --- Écriture de l'état ------------------------------------------------------------------
+
+
+def _poser(
+    db: Session,
+    ligne: AnalysePhasage,
+    *,
+    etat: str,
+    ecarts: list[dict[str, Any]] | None = None,
+    erreur: dict[str, Any] | None = None,
+) -> AnalysePhasage:
+    """Pose l'état d'une analyse, sans valider : l'appelant décide de la transaction."""
+    ligne.etat = etat
+    if ecarts is not None:
+        ligne.ecarts = ecarts
+    ligne.erreur = erreur
+    return ligne
+
+
+def _poser_par_id(
+    analyse_id: int,
+    *,
+    etat: str,
+    ecarts: list[dict[str, Any]] | None = None,
+    erreur: dict[str, Any] | None = None,
+) -> AnalysePhasage | None:
+    """Pose l'état dans une session **propre** — pour les chemins de la tâche de fond."""
+    with SessionLocal.begin() as db:
+        ligne = db.get(AnalysePhasage, analyse_id)
+        if ligne is None:  # pragma: no cover
+            return None
+        _poser(db, ligne, etat=etat, ecarts=ecarts, erreur=erreur)
+        db.flush()
+        db.expunge(ligne)
+    return ligne
+
+
+def _cloturer(db: Session, ligne: AnalysePhasage, etat: str) -> AnalysePhasage:
+    """Ferme une analyse : elle quitte les états ouverts et libère l'étude (PHA-03)."""
+    ligne.etat = etat
+    ligne.erreur = None
+    return ligne
+
+
+def _echouer(db: Session, analyse_id: int, *, code: str, message: str) -> None:
+    """Marque l'analyse `echouee` dans la session courante (PHA-03, NFR-06)."""
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None:  # pragma: no cover
+        return
+    logger.warning(
+        "analyse de phasage échouée",
+        extra={"analyse_id": analyse_id, "etude_id": ligne.etude_id, "code": code},
+    )
+    _poser(db, ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
+    db.commit()
+
+
+def _echouer_par_id(analyse_id: int, *, code: str, message: str) -> None:
+    """Idem, dans une session propre — le filet de `traiter` n'a plus de session sûre."""
+    with SessionLocal.begin() as db:
+        ligne = db.get(AnalysePhasage, analyse_id)
+        if ligne is not None:
+            _poser(db, ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
+
+
+def echouer_les_analyses_interrompues() -> int:
+    """Ferme au démarrage les analyses `en_cours` d'un processus qui n'existe plus (PHA-03).
+
+    Une analyse `en_cours` est, par définition, une tâche de fond en vol : un redémarrage la
+    perd, et la laisser telle quelle bloquerait l'étude pour toujours derrière une analyse que
+    personne n'achèvera. Elle passe donc à `echouee`, **relançable** — l'utilisateur redépose
+    ou reprend, et l'étude n'a plus d'analyse ouverte qui l'empêche.
+
+    Appelé par le `lifespan` (`main.py`), une fois par démarrage. Rend le nombre de lignes
+    fermées, pour la ligne de journal.
+    """
+    with SessionLocal.begin() as db:
+        ferme = db.execute(
+            update(AnalysePhasage)
+            .where(AnalysePhasage.etat == ETAT_ANALYSE_EN_COURS)
+            .values(
+                etat=ETAT_ANALYSE_ECHOUEE,
+                erreur={
+                    "code": "interrompue",
+                    "message": (
+                        "L'analyse a été interrompue par un redémarrage du service. Relancez-la."
+                    ),
+                },
+            )
+            .execution_options(synchronize_session=False)
+        ).rowcount
+    return int(ferme or 0)
+
+
+# --- Sortie de l'attente (PHA-05) --------------------------------------------------------
+
+
+def _exiger_reprenable(ligne: AnalysePhasage) -> None:
+    """Refuse d'agir sur une analyse dont le traitement est en vol.
+
+    Les trois autres états ouverts — `incomplete`, `en_attente`, `prete` — se revérifient et se
+    complètent tous : rien n'interdit de reconfirmer qu'une analyse prête tient encore. Les
+    états terminaux, eux, n'arrivent pas jusqu'ici : `obtenir_ouverte` a déjà répondu `404`,
+    et une analyse `echouee` se reprend par un nouveau dépôt, l'étude n'ayant plus d'analyse
+    ouverte qui l'en empêche (PHA-03).
+    """
+    if ligne.etat == ETAT_ANALYSE_EN_COURS:
+        raise conflict(MESSAGE_ANALYSE_EN_COURS, raison="analyse_en_cours", etat=ligne.etat)
+
+
+async def reverifier(
+    db: Session,
+    *,
+    etude_id: int,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Recontrôle la cohérence du résultat conservé, **sans appeler l'IA** (PHA-05).
+
+    C'est l'issue de l'attente après une correction faite dans HubSpot : le travail déjà fait
+    n'est pas refait, il est re-jugé. La resynchronisation préalable (MET-10) fait entrer dans
+    le JSON les personnes que HubSpot vient d'associer, et l'analyse en tire les conséquences.
+
+    Aucun chemin de cette fonction ne construit de `DemandeAnalyse` : c'est vérifiable dans les
+    journaux, et la suite de tests le vérifie sur les appels reçus par le double.
+    """
+    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
+    await run_in_threadpool(_exiger_reprenable, ligne)
+    _, _ = await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+    await run_in_threadpool(
+        _journaliser_action,
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_REVERIFICATION,
+        details={},
+        request=request,
+    )
+    evaluee = await evaluer(db, analyse_id=ligne.id, hubspot=hubspot)
+    return evaluee or ligne
+
+
+async def completer(
+    db: Session,
+    *,
+    etude_id: int,
+    contexte: str,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Repart du résultat conservé, à la lumière d'un contexte complémentaire (PHA-05).
+
+    Le contexte est validé **au bord** : vide ou de plus de 1000 caractères, la requête est
+    refusée en `422` avant tout traitement. L'abstraction le borne aussi, mais elle le fait en
+    `ValueError` — une erreur de programmation, pas une saisie d'utilisateur à rapporter.
+
+    L'analyse repasse `en_cours` et la tâche de fond reprend, cette fois avec le résultat
+    précédent joint à la demande : le fournisseur corrige au lieu de recommencer.
+    """
+    texte = verifier_contexte(contexte)
+    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
+    await run_in_threadpool(_exiger_reprenable, ligne)
+    if await run_in_threadpool(resultat_valide, ligne) is None:
+        raise conflict(MESSAGE_SANS_RESULTAT, raison="analyse_sans_resultat", etat=ligne.etat)
+
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+    return await run_in_threadpool(
+        _consigner_contexte, db, ligne, texte=texte, principal=principal, request=request
+    )
+
+
+def verifier_contexte(contexte: str) -> str:
+    """Contexte complémentaire admissible (PHA-05), ou `422` sur le champ — 1000 caractères."""
+    texte = (contexte or "").strip()
+    if not texte:
+        raise champ_refuse(
+            "contexte", "Écrivez ce qui manque avant de relancer l'analyse.", type_="value_error"
+        )
+    if len(texte) > TAILLE_MAX_CONTEXTE:
+        raise champ_refuse(
+            "contexte",
+            f"Le contexte complémentaire ne peut pas dépasser {TAILLE_MAX_CONTEXTE} caractères.",
+            type_="too_long",
+            taille_max=TAILLE_MAX_CONTEXTE,
+        )
+    return texte
+
+
+def _consigner_contexte(
+    db: Session, ligne: AnalysePhasage, *, texte: str, principal: Principal, request: Any
+) -> AnalysePhasage:
+    """Range le contexte, remet l'analyse `en_cours` et journalise (PHA-05, PHA-07)."""
+    ligne.contextes = [
+        *(ligne.contextes or []),
+        {
+            "texte": texte,
+            "membre_id": principal.membre_id,
+            "ajoute_le": datetime.now(UTC).isoformat(),
+        },
+    ]
+    _poser(db, ligne, etat=ETAT_ANALYSE_EN_COURS, erreur=None)
+    _journaliser_action(
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_CONTEXTE,
+        # Le texte n'entre pas dans l'audit : il est déjà sur la ligne d'analyse, et le
+        # journal d'audit est lisible par tout `manage` (NFR-04, §11.3).
+        details={"longueur_contexte": len(texte)},
+        request=request,
+    )
+    return ligne
+
+
+async def abandonner(
+    db: Session,
+    *,
+    etude_id: int,
+    principal: Principal,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Abandonne l'analyse ouverte : l'étude n'en a plus, rien n'est écrit au JSON (PHA-03).
+
+    Le résultat et le document restent en base et sur le Drive — les analyses abandonnées sont
+    conservées pour la traçabilité (§9.4, PHA-07). Aucune resynchronisation : abandonner ne
+    lit ni n'écrit le JSON d'étude, MET-10 ne s'y applique pas.
+    """
+    return await run_in_threadpool(
+        _abandonner, db, etude_id=etude_id, principal=principal, request=request
+    )
+
+
+def _abandonner(
+    db: Session, *, etude_id: int, principal: Principal, request: Any
+) -> AnalysePhasage:
+    ligne = obtenir_ouverte(db, etude_id)
+    _cloturer(db, ligne, ETAT_ANALYSE_ABANDONNEE)
+    _journaliser_action(
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_ABANDON,
+        details={"raison": "abandon"},
+        request=request,
+    )
+    db.commit()
+    db.refresh(ligne)
+    return ligne
+
+
+# --- Application (PHA-06) ----------------------------------------------------------------
+
+
+async def appliquer(
+    db: Session,
+    *,
+    etude_id: int,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> tuple[AnalysePhasage, Any]:
+    """Écrit les blocs de provenance phasage du JSON d'étude (PHA-06) — après confirmation.
+
+    Séquence, et ce que chaque étape empêche :
+
+    1. l'analyse est `prete` — sinon `409`, avec ce qu'il reste à corriger ;
+    2. **MET-10** : le JSON est resynchronisé, et l'application refusée si HubSpot est
+       indisponible ou l'étude incohérente. C'est ce qui empêche d'écrire des phases dans un
+       JSON dont les montants sont périmés ;
+    3. **PHA-04 rejoué** sur le résultat conservé : entre le moment où l'analyse est devenue
+       prête et celui-ci, un intervenant a pu être désassocié dans HubSpot. Un écart renvoie
+       l'analyse `en_attente` et refuse l'application (`409`) — rien n'est écrit ;
+    4. l'écriture, par le chemin unique du JSON d'étude, et la clôture de l'analyse en
+       `appliquee`. Les documents déjà générés ne sont pas touchés : ils vivent sur le Drive et
+       ne sont pas régénérés par une écriture du JSON.
+
+    Rend l'analyse close et le modèle écrit, pour que l'appelant serve l'un et l'autre sans
+    relire.
+    """
+    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
+    if ligne.etat != ETAT_ANALYSE_PRETE:
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=hubspot,
+        request=request,
+    )
+
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    lecture = await _lire_transaction(etude, hubspot)
+    return await run_in_threadpool(
+        _ecrire_application,
+        db,
+        analyse_id=ligne.id,
+        lecture=lecture,
+        principal=principal,
+        request=request,
+    )
+
+
+def _ecrire_application(
+    db: Session,
+    *,
+    analyse_id: int,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    principal: Principal,
+    request: Any,
+) -> tuple[AnalysePhasage, Any]:
+    """Contrôle une dernière fois, écrit, clôt et journalise — dans une seule transaction.
+
+    Tout est dans la même transaction (NFR-06) : si l'écriture du JSON échoue, l'analyse n'est
+    pas marquée appliquée, et réciproquement. Aucun demi-état ne survit.
+    """
+    ligne = db.get(AnalysePhasage, analyse_id)
+    if ligne is None:  # pragma: no cover - supprimée entre-temps
+        raise not_found(MESSAGE_SANS_ANALYSE)
+
+    extraction = resultat_valide(ligne)
+    if extraction is None or phasage_resultat.manques(extraction):
+        _poser(db, ligne, etat=ETAT_ANALYSE_INCOMPLETE)
+        db.commit()
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+
+    controle = controler(db, ligne, extraction, lecture)
+    ligne.rapprochement = _rapprochement_persiste(extraction, controle.rapprochement)
+    if controle.ecarts:
+        _poser(db, ligne, etat=ETAT_ANALYSE_EN_ATTENTE, ecarts=controle.ecarts)
+        db.commit()
+        raise conflict(
+            MESSAGE_PAS_APPLICABLE,
+            raison="analyse_non_prete",
+            etat=ligne.etat,
+            ecarts=[ecart["ecart"] for ecart in controle.ecarts],
+        )
+
+    blocs = phasage_resultat.blocs_phasage(extraction, controle.rapprochement)
+    ligne.applique_le = datetime.now(UTC)
+    _, modele = etudes_json.appliquer_phasage(
+        db,
+        etude_id=ligne.etude_id,
+        blocs=blocs,
+        phasage=_bloc_phasage(ligne),
+        principal=principal,
+        request=request,
+    )
+    _cloturer(db, ligne, ETAT_ANALYSE_APPLIQUEE)
+    db.commit()
+    db.refresh(ligne)
+    return ligne, modele
+
+
+def _journaliser_action(
+    db: Session,
+    ligne: AnalysePhasage,
+    *,
+    principal: Principal,
+    action: str,
+    details: Mapping[str, Any],
+    request: Any,
+) -> None:
+    """Entrée d'audit d'une action sur une analyse (PHA-07)."""
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=action,
+        cible_type=audit.CIBLE_ANALYSE_PHASAGE,
+        cible_id=str(ligne.id),
+        details={"etude_id": ligne.etude_id, "etat": ligne.etat, **details},
+        request=request,
+    )

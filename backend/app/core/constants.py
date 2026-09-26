@@ -86,6 +86,57 @@ CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_PRIX_TOTAL,
 )
 
+# --- Analyse du phasage technique (cahier §5.6) -----------------------------------------
+# Etats d'une analyse (PHA-03), miroir du CHECK de `analyses_phasage.etat`. `en_cours` :
+# l'appel au fournisseur d'IA est en vol. `incomplete` : le resultat porte des manques (PHA-02).
+# `en_attente` : le resultat est complet mais s'ecarte de HubSpot (PHA-04). `prete` : un apercu
+# est disponible (PHA-06). `appliquee`, `abandonnee`, `echouee` ferment l'analyse.
+ETAT_ANALYSE_EN_COURS: Final[str] = "en_cours"
+ETAT_ANALYSE_INCOMPLETE: Final[str] = "incomplete"
+ETAT_ANALYSE_EN_ATTENTE: Final[str] = "en_attente"
+ETAT_ANALYSE_PRETE: Final[str] = "prete"
+ETAT_ANALYSE_APPLIQUEE: Final[str] = "appliquee"
+ETAT_ANALYSE_ABANDONNEE: Final[str] = "abandonnee"
+ETAT_ANALYSE_ECHOUEE: Final[str] = "echouee"
+ETATS_ANALYSE: Final[tuple[str, ...]] = (
+    ETAT_ANALYSE_EN_COURS,
+    ETAT_ANALYSE_INCOMPLETE,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_PRETE,
+    ETAT_ANALYSE_APPLIQUEE,
+    ETAT_ANALYSE_ABANDONNEE,
+    ETAT_ANALYSE_ECHOUEE,
+)
+
+# Etats d'une analyse **ouverte** : une etude n'en a qu'une a la fois (PHA-03). Porte par un
+# index unique partiel sur `analyses_phasage.etude_id` — c'est la base qui tranche, pas une
+# lecture prealable. Les trois autres etats sont terminaux : ils ferment l'analyse pour de bon,
+# et elle reste en base pour la tracabilite (§9.4).
+ETATS_ANALYSE_OUVERTS: Final[tuple[str, ...]] = (
+    ETAT_ANALYSE_EN_COURS,
+    ETAT_ANALYSE_INCOMPLETE,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_PRETE,
+)
+
+# Ecarts entre un **resultat d'analyse** et la transaction (PHA-04), avant toute application.
+# Les deux premiers sont propres au rapprochement par prenom et nom, que l'analyse est seule a
+# faire : une fois les blocs appliques, le JSON ne porte plus que des identifiants de contact,
+# et c'est `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les deux suivants
+# sont litteralement les memes comparaisons : le total de JEH et le prix total.
+ECART_INTERVENANT_INTROUVABLE: Final[str] = "intervenant_introuvable"
+ECART_INTERVENANT_AMBIGU: Final[str] = "intervenant_ambigu"
+ECARTS_PHASAGE: Final[tuple[str, ...]] = (
+    ECART_INTERVENANT_INTROUVABLE,
+    ECART_INTERVENANT_AMBIGU,
+    CONTROLE_TOTAL_JEH,
+    CONTROLE_PRIX_TOTAL,
+)
+
+# Code du type de document du phasage technique dans le referentiel (§5.3, seed de `0011`) :
+# le PDF depose est range dans le dossier Drive de l'etude et reference sous ce type (PHA-01).
+CODE_TYPE_PHASAGE: Final[str] = "PT"
+
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.
 # Le prefixe `eticdocs.` est impose par le referentiel central des permissions.

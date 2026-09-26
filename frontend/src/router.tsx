@@ -3,9 +3,11 @@ import { AccesAdmin } from "./app/AccesAdmin";
 import { ErreurRoutage } from "./app/ErreurRoutage";
 import { Layout } from "./app/Layout";
 import { ProtectedRoute } from "./app/ProtectedRoute";
+import { ErreurDepot, RacineDepot } from "./app/RacineDepot";
 import { Root } from "./app/Root";
 import { AuditPage } from "./pages/AuditPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { DepotPhasagePage } from "./pages/DepotPhasagePage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EtudeDetailPage } from "./pages/EtudeDetailPage";
 import { EtudesPage } from "./pages/EtudesPage";
@@ -31,6 +33,23 @@ import { TypesDocumentPage } from "./pages/TypesDocumentPage";
  * (AUTH-08) : aucune page ci-dessous n'a donc de variante lecture seule.
  */
 export const routes: RouteObject[] = [
+  /* -- Page de dépôt du phasage (AUTH-09) : hors de l'arbre de session --------
+   *
+   * Chemin CONTRACTUEL : le backend compose le lien de dépôt
+   * (`ADMIN_BASE_URL/phasage/depot?jeton=…`) et la carte l'ouvre dans un onglet.
+   * Le renommer casse le parcours de dépôt.
+   *
+   * Montée sous `RacineDepot` et NON sous `Root` : le jeton du lien fait toute
+   * l'authentification, la page n'a pas de session, et l'`AuthProvider` de
+   * `Root` renverrait son titulaire vers le SSO (AUTH-08 — ce n'est pas un écran
+   * de l'admin). Elle n'a donc ni `ProtectedRoute`, ni `Layout`, ni navigation.
+   */
+  {
+    path: "/phasage/depot",
+    element: <RacineDepot />,
+    errorElement: <ErreurDepot />,
+    children: [{ index: true, element: <DepotPhasagePage /> }],
+  },
   {
     path: "/",
     element: <Root />,

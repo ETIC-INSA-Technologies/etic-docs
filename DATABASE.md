@@ -39,6 +39,9 @@ erDiagram
     ETUDES ||--o{ DOCUMENTS : "contient"
     ETUDES ||--o{ ETUDES : "convention cadre de (BC)"
     ETUDES ||--o{ INCOHERENCES : "concernée par"
+    ETUDES ||--o{ ANALYSES_PHASAGE : "analysée par"
+    ETUDES ||--o{ JETONS_DEPOT : "lien de dépôt de"
+    DOCUMENTS ||--o| ANALYSES_PHASAGE : "source PT de"
     TYPES_DOCUMENT ||--o{ DOCUMENTS : "type de"
     TYPES_DOCUMENT ||--o{ BALISES : "définit"
 
@@ -113,6 +116,22 @@ erDiagram
     EMPREINTES_REQUETES_CARTE {
         bigint id PK
         text empreinte UK
+        timestamptz expire_at
+    }
+    ANALYSES_PHASAGE {
+        bigint id PK
+        bigint etude_id FK
+        bigint document_id FK "document PT analysé"
+        text etat "en_cours … echouee"
+        jsonb resultat "extraction conservée"
+        jsonb ecarts
+        text membre_id
+    }
+    JETONS_DEPOT {
+        bigint id PK
+        text nonce_hash UK
+        bigint etude_id FK
+        text membre_id
         timestamptz expire_at
     }
 ```
@@ -332,7 +351,59 @@ Cycle de vie : ligne insérée — **dans sa propre transaction** — par la gar
 
 **Minimisation (NFR-05)** : aucune donnée personnelle, aucune identité HubSpot, ni chemin ni corps de requête — une empreinte et une échéance. Rien dans cette table ne désigne un utilisateur ni ne se rejoue.
 
-### 4.13 `alembic_version`
+### 4.14 `analyses_phasage`
+
+Analyse du phasage technique d'une étude, du dépôt du PDF à son application (§5.6 du cahier, PHA-01 à PHA-07). État **persisté** : la carte et l'admin suivent l'analyse en relisant cette ligne, jamais en attendant le fournisseur d'IA (PHA-03, NFR-10).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | Repris dans le bloc `phasage` du JSON d'étude à l'application (§5.4.1) |
+| `etude_id` | `bigint` | `NOT NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | |
+| `document_id` | `bigint` | `NULL`, FK → `documents(id)` `ON DELETE SET NULL` | Document de type **PT** déposé sur le Drive (PHA-01) — la source analysée. `NULL` seulement si ce document a disparu du référentiel : l'analyse reste lisible, son résultat ne se recalcule plus |
+| `etat` | `text` | `NOT NULL`, `CHECK` | `en_cours`, `incomplete`, `en_attente`, `prete`, `appliquee`, `abandonnee`, `echouee` (PHA-03) |
+| `resultat` | `jsonb` | `NULL` | Résultat d'extraction conservé, conforme à `schemas/extraction_phasage.ExtractionPhasage` (PHA-02). C'est lui que « revérifier » recontrôle sans nouvel appel et que « compléter » renvoie au fournisseur (PHA-05) |
+| `rapprochement` | `jsonb` | `NOT NULL` | Rapprochement des intervenants au dernier contrôle : `[{"nom": <tel que le document l'écrit>, "hubspot_contact_id": …}]`. Conservé pour que l'aperçu (PHA-06) se construise sans rappeler HubSpot ; les noms viennent du **PDF**, pas du CRM (NFR-05) |
+| `ecarts` | `jsonb` | `NOT NULL` | Écarts avec la transaction au dernier contrôle (PHA-04) : `[{"ecart": …, "valeurs": {"etic_docs": …, "hubspot": …}}]`. Vide quand le résultat concorde |
+| `contextes` | `jsonb` | `NOT NULL` | Contextes complémentaires rédigés par les utilisateurs (PHA-05), dans l'ordre : `[{"texte": …, "membre_id": …, "ajoute_le": …}]` |
+| `erreur` | `jsonb` | `NULL` | Ce qui bloque, quand quelque chose bloque : `{"code": …, "message": …}`, message déjà rédigé pour l'utilisateur (NFR-06) |
+| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF analysé, recopié dans le bloc `phasage` du JSON à l'application |
+| `membre_id` | `text` | `NOT NULL` | Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05) |
+| `modele` | `text` | `NULL` | Modèle réellement servi au dernier appel au fournisseur (PHA-07) |
+| `nb_appels_ia` | `integer` | `NOT NULL` | Nombre d'appels au fournisseur pour cette analyse |
+| `consommation_entree` | `integer` | `NOT NULL` | Cumul, tous appels confondus (PHA-07) |
+| `consommation_sortie` | `integer` | `NOT NULL` | Idem |
+| `applique_le` | `timestamptz` | `NULL` | Instant de l'application confirmée (PHA-06) |
+| `created_at` / `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+**Une seule analyse ouverte par étude** (PHA-03), et c'est la base qui le tient : l'index unique **partiel** `uq_analyses_phasage_ouverte` sur `etude_id`, restreint aux états ouverts (`en_cours`, `incomplete`, `en_attente`, `prete`). Un index partiel plutôt qu'une contrainte d'unicité : les états terminaux doivent pouvoir s'accumuler sans limite, les analyses closes étant conservées pour la traçabilité (§9.4 du cahier, PHA-07). Deux dépôts simultanés se départagent dessus, quel que soit le nombre de workers.
+
+**Redémarrage** : au `lifespan`, toute analyse restée `en_cours` passe à `echouee` — sa tâche de fond vivait dans un processus qui n'existe plus (PHA-03, NFR-06). C'est le seul état qui ne survit pas à un redémarrage, et l'étude n'en reste pas bloquée.
+
+Les listes et les compteurs sont `NOT NULL` **sans valeur par défaut côté base** : c'est le modèle qui les pose (`default=list`, `default=0`). Un défaut serveur que le modèle ne déclarerait pas ferait dériver `alembic check` sans rien apporter — rien n'insère dans cette table hors de l'ORM.
+
+**Le PDF n'est pas ici** : il vit sur le Drive (INT-04), désigné par `document_id`. « Compléter » le relit à ce moment-là plutôt que de garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
+
+**Minimisation (NFR-05)** : le résultat porte les prénoms et noms **lus dans le PDF** — c'est le document, pas l'annuaire — et le rapprochement n'ajoute que des identifiants de contact. Rien du CRM n'entre ici.
+
+### 4.15 `jetons_depot`
+
+Lien de dépôt du phasage demandé depuis la carte HubSpot (AUTH-09, cahier §4.5). Calque de `jetons_liage` (§4.11), pour le même genre de problème : la page de dépôt vit sur `docs.etic-insa.com` et n'a ni session admin, ni signature HubSpot — le lien est sa seule preuve.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | `bigint` | PK, identity | |
+| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du nonce de 128 bits scellé dans le lien — jamais le nonce lui-même |
+| `etude_id` | `bigint` | `NOT NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | L'étude, et **elle seule**, que ce lien autorise à recevoir un phasage |
+| `membre_id` | `text` | `NOT NULL` | Membre qui a demandé le lien, établi par la signature v3 puis la liaison de compte ; le dépôt est journalisé en son nom |
+| `expire_at` | `timestamptz` | `NOT NULL` | Échéance courte (15 min) : le temps d'ouvrir l'onglet et de choisir un fichier |
+| `consomme_at` | `timestamptz` | `NULL` | Instant où le lien a servi ; `NULL` tant qu'il n'a pas été présenté |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+Cycle de vie : ligne créée — **dans sa propre transaction** — par `POST /carte/phasage/lien-depot`, sur requête signée d'un `eticdocs.write` ; **réclamée** par `POST /phasage/depot` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel, l'étude entrant dans la condition quand l'appelant la connaît — un lien présenté pour une autre étude ne désigne alors aucune ligne. Le lien est **brûlé dès qu'il est présenté**, avant que le dépôt ne commence : un dépôt ensuite refusé ne le rend pas, et l'utilisateur en redemande un depuis la carte. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
+
+**Minimisation (NFR-05)** : ni e-mail, ni nom. La page de dépôt n'affiche aucune identité et ne sert qu'à recevoir un fichier.
+
+### 4.16 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
 
@@ -373,6 +444,11 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `jetons_liage` | `ix_jetons_liage_expire_at` | B-tree | Purge des liages échus |
 | `empreintes_requetes_carte` | `uq_empreintes_requetes_carte_empreinte` | unique B-tree | Anti-rejeu des actions de la carte — c'est cette contrainte qui tranche entre deux requêtes identiques (NFR-09) |
 | `empreintes_requetes_carte` | `ix_empreintes_requetes_carte_expire_at` | B-tree | Purge des empreintes périmées |
+| `analyses_phasage` | `uq_analyses_phasage_ouverte` | unique B-tree **partiel** (`WHERE etat IN ('en_cours','incomplete','en_attente','prete')`) | Une seule analyse **ouverte** par étude (PHA-03) — c'est cette contrainte qui tranche entre deux dépôts simultanés |
+| `analyses_phasage` | `ix_analyses_phasage_etude_id` | B-tree | Analyses d'une étude, ouvertes comme closes (suivi, traçabilité) |
+| `jetons_depot` | `uq_jetons_depot_nonce_hash` | unique B-tree | Réclamation du lien de dépôt — usage unique (AUTH-09) |
+| `jetons_depot` | `ix_jetons_depot_etude_id` | B-tree | Liens d'une étude ; purge à la suppression d'une étude |
+| `jetons_depot` | `ix_jetons_depot_expire_at` | B-tree | Purge des liens échus |
 
 Les dates du JSON d'étude sont stockées au format ISO 8601 (`AAAA-MM-JJ`) : l'ordre lexicographique des expressions indexées coïncide avec l'ordre chronologique, ce qui rend les filtres par plage efficaces sans colonne dédiée.
 
@@ -457,6 +533,10 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | `membre_id` | `liaisons_compte`, `evenements_audit.acteur_id`, `sessions_admin` | Droits, traçabilité des actions, session de l'admin | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members |
 | E-mail HubSpot, `hubspot_user_id` | `jetons_liage` | Montrer, sur la page de confirmation du liage, quel utilisateur HubSpot va être lié — un lien transmis par un tiers doit se reconnaître | **Transitoire** : quelques minutes au plus (§4.11). Supprimé à la confirmation, à l'annulation ou à l'abandon, et purgé à l'échéance ; jamais dans le lien, le cookie ni les journaux |
 | *(aucune)* | `empreintes_requetes_carte` | Anti-rejeu des actions de la carte (NFR-09) | Une empreinte de signature et une échéance : **rien de personnel**, aucune identité HubSpot, aucun chemin ni corps de requête. Mentionnée ici pour que la revue soit exhaustive (§4.12) |
+| **Prénoms et noms d'intervenants** | `analyses_phasage.resultat` (intervenants des phases) et `analyses_phasage.rapprochement` | Rapprocher chaque personne citée par le phasage avec un contact « Intervenant.e » de la transaction (PHA-04) ; montrer le rapprochement dans l'aperçu avant confirmation (PHA-06) | **Première table qui stocke des noms de personnes** — et ils ne viennent pas du CRM : ils sont **lus dans le PDF du phasage**, rédigé par l'intervenant. Le JSON d'étude, lui, n'en reçoit aucun : l'application n'y écrit que des identifiants de contact (MET-18). Conservation **illimitée** (§9.4 du cahier), les analyses closes étant gardées pour la traçabilité (PHA-07) — voir l'étape 5 *bis* de la procédure |
+| Texte libre rédigé par un membre | `analyses_phasage.contextes[].texte` | Contexte complémentaire soumis au fournisseur d'IA pour lever un manque (PHA-05) | Saisi par un membre, conservé pour expliquer pourquoi un résultat a changé d'un appel à l'autre (PHA-07). **Jamais recopié dans le journal d'audit**, qui n'en porte que la longueur : le journal est lisible par tout `manage` et conservé sans limite. Peut contenir un nom de personne si son auteur en écrit un |
+| `membre_id` | `analyses_phasage.membre_id`, `analyses_phasage.contextes[].membre_id`, `jetons_depot.membre_id` | Attribuer un dépôt, un contexte et un lien de dépôt à leur auteur (AUTH-09, PHA-07) | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members. `jetons_depot` est **transitoire** : quinze minutes au plus (§4.15) |
+| Noms de fichiers | `analyses_phasage.nom_fichier` (copie de `documents.nom_fichier` du PT déposé) | Dire quel fichier une analyse a analysé, même si son document a disparu ; renseigner le bloc `phasage` du JSON à l'application | Mêmes réserves que `documents.nom_fichier` ci-dessous ; conservée avec l'analyse, sans limite de durée |
 | Noms de fichiers | `documents.nom_fichier` **et sa copie** dans `evenements_audit.details` des entrées `document.import` | Identification des documents ; preuve de ce qui a été importé | Peut contenir des noms de personnes selon les conventions de nommage. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure. Un nom de fichier sans nom de personne (`0421 - CE - Convention.pdf`) évite le problème à la source |
 | Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
@@ -483,10 +563,11 @@ Sur demande d'une personne concernée, dans cet ordre. **Chaque étape indique p
 | 3 | **Vérifier** qu'aucun JSON ne cite plus le contact — requête servie par l'index GIN de §5 : `SELECT etude_id FROM etudes_json WHERE payload @> '{"personnes":{"intervenants":[{"hubspot_contact_id":"<id>"}]}}' OR payload @> '{"personnes":{"clients":[{"hubspot_contact_id":"<id>"}]}}'` doit être vide ; sinon, reprendre l'étape 2 pour les études listées | **SQL** en lecture (rôle `eticdocs_app` suffit) | Non (lecture) |
 | 4 | Supprimer la liaison de compte le cas échéant | **SQL direct** sur `liaisons_compte` (rôle `eticdocs_owner`) | **Non** — aucune route de suppression n'existe ; consigner l'exécution hors application |
 | 5 | Traiter les fichiers Drive concernés et leurs lignes `documents` (suppression, ou renommage si seul le nom de fichier pose problème), **y compris le dossier `…/Intervenants/<Prénom Nom>`** dont le nom porte celui de la personne, puis **vider la corbeille** du Drive partagé pour ces fichiers. `SELECT id, etude_id, nom_fichier FROM documents WHERE hubspot_contact_id = '<id>'` (index de §5) liste les lignes à traiter ; leur `hubspot_contact_id` ne part pas tout seul — l'étape 2 ne le touche pas | **Console Drive** + **SQL direct** | **Non** — idem |
+| 5 *bis* | **Analyses de phasage** : `SELECT id, etude_id, nom_fichier FROM analyses_phasage WHERE resultat::text ILIKE '%<nom>%' OR rapprochement::text ILIKE '%<nom>%'` liste les analyses qui citent la personne. Leur `resultat` et leur `rapprochement` portent son prénom et son nom, **lus dans le PDF** ; les vider (`UPDATE … SET resultat = NULL, rapprochement = '[]'`) rend l'analyse inexploitable mais conserve sa trace (état, dates, consommations). Traiter aussi le **PDF du phasage** sur le Drive avec les autres fichiers de l'étape 5 : c'est lui la source. Un contexte complémentaire (`contextes`) peut également citer la personne | **SQL direct** (rôle `eticdocs_owner`) + **Console Drive** | **Non** — aucune route ne le fait ; consigner l'exécution hors application |
 | 6 | **Journal d'audit : rien n'est effacé.** Les entrées restent — identifiants techniques, `hubspot_user_id` recopié dans `details` des entrées `compte.liage`, **`nom_fichier` recopié dans `details` des entrées `document.import`**, nom de transaction des entrées `incoherence.*` | — | Sans objet : le journal est append-only et le rôle applicatif ne peut ni le modifier ni le purger (§9) |
 | 7 | Journaux et sauvegardes : ne rien réécrire à la main. Les journaux sortent par rotation (5 × 10 Mo) ou à la recréation du conteneur `api` ; les dumps, à l'expiration de leur rétention | — | — |
 
-**Limite assumée, à dire dans la réponse à la personne.** L'étape 6 n'efface pas : si un nom de fichier importé contenait son nom, ce nom demeure dans le journal d'audit, sans limite de durée : le cahier retient une conservation illimitée, sans purge ni archivage (§9.4 du cahier, décision §15.9). La procédure ne prétend pas le contraire ; purger une entrée d'audit exigerait le rôle propriétaire et contredirait NFR-04 — c'est une décision de l'association, pas un geste d'exploitation. Les étapes 7 (journaux, dumps) sont de même bornées dans le temps, pas immédiates.
+**Limite assumée, à dire dans la réponse à la personne.** Les étapes 6 et 7 n'effacent pas : si un nom de fichier importé contenait son nom, ce nom demeure dans le journal d'audit, sans limite de durée : le cahier retient une conservation illimitée, sans purge ni archivage (§9.4 du cahier, décision §15.9). La procédure ne prétend pas le contraire ; purger une entrée d'audit exigerait le rôle propriétaire et contredirait NFR-04 — c'est une décision de l'association, pas un geste d'exploitation. Les étapes 7 (journaux, dumps) sont de même bornées dans le temps, pas immédiates.
 
 Les étapes 4 et 5 sont **délibérément hors application** : leur ouvrir un endpoint reviendrait à exposer une suppression de données que rien, dans le Lot 1, n'a besoin d'appeler — et une route de suppression qui existe finit par être appelée. Leur exécution relève donc d'un acte d'administration consigné hors de la base. La conservation étant illimitée (§9.4 du cahier), aucun outillage de cycle de vie n'est prévu ; la question sera rouverte au Lot 3 si le besoin apparaît.
 
@@ -504,7 +585,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 
 **Évolutions du Lot 2** (entités du cahier §9.2), à décrire ici avec la migration qui les porte :
 
-- une table des **analyses de phasage** : étude, document PT source, état (PHA-03), résultat, manques, écarts, contextes complémentaires, auteur — conservée après application ou abandon (PHA-07, §9.4) ;
+- ~~une table des **analyses de phasage** : étude, document PT source, état (PHA-03), résultat, manques, écarts, contextes complémentaires, auteur — conservée après application ou abandon (PHA-07, §9.4)~~ **faite** (`0013`, §4.14), avec la table `jetons_depot` du lien de dépôt (AUTH-09, §4.15) ;
 - `documents` : identifiant Drive du **PDF exporté** (GEN-05) et **origine** (importé ou généré), à ajouter avec la génération qui les lira ; ~~**intervenant** pour un document intervenant (MET-16, indexé — DATA-02)~~ **fait** (`0011`, §4.5) ;
 - ~~`types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05)~~ **fait** (`0011`, §4.3 et §7) ;
 - `balises` : **source** et **format** de chaque balise (GEN-02, ADM-03) ;
@@ -533,5 +614,6 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 | 2026-09-18 | *(inchangée)* | Renvois alignés sur le cahier réécrit, dont §15 entièrement tranchée : §4.8, `documents.statut_import_defaut` appelé à disparaître (ADM-02) et `seuil.fraicheur_heures` rattaché à l'affichage de la fraîcheur (MET-08) ; §10, conservation illimitée (§9.4 du cahier) ; §11 réécrite — décisions et évolutions prévues aux Lots 2 et 3. Aucun changement de schéma |
 | 2026-09-23 | `0009` | Décision §15.3 du cahier : le statut d'un document importé est **choisi obligatoirement** par l'utilisateur (ADM-02) ; le paramètre `documents.statut_import_defaut` n'est plus lu par personne et sa ligne est supprimée (§4.8) — migration de données seule, le schéma ne change pas. `downgrade` : la valeur d'origine (`brouillon`) est reposée en *create-only*. §4.8 : clés du Lot 2 ajoutées (`montant.frais_gestion_defaut`, `montant.eco_participation_defaut`, `ia.cle_api`, `ia.modele`) et **secret d'intégration chiffré au repos** décrit (NFR-02) — aucune migration, la valeur JSON existante porte le chiffré |
 | 2026-09-23 | `0010` (tête) | **JSON d'étude v2** (MET-07, cahier §5.4.1) : intervenants de chaque phase avec leur nombre de JEH, JEH par intervenant dans les totaux calculés, taux de rétribution de chaque intervenant, `transaction.total_signe_sans_frais`, bloc Phasage — et **retrait du bloc `taux`** (décision §15.8 du cahier, amendée le 2026-09-23 : les frais de gestion et l'éco-participation sont des montants négociés au cas par cas, portés en euros par `transaction`). Les `payload` en v1 sont convertis **une fois** par cette migration : le bloc `taux` est supprimé sans se convertir — un montant ne se déduit pas d'un taux — et `total_signe_sans_frais` naît vide, que la resynchronisation suivante lit dans HubSpot ; aucun autre bloc issu de HubSpot n'est touché, et plus aucun code ne lit la v1 (§8). `incoherences.nature` admet `json_divergent` et `phasage_incoherent` (§4.9), les écarts que crée une correction libre du JSON par un administrateur (MET-17). `downgrade` : conversion inverse, **avec perte** (répartition des JEH, rétributions, analyse appliquée, total signé sans frais ; le bloc `taux` revient vide) et suppression des épisodes des deux natures retirées. Exercée sur SQLite (`upgrade`, `downgrade 0009`, `upgrade`, données vérifiées) **avant** l'amendement du 2026-09-24 (retrait de `taux`, initialisation de `total_signe_sans_frais`) ; depuis, la conversion de données est exercée aller-retour sur une table SQLite réelle et couverte par `tests/test_etude_json_migration.py` — la reprise complète par `alembic upgrade` **reste à exercer**, sur SQLite comme sur PostgreSQL |
-| 2026-09-24 | `0012` (tête) | Table `empreintes_requetes_carte` (§4.12) : anti-rejeu des actions non idempotentes de la carte (NFR-09). Le socle s'en passait — dans la fenêtre de 5 min de la signature v3, une requête rejouée ne faisait que refaire converger l'étude vers ce que porte HubSpot — mais les actions du Lot 2 (génération d'un document, dépôt et application d'un phasage, confirmation d'une rétribution) ne convergent pas. La règle remplace l'analyse route par route : **toute route d'écriture de la carte** passe par la garde d'action, qui insère l'empreinte SHA-256 de la signature avant tout traitement ; une lecture n'écrit rien. Rétention bornée à l'horodatage signé + 5 min, purge à l'écriture suivante, sans tâche planifiée. Aucune donnée à reprendre : la table naît vide. `downgrade` : index et table supprimés, sans perte (les lignes désignent des requêtes de toute façon périmées). Exercée sur PostgreSQL 18 (`upgrade head`, `downgrade -1`, `upgrade`, `downgrade base`, `upgrade head`, plus huit insertions **vraiment concurrentes** de la même empreinte : une acceptée, sept rejetées) et sur SQLite par la suite de tests |
+| 2026-09-24 | `0012` | Table `empreintes_requetes_carte` (§4.12) : anti-rejeu des actions non idempotentes de la carte (NFR-09). Le socle s'en passait — dans la fenêtre de 5 min de la signature v3, une requête rejouée ne faisait que refaire converger l'étude vers ce que porte HubSpot — mais les actions du Lot 2 (génération d'un document, dépôt et application d'un phasage, confirmation d'une rétribution) ne convergent pas. La règle remplace l'analyse route par route : **toute route d'écriture de la carte** passe par la garde d'action, qui insère l'empreinte SHA-256 de la signature avant tout traitement ; une lecture n'écrit rien. Rétention bornée à l'horodatage signé + 5 min, purge à l'écriture suivante, sans tâche planifiée. Aucune donnée à reprendre : la table naît vide. `downgrade` : index et table supprimés, sans perte (les lignes désignent des requêtes de toute façon périmées). Exercée sur PostgreSQL 18 (`upgrade head`, `downgrade -1`, `upgrade`, `downgrade base`, `upgrade head`, plus huit insertions **vraiment concurrentes** de la même empreinte : une acceptée, sept rejetées) et sur SQLite par la suite de tests |
 | 2026-09-24 | `0011` | **Référentiel du Lot 2 et intervenant d'un document** (cahier §5.3). `types_document.famille` admet `commercial` et `intervenant` (§4.3) ; six types s'ajoutent en *create-only* — PC, NDA, AV, RM, ARM, PT —, portant le référentiel à **douze** (§7, MET-04, MET-05). `documents.hubspot_contact_id` (§4.5), nullable, indexée (§5) : l'intervenant que désigne un document intervenant (MET-16), par son seul identifiant de contact — jamais son nom (MET-18, NFR-05, §10). L'invariant « famille `intervenant` ⇔ intervenant renseigné » est **applicatif** : il franchit deux tables, un `CHECK` ne le peut pas ; la base garantit seulement qu'un identifiant présent n'est pas vide. `downgrade` : colonne, index et `CHECK` retirés — les intervenants désignés sont perdus avec eux —, types du Lot 2 supprimés seulement s'ils sont restés identiques au seed et référencés par rien, les survivants rebasculés en famille `autre` avant que le `CHECK` resserré ne soit reposé (leur famille d'origine est perdue, et le seed *create-only* ne la rend pas au prochain `upgrade` : elle se corrige dans l'admin). **Exercée sur PostgreSQL 18** (conteneur jetable, données représentatives posées avant) : `upgrade 0010` → données → `upgrade head`, douze types vérifiés avec leur famille et leur rôle, les deux `CHECK` éprouvés par insertion refusée (identifiant vide, famille inconnue), `downgrade 0010` avec un type `RM` renommé **et** référencé par un document (conservé, rebasculé en `autre`, `CHECK` resserré reposé sans échec), puis `upgrade head` de nouveau ; `seeds.seed` joué deux fois (idempotent) ; `alembic upgrade 0010:0011 --sql` (mode hors-ligne) vérifié ; `alembic check` sans dérive **hors les écarts documentés de `0001`** (identity `always`, trois index d'expression/GIN du JSON d'étude déclarés en SQL explicite) |
+| 2026-09-24 | `0013` (tête) | **Analyse du phasage technique** (cahier §5.6) : `analyses_phasage` (§4.14) — document PT source, état persisté (PHA-03), résultat d'extraction conservé, rapprochement des intervenants, écarts avec la transaction (PHA-04), contextes complémentaires (PHA-05), traçabilité des appels au fournisseur (PHA-07) — et `jetons_depot` (§4.15), le lien de dépôt à usage unique rattaché à une étude et à un membre (AUTH-09). L'invariant « une seule analyse **ouverte** par étude » est porté par l'index unique **partiel** `uq_analyses_phasage_ouverte` : les états terminaux en sortent, les analyses closes s'accumulant sans limite (§9.4). Les deux tables naissent vides : aucune donnée à reprendre. `downgrade` : index et tables supprimés — les liens de dépôt encore présents désignent des dépôts qui n'auront pas lieu, les analyses sont **perdues**, un retour à `0012` ramenant une base qui ne sait pas ce qu'est une analyse. **Exercée sur PostgreSQL 18** (conteneur jetable, données représentatives posées avant) : `upgrade 0012` → études, JSON, document PT → `upgrade head` → analyses (appliquée avec rapprochement, contexte et consommations ; en attente avec ses écarts) et jetons → `downgrade 0012` → `upgrade head`, études, JSON et documents intacts. Contraintes éprouvées par insertion refusée : seconde analyse **ouverte** sur la même étude (`uq_analyses_phasage_ouverte`), `etat` hors liste (`ck_analyses_phasage_etat`), `nonce_hash` en double ; une analyse `appliquee` supplémentaire acceptée sur la même étude ; `ON DELETE CASCADE` de `jetons_depot` et `ON DELETE SET NULL` de `analyses_phasage.document_id` vérifiés. `alembic check` sans dérive **hors les écarts documentés de `0001`** — identity `always` (qui couvre désormais les deux nouvelles tables) et les trois index d'expression/GIN du JSON d'étude |

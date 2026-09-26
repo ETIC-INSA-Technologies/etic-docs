@@ -1,0 +1,218 @@
+"""Analyse du phasage technique — page de dépôt (AUTH-09) et admin (ADM-06, cahier §5.6).
+
+Deux surfaces dans un seul routeur, parce qu'elles servent le même parcours :
+
+- **la page de dépôt** (`POST /phasage/depot`), authentifiée par le **seul jeton de dépôt**
+  (AUTH-09). Ni session admin, ni signature HubSpot : le lien est sa seule preuve, et il ne
+  donne accès à rien d'autre — pas de lecture d'étude, pas d'autre action ;
+- **l'admin** (le reste), gardée par `eticdocs.manage`, qui dispose des mêmes actions que la
+  carte (ADM-06). Les actions de la carte, elles, vivent dans `api/v1/carte.py` : leur garde
+  est la signature v3 et l'anti-rejeu, pas la session.
+
+**Chemins statiques pour les dépôts.** Les deux routes qui reçoivent un fichier ont un chemin
+sans paramètre (`/phasage`, `/phasage/depot`), l'étude voyageant dans le formulaire : le
+plafond de taille du corps est indexé par `(méthode, chemin)` exact (`main.py::ROUTES_IMPORT`),
+et un chemin paramétré retomberait au plafond du JSON d'administration — 1 Mo, soit moins
+qu'un phasage courant, ce qui est précisément ce que §4.5 cherche à éviter.
+
+Toutes les routes rendent la **même** forme (`AnalyseOut`, `EtatPhasageOut`) : un écran qui
+sait afficher l'état après un dépôt sait l'afficher après une revérification.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Body, File, Form, Path, Request, UploadFile
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.auth import depot_phasage
+from app.auth.deps import Gestion, Principal
+from app.core.db import SessionDb
+from app.schemas.phasage import (
+    AnalyseOut,
+    ContexteIn,
+    EtatPhasageOut,
+    analyse_out,
+)
+from app.services import analyse_phasage, etat_phasage
+
+router = APIRouter(prefix="/phasage", tags=["phasage"])
+
+IdEtude = Annotated[int, Path(ge=1, description="Identifiant de l'étude.")]
+
+
+@router.post("/depot", summary="Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)")
+async def deposer_depuis_lien(
+    db: SessionDb,
+    request: Request,
+    taches: BackgroundTasks,
+    jeton: Annotated[str, Form(description="Jeton du lien de dépôt, à usage unique.")],
+    fichier: Annotated[UploadFile, File(description="Phasage technique, au format PDF.")],
+) -> AnalyseOut:
+    """Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
+
+    Le jeton est **réclamé d'abord** : il fixe l'étude et le membre, et il est consommé avant
+    que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé, altéré ou présenté pour
+    une autre étude reçoit `401` (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
+
+    Le lien est consommé même si le dépôt échoue ensuite (fichier refusé, HubSpot
+    indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
+    redemande un depuis la carte.
+
+    Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
+    (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
+    `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
+    ceux de MET-10 portés par l'import (`502` HubSpot, `409 etude_incoherente`).
+    """
+    autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
+    return await _deposer(
+        db,
+        request=request,
+        taches=taches,
+        etude_id=autorisation.etude_id,
+        fichier=fichier,
+        principal=autorisation.principal,
+    )
+
+
+@router.post("", summary="Dépose un phasage depuis l'admin (PHA-01, ADM-06)")
+async def deposer_depuis_admin(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    taches: BackgroundTasks,
+    fichier: Annotated[UploadFile, File(description="Phasage technique, au format PDF.")],
+    etude_id: Annotated[int, Form(ge=1, description="Étude qui reçoit le phasage.")],
+    reprise: Annotated[
+        bool,
+        Form(description="Abandonne l'analyse ouverte et en commence une nouvelle (PHA-05)."),
+    ] = False,
+) -> AnalyseOut:
+    """Même dépôt que depuis la page, pour un `eticdocs.manage` qui agit depuis l'admin.
+
+    `reprise` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur une étude qui a
+    déjà une analyse ouverte est refusé (`409 analyse_deja_ouverte`) ; avec elle, l'analyse
+    ouverte est abandonnée et la nouvelle commence, dans la même transaction.
+    """
+    return await _deposer(
+        db,
+        request=request,
+        taches=taches,
+        etude_id=etude_id,
+        fichier=fichier,
+        principal=principal,
+        reprise=reprise,
+    )
+
+
+async def _deposer(
+    db: Session,
+    *,
+    request: Request,
+    taches: BackgroundTasks,
+    etude_id: int,
+    fichier: UploadFile,
+    principal: Principal,
+    reprise: bool = False,
+) -> AnalyseOut:
+    """Dépôt commun aux deux surfaces : lire le fichier, déposer, lancer l'analyse.
+
+    Le contenu est lu **en mémoire** : PHA-01 borne sa taille, et le contrôler avant le dépôt
+    suppose de l'avoir lu. La tâche de fond n'est ajoutée qu'une fois le dépôt réussi et la
+    transaction validée — une analyse `en_cours` désigne toujours une tâche qui existe.
+    """
+    contenu = await fichier.read()
+    ligne = await analyse_phasage.deposer(
+        db,
+        etude_id=etude_id,
+        nom_fichier=fichier.filename,
+        contenu=contenu,
+        principal=principal,
+        reprise=reprise,
+        request=request,
+    )
+    await run_in_threadpool(db.commit)
+    await run_in_threadpool(db.refresh, ligne)
+    taches.add_task(analyse_phasage.traiter, ligne.id)
+    return await run_in_threadpool(analyse_out, ligne)
+
+
+@router.get("/{etude_id}", summary="État de l'analyse de phasage d'une étude (PHA-03, ADM-06)")
+async def etat(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtatPhasageOut:
+    """État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
+
+    `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
+    une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
+    l'état `prete`, jamais à chaque consultation.
+    """
+    return await etat_phasage.etat(db, etude_id=etude_id)
+
+
+@router.post("/{etude_id}/reverifier", summary="Revérifie une analyse sans appeler l'IA (PHA-05)")
+async def reverifier(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude
+) -> AnalyseOut:
+    """Recontrôle la cohérence du **résultat conservé** après correction de HubSpot (PHA-05).
+
+    Aucun appel au fournisseur d'IA : le travail déjà fait est re-jugé, pas refait. La
+    resynchronisation préalable suit MET-10 (`502` HubSpot, `409 etude_incoherente`).
+    """
+    ligne = await analyse_phasage.reverifier(
+        db, etude_id=etude_id, principal=principal, request=request
+    )
+    return await etat_phasage.analyse_servie(db, ligne)
+
+
+@router.post("/{etude_id}/completer", summary="Relance l'analyse avec un contexte (PHA-05)")
+async def completer(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    taches: BackgroundTasks,
+    etude_id: IdEtude,
+    corps: Annotated[ContexteIn, Body()],
+) -> AnalyseOut:
+    """Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
+
+    Le contexte est limité à 1000 caractères : au-delà, `422` sur le champ `contexte`, avant
+    tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
+    """
+    ligne = await analyse_phasage.completer(
+        db, etude_id=etude_id, contexte=corps.contexte, principal=principal, request=request
+    )
+    await run_in_threadpool(db.commit)
+    await run_in_threadpool(db.refresh, ligne)
+    taches.add_task(analyse_phasage.traiter, ligne.id, contexte=corps.contexte)
+    return await run_in_threadpool(analyse_out, ligne)
+
+
+@router.post("/{etude_id}/appliquer", summary="Applique une analyse prête au JSON (PHA-06)")
+async def appliquer(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude
+) -> AnalyseOut:
+    """Écrit les blocs de provenance phasage du JSON d'étude — **c'est la confirmation**.
+
+    Refusée (`409 analyse_non_prete`) si l'analyse n'est pas `prete`, ou si un écart est
+    apparu depuis : l'analyse retourne alors `en_attente` et rien n'est écrit. La
+    resynchronisation préalable suit MET-10.
+    """
+    ligne, _ = await analyse_phasage.appliquer(
+        db, etude_id=etude_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(analyse_out, ligne)
+
+
+@router.post("/{etude_id}/abandonner", summary="Abandonne l'analyse ouverte (PHA-03)")
+async def abandonner(
+    db: SessionDb, principal: Gestion, request: Request, etude_id: IdEtude
+) -> AnalyseOut:
+    """Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une.
+
+    Le résultat et le document sont conservés pour la traçabilité (§9.4, PHA-07).
+    """
+    ligne = await analyse_phasage.abandonner(
+        db, etude_id=etude_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(analyse_out, ligne)

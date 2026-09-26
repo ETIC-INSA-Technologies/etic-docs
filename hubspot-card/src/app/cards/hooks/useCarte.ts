@@ -7,7 +7,6 @@
  * quel, et tout ce que les sections affichent en est dérivé.
  */
 
-import { logger } from '@hubspot/ui-extensions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -15,11 +14,11 @@ import {
   chargerContexte,
   corriger,
   creerEtude,
+  normaliserErreur,
   resynchroniser,
 } from '../api/client.ts';
 import {
   CODE_ACCOUNT_LINK_REQUIRED,
-  CODE_REPONSE_ILLISIBLE,
   type ContexteCarte,
   type CorrectionCarte,
   type DocumentCarte,
@@ -85,32 +84,16 @@ export interface EtatCarte {
    */
   urlLiage: string | null;
   recharger: () => void;
+  /**
+   * Relit le contexte **sans masquer la carte**, contrairement à `recharger` : une écriture
+   * faite ailleurs dans la carte (l'application d'un phasage, qui réécrit le JSON d'étude et
+   * donc les JEH de HUB-03) doit rafraîchir ce qui est affiché, pas le faire disparaître.
+   */
+  rafraichirContexte: () => void;
   lancerResynchronisation: () => void;
   lancerCreation: () => void;
   lancerCorrection: () => void;
   finaliserLiaison: () => void;
-}
-
-/**
- * Toute défaillance devient une `ErreurApi` : la carte n'affiche jamais d'erreur brute (NFR-06).
- * Une exception qui n'en est pas une est un défaut de la carte : sa cause va au `logger`, jamais
- * à l'écran.
- */
-function normaliser(cause: unknown): ErreurApi {
-  if (cause instanceof ErreurApi) {
-    return cause;
-  }
-  logger.error(
-    `[ETIC Docs] erreur inattendue de la carte : ${
-      cause instanceof Error ? cause.message : String(cause)
-    }`,
-  );
-  return new ErreurApi(
-    0,
-    CODE_REPONSE_ILLISIBLE,
-    'Erreur inattendue de la carte.',
-    null,
-  );
 }
 
 export function useCarte(hubspotDealId: string): EtatCarte {
@@ -157,7 +140,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
           return;
         }
         setContexte(null);
-        setErreur(normaliser(cause));
+        setErreur(normaliserErreur(cause));
         setStatut('erreur');
       }
     })();
@@ -198,7 +181,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       } catch (cause) {
         // L'échec d'une resynchronisation n'efface pas ce qui est déjà affiché : la carte reste
         // lisible et signale l'incident au-dessus des sections (NFR-06, MET-14, MET-15).
-        setErreurResynchronisation(normaliser(cause));
+        setErreurResynchronisation(normaliserErreur(cause));
       } finally {
         setResynchronisationEnCours(false);
       }
@@ -221,7 +204,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       try {
         setContexte(await creerEtude(hubspotDealId));
       } catch (cause) {
-        setErreurCreation(normaliser(cause));
+        setErreurCreation(normaliserErreur(cause));
         relancerChargement();
       } finally {
         setCreationEnCours(false);
@@ -245,7 +228,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
       try {
         setContexte(await corriger(hubspotDealId));
       } catch (cause) {
-        setErreurCorrection(normaliser(cause));
+        setErreurCorrection(normaliserErreur(cause));
       } finally {
         setCorrectionEnCours(false);
       }
@@ -331,6 +314,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     // l'écran qui l'a reçu.
     urlLiage: liageRequis && typeof urlLiage === 'string' ? urlLiage : null,
     recharger,
+    rafraichirContexte: relancerChargement,
     lancerResynchronisation,
     lancerCreation,
     lancerCorrection,

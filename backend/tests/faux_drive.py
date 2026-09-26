@@ -43,6 +43,8 @@ class FauxServiceDrive:
     def __init__(self) -> None:
         self.dossiers: dict[tuple[str, str], str] = {}
         self.fichiers: list[dict[str, Any]] = []
+        #: Contenu des fichiers, par identifiant — `files().get_media` le ressert.
+        self.contenus: dict[str, bytes] = {}
         self.appels: list[tuple[str, dict[str, Any]]] = []
         #: Exception levée par le prochain appel — simule une panne Drive (NFR-06).
         self.erreur: BaseException | None = None
@@ -77,9 +79,11 @@ class FauxServiceDrive:
         parents: tuple[str, ...],
         mime_type: str = "application/vnd.google-apps.document",
         corbeille: bool = False,
+        contenu: bytes = b"",
     ) -> str:
         """Dépose un fichier « existant » (déposé par un membre, hors ETIC Docs)."""
         identifiant = self._identifiant("fichier")
+        self.contenus[identifiant] = contenu
         self.fichiers.append(
             {
                 "id": identifiant,
@@ -102,6 +106,14 @@ class FauxServiceDrive:
     def deposer_template(self, nom: str, *, racine: str, **options: Any) -> str:
         """Template déposé par un membre dans `<racine>/Templates` (ADM-03, INT-03)."""
         return self.ajouter_fichier(nom, parents=(self.dossier(racine, "Templates"),), **options)
+
+
+def _contenu_televerse(media: Any) -> bytes:
+    """Octets portés par un `MediaIoBaseUpload`, ou `b""` — la vraie API les lirait de même."""
+    if media is None:
+        return b""
+    taille = media.size()
+    return bytes(media.getbytes(0, taille) or b"") if taille else b""
 
 
 def _reessayable(erreur: BaseException) -> bool:
@@ -194,7 +206,18 @@ class _FauxFichiers:
             "parents": list(parents),
         }
         self._service.fichiers.append(fichier)
+        # Contenu conservé pour `get_media` : c'est ce qui permet d'exercer la relecture du
+        # phasage déjà déposé (PHA-05, « compléter ») sans inventer un second Drive.
+        self._service.contenus[identifiant] = _contenu_televerse(kw.get("media_body"))
         return _Requete(self._service, fichier)
+
+    def get_media(self, **kw: Any) -> _Requete:
+        """Contenu brut d'un fichier ; `404` s'il est inconnu du Drive."""
+        self._service.appels.append(("get_media", kw))
+        contenu = self._service.contenus.get(str(kw.get("fileId")))
+        if contenu is None:
+            return _Requete(self._service, None, erreur=erreur_http(404))
+        return _Requete(self._service, contenu)
 
     def update(self, **kw: Any) -> _Requete:
         """Renommage d'un dossier : seul usage de `files().update` par le client."""

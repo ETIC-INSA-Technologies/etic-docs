@@ -242,7 +242,9 @@ def configure_logging(niveau: str) -> None:
     # httpx en INFO ecrit l'URL de chaque appel sortant, dont la recherche d'annuaire par e-mail
     # (`search=<email>`). Le formatter en masquerait les valeurs ; ces lignes n'apportent rien que
     # le log d'erreur d'integration (`service=…`) ne dise deja.
-    for nom in ("httpx", "httpcore"):
+    # `httpx2` / `httpcore2` : meme bruit, autre paquet — c'est le transport du SDK Anthropic
+    # (INT-08), qui ecrirait sinon une ligne INFO par appel d'analyse de phasage.
+    for nom in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(nom).setLevel(logging.WARNING)
 
 

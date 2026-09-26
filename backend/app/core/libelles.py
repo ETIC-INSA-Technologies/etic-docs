@@ -106,6 +106,29 @@ CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: États d'une analyse de phasage technique (PHA-03), tels que la carte et l'admin les affichent.
+ETATS_ANALYSE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "en_cours": "Analyse en cours",
+        "incomplete": "Informations manquantes",
+        "en_attente": "En attente de correction",
+        "prete": "Prête à appliquer",
+        "appliquee": "Appliquée",
+        "abandonnee": "Abandonnée",
+        "echouee": "Échouée",
+    }
+)
+
+#: Écarts entre un résultat d'analyse et la transaction, avant toute application (PHA-04).
+ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "intervenant_introuvable": "Intervenants sans contact correspondant",
+        "intervenant_ambigu": "Intervenants correspondant à plusieurs contacts",
+        "total_jeh": "Nombre total de JEH",
+        "prix_total": "Prix total",
+    }
+)
+
 #: Vocabulaire d'action du journal d'audit (`DATABASE.md` §4.7,
 #: `services/audit.py::ACTIONS_CONNUES`).
 ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
@@ -122,6 +145,12 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "etude.rattachement": "Rattachement à une transaction",
         "incoherence.detection": "Incohérence détectée",
         "incoherence.levee": "Incohérence levée",
+        "phasage.depot": "Dépôt d'un phasage technique",
+        "phasage.analyse": "Analyse du phasage",
+        "phasage.contexte": "Contexte complémentaire de phasage",
+        "phasage.reverification": "Revérification d'une analyse",
+        "phasage.application": "Application d'une analyse",
+        "phasage.abandon": "Abandon d'une analyse",
     }
 )
 

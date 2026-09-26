@@ -69,6 +69,11 @@ REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     "/api/v1/auth/login": RegleDebit(par_ip=30, par_chemin=300),
     "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120),
     "/api/v1/incoherences/verifier": RegleDebit(par_ip=5, par_chemin=10),
+    # Page de dépôt du phasage (AUTH-09) : la seule route **anonyme** hors `/auth/login`, et
+    # la seule qui reçoive un fichier sans session ni signature. Un jeton invalide ne coûte
+    # qu'une vérification de signature, mais rien n'empêcherait d'en essayer en rafale : le
+    # plafond par IP borne cette tentative, le plafond global borne le trafic de la page.
+    "/api/v1/phasage/depot": RegleDebit(par_ip=10, par_chemin=60),
 }
 
 # Au-delà, une source fait tourner sa clé (IP falsifiée) : la table par IP repart de zéro plutôt

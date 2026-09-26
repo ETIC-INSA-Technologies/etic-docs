@@ -1,0 +1,246 @@
+"""Schémas de l'analyse du phasage technique — ce que la carte et l'admin lisent (§5.6).
+
+Un principe traverse ce module : **rien d'affichable n'est laissé à l'écran à reconstituer**.
+Chaque code machine (`etat`, `ecart`) voyage avec son libellé, pris dans `core/libelles.py` —
+même règle que les statuts de document et les natures d'incohérence. Un écran qui traduirait
+lui-même finirait par dire autre chose que l'autre (`test_libelles.py`).
+
+Second principe : l'aperçu de l'admin (PHA-06) **est** le JSON d'étude tel qu'il serait écrit,
+pas une seconde représentation du résultat. `ApercuOut.json_etude` porte le modèle courant du
+schéma versionné — le même type que `EtudeJsonOut.payload` —, si bien qu'un changement du JSON
+d'étude apparaît comme une erreur de compilation côté front, et non comme un `undefined` au
+runtime. La carte, elle, n'affiche que les blocs de provenance phasage et reçoit un aperçu à sa
+mesure (`schemas/carte.py`, `ApercuCarteOut`) : tout le reste du payload lui serait servi pour
+rien. L'état de l'analyse, lui, ne diverge pas — `AnalyseBaseOut` le déclare une fois et
+`champs_analyse` le remplit une fois, pour les deux surfaces.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core import libelles
+from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
+from app.models import AnalysePhasage
+from app.schemas.etude_json import EtudeJsonV2
+
+
+class ManqueOut(BaseModel):
+    """Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
+
+    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
+    s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+    """
+
+    champ: str
+    raison: str
+
+
+class EcartOut(BaseModel):
+    """Un écart entre le résultat et la transaction HubSpot (PHA-04).
+
+    `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
+    `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
+    comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+    """
+
+    ecart: str
+    ecart_libelle: str
+    valeurs: dict[str, Any] = Field(default_factory=dict)
+
+
+class ErreurAnalyseOut(BaseModel):
+    """Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06)."""
+
+    code: str
+    message: str
+
+
+class ContexteOut(BaseModel):
+    """Un contexte complémentaire déjà pris en compte (PHA-05, PHA-07).
+
+    Le texte est rendu : il a été écrit par un utilisateur pour être relu, et l'écran doit
+    pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
+    """
+
+    texte: str
+    ajoute_le: datetime | None = None
+
+
+class IntervenantApercuOut(BaseModel):
+    """Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
+
+    Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
+    que l'utilisateur vérifie le rapprochement avant de confirmer.
+    """
+
+    hubspot_contact_id: str
+    nom_document: str
+
+
+class ApercuOut(BaseModel):
+    """L'aperçu d'une analyse `prete` (PHA-06) — exactement ce qui serait écrit.
+
+    `json_etude` est le payload complet, champs calculés compris : l'écran y lit la synthèse,
+    les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
+    totaux. Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+    """
+
+    json_etude: EtudeJsonV2
+    intervenants: list[IntervenantApercuOut] = Field(default_factory=list)
+
+
+class AnalyseBaseOut(BaseModel):
+    """État d'une analyse de phasage, **hors aperçu** (PHA-03).
+
+    Déclaré à part parce que deux surfaces le servent avec le même contenu : l'admin et la page
+    de dépôt (`AnalyseOut`), la carte (`carte.py`, `AnalyseCarteOut`). Seul l'aperçu diffère —
+    le payload complet d'un côté, les blocs de provenance phasage de l'autre. Un champ d'état
+    ajouté ici l'est pour les deux, et ne peut pas diverger.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    etude_id: int
+    etat: str
+    etat_libelle: str
+    #: Nom du PDF analysé, tel qu'il a été déposé.
+    fichier: str
+    #: Manques du document **et** ceux que l'application impose (PHA-02, MET-06).
+    manques: list[ManqueOut] = Field(default_factory=list)
+    #: Écarts avec la transaction ; vide hors de l'état `en_attente`.
+    ecarts: list[EcartOut] = Field(default_factory=list)
+    #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
+    erreur: ErreurAnalyseOut | None = None
+    contextes: list[ContexteOut] = Field(default_factory=list)
+    #: Traçabilité des appels au fournisseur (PHA-07) ; `modele` est celui du dernier appel.
+    modele: str | None = None
+    nb_appels_ia: int = 0
+    applique_le: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AnalyseOut(AnalyseBaseOut):
+    """État d'une analyse, tel que l'admin et la page de dépôt l'affichent (PHA-03, ADM-06).
+
+    C'est la forme servie par toutes les routes de phasage de ces deux surfaces — dépôt, suivi,
+    sortie d'attente, application : un écran qui l'applique une fois l'applique partout, et une
+    action rend l'état qui en résulte sans second aller-retour.
+
+    `apercu` n'est renseigné que dans l'état `prete` : ailleurs, il n'y a rien à montrer
+    puisqu'il n'y a rien à appliquer.
+    """
+
+    apercu: ApercuOut | None = None
+
+
+class EtatPhasageOut(BaseModel):
+    """Ce qu'une étude a comme analyse — ou rien (PHA-03, ADM-06 ; la carte a sa forme, cf.
+    `carte.py`, `EtatPhasageCarteOut`).
+
+    `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
+    cas de départ, et l'écran y affiche une invitation à déposer, pas un message d'échec.
+    """
+
+    analyse: AnalyseOut | None = None
+    #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
+    phasage_attendu: bool = True
+    #: Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre.
+    depot_possible: bool = True
+
+
+class LienDepotOut(BaseModel):
+    """Le lien de dépôt rendu à la carte (AUTH-09) : à usage unique et de courte durée."""
+
+    url: str
+    expire_le: datetime
+
+
+class ContexteIn(BaseModel):
+    """Contexte complémentaire de PHA-05 — 1000 caractères au plus.
+
+    Borné ici **et** par le service : le schéma refuse la saisie au bord (`422`), le service
+    refuse la chaîne vide après nettoyage, et l'abstraction du fournisseur borne une dernière
+    fois — un appel sortant ne peut pas dépasser la limite, quel que soit le chemin.
+    """
+
+    contexte: Annotated[str, Field(min_length=1, max_length=TAILLE_MAX_CONTEXTE)]
+
+
+def _manques_out(analyse: AnalysePhasage) -> list[ManqueOut]:
+    """Manques d'une analyse : ceux du document, puis ceux que l'application impose.
+
+    Import local : le service d'analyse importe les schémas de l'API pour ses réponses, et
+    l'inverse au niveau du module ferait un cycle.
+    """
+    from app.services import analyse_phasage, phasage_resultat
+
+    extraction = analyse_phasage.resultat_valide(analyse)
+    if extraction is None:
+        return []
+    return [
+        ManqueOut(champ=manque.champ, raison=manque.raison)
+        for manque in phasage_resultat.manques(extraction)
+    ]
+
+
+def analyse_out(analyse: AnalysePhasage, apercu: ApercuOut | None = None) -> AnalyseOut:
+    """`AnalyseOut` d'une ligne d'analyse, pour l'admin et la page de dépôt (PHA-03)."""
+    return AnalyseOut(**champs_analyse(analyse), apercu=apercu)
+
+
+def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
+    """Champs d'état d'une analyse — point unique de mise en forme (PHA-03).
+
+    Toutes les routes passent par ici, carte comprise (`carte.analyse_carte_out`) : l'état
+    affiché par la carte et celui affiché par l'admin ne peuvent pas diverger, et un champ
+    ajouté l'est pour les deux.
+    """
+    return {
+        "id": analyse.id,
+        "etude_id": analyse.etude_id,
+        "etat": analyse.etat,
+        "etat_libelle": libelles.libelle(libelles.ETATS_ANALYSE, analyse.etat),
+        "fichier": analyse.nom_fichier,
+        "manques": _manques_out(analyse),
+        "ecarts": [_ecart_out(ecart) for ecart in analyse.ecarts or []],
+        "erreur": ErreurAnalyseOut.model_validate(analyse.erreur) if analyse.erreur else None,
+        "contextes": [_contexte_out(contexte) for contexte in analyse.contextes or []],
+        "modele": analyse.modele,
+        "nb_appels_ia": analyse.nb_appels_ia,
+        "applique_le": analyse.applique_le,
+        "created_at": analyse.created_at,
+        "updated_at": analyse.updated_at,
+    }
+
+
+def _ecart_out(brut: Any) -> EcartOut:
+    code = str(brut.get("ecart", "")) if isinstance(brut, dict) else str(brut)
+    valeurs = brut.get("valeurs") if isinstance(brut, dict) else None
+    return EcartOut(
+        ecart=code,
+        ecart_libelle=libelles.libelle(libelles.ECARTS_PHASAGE, code),
+        valeurs=valeurs if isinstance(valeurs, dict) else {},
+    )
+
+
+def _contexte_out(brut: Any) -> ContexteOut:
+    if not isinstance(brut, dict):  # pragma: no cover - ligne écrite hors API
+        return ContexteOut(texte=str(brut))
+    return ContexteOut(texte=str(brut.get("texte", "")), ajoute_le=brut.get("ajoute_le"))
+
+
+def apercu_out(modele: EtudeJsonV2, intervenants: dict[str, str]) -> ApercuOut:
+    """Aperçu servi à l'écran, à partir du payload projeté et des noms rapprochés (PHA-06)."""
+    return ApercuOut(
+        json_etude=modele,
+        intervenants=[
+            IntervenantApercuOut(hubspot_contact_id=contact_id, nom_document=nom)
+            for contact_id, nom in intervenants.items()
+        ],
+    )

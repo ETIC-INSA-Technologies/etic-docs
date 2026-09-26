@@ -77,6 +77,17 @@ ACTION_ETUDE_RATTACHEMENT: Final[str] = "etude.rattachement"
 ACTION_INCOHERENCE_DETECTION: Final[str] = "incoherence.detection"
 ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
 
+#: Cycle de vie d'une analyse de phasage technique (PHA-07) : dépôt du PDF, appel au
+#: fournisseur d'IA, contexte complémentaire rédigé par l'utilisateur, revérification sans
+#: appel, application confirmée et abandon. Chacune est une action qui a **eu lieu** — un
+#: dépôt refusé reste un log applicatif, comme partout ailleurs.
+ACTION_PHASAGE_DEPOT: Final[str] = "phasage.depot"
+ACTION_PHASAGE_ANALYSE: Final[str] = "phasage.analyse"
+ACTION_PHASAGE_CONTEXTE: Final[str] = "phasage.contexte"
+ACTION_PHASAGE_REVERIFICATION: Final[str] = "phasage.reverification"
+ACTION_PHASAGE_APPLICATION: Final[str] = "phasage.application"
+ACTION_PHASAGE_ABANDON: Final[str] = "phasage.abandon"
+
 #: Extension du vocabulaire (`DATABASE.md` §4.7 se termine par « … » : la liste est ouverte).
 #: NFR-04 n'exige pas d'auditer les paramètres, mais un paramètre applicatif modifié change
 #: le comportement du système : ne pas savoir qui l'a changé serait un angle mort.
@@ -95,6 +106,12 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_ETUDE_RATTACHEMENT,
     ACTION_INCOHERENCE_DETECTION,
     ACTION_INCOHERENCE_LEVEE,
+    ACTION_PHASAGE_DEPOT,
+    ACTION_PHASAGE_ANALYSE,
+    ACTION_PHASAGE_CONTEXTE,
+    ACTION_PHASAGE_REVERIFICATION,
+    ACTION_PHASAGE_APPLICATION,
+    ACTION_PHASAGE_ABANDON,
 )
 
 #: Types de cible usuels (`DATABASE.md` §4.7). Liste ouverte, non contraignante.
@@ -104,6 +121,8 @@ CIBLE_TYPE_DOCUMENT: Final[str] = "type_document"
 CIBLE_LIAISON_COMPTE: Final[str] = "liaison_compte"
 CIBLE_PARAMETRE: Final[str] = "parametre"
 CIBLE_INCOHERENCE: Final[str] = "incoherence"
+#: Analyse de phasage technique (§5.6) — cible des actions `phasage.*`.
+CIBLE_ANALYSE_PHASAGE: Final[str] = "analyse_phasage"
 
 ACTEUR_MEMBRE: Final[str] = "membre"
 ACTEUR_SYSTEME: Final[str] = "systeme"

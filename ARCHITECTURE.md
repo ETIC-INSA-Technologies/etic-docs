@@ -56,7 +56,11 @@ phasage (PHA-06) et les taux de rétribution de la génération de la PC (GEN-08
 | `services/documents.py` — import (ADM-02) | **Réel + testé** — statut à l'import par défaut lu dans un **paramètre** ; choix obligatoire au Lot 2 (cahier §8.2) |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
 | `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation, vérification de l'existence de toutes les transactions ; aucune correction dans ETIC Docs |
-| Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran |
+| `integrations/ia/` — abstraction fournisseur d'IA (INT-08, INT-09) | **Réelle + testée** — `claude.py` (SDK Anthropic, sortie structurée) et `factice.py`, le double sans réseau sur lequel tourne la suite |
+| `services/phasage_resultat.py` — rapprochement, blocs, écarts (PHA-04, PHA-06) | **Réel + testé** — module **pur** : ni base, ni appel sortant ; c'est lui qui décide ce qui est un écart et ce qui ne l'est pas |
+| `services/analyse_phasage.py` — machine à états de l'analyse (§5.6) | **Réel + testé** — dépôt (PHA-01), tâche de fond (PHA-02/03), cohérence bloquante (PHA-04), sortie de l'attente (PHA-05), application (PHA-06), traçabilité (PHA-07) |
+| `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton signé, à usage unique tranché par la base, rattaché à une étude et à un membre |
+| Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran. **Le phasage (§5.6) est livré côté backend uniquement** : les écrans d'admin et de carte, et la page de dépôt, restent à écrire |
 
 ### 1.1 Convention de marquage
 
@@ -132,7 +136,9 @@ Séquence obligatoire de toute mutation sensible :
 
 Python **3.12+**, FastAPI, Pydantic v2 + `pydantic-settings`, SQLAlchemy 2.x
 (`Mapped`/`mapped_column`), Alembic, `psycopg` v3, `httpx`, `tenacity`, `itsdangerous`,
-`google-api-python-client` + `google-auth`, `python-multipart`.
+`google-api-python-client` + `google-auth`, `python-multipart`, `anthropic` (SDK officiel du
+fournisseur d'IA, INT-08 — il embarque son propre client HTTP, `httpx2`, distinct du `httpx` des
+autres intégrations).
 Dev : `pytest`, `pytest-xdist`, `respx`, `ruff` (lint **et** format, ligne à **100**), `pip-audit`.
 
 Nommage du code en **français** quand il porte du vocabulaire métier (`etude`, `numero`,
@@ -656,13 +662,23 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
+| `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, contexte complémentaire, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
+| `integrations/ia/prompt.py` | Consignes données au modèle — le seul endroit où se joue l'anti-invention (PHA-02). Relu comme du code. | PHA-02 |
+| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, timeout de 120 s propre à l'analyse, retries du SDK (`EXTERNAL_MAX_RETRIES`), journal du modèle et de la consommation de jetons. | INT-08, INT-09, PHA-07 |
+| `integrations/ia/factice.py` | Implémentation factice à réponses programmées, sans réseau — la suite de tests tourne dessus. | INT-08 |
 
 Les scopes HubSpot demandés sont **de lecture seule** et listés dans `INTEGRATIONS.md` (INT-02) ;
 le compte de service Google n'a accès qu'au Drive partagé « ETIC Docs » (INT-05, NFR-03).
 
-Le Lot 2 ajoutera à cette couche l'abstraction « fournisseur d'IA » et son implémentation Claude
-(API Anthropic, cahier §6.6, INT-08, INT-09), ainsi que les appels aux API Google Docs et Slides de
-la génération (INT-05) ; leurs modules seront listés ici à leur livraison.
+L'abstraction « fournisseur d'IA » (cahier §6.6) est livrée ; **aucun appel à Anthropic n'est fait
+hors de `integrations/ia/claude.py`**, et rien d'autre que le PDF du phasage, le contexte
+complémentaire et le résultat précédent n'y entre (INT-09, NFR-05). Le Lot 2 ajoutera encore à
+cette couche les appels aux API Google Docs et Slides de la génération (INT-05) ; leurs modules
+seront listés ici à leur livraison.
+
+Le SDK Anthropic n'utilise pas `httpx` mais `httpx2` : le filet `respx` du `conftest`, qui garantit
+qu'aucun test ne sort sur le réseau, **ne le couvre pas**. La simulation se fait donc au niveau du
+client du SDK (`FournisseurIAClaude._client`), comme celle de Drive au niveau de son `service`.
 
 ---
 
@@ -693,11 +709,19 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |
+| `POST /api/v1/phasage` (multipart : `fichier`, `etude_id`, `reprise`) · `GET /api/v1/phasage/{etude_id}` · `POST /api/v1/phasage/{etude_id}/reverifier` · `…/completer` (corps `{contexte}`) · `…/appliquer` · `…/abandonner` | `manage` | ADM-06, PHA-01 à PHA-07 |
+| `POST /api/v1/phasage/depot` (multipart : `fichier`, `jeton`) | **jeton de dépôt seul** — ni session, ni signature | AUTH-09 — page de dépôt ; le jeton fixe l'étude et le membre, et n'ouvre rien d'autre |
+| `GET /api/v1/carte/phasage?hubspot_deal_id=` | signature HubSpot + `read` | HUB-07 — un `read` voit l'état sans aucune action |
+| `POST /api/v1/carte/phasage/lien-depot` · `…/reverifier` · `…/completer` · `…/appliquer` · `…/abandonner` | signature HubSpot + `write` | AUTH-09, HUB-07, PHA-05, PHA-06 |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
 Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413 ;
-1 Mo, 25 Mo sur le seul `POST /api/v1/documents`), limitation de débit (429, §3.3),
+1 Mo, 25 Mo sur les seuls `POST /api/v1/documents`, `POST /api/v1/phasage` et
+`POST /api/v1/phasage/depot` — un phasage technique dépasse couramment le mégaoctet, ce qui
+est précisément pourquoi il ne passe pas par `hubspot.fetch()`, §4.5 ; les deux routes de dépôt
+ont donc un chemin **statique**, l'étude voyageant dans le formulaire, ces plafonds étant
+indexés par `(méthode, chemin)` exact), limitation de débit (429, §3.3),
 `CorrelationIdMiddleware`,
 `SessionMiddleware`, CORS **restreint** aux origines du front, en-têtes de sécurité
 (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
@@ -810,7 +834,9 @@ MET-06/07 (validation et recalcul du JSON), DATA-03 (transitions de statut), AUT
 (401 sans session, 403 en `read` sur toute route de l'admin), AUTH-03 (signature altérée → 401, valide → traitement),
 AUTH-04 (rapprochement à la première requête), NFR-04 (une entrée d'audit exacte par action),
 NFR-06 (service externe indisponible → état dégradé, aucune écriture partielle), INT-06 (abstraction
-signature avec l'implémentation factice), `/health`.
+signature avec l'implémentation factice), INT-08 (abstraction IA avec l'implémentation factice) et
+PHA-02 (extraction complète sans manque, extraction lacunaire sans valeur inventée, résultat hors
+schéma rejeté), `/health`.
 
 **Frontend** — `vitest` sur les utilitaires, hooks et composants — environnement `node` pour la
 logique pure (`*.test.ts`), `jsdom` pour les composants et les rares utilitaires qui lisent le

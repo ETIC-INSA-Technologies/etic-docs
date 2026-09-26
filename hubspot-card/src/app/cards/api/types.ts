@@ -217,3 +217,232 @@ export interface DocumentsCarte {
    */
   tronque: boolean;
 }
+
+// --------------------------------------------------------------------------------------------
+// Analyse du phasage technique (HUB-07, §5.6) — `GET /carte/phasage` et ses cinq actions.
+// --------------------------------------------------------------------------------------------
+
+/**
+ * États d'une analyse (PHA-03). Ce sont des **codes machine** : le texte affiché est toujours
+ * `etat_libelle`, rédigé par le serveur. Ces constantes ne servent qu'à brancher l'écran —
+ * quelle issue proposer, quand interroger de nouveau, quand un aperçu existe.
+ *
+ * `etat` est servi en `string` sans énumération dans l'OpenAPI : le déclarer en union de
+ * littéraux ici mentirait sur le contrat, et un état ajouté côté backend ne compilerait plus
+ * alors qu'il s'afficherait très bien avec son libellé.
+ */
+export const ETAT_ANALYSE_EN_COURS = 'en_cours';
+export const ETAT_ANALYSE_INCOMPLETE = 'incomplete';
+export const ETAT_ANALYSE_EN_ATTENTE = 'en_attente';
+export const ETAT_ANALYSE_PRETE = 'prete';
+export const ETAT_ANALYSE_APPLIQUEE = 'appliquee';
+export const ETAT_ANALYSE_ABANDONNEE = 'abandonnee';
+export const ETAT_ANALYSE_ECHOUEE = 'echouee';
+
+/**
+ * États dans lesquels l'analyse est **ouverte** : l'étude n'en accepte pas d'autre tant que
+ * celle-ci n'est pas fermée (PHA-03). Les trois autres sont terminaux.
+ */
+export const ETATS_ANALYSE_OUVERTS: readonly string[] = [
+  ETAT_ANALYSE_EN_COURS,
+  ETAT_ANALYSE_INCOMPLETE,
+  ETAT_ANALYSE_EN_ATTENTE,
+  ETAT_ANALYSE_PRETE,
+];
+
+/**
+ * Codes d'écart entre un résultat et la transaction (PHA-04). Comme les états, ce sont des
+ * codes machine : le texte affiché est `ecart_libelle`. La carte les lit pour savoir **comment
+ * mettre en forme** les deux valeurs comparées — des noms, un nombre de JEH, un montant.
+ */
+export const ECART_INTERVENANT_INTROUVABLE = 'intervenant_introuvable';
+export const ECART_INTERVENANT_AMBIGU = 'intervenant_ambigu';
+export const ECART_PRIX_TOTAL = 'prix_total';
+
+/**
+ * Code d'`AnalysePhasage.erreur` signalant que la confrontation à HubSpot **n'a pas pu avoir
+ * lieu** : l'analyse reste `en_attente` avec une liste d'écarts vide. Ce n'est surtout pas
+ * « aucun écart » — l'écran doit le dire, sinon l'utilisateur appliquerait un résultat que
+ * personne n'a contrôlé.
+ *
+ * Ce code vit dans le résultat de l'analyse, pas dans l'enveloppe d'erreur de l'API : il n'a
+ * donc rien à faire parmi les `CODE_…` ci-dessus, et n'a pas d'écran d'erreur.
+ */
+export const ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE = 'hubspot_indisponible';
+
+/** Longueur maximale du contexte complémentaire (PHA-05) ; au-delà, le serveur refuse (422). */
+export const TAILLE_MAX_CONTEXTE = 1000;
+
+/**
+ * Un champ que le document ne dit pas (`ManqueOut`, PHA-02). `champ` est un **chemin pointé**
+ * dans le résultat, index compris (`phases[0].intervenants[2].nb_jeh`) : il n'est jamais affiché
+ * tel quel, `phasage.ts` le traduit en langage métier. `raison` est rédigée par le serveur.
+ */
+export interface ManquePhasage {
+  champ: string;
+  raison: string;
+}
+
+/**
+ * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). `valeurs` porte les deux
+ * côtés de la comparaison sous les clés `etic_docs` et `hubspot`, comme les incohérences ;
+ * leur forme dépend de l'écart (liste de noms, nombre de JEH, montant), d'où le `Record`.
+ */
+export interface EcartPhasage {
+  ecart: string;
+  ecart_libelle: string;
+  valeurs?: Record<string, unknown>;
+}
+
+/** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */
+export interface ErreurAnalyse {
+  code: string;
+  message: string;
+}
+
+/** Un contexte complémentaire déjà pris en compte (`ContexteOut`, PHA-05) : relu, pas ressaisi. */
+export interface ContextePhasage {
+  texte: string;
+  /** `null` pour un contexte écrit avant que la date ne soit consignée. */
+  ajoute_le?: string | null;
+}
+
+/**
+ * Un intervenant rapproché dans l'aperçu (`IntervenantApercuOut`) : l'identifiant retenu et le
+ * nom **que le document écrit**. C'est ce couple qui permet de vérifier le rapprochement avant
+ * de confirmer ; le nom n'est jamais persisté (MET-18, NFR-05).
+ */
+export interface IntervenantApercu {
+  hubspot_contact_id: string;
+  nom_document: string;
+}
+
+/** Synthèse de l'étude telle que l'aperçu l'écrirait (`SyntheseCarteOut`, §5.4.1). */
+export interface SyntheseApercu {
+  description: string | null;
+  objectifs: string | null;
+  limites: string | null;
+}
+
+/**
+ * Répartition des JEH d'une phase (`IntervenantPhaseCarteOut`) : un contact, ses JEH sur cette
+ * phase — pas son total, qui est dans `TotauxApercu`.
+ */
+export interface IntervenantPhaseApercu {
+  hubspot_contact_id: string;
+  nb_jeh: number;
+}
+
+/** Une phase de l'aperçu (`PhaseCarteOut`) ; `prix_phase` est calculé par le serveur (MET-06). */
+export interface PhaseApercu {
+  numero: number;
+  titre: string;
+  description: string | null;
+  nb_jeh: number;
+  prix_jeh: number;
+  prix_phase: number;
+  date_debut: string | null;
+  date_fin: string | null;
+  /** Vide si le document ne nomme personne sur cette phase. */
+  intervenants: IntervenantPhaseApercu[];
+}
+
+/**
+ * Un livrable — et, à champs identiques, un **élément à fournir par le client**
+ * (`LivrableCarteOut` sert les deux listes). Le JSON d'étude les nomme séparément parce que
+ * leurs sémantiques s'opposent ; la carte les affiche sous deux titres distincts, avec la même
+ * mise en forme.
+ */
+export interface LivrableApercu {
+  nom: string;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  format: string | null;
+}
+
+/** JEH d'un intervenant, toutes phases confondues (`JehIntervenantCarteOut`, MET-06). */
+export interface JehIntervenantApercu {
+  hubspot_contact_id: string;
+  nb_jeh: number;
+}
+
+/**
+ * Totaux **calculés** de l'aperçu (`TotauxCarteOut`, MET-06) : aucune valeur du document n'y
+ * survit.
+ */
+export interface TotauxApercu {
+  prix_total: number;
+  nb_jeh_total: number;
+  jeh_par_intervenant: JehIntervenantApercu[];
+}
+
+/**
+ * Aperçu d'une analyse `prete` (`ApercuCarteOut`, PHA-06) : ce qui serait écrit, et pour qui.
+ *
+ * **Les blocs de provenance phasage, et eux seuls** — ceux que la confirmation remplace, plus
+ * les totaux qu'elle recalcule. Les autres blocs du JSON d'étude (`etude`, `transaction`,
+ * `dates`, `personnes`, `phasage`, `sync`) ne changent pas et ne sont pas servis à la carte :
+ * `hubspot.fetch` plafonne à 1 Mo par requête (§4.5), et l'aperçu d'un gros phasage n'a aucune
+ * raison d'y transporter des blocs que personne ne regarde. L'admin, lui, reçoit le payload
+ * entier (`ApercuOut.json_etude`) : son écran l'affiche entier.
+ */
+export interface ApercuPhasage {
+  synthese: SyntheseApercu;
+  phases: PhaseApercu[];
+  livrables: LivrableApercu[];
+  elements_client: LivrableApercu[];
+  totaux: TotauxApercu;
+  /** Le rapprochement : un nom lu dans le document, un contact HubSpot. */
+  intervenants: IntervenantApercu[];
+}
+
+/**
+ * État d'une analyse de phasage (`AnalyseCarteOut`, PHA-03) : forme rendue par **toutes** les
+ * routes de phasage de la carte, suivi comme actions. Un écran qui sait l'afficher après un dépôt sait l'afficher
+ * après une revérification.
+ */
+export interface AnalysePhasage {
+  id: number;
+  /** Étude ETIC Docs concernée : jamais affiché, journalisé pour recouper avec les logs serveur. */
+  etude_id: number;
+  /** Code de l'état (voir les constantes `ETAT_ANALYSE_…`) ; le texte affiché est `etat_libelle`. */
+  etat: string;
+  etat_libelle: string;
+  /** Nom du PDF analysé, tel qu'il a été déposé. */
+  fichier: string;
+  manques?: ManquePhasage[];
+  /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
+  ecarts?: EcartPhasage[];
+  erreur?: ErreurAnalyse | null;
+  contextes?: ContextePhasage[];
+  /** Modèle du dernier appel au fournisseur d'IA (PHA-07) ; `null` avant tout appel. */
+  modele?: string | null;
+  nb_appels_ia?: number;
+  applique_le?: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Renseigné **uniquement** dans l'état `prete` : ailleurs, il n'y a rien à appliquer. */
+  apercu?: ApercuPhasage | null;
+}
+
+/**
+ * Ce que l'étude a comme phasage (`EtatPhasageCarteOut`, HUB-07). `analyse: null` n'est pas une
+ * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage.
+ */
+export interface EtatPhasage {
+  analyse?: AnalysePhasage | null;
+  /** Faux pour une convention cadre : elle n'a pas de phases, donc pas de phasage (§5.6). */
+  phasage_attendu?: boolean;
+  /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
+  depot_possible?: boolean;
+}
+
+/**
+ * Lien de dépôt du phasage (`LienDepotOut`, AUTH-09) : **usage unique**, courte durée. Le PDF
+ * ne passe pas par la carte (`hubspot.fetch` plafonne à 1 Mo, §4.5) mais par cette page.
+ */
+export interface LienDepot {
+  url: string;
+  expire_le: string;
+}

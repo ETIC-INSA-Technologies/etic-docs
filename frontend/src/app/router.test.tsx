@@ -14,7 +14,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { routes } from "../router";
-import { ETUDE, JSON_ETUDE, MEMBRE_MANAGE, reponseJson } from "../test/rendu";
+import { ETAT_PHASAGE_VIDE, ETUDE, JSON_ETUDE, MEMBRE_MANAGE, reponseJson } from "../test/rendu";
 import type { Me } from "../types/api";
 
 /**
@@ -44,6 +44,9 @@ function simulerApi(me: Me | null) {
       // Lien profond de la carte HubSpot : une vraie étude, pour que la page
       // se rende jusqu'au bout plutôt que sur un simulacre de liste.
       if (url.endsWith("/etudes/42/json")) return Promise.resolve(reponseJson(JSON_ETUDE));
+      // L'onglet « Phasage technique » lit l'état de l'analyse : une étude sans
+      // analyse, ce qui n'est PAS une erreur (ADM-06).
+      if (url.includes("/api/v1/phasage")) return Promise.resolve(reponseJson(ETAT_PHASAGE_VIDE));
       if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
@@ -113,6 +116,18 @@ describe("arborescence de routes", () => {
     rendreA("/etudes/42");
 
     expect(await screen.findByRole("tab", { name: "Contenu de l'étude" })).toBeDefined();
+  });
+
+  it("sert la page de dépôt du phasage sans session, hors de l'admin (AUTH-09)", async () => {
+    const appels = simulerApi(null);
+    rendreA("/phasage/depot?jeton=jeton-signe");
+
+    // Ni redirection vers le SSO, ni navigation : le jeton du lien suffit.
+    expect(await screen.findByText("Dépôt du phasage technique")).toBeDefined();
+    expect(screen.queryByTestId("bouton-sso")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    // La session n'est même pas constatée : cette page n'en a pas.
+    expect(appels.some((url) => url.includes("/auth/me"))).toBe(false);
   });
 
   it("rend la page de profil à un read, sans navigation ni appel de données (AUTH-08)", async () => {

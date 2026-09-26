@@ -209,7 +209,7 @@ def transaction_hubspot(
     return bloc
 
 
-def _identifiants_par_role(contacts: Sequence[ContactAssocie]) -> dict[str, list[str]]:
+def identifiants_par_role(contacts: Sequence[ContactAssocie]) -> dict[str, list[str]]:
     """Identifiants de contact des intervenants et des clients, dans l'ordre des associations.
 
     Les libellés d'association sont traduits **exclusivement** par
@@ -249,7 +249,7 @@ def personnes_hubspot(
     resynchronisation ne doit pas l'effacer (critère d'acceptation de MET-09). Un intervenant
     que la transaction n'associe plus disparaît avec son taux : il n'est plus de l'étude.
     """
-    listes = _identifiants_par_role(contacts)
+    listes = identifiants_par_role(contacts)
     return {
         "intervenants": [
             {
@@ -337,13 +337,13 @@ def _identifiants(personnes: Any) -> set[str]:
     }
 
 
-def _controles_phasage_en_echec(
+def controles_phasage_en_echec(
     payload: Mapping[str, Any],
     proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
 ) -> dict[str, dict[str, Any]]:
-    """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs déjà appliqués au JSON,
-    avec la valeur de chaque côté (`etic_docs`, `hubspot`).
+    """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs **appliqués ou à
+    appliquer** au JSON, avec la valeur de chaque côté (`etic_docs`, `hubspot`).
 
     **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
     ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
@@ -351,18 +351,25 @@ def _controles_phasage_en_echec(
     la propriété HubSpot qu'il compare n'est pas renseignée (une convention cadre n'a pas de
     montant).
 
-    TODO(Lot 2 — PHA-04, §5.6) : le rapprochement d'un intervenant **par prénom et nom** est le
-    travail de l'analyse de phasage, qui n'existe pas encore ; ici, les intervenants sont déjà
-    des identifiants de contact, et le contrôle vérifie leur association. Le contrôle complet
-    d'un **résultat d'analyse**, avant application (états `en_attente` / `prete`), s'écrira avec
-    elle et réutilisera ces trois comparaisons.
+    **Deux appelants, une seule règle** (PHA-04, MET-17). L'analyse de phasage
+    (`services/analyse_phasage.py`) l'appelle sur le payload que l'application *produirait*,
+    avant d'écrire quoi que ce soit : un écart met l'analyse en attente. Le contrôle
+    d'incohérence l'appelle sur le payload déjà persisté, pour ouvrir ou lever
+    `phasage_incoherent`. Les deux comparent la même chose, au même arrondi près — c'est ce qui
+    fait qu'une analyse déclarée « prête » n'ouvre pas une incohérence dès qu'elle est
+    appliquée.
+
+    Le rapprochement d'un intervenant **par prénom et nom**, lui, n'est pas ici : il n'a de
+    sens que sur un résultat d'extraction, qui nomme des personnes là où le JSON ne porte que
+    des identifiants de contact. Il vit dans `services/phasage_resultat.py`, et ce qu'il
+    produit alimente `intervenant_non_associe` une fois les blocs appliqués.
     """
     phases = payload.get("phases")
     if not isinstance(phases, list) or not phases:
         return {}
 
     echecs: dict[str, dict[str, Any]] = {}
-    associes = set(_identifiants_par_role(contacts)["intervenants"])
+    associes = set(identifiants_par_role(contacts)["intervenants"])
     cites = {
         str(intervenant["hubspot_contact_id"])
         for phase in phases
@@ -428,7 +435,7 @@ def constats(
             )
         )
 
-    controles = _controles_phasage_en_echec(payload, proprietes, contacts)
+    controles = controles_phasage_en_echec(payload, proprietes, contacts)
     if controles:
         resultat.append(
             Constat(

@@ -284,11 +284,13 @@ hubspot-card/
       extension.ts                      # types d'extension : contexte et actions HubSpot
       config.ts                         # URLs et constantes — SEUL endroit à modifier par env.
       format.ts                         # mise en forme (dates, couleur des statuts) — aucun libellé
+      phasage.ts                        # mise en forme du phasage : chemins de champs, écarts
       api/
         types.ts                        # contrat attendu de /api/v1/carte/* (miroir de l'OpenAPI)
         client.ts                       # SEUL appelant de hubspot.fetch()
       hooks/
         useCarte.ts                     # contexte (seul état métier), écritures, liage
+        usePhasage.ts                   # état de l'analyse (HUB-07) : lecture, suivi, actions
       components/
         SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lots 2, 3)
         EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
@@ -299,8 +301,16 @@ hubspot-card/
         BandeauIncoherences.tsx         # incohérences, correction proposée et son échec (§5.1.1)
         AvisDocumentsTronques.tsx       # liste de documents bornée
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
+        phasage/
+          SuiviPhasage.tsx              # HUB-07 — le parcours complet, dans la section HUB-01
+          LienDepotPhasage.tsx          # page de dépôt ouverte dans un onglet (AUTH-09)
+          ManquesPhasage.tsx            # manques traduits en langage métier (PHA-02)
+          EcartsPhasage.tsx             # écarts avec HubSpot, côte à côte (PHA-04)
+          IssuesAttente.tsx             # les trois issues de l'attente (PHA-05)
+          BoutonReprise.tsx             # « reprendre de zéro », en deux temps (PHA-05)
+          ApercuPhasage.tsx             # aperçu avant confirmation (PHA-06)
       sections/
-        SectionDocumentsEtude.tsx       # HUB-01
+        SectionDocumentsEtude.tsx       # HUB-01 + phasage technique (HUB-07)
         SectionTresorerie.tsx           # HUB-02
         SectionIntervenants.tsx         # HUB-03 — intervenants, JEH et documents rattachés
       package.json, tsconfig.json, eslint.config.js, .prettierrc.json
@@ -395,6 +405,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
 | **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, ARM — MET-16), servis déjà assemblés par le serveur. Aucun nom affiché (MET-18) : il vit dans HubSpot, au bout du lien. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin. La **génération** d'un document intervenant reste à venir (HUB-09, §7.3) | `sections/SectionIntervenants.tsx` |
+| **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les trois issues de l'attente dont le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06). Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `sections/SectionDocumentsEtude.tsx` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
 | **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
@@ -411,8 +422,28 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 
 **Emplacements d'actions (§7.1)** : chaque section reçoit un prop `actions` rendu dans un
 `ButtonRow` sous son titre (`components/SectionCarte.tsx`). Ajouter une action revient à passer un
-nœud supplémentaire — aucune refonte, aucun changement de structure. Les points d'insertion
-portent des `TODO(Lot 2 — HUB-…, §7.3)` et `TODO(Lot 3 — §7.4)`, repérables par `grep`.
+nœud supplémentaire — aucune refonte, aucun changement de structure. « Documents d'étude » y porte
+désormais le **dépôt du phasage** (HUB-07) ; les points d'insertion restants portent des
+`TODO(Lot 2 — HUB-…, §7.3)` et `TODO(Lot 3 — §7.4)`, repérables par `grep`.
+
+### Suivi de l'analyse du phasage (HUB-07) — cadence et arrêt
+
+**Rien ne pousse vers la carte.** Après un dépôt, l'analyse est `en_cours` côté serveur et aucun
+canal ne préviendra l'extension : c'est elle qui **interroge** `GET /carte/phasage`, toutes les
+**6 secondes**, et **uniquement** tant que l'état est `en_cours`. Tout autre état est soit
+terminal, soit en attente d'une action humaine : l'interrogation s'arrête.
+
+Deux garde-fous, dans `hooks/usePhasage.ts` :
+
+- la carte **ne bloque jamais** sur cet appel (NFR-10). L'ouverture de la carte tient toujours en
+  un seul aller-retour (`/contexte`) ; l'état du phasage arrive ensuite, dans sa section, avec son
+  propre indicateur — et l'appel n'est même pas lancé sans étude rattachée ;
+- le suivi **s'arrête de lui-même au bout de 30 interrogations** (3 minutes), largement au-delà
+  des 120 s que NFR-10 accorde à une analyse courante. La carte propose alors « Actualiser ». Sans
+  ce plafond, une fiche laissée ouverte une nuit consommerait pour rien le plafond de débit de
+  `/api/v1/carte/` — **60 requêtes par minute et par IP**, c'est-à-dire pour tout le trafic de la
+  carte, puisque HubSpot relaie depuis ses propres serveurs
+  (`backend/app/core/limitation_debit.py`).
 
 ### Charte graphique (CHA-01 / CHA-02)
 
@@ -575,6 +606,10 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
+| État du phasage (HUB-07) | `GET /api/v1/carte/phasage?hubspot_deal_id=` | `analyse` (`null` = l'étude n'a jamais reçu de phasage, **pas** une erreur), `phasage_attendu` (faux pour une convention cadre), `depot_possible` ; dans l'analyse : `etat` et `etat_libelle` rédigé, `fichier`, `manques`, `ecarts` (avec `valeurs.etic_docs` / `valeurs.hubspot`), `erreur` (message rédigé), `contextes`, `modele` et `nb_appels_ia` (PHA-07), `apercu` **seulement** dans l'état `prete` — et restreint aux blocs que la confirmation écrit (`synthese`, `phases`, `livrables`, `elements_client`, `totaux`) plus le rapprochement `intervenants` : le reste du JSON d'étude ne change pas, et la carte ne le reçoit pas. **Appel distinct du contexte** : l'aperçu projette le JSON d'étude complet côté serveur, travail que toutes les transactions paieraient s'il était embarqué dans l'ouverture de la carte |
+| Lien de dépôt (AUTH-09) | `POST /api/v1/carte/phasage/lien-depot` | `url` et `expire_le` — lien **à usage unique**, ouvert dans un onglet : le PDF d'un phasage dépasse couramment le plafond de 1 Mo de `hubspot.fetch()` (§4.5) |
+| Issues de l'attente (PHA-05) | `POST /api/v1/carte/phasage/{reverifier,completer,abandonner}` | l'**analyse après l'action**, appliquée telle quelle ; `completer` envoie `contexte` (1000 caractères au plus, refus `422` au-delà) |
+| Confirmation (PHA-06) | `POST /api/v1/carte/phasage/appliquer` | l'analyse appliquée ; la carte relit ensuite le contexte, les JEH par intervenant de HUB-03 venant de changer |
 | Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée
@@ -643,7 +678,7 @@ Plus aucune question du cahier ne reste ouverte pour la carte :
 
 Le Lot 2 ajoute aux emplacements d'actions (§7.3), réservées à `eticdocs.write` et désactivées
 tant qu'une incohérence est signalée (§7.1) : le phasage technique, du dépôt à l'application
-(HUB-07) ; la création d'un document d'étude (HUB-08) ou intervenant (HUB-09) ; l'export PDF
-(HUB-10). Les actions non idempotentes (génération, phasage, rétribution) sont protégées
+(**HUB-07, livré**) ; la création d'un document d'étude (HUB-08) ou intervenant (HUB-09) ;
+l'export PDF (HUB-10). Les actions non idempotentes (génération, phasage, rétribution) sont protégées
 contre le rejeu (NFR-09). Le changement de
 statut d'un document reste hors de la carte (DATA-03).

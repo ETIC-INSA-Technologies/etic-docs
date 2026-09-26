@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -713,3 +714,85 @@ def _ecrire_resynchronisation(
         request=request,
     )
     return ligne, modele
+
+
+# --- Application d'une analyse de phasage confirmée (PHA-06) ----------------------------
+
+#: Blocs du JSON d'étude dont le **phasage** fait foi (§5.4) : ceux qu'une application
+#: confirmée remplace **intégralement**, et ceux-là seuls. Le bloc `phasage` (analyse
+#: appliquée, date, fichier source) est écrit à part, depuis l'analyse elle-même.
+BLOCS_PHASAGE: Final[tuple[str, ...]] = ("synthese", "phases", "livrables", "elements_client")
+
+
+def payload_avec_phasage(
+    ligne: EtudeJson | None, blocs: Mapping[str, Any], *, phasage: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Payload courant dont les blocs de provenance phasage sont **intégralement** remplacés.
+
+    Remplacement et non fusion (PHA-06) : une phase, un livrable ou un élément client qu'une
+    analyse précédente avait posés et que la nouvelle ne cite plus doit disparaître. Une fusion
+    laisserait des phases fantômes dans le devis. Les blocs dont HubSpot fait foi, eux, ne sont
+    pas touchés — c'est la contrepartie exacte de MET-09, qui ne touche pas à ceux-ci.
+    """
+    charge = dict(ligne.payload) if ligne is not None else {}
+    for bloc in BLOCS_PHASAGE:
+        charge[bloc] = blocs[bloc]
+    charge["phasage"] = dict(phasage)
+    return charge
+
+
+def projeter_phasage(
+    db: Session, *, etude_id: int, blocs: Mapping[str, Any], phasage: Mapping[str, Any]
+) -> tuple[Etude, EtudeJson | None, _Ecriture]:
+    """Prépare l'application sans rien écrire : c'est **l'aperçu** de PHA-06.
+
+    Aperçu et application passent par la même préparation, donc par la même validation
+    (MET-07) et les mêmes recalculs (MET-06) : l'aperçu ne peut pas montrer des totaux que
+    l'écriture ne produirait pas. La ligne peut être absente — une étude sans JSON — mais ne
+    l'est pas en pratique : la resynchronisation qui précède l'action (MET-10) l'a créée.
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = payload_avec_phasage(ligne, blocs, phasage=phasage)
+    # `source` n'est lu que pour une ligne absente : une application conserve la fraîcheur
+    # HubSpot de la ligne (MET-08), elle n'a rien relu du CRM.
+    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+
+
+def appliquer_phasage(
+    db: Session,
+    *,
+    etude_id: int,
+    blocs: Mapping[str, Any],
+    phasage: Mapping[str, Any],
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV2]:
+    """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
+
+    Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
+    contrôle de cohérence (PHA-04), qui sont, eux, asynchrones. Rien n'est demandé à HubSpot
+    ici : tout ce qu'il fallait en savoir a été lu avant, et refaire une lecture à l'écriture
+    ferait dépendre l'application d'un CRM qui vient d'être interrogé.
+
+    Passe par `_ecrire` comme l'édition et la resynchronisation : chemin d'écriture unique du
+    JSON d'étude (DATA-01), donc mêmes colonnes dénormalisées et même validation.
+    """
+    etude, ligne, ecriture = projeter_phasage(db, etude_id=etude_id, blocs=blocs, phasage=phasage)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_PHASAGE_APPLICATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            "analyse_id": phasage.get("analyse_id"),
+            "fichier": phasage.get("fichier"),
+            **_empreinte(ecriture.modele),
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele

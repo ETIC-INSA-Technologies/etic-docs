@@ -1,4 +1,4 @@
-"""Contrat public de la carte HubSpot (HUB-01 à HUB-06, cahier §7).
+"""Contrat public de la carte HubSpot (HUB-01 à HUB-07, cahier §7).
 
 Schémas **propres à la carte**, distincts de ceux de l'admin : ils ne portent que ce que la carte
 lit, et `tests/test_contrat_carte.py` le vérifie dans les deux sens — tout champ déclaré par la
@@ -15,14 +15,21 @@ Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Mapping
+from datetime import date, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.core import libelles
 from app.core.libelles import libelle
+from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
+from app.models import AnalysePhasage
 from app.schemas.document import StatutDocument
+from app.schemas.etude import TransactionHubSpotIn
+from app.schemas.etude_json import EtudeJsonV2
 from app.schemas.incoherence import LigneComparaison
+from app.schemas.phasage import AnalyseBaseOut, IntervenantApercuOut, champs_analyse
 
 
 class EtudeCarteOut(BaseModel):
@@ -192,3 +199,174 @@ class CarteContexteOut(BaseModel):
     #: `hubspot.fetch()` est relayé par les serveurs de HubSpot et coûte à lui seul une
     #: fraction de seconde, avant même que le backend ne réponde.
     documents: CarteDocumentsOut
+
+
+class ContexteCarteIn(TransactionHubSpotIn):
+    """Corps de « compléter » depuis la carte (PHA-05, HUB-07).
+
+    `TransactionHubSpotIn` plus le contexte complémentaire : la carte ne connaît que
+    l'identifiant de transaction, jamais celui de l'étude ETIC Docs. La borne de 1000
+    caractères est la même que celle de l'admin et que celle de l'abstraction d'IA —
+    déclarée une fois, dans `integrations/ia/base.py`.
+    """
+
+    contexte: Annotated[str, Field(min_length=1, max_length=TAILLE_MAX_CONTEXTE)]
+
+
+# --- Aperçu de l'analyse de phasage (HUB-07, PHA-06) ----------------------------------------
+#
+# L'aperçu montre ce que la confirmation écrirait. Elle ne remplace que les blocs de provenance
+# phasage du JSON d'étude — synthèse, phases, livrables, éléments client — et les totaux qu'elle
+# recalcule : ce sont exactement les blocs ci-dessous. Les autres (`etude`, `transaction`,
+# `dates`, `personnes`, `phasage`, `sync`) ne changent pas, et la carte n'en dit rien.
+#
+# Schémas dédiés plutôt que les blocs du JSON d'étude (`schemas/etude_json`) : ceux-là sont des
+# schémas d'**écriture** — `extra="forbid"`, contraintes de saisie, cohérence des dates — et
+# l'admin en dérive ses types. Les relire ici, champ par champ, fait de tout écart un échec de
+# validation visible plutôt qu'un `undefined` à l'écran.
+
+
+class SyntheseCarteOut(BaseModel):
+    """Synthèse telle que la confirmation l'écrirait (§5.4.1) : trois textes, ou rien."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    description: str | None
+    objectifs: str | None
+    limites: str | None
+
+
+class IntervenantPhaseCarteOut(BaseModel):
+    """Un intervenant d'une phase et **ses** JEH sur cette phase — pas son total (MET-06)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    hubspot_contact_id: str
+    nb_jeh: int
+
+
+class PhaseCarteOut(BaseModel):
+    """Une phase de l'aperçu. `prix_phase` est calculé par le serveur (MET-06)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    numero: int
+    titre: str
+    description: str | None
+    nb_jeh: int
+    prix_jeh: float
+    prix_phase: float
+    date_debut: date | None
+    date_fin: date | None
+    #: Répartition des JEH de la phase, issue du rapprochement (PHA-04). Vide si le document
+    #: ne nomme personne sur cette phase.
+    intervenants: list[IntervenantPhaseCarteOut]
+
+
+class LivrableCarteOut(BaseModel):
+    """Un livrable — et, à champs identiques, un élément à fournir par le client.
+
+    Un seul schéma pour les deux listes : la carte les affiche sous deux titres, avec la même
+    mise en forme. Le JSON d'étude les sépare (`Livrable`, `ElementClient`) parce que leurs
+    sémantiques s'opposent et que l'admin en dérive ses types ; ici, deux schémas jumeaux ne
+    diraient rien de plus.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    nom: str
+    fonctionnalites: str | None
+    utilisation: str | None
+    ressources: str | None
+    format: str | None
+
+
+class JehIntervenantCarteOut(BaseModel):
+    """JEH **calculés** d'un intervenant, toutes phases confondues (MET-06)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    hubspot_contact_id: str
+    nb_jeh: int
+
+
+class TotauxCarteOut(BaseModel):
+    """Totaux **calculés** de l'aperçu (MET-06) : aucune valeur du document n'y survit."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    prix_total: float
+    nb_jeh_total: int
+    jeh_par_intervenant: list[JehIntervenantCarteOut]
+
+
+class ApercuCarteOut(BaseModel):
+    """Aperçu d'une analyse `prete`, tel que la carte l'affiche (PHA-06, HUB-07).
+
+    Les blocs de provenance phasage, et eux seuls. L'admin reçoit le payload complet
+    (`ApercuOut.json_etude`) parce que son écran l'affiche entier ; la carte n'en lit que
+    cette part, et `hubspot.fetch` plafonne à 1 Mo par requête (§4.5) — l'aperçu d'un gros
+    phasage n'a aucune raison d'y transporter des blocs que personne ne regarde.
+
+    Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+    """
+
+    synthese: SyntheseCarteOut
+    phases: list[PhaseCarteOut]
+    livrables: list[LivrableCarteOut]
+    elements_client: list[LivrableCarteOut]
+    totaux: TotauxCarteOut
+    #: Rapprochement de l'analyse : l'identifiant de contact retenu et le nom **que le document
+    #: écrit** (PHA-04). C'est le point de contrôle de l'aperçu — le seul endroit où un nom du
+    #: document rencontre un contact HubSpot. Le nom n'est jamais persisté (MET-18, NFR-05).
+    intervenants: list[IntervenantApercuOut]
+
+
+class AnalyseCarteOut(AnalyseBaseOut):
+    """État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
+
+    Le même état que l'admin (`AnalyseBaseOut`), au seul aperçu près.
+    """
+
+    #: Renseigné dans le seul état `prete` : ailleurs, il n'y a rien à appliquer, donc rien à
+    #: montrer.
+    apercu: ApercuCarteOut | None = None
+
+
+class EtatPhasageCarteOut(BaseModel):
+    """Ce que l'étude a comme analyse, pour la carte (HUB-07).
+
+    `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
+    cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
+    """
+
+    analyse: AnalyseCarteOut | None = None
+    #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
+    phasage_attendu: bool = True
+    #: Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre.
+    depot_possible: bool = True
+
+
+def apercu_carte_out(modele: EtudeJsonV2, intervenants: Mapping[str, str]) -> ApercuCarteOut:
+    """Aperçu servi à la carte, à partir du payload projeté et des noms rapprochés (PHA-06)."""
+    return ApercuCarteOut(
+        synthese=SyntheseCarteOut.model_validate(modele.synthese),
+        phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
+        livrables=[LivrableCarteOut.model_validate(livrable) for livrable in modele.livrables],
+        elements_client=[
+            LivrableCarteOut.model_validate(element) for element in modele.elements_client
+        ],
+        totaux=TotauxCarteOut.model_validate(modele.totaux),
+        intervenants=[
+            IntervenantApercuOut(hubspot_contact_id=contact_id, nom_document=nom)
+            for contact_id, nom in intervenants.items()
+        ],
+    )
+
+
+def analyse_carte_out(
+    analyse: AnalysePhasage, apercu: ApercuCarteOut | None = None
+) -> AnalyseCarteOut:
+    """`AnalyseCarteOut` d'une ligne d'analyse : l'état commun (`champs_analyse`), l'aperçu de
+    la carte."""
+    return AnalyseCarteOut(**champs_analyse(analyse), apercu=apercu)

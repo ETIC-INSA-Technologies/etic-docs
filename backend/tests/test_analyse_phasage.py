@@ -1,0 +1,850 @@
+"""Analyse du phasage technique — PHA-01 à PHA-07 (cahier §5.6).
+
+Le fil conducteur est le scénario de recette §13.4, étapes 2 à 4 : un phasage déposé depuis la
+carte cite un intervenant que la transaction n'associe pas, l'analyse passe **en attente** avec
+l'écart nommé, le contact est associé dans HubSpot, « revérifier » fait passer l'analyse à
+**prête sans nouvel appel à l'IA**, l'aperçu est consulté, l'application confirmée, et
+« Rafraîchir la synchro » ne touche pas aux blocs qu'elle a écrits.
+
+Deux invariants traversent tout le fichier :
+
+- **aucun appel réseau** : le fournisseur d'IA est le double (`ia_factice`), Drive est simulé au
+  niveau de l'API Google, HubSpot au niveau HTTP. Un test qui déclencherait un appel non prévu
+  échouerait sur `respx` ou sur `reponse_non_programmee` ;
+- **rien n'est écrit avant la confirmation** : chaque test qui fait avancer une analyse vérifie
+  aussi ce que le JSON d'étude porte — ou ne porte pas — à ce moment-là.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.core.constants import (
+    CONTROLE_PRIX_TOTAL,
+    CONTROLE_TOTAL_JEH,
+    ECART_INTERVENANT_AMBIGU,
+    ECART_INTERVENANT_INTROUVABLE,
+)
+from app.integrations.ia.factice import FournisseurIAFactice
+from app.models import AnalysePhasage, Document, EtudeJson
+from app.schemas.extraction_phasage import ExtractionPhasage
+from app.services import audit
+from tests.aides import erreur, evenements_audit
+from tests.phasage_exemples import PDF_PHASAGE, extraction_complete, extraction_lacunaire
+
+RACINE = "/api/v1/phasage"
+
+#: Contacts « Intervenant.e » de la transaction, dans la forme du CRM : nom interne
+#: d'association `intervenant` (MET-03), prénom et nom en propriétés.
+JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
+PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+
+#: Totaux du phasage complet : 8 + 12 JEH à 320 €, soit 20 JEH et 6400 €. Ce sont eux que la
+#: transaction doit porter pour que les contrôles de PHA-04 passent.
+PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+
+
+@pytest.fixture(autouse=True)
+def type_phasage(make_type_document):
+    """Le type PT du référentiel (§5.3), posé par le seed en production."""
+    return make_type_document(
+        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
+    )
+
+
+@pytest.fixture
+def etude(make_etude):
+    """Une étude CE : le type de contrat qui a un phasage technique (§5.6)."""
+    return make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+
+
+@pytest.fixture
+def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
+    """Déclare la transaction et ses contacts associés — le CRM que l'analyse confronte."""
+
+    def _installer(
+        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
+        *,
+        proprietes: dict[str, str] | None = None,
+    ) -> None:
+        transaction_hubspot(proprietes={**PROPRIETES_CONCORDANTES, **(proprietes or {})})
+        contacts_hubspot(contacts)
+        entreprise_hubspot()
+        officiers_annuaire()
+
+    return _installer
+
+
+def _deposer(client, entetes, etude, *, contenu=PDF_PHASAGE, nom="phasage.pdf", **champs):
+    """Dépôt depuis l'admin (ADM-06) — même service que la page de dépôt (AUTH-09)."""
+    return client.post(
+        RACINE,
+        headers=entetes,
+        files={"fichier": (nom, contenu, "application/pdf")},
+        data={"etude_id": etude.id, **champs},
+    )
+
+
+def _analyse(db: Session, etude) -> AnalysePhasage:
+    db.expire_all()
+    return db.query(AnalysePhasage).filter(AnalysePhasage.etude_id == etude.id).one()
+
+
+def _json_etude(db: Session, etude) -> dict[str, Any]:
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    return dict(ligne.payload)
+
+
+# --- PHA-01 : dépôt ------------------------------------------------------------------------
+
+
+def test_pha01_un_pdf_depose_apparait_dans_le_drive_de_l_etude_et_lance_une_analyse(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-01 : le PDF est dans le Drive de l'étude, référencé PT, et l'analyse démarre."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.status_code == 200, reponse.text
+    dossiers = [
+        appel["body"]["name"]
+        for appel in drive_simule.parametres("create")
+        if appel["body"].get("mimeType", "").endswith("folder")
+    ]
+    assert dossiers == ["Etudes", "0421 - CE"]
+    assert drive_simule.fichiers[-1]["name"] == "phasage.pdf"
+
+    document = db.query(Document).one()
+    assert document.type_document.code == "PT"
+    assert _analyse(db, etude).document_id == document.id
+    assert len(ia_factice.appels) == 1
+
+
+def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse_avec_un_message_explicite(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-01 : refus explicite, **sans rien déposer ni écrire** (NFR-06)."""
+    hubspot()
+
+    reponse = _deposer(client, entetes_manage, etude, contenu=b"PK\x03\x04zip", nom="phasage.docx")
+
+    assert reponse.status_code == 400
+    assert erreur(reponse)["details"]["raison"] == "format_non_accepte"
+    assert "PDF" in erreur(reponse)["message"]
+    assert drive_simule.fichiers == []
+    assert db.query(AnalysePhasage).count() == 0
+
+
+def test_pha01_un_fichier_trop_volumineux_est_refuse_avant_tout_depot(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, monkeypatch
+):
+    """CA de PHA-01 : le refus dit qu'il s'agit de la taille, et rien n'atteint le Drive."""
+    from app.services import analyse_phasage
+
+    monkeypatch.setattr(analyse_phasage, "TAILLE_MAX_PHASAGE_OCTETS", 64)
+    hubspot()
+
+    reponse = _deposer(client, entetes_manage, etude, contenu=PDF_PHASAGE + b"0" * 128)
+
+    assert reponse.status_code == 400
+    assert erreur(reponse)["details"]["raison"] == "fichier_trop_volumineux"
+    assert drive_simule.fichiers == []
+    assert db.query(AnalysePhasage).count() == 0
+
+
+def test_pha01_une_convention_cadre_n_a_pas_de_phasage(
+    client, entetes_manage, make_etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """§5.6 : une CC n'a pas de phases propres ; le dépôt est refusé, rien n'est déposé."""
+    cc = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CC")
+    hubspot()
+
+    reponse = _deposer(client, entetes_manage, cc)
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["raison"] == "type_contrat_sans_phasage"
+    assert drive_simule.fichiers == []
+
+
+def test_pha01_sans_cle_api_le_depot_est_refuse_sans_laisser_de_fichier(
+    client, entetes_manage, etude, hubspot, drive_simule, db: Session
+):
+    """INT-09, NFR-06 : la clé est lue **avant** le Drive — sinon le fichier resterait orphelin."""
+    hubspot()
+
+    reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.status_code == 404
+    assert "clé API" in erreur(reponse)["message"]
+    assert drive_simule.fichiers == []
+    assert db.query(AnalysePhasage).count() == 0
+
+
+# --- PHA-03 : états, une seule analyse ouverte, redémarrage --------------------------------
+
+
+def test_pha03_une_seconde_analyse_n_est_pas_lancee_tant_qu_une_autre_est_ouverte(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-03 : le second dépôt est refusé, et l'analyse ouverte reste la seule."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    assert _deposer(client, entetes_manage, etude).status_code == 200
+
+    reponse = _deposer(client, entetes_manage, etude, nom="phasage-bis.pdf")
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["raison"] == "analyse_deja_ouverte"
+    assert db.query(AnalysePhasage).count() == 1
+
+
+def test_pha05_reprendre_de_zero_abandonne_l_analyse_precedente(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-05 : « reprendre de zéro » abandonne l'analyse en cours et en commence une."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    premiere = _analyse(db, etude).id
+
+    reponse = _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf", reprise="true")
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    etats = {ligne.id: ligne.etat for ligne in db.query(AnalysePhasage).all()}
+    assert etats[premiere] == "abandonnee"
+    assert etats[reponse.json()["id"]] == "prete"
+
+
+def test_pha03_une_analyse_restee_en_cours_au_demarrage_passe_a_echouee_et_est_relancable(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-03 : un redémarrage laisse l'analyse dans un état explicite, relançable.
+
+    La tâche de fond d'un processus disparu n'a plus personne pour l'achever : l'analyse doit
+    quitter les états ouverts, sans quoi l'étude resterait bloquée derrière elle.
+    """
+    from app.services import analyse_phasage
+
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    ligne = _analyse(db, etude)
+    ligne.etat = "en_cours"
+    db.commit()
+
+    assert analyse_phasage.echouer_les_analyses_interrompues() == 1
+
+    db.expire_all()
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "echouee"
+    assert ligne.erreur["code"] == "interrompue"
+    # Relançable : l'étude n'a plus d'analyse ouverte, un nouveau dépôt passe.
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    assert _deposer(client, entetes_manage, etude, nom="relance.pdf").status_code == 200
+
+
+def test_pha03_une_panne_du_fournisseur_laisse_l_analyse_echouee_avec_un_message_lisible(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """NFR-06, §13.4 étape 11 : fournisseur indisponible → `echouee`, sans corruption."""
+    hubspot()
+    ia_factice.programmer_panne(code="timeout")
+
+    assert _deposer(client, entetes_manage, etude).status_code == 200
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "echouee"
+    assert ligne.erreur["code"] == "timeout"
+    assert "temps imparti" in ligne.erreur["message"]
+    assert db.query(EtudeJson).one().payload["phases"] == []
+
+
+def test_pha02_un_phasage_lacunaire_rend_l_analyse_incomplete_sans_rien_inventer(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-02 / PHA-03 : les manques sont nommés, et aucune valeur n'est inventée."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_lacunaire()))
+
+    _deposer(client, entetes_manage, etude)
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
+    assert corps["analyse"]["etat"] == "incomplete"
+    champs = {manque["champ"] for manque in corps["analyse"]["manques"]}
+    assert "phases[0].date_debut" in champs
+    assert "phases[0].intervenants" in champs
+    assert corps["analyse"]["apercu"] is None
+
+
+def test_pha06_un_document_sans_phase_ne_devient_jamais_prete(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-06 : un résultat sans phase n'est pas applicable — il effacerait celles du JSON."""
+    vide = extraction_complete()
+    vide["phases"] = []
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(vide))
+
+    _deposer(client, entetes_manage, etude)
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert corps["etat"] == "incomplete"
+    assert [manque["champ"] for manque in corps["manques"]] == ["phases"]
+
+
+@pytest.mark.parametrize("action", ["reverifier", "appliquer"])
+def test_pha03_aucune_action_pendant_qu_une_analyse_est_en_cours(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, action
+):
+    """PHA-03 : tant que la tâche de fond travaille, l'analyse ne se reprend pas.
+
+    L'état est posé à la main : sous le client de test, la tâche de fond s'exécute avant que la
+    réponse du dépôt ne revienne, et `en_cours` n'est donc jamais observable autrement.
+    """
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    ligne = _analyse(db, etude)
+    ligne.etat = "en_cours"
+    db.commit()
+
+    reponse = client.post(f"{RACINE}/{etude.id}/{action}", headers=entetes_manage)
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["raison"] in {"analyse_en_cours", "analyse_non_prete"}
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha05_completer_pendant_une_analyse_en_cours_est_refuse(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-03 : un second appel au fournisseur ne se superpose pas au premier."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    ligne = _analyse(db, etude)
+    ligne.etat = "en_cours"
+    db.commit()
+    appels_avant = len(ia_factice.appels)
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "Un ajout."}
+    )
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["raison"] == "analyse_en_cours"
+    assert len(ia_factice.appels) == appels_avant
+
+
+def test_pha06_l_apercu_ne_pretend_pas_que_l_analyse_est_appliquee(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-06 : rien n'est écrit tant qu'on n'a pas confirmé — la date d'application non plus."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    apercu = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]["apercu"]
+
+    assert apercu["json_etude"]["phasage"]["applique_le"] is None
+    assert apercu["json_etude"]["phasage"]["analyse_id"] == str(_analyse(db, etude).id)
+
+
+# --- PHA-04 : cohérence avec HubSpot, bloquante --------------------------------------------
+
+
+def test_pha04_un_intervenant_non_associe_met_l_analyse_en_attente_avec_l_ecart_nomme(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-04 et §13.4 étape 2 : en attente, écart nommé, **rien n'est écrit**."""
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    _deposer(client, entetes_manage, etude)
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert corps["etat"] == "en_attente"
+    assert [ecart["ecart"] for ecart in corps["ecarts"]] == [ECART_INTERVENANT_INTROUVABLE]
+    assert corps["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+    assert corps["ecarts"][0]["ecart_libelle"]
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha04_un_nom_correspondant_a_plusieurs_contacts_est_un_ecart(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-04 : deux contacts homonymes ne se départagent pas tout seuls."""
+    jumeau = ("C-3", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+    hubspot(contacts=(JEANNE, PAUL, jumeau))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    _deposer(client, entetes_manage, etude)
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "en_attente"
+    assert [ecart["ecart"] for ecart in ligne.ecarts] == [ECART_INTERVENANT_AMBIGU]
+
+
+def test_pha04_un_total_de_jeh_different_met_l_analyse_en_attente(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-04 : la somme des JEH des phases doit égaler celle de la transaction."""
+    hubspot(proprietes={"nombre_de_jeh": "30"})
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    _deposer(client, entetes_manage, etude)
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "en_attente"
+    assert [ecart["ecart"] for ecart in ligne.ecarts] == [CONTROLE_TOTAL_JEH]
+    assert ligne.ecarts[0]["valeurs"] == {"etic_docs": 20, "hubspot": 30.0}
+
+
+def test_pha04_un_prix_total_different_du_total_signe_sans_frais_met_en_attente(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-04 : le prix des phases se compare au **total signé sans frais** (§5.6)."""
+    hubspot(proprietes={"total_signe_sans_frais": "9000"})
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    _deposer(client, entetes_manage, etude)
+
+    assert [ecart["ecart"] for ecart in _analyse(db, etude).ecarts] == [CONTROLE_PRIX_TOTAL]
+
+
+def test_pha04_l_arrondi_du_prix_du_jeh_reste_dans_la_tolerance(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """§5.6 : la tolérance couvre l'arrondi du prix unitaire, 1 € par JEH."""
+    hubspot(proprietes={"total_signe_sans_frais": "6390"})
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    _deposer(client, entetes_manage, etude)
+
+    assert _analyse(db, etude).etat == "prete"
+
+
+def test_pha04_hubspot_indisponible_conserve_le_resultat_en_attente(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    transaction_hubspot,
+    drive_simule,
+    ia_factice,
+    db: Session,
+):
+    """NFR-06, §13.4 étape 11 : le CRM injoignable ne fait perdre ni le résultat ni l'état.
+
+    MET-10 refuse l'action avant tout traitement (`502`), et l'analyse reste exactement où elle
+    était — c'est ce qui permet de revérifier plus tard sans redéposer.
+    """
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    assert _analyse(db, etude).etat == "en_attente"
+
+    transaction_hubspot(statut_http=503)
+    reponse = client.post(f"{RACINE}/{etude.id}/reverifier", headers=entetes_manage)
+
+    assert reponse.status_code == 502
+    assert erreur(reponse)["details"]["service"] == "hubspot"
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "en_attente"
+    assert ligne.resultat is not None
+
+
+# --- PHA-05 : sortir de l'attente sans perdre le travail fait ------------------------------
+
+
+def test_pha05_reverifier_repasse_l_analyse_a_prete_sans_nouvel_appel_a_l_ia(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-05 et §13.4 étape 3 : l'analyse devient prête **sans appel au fournisseur**."""
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    assert _analyse(db, etude).etat == "en_attente"
+    appels_avant = len(ia_factice.appels)
+
+    hubspot(contacts=(JEANNE, PAUL))  # le contact est associé dans HubSpot
+    reponse = client.post(f"{RACINE}/{etude.id}/reverifier", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "prete"
+    assert len(ia_factice.appels) == appels_avant
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha05_completer_reprend_le_resultat_conserve_et_le_document(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-05 : « compléter » lève un manque, avec le résultat précédent en entrée."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    assert _analyse(db, etude).etat == "incomplete"
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Les phases courent du 5 octobre au 18 décembre ; Jeanne fait 5 JEH."},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert _analyse(db, etude).etat == "prete"
+    demande = ia_factice.appels[-1]
+    assert demande.contexte_complementaire.startswith("Les phases courent")
+    assert demande.resultat_precedent is not None
+    assert demande.document.contenu == PDF_PHASAGE
+
+
+def test_pha05_un_contexte_de_1001_caracteres_est_refuse(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-05 : la borne est de 1000 caractères, et le refus est au bord (422)."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_lacunaire()))
+    _deposer(client, entetes_manage, etude)
+    appels_avant = len(ia_factice.appels)
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "a" * 1001}
+    )
+
+    assert reponse.status_code == 422
+    assert len(ia_factice.appels) == appels_avant
+
+
+def test_pha05_le_contexte_complementaire_est_conserve_et_servi(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-07 : le contexte rédigé se relit — il explique pourquoi le résultat a changé."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Jeanne fait 5 JEH sur la phase 1."},
+    )
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+
+    assert [contexte["texte"] for contexte in corps["contextes"]] == [
+        "Jeanne fait 5 JEH sur la phase 1."
+    ]
+
+
+# --- PHA-06 : aperçu et confirmation -------------------------------------------------------
+
+
+def _amener_a_prete(client, entetes, etude, hubspot, ia_factice) -> None:
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    assert _deposer(client, entetes, etude).status_code == 200
+
+
+def test_pha06_l_apercu_reflete_exactement_le_resultat(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-06 : synthèse, phases, intervenants rapprochés, livrables, totaux calculés."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    apercu = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]["apercu"]
+
+    json_etude = apercu["json_etude"]
+    assert json_etude["synthese"]["objectifs"].startswith("Moderniser")
+    assert [phase["numero"] for phase in json_etude["phases"]] == [1, 2]
+    assert json_etude["phases"][0]["intervenants"] == [
+        {"hubspot_contact_id": "C-1", "nb_jeh": 5},
+        {"hubspot_contact_id": "C-2", "nb_jeh": 3},
+    ]
+    assert json_etude["totaux"]["nb_jeh_total"] == 20
+    assert json_etude["totaux"]["prix_total"] == 6400.0
+    assert {"hubspot_contact_id": "C-2", "nb_jeh": 15} in json_etude["totaux"][
+        "jeh_par_intervenant"
+    ]
+    assert [livrable["nom"] for livrable in json_etude["livrables"]] == ["Site vitrine"]
+    assert [element["nom"] for element in json_etude["elements_client"]] == ["Chartre graphique"]
+    assert {
+        intervenant["hubspot_contact_id"]: intervenant["nom_document"]
+        for intervenant in apercu["intervenants"]
+    } == {"C-1": "Jeanne Martin", "C-2": "Paul Ferrand"}
+
+
+def test_pha06_tant_que_l_apercu_n_est_pas_confirme_le_json_est_inchange(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-06 : rien n'est écrit tant que l'utilisateur ne confirme pas."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    client.get(f"{RACINE}/{etude.id}", headers=entetes_manage)
+
+    payload = _json_etude(db, etude)
+    assert payload["phases"] == []
+    assert payload["livrables"] == []
+    assert payload["synthese"]["objectifs"] is None
+    assert payload["phasage"]["analyse_id"] is None
+
+
+def test_pha06_la_confirmation_ecrit_les_blocs_de_phasage_et_le_bloc_phasage(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-06 et §13.4 étape 4 : phases, livrables, objectifs, limites, JEH par personne."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["etat"] == "appliquee"
+    payload = _json_etude(db, etude)
+    assert [phase["titre"] for phase in payload["phases"]] == [
+        "Cadrage et maquettes",
+        "Intégration et recette",
+    ]
+    assert payload["synthese"]["limites"].startswith("L'hébergement")
+    assert [livrable["nom"] for livrable in payload["livrables"]] == ["Site vitrine"]
+    assert payload["totaux"]["jeh_par_intervenant"] == [
+        {"hubspot_contact_id": "C-1", "nb_jeh": 5},
+        {"hubspot_contact_id": "C-2", "nb_jeh": 15},
+    ]
+    assert payload["phasage"]["analyse_id"] == str(_analyse(db, etude).id)
+    assert payload["phasage"]["fichier"] == "phasage.pdf"
+    assert payload["phasage"]["applique_le"] is not None
+
+
+def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-06 : une phase d'une analyse précédente que la nouvelle ne cite plus disparaît."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    allegee = extraction_complete()
+    allegee["phases"] = allegee["phases"][:1]
+    allegee["phases"][0]["nb_jeh"] = 20
+    allegee["phases"][0]["intervenants"] = [{"prenom": "Jeanne", "nom": "Martin", "nb_jeh": 20}]
+    allegee["livrables"] = []
+    ia_factice.programmer(ExtractionPhasage.model_validate(allegee))
+    hubspot(proprietes={"total_signe_sans_frais": "6400"})
+    _deposer(client, entetes_manage, etude, nom="phasage-v2.pdf")
+    client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    payload = _json_etude(db, etude)
+    assert len(payload["phases"]) == 1
+    assert payload["livrables"] == []
+
+
+def test_pha06_une_analyse_en_attente_ne_s_applique_pas(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-04 : rien n'est appliqué tant qu'un écart dure."""
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["raison"] == "analyse_non_prete"
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha06_un_ecart_apparu_depuis_renvoie_l_analyse_en_attente_sans_ecrire(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-04 rejoué à l'application : HubSpot a changé entre « prête » et la confirmation."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    hubspot(contacts=(JEANNE,))  # Paul est désassocié entre-temps
+
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 409
+    assert erreur(reponse)["details"]["ecarts"] == [ECART_INTERVENANT_INTROUVABLE]
+    assert _analyse(db, etude).etat == "en_attente"
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha06_les_documents_deja_generes_ne_sont_pas_modifies(
+    client,
+    entetes_manage,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    make_type_document,
+    make_document,
+    db: Session,
+):
+    """CA de PHA-06 : l'application écrit le JSON, pas les documents déjà produits."""
+    type_ce = make_type_document(code="CE", libelle="Convention d'étude")
+    document = make_document(etude=etude, type_document=type_ce, nom_fichier="CE-0421.docx")
+    avant = (document.drive_file_id, document.statut, document.nom_fichier)
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    db.expire_all()
+    relu = db.get(Document, document.id)
+    assert (relu.drive_file_id, relu.statut, relu.nom_fichier) == avant
+
+
+def test_met09_une_resynchronisation_ne_modifie_pas_les_blocs_du_phasage(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """§13.4 étape 4 : « Rafraîchir la synchro » ne touche pas ce que le phasage a écrit."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+    avant = _json_etude(db, etude)
+
+    reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    apres = _json_etude(db, etude)
+    for bloc in ("synthese", "phases", "livrables", "elements_client", "totaux", "phasage"):
+        assert apres[bloc] == avant[bloc], bloc
+
+
+# --- PHA-07 : traçabilité ------------------------------------------------------------------
+
+
+def test_pha07_le_cycle_complet_se_reconstitue_dans_le_journal_d_audit(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """CA de PHA-07 : dépôt, appel à l'IA, contexte, revérification et application journalisés."""
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Paul Ferrand intervient sur les deux phases."},
+    )
+    hubspot(contacts=(JEANNE, PAUL))
+    client.post(f"{RACINE}/{etude.id}/reverifier", headers=entetes_manage)
+    client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    actions = [evenement.action for evenement in evenements_audit(db)]
+    for attendue in (
+        audit.ACTION_PHASAGE_DEPOT,
+        audit.ACTION_PHASAGE_ANALYSE,
+        audit.ACTION_PHASAGE_CONTEXTE,
+        audit.ACTION_PHASAGE_REVERIFICATION,
+        audit.ACTION_PHASAGE_APPLICATION,
+    ):
+        assert attendue in actions, attendue
+    assert actions.count(audit.ACTION_PHASAGE_ANALYSE) == 2
+
+
+def test_pha07_le_modele_et_la_consommation_sont_consignes_sur_l_analyse(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-07 : le modèle servi et les cumuls de consommation se relisent sur la ligne."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    ligne = _analyse(db, etude)
+
+    assert ligne.modele == "factice-1"
+    assert ligne.nb_appels_ia == 1
+    assert ligne.consommation_entree > 0
+    assert ligne.consommation_sortie > 0
+
+
+def test_nfr05_le_contexte_complementaire_n_entre_pas_dans_le_journal_d_audit(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """§11.3 : le journal d'audit est lisible par tout `manage` — il porte la longueur,
+    jamais le texte, qui reste sur la ligne d'analyse."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Secret de polichinelle 0421."},
+    )
+
+    evenement = evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE)[0]
+    assert "Secret de polichinelle" not in str(evenement.details)
+    assert evenement.details["longueur_contexte"] == len("Secret de polichinelle 0421.")
+
+
+# --- Droits (ADM-06) -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("methode", "chemin"),
+    [
+        ("get", ""),
+        ("post", "/reverifier"),
+        ("post", "/appliquer"),
+        ("post", "/abandonner"),
+    ],
+)
+def test_adm06_les_routes_d_admin_du_phasage_exigent_manage(
+    client, entetes_write, etude, methode, chemin
+):
+    """AUTH-08 : l'admin est réservée à `eticdocs.manage`, phasage compris."""
+    reponse = getattr(client, methode)(f"{RACINE}/{etude.id}{chemin}", headers=entetes_write)
+
+    assert reponse.status_code == 403
+    assert erreur(reponse)["details"]["required_permission"] == "eticdocs.manage"
+
+
+def test_pha03_une_etude_sans_analyse_n_est_pas_une_erreur(client, entetes_manage, etude):
+    """PHA-03 : l'écran doit pouvoir inviter à déposer, pas afficher un échec."""
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
+
+    assert corps == {"analyse": None, "phasage_attendu": True, "depot_possible": True}
+
+
+def test_pha03_abandonner_ferme_l_analyse_sans_rien_ecrire(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-03 : l'analyse abandonnée est conservée (§9.4) et l'étude peut en recevoir une autre."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+
+    reponse = client.post(f"{RACINE}/{etude.id}/abandonner", headers=entetes_manage)
+
+    assert reponse.status_code == 200
+    assert reponse.json()["etat"] == "abandonnee"
+    assert _analyse(db, etude).resultat is not None
+    assert _json_etude(db, etude)["phases"] == []
+
+
+def test_pha01_la_taille_refusee_au_depot_est_celle_que_le_fournisseur_accepte():
+    """La borne du dépôt et celle du fournisseur doivent rester égales (PHA-01, NFR-06).
+
+    Déclarée deux fois — le service ne peut pas importer `integrations/ia/claude` sans tirer le
+    SDK Anthropic dans tout chemin qui touche au phasage — donc vérifiée ici. Si elles
+    divergeaient, un fichier accepté au dépôt échouerait à l'analyse, après avoir été posé sur
+    le Drive et l'utilisateur parti.
+    """
+    from app.integrations.ia.claude import TAILLE_MAX_PDF_OCTETS
+    from app.services.analyse_phasage import TAILLE_MAX_PHASAGE_OCTETS
+
+    assert TAILLE_MAX_PHASAGE_OCTETS == TAILLE_MAX_PDF_OCTETS
+
+
+def test_le_double_du_fournisseur_ne_sort_jamais_sur_le_reseau(
+    ia_factice: FournisseurIAFactice,
+):
+    """INT-08 : la suite s'exécute sur l'implémentation factice, sans appel réseau."""
+    assert ia_factice.appels == ()

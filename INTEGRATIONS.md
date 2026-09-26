@@ -490,6 +490,17 @@ une étude est alignée sur sa transaction (§1.5), le dossier est renommé plut
 ne comporte **aucune colonne de contenu binaire**, et l'ouverture d'un document passe par son lien
 Drive.
 
+**Appels Drive émis par le client**, et rien d'autre :
+
+| Appel | Usage | Remarque |
+|---|---|---|
+| `files.list` | Résoudre un dossier par son nom sous un parent (INT-03) | `corpora=drive`, `driveId`, `supportsAllDrives` |
+| `files.create` (dossier) | Créer un niveau manquant de l'arborescence | |
+| `files.create` (média, `resumable`) | Téléverser un fichier importé ou déposé (ADM-02, PHA-01) | **En flux**, par blocs de 5 Mio : le contenu ne devient jamais un `bytes` en mémoire |
+| `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |
+| `files.get_media` | **Relire le PDF d'un phasage déjà déposé** pour le renvoyer au fournisseur d'IA avec un contexte complémentaire (PHA-05) | Rendu **en un bloc**, contrairement au téléversement : une API d'IA reçoit le document encodé dans le corps de sa requête, et la taille est déjà bornée au dépôt (20 Mio) |
+| `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) | |
+
 ### 3.2 Moindre privilège (INT-05, NFR-03)
 
 La vraie frontière de privilège n'est pas le scope OAuth, c'est **le périmètre d'accès du compte de
@@ -566,31 +577,95 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 
 ## 6. Anthropic (Claude) — Lot 2
 
-**Cadré, non implémenté.** Il n'existe encore aucun code Anthropic dans ce dépôt.
-`CAHIER_DES_CHARGES.md` §5.6 et §6.6 fixent :
+**Livré** (2026-09-24) : `backend/app/integrations/ia/`. Dépendance `anthropic>=1.8,<2`
+(`backend/pyproject.toml`). Le SDK embarque son propre client HTTP, **`httpx2`**, distinct du
+`httpx` 0.28 des autres intégrations ; les deux paquets coexistent, aucun code n'est partagé — et
+le filet `respx` de la suite de tests, qui intercepte `httpx`, **ne voit pas** le trafic du SDK
+(la simulation se fait au niveau du client du SDK, `ARCHITECTURE.md` §6).
 
-- **Usage** : l'analyse du phasage technique — extraction structurée d'un PDF, conforme à un schéma
-  imposé, avec déclaration des manques plutôt qu'inférence (PHA-02). Claude via l'API Anthropic et
-  son SDK Python officiel (cahier §10.1). OpenAI relève du Lot 3.
-- **Abstraction « fournisseur d'IA »** neutre (INT-08) : entrée — PDF, schéma attendu, contexte
-  complémentaire et résultat précédent éventuels ; sortie — résultat conforme au schéma et liste des
-  manques. Une implémentation Claude et une implémentation factice : la suite de tests tourne sans
-  appel réseau.
-- **Clé API et modèle** réglés dans les paramètres de l'admin (ADM-04, INT-09), pas en variable
+### 6.1 Usage et abstraction (INT-08)
+
+L'analyse du phasage technique (cahier §5.6) : extraction structurée d'un PDF, conforme à un
+schéma imposé, avec **déclaration des manques plutôt qu'inférence** (PHA-02).
+
+Le backend ne connaît que l'interface neutre de `integrations/ia/base.py` — entrée : PDF, schéma
+attendu, contexte complémentaire et résultat précédent éventuels ; sortie : résultat conforme au
+schéma et liste des manques. Deux implémentations : `claude.py` (réelle) et `factice.py` (double
+des tests, sans réseau). La prise en charge d'OpenAI relève du Lot 3 : elle s'écrira comme une
+troisième classe, sans toucher à l'appelant.
+
+### 6.2 Contrat d'API exercé
+
+Points repris de la documentation Anthropic et du SDK `anthropic` **1.8.0**, consultés le
+**2026-09-24** :
+
+| Point | Ce qui est utilisé |
+|---|---|
+| Endpoint | `POST /v1/messages` via `AsyncAnthropic().messages.create` |
+| Document PDF | bloc `{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", …}}`, placé **avant** le texte qui l'accompagne |
+| Sortie structurée | `output_config={"format": {"type": "json_schema", "schema": …}}`, schéma dérivé du modèle Pydantic par `anthropic.transform_schema` |
+| Réflexion | `thinking={"type": "adaptive"}` — le modèle décide de la profondeur de son raisonnement |
+| Plafond de réponse | `max_tokens = 16 000`, sous le seuil à partir duquel le SDK impose le mode flux |
+| Consommation | `usage.input_tokens` / `usage.output_tokens` / `usage.cache_read_input_tokens` |
+| Erreurs | exceptions typées du SDK (`APITimeoutError`, `AuthenticationError`, `NotFoundError`, `APIStatusError`…) |
+
+**Limites de l'API à connaître** : requête plafonnée à 32 Mo et PDF à 600 pages (100 pages sur les
+modèles à fenêtre de 200 k). ETIC Docs refuse **avant l'appel** un PDF de plus de 20 Mio — l'encodage
+base64 multiplie le volume par ~4/3 — avec le code `document_trop_volumineux` ; le nombre de pages
+n'est pas contrôlé, il faudrait ouvrir le document pour cela.
+
+**Ce que la sortie structurée ne garantit pas.** Le SDK ne transmet du schéma JSON que le sous-ensemble
+que l'API sait imposer : les bornes (`ge`), longueurs (`min_length`) et motifs sont **déplacés dans la
+description** du schéma, où ils ne sont qu'indicatifs. La conformité fine est donc vérifiée par la
+validation Pydantic du backend (`app/schemas/extraction_phasage.py`), qui rejette la réponse en
+`reponse_invalide`. C'est ce que PHA-02 demande : « garanti par la sortie structurée, **puis vérifié**
+par la validation Pydantic ».
+
+### 6.3 Clé, modèle, coûts (INT-09, PHA-07)
+
+- **Clé API et modèle** réglés dans les paramètres de l'admin (ADM-04), pas en variable
   d'environnement. La clé est stockée **chiffrée au repos**, en **écriture seule** : ni l'API, ni
   l'admin, ni les logs, ni le journal d'audit ne la restituent ; seuls ses premiers caractères sont
-  affichés (NFR-02).
-- **Données transmises** : le PDF du phasage, le contexte complémentaire et le résultat précédent,
-  **et rien d'autre** — aucune donnée issue de HubSpot ni de l'annuaire (INT-09, NFR-05).
-- **Timeout et retries** (NFR-07), à dimensionner pour une analyse et non sur le défaut de 10 s de
-  §0 (NFR-10 : une analyse courante aboutit en moins de 120 s) ; indisponibilité → analyse à l'état
-  `echouee`, relançable (NFR-06). Chaque appel consigne le modèle et la consommation de jetons,
-  jamais le contenu du document (PHA-07).
+  affichés (NFR-02). Son unique point de déchiffrement est `services/parametres.py::cle_api_ia`,
+  qui **refuse l'action avec un message invitant un administrateur à la renseigner** quand aucune
+  clé n'est enregistrée. Une clé vide n'atteint jamais le SDK : il se rabattrait sinon sur la
+  variable d'environnement `ANTHROPIC_API_KEY` ou sur un profil d'authentification local.
+- **Modèle** : repli sur `claude-opus-5` à défaut de réglage. Le modèle réglé doit appartenir à la
+  génération courante : la réflexion adaptative est rejetée par les modèles plus anciens, ce qui
+  sort en `http_400` explicite plutôt qu'en comportement dégradé silencieux.
+- **Journal** : chaque appel écrit `ia.analyse` avec le modèle demandé, le modèle servi et la
+  consommation de jetons — **avant** l'exploitation de la réponse, pour qu'un appel payé puis
+  rejeté laisse quand même sa trace de coût. Jamais le contenu du document, le contexte, le
+  résultat ni la clé. Les clés de log sont nommées `consommation_*` : le formatter masque toute clé
+  contenant « jeton » ou « token » (`core/logging.py`).
+
+### 6.4 Données transmises (NFR-05)
+
+Le PDF du phasage, le contexte complémentaire, le résultat précédent, le prompt système et la
+consigne d'analyse — **et rien d'autre**. Aucune donnée issue de HubSpot ni de l'annuaire.
+
+Ce n'est pas une intention mais une propriété de structure, vérifiée à trois niveaux :
+la structure d'entrée (`DemandeAnalyse`) n'a pas de champ où loger une donnée du CRM ; le schéma
+d'extraction ne connaît des personnes que leur **prénom et leur nom lus dans le PDF** — le
+rapprochement avec les contacts HubSpot est fait en aval (PHA-04) — et refuse toute clé inconnue ;
+et `tests/test_ia_claude.py` relit le **corps réellement émis** pour vérifier qu'il ne contient que
+les blocs attendus.
+
+### 6.5 Timeout et retries (NFR-07)
+
+- **Timeout : 120 s** par tentative (`TIMEOUT_ANALYSE_SECONDES`), 5 s pour l'établissement de la
+  connexion. Le défaut commun de §0 (10 s) couperait toute analyse ; le cahier vise une analyse
+  courante en moins de 120 s.
+- **Retries : ceux du SDK**, avec `EXTERNAL_MAX_RETRIES` tentatives supplémentaires — backoff
+  exponentiel, respect de `Retry-After`, rejeu sur 408/409/429/5xx et erreurs réseau, jamais sur un
+  4xx métier. Aucun second étage de `tenacity` : même raison que pour Drive (§3.3), où deux étages
+  multiplieraient les tentatives sans rien garantir de plus.
+- **Indisponibilité** → `IntegrationError(service="claude", …)` → analyse à l'état `echouee`,
+  relançable (NFR-06, PHA-03). L'analyse tourne en arrière-plan : la durée maximale d'un appel,
+  timeout × (1 + retries), ne bloque aucune requête utilisateur.
 
 **À CONFIRMER — avant la mise en service du Lot 2** : les conditions de traitement des données du
 fournisseur (conservation, usage des contenus transmis), à vérifier et consigner ici (risque 14.11).
-Les détails d'API (endpoints, format de la sortie structurée, limites) seront repris de la
-documentation Anthropic, avec URL et date de consultation, lors de l'implémentation.
 
 ---
 
@@ -621,4 +696,5 @@ documentation Anthropic, avec URL et date de consultation, lors de l'implémenta
 | 2026-09-18 | §1.5 : propriétés de transaction lues et écrites (décision partielle de §15.5 : HubSpot fait foi sur l'identité, le bloc Personnes, les montants et les dates) ; §1.2 : la resynchronisation écrit aussi `transaction` et `dates`, toujours sans `crm.schemas.*` ; §3.1 : nommage des dossiers d'étude de §5.1.1 (`0421 - CE`, `41171 - BC1`) ; §7 (alors §6) : points 3 et 6 tranchés, scope Drive décidé, point 8 ajouté |
 | 2026-09-18 | §7 (alors §6) : point 8 tranché par Lino (`date_signature` fait foi) ; §1.5 : lecture de `firstname` / `lastname` des intervenants par `GET /api/v1/etudes/intervenants`, sans stockage |
 | 2026-09-18 | Renvois alignés sur le cahier réécrit (Lot 2 cadré, Lot 3 ; §15 entièrement tranchée). §1.2 : lecture seule aux Lots 1 et 2, devis et lignes de produit au Lot 3 (§7.4) ; §1.4 : §15.4 tranchée ; §1.5 : renvois §5.4, propriétés de contact de l'intervenant lues à la génération sans persistance (GEN-07) ; §3 : Docs et Slides au Lot 2, sous-dossier `Intervenants/` ; §4 : LiveConsent au Lot 3 ; **§6 nouvelle** : Anthropic (Claude) ; l'ancien §6 devient **§7**, points 9 à 11 ajoutés |
+| 2026-09-24 | §6 réécrite : l'abstraction « fournisseur d'IA » et son implémentation Claude sont livrées (`app/integrations/ia/`, dépendance `anthropic>=1.8,<2`). Contrat d'API réellement exercé (bloc `document` base64, sortie structurée `output_config.format`, réflexion adaptative, consommation de jetons), limites de taille, ce que la sortie structurée ne garantit pas, timeout de 120 s propre à l'analyse et retries du SDK, revue exécutable des données transmises (NFR-05). Le point 11 de §7 reste ouvert |
 | 2026-09-23 | §1.5 : décision §15.8 du cahier amendée — les frais de gestion et l'éco-participation sont des **montants en euros** négociés au cas par cas, jamais des taux (relevé du portail) ; `total_signe_sans_frais` ajouté aux propriétés lues, c'est lui qui porte le prix des phases et auquel `totaux.prix_total` se compare (cahier §5.6), avec une tolérance d'un euro par JEH ; repli sur les paramètres `montant.frais_gestion_defaut` / `montant.eco_participation_defaut` quand la propriété est vide |

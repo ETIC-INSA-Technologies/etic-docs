@@ -34,6 +34,10 @@ dependencies = [
   "python-multipart>=0.0.20,<0.1",
   "google-api-python-client>=2.198,<3",
   "google-auth>=2.56,<3",
+  # SDK officiel Anthropic : analyse du phasage technique (INT-08, cahier §6.6). La 1.x
+  # embarque son propre client HTTP (`httpx2`), distinct du `httpx` 0.28 des autres
+  # integrations : les deux paquets coexistent, aucun code partage.
+  "anthropic>=1.8,<2",
 ]
 
 [project.optional-dependencies]

@@ -115,8 +115,10 @@ def nom_interne_hubspot(role_metier: str) -> str:
 
     Exemple : `nom_interne_hubspot("signataire")` → `"signataire_decideur"`.
 
-    TODO(Lot 2 — PHA-04, §5.6) : sans appelant dans l'application. Réservée à la résolution des
-    contacts par rôle — intervenants rapprochés sous le libellé « Intervenant.e ».
+    TODO(Lot 2 — GEN-07, §5.5) : sans appelant dans l'application. Le rapprochement des
+    intervenants (PHA-04) passe par les rôles métier déjà résolus dans le JSON d'étude ;
+    c'est la génération qui aura besoin du nom interne, pour désigner le contact
+    destinataire d'un document à partir du rôle par défaut de son type (MET-05).
     """
     try:
         return _ROLE_VERS_NOM_INTERNE[role_metier]

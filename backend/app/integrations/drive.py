@@ -431,6 +431,31 @@ class DriveClient:
             raise
         return FichierDrive.depuis_api(brut)
 
+    async def telecharger(self, file_id: str) -> bytes:
+        """Contenu d'un fichier du Drive partagé, en mémoire (§5.6, PHA-05).
+
+        Seul usage aujourd'hui : renvoyer au fournisseur d'IA le phasage déjà déposé, quand
+        l'utilisateur ajoute un contexte complémentaire. Le contenu est rendu **en un bloc**,
+        contrairement au téléversement qui, lui, est en flux : une API d'IA reçoit le document
+        encodé dans le corps de sa requête, il doit y être entier de toute façon, et la taille
+        est déjà bornée au dépôt.
+
+        `get_media` rend le corps brut plutôt qu'un objet JSON : `googleapiclient` n'en fait
+        aucun post-traitement, et ses rejeux internes s'appliquent comme partout ailleurs.
+        """
+        _, http_error = _charger_google()
+
+        def _lire() -> bytes:
+            return (
+                self._service()
+                .files()
+                .get_media(fileId=file_id, supportsAllDrives=True)
+                .execute(num_retries=self._max_retries)
+            )
+
+        contenu = await self._appeler(_lire, http_error, "télécharger un fichier")
+        return bytes(contenu or b"")
+
     # ------------------------------------------------------------------ interne
 
     async def _dossier(self, parent_id: str, nom: str) -> str:

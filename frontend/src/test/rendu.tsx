@@ -22,7 +22,7 @@ import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { creerQueryClient } from "../lib/queryClient";
-import type { Etude, EtudeJson, Me } from "../types/api";
+import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me } from "../types/api";
 
 export const MEMBRE_MANAGE: Me = {
   membre_id: "m-1",
@@ -88,6 +88,38 @@ export const JSON_ETUDE = {
   },
   updated_at: "2026-09-01T10:00:00Z",
 } satisfies EtudeJson;
+
+/**
+ * Analyse de phasage neuve, telle que le serveur la rend au sortir d'un dépôt
+ * (PHA-03). Les tests en dérivent leurs variantes (`{ ...ANALYSE, etat: "prete" }`) :
+ * `satisfies` confronte la forme au contrat, un champ renommé côté API casse la
+ * compilation ici plutôt que de laisser un test tourner sur une forme périmée.
+ */
+export const ANALYSE = {
+  id: 7,
+  etude_id: 42,
+  etat: "en_cours",
+  etat_libelle: "Analyse en cours",
+  fichier: "phasage-technique.pdf",
+  manques: [],
+  ecarts: [],
+  erreur: null,
+  contextes: [],
+  modele: null,
+  nb_appels_ia: 0,
+  applique_le: null,
+  created_at: "2026-09-20T09:00:00Z",
+  updated_at: "2026-09-20T09:00:00Z",
+  apercu: null,
+} satisfies AnalysePhasage;
+
+/** Étude qui attend un phasage et n'en a jamais reçu : le cas de départ, et NON
+ *  une erreur (`analyse: null`). */
+export const ETAT_PHASAGE_VIDE = {
+  analyse: null,
+  phasage_attendu: true,
+  depot_possible: true,
+} satisfies EtatPhasage;
 
 export function reponseJson(corps: unknown, status = 200): Response {
   return new Response(JSON.stringify(corps), {
@@ -157,6 +189,33 @@ export function rendrePage(element: ReactElement, chemin = "/", motif = "*") {
             <AuthProvider>
               <Outlet />
             </AuthProvider>
+          </QueryClientProvider>
+        ),
+        children: [{ path: motif, element }],
+      },
+    ],
+    { initialEntries: [chemin] },
+  );
+  return { ...render(<RouterProvider router={router} />), router };
+}
+
+/**
+ * Rend une page HORS de tout contexte d'identité — le client de requêtes, et
+ * rien d'autre.
+ *
+ * Réservé à la page de dépôt du phasage (AUTH-09), qui vit sous `RacineDepot` :
+ * la monter avec `AuthProvider` ferait passer les tests à côté de ce qu'elle a
+ * de particulier, à savoir qu'elle n'appelle jamais `GET /auth/me` et qu'un 401
+ * n'y déclenche aucune redirection vers le SSO.
+ */
+export function rendrePageNue(element: ReactElement, chemin = "/", motif = "*") {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <QueryClientProvider client={creerQueryClient()}>
+            <Outlet />
           </QueryClientProvider>
         ),
         children: [{ path: motif, element }],

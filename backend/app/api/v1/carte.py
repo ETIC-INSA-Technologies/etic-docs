@@ -24,10 +24,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.auth import depot_phasage
 from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.core import chronometrage, libelles
 from app.core.constants import (
@@ -46,20 +47,27 @@ from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
+    AnalyseCarteOut,
     CarteContexteOut,
     CarteDocumentsOut,
+    ContexteCarteIn,
     CorrectionOut,
     DocumentCarteOut,
+    EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
+    analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
+from app.schemas.phasage import LienDepotOut
 from app.services import (
     alignement_hubspot,
+    analyse_phasage,
     creation_etude,
     documents,
+    etat_phasage,
     etudes,
     etudes_json,
     incoherences,
@@ -485,3 +493,114 @@ def _correction_proposee(
     if correction is None:
         raise conflict(MESSAGE_SANS_CORRECTION, hubspot_deal_id=hubspot_deal_id)
     return etude, correction
+
+
+# --- Phasage technique (HUB-07, §5.6) -------------------------------------------------------
+
+
+@router.get("/phasage", summary="État de l'analyse de phasage d'une transaction (HUB-07)")
+async def phasage(db: SessionDb, principal: Carte, hubspot_deal_id: DealId) -> EtatPhasageCarteOut:
+    """État courant de l'analyse, ses manques, ses écarts et — si elle est `prete` — l'aperçu.
+
+    **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
+    action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
+    JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
+    à toutes les transactions, y compris celles qui n'ont pas de phasage.
+
+    Rien n'est lu de HubSpot ici : l'état et le rapprochement sont en base (NFR-10).
+    """
+    _exiger(principal, PERMISSION_READ)
+    etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
+    return await etat_phasage.etat_carte(db, etude_id=etude.id)
+
+
+@router.post("/phasage/lien-depot", summary="Lien de dépôt du phasage (AUTH-09, HUB-07)")
+async def lien_depot(
+    db: SessionDb, principal: CarteAction, donnees: TransactionHubSpotIn
+) -> LienDepotOut:
+    """Émet un lien de dépôt **à usage unique et de courte durée** pour cette étude (AUTH-09).
+
+    `eticdocs.write` requis : un `read` reçoit `403` et n'obtient donc aucun lien. L'identité
+    du membre vient de la signature et de la liaison de compte, jamais du corps : le lien
+    n'autorise un dépôt qu'au nom de celui qui l'a demandé, et que pour cette étude-là.
+
+    Une écriture comme les autres (`CarteAction`, NFR-09) : la même requête signée ne peut pas
+    émettre deux liens.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    jeton, expire_le = await run_in_threadpool(
+        depot_phasage.emettre_jeton, etude_id=etude.id, membre_id=principal.membre_id
+    )
+    return LienDepotOut(url=depot_phasage.url_depot(jeton), expire_le=expire_le)
+
+
+@router.post("/phasage/reverifier", summary="Revérifie l'analyse sans appeler l'IA (PHA-05)")
+async def phasage_reverifier(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TransactionHubSpotIn
+) -> AnalyseCarteOut:
+    """Recontrôle la cohérence du résultat conservé après correction de HubSpot (PHA-05).
+
+    Aucun appel au fournisseur d'IA. MET-10 s'applique : `502` si HubSpot est indisponible,
+    `409 etude_incoherente` si l'étude ne concorde pas avec sa transaction.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne = await analyse_phasage.reverifier(
+        db, etude_id=etude.id, principal=principal, request=request
+    )
+    return await etat_phasage.analyse_carte_servie(db, ligne)
+
+
+@router.post("/phasage/completer", summary="Relance l'analyse avec un contexte (PHA-05)")
+async def phasage_completer(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    taches: BackgroundTasks,
+    donnees: ContexteCarteIn,
+) -> AnalyseCarteOut:
+    """Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
+
+    1000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
+    traitement et sans le moindre appel sortant.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne = await analyse_phasage.completer(
+        db, etude_id=etude.id, contexte=donnees.contexte, principal=principal, request=request
+    )
+    await run_in_threadpool(db.commit)
+    await run_in_threadpool(db.refresh, ligne)
+    taches.add_task(analyse_phasage.traiter, ligne.id, contexte=donnees.contexte)
+    return await run_in_threadpool(analyse_carte_out, ligne)
+
+
+@router.post("/phasage/appliquer", summary="Applique l'analyse prête au JSON d'étude (PHA-06)")
+async def phasage_appliquer(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TransactionHubSpotIn
+) -> AnalyseCarteOut:
+    """Écrit les blocs de provenance phasage du JSON d'étude — **c'est la confirmation**.
+
+    Refusée (`409 analyse_non_prete`) si l'analyse n'est pas prête, ou si un écart est apparu
+    depuis : l'analyse retourne `en_attente`, `details.ecarts` les nomme, et rien n'est écrit.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne, _ = await analyse_phasage.appliquer(
+        db, etude_id=etude.id, principal=principal, request=request
+    )
+    return await run_in_threadpool(analyse_carte_out, ligne)
+
+
+@router.post("/phasage/abandonner", summary="Abandonne l'analyse ouverte (PHA-03)")
+async def phasage_abandonner(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TransactionHubSpotIn
+) -> AnalyseCarteOut:
+    """Ferme l'analyse sans rien écrire : l'étude peut de nouveau en recevoir une."""
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne = await analyse_phasage.abandonner(
+        db, etude_id=etude.id, principal=principal, request=request
+    )
+    return await run_in_threadpool(analyse_carte_out, ligne)

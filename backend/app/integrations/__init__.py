@@ -11,4 +11,5 @@ dépendances Google de `app.integrations.drive` (temps d'import, surface de dép
 | `drive` | Google Drive partagé « ETIC Docs » | INT-03, INT-04, INT-05 |
 | `annuaire` | annuaire ETIC Members | AUTH-07 |
 | `signature` | abstraction « fournisseur de signature » | INT-06 |
+| `ia` | abstraction « fournisseur d'IA » (Claude, factice) | INT-08, INT-09 |
 """

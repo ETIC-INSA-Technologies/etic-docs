@@ -6,6 +6,7 @@ paquet pour peupler `target_metadata` ; un modèle non importé serait vu comme 
 supprimer).
 """
 
+from app.models.analyse_phasage import INDEX_ANALYSE_OUVERTE, AnalysePhasage
 from app.models.balise import Balise
 from app.models.base import (
     NAMING_CONVENTION,
@@ -22,6 +23,7 @@ from app.models.etude import Etude
 from app.models.etude_json import EtudeJson
 from app.models.evenement_audit import EvenementAudit
 from app.models.incoherence import Incoherence
+from app.models.jeton_depot import JetonDepot
 from app.models.jeton_liage import JetonLiage
 from app.models.liaison_compte import METHODES_LIAISON, LiaisonCompte
 from app.models.parametre import Parametre
@@ -29,8 +31,10 @@ from app.models.session_admin import SessionAdmin
 from app.models.type_document import TypeDocument
 
 __all__ = [
+    "INDEX_ANALYSE_OUVERTE",
     "METHODES_LIAISON",
     "NAMING_CONVENTION",
+    "AnalysePhasage",
     "Balise",
     "Base",
     "CreatedAtMixin",
@@ -41,6 +45,7 @@ __all__ = [
     "EvenementAudit",
     "Incoherence",
     "JSONBType",
+    "JetonDepot",
     "JetonLiage",
     "LiaisonCompte",
     "Parametre",

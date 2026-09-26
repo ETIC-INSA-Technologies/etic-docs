@@ -18,8 +18,11 @@ import { hubspot, logger } from '@hubspot/ui-extensions';
 import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_REPONSE_ILLISIBLE,
+  type AnalysePhasage,
   type ContexteCarte,
   type EnveloppeErreur,
+  type EtatPhasage,
+  type LienDepot,
 } from './types.ts';
 
 /**
@@ -44,6 +47,31 @@ export class ErreurApi extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+/**
+ * Toute defaillance devient une `ErreurApi` : aucun ecran de la carte n'affiche d'erreur brute
+ * (NFR-06). Une exception qui n'en est pas une est un defaut de la carte : sa cause va au
+ * `logger` du SDK, jamais a l'ecran.
+ *
+ * Vit ici, avec les erreurs de l'API, parce que chaque hook d'ecriture en a besoin : la garder
+ * privee dans un hook la ferait recopier dans le suivant.
+ */
+export function normaliserErreur(cause: unknown): ErreurApi {
+  if (cause instanceof ErreurApi) {
+    return cause;
+  }
+  logger.error(
+    `[ETIC Docs] erreur inattendue de la carte : ${
+      cause instanceof Error ? cause.message : String(cause)
+    }`,
+  );
+  return new ErreurApi(
+    0,
+    CODE_REPONSE_ILLISIBLE,
+    'Erreur inattendue de la carte.',
+    null,
+  );
 }
 
 /** Timeout par requete. `hubspot.fetch` plafonne a 120 000 ms ; le defaut du SDK est 15 000 ms. */
@@ -232,6 +260,103 @@ export function creerEtude(hubspotDealId: string): Promise<ContexteCarte> {
  */
 export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/corriger', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Analyse du phasage technique (HUB-07, §5.6).
+ *
+ * Appel **séparé** de `chargerContexte`, et c'est voulu : l'aperçu d'une analyse prête projette
+ * le JSON d'étude complet, travail que toutes les transactions paieraient s'il était embarqué
+ * dans l'ouverture de la carte — y compris celles qui n'ont pas de phasage. La carte s'affiche
+ * donc sans attendre cet appel (NFR-10) ; la section porte son propre indicateur.
+ *
+ * **Lecture** : `eticdocs.read` suffit. Un `read` voit l'état de l'analyse, ses manques et ses
+ * écarts, et n'a accès à aucune des cinq actions ci-dessous (403).
+ *
+ * `analyse: null` n'est pas une erreur : l'étude n'a simplement pas encore reçu de phasage.
+ */
+export function chargerPhasage(hubspotDealId: string): Promise<EtatPhasage> {
+  return appeler<EtatPhasage>('/phasage', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Les cinq actions de phasage rendent l'**état de l'analyse après l'action** (`AnalyseCarteOut`), que
+ * la carte applique tel quel : une action ne coûte jamais un second aller-retour pour savoir ce
+ * qu'elle a produit. Elles exigent `eticdocs.write` (AUTH-06) et portent la garde d'anti-rejeu
+ * du backend (NFR-09) : une requête signée rejouée est refusée en 401.
+ */
+
+/**
+ * Lien de dépôt du phasage (AUTH-09) : **usage unique**, courte durée, rattaché au membre qui
+ * le demande et à cette étude. Le PDF ne transite pas par la carte (`hubspot.fetch` plafonne à
+ * 1 Mo par requête, §4.5) : il est déposé sur la page qu'ouvre ce lien.
+ */
+export function demanderLienDepot(hubspotDealId: string): Promise<LienDepot> {
+  return appeler<LienDepot>('/phasage/lien-depot', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Première issue de l'attente (PHA-05) : recontrôler la cohérence du résultat **conservé** après
+ * correction de HubSpot. Aucun appel au fournisseur d'IA — le travail déjà fait est re-jugé.
+ */
+export function reverifierPhasage(
+  hubspotDealId: string,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/reverifier', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Deuxième issue de l'attente (PHA-05) : rendre au fournisseur le résultat conservé et le
+ * document, éclairés par un contexte complémentaire de 1000 caractères au plus. L'analyse
+ * repasse `en_cours` ; un texte plus long est refusé par le serveur (422) avant tout appel.
+ *
+ * Le paramètre ne s'appelle pas `contexte` pour que la clé du corps soit écrite en toutes
+ * lettres : une abréviation d'objet masquerait ce que la carte envoie.
+ */
+export function completerPhasage(
+  hubspotDealId: string,
+  texte: string,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/completer', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, contexte: texte },
+  });
+}
+
+/**
+ * Confirmation de PHA-06 : écrit les blocs de provenance phasage du JSON d'étude. Refusée
+ * (409) si l'analyse n'est plus prête ou si un écart est apparu depuis — rien n'est alors écrit
+ * et l'analyse retourne `en_attente`.
+ */
+export function appliquerPhasage(
+  hubspotDealId: string,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/appliquer', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Ferme l'analyse ouverte sans rien écrire : l'étude peut de nouveau en recevoir une. C'est la
+ * première moitié de la troisième issue de PHA-05, « reprendre de zéro » — la seconde étant un
+ * nouveau lien de dépôt.
+ */
+export function abandonnerPhasage(
+  hubspotDealId: string,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/abandonner', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
   });

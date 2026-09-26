@@ -1,0 +1,442 @@
+/**
+ * Phasage depuis la fiche d'une étude — ADM-06, PHA-01 à PHA-06.
+ *
+ * Propriétés que cet écran doit tenir :
+ *   • une étude sans analyse n'est pas une étude en défaut : elle est invitée à
+ *     déposer, pas avertie d'une erreur ; une convention cadre, elle, n'attend
+ *     rien du tout ;
+ *   • rien ne pousse : une analyse `en_cours` est INTERROGÉE, et l'interrogation
+ *     s'arrête dès que l'état n'attend plus le serveur ;
+ *   • ce qui manque et ce qui s'écarte se lit en langage métier — jamais un
+ *     chemin de champ brut, et un écart montre toujours ses deux valeurs ;
+ *   • un contrôle de cohérence qui n'a PAS pu avoir lieu ne se confond pas avec
+ *     un contrôle sans écart ;
+ *   • les trois issues de l'attente sont trois actions distinctes, et seule la
+ *     troisième abandonne le travail fait ;
+ *   • l'aperçu montre ce qui sera écrit, et la confirmation dit ce qu'elle
+ *     remplace.
+ */
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { PhasageEtude } from "./PhasageEtude";
+import {
+  intervalleInterrogation,
+  INTERVALLE_LENT_MS,
+  INTERVALLE_RAPIDE_MS,
+  NB_INTERROGATIONS_RAPIDES,
+} from "../hooks/usePhasage";
+import {
+  ANALYSE,
+  ETAT_PHASAGE_VIDE,
+  JSON_ETUDE,
+  MEMBRE_MANAGE,
+  rendrePage,
+  reponseErreur,
+  reponseJson,
+  simulerApi,
+} from "../test/rendu";
+import type { AnalysePhasage, ApercuPhasage, EtatPhasage } from "../types/api";
+
+/** Aperçu complet : c'est le payload que l'application écrirait, plus les noms
+ *  qui ont servi au rapprochement. */
+const APERCU = {
+  json_etude: {
+    ...JSON_ETUDE.payload,
+    synthese: { description: "Refonte du site vitrine", objectifs: "Doubler le trafic", limites: null },
+    phases: [
+      {
+        numero: 1,
+        titre: "Cadrage et maquettes",
+        description: null,
+        nb_jeh: 4,
+        prix_jeh: 450,
+        prix_phase: 1800,
+        date_debut: "2026-10-01",
+        date_fin: "2026-10-15",
+        intervenants: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
+      },
+    ],
+    livrables: [
+      { nom: "Maquettes Figma", fonctionnalites: null, utilisation: null, ressources: null, format: "Figma" },
+    ],
+    elements_client: [
+      { nom: "Chartes graphiques", fonctionnalites: null, utilisation: null, ressources: null, format: null },
+    ],
+    totaux: {
+      prix_total: 1800,
+      nb_jeh_total: 4,
+      jeh_par_intervenant: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
+    },
+  },
+  intervenants: [{ hubspot_contact_id: "101", nom_document: "Camille Martin" }],
+} satisfies ApercuPhasage;
+
+function analyse(modifications: Partial<AnalysePhasage> = {}): AnalysePhasage {
+  return { ...ANALYSE, ...modifications };
+}
+
+function etat(modifications: Partial<EtatPhasage> = {}): EtatPhasage {
+  return { ...ETAT_PHASAGE_VIDE, ...modifications };
+}
+
+interface Action {
+  url: string;
+  corps: unknown;
+}
+
+/**
+ * Serveur simulé du phasage.
+ *
+ * `etats` est servi dans l'ordre, le dernier valant pour toutes les lectures
+ * suivantes : c'est ce qui permet de suivre une analyse qui change d'état entre
+ * deux interrogations. Les routes d'action sont déclarées AVANT la route
+ * générique, que `simulerApi` capturerait sinon (première correspondance gagne).
+ */
+function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Response }) {
+  const lectures: string[] = [];
+  const actions: Action[] = [];
+
+  function action(url: string, init?: RequestInit): Response {
+    const corps = init?.body;
+    actions.push({
+      url,
+      corps: corps instanceof FormData ? corps : corps ? JSON.parse(String(corps)) : null,
+    });
+    if (echec && url.includes(echec.url)) return echec.reponse.clone();
+    return reponseJson(etats[etats.length - 1]?.analyse ?? ANALYSE);
+  }
+
+  const { appels } = simulerApi(MEMBRE_MANAGE, [
+    ["/api/v1/phasage/42/reverifier", (url, init) => action(url, init)],
+    ["/api/v1/phasage/42/completer", (url, init) => action(url, init)],
+    ["/api/v1/phasage/42/appliquer", (url, init) => action(url, init)],
+    ["/api/v1/phasage/42/abandonner", (url, init) => action(url, init)],
+    [
+      "/api/v1/phasage",
+      (url, init) => {
+        if (init?.method === "POST") return action(url, init);
+        const courant = etats[Math.min(lectures.length, etats.length - 1)] ?? ETAT_PHASAGE_VIDE;
+        lectures.push(url);
+        return reponseJson(courant);
+      },
+    ],
+  ]);
+
+  return { appels, actions, lectures };
+}
+
+function rendre() {
+  return rendrePage(<PhasageEtude etudeId="42" />, "/etudes/42", "/etudes/:id");
+}
+
+function pdf(nom = "phasage.pdf") {
+  return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
+}
+
+describe("phasage d'une étude", () => {
+  it("invite à déposer quand l'étude n'a jamais eu d'analyse", async () => {
+    const { actions } = simulerPhasage([etat()]);
+    rendre();
+
+    await screen.findByText(/Aucune analyse n'a encore eu lieu/);
+
+    fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [pdf()] } });
+    fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
+
+    await waitFor(() => {
+      expect(actions).toHaveLength(1);
+    });
+    const corps = actions[0]?.corps as FormData;
+    expect(corps.get("etude_id")).toBe("42");
+    expect((corps.get("fichier") as File).name).toBe("phasage.pdf");
+    // Un premier dépôt n'est pas une reprise : l'envoyer en ferait une.
+    expect(corps.get("reprise")).toBeNull();
+  });
+
+  it("n'attend pas de phasage pour une convention cadre", async () => {
+    simulerPhasage([etat({ phasage_attendu: false })]);
+    rendre();
+
+    await screen.findByText(/une convention cadre n'a pas de phases propres/);
+    expect(screen.queryByLabelText(/Phasage technique/)).toBeNull();
+  });
+
+  it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { lectures } = simulerPhasage([
+        etat({ analyse: analyse({ etat: "en_cours" }) }),
+        etat({ analyse: analyse({ etat: "en_cours" }) }),
+        etat({ analyse: analyse({ etat: "incomplete", etat_libelle: "Informations manquantes" }) }),
+      ]);
+      rendre();
+
+      await vi.waitFor(() => expect(screen.getByText(/L'analyse est en cours/)).toBeTruthy());
+      expect(lectures).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(INTERVALLE_RAPIDE_MS + 100);
+      await vi.waitFor(() => expect(lectures).toHaveLength(2));
+
+      await vi.advanceTimersByTimeAsync(INTERVALLE_RAPIDE_MS + 100);
+      await vi.waitFor(() => expect(lectures).toHaveLength(3));
+
+      // L'analyse attend désormais l'utilisateur : plus rien n'est interrogé.
+      await vi.advanceTimersByTimeAsync(INTERVALLE_RAPIDE_MS * 5);
+      expect(lectures).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("choisit une cadence qui se détend sans jamais lâcher l'analyse", () => {
+    const enCours = analyse({ etat: "en_cours" });
+    expect(intervalleInterrogation(enCours, 1)).toBe(INTERVALLE_RAPIDE_MS);
+    expect(intervalleInterrogation(enCours, NB_INTERROGATIONS_RAPIDES)).toBe(INTERVALLE_LENT_MS);
+    // Un état qui attend l'utilisateur, ou terminal, n'est plus interrogé.
+    expect(intervalleInterrogation(analyse({ etat: "en_attente" }), 1)).toBe(false);
+    expect(intervalleInterrogation(analyse({ etat: "appliquee" }), 1)).toBe(false);
+    expect(intervalleInterrogation(null, 1)).toBe(false);
+  });
+
+  it("dit ce qui manque en langage métier, jamais par son chemin de champ", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          manques: [
+            { champ: "phases[0].date_debut", raison: "Aucune date n'est indiquée pour cette phase." },
+            {
+              champ: "phases[0].intervenants[1].nb_jeh",
+              raison: "Le document n'indique pas le nombre de JEH de cet intervenant.",
+            },
+            { champ: "synthese.objectifs", raison: "Le document n'énonce pas d'objectifs." },
+          ],
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("3 informations manquantes");
+    expect(screen.getByText("Phase 1")).toBeTruthy();
+    expect(screen.getByText("date de début")).toBeTruthy();
+    expect(screen.getByText("intervenant 2 · nombre de JEH")).toBeTruthy();
+    expect(screen.getByText("Synthèse")).toBeTruthy();
+    expect(screen.getByText("objectifs de l'étude")).toBeTruthy();
+    // Le chemin brut ne sort jamais à l'écran.
+    expect(screen.queryByText(/phases\[0\]/)).toBeNull();
+  });
+
+  it("montre les deux valeurs d'un écart côte à côte", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "en_attente",
+          etat_libelle: "En attente de correction",
+          ecarts: [
+            {
+              ecart: "intervenant_introuvable",
+              ecart_libelle: "Intervenants sans contact correspondant",
+              valeurs: { etic_docs: ["Camille Martin"], hubspot: null },
+            },
+            {
+              ecart: "total_jeh",
+              ecart_libelle: "Nombre total de JEH",
+              valeurs: { etic_docs: 12, hubspot: 10 },
+            },
+          ],
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("2 écarts avec la transaction");
+    expect(screen.getByText("Intervenants sans contact correspondant")).toBeTruthy();
+    expect(screen.getByText("Camille Martin")).toBeTruthy();
+    // Une colonne HubSpot nulle n'est pas « zéro » : c'est l'absence de contrepartie.
+    expect(screen.getByText(/Aucun contact « Intervenant.e » de la transaction/)).toBeTruthy();
+    expect(screen.getByText("12")).toBeTruthy();
+    expect(screen.getByText("10")).toBeTruthy();
+  });
+
+  it("distingue un contrôle sans écart d'un contrôle qui n'a pas pu avoir lieu", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "en_attente",
+          etat_libelle: "En attente de correction",
+          ecarts: [],
+          erreur: {
+            code: "hubspot_indisponible",
+            message: "HubSpot n'a pas répondu : la cohérence n'a pas pu être contrôlée.",
+          },
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText(/HubSpot n'a pas répondu/);
+    expect(screen.getByText(/n'a pas pu avoir lieu/)).toBeTruthy();
+    expect(screen.queryByText(/écarts avec la transaction/)).toBeNull();
+  });
+
+  it("propose les trois issues de l'attente, et chacune agit distinctement", async () => {
+    const enAttente = etat({
+      analyse: analyse({
+        etat: "en_attente",
+        etat_libelle: "En attente de correction",
+        ecarts: [
+          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", valeurs: { etic_docs: 12, hubspot: 10 } },
+        ],
+      }),
+    });
+    const { actions } = simulerPhasage([enAttente]);
+    rendre();
+
+    await screen.findByText("Sortir de l'attente");
+
+    // 1 — revérifier : aucun appel au fournisseur d'IA.
+    fireEvent.click(screen.getByRole("button", { name: "Revérifier la cohérence" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/reverifier");
+
+    // 2 — compléter : le contexte part tel quel, borné à 1000 caractères.
+    const zone = screen.getByLabelText(/Contexte complémentaire/);
+    expect(zone.getAttribute("maxlength")).toBe("1000");
+    const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
+    expect(relance.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(zone, { target: { value: "La phase 2 court du 3 au 28 mars." } });
+    fireEvent.click(screen.getByRole("button", { name: "Relancer avec ce contexte" }));
+    await waitFor(() => expect(actions).toHaveLength(2));
+    expect(actions[1]?.url).toContain("/phasage/42/completer");
+    expect(actions[1]?.corps).toEqual({ contexte: "La phase 2 court du 3 au 28 mars." });
+
+    // 3 — reprendre de zéro : un nouveau PDF, et l'analyse ouverte est abandonnée.
+    fireEvent.change(screen.getByLabelText(/Phasage technique/), {
+      target: { files: [pdf("phasage-corrige.pdf")] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" }));
+    await waitFor(() => expect(actions).toHaveLength(3));
+    const corps = actions[2]?.corps as FormData;
+    expect(corps.get("reprise")).toBe("true");
+    expect((corps.get("fichier") as File).name).toBe("phasage-corrige.pdf");
+  });
+
+  it("montre l'aperçu d'une analyse prête et ce que la confirmation remplacera", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          nb_appels_ia: 1,
+          modele: "claude-test",
+          apercu: APERCU,
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    // Le rapprochement se vérifie : le nom du document, et le contact retenu.
+    expect(screen.getAllByText("Camille Martin").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("101").length).toBeGreaterThan(0);
+    expect(screen.getByText("Refonte du site vitrine")).toBeTruthy();
+    expect(screen.getByText("Maquettes Figma")).toBeTruthy();
+    expect(screen.getByText("Chartes graphiques")).toBeTruthy();
+    expect(screen.getAllByText("4").length).toBeGreaterThan(0);
+    expect(screen.getByText(/remplace intégralement/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/appliquer");
+  });
+
+  it("rend lisible un refus d'application et relit l'état derrière", async () => {
+    const { actions, lectures } = simulerPhasage(
+      [
+        etat({
+          analyse: analyse({ etat: "prete", etat_libelle: "Prête à appliquer", apercu: APERCU }),
+        }),
+        etat({
+          analyse: analyse({ etat: "en_attente", etat_libelle: "En attente de correction" }),
+        }),
+      ],
+      {
+        url: "/phasage/42/appliquer",
+        reponse: reponseErreur("conflict", 409, { raison: "analyse_non_prete" }),
+      },
+    );
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    fireEvent.click(screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" }));
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    // Un refus relit l'état : le serveur a remis l'analyse en attente.
+    await waitFor(() => expect(lectures.length).toBeGreaterThan(1));
+    await screen.findByText("Sortir de l'attente");
+  });
+
+  it("propose une nouvelle analyse quand la précédente est appliquée", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "appliquee",
+          etat_libelle: "Appliquée",
+          applique_le: "2026-09-21T10:00:00Z",
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText(/Analyse appliquée le/);
+    expect(screen.getByRole("button", { name: "Déposer et lancer une analyse" })).toBeTruthy();
+    // Une analyse fermée ne s'abandonne plus.
+    expect(screen.queryByRole("button", { name: "Abandonner l'analyse" })).toBeNull();
+  });
+
+  it("n'annonce pas une correction HubSpot quand ce qui manque vient du document", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "incomplete",
+          etat_libelle: "Informations manquantes",
+          manques: [{ champ: "phases[0].nb_jeh", raison: "Pas de JEH indiqué." }],
+        }),
+      }),
+    ]);
+    rendre();
+
+    // Les trois issues restent proposées, mais la première dit ce qu'elle peut
+    // vraiment : un recontrôle ne lève pas un manque du document.
+    await screen.findByText("Revérifier le résultat conservé");
+    expect(screen.queryByText("Corriger HubSpot, puis revérifier")).toBeNull();
+    expect(screen.getByText(/complétez par un contexte/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Relancer avec ce contexte" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Abandonner et repartir de ce PDF" })).toBeTruthy();
+  });
+
+  it("prévient qu'une analyse encore en cours abandonnée ne sera pas retenue", async () => {
+    simulerPhasage([etat({ analyse: analyse({ etat: "en_cours" }) })]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner l'analyse" }));
+    expect(screen.getByText(/son résultat ne sera pas retenu/)).toBeTruthy();
+  });
+
+  it("abandonne une analyse ouverte après confirmation", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({ etat: "incomplete", etat_libelle: "Informations manquantes" }),
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner l'analyse" }));
+    expect(actions).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Oui, abandonner" }));
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/abandonner");
+  });
+});

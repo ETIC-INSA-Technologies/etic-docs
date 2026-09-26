@@ -184,7 +184,13 @@ def test_auth01_callback_refuse_un_state_absent(client) -> None:
 # --- AUTH-02, AUTH-08 : la garde unique, `manage` sur toute l'admin ------------------------
 
 
+#: Surfaces qui ne sont pas l'admin, et n'ont donc pas à dépendre de `manage` : le SSO
+#: (`/auth`), la carte HubSpot (`/carte`, gardée par la signature v3) et la **page de dépôt du
+#: phasage** (AUTH-09), authentifiée par son seul jeton — à usage unique, de courte durée,
+#: rattaché à une étude et à un membre. Cette dernière est nommée route par route, et non par
+#: préfixe : le reste de `/api/v1/phasage` **est** l'admin (ADM-06) et doit garder `manage`.
 PREFIXES_HORS_ADMIN = ("/api/v1/auth", "/api/v1/carte")
+ROUTES_HORS_ADMIN = ("/api/v1/phasage/depot",)
 
 
 def _gardes(dependant: Dependant) -> set[str]:
@@ -210,6 +216,7 @@ def test_auth08_aucune_route_admin_sans_garde_manage(application: FastAPI) -> No
         if isinstance(contexte.original_route, APIRoute)
         and (contexte.path or "").startswith("/api/v1/")
         and not (contexte.path or "").startswith(PREFIXES_HORS_ADMIN)
+        and (contexte.path or "") not in ROUTES_HORS_ADMIN
     ]
 
     assert routes_admin, "aucune route d'admin trouvée : le filtre ne voit plus l'API"

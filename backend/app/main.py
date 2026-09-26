@@ -15,6 +15,7 @@ from typing import Final
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -37,6 +38,7 @@ from app.integrations.base import (
     traduire_en_app_error,
 )
 from app.schemas.common import HealthOut
+from app.services import analyse_phasage
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +58,17 @@ TAILLE_MAX_CORPS_OCTETS: Final[int] = 1024 * 1024
 TAILLE_MAX_IMPORT_OCTETS: Final[int] = 25 * 1024 * 1024
 #: Routes `(methode, chemin)` autorisees au plafond d'import. Chemin exact : `redirect_slashes`
 #: renvoie la variante avec slash final sur celle-ci, sans en lire le corps.
-ROUTES_IMPORT: Final[frozenset[tuple[str, str]]] = frozenset({("POST", "/api/v1/documents")})
+# Le depot d'un phasage technique (PHA-01) y figure aussi : un phasage depasse couramment
+# 1 Mo, ce qui est precisement pourquoi il ne passe pas par `hubspot.fetch()` (cahier §4.5).
+# Les deux routes de depot ont un chemin **statique**, l'etude voyageant dans le formulaire :
+# un chemin parametre ne serait jamais reconnu ici et retomberait au plafond du JSON.
+ROUTES_IMPORT: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("POST", "/api/v1/documents"),
+        ("POST", "/api/v1/phasage"),
+        ("POST", "/api/v1/phasage/depot"),
+    }
+)
 
 # HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie pas cet en-tete (constate en
 # production). Pose sans condition : un navigateur l'ignore sur une reponse HTTP, donc sans effet
@@ -192,6 +204,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "docs_actives": not settings.est_production,
         },
     )
+    # PHA-03 : une analyse de phasage `en_cours` designe une tache de fond d'un processus qui
+    # n'existe plus. Elle passe a `echouee`, relancable, plutot que de bloquer son etude
+    # derriere une analyse que personne n'achevera (NFR-06).
+    interrompues = await run_in_threadpool(analyse_phasage.echouer_les_analyses_interrompues)
+    if interrompues:
+        logger.warning(
+            "analyses de phasage interrompues par un redemarrage",
+            extra={"nombre": interrompues},
+        )
+
     try:
         yield
     finally:

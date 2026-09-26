@@ -16,6 +16,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { EtudeDetailPage } from "./EtudeDetailPage";
 import {
+  ETAT_PHASAGE_VIDE,
   ETUDE,
   JSON_ETUDE,
   MEMBRE_MANAGE,
@@ -79,6 +80,9 @@ function simulerEtude({
         return ecriture ? ecriture(corps) : reponseJson(JSON_ETUDE);
       },
     ],
+    // Onglet « Phasage technique » (ADM-06) : l'étude n'a pas d'analyse, ce qui
+    // est le cas de départ et non une erreur.
+    ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
   ]);
 

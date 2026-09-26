@@ -24,7 +24,13 @@ Ne rien y modifier : c'est une référence, pas une dépendance de build.
 
 Backend (depuis `backend/`) :
 - En itération, uniquement le(s) fichier(s) concerné(s) : `python -m pytest -q tests/test_auth_admin.py`.
-- Suite complète en fin de tâche : `python -m pytest -q`. Lint : `ruff check app tests`.
+- Suite complète en fin de tâche : `python -m pytest -q`.
+- Lint et format, depuis la racine, comme la CI (bloquants tous les deux) :
+  `ruff check backend .github/scripts && ruff format --check backend .github/scripts`
+  (`ruff format backend .github/scripts` pour corriger).
 
 Frontend (depuis `frontend/`) :
 - Tests : `npm test`. Lint : `npm run lint`. Typecheck : `npm run typecheck`.
+
+Carte HubSpot (depuis `hubspot-card/src/app/cards/`) :
+- `npm run lint && npm run typecheck && npm run format:check` (prettier, bloquant en CI).
