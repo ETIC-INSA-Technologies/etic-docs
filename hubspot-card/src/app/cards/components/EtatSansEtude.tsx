@@ -23,6 +23,10 @@ import type { ReactNode } from 'react';
 import type { ErreurApi } from '../api/client.ts';
 import { AlerteErreur } from './erreurs.tsx';
 
+/** Largeur de l'illustration, en pixels : plus grande que la vignette d'une section vide, cet
+ *  écran occupant la carte entière, mais loin des 250 px du composant `EmptyState`. */
+const LARGEUR_ILLUSTRATION = 96;
+
 interface ProprietesEtatSansEtude {
   /** AUTH-06 — le compte lié détient `eticdocs.write`. */
   peutEcrire: boolean;
@@ -50,42 +54,37 @@ export function EtatSansEtude({
     <Flex direction="column" gap="small">
       {children}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
-      {/* Illustration posée à droite du texte et réduite à une vignette : le composant
-          `EmptyState` du SDK ignore sa prop `imageWidth` et empilait une image de 250 px sous
-          le bouton de création, qui sortait alors de la partie visible de la carte. */}
-      <Flex
-        direction="row"
-        justify="between"
-        align="start"
-        gap="medium"
-        wrap="nowrap"
-      >
-        <Flex direction="column" gap="small">
+      {/* Tous les éléments partagent un même bord gauche, de la vignette au bouton : le
+          composant `EmptyState` du SDK ignore sa prop `imageWidth` et empilait ici une image de
+          250 px, et une illustration posée à côté du texte coupait le titre en deux dans une
+          carte de fiche Transaction, large de quelques centaines de pixels. */}
+      <Flex direction="column" align="start" gap="medium">
+        <Illustration name="deals" alt="" width={LARGEUR_ILLUSTRATION} />
+        <Flex direction="column" gap="extra-small">
           <Heading>Aucune étude ETIC Docs</Heading>
           <Text>
             Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
           </Text>
-          {ecritureOuverte ? (
-            <LoadingButton
-              variant="primary"
-              loading={creationEnCours}
-              onClick={onCreer}
-            >
-              Créer l’étude
-            </LoadingButton>
-          ) : peutEcrire ? (
-            <Text variant="microcopy">
-              {correctionProposee
-                ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
-                : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
-            </Text>
-          ) : (
-            <Text variant="microcopy">
-              La création d’une étude est réservée aux gestionnaires ETIC Docs.
-            </Text>
-          )}
         </Flex>
-        <Illustration name="deals" alt="" width={88} />
+        {ecritureOuverte ? (
+          <LoadingButton
+            variant="primary"
+            loading={creationEnCours}
+            onClick={onCreer}
+          >
+            Créer l’étude
+          </LoadingButton>
+        ) : peutEcrire ? (
+          <Text variant="microcopy">
+            {correctionProposee
+              ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
+              : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
+          </Text>
+        ) : (
+          <Text variant="microcopy">
+            La création d’une étude est réservée aux gestionnaires ETIC Docs.
+          </Text>
+        )}
       </Flex>
     </Flex>
   );
