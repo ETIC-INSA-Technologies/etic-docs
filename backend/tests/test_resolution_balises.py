@@ -1,0 +1,656 @@
+"""Résolution balise → valeur — GEN-02, GEN-04, ADM-03 (cahier §5.5, §8.3).
+
+Critère d'acceptation de GEN-02 : « tests de résolution couvrant **chaque format**, les
+**listes** (phases, livrables), un **chemin absent** et une **balise inconnue** ». Le service
+est pur : ces tests construisent le contexte à la main, sans base ni réseau, et c'est
+justement ce qui rend la résolution vérifiable valeur par valeur.
+
+Deux axes s'y ajoutent :
+
+- **GEN-04** — une balise non résoluble produit de quoi dire *quelle* donnée manque et *où*
+  la corriger, jamais un booléen ni une valeur de repli ;
+- **ADM-03** — une source qui ne désigne aucun chemin du contexte, ou un format que la source
+  n'admet pas, est refusée à l'enregistrement (`tests/test_types_document.py` en couvre la
+  route ; ici, le catalogue qui la tranche).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import pytest
+
+from app.core.constants import (
+    FORMAT_BALISE_DATE,
+    FORMAT_BALISE_LISTE,
+    FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_TEXTE,
+    ORIGINE_DONNEE_ANNUAIRE,
+    ORIGINE_DONNEE_CONFIGURATION,
+    ORIGINE_DONNEE_HUBSPOT,
+    ORIGINE_DONNEE_PHASAGE,
+    ORIGINE_DONNEE_RETRIBUTION,
+)
+from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
+from app.schemas.contexte import (
+    ContactHubSpot,
+    ContexteEtude,
+    ContexteIntervenant,
+    EntrepriseHubSpot,
+    Officier,
+    OfficiersAnnuaire,
+    PhaseIntervenant,
+    PosteAnnuaire,
+    TransactionHubSpot,
+)
+from app.schemas.etude import EtudeJsonOut, EtudeOut, FraicheurOut
+from app.schemas.etude_json import valider_payload
+from app.services import resolution_balises
+from tests.test_messages_utilisateur import MOTIF_INTERDIT
+
+#: Intervenant du JSON et du contexte intervenant : un seul identifiant, partout (MET-11).
+INTERVENANT = "C-INT"
+
+
+@dataclass(frozen=True, slots=True)
+class Balise:
+    """Une définition de balise, telle que la lit la résolution (`DefinitionBalise`)."""
+
+    cle: str
+    source: str | None
+    format: str = FORMAT_BALISE_TEXTE
+
+
+def _payload(**remplacements: object) -> dict[str, object]:
+    """JSON d'étude complet et cohérent — les champs calculés sont recalculés à la validation."""
+    base: dict[str, object] = {
+        "schema_version": 2,
+        "etude": {
+            "numero": "0421",
+            "hubspot_deal_id": "D-1",
+            "type_contrat": "CE",
+            "titre": "Site",
+        },
+        "synthese": {"description": "Refonte", "objectifs": "Livrer", "limites": "Hors mobile"},
+        "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-15"},
+        "transaction": {
+            "montant": 1805.0,
+            "total_signe_sans_frais": 1800.0,
+            "montant_frais_gestion": 200.0,
+            "montant_eco_participation": 5.0,
+        },
+        "phases": [
+            {
+                "numero": 1,
+                "titre": "Étude de l'existant",
+                "description": "Audit",
+                "nb_jeh": 4,
+                "prix_jeh": 400.0,
+                "date_debut": "2026-09-02",
+                "date_fin": "2026-09-30",
+                "intervenants": [{"hubspot_contact_id": INTERVENANT, "nb_jeh": 4}],
+            },
+            {
+                "numero": 2,
+                "titre": "Développement",
+                "nb_jeh": 6,
+                "prix_jeh": 400.0,
+                "intervenants": [{"hubspot_contact_id": INTERVENANT, "nb_jeh": 6}],
+            },
+        ],
+        "livrables": [
+            {"nom": "Maquettes", "format": "Figma"},
+            {"nom": "Code source"},
+        ],
+        "elements_client": [{"nom": "Charte graphique", "format": "PDF"}],
+        "personnes": {
+            "intervenants": [{"hubspot_contact_id": INTERVENANT, "taux_retribution": 0.55}],
+            "clients": [{"hubspot_contact_id": "C-1"}],
+        },
+        "sync": {"updated_at": "2026-08-14T10:00:00Z", "source": "hubspot"},
+    }
+    base.update(remplacements)
+    return base
+
+
+def _officier(prenom: str, nom: str, code: str, libelle: str, categorie: str) -> Officier:
+    return Officier(
+        membre_id="m-1",
+        prenom=prenom,
+        nom=nom,
+        nom_affiche=f"{prenom} {nom}",
+        genre="female",
+        poste=PosteAnnuaire(code=code, libelle=libelle, categorie=categorie, membre_du_ca=True),
+    )
+
+
+def contexte(
+    *,
+    payload: dict[str, object] | None = None,
+    sans_json: bool = False,
+    contacts: list[ContactHubSpot] | None = None,
+    entreprise: EntrepriseHubSpot | None = None,
+    officiers: OfficiersAnnuaire | None = None,
+    sources_indisponibles: list[str] | None = None,
+) -> ContexteEtude:
+    """Contexte d'étude construit de bout en bout, sans base ni réseau."""
+    maintenant = datetime(2026, 9, 26, 8, 0, tzinfo=UTC)
+    json_etude = None
+    if not sans_json:
+        valide = valider_payload(payload or _payload())
+        json_etude = EtudeJsonOut(
+            etude_id=1,
+            schema_version=2,
+            payload=valide,
+            fraicheur=FraicheurOut(
+                sync_at=maintenant,
+                sync_source="hubspot",
+                age_secondes=0.0,
+                perimee=False,
+                seuil_secondes=86400.0,
+            ),
+            updated_at=maintenant,
+        )
+    defaut_contacts = [
+        ContactHubSpot(
+            hubspot_contact_id="C-1",
+            role_metier="client",
+            proprietes={
+                "firstname": "Alice",
+                "lastname": "Martin",
+                "email": "alice@exemple.fr",
+                "phone": "",
+                "jobtitle": "DSI",
+            },
+        ),
+        ContactHubSpot(
+            hubspot_contact_id="C-3",
+            role_metier="signataire",
+            proprietes={"firstname": "Bruno", "lastname": "Client", "email": "b@exemple.fr"},
+        ),
+    ]
+    return ContexteEtude(
+        etude=EtudeOut(
+            id=1,
+            numero="0421",
+            hubspot_deal_id="D-1",
+            type_contrat="CE",
+            titre="Site",
+            created_at=maintenant,
+            updated_at=maintenant,
+        ),
+        json_etude=json_etude,
+        transaction=TransactionHubSpot(hubspot_deal_id="D-1", dealname="0421 - CE - Site"),
+        contacts=defaut_contacts if contacts is None else contacts,
+        entreprise=(
+            EntrepriseHubSpot(
+                hubspot_company_id="E-1",
+                nom="Acme",
+                proprietes={
+                    "name": "Acme",
+                    "address": "12 rue des Lilas",
+                    "zip": "69100",
+                    "city": "Villeurbanne",
+                    "country": "",
+                },
+            )
+            if entreprise is None
+            else entreprise
+        ),
+        officiers=(
+            OfficiersAnnuaire(
+                president=_officier("Noa", "Petit", "president", "Présidente", "president"),
+                secretaire_general=None,
+                tresorier=None,
+            )
+            if officiers is None
+            else officiers
+        ),
+        genere_le=maintenant,
+        sources_indisponibles=sources_indisponibles or [],
+    )
+
+
+def intervenant(**remplacements: object) -> ContexteIntervenant:
+    """Contexte intervenant complet — les tests en retirent ce qu'ils veulent voir manquer."""
+    champs: dict[str, object] = {
+        "hubspot_contact_id": INTERVENANT,
+        "civilite": "Madame",
+        "prenom": "Camille",
+        "nom": "Durand",
+        "email": "camille@exemple.fr",
+        "adresse": "3 allée du Parc",
+        "code_postal": "01190",
+        "date_naissance": "2004-03-07",
+        "nationalite": "Française",
+        "numero_securite_sociale": "0123456789012",
+        "phases": [
+            PhaseIntervenant(numero=1, titre="Étude de l'existant", nb_jeh=4),
+            PhaseIntervenant(numero=2, titre="Développement", nb_jeh=6),
+        ],
+        "nb_jeh": 10,
+        "taux_retribution": 0.55,
+    }
+    champs.update(remplacements)
+    return ContexteIntervenant(**champs)  # type: ignore[arg-type]
+
+
+def resoudre(*balises: Balise, **kw: object) -> resolution_balises.Resolution:
+    return resolution_balises.resoudre(kw.pop("contexte", None) or contexte(), balises, **kw)  # type: ignore[arg-type]
+
+
+def valeur(source: str, format_: str, **kw: object) -> str:
+    """Texte produit pour une source unique — échoue si la donnée est déclarée manquante."""
+    resolution = resoudre(Balise("b", source, format_), **kw)
+    assert not resolution.manquantes, resolution.manquantes
+    return resolution.valeurs["b"]
+
+
+def manque(source: str, format_: str, **kw: object) -> resolution_balises.DonneeManquante:
+    """Donnée manquante produite pour une source unique — échoue si elle se résout."""
+    resolution = resoudre(Balise("b", source, format_), **kw)
+    assert resolution.valeurs == {}, resolution.valeurs
+    assert len(resolution.manquantes) == 1
+    return resolution.manquantes[0]
+
+
+# --------------------------------------------------------------------------------------
+# Les quatre formats (GEN-02)
+# --------------------------------------------------------------------------------------
+
+
+def test_gen02_le_format_texte_rend_la_chaine_telle_quelle() -> None:
+    assert valeur("synthese.objectifs", FORMAT_BALISE_TEXTE) == "Livrer"
+    assert valeur("etude.numero", FORMAT_BALISE_TEXTE) == "0421"
+    assert valeur("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE) == "10"
+
+
+def test_gen02_le_format_texte_rend_un_libelle_jamais_un_code_stocke() -> None:
+    """Un membre lit « Convention d'étude » dans un document, pas `CE`."""
+    assert valeur("etude.type_contrat", FORMAT_BALISE_TEXTE) == "Convention d'étude"
+
+
+def test_gen02_le_format_montant_rend_des_euros_lisibles() -> None:
+    """`1800.0` n'a rien à faire dans une convention : le montant est en euros, en français."""
+    assert valeur("transaction.total_signe_sans_frais", FORMAT_BALISE_MONTANT) == "1 800,00 €"
+    assert valeur("transaction.montant_eco_participation", FORMAT_BALISE_MONTANT) == "5,00 €"
+    assert valeur("totaux.prix_total", FORMAT_BALISE_MONTANT) == "4 000,00 €"
+
+
+def test_gen02_le_format_date_rend_une_date_en_francais() -> None:
+    """Jamais d'horodatage ISO dans un document : « 1er septembre 2026 »."""
+    assert valeur("dates.signature", FORMAT_BALISE_DATE) == "1er septembre 2026"
+    assert valeur("dates.fin_etude", FORMAT_BALISE_DATE) == "15 décembre 2026"
+
+
+def test_gen02_le_format_date_lit_aussi_une_propriete_hubspot_saisie_a_la_main() -> None:
+    """`date_of_birth` est une propriété **texte** du portail : les deux formes se lisent."""
+    for saisie in ("2004-03-07", "07/03/2004"):
+        assert (
+            valeur(
+                "intervenant.date_naissance",
+                FORMAT_BALISE_DATE,
+                intervenant=intervenant(date_naissance=saisie),
+            )
+            == "7 mars 2004"
+        )
+
+
+def test_gen02_une_date_illisible_est_manquante_jamais_recopiee() -> None:
+    """Une saisie libre imprimée telle quelle serait un défaut contractuel."""
+    manquante = manque(
+        "intervenant.date_naissance",
+        FORMAT_BALISE_DATE,
+        intervenant=intervenant(date_naissance="mars 2004"),
+    )
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+
+
+# --------------------------------------------------------------------------------------
+# Les listes, sans boucle dans le template (GEN-02)
+# --------------------------------------------------------------------------------------
+
+
+def test_gen02_une_liste_entiere_rend_une_ligne_par_element() -> None:
+    """Un template n'a pas de boucle : `{{phases}}` occupe autant de lignes qu'il y a de phases."""
+    rendu = valeur("phases", FORMAT_BALISE_LISTE)
+    assert rendu.split("\n") == [
+        "Phase 1 — Étude de l'existant : 4 JEH, 1 600,00 €",
+        "Phase 2 — Développement : 6 JEH, 2 400,00 €",
+    ]
+
+
+def test_gen02_une_liste_ne_prefixe_aucune_puce() -> None:
+    """Le paragraphe du template porte le style : une puce ajoutée en ferait deux."""
+    for source in ("phases", "livrables", "elements_client"):
+        for ligne in valeur(source, FORMAT_BALISE_LISTE).split("\n"):
+            assert not ligne.startswith(("-", "—", "•", "*"))
+
+
+def test_gen02_la_liste_des_livrables_nomme_chacun_avec_son_format() -> None:
+    assert valeur("livrables", FORMAT_BALISE_LISTE).split("\n") == [
+        "Maquettes (Figma)",
+        "Code source",
+    ]
+    assert valeur("elements_client", FORMAT_BALISE_LISTE) == "Charte graphique (PDF)"
+
+
+def test_gen02_une_projection_rend_un_champ_de_tous_les_elements() -> None:
+    assert valeur("phases[].titre", FORMAT_BALISE_LISTE).split("\n") == [
+        "Étude de l'existant",
+        "Développement",
+    ]
+    assert valeur("phases[].prix_phase", FORMAT_BALISE_LISTE).split("\n") == [
+        "1 600,00 €",
+        "2 400,00 €",
+    ]
+
+
+def test_gen02_un_element_se_designe_par_son_rang_a_partir_de_un() -> None:
+    """`phases[1]` est la **première** phase du document : un membre ne compte pas depuis zéro."""
+    assert valeur("phases[1].titre", FORMAT_BALISE_TEXTE) == "Étude de l'existant"
+    assert valeur("phases[2].titre", FORMAT_BALISE_TEXTE) == "Développement"
+    assert valeur("phases[1].prix_phase", FORMAT_BALISE_MONTANT) == "1 600,00 €"
+    assert valeur("phases[1].date_debut", FORMAT_BALISE_DATE) == "2 septembre 2026"
+
+
+def test_gen02_un_element_sans_champ_rend_sa_ligne() -> None:
+    assert valeur("phases[2]", FORMAT_BALISE_TEXTE).startswith("Phase 2 — Développement")
+
+
+def test_gen04_une_liste_vide_est_une_donnee_manquante_pas_un_blanc() -> None:
+    """Un `{{phases}}` sur une étude sans phase doit refuser le document, pas laisser un trou."""
+    manquante = manque(
+        "phases", FORMAT_BALISE_LISTE, contexte=contexte(payload=_payload(phases=[]))
+    )
+    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    assert "phasage" in manquante.message
+
+
+# --------------------------------------------------------------------------------------
+# Chemin absent, balise inconnue (GEN-02) et provenance du refus (GEN-04)
+# --------------------------------------------------------------------------------------
+
+
+def test_gen02_un_chemin_absent_du_contexte_est_manquant_et_nomme_sa_provenance() -> None:
+    """`phases[7]` sur une étude à deux phases : le rang n'existe pas, rien n'est inventé."""
+    manquante = manque("phases[7].titre", FORMAT_BALISE_TEXTE)
+    assert manquante.source == "phases[7].titre"
+    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    assert "Phase — titre" in manquante.libelle
+
+
+def test_gen02_une_balise_dont_la_source_est_inconnue_designe_la_configuration() -> None:
+    """Une source qui ne désigne rien (catalogue retouché depuis) n'invente aucune valeur."""
+    manquante = manque("phases.titre", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+    assert "phases.titre" in manquante.message
+    assert manquante.origine_libelle == "Configuration du type de document"
+
+
+def test_gen02_une_balise_sans_source_est_a_configurer() -> None:
+    manquante = manque_sans_source()
+    assert manquante.source is None
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+
+
+def manque_sans_source() -> resolution_balises.DonneeManquante:
+    resolution = resoudre(Balise("signataire", None))
+    assert len(resolution.manquantes) == 1
+    return resolution.manquantes[0]
+
+
+def test_gen04_une_balise_du_template_que_le_type_ne_definit_pas_est_signalee() -> None:
+    """La lecture plane de « balise inconnue » : un `{{…}}` du template sans définition."""
+    resolution = resoudre(
+        Balise("numero", "etude.numero"), cles_template=["numero", "montant_total"]
+    )
+    assert resolution.valeurs == {"numero": "0421"}
+    assert [manquante.cle for manquante in resolution.manquantes] == ["montant_total"]
+    assert resolution.manquantes[0].origine == ORIGINE_DONNEE_CONFIGURATION
+    assert not resolution.complete
+
+
+def test_gen02_un_format_que_la_source_n_admet_pas_est_refuse_a_la_resolution() -> None:
+    """Dernier filet : ADM-03 l'a déjà refusé à l'enregistrement."""
+    manquante = manque("phases", FORMAT_BALISE_DATE)
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+
+
+def test_gen04_une_propriete_hubspot_vide_est_manquante_pas_remplie_a_blanc() -> None:
+    """HubSpot rend une propriété non renseignée en **chaîne vide**, jamais en `null`."""
+    manquante = manque("client.telephone", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+    assert manquante.libelle == "Client.e — téléphone"
+    assert "HubSpot" in manquante.message
+
+
+def test_gen04_un_role_que_personne_ne_tient_nomme_le_libelle_a_associer() -> None:
+    manquante = manque("payeur.email", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+    assert "Payeur" in manquante.message
+
+
+def test_gen04_un_role_tenu_par_plusieurs_contacts_est_refuse_jamais_arbitre() -> None:
+    """Retenir le premier enverrait une convention d'étude au mauvais signataire (§5.2)."""
+    deux = [
+        ContactHubSpot(
+            hubspot_contact_id="C-3", role_metier="signataire", proprietes={"lastname": "Un"}
+        ),
+        ContactHubSpot(
+            hubspot_contact_id="C-9", role_metier="signataire", proprietes={"lastname": "Deux"}
+        ),
+    ]
+    manquante = manque("signataire.nom", FORMAT_BALISE_TEXTE, contexte=contexte(contacts=deux))
+    assert "Plusieurs contacts" in manquante.message
+
+
+def test_gen04_un_siege_vacant_de_l_annuaire_ne_remplit_rien() -> None:
+    manquante = manque("tresorier.nom_complet", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_ANNUAIRE
+    assert valeur("president.nom_complet", FORMAT_BALISE_TEXTE) == "Noa Petit"
+    assert valeur("president.poste", FORMAT_BALISE_TEXTE) == "Présidente"
+
+
+def test_gen04_une_source_indisponible_dit_qu_elle_n_a_pas_repondu() -> None:
+    """Le service est pur, il ne ment pas : HubSpot muet n'est pas « à renseigner » (NFR-06)."""
+    partiel = contexte(sources_indisponibles=[SERVICE_HUBSPOT, SERVICE_ANNUAIRE])
+    assert "n'a pas répondu" in manque("client.nom", FORMAT_BALISE_TEXTE, contexte=partiel).message
+    assert (
+        "n'a pas répondu" in manque("president.nom", FORMAT_BALISE_TEXTE, contexte=partiel).message
+    )
+    assert (
+        "n'a pas répondu" in manque("entreprise.nom", FORMAT_BALISE_TEXTE, contexte=partiel).message
+    )
+
+
+def test_gen04_une_etude_sans_fiche_de_suivi_ne_remplit_aucun_bloc_du_json() -> None:
+    sans = contexte(sans_json=True)
+    for source, format_ in (
+        ("dates.signature", FORMAT_BALISE_DATE),
+        ("transaction.montant", FORMAT_BALISE_MONTANT),
+        ("phases", FORMAT_BALISE_LISTE),
+    ):
+        assert manque(source, format_, contexte=sans).source == source
+
+
+@pytest.mark.parametrize("complet", [True, False])
+def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
+    complet: bool,
+) -> None:
+    """**Tout** le catalogue, sur un contexte complet puis sur un contexte dépouillé.
+
+    C'est le filet de GEN-04 : chaque source rend soit un texte présentable dans une
+    convention, soit une donnée manquante nommée et située. Jamais `None`, `[]`, un
+    horodatage ISO ni un `{{…}}` résiduel.
+    """
+    vue = (
+        contexte()
+        if complet
+        else contexte(sans_json=True, contacts=[], officiers=OfficiersAnnuaire())
+    )
+    catalogue = resolution_balises.catalogue()
+    balises = [
+        Balise(f"b{rang}", source.chemin, source.format_defaut)
+        for rang, source in enumerate(catalogue)
+    ]
+    resolution = resolution_balises.resoudre(
+        vue, balises, intervenant=intervenant() if complet else None
+    )
+    assert len(resolution.valeurs) + len(resolution.manquantes) == len(catalogue)
+    for texte in resolution.valeurs.values():
+        assert texte.strip()
+        assert "None" not in texte
+        assert "[]" not in texte
+        assert "{{" not in texte
+        assert "T00:00" not in texte
+    for manquante in resolution.manquantes:
+        assert manquante.message
+        assert manquante.libelle
+        assert manquante.origine in resolution_balises.libelles.ORIGINES_DONNEE
+        # Ces deux textes s'affichent tels quels : ni code d'exigence, ni renvoi de section.
+        assert not MOTIF_INTERDIT.search(manquante.message)
+        assert not MOTIF_INTERDIT.search(manquante.libelle)
+
+
+# --------------------------------------------------------------------------------------
+# Contexte intervenant (GEN-07)
+# --------------------------------------------------------------------------------------
+
+
+def test_gen07_le_contexte_intervenant_remplit_identite_phases_jeh_et_retribution() -> None:
+    sien = intervenant()
+    assert valeur("intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=sien) == "Madame"
+    assert valeur("intervenant.nom_complet", FORMAT_BALISE_TEXTE, intervenant=sien) == (
+        "Camille Durand"
+    )
+    assert valeur("intervenant.nb_jeh", FORMAT_BALISE_TEXTE, intervenant=sien) == "10"
+    assert valeur("intervenant.taux_retribution", FORMAT_BALISE_TEXTE, intervenant=sien) == ("55 %")
+    assert valeur("intervenant.phases", FORMAT_BALISE_LISTE, intervenant=sien).split("\n") == [
+        "Phase 1 — Étude de l'existant : 4 JEH",
+        "Phase 2 — Développement : 6 JEH",
+    ]
+    assert valeur("intervenant.phases[].nb_jeh", FORMAT_BALISE_LISTE, intervenant=sien) == "4\n6"
+
+
+def test_gen07_le_code_postal_et_le_numero_de_securite_sociale_gardent_leurs_zeros() -> None:
+    """Propriétés numériques **non formatées** du portail : `01190` n'est pas `1190`."""
+    sien = intervenant(code_postal="01190", numero_securite_sociale="0123456789012")
+    assert valeur("intervenant.code_postal", FORMAT_BALISE_TEXTE, intervenant=sien) == "01190"
+    assert (
+        valeur("intervenant.numero_securite_sociale", FORMAT_BALISE_TEXTE, intervenant=sien)
+        == "0123456789012"
+    )
+
+
+def test_gen04_un_taux_de_retribution_non_fixe_renvoie_a_la_proposition_commerciale() -> None:
+    manquante = manque(
+        "intervenant.taux_retribution",
+        FORMAT_BALISE_TEXTE,
+        intervenant=intervenant(taux_retribution=None),
+    )
+    assert manquante.origine == ORIGINE_DONNEE_RETRIBUTION
+    assert "proposition commerciale" in manquante.message
+
+
+def test_gen04_une_source_intervenant_sur_un_document_d_etude_est_une_erreur_de_configuration() -> (
+    None
+):
+    """Sans intervenant, `intervenant.nom` ne désigne personne : c'est la source qui est fautive."""
+    manquante = manque("intervenant.nom", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+
+
+# --------------------------------------------------------------------------------------
+# Catalogue des sources (ADM-03)
+# --------------------------------------------------------------------------------------
+
+
+def test_adm03_le_catalogue_decrit_chaque_source_pour_l_ecran_de_configuration() -> None:
+    catalogue = {source.chemin: source for source in resolution_balises.catalogue()}
+    assert catalogue["dates.signature"].format_defaut == FORMAT_BALISE_DATE
+    assert catalogue["transaction.montant"].formats_admis == (FORMAT_BALISE_MONTANT,)
+    assert catalogue["phases"].liste
+    assert catalogue["phases"].indexable
+    assert catalogue["intervenant.nom"].intervenant
+    assert not catalogue["client.nom"].intervenant
+    assert all(source.libelle and source.origine_libelle for source in catalogue.values())
+
+
+def test_adm03_chaque_chemin_du_catalogue_est_reconnu_et_admet_son_format_par_defaut() -> None:
+    for source in resolution_balises.catalogue():
+        assert resolution_balises.source_connue(source.chemin), source.chemin
+        assert source.format_defaut in resolution_balises.formats_admis(source.chemin)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "",
+        "phases[0].titre",
+        "phases[1].inconnu",
+        "inconnu.champ",
+        "etude",
+        "etude.numero.trop",
+        "PHASES",
+        "phases[].",
+        "../etc/passwd",
+    ],
+)
+def test_adm03_une_source_qui_ne_designe_aucun_chemin_du_contexte_est_refusee(source: str) -> None:
+    assert not resolution_balises.source_connue(source)
+    assert resolution_balises.formats_admis(source) == ()
+
+
+def test_adm03_un_chemin_indexe_hors_catalogue_reste_reconnu_par_sa_collection() -> None:
+    """`phases[42].titre` est une source **valide** : c'est le contexte qui dira qu'elle manque."""
+    assert resolution_balises.source_connue("phases[42].titre")
+    assert manque("phases[42].titre", FORMAT_BALISE_TEXTE).origine == ORIGINE_DONNEE_PHASAGE
+
+
+# --------------------------------------------------------------------------------------
+# Écriture des balises dans un template
+# --------------------------------------------------------------------------------------
+
+
+def test_gen02_les_cles_d_un_template_se_relevent_dans_l_ordre_sans_doublon() -> None:
+    texte = "Le {{numero}} du {{ date }}, {{numero}} encore."
+    assert resolution_balises.cles_du_texte(texte) == ["numero", "date"]
+    assert resolution_balises.marqueur("numero") == "{{numero}}"
+
+
+def test_gen03_les_remplacements_sont_prets_pour_l_api_google() -> None:
+    resolution = resoudre(Balise("numero", "etude.numero"))
+    assert resolution.remplacements() == {"{{numero}}": "0421"}
+    assert resolution.complete
+
+
+# --- Formes littérales d'une balise : ce que la recherche de Google manquerait --------------
+
+
+def test_gen03_les_balises_ecrites_avec_des_espaces_sont_relevees_telles_quelles():
+    """`MOTIF_BALISE` tolère les espaces, `replaceAllText` cherche une chaîne **littérale**.
+
+    Une balise écrite `{{ numero }}` était donc reconnue au relevé — sa clé est celle du
+    référentiel, GEN-04 laissait passer — et jamais remplacée : le document partait avec son
+    `{{…}}` en clair. Les formes réellement écrites doivent être relevées pour être visées.
+    """
+    variantes = resolution_balises.variantes_du_texte(
+        "Étude {{ numero }} du {{date}}, revue {{  numero  }} et {{numero}}."
+    )
+
+    # `{{date}}` est déjà canonique : `remplacements()` la vise, rien à relever.
+    assert set(variantes) == {"numero"}
+    # Les deux formes non canoniques, dans l'ordre, sans doublon ni forme canonique.
+    assert variantes["numero"] == ("{{ numero }}", "{{  numero  }}")
+
+
+def test_une_accolade_restee_en_fin_de_paragraphe_n_est_pas_une_balise():
+    """Les paragraphes sont joints par des `\n` (`integrations/docs_slides.texte`).
+
+    Un `{{` oublié en fin de paragraphe et un `}}` plus bas forment donc un faux positif qui
+    enjambe le retour à la ligne. Le relever ferait échouer la génération pour une accolade
+    oubliée, alors que `replaceAllText` ne l'aurait de toute façon jamais trouvé.
+    """
+    assert resolution_balises.variantes_du_texte("Reste {{\nnumero}} ici.") == {}

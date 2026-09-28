@@ -13,6 +13,7 @@ import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select } from "../components/Field";
 import { IconeExterne } from "../components/Icones";
+import { LienExterne } from "../components/LienExterne";
 import { Modal } from "../components/Modal";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
@@ -26,6 +27,7 @@ import {
   useDocuments,
   useImporterDocument,
 } from "../hooks/useDocuments";
+import { useExporterPdf } from "../hooks/useGeneration";
 import { useEtudeParNumero, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { useTypesDocument } from "../hooks/useTypesDocument";
@@ -35,19 +37,14 @@ import { libelleContact, libelleContactInconnu, libelleIntervenant } from "../li
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { STATUTS_DOCUMENT, libelleRole, libelleStatut, tonStatut } from "../lib/libelles";
+import { estTypeIntervenant } from "../lib/typesDocument";
 import type {
   Document,
-  FamilleDocument,
   ParamsDocuments,
   StatutDocument,
   TriDocuments,
   TypeDocument,
 } from "../types/api";
-
-/** Famille dont les types (RM, ARM) désignent un intervenant de l'étude — et eux seuls
- *  (cahier §5.3, MET-16). La famille est lue sur le type, jamais devinée de son code :
- *  l'administrateur peut rattacher un type à une autre famille (ADM-03). */
-const FAMILLE_INTERVENANT: FamilleDocument = "intervenant";
 
 /** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
 const CLES_TRI: readonly TriDocuments[] = [
@@ -110,6 +107,13 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
     // des documents d'étude. Elle s'affiche à la demande, et le filtre par intervenant la
     // rend d'un coup utile.
     rendu: (document) => <CelluleIntervenant hubspotContactId={document.hubspot_contact_id} />,
+  },
+  {
+    cle: "origine",
+    libelle: "Origine",
+    // Ce qui a produit le document : importé par un membre, ou généré par ETIC Docs. Seul
+    // un document généré s'exporte en PDF, d'où l'intérêt de pouvoir les repérer.
+    rendu: (document) => document.origine_libelle,
   },
   {
     cle: "drive_file_id",
@@ -510,6 +514,10 @@ function LigneDocument({
   onChangerStatut: (vers: StatutDocument) => void;
 }) {
   const lien = document.lien_drive;
+  const pdf = useExporterPdf();
+  // La réponse de l'export porte le document à jour : le PDF qui vient d'être produit
+  // s'affiche sans attendre la relecture de la liste.
+  const lienPdf = pdf.data?.lien_pdf ?? document.lien_pdf;
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>) {
     if (!lien || !estActivationLigne(evenement)) return;
@@ -519,18 +527,45 @@ function LigneDocument({
   return (
     <Tr onClick={lien ? ouvrir : undefined} title={lien ? "Ouvrir sur le Drive" : undefined}>
       <Td className="font-medium text-ink">
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex flex-wrap items-center gap-1.5">
           {document.nom_fichier}
           {lien ? (
             <IconeExterne className="text-muted" />
           ) : (
             <span className="text-xs font-normal text-muted">(lien indisponible)</span>
           )}
+          {/* GEN-05 — le PDF se lit À CÔTÉ du document, pas à sa place : les deux fichiers
+              existent dans le même dossier Drive et s'ouvrent l'un comme l'autre. */}
+          {lienPdf && (
+            <LienExterne href={lienPdf} className="text-xs font-normal">
+              PDF
+            </LienExterne>
+          )}
         </span>
+        {pdf.error && (
+          <div className="mt-2 max-w-md">
+            <ErrorState erreur={pdf.error} compact />
+          </div>
+        )}
       </Td>
       <CellulesColonnes colonnes={colonnes} ligne={document} />
       <Td>
         <div className="flex flex-wrap justify-end gap-1">
+          {/* Réservé aux documents GÉNÉRÉS : un fichier importé par un membre n'est pas un
+              document natif Google et le serveur refuse l'export. Il reste proposé après un
+              premier export — un document corrigé à la main se réexporte, le PDF précédent
+              partant à la corbeille du Drive. */}
+          {document.origine === "genere" && (
+            <Button
+              taille="sm"
+              variante="discret"
+              className="whitespace-nowrap"
+              occupe={pdf.isPending}
+              onClick={() => pdf.mutate(document.id)}
+            >
+              {lienPdf ? "Réexporter en PDF" : "Exporter en PDF"}
+            </Button>
+          )}
           {document.transitions_possibles.map((vers) => (
             <Button
               key={vers}
@@ -699,7 +734,7 @@ function FormulaireImport({
   const [intervenantId, setIntervenantId] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
   const typeChoisi = types.find((type) => String(type.id) === typeId);
-  const documentIntervenant = typeChoisi?.famille === FAMILLE_INTERVENANT;
+  const documentIntervenant = estTypeIntervenant(typeChoisi);
   const intervenants = useIntervenants();
   const optionsIntervenants = intervenants.data?.items ?? [];
   const nomsIndisponibles = (intervenants.data?.sources_indisponibles ?? []).length > 0;

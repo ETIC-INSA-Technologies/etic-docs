@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Démo locale de l'admin ETIC Docs : API (SQLite + AUTH_MODE=mock), proxy d'en-têtes, Vite.
+#
+#   scripts/demo-locale.sh start    # (ré)initialise la base de démo et lance les trois serveurs
+#   scripts/demo-locale.sh stop     # les arrête (par port)
+#   scripts/demo-locale.sh status   # état de chaque port
+#
+# Navigateur -> Vite :5183 -> proxy :8012 (ajoute les en-têtes X-Mock-*) -> API :8011.
+# Logs, PID et base dans ${DEMO_DIR:-${TMPDIR:-/tmp}/etic-docs-demo}. Une seule démo à la fois
+# (ports fixes) : `start` depuis un autre worktree exige d'abord un `stop`.
+set -euo pipefail
+
+PORT_API=8011
+PORT_PROXY=8012
+PORT_VITE=5183
+ETAT="${DEMO_DIR:-${TMPDIR:-/tmp}/etic-docs-demo}"
+RACINE="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+PYTHON="$RACINE/backend/.venv/bin/python"
+BASE="$ETAT/demo.db"
+URL="http://127.0.0.1:$PORT_VITE"
+
+ecoute() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+attendre() { # attendre NOM PORT CHEMIN DELAI
+  local nom=$1 port=$2 chemin=$3 delai=$4 i
+  for ((i = 0; i < delai * 2; i++)); do
+    if curl -sf -o /dev/null "http://127.0.0.1:$port$chemin"; then
+      echo "  $nom prêt sur :$port"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "ÉCHEC : $nom ne répond pas sur :$port après ${delai}s. Fin du journal :" >&2
+  tail -n 30 "$ETAT/$nom.log" >&2 || true
+  return 1
+}
+
+lancer() { # lancer NOM REPERTOIRE COMMANDE...
+  local nom=$1 dossier=$2
+  shift 2
+  (cd "$dossier" && setsid -f nohup "$@" >"$ETAT/$nom.log" 2>&1 </dev/null)
+}
+
+preparer() {
+  if [[ -x "$PYTHON" && -d "$RACINE/frontend/node_modules" ]]; then
+    return 0
+  fi
+  if [[ -x "$RACINE/scripts/preparer-worktree.sh" ]]; then
+    echo "Dépendances absentes : scripts/preparer-worktree.sh…"
+    "$RACINE/scripts/preparer-worktree.sh"
+    return 0
+  fi
+  echo "Dépendances absentes dans $RACINE :" >&2
+  [[ -x "$PYTHON" ]] || echo "  - backend/.venv : cd backend && python3 -m venv .venv" \
+    "&& .venv/bin/pip install -e '.[dev]'" >&2
+  [[ -d "$RACINE/frontend/node_modules" ]] || echo "  - frontend/node_modules :" \
+    "cd frontend && npm ci" >&2
+  exit 1
+}
+
+start() {
+  mkdir -p "$ETAT"
+  if ecoute "$PORT_API" || ecoute "$PORT_PROXY" || ecoute "$PORT_VITE"; then
+    local autre
+    autre="$(cat "$ETAT/racine" 2>/dev/null || echo '?')"
+    if [[ "$autre" != "$RACINE" ]]; then
+      echo "Un port de la démo (:$PORT_API/:$PORT_PROXY/:$PORT_VITE) est déjà pris" \
+        "(démo lancée depuis : $autre). Faire d'abord : $0 stop" >&2
+      exit 1
+    fi
+  fi
+  preparer
+  echo "$RACINE" >"$ETAT/racine"
+
+  if ecoute "$PORT_API"; then
+    echo "  api déjà active sur :$PORT_API (base conservée)"
+  else
+    "$PYTHON" "$RACINE/backend/scripts/demo_locale.py" init --db "$BASE"
+    lancer api "$RACINE/backend" "$PYTHON" scripts/demo_locale.py servir --db "$BASE" \
+      --port "$PORT_API"
+    attendre api "$PORT_API" /health 30
+  fi
+
+  if ecoute "$PORT_PROXY"; then
+    echo "  proxy déjà actif sur :$PORT_PROXY"
+  else
+    lancer proxy "$RACINE" "$PYTHON" scripts/demo_proxy_mock.py --port "$PORT_PROXY" \
+      --amont "127.0.0.1:$PORT_API"
+    attendre proxy "$PORT_PROXY" /api/v1/auth/me 15
+  fi
+
+  if ecoute "$PORT_VITE"; then
+    echo "  vite déjà actif sur :$PORT_VITE"
+  else
+    lancer vite "$RACINE/frontend" env VITE_DEV_API_PROXY="http://127.0.0.1:$PORT_PROXY" \
+      npm run dev -- --host 127.0.0.1 --port "$PORT_VITE" --strictPort
+    attendre vite "$PORT_VITE" / 60
+  fi
+
+  echo "Admin de démo : $URL/etudes   (journaux : $ETAT)"
+}
+
+stop() {
+  local port
+  for port in "$PORT_VITE" "$PORT_PROXY" "$PORT_API"; do
+    fuser -k "$port/tcp" >/dev/null 2>&1 || true
+  done
+  for port in "$PORT_VITE" "$PORT_PROXY" "$PORT_API"; do
+    for _ in 1 2 3 4 5 6 7 8 9 10; do ecoute "$port" || break; sleep 0.3; done
+    if ecoute "$port"; then fuser -k -KILL "$port/tcp" >/dev/null 2>&1 || true; fi
+  done
+  rm -f "$ETAT/racine"
+  echo "Démo arrêtée."
+}
+
+status() {
+  local nom port actif=0
+  for nom in api:$PORT_API proxy:$PORT_PROXY vite:$PORT_VITE; do
+    port=${nom#*:}
+    if ecoute "$port"; then
+      echo "  ${nom%%:*} : actif sur :$port"
+      actif=1
+    else
+      echo "  ${nom%%:*} : arrêté"
+    fi
+  done
+  if ((actif)); then
+    echo "Racine : $(cat "$ETAT/racine" 2>/dev/null || echo '?') — $URL/etudes"
+  fi
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  *)
+    echo "Usage : $0 {start|stop|status}" >&2
+    exit 2
+    ;;
+esac

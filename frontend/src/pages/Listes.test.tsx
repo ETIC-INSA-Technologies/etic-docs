@@ -36,6 +36,8 @@ const DOCUMENT = {
   etude_numero: "4117",
   transitions_possibles: ["envoye"],
   statut_libelle: "Brouillon",
+  origine: "importe",
+  origine_libelle: "Importé",
 } satisfies Document;
 
 const INCOHERENCE = {

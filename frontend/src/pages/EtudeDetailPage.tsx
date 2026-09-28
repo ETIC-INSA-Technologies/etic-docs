@@ -6,6 +6,7 @@ import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader, Donnee } from "../components/Card";
 import { EcartIncoherence } from "../components/EcartIncoherence";
 import { ErrorState } from "../components/ErrorState";
+import { GenerationEtude } from "../components/GenerationEtude";
 import { PhasageEtude } from "../components/PhasageEtude";
 import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
@@ -139,6 +140,18 @@ export function EtudeDetailPage() {
               // Monté même masqué : l'interrogation de l'état d'une analyse en
               // cours continue pendant qu'on lit le JSON de l'onglet voisin.
               { libelle: "Phasage technique", contenu: <PhasageEtude etudeId={id} /> },
+              // ADM-06 — génération des documents d'étude et intervenants, export PDF.
+              // Les intervenants proposés sont ceux du bloc Personnes du JSON : un
+              // document intervenant ne peut désigner que ceux de CETTE étude (MET-16).
+              {
+                libelle: "Génération",
+                contenu: (
+                  <GenerationEtude
+                    etudeId={id}
+                    intervenants={json.data.payload.personnes?.intervenants ?? []}
+                  />
+                ),
+              },
               // Monté même masqué : la retenue de navigation reste armée.
               { libelle: "JSON d'étude", contenu: <EditeurJson id={id} json={json.data} /> },
             ]}

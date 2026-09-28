@@ -1,6 +1,6 @@
 """Contexte d'étude agrégé — GEN-01 (cahier §5.5).
 
-Assemble, pour une étude, tout ce que la génération de documents du Lot 2 devra remplacer
+Assemble, pour une étude, tout ce que la génération de documents remplace
 dans un template : la **transaction** HubSpot, ses **contacts avec leurs rôles métier**
 (§5.2), l'**entreprise** associée (INT-01), le **JSON d'étude** et les **officiers** de
 l'annuaire ETIC Members (AUTH-07). Le contrat de sortie est `schemas/contexte.py`, écrit
@@ -38,21 +38,29 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.errors import champ_refuse
 from app.integrations.annuaire import AnnuaireClient, Officiers
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT, IntegrationError
-from app.integrations.hubspot import ContactAssocie, EntrepriseAssociee, HubSpotClient
+from app.integrations.hubspot import (
+    PROPRIETES_CONTACT_GENERATION,
+    ContactAssocie,
+    EntrepriseAssociee,
+    HubSpotClient,
+)
 from app.models import Etude
 from app.schemas.contexte import (
     ContactHubSpot,
     ContexteEtude,
+    ContexteIntervenant,
     EntrepriseHubSpot,
     Officier,
     OfficiersAnnuaire,
+    PhaseIntervenant,
     PosteAnnuaire,
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.services import etudes, etudes_json, roles_hubspot
+from app.services import coherence_json, etudes, etudes_json, roles_hubspot
 
 logger = logging.getLogger(__name__)
 
@@ -238,4 +246,114 @@ async def agreger(
         officiers=officiers,
         genere_le=datetime.now(UTC),
         sources_indisponibles=sources_indisponibles,
+    )
+
+
+# --- Contexte intervenant (GEN-07, MET-18) ---------------------------------------------
+
+
+def _phases_de(payload: Any, hubspot_contact_id: str) -> list[PhaseIntervenant]:
+    """Phases sur lesquelles l'intervenant porte des JEH, dans l'ordre du JSON d'étude."""
+    phases: list[PhaseIntervenant] = []
+    for phase in payload.phases:
+        nb_jeh = sum(
+            participation.nb_jeh
+            for participation in phase.intervenants
+            if participation.hubspot_contact_id == hubspot_contact_id
+        )
+        if nb_jeh:
+            phases.append(
+                PhaseIntervenant(
+                    numero=phase.numero,
+                    titre=phase.titre,
+                    nb_jeh=nb_jeh,
+                    date_debut=phase.date_debut,
+                    date_fin=phase.date_fin,
+                )
+            )
+    return phases
+
+
+async def agreger_intervenant(
+    contexte: ContexteEtude,
+    *,
+    hubspot_contact_id: str,
+    hubspot: HubSpotClient | None = None,
+) -> ContexteIntervenant:
+    """Complète le contexte d'une étude des données de **l'intervenant** d'un document (GEN-07).
+
+    Trois provenances, et c'est ce qui permet ensuite de dire où corriger une donnée
+    manquante : l'identité vient des propriétés du **contact HubSpot**
+    (`PROPRIETES_CONTACT_GENERATION`), les **phases** et les **JEH** du JSON d'étude écrit par
+    l'analyse du phasage, le **taux de rétribution** de la fenêtre ouverte à la génération de
+    la proposition commerciale (GEN-08).
+
+    ⚠️ **Rien de ce qui sort d'ici n'est persisté** (MET-18, NFR-05). La fonction ne prend pas
+    de `Session` : elle ne peut pas écrire. Elle ne journalise rien — un `logger.info` qui
+    citerait une adresse ou un numéro de sécurité sociale les recopierait hors de HubSpot. Le
+    contexte vit le temps de la génération, et seul le **document sur le Drive** en garde
+    trace. Aucune route d'API ne renvoie ce modèle : il n'est lisible que depuis la génération.
+
+    Le contact doit être un **intervenant de l'étude** (MET-16) : un contact absent du bloc
+    Personnes est refusé en `422`, pas complété à blanc — générer un récapitulatif de mission
+    pour quelqu'un qui n'intervient pas sur l'étude n'a pas de sens.
+
+    HubSpot indisponible : `IntegrationError`, donc `502` (NFR-06). Contrairement à
+    `agreger`, aucune dégradation partielle ici — un document intervenant sans identité ne
+    doit pas être produit, et la resynchronisation préalable (MET-10) a de toute façon déjà
+    exigé que HubSpot réponde.
+    """
+    json_etude = contexte.json_etude
+    if json_etude is None:
+        raise champ_refuse(
+            "hubspot_contact_id",
+            "Cette étude n'a pas encore de fiche de suivi : aucun intervenant n'y figure.",
+            type_="json_etude_absent",
+            hubspot_contact_id=hubspot_contact_id,
+        )
+
+    payload = json_etude.payload
+    intervenant = next(
+        (
+            personne
+            for personne in payload.personnes.intervenants
+            if personne.hubspot_contact_id == hubspot_contact_id
+        ),
+        None,
+    )
+    if intervenant is None:
+        raise champ_refuse(
+            "hubspot_contact_id",
+            "Ce contact n'est pas intervenant de cette étude.",
+            type_="contact_non_intervenant",
+            hubspot_contact_id=hubspot_contact_id,
+        )
+
+    client = hubspot or HubSpotClient()
+    proprietes = (
+        await client.contacts([hubspot_contact_id], proprietes=PROPRIETES_CONTACT_GENERATION)
+    ).get(hubspot_contact_id, {})
+
+    total_jeh = next(
+        (
+            ligne.nb_jeh
+            for ligne in payload.totaux.jeh_par_intervenant
+            if ligne.hubspot_contact_id == hubspot_contact_id
+        ),
+        0,
+    )
+    return ContexteIntervenant(
+        hubspot_contact_id=hubspot_contact_id,
+        civilite=coherence_json.texte_hubspot(proprietes, "civilite"),
+        prenom=coherence_json.texte_hubspot(proprietes, "firstname"),
+        nom=coherence_json.texte_hubspot(proprietes, "lastname"),
+        email=coherence_json.texte_hubspot(proprietes, "email"),
+        adresse=coherence_json.texte_hubspot(proprietes, "adresse"),
+        code_postal=coherence_json.texte_hubspot(proprietes, "code_postal"),
+        date_naissance=coherence_json.texte_hubspot(proprietes, "date_of_birth"),
+        nationalite=coherence_json.texte_hubspot(proprietes, "nationalite"),
+        numero_securite_sociale=coherence_json.texte_hubspot(proprietes, "n__de_securite_social"),
+        phases=_phases_de(payload, hubspot_contact_id),
+        nb_jeh=total_jeh,
+        taux_retribution=intervenant.taux_retribution,
     )

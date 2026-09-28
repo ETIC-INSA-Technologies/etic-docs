@@ -23,12 +23,16 @@ Trois invariants tiennent tout le module :
   documents déjà classés reste lisible ;
 - toute modification est journalisée (`type.modification`, NFR-04), y compris l'édition des
   balises — c'est la même surface d'administration ;
-- un template associé est **un fichier de `ETIC Docs/Templates`** (ADM-03, INT-03), vérifié
-  dans le Drive partagé avant toute écriture — jamais un identifiant libre que la génération
-  du Lot 2 découvrirait invalide bien après la saisie.
+- un template associé est **un Google Docs ou un Google Slides de `ETIC Docs/Templates`**
+  (ADM-03, INT-03) : le serveur en propose la liste (`lister_templates`) et n'accepte que ce
+  qu'il propose (`verifier_template`, avant toute écriture) — jamais un identifiant libre que
+  la génération découvrirait invalide bien après la saisie.
 
-Le Lot 1 ne stocke que la **définition** des balises ; leur résolution vers le contexte
-GEN-01 relève du Lot 2 (GEN-02, §5.5). Rien ici n'anticipe cette sémantique.
+Les balises portent leur **source** et leur **format** (GEN-02, §5.5). Ce module les
+enregistre et les refuse ; il ne les résout pas : le catalogue des sources et la résolution
+balise → valeur appartiennent à `services/resolution_balises.py`, qui est pur et sans accès
+base. La vérification d'une source à l'enregistrement est ce qui évite de la découvrir
+fautive à la génération, template déjà copié sur le Drive.
 
 Création et modification attendent Drive : leur écriture en base, synchrone, passe par
 `run_in_threadpool` pour ne pas bloquer la boucle d'événements.
@@ -47,10 +51,16 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, invalid_request, not_found
-from app.integrations.drive import MIME_DOSSIER, DriveClient, client_drive_partage
+from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES, est_template_supporte
+from app.integrations.drive import (
+    MIME_DOSSIER,
+    DriveClient,
+    FichierDrive,
+    client_drive_partage,
+)
 from app.models import Balise, TypeDocument
 from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
-from app.services import audit
+from app.services import audit, resolution_balises
 
 #: Opérations portées dans `details` de l'entrée d'audit. L'action reste `type.modification`
 #: (vocabulaire figé, `DATABASE.md` §4.7) : c'est `details.operation` qui distingue les cas,
@@ -80,15 +90,38 @@ def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
     )
 
 
+async def lister_templates(*, drive: DriveClient | None = None) -> list[FichierDrive]:
+    """Templates proposables pour un type de document : `ETIC Docs/Templates` (ADM-03, INT-03).
+
+    **Le Drive fait autorité** sur cette liste : les templates y sont déposés et retirés par
+    les membres, sans qu'ETIC Docs en soit informé — la servir depuis PostgreSQL proposerait
+    des fichiers disparus et cacherait les nouveaux. C'est le seul endroit du référentiel qui
+    lit Drive en consultation ; l'association, elle, reste une donnée de la base (INT-04).
+
+    Seuls les **Google Docs et Google Slides** sont rendus : ce sont les formats que la
+    génération sait remplir (`MIMES_TEMPLATE_SUPPORTES`, GEN-03), et ceux que le cahier
+    désigne. Le filtre est posé côté Drive, en un seul appel (§14.3). Le dossier `Templates`
+    est créé s'il n'existe pas, comme partout : il fait partie de l'arborescence imposée.
+
+    Drive indisponible : `IntegrationError`, donc `502 service=drive` (NFR-06) — l'écran garde
+    alors le reste du formulaire utilisable, il ne peut simplement pas proposer de choix.
+    """
+    client = drive or client_drive_partage()
+    dossier = await client.dossier_templates()
+    return await client.lister(dossier_id=dossier, mime_types=sorted(MIMES_TEMPLATE_SUPPORTES))
+
+
 async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -> None:
     """Vérifie qu'un template est un fichier utilisable de `ETIC Docs/Templates` (ADM-03).
 
+    C'est la contrepartie de `lister_templates` : le serveur n'accepte que ce qu'il propose.
     Refus `422` explicite si le fichier est inconnu du Drive partagé (identifiant faux, ou
     hors de portée du compte de service, INT-05), à la corbeille, s'il s'agit d'un dossier,
-    ou s'il n'est pas **directement** dans `Templates` — l'emplacement que le cahier donne aux
-    templates (ADM-03, INT-03, glossaire). Le dossier `Templates` est créé s'il n'existe pas :
-    il fait partie de l'arborescence imposée. Drive indisponible : `IntegrationError`, donc
-    `502 service=drive` (NFR-06), comme ailleurs.
+    s'il n'est pas **directement** dans `Templates` — l'emplacement que le cahier donne aux
+    templates (ADM-03, INT-03, glossaire) —, ou s'il n'est ni un Google Docs ni un Google
+    Slides, les deux seuls formats que la génération remplit (GEN-03). Le dossier `Templates`
+    est créé s'il n'existe pas : il fait partie de l'arborescence imposée. Drive indisponible :
+    `IntegrationError`, donc `502 service=drive` (NFR-06), comme ailleurs.
     """
     client = drive or client_drive_partage()
     fichier = await client.fichier(file_id)
@@ -114,6 +147,16 @@ async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -
         raise _template_refuse(
             "Un template doit être rangé dans le dossier « Templates » du Drive « ETIC Docs ».",
             raison="template_hors_dossier_templates",
+            file_id=file_id,
+        )
+    if not est_template_supporte(fichier.mime_type):
+        # Refusé ici plutôt qu'à la génération, où le même fichier donnerait un `409` après
+        # qu'un membre a demandé un document : c'est une erreur de configuration, et elle se
+        # voit au rattachement.
+        raise _template_refuse(
+            "Un template est un Google Docs ou un Google Slides : seuls ces deux formats se "
+            "remplissent.",
+            raison="template_non_remplissable",
             file_id=file_id,
         )
 
@@ -297,6 +340,44 @@ def lister_balises(db: Session, *, type_document_id: int) -> Sequence[Balise]:
     )
 
 
+def _verifier_sources(balises: Sequence[BaliseIn], *, type_document_id: int) -> None:
+    """Refuse une source qui ne désigne rien, et un format que la source n'admet pas (ADM-03).
+
+    Refus **à l'enregistrement**, jamais à la génération : là, le template est déjà copié
+    dans le Drive de l'étude, et une source fautive découverte à ce moment-là laisserait un
+    fichier à nettoyer pour une faute de saisie. Le catalogue des sources vit dans
+    `services/resolution_balises.py`, seul module à connaître les chemins du contexte.
+
+    Une balise **sans** source passe : elle est simplement à configurer (`BaliseIn.source`).
+    """
+    inconnues = sorted(
+        {
+            balise.source
+            for balise in balises
+            if balise.source and not resolution_balises.source_connue(balise.source)
+        }
+    )
+    if inconnues:
+        raise invalid_request(
+            "Une source de balise ne désigne aucune donnée connue : choisissez-la dans la "
+            "liste proposée.",
+            type_document_id=type_document_id,
+            sources_inconnues=inconnues,
+        )
+
+    incompatibles = sorted(
+        f"{balise.cle} ({balise.source})"
+        for balise in balises
+        if balise.source and balise.format not in resolution_balises.formats_admis(balise.source)
+    )
+    if incompatibles:
+        raise invalid_request(
+            "Le format choisi ne convient pas à la donnée que la balise désigne.",
+            type_document_id=type_document_id,
+            balises_au_format_incompatible=incompatibles,
+        )
+
+
 def remplacer_balises(
     db: Session,
     *,
@@ -312,10 +393,12 @@ def remplacer_balises(
     est refusé **avant** toute écriture — `uq_balises_type_cle` le refuserait aussi, mais
     trop tard pour dire *quelle* clé est en double.
 
-    La sémantique d'exécution des balises (résolution balise → valeur du contexte GEN-01)
-    relève du Lot 2 (GEN-02) ; le Lot 1 n'en stocke que la définition, dans un format stable (§8.3).
+    Chaque balise porte sa **source** et son **format** (GEN-02) : une source qui ne désigne
+    aucune donnée du contexte, ou un format que la source n'admet pas, est refusée ici — pas à
+    la génération, où le template serait déjà copié sur le Drive.
     """
     type_document = obtenir(db, type_document_id)
+    _verifier_sources(balises, type_document_id=type_document_id)
 
     cles = [balise.cle.strip() for balise in balises]
     if "" in cles:
@@ -337,6 +420,8 @@ def remplacer_balises(
             Balise(
                 cle=cles[rang],
                 description=balise.description,
+                source=balise.source.strip() if balise.source else None,
+                format=balise.format,
                 ordre=balise.ordre,
             )
         )

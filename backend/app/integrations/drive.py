@@ -23,10 +23,17 @@ INT-03/04/05, NFR-03, NFR-07. Ce module :
 - ce compte est ajouté comme **membre du seul Drive partagé « ETIC Docs »** (rôle *Gestionnaire de
   contenu* : créer et lire, sans droit d'administration du Drive). Sa clé JSON est fournie par
   variable d'environnement (NFR-02) ;
-- scope OAuth demandé : `https://www.googleapis.com/auth/drive`. Google n'offre **aucun** scope
-  limité à un Drive partagé ; la limitation réelle est l'appartenance ci-dessus. `drive.file` ne
-  conviendrait pas (il ne voit que les fichiers créés par l'application, donc pas les templates
-  déposés par les membres — ADM-03).
+- scope OAuth demandé : `https://www.googleapis.com/auth/drive`, **et lui seul**. Google n'offre
+  **aucun** scope limité à un Drive partagé ; la limitation réelle est l'appartenance ci-dessus.
+  `drive.file` ne conviendrait pas (il ne voit que les fichiers créés par l'application, donc pas
+  les templates déposés par les membres — ADM-03). Ce même scope autorise `documents.batchUpdate`
+  et `presentations.batchUpdate` : la génération (`integrations/docs_slides.py`) n'en ajoute
+  aucun — voir la note de moindre privilège de ce module.
+
+**Corbeille plutôt que suppression définitive** : `supprimer` met à la corbeille
+(`files.update trashed=true`). `files.delete` exige le rôle *organizer* sur le Drive partagé,
+que le compte de service n'a délibérément pas (INT-05) ; et une compensation après un échec de
+génération (NFR-06) ne doit pas être irréversible.
 
 Tous les appels posent `supportsAllDrives=True` / `includeItemsFromAllDrives=True` et
 `corpora="drive"` + `driveId=…` : les recherches restent **confinées au Drive partagé**, jamais de
@@ -36,9 +43,11 @@ parcours de « My Drive ».
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Final
@@ -64,6 +73,15 @@ logger = logging.getLogger(__name__)
 SCOPES_DRIVE: Final[tuple[str, ...]] = ("https://www.googleapis.com/auth/drive",)
 
 MIME_DOSSIER: Final[str] = "application/vnd.google-apps.folder"
+
+#: Types natifs Google que la génération sait remplir (§5.5, GEN-03) : un template en est un, et
+#: la copie garde le type de sa source — c'est lui qui désigne l'API à appeler pour les balises
+#: (`integrations/docs_slides.py`).
+MIME_DOCUMENT: Final[str] = "application/vnd.google-apps.document"
+MIME_PRESENTATION: Final[str] = "application/vnd.google-apps.presentation"
+
+#: Format de l'export « à la demande » de GEN-05.
+MIME_PDF: Final[str] = "application/pdf"
 
 #: Forme publique et universelle d'un lien Drive : `open?id=` redirige vers le bon visualiseur
 #: quel que soit le type, là où `file/d/<id>/view` ne convient qu'aux fichiers binaires.
@@ -170,7 +188,153 @@ def _echapper_q(valeur: str) -> str:
     return valeur.replace("\\", "\\\\").replace("'", "\\'")
 
 
-class DriveClient:
+class ClientGoogle:
+    """Socle commun des clients Google d'ETIC Docs — Drive ici, Docs et Slides à côté.
+
+    Ce qui est mis en commun n'est pas du confort : c'est du code d'exigence, et le dupliquer
+    est la façon la plus sûre de le voir diverger d'un module à l'autre —
+
+    - la **lecture de la clé de compte de service** et ses messages d'erreur, qui disent *que* le
+      JSON est illisible sans jamais en citer un fragment (NFR-02) ;
+    - la construction d'un service `googleapiclient` **par thread**, avec le timeout posé sur le
+      transport (NFR-07) ;
+    - la **traduction de toute panne** en `IntegrationError(service=drive)` (NFR-06).
+
+    Un seul compte de service, un seul jeu de scopes (`SCOPES`, qu'une sous-classe redéclare pour
+    exposer le sien — la génération le fait, à l'identique et en le justifiant), un seul nom de
+    service dans les erreurs : les API Docs et Slides parlent du même Drive partagé, et un
+    utilisateur à qui l'on annoncerait « Google Docs indisponible » plutôt que « Google Drive »
+    n'y gagnerait rien.
+
+    Les sous-classes gardent la main sur leurs services : `DriveClient` n'en a qu'un,
+    `DocsSlidesClient` en a deux. C'est à elles de porter leur `_service`.
+    """
+
+    #: Scopes OAuth demandés à la construction du service. Voir l'avertissement de moindre
+    #: privilège en tête de module : `auth/drive` et rien d'autre.
+    SCOPES: tuple[str, ...] = SCOPES_DRIVE
+
+    def __init__(
+        self,
+        *,
+        service_account_json: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> None:
+        settings = get_settings()
+        self._identifiants_bruts = service_account_json or settings.GOOGLE_SERVICE_ACCOUNT_JSON
+        self._timeout = timeout_externe() if timeout is None else float(timeout)
+        self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
+        self._local = threading.local()
+
+    def _construire_service(self, api: str, version: str) -> Any:
+        import google_auth_httplib2
+        import httplib2
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+
+        try:
+            identifiants = service_account.Credentials.from_service_account_info(
+                self._identifiants_service_account(), scopes=list(self.SCOPES)
+            )
+        except ValueError as exc:
+            # Clé privée illisible (`ValueError` nu de `cryptography`) ou champ manquant
+            # (`MalformedError`, qui en dérive aussi) : une erreur de configuration du service
+            # Drive, donc un `502 service=drive` (NFR-06) — pas un `500` anonyme. Le message
+            # d'origine n'est pas repris : il pourrait citer un fragment de la clé (NFR-02).
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                "GOOGLE_SERVICE_ACCOUNT_JSON ne décrit pas une clé de compte de service "
+                f"exploitable ({type(exc).__name__}).",
+            ) from exc
+        # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
+        # d'entrée, et un appel Google sans timeout violerait NFR-07 au même titre qu'un appel
+        # HTTP.
+        transport = google_auth_httplib2.AuthorizedHttp(
+            identifiants, http=httplib2.Http(timeout=self._timeout)
+        )
+        return build(api, version, http=transport, cache_discovery=False)
+
+    def _identifiants_service_account(self) -> dict[str, Any]:
+        """Accepte le JSON en clair **ou** un chemin de fichier — les deux usages existent en prod.
+
+        Le contenu n'est jamais journalisé : il porte une clé privée (NFR-02) — d'où le message
+        d'erreur qui dit *que* le JSON est illisible sans jamais en citer un fragment.
+        """
+        brut = self._identifiants_bruts.strip()
+        if not brut:
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_absente",
+                "GOOGLE_SERVICE_ACCOUNT_JSON n'est pas configuré.",
+            )
+        if brut.startswith("{"):
+            return self._charger_json(brut, origine="la variable d'environnement")
+        chemin = Path(brut)
+        if not chemin.is_file():
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                "GOOGLE_SERVICE_ACCOUNT_JSON n'est ni un JSON ni un chemin de fichier lisible.",
+            )
+        return self._charger_json(chemin.read_text(encoding="utf-8"), origine=str(chemin))
+
+    @staticmethod
+    def _charger_json(texte: str, *, origine: str) -> dict[str, Any]:
+        """Décode la clé de service — un JSON malformé est une erreur de **configuration**.
+
+        Sans cette enveloppe, un `GOOGLE_SERVICE_ACCOUNT_JSON` tronqué remonterait en
+        `JSONDecodeError` donc en `500`, juste à côté de l'`IntegrationError` prévue pour ce cas.
+        """
+        try:
+            charge = json.loads(texte)
+        except ValueError as exc:
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                f"GOOGLE_SERVICE_ACCOUNT_JSON n'est pas un JSON valide ({origine}).",
+            ) from exc
+        if not isinstance(charge, dict):
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "configuration_invalide",
+                f"GOOGLE_SERVICE_ACCOUNT_JSON n'est pas un objet JSON ({origine}).",
+            )
+        return charge
+
+    async def _appeler(self, fonction: Any, http_error: Any, libelle: str) -> Any:
+        """Exécute un appel Google bloquant hors de la boucle et traduit toute panne (NFR-06).
+
+        `googleapiclient` rejoue lui-même `429` et `5xx` avec backoff + jitter via `num_retries` :
+        la politique de NFR-07 est donc respectée sans réimplémenter un second étage de retries.
+        """
+        try:
+            return await asyncio.to_thread(fonction)
+        except http_error as exc:  # googleapiclient.errors.HttpError
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                f"http_{status}" if status else "http_error",
+                f"Échec Drive ({libelle}).",
+                status,
+            ) from exc
+        except _erreurs_transport() as exc:
+            # `httplib2.ServerNotFoundError` (échec DNS) et les erreurs de `google.auth`
+            # (clé de service invalide, horloge décalée) ne dérivent ni d'`OSError` ni de
+            # `TimeoutError` : sans elles, une panne de configuration sortirait en `500`.
+            raise IntegrationError(
+                SERVICE_DRIVE,
+                "network_error",
+                f"Échec de transport Drive ({libelle}) : {type(exc).__name__}.",
+            ) from exc
+        except (TimeoutError, OSError) as exc:
+            raise IntegrationError(
+                SERVICE_DRIVE, "timeout", f"Délai dépassé ou erreur réseau Drive ({libelle})."
+            ) from exc
+
+
+class DriveClient(ClientGoogle):
     """Accès au Drive partagé « ETIC Docs » (INT-03, INT-04, INT-05).
 
     Le client est réutilisable et sûr vis-à-vis des threads : `googleapiclient` s'appuie sur
@@ -191,17 +355,16 @@ class DriveClient:
         timeout: float | None = None,
         max_retries: int | None = None,
     ) -> None:
+        super().__init__(
+            service_account_json=service_account_json, timeout=timeout, max_retries=max_retries
+        )
         settings = get_settings()
-        self._identifiants_bruts = service_account_json or settings.GOOGLE_SERVICE_ACCOUNT_JSON
         self._drive_id = shared_drive_id or settings.GOOGLE_SHARED_DRIVE_ID
         # Précédence : argument explicite, puis `GOOGLE_DRIVE_ROOT_FOLDER_ID`, puis — à défaut —
         # le Drive partagé lui-même (voir ci-dessus).
         self._racine_id = (
             racine_id or settings.GOOGLE_DRIVE_ROOT_FOLDER_ID.strip() or self._drive_id
         )
-        self._timeout = timeout_externe() if timeout is None else float(timeout)
-        self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
-        self._local = threading.local()
         self._cache_dossiers: dict[tuple[str, str], str] = {}
         self._verrou = asyncio.Lock()
 
@@ -355,20 +518,143 @@ class DriveClient:
         dossier_id = await self.dossier_etude(numero, type_contrat)
         return await self.televerser(dossier_id=dossier_id, nom=nom, flux=flux, mime_type=mime_type)
 
+    async def copier(self, *, file_id: str, dossier_id: str, nom: str) -> FichierDrive:
+        """Copie un fichier du Drive partagé dans un dossier, sous un nom donné (GEN-03).
+
+        **Premier geste de la génération** : le template de `Templates/` est copié dans le dossier
+        de l'étude ou de l'intervenant (INT-03), puis ses balises sont remplacées sur la *copie* —
+        jamais sur le template, qui reste la propriété des membres.
+
+        Le type de la copie est celui de la source : un template Google Docs donne un Google Docs,
+        un Google Slides donne un Google Slides. C'est ce `mime_type`, rendu ici, qui désigne
+        ensuite l'API de remplissage (`integrations/docs_slides.py`) — l'appelant n'a pas à le
+        redemander à Drive.
+
+        Copie **côté serveur** : le contenu ne transite ni par le backend ni par PostgreSQL
+        (INT-04). Un échec après cette copie laisserait un fichier orphelin dans le dossier de
+        l'étude : c'est à l'appelant de le mettre à la corbeille (`supprimer`) — NFR-06 l'exige,
+        et cette compensation est précisément ce pour quoi `supprimer` existe.
+        """
+        _, http_error = _charger_google()
+        corps: dict[str, Any] = {"name": nom, "parents": [dossier_id]}
+
+        def _copier() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .copy(
+                    fileId=file_id,
+                    body=corps,
+                    fields=_CHAMPS_FICHIER,
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        brut = await self._appeler(_copier, http_error, "copier un fichier")
+        return FichierDrive.depuis_api(brut)
+
+    async def exporter_pdf(self, *, file_id: str, nom: str) -> FichierDrive:
+        """Exporte un document en PDF **à côté de lui**, dans le même dossier (GEN-05).
+
+        Drive n'écrit pas un export dans le Drive : `files.export` rend des octets, qu'on
+        reverse aussitôt en fichier. D'où deux appels, et un contenu **en mémoire** — contrairement
+        au téléversement d'un import, qui est en flux : l'API plafonne elle-même l'export à 10 Mo
+        (« The exported content is limited to 10 MB. »), la borne existe donc déjà et n'est pas
+        re-contrôlée ici.
+
+        Le dossier de dépôt est celui du document, **toujours** lu dans ses `parents` : l'appelant
+        ne l'a pas. L'export est « à la demande », donc souvent bien après la génération, et le
+        dossier d'un document intervenant **n'est pas reconstructible** depuis la base — son nom
+        vient du prénom et du nom du contact, qu'ETIC Docs ne persiste pas (MET-18, NFR-05). Le
+        seul endroit qui s'en souvienne est le Drive lui-même.
+
+        `nom` est rendu tel quel : c'est l'appelant qui décide du nom du PDF, extension comprise
+        (§5.3). `ValueError` si le document n'est plus dans le Drive partagé — l'appelant traduit
+        ce refus en erreur métier.
+        """
+        source = await self.fichier(file_id)
+        if source is None or not source.parents:
+            raise ValueError(f"Document introuvable dans le Drive partagé : {file_id!r}")
+        dossier_id = source.parents[0]
+
+        _, http_error = _charger_google()
+
+        def _exporter() -> bytes:
+            # `files.export` n'a pas de `supportsAllDrives` : le paramètre n'existe pas sur cette
+            # méthode, et l'export fonctionne sur un Drive partagé sans lui.
+            return (
+                self._service()
+                .files()
+                .export_media(fileId=file_id, mimeType=MIME_PDF)
+                .execute(num_retries=self._max_retries)
+            )
+
+        contenu = await self._appeler(_exporter, http_error, "exporter un document en PDF")
+        return await self.televerser(
+            dossier_id=dossier_id,
+            nom=nom,
+            flux=io.BytesIO(bytes(contenu or b"")),
+            mime_type=MIME_PDF,
+        )
+
+    async def supprimer(self, file_id: str) -> bool:
+        """Met un fichier à la corbeille du Drive partagé. Rend `False` s'il n'y était plus.
+
+        **Corbeille, pas suppression définitive.** `files.delete` exige le rôle *organizer* sur le
+        Drive partagé, que le compte de service n'a pas (INT-05, rôle « Gestionnaire de contenu ») ;
+        `files.update trashed=true` demande le droit d'édition, qu'il a. Un fichier à la corbeille
+        disparaît des listages (`lister` filtre `trashed = false`) et de l'explorateur : c'est bien
+        « supprimé du Drive » du point de vue de l'utilisateur, en restant récupérable 30 jours.
+
+        Deux appelants, tous deux au Lot 2 : GEN-06, qui remplace un brouillon régénéré et supprime
+        l'ancien fichier ; et la **compensation** de NFR-06 — un échec après la copie d'un template
+        ne doit pas laisser de fichier orphelin. Ce second usage explique l'idempotence : un
+        `404` signifie que le fichier n'est plus là, donc que le but est atteint. Le faire échouer
+        masquerait l'erreur d'origine, celle qu'on est en train de compenser.
+        """
+        _, http_error = _charger_google()
+
+        def _corbeille() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .update(
+                    fileId=file_id,
+                    body={"trashed": True},
+                    fields="id, trashed",
+                    supportsAllDrives=True,
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        try:
+            await self._appeler(_corbeille, http_error, "mettre un fichier à la corbeille")
+        except IntegrationError as exc:
+            if exc.status == 404:
+                logger.info("fichier déjà absent du Drive", extra={"drive_file_id": file_id})
+                return False
+            raise
+        return True
+
     async def lister(
-        self, *, dossier_id: str, mime_type: str | None = None, limite: int = 200
+        self, *, dossier_id: str, mime_types: Sequence[str] | None = None, limite: int = 200
     ) -> list[FichierDrive]:
         """Liste les fichiers d'un dossier du Drive partagé.
 
-        Réservé aux cas où Drive fait autorité (choix d'un template, ADM-03). L'explorateur de
-        documents (ADM-01) lit PostgreSQL, pas Drive : les métadonnées y vivent (INT-04, §14.3).
+        Réservé aux cas où **Drive fait autorité** sur la liste : le choix du template d'un type
+        de document parmi les fichiers de `ETIC Docs/Templates` (ADM-03), que les membres y
+        déposent sans qu'ETIC Docs en sache rien. L'explorateur de documents (ADM-01) lit
+        PostgreSQL, pas Drive : les métadonnées y vivent (INT-04, §14.3).
 
-        TODO(Lot 2 — ADM-03, §8.3) : sans appelant dans l'application ; servira au choix du
-        template d'un type parmi les fichiers de `ETIC Docs/Templates`.
+        `mime_types` filtre **côté Drive** (`mimeType = 'a' or mimeType = 'b'`) et non après
+        coup : la pagination ne compte alors que les fichiers demandés, et un dossier encombré
+        d'autres formats ne fait pas déborder `limite` avant d'avoir tout vu.
         """
         clauses = [f"'{_echapper_q(dossier_id)}' in parents", "trashed = false"]
-        if mime_type:
-            clauses.append(f"mimeType = '{_echapper_q(mime_type)}'")
+        if mime_types:
+            alternatives = " or ".join(f"mimeType = '{_echapper_q(m)}'" for m in mime_types)
+            clauses.append(f"({alternatives})")
         requete = " and ".join(clauses)
         _, http_error = _charger_google()
 
@@ -542,114 +828,9 @@ class DriveClient:
         """Service Drive **propre au thread courant** (`httplib2` n'est pas thread-safe)."""
         service = getattr(self._local, "service", None)
         if service is None:
-            service = self._construire_service()
+            service = self._construire_service("drive", "v3")
             self._local.service = service
         return service
-
-    def _construire_service(self) -> Any:
-        import google_auth_httplib2
-        import httplib2
-        from google.oauth2 import service_account
-        from googleapiclient.discovery import build
-
-        try:
-            identifiants = service_account.Credentials.from_service_account_info(
-                self._identifiants_service_account(), scopes=list(SCOPES_DRIVE)
-            )
-        except ValueError as exc:
-            # Clé privée illisible (`ValueError` nu de `cryptography`) ou champ manquant
-            # (`MalformedError`, qui en dérive aussi) : une erreur de configuration du service
-            # Drive, donc un `502 service=drive` (NFR-06) — pas un `500` anonyme. Le message
-            # d'origine n'est pas repris : il pourrait citer un fragment de la clé (NFR-02).
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "configuration_invalide",
-                "GOOGLE_SERVICE_ACCOUNT_JSON ne décrit pas une clé de compte de service "
-                f"exploitable ({type(exc).__name__}).",
-            ) from exc
-        # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
-        # d'entrée, et un appel Drive sans timeout violerait NFR-07 au même titre qu'un appel HTTP.
-        transport = google_auth_httplib2.AuthorizedHttp(
-            identifiants, http=httplib2.Http(timeout=self._timeout)
-        )
-        return build("drive", "v3", http=transport, cache_discovery=False)
-
-    def _identifiants_service_account(self) -> dict[str, Any]:
-        """Accepte le JSON en clair **ou** un chemin de fichier — les deux usages existent en prod.
-
-        Le contenu n'est jamais journalisé : il porte une clé privée (NFR-02) — d'où le message
-        d'erreur qui dit *que* le JSON est illisible sans jamais en citer un fragment.
-        """
-        brut = self._identifiants_bruts.strip()
-        if not brut:
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "configuration_absente",
-                "GOOGLE_SERVICE_ACCOUNT_JSON n'est pas configuré.",
-            )
-        if brut.startswith("{"):
-            return self._charger_json(brut, origine="la variable d'environnement")
-        chemin = Path(brut)
-        if not chemin.is_file():
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "configuration_invalide",
-                "GOOGLE_SERVICE_ACCOUNT_JSON n'est ni un JSON ni un chemin de fichier lisible.",
-            )
-        return self._charger_json(chemin.read_text(encoding="utf-8"), origine=str(chemin))
-
-    @staticmethod
-    def _charger_json(texte: str, *, origine: str) -> dict[str, Any]:
-        """Décode la clé de service — un JSON malformé est une erreur de **configuration**.
-
-        Sans cette enveloppe, un `GOOGLE_SERVICE_ACCOUNT_JSON` tronqué remonterait en
-        `JSONDecodeError` donc en `500`, juste à côté de l'`IntegrationError` prévue pour ce cas.
-        """
-        try:
-            charge = json.loads(texte)
-        except ValueError as exc:
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "configuration_invalide",
-                f"GOOGLE_SERVICE_ACCOUNT_JSON n'est pas un JSON valide ({origine}).",
-            ) from exc
-        if not isinstance(charge, dict):
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "configuration_invalide",
-                f"GOOGLE_SERVICE_ACCOUNT_JSON n'est pas un objet JSON ({origine}).",
-            )
-        return charge
-
-    async def _appeler(self, fonction: Any, http_error: Any, libelle: str) -> Any:
-        """Exécute un appel Drive bloquant hors de la boucle et traduit toute panne (NFR-06).
-
-        `googleapiclient` rejoue lui-même `429` et `5xx` avec backoff + jitter via `num_retries` :
-        la politique de NFR-07 est donc respectée sans réimplémenter un second étage de retries.
-        """
-        try:
-            return await asyncio.to_thread(fonction)
-        except http_error as exc:  # googleapiclient.errors.HttpError
-            status = getattr(getattr(exc, "resp", None), "status", None)
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                f"http_{status}" if status else "http_error",
-                f"Échec Drive ({libelle}).",
-                status,
-            ) from exc
-        except _erreurs_transport() as exc:
-            # `httplib2.ServerNotFoundError` (échec DNS) et les erreurs de `google.auth`
-            # (clé de service invalide, horloge décalée) ne dérivent ni d'`OSError` ni de
-            # `TimeoutError` : sans elles, une panne de configuration sortirait en `500`.
-            raise IntegrationError(
-                SERVICE_DRIVE,
-                "network_error",
-                f"Échec de transport Drive ({libelle}) : {type(exc).__name__}.",
-            ) from exc
-        except (TimeoutError, OSError) as exc:
-            raise IntegrationError(
-                SERVICE_DRIVE, "timeout", f"Délai dépassé ou erreur réseau Drive ({libelle})."
-            ) from exc
 
 
 #: Client partagé par le processus — voir `client_drive_partage`.

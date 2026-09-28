@@ -11,11 +11,11 @@ import ast
 
 import pytest
 
+from app.core.constants import MOTIF_NUMERO_BC, MOTIF_NUMERO_CONVENTION, MOTIF_NUMERO_ETUDE
 from app.core.errors import AppError
 from app.services.numero_etude import (
     constater_ecarts,
     deriver_identifiant,
-    est_numero_valide,
     lire_type_contrat,
 )
 from tests.aides import RACINE_APP, arbre_ast, modules_applicatifs
@@ -177,18 +177,23 @@ def test_met14_nom_tres_long_borne_dans_le_message() -> None:
     assert len(capture.value.details["dealname"]) < 200
 
 
-def test_est_numero_valide() -> None:
-    """Forme canonique — miroir du `CHECK` de `etudes.numero`, par type."""
-    assert est_numero_valide("0421")
-    assert est_numero_valide("39382")
-    assert est_numero_valide("0421", "CE")
-    assert not est_numero_valide("39382", "CE")
-    assert est_numero_valide("393812", "BC")
-    assert not est_numero_valide("3938", "BC")
-    assert not est_numero_valide("39380", "BC")
-    assert not est_numero_valide("421")
-    assert not est_numero_valide("0421\n")
-    assert not est_numero_valide(421)
+def test_forme_canonique_des_numeros() -> None:
+    """Forme canonique — miroir du `CHECK` de `etudes.numero`, par type.
+
+    Contre les motifs de `core/constants.py` : ce sont eux que le nommage des dossiers Drive
+    oppose à un identifiant avant de l'écrire (`integrations/drive.py`).
+    """
+    assert MOTIF_NUMERO_ETUDE.match("0421")
+    assert MOTIF_NUMERO_ETUDE.match("39382")
+    assert MOTIF_NUMERO_CONVENTION.match("0421")
+    assert not MOTIF_NUMERO_CONVENTION.match("39382")
+    assert MOTIF_NUMERO_BC.match("393812")
+    assert not MOTIF_NUMERO_BC.match("3938")
+    # Un bon de commande ne porte pas de rang nul : `39380` n'est pas le premier de l'étude 3938.
+    assert not MOTIF_NUMERO_BC.match("39380")
+    assert not MOTIF_NUMERO_ETUDE.match("421")
+    # `\\A`/`\\Z` et non `^`/`$` : un saut de ligne final ne passe pas.
+    assert not MOTIF_NUMERO_ETUDE.match("0421\n")
 
 
 # --- MET-15 : écarts constatés, jamais corrigés ------------------------------------------

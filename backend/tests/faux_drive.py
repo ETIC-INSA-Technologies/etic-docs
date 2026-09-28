@@ -1,4 +1,4 @@
-"""Service Google Drive simulé — support des tests d'INT-03, INT-04 et ADM-02.
+"""Services Google simulés — Drive (INT-03, INT-04, ADM-02) et Docs/Slides (GEN-03).
 
 `googleapiclient` ne passe pas par `httpx` : `respx`, qui intercepte tout le reste du trafic
 sortant, ne le voit pas. La simulation se place donc au niveau le plus bas possible, l'objet
@@ -8,6 +8,11 @@ des erreurs — soit réellement exercé.
 
 Ce qui est simulé est l'API Google, pas notre client : les tests qui s'appuient sur ce module
 échoueraient si `DriveClient` cessait de poser `supportsAllDrives`, et c'est le but.
+
+`FauxServiceDocsSlides` fait de même pour les API Google Docs et Google Slides : il applique les
+`replaceAllText` d'un `batchUpdate` **dans l'ordre des requêtes**, comme les deux API, et rend
+leurs `occurrencesChanged`. C'est ce qui permet d'exercer le remplissage d'un template (GEN-03)
+sans réseau, y compris ses pièges d'ordre.
 """
 
 from __future__ import annotations
@@ -19,8 +24,15 @@ from typing import Any
 
 _MOTIF_PARENT = re.compile(r"'([^']*)' in parents")
 _MOTIF_NOM = re.compile(r"name = '([^']*)'")
+_MOTIF_MIME = re.compile(r"mimeType = '([^']*)'")
 
 MIME_DOSSIER = "application/vnd.google-apps.folder"
+MIME_DOCUMENT = "application/vnd.google-apps.document"
+MIME_PRESENTATION = "application/vnd.google-apps.presentation"
+
+#: Préfixe des types natifs Google. Eux seuls s'exportent (`files.export`) ; un PDF déposé par un
+#: membre ne s'exporte pas, et la vraie API répond `403 fileNotExportable`.
+PREFIXE_MIME_GOOGLE = "application/vnd.google-apps."
 
 #: Clé de service **complète dans sa forme** mais à la clé privée illisible : le cas M8 — une
 #: variable collée tronquée ou réencodée. Rien ne part sur le réseau : l'échec a lieu au
@@ -45,6 +57,11 @@ class FauxServiceDrive:
         self.fichiers: list[dict[str, Any]] = []
         #: Contenu des fichiers, par identifiant — `files().get_media` le ressert.
         self.contenus: dict[str, bytes] = {}
+        #: Texte des documents natifs Google, par identifiant. C'est **le Drive** qui le porte,
+        #: et non le faux service Docs/Slides : un fichier est un fichier, `files().copy` doit le
+        #: recopier, et `files().export` doit en tirer le PDF — exactement comme en vrai, où
+        #: remplir un template puis l'exporter voit le même document par deux API.
+        self.textes: dict[str, str] = {}
         self.appels: list[tuple[str, dict[str, Any]]] = []
         #: Exception levée par le prochain appel — simule une panne Drive (NFR-06).
         self.erreur: BaseException | None = None
@@ -70,6 +87,10 @@ class FauxServiceDrive:
     def _identifiant(self, prefixe: str) -> str:
         return f"{prefixe}-{next(self._sequence)}"
 
+    def _fichier(self, identifiant: str) -> dict[str, Any] | None:
+        """Le fichier de cet identifiant, **modifiable en place**, ou `None` s'il est inconnu."""
+        return next((f for f in self.fichiers if f["id"] == identifiant), None)
+
     # -- Préparation par les tests ----------------------------------------------------------
 
     def ajouter_fichier(
@@ -77,13 +98,20 @@ class FauxServiceDrive:
         nom: str,
         *,
         parents: tuple[str, ...],
-        mime_type: str = "application/vnd.google-apps.document",
+        mime_type: str = MIME_DOCUMENT,
         corbeille: bool = False,
         contenu: bytes = b"",
+        texte: str = "",
     ) -> str:
-        """Dépose un fichier « existant » (déposé par un membre, hors ETIC Docs)."""
+        """Dépose un fichier « existant » (déposé par un membre, hors ETIC Docs).
+
+        `texte` est le contenu rédactionnel d'un document natif Google — celui que les API Docs
+        et Slides modifient, et dont l'export PDF est tiré. Un template s'y écrit avec ses
+        balises : `deposer_template("CE", racine=…, texte="Étude {{numero_etude}}")`.
+        """
         identifiant = self._identifiant("fichier")
         self.contenus[identifiant] = contenu
+        self.textes[identifiant] = texte
         self.fichiers.append(
             {
                 "id": identifiant,
@@ -147,6 +175,10 @@ class _Requete:
             raise self._service.erreur
         if self._erreur is not None:
             raise self._erreur
+        if isinstance(self._resultat, _Remplacement):
+            # Un `batchUpdate` ne modifie le document que lorsqu'il aboutit : une panne
+            # programmée, même après plusieurs rejeux, doit le laisser intact (atomicité).
+            return self._resultat.appliquer()
         return self._resultat
 
     def next_chunk(self, num_retries: int = 0) -> tuple[None, Any]:
@@ -167,10 +199,20 @@ class _FauxFichiers:
             identifiant = self._service.dossiers.get((parent.group(1), nom.group(1)))
             fichiers = [] if identifiant is None else [{"id": identifiant, "name": nom.group(1)}]
         else:
+            # `q` est honoré, et pas seulement enregistré : un listage qui rendrait un fichier à
+            # la corbeille ou d'un autre type ferait passer des tests que le vrai Drive
+            # recalerait (GEN-06 met les brouillons remplacés à la corbeille).
+            # `findall` et non `search` : le client demande plusieurs types d'un coup
+            # (`mimeType = 'a' or mimeType = 'b'`, le choix d'un template — ADM-03), et ne
+            # retenir que le premier ferait disparaître les Google Slides sans rien signaler.
+            mimes = _MOTIF_MIME.findall(requete)
+            hors_corbeille = "trashed = false" in requete
             fichiers = [
                 fichier
                 for fichier in self._service.fichiers
-                if parent is None or parent.group(1) in fichier.get("parents", ())
+                if (parent is None or parent.group(1) in fichier.get("parents", ()))
+                and (not mimes or fichier.get("mimeType") in mimes)
+                and not (hors_corbeille and fichier.get("trashed"))
             ]
         return _Requete(self._service, {"files": fichiers})
 
@@ -211,6 +253,46 @@ class _FauxFichiers:
         self._service.contenus[identifiant] = _contenu_televerse(kw.get("media_body"))
         return _Requete(self._service, fichier)
 
+    def copy(self, **kw: Any) -> _Requete:
+        """Copie côté serveur d'un template (GEN-03) ; `404` si la source est inconnue.
+
+        La copie **garde le type de sa source** et son texte : c'est ce que le client exploite
+        pour choisir ensuite l'API Docs ou l'API Slides.
+        """
+        self._service.appels.append(("copy", kw))
+        source = self._service._fichier(str(kw.get("fileId")))
+        if source is None:
+            return _Requete(self._service, None, erreur=erreur_http(404))
+        corps = dict(kw.get("body") or {})
+        identifiant = self._service._identifiant("fichier")
+        copie = {
+            "id": identifiant,
+            "name": corps.get("name") or source["name"],
+            "mimeType": source["mimeType"],
+            "webViewLink": f"https://drive.google.com/open?id={identifiant}",
+            "parents": list(corps.get("parents") or source.get("parents") or ()),
+            "trashed": False,
+        }
+        self._service.fichiers.append(copie)
+        self._service.contenus[identifiant] = self._service.contenus.get(source["id"], b"")
+        self._service.textes[identifiant] = self._service.textes.get(source["id"], "")
+        return _Requete(self._service, copie)
+
+    def export_media(self, **kw: Any) -> _Requete:
+        """Export d'un document natif Google (GEN-05) : le PDF reflète le texte **du moment**.
+
+        `403` sur un fichier non natif, comme la vraie API (`fileNotExportable`) : c'est ce qui
+        distingue un document généré d'un PDF importé.
+        """
+        self._service.appels.append(("export_media", kw))
+        fichier = self._service._fichier(str(kw.get("fileId")))
+        if fichier is None:
+            return _Requete(self._service, None, erreur=erreur_http(404))
+        if not str(fichier["mimeType"]).startswith(PREFIXE_MIME_GOOGLE):
+            return _Requete(self._service, None, erreur=erreur_http(403))
+        texte = self._service.textes.get(fichier["id"], "")
+        return _Requete(self._service, b"%PDF-1.7 " + texte.encode("utf-8"))
+
     def get_media(self, **kw: Any) -> _Requete:
         """Contenu brut d'un fichier ; `404` s'il est inconnu du Drive."""
         self._service.appels.append(("get_media", kw))
@@ -220,15 +302,260 @@ class _FauxFichiers:
         return _Requete(self._service, contenu)
 
     def update(self, **kw: Any) -> _Requete:
-        """Renommage d'un dossier : seul usage de `files().update` par le client."""
+        """Deux usages du client : renommer un dossier (§5.1.1) et mettre un fichier à la
+        corbeille (`trashed`, GEN-06 et la compensation de NFR-06).
+
+        `404` sur une corbeille visant un fichier inconnu : c'est ce cas que le client tolère,
+        et il ne le tolérerait pour rien si la simulation le rendait impossible.
+        """
         self._service.appels.append(("update", kw))
-        identifiant = kw.get("fileId")
-        nom = str((kw.get("body") or {}).get("name"))
+        identifiant = str(kw.get("fileId"))
+        corps = dict(kw.get("body") or {})
+
+        if "trashed" in corps:
+            fichier = self._service._fichier(identifiant)
+            if fichier is None:
+                return _Requete(self._service, None, erreur=erreur_http(404))
+            fichier["trashed"] = bool(corps["trashed"])
+            return _Requete(self._service, {"id": identifiant, "trashed": fichier["trashed"]})
+
+        nom = str(corps.get("name"))
         for (parent, ancien), valeur in list(self._service.dossiers.items()):
             if valeur == identifiant:
                 del self._service.dossiers[(parent, ancien)]
                 self._service.dossiers[(parent, nom)] = valeur
         return _Requete(self._service, {"id": identifiant, "name": nom})
+
+
+class FauxServiceDocsSlides:
+    """API Google Docs **et** Google Slides en mémoire — le remplissage des balises (GEN-03).
+
+    Construit **autour** d'un `FauxServiceDrive` : le document rempli est le fichier du Drive, pas
+    une copie parallèle. C'est ce qui permet d'écrire le vrai enchaînement d'une génération —
+    copier le template, remplacer ses balises, exporter le PDF — et de vérifier que le PDF exporté
+    porte bien les valeurs. Les pannes programmées (`erreur`, `erreurs_transitoires`) et le journal
+    des appels sont ceux du Drive : un seul compte de service, une seule simulation à régler.
+
+    `replaceAllText` est appliqué **dans l'ordre des requêtes**, comme les deux vraies API, et
+    chaque réponse porte son `occurrencesChanged`.
+
+    Le sort d'une balise **coupée en deux fragments de mise en forme** ne se déduit d'aucune
+    garantie documentée, mais il s'observe : la recherche ne la trouve pas. `insaisissables` le
+    reproduit, forme par forme — la seule façon d'exercer le refus qui protège un document
+    contractuel d'un `{{…}}` resté en clair (`services/generation.RAISON_BALISE_NON_REMPLACEE`),
+    puisque le texte rendu par `get`, lui, recolle les fragments.
+    """
+
+    def __init__(self, drive: FauxServiceDrive) -> None:
+        self.drive = drive
+        #: Formes littérales que `replaceAllText` ne trouvera pas — `occurrencesChanged` nul et
+        #: texte inchangé —, alors que `get` les rend. C'est une balise coupée par la mise en
+        #: forme, vue du côté du remplacement.
+        self.insaisissables: set[str] = set()
+        #: Où le texte d'un fichier est rangé dans la structure rendue par `get`, par identifiant.
+        #: Défaut : `"corps"` pour un document, `"forme"` pour une présentation. Les autres valeurs
+        #: (voir `EMPLACEMENTS_DOCUMENT` et `EMPLACEMENTS_PRESENTATION`) servent à exercer chaque
+        #: branche du parcours : un `{{…}}` dans une cellule de tableau ou un en-tête doit être
+        #: relevé comme un autre, et c'est le genre de chemin qu'on oublie de tester.
+        self.emplacements: dict[str, str] = {}
+
+    def documents(self) -> _FauxDocuments:
+        return _FauxDocuments(self, "documentId")
+
+    def presentations(self) -> _FauxDocuments:
+        return _FauxDocuments(self, "presentationId")
+
+    def texte(self, file_id: str) -> str:
+        """Texte courant d'un document — ce qu'un test relit après remplissage."""
+        return self.drive.textes.get(file_id, "")
+
+
+class _FauxDocuments:
+    """`documents()` de l'API Docs et `presentations()` de celle de Slides : même contrat ici."""
+
+    def __init__(self, service: FauxServiceDocsSlides, cle_identifiant: str) -> None:
+        self._service = service
+        self._cle = cle_identifiant
+
+    def get(self, **kw: Any) -> _Requete:
+        """Lecture du texte d'un template (`documents.get` / `presentations.get`).
+
+        La structure rendue est celle des vraies API, et **chaque paragraphe est coupé en deux
+        `textRun`** : c'est ce qui vérifie que le client recolle les fragments d'un paragraphe
+        avant de relever ses balises — sans quoi une balise dont une lettre a changé de mise en
+        forme serait introuvable, et le document généré aurait un trou.
+        """
+        drive = self._service.drive
+        drive.appels.append((f"get.{self._cle}", kw))
+        identifiant = str(kw.get(self._cle))
+        if drive._fichier(identifiant) is None:
+            return _Requete(drive, None, erreur=erreur_http(404))
+        texte = drive.textes.get(identifiant, "")
+        emplacement = self._service.emplacements.get(identifiant)
+        if self._cle == "documentId":
+            structure = _structure_document(identifiant, texte, emplacement or "corps")
+        else:
+            structure = _structure_presentation(identifiant, texte, emplacement or "forme")
+        return _Requete(drive, structure)
+
+    def batchUpdate(self, **kw: Any) -> _Requete:  # noqa: N802 - nom imposé par l'API Google
+        drive = self._service.drive
+        drive.appels.append((f"batchUpdate.{self._cle}", kw))
+        identifiant = str(kw.get(self._cle))
+        requetes = list((kw.get("body") or {}).get("requests") or [])
+        if drive._fichier(identifiant) is None:
+            return _Requete(drive, None, erreur=erreur_http(404))
+        if not requetes:
+            # Les deux API refusent un lot vide : le client ne doit jamais en envoyer.
+            return _Requete(drive, None, erreur=erreur_http(400))
+
+        # Le résultat n'est appliqué qu'à l'exécution : une panne programmée doit laisser le
+        # document **intact**, sans quoi l'atomicité promise par Google ne serait pas simulée.
+        return _Requete(
+            drive, _Remplacement(drive, identifiant, requetes, self._service.insaisissables)
+        )
+
+
+class _Remplacement:
+    """Remplacement différé — calculé au moment où `execute()` réussit, pas avant."""
+
+    def __init__(
+        self,
+        drive: FauxServiceDrive,
+        identifiant: str,
+        requetes: list[Any],
+        insaisissables: set[str],
+    ) -> None:
+        self._drive = drive
+        self._identifiant = identifiant
+        self._requetes = requetes
+        self._insaisissables = insaisissables
+
+    def appliquer(self) -> dict[str, Any]:
+        texte = self._drive.textes.get(self._identifiant, "")
+        reponses: list[dict[str, Any]] = []
+        for requete in self._requetes:
+            remplacement = dict(requete.get("replaceAllText") or {})
+            recherche = str((remplacement.get("containsText") or {}).get("text", ""))
+            valeur = str(remplacement.get("replaceText", ""))
+            occurrences = (
+                texte.count(recherche) if recherche and recherche not in self._insaisissables else 0
+            )
+            if occurrences:
+                texte = texte.replace(recherche, valeur)
+            reponses.append({"replaceAllText": {"occurrencesChanged": occurrences}})
+        self._drive.textes[self._identifiant] = texte
+        return {"replies": reponses}
+
+
+#: Emplacements du texte dans un **document** simulé (`FauxServiceDocsSlides.emplacements`).
+#: `sans_onglet` simule une réponse sans onglet — le cas que le client refuse de deviner.
+EMPLACEMENTS_DOCUMENT = (
+    "corps",
+    "tableau",
+    "sommaire",
+    "entete",
+    "pied",
+    "note_de_bas_de_page",
+    "onglet_enfant",
+    "sans_onglet",
+)
+
+#: Emplacements du texte dans une **présentation** simulée. `notes` range le texte dans les notes
+#: du présentateur, que le client ne relève **pas** délibérément.
+EMPLACEMENTS_PRESENTATION = ("forme", "tableau", "groupe", "notes")
+
+#: Aucun texte : un saut de section (Docs) ne porte rien, et sert de corps « vide mais présent ».
+_SANS_TEXTE: list[dict[str, Any]] = [{"sectionBreak": {}}]
+
+
+def _fragments(texte: str) -> list[dict[str, Any]]:
+    """Un texte coupé en **deux** `textRun`, comme Google le fait à chaque changement de style.
+
+    C'est la seule fidélité qui compte pour le relevé des balises : un `{{numero_etude}}` dont
+    une lettre a été passée en gras arrive en deux morceaux, et seul un client qui les recolle le
+    retrouve. La coupe tombe au milieu, donc en plein milieu d'une balise si elle est seule.
+    """
+    milieu = len(texte) // 2
+    return [
+        {"textRun": {"content": texte[:milieu]}},
+        {"textRun": {"content": texte[milieu:]}},
+    ]
+
+
+def _paragraphes(texte: str) -> list[dict[str, Any]]:
+    """Un `StructuralElement` par ligne — chacun coupé en deux fragments.
+
+    Simplification assumée : le vrai Docs termine chaque paragraphe par un retour à la ligne dans
+    son dernier `textRun`, ce que la simulation ne fait pas. Le client joignant les paragraphes
+    par un retour à la ligne, le texte qu'il rend est donc **exactement** celui qu'on a déposé, ce
+    qui rend les tests lisibles. Aucune détection de balise ne dépend de ce détail.
+    """
+    return [{"paragraph": {"elements": _fragments(ligne)}} for ligne in texte.split("\n")]
+
+
+def _structure_document(identifiant: str, texte: str, emplacement: str) -> dict[str, Any]:
+    """Réponse de `documents.get` avec `includeTabsContent=True` : le contenu vit dans `tabs`."""
+    if emplacement not in EMPLACEMENTS_DOCUMENT:
+        raise ValueError(f"Emplacement de document inconnu : {emplacement!r}")
+    contenu = _paragraphes(texte)
+    corps: dict[str, Any] = {"content": contenu if emplacement == "corps" else list(_SANS_TEXTE)}
+    onglet: dict[str, Any] = {"body": corps}
+    racine: dict[str, Any] = {"tabProperties": {"tabId": "t.0"}, "documentTab": onglet}
+    structure: dict[str, Any] = {"documentId": identifiant, "tabs": [racine]}
+
+    if emplacement == "tableau":
+        corps["content"] = [{"table": {"tableRows": [{"tableCells": [{"content": contenu}]}]}}]
+    elif emplacement == "sommaire":
+        corps["content"] = [{"tableOfContents": {"content": contenu}}]
+    elif emplacement in ("entete", "pied", "note_de_bas_de_page"):
+        champ = {"entete": "headers", "pied": "footers", "note_de_bas_de_page": "footnotes"}
+        onglet[champ[emplacement]] = {"h.0": {"content": contenu}}
+    elif emplacement == "onglet_enfant":
+        racine["childTabs"] = [
+            {
+                "tabProperties": {"tabId": "t.1", "parentTabId": "t.0"},
+                "documentTab": {"body": {"content": contenu}},
+            }
+        ]
+    elif emplacement == "sans_onglet":
+        structure["tabs"] = []
+    return structure
+
+
+def _structure_presentation(identifiant: str, texte: str, emplacement: str) -> dict[str, Any]:
+    """Réponse de `presentations.get` : une diapositive portant le texte à l'endroit demandé."""
+    if emplacement not in EMPLACEMENTS_PRESENTATION:
+        raise ValueError(f"Emplacement de présentation inconnu : {emplacement!r}")
+    contenu = {"textElements": _fragments(texte)}
+    diapositive: dict[str, Any] = {"objectId": "s.0", "pageElements": []}
+
+    if emplacement == "forme":
+        diapositive["pageElements"] = [{"shape": {"shapeType": "TEXT_BOX", "text": contenu}}]
+    elif emplacement == "tableau":
+        diapositive["pageElements"] = [
+            {"table": {"tableRows": [{"tableCells": [{"text": contenu}]}]}}
+        ]
+    elif emplacement == "groupe":
+        diapositive["pageElements"] = [
+            {"elementGroup": {"children": [{"shape": {"text": contenu}}]}}
+        ]
+    elif emplacement == "notes":
+        diapositive["slideProperties"] = {
+            "notesPage": {"pageElements": [{"shape": {"text": contenu}}]}
+        }
+    return {"presentationId": identifiant, "slides": [diapositive]}
+
+
+def requete_en_panne(service: FauxServiceDrive, status: int) -> _Requete:
+    """Requête dont **l'exécution** échoue — `googleapiclient` sépare construction et exécution.
+
+    Ce que les vrais clients construisent hors de l'exécuteur et n'exécutent qu'ensuite : une
+    panne levée à la construction échapperait à la traduction en `IntegrationError` (NFR-06). À
+    employer par un test qui met en panne une méthode précise d'une API Google, là où
+    `FauxServiceDrive.erreur` ferait tomber tous ses appels d'un coup.
+    """
+    return _Requete(service, None, erreur=erreur_http(status))
 
 
 def erreur_http(status: int) -> BaseException:

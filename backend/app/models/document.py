@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.constants import STATUTS_DOCUMENT
+from app.core.constants import ORIGINE_DOCUMENT_IMPORTE, ORIGINES_DOCUMENT, STATUTS_DOCUMENT
 from app.models.base import Base, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
@@ -33,6 +33,14 @@ class Document(TimestampMixin, Base):
         sa.CheckConstraint(
             "hubspot_contact_id IS NULL OR hubspot_contact_id <> ''", name="hubspot_contact_id"
         ),
+        sa.CheckConstraint(check_in("origine", ORIGINES_DOCUMENT), name="origine"),
+        # Même raison que ci-dessus : « pas de PDF exporté » n'a qu'une forme, `NULL`.
+        sa.CheckConstraint(
+            "pdf_drive_file_id IS NULL OR pdf_drive_file_id <> ''", name="pdf_drive_file_id"
+        ),
+        # Un fichier du Drive n'est le PDF que d'un seul document : un second export met
+        # l'ancien à la corbeille (GEN-05), il ne le laisse pas référencé deux fois.
+        sa.UniqueConstraint("pdf_drive_file_id", name="uq_documents_pdf_drive_file_id"),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -74,6 +82,24 @@ class Document(TimestampMixin, Base):
     #: et un `CHECK` ne franchit pas la table ; elle garantit seulement que la valeur, quand
     #: elle existe, n'est pas vide.
     hubspot_contact_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True, index=True)
+
+    #: Identifiant Drive du **PDF exporté** du document (GEN-05), produit à la demande, à côté
+    #: de lui et rattaché à lui. Une colonne plutôt qu'une seconde ligne : le PDF n'est pas un
+    #: document de plus dans l'explorateur ni dans la carte, c'est une autre forme du même
+    #: document, qui partage son type, son étude, son intervenant et son statut. Nul tant
+    #: qu'aucun export n'a été demandé ; un second export met l'ancien PDF à la corbeille et
+    #: réécrit cette colonne, Drive tolérant les homonymes.
+    pdf_drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+
+    #: `importe` (ADM-02) | `genere` (GEN-03) — ce qui a fait entrer le fichier dans ETIC Docs.
+    #:
+    #: Deux usages, et aucun autre : GEN-06 ne remplace un brouillon que si ETIC Docs l'a
+    #: **produit** — un fichier déposé par un membre ne part pas à la corbeille parce qu'on
+    #: régénère son type —, et GEN-05 n'exporte que ce qui est exportable, un `.docx` ou un PDF
+    #: importé n'étant pas un document natif Google.
+    origine: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text(f"'{ORIGINE_DOCUMENT_IMPORTE}'")
+    )
 
     etude: Mapped[Etude] = relationship("Etude", back_populates="documents")
     type_document: Mapped[TypeDocument] = relationship("TypeDocument", back_populates="documents")

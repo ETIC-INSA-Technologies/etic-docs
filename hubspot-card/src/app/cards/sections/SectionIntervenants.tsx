@@ -13,8 +13,11 @@
  * phasage n'est appliqué, aucun intervenant n'en porte, et la carte n'affiche alors rien à cet
  * endroit — un « 0 JEH » se lirait comme une répartition connue et nulle.
  *
- * La section est en **consultation seule** : un utilisateur `eticdocs.read` y voit exactement ce
- * que voit un `eticdocs.write`.
+ * **HUB-09** ajoute, sur la ligne de chaque intervenant, la création d'un document pré-rempli (RM,
+ * ARM) pour cette personne, et **HUB-10** l'export PDF de chaque document généré. Ce sont des
+ * écritures (§7.1) : un utilisateur `eticdocs.read` voit la même section **sans aucune action** —
+ * les intervenants, leurs JEH, leurs documents et le lien d'un PDF déjà produit. Une incohérence
+ * ouverte retire les actions de la même façon (§5.1.1).
  */
 
 import {
@@ -26,9 +29,17 @@ import {
   Text,
 } from '@hubspot/ui-extensions';
 
-import type { DocumentCarte, IntervenantCarte } from '../api/types.ts';
+import {
+  FAMILLE_INTERVENANT,
+  type ContexteCarte,
+  type DocumentCarte,
+  type IntervenantCarte,
+  type TypeGenerable,
+} from '../api/types.ts';
 import { EtatVideSection } from '../components/EtatVideSection.tsx';
 import { SectionCarte } from '../components/SectionCarte.tsx';
+import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
+import { ExportPdf } from '../components/generation/ExportPdf.tsx';
 import { lienFicheContact } from '../config.ts';
 import { varianteStatut } from '../format.ts';
 
@@ -36,8 +47,20 @@ interface ProprietesSectionIntervenants {
   intervenants: IntervenantCarte[];
   /** Identifiant du portail HubSpot, nécessaire au lien vers la fiche contact. */
   portalId: number;
-  /** AUTH-06 — réservé à la génération d'un document intervenant (HUB-09, voir ci-dessous). */
+  /**
+   * AUTH-06 et §5.1.1 — le compte détient `eticdocs.write` et aucune incohérence n'est ouverte :
+   * la création d'un document intervenant (HUB-09) et l'export PDF (HUB-10) sont alors proposés.
+   */
   peutEcrire: boolean;
+  /** Transaction affichée : la génération ne connaît que HubSpot (HUB-09). */
+  hubspotDealId: string;
+  /** Types générables servis avec le contexte ; seuls ceux de la famille intervenant sont ici. */
+  typesGenerables: TypeGenerable[];
+  /** Applique le contexte rendu par une génération : l'entrée apparaît sous son intervenant. */
+  onContexte: (contexte: ContexteCarte) => void;
+  /** HUB-10 — export PDF d'un document intervenant généré (GEN-05). */
+  onExporterPdf: (documentId: number) => void;
+  exportPdfEnCours: number | null;
 }
 
 /**
@@ -46,7 +69,15 @@ interface ProprietesSectionIntervenants {
  * Rendu en ligne plutôt qu'avec le tableau de `ListeDocuments` : celui-ci porte un en-tête de
  * colonnes, qui se répéterait sous chaque intervenant dans une barre latérale déjà étroite.
  */
-function LigneDocumentIntervenant({ document }: { document: DocumentCarte }) {
+function LigneDocumentIntervenant({
+  document,
+  onExporterPdf,
+  exportPdfEnCours,
+}: {
+  document: DocumentCarte;
+  onExporterPdf?: (documentId: number) => void;
+  exportPdfEnCours: number | null;
+}) {
   return (
     <Flex
       direction="row"
@@ -60,6 +91,12 @@ function LigneDocumentIntervenant({ document }: { document: DocumentCarte }) {
           {document.nom_fichier}
         </Link>
         <Text variant="microcopy">{document.type_code}</Text>
+        {/* HUB-10 — le PDF s'ouvre, ou s'exporte, à côté du document. */}
+        <ExportPdf
+          document={document}
+          onExporter={onExporterPdf}
+          exportEnCours={exportPdfEnCours}
+        />
       </Flex>
       <StatusTag variant={varianteStatut(document.statut)} hollow>
         {document.statut_libelle}
@@ -71,16 +108,31 @@ function LigneDocumentIntervenant({ document }: { document: DocumentCarte }) {
 export function SectionIntervenants({
   intervenants,
   portalId,
+  peutEcrire,
+  hubspotDealId,
+  typesGenerables,
+  onContexte,
+  onExporterPdf,
+  exportPdfEnCours,
 }: ProprietesSectionIntervenants) {
+  /*
+   * HUB-09 — un document intervenant se génère **pour un intervenant**, et la carte n'affiche
+   * aucun nom (MET-18) : une liste déroulante d'identifiants de contact ne dirait rien à personne.
+   * L'action vit donc sur la ligne de l'intervenant, qui porte déjà le lien vers sa fiche HubSpot
+   * — c'est là que le choix se fait, sans le redemander. L'emplacement d'actions de la section
+   * (§7.1) reste libre pour le Lot 3.
+   */
+  const typesProposables = typesGenerables.filter(
+    (type) => type.famille === FAMILLE_INTERVENANT,
+  );
+  // Aucun type intervenant actif doté d'un template : aucune action sur les lignes.
+  const peutCreer = peutEcrire && typesProposables.length > 0;
+
   return (
     <SectionCarte
       titre="Gestion intervenants"
-      /*
-       * Emplacement d'actions de la section (§7.1).
-       * TODO(Lot 2 — HUB-09, §7.3) : créer un document intervenant (RM, ARM) pour l'intervenant
-       * choisi — même parcours que HUB-08, livré avec la génération (GEN-03 à GEN-06).
-       * Passer le bouton via `actions={…}` ; le masquer si `peutEcrire` est faux (AUTH-06).
-       */
+      /* Emplacement d'actions de la section (§7.1), libre : HUB-09 vit sur la ligne de
+         l'intervenant concerné (voir ci-dessus), le Lot 3 pourra s'insérer ici. */
       actions={undefined}
     >
       {intervenants.length === 0 ? (
@@ -116,6 +168,19 @@ export function SectionIntervenants({
                 {intervenant.nb_jeh === null ? null : (
                   <Tag inline>{intervenant.nb_jeh} JEH</Tag>
                 )}
+                {/* HUB-09 — la création part de la ligne de l'intervenant concerné. */}
+                {peutCreer ? (
+                  <ActionGeneration
+                    hubspotDealId={hubspotDealId}
+                    hubspotContactId={intervenant.hubspot_contact_id}
+                    typesProposables={typesProposables}
+                    idFenetre={`etic-docs-generation-intervenant-${intervenant.hubspot_contact_id}`}
+                    titreFenetre="Créer un document intervenant"
+                    libelleBouton="Créer un document"
+                    portalId={portalId}
+                    onContexte={onContexte}
+                  />
+                ) : null}
               </Flex>
 
               {intervenant.documents.length === 0 ? (
@@ -127,6 +192,8 @@ export function SectionIntervenants({
                   <LigneDocumentIntervenant
                     key={document.id}
                     document={document}
+                    onExporterPdf={peutEcrire ? onExporterPdf : undefined}
+                    exportPdfEnCours={exportPdfEnCours}
                   />
                 ))
               )}

@@ -19,9 +19,11 @@ import { BASE_API_CARTE } from '../config.ts';
 import {
   CODE_REPONSE_ILLISIBLE,
   type AnalysePhasage,
+  type ApercuGeneration,
   type ContexteCarte,
   type EnveloppeErreur,
   type EtatPhasage,
+  type FenetreRetribution,
   type LienDepot,
 } from './types.ts';
 
@@ -78,6 +80,19 @@ export function normaliserErreur(cause: unknown): ErreurApi {
 const TIMEOUT_MS = 15_000;
 
 /**
+ * Timeout des routes de **generation** (HUB-08 a HUB-10).
+ *
+ * NFR-10 accorde 60 s a une generation : elle resynchronise l'etude (MET-10), copie un template
+ * Google, remplace ses balises et — pour un export — produit le PDF. Les 15 s du defaut du SDK
+ * feraient echouer la carte sur une generation que le serveur mene pourtant a bien, et un
+ * `hubspot.fetch` interrompu ne dit pas au backend d'annuler : le document existerait sans que
+ * l'utilisateur le sache. 90 s laissent la marge de NFR-10 sous le plafond de 120 s du SDK.
+ *
+ * Les quatre routes concernees (simulation comprise, qui resynchronise aussi) le prennent.
+ */
+const TIMEOUT_GENERATION_MS = 90_000;
+
+/**
  * Au-dela de cette duree, un appel est journalise comme lent, avec le chronometrage du serveur
  * (`Server-Timing`) et son `X-Request-ID`. L'ecart entre la duree vue ici et le `total` du
  * serveur est le cout du relais HubSpot : c'est ce qui permet de savoir ou chercher.
@@ -108,6 +123,8 @@ interface OptionsAppel {
   methode?: Methode;
   corps?: Record<string, unknown>;
   parametres?: Record<string, string | number | null | undefined>;
+  /** Defaut : `TIMEOUT_MS`. Seules les routes de generation l'allongent (voir ci-dessus). */
+  timeout?: number;
 }
 
 function construireUrl(
@@ -154,14 +171,14 @@ async function appeler<T>(
   chemin: string,
   options: OptionsAppel = {},
 ): Promise<T> {
-  const { methode = 'GET', corps, parametres } = options;
+  const { methode = 'GET', corps, parametres, timeout = TIMEOUT_MS } = options;
 
   let reponse: Response;
   const debut = Date.now();
   try {
     reponse = await hubspot.fetch(construireUrl(chemin, parametres), {
       method: methode,
-      timeout: TIMEOUT_MS,
+      timeout,
       ...(corps ? { body: corps } : {}),
     });
     journaliserSiLent(methode, chemin, debut, reponse);
@@ -359,5 +376,119 @@ export function abandonnerPhasage(
   return appeler<AnalysePhasage>('/phasage/abandonner', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Generation des documents (HUB-08 a HUB-10, §5.5).
+ *
+ * Les quatre routes sont des **ecritures** : `eticdocs.write` (AUTH-06), anti-rejeu (NFR-09) et
+ * resynchronisation prealable (MET-10). La simulation aussi : elle resynchronise pour annoncer ce
+ * que la generation ferait **maintenant**. Un `eticdocs.read` recoit 403 sur les quatre, et la
+ * carte ne lui propose donc aucune de ces actions.
+ *
+ * Elles prennent le timeout long (`TIMEOUT_GENERATION_MS`) : NFR-10 accorde 60 s a une
+ * generation, la copie d'un template Google et l'export PDF passant par les API Google.
+ */
+
+/**
+ * Aperçu d'une generation, **sans rien creer** (GEN-04, GEN-06, GEN-08) : le seul aller-retour
+ * d'avant-clic. Rien ne doit etre genere avant d'etre passe par ici — c'est la simulation qui dit
+ * si la generation est possible, ce qui manque, et si un document existant serait remplace.
+ *
+ * `hubspotContactId` designe l'intervenant d'un document intervenant (HUB-09, MET-16) ; `null`
+ * pour un document d'etude (HUB-08).
+ */
+export function simulerGeneration(
+  hubspotDealId: string,
+  typeDocumentId: number,
+  hubspotContactId: string | null,
+): Promise<ApercuGeneration> {
+  return appeler<ApercuGeneration>('/generation/simulation', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      type_document_id: typeDocumentId,
+      hubspot_contact_id: hubspotContactId,
+    },
+  });
+}
+
+/**
+ * Genere le document (GEN-03) : template copie, balises remplacees, document reference au statut
+ * `brouillon`. La reponse est le **contexte complet** de la carte, appliquee telle quelle : la
+ * nouvelle entree apparait dans sa section — ou sous son intervenant — sans second aller-retour.
+ *
+ * `confirmation` ne sert qu'a la regeneration d'un document envoye ou signe (GEN-06) : le
+ * remplacement d'un brouillon n'en demande pas.
+ */
+export function genererDocument(
+  hubspotDealId: string,
+  typeDocumentId: number,
+  hubspotContactId: string | null,
+  confirmation: boolean,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/generation', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      type_document_id: typeDocumentId,
+      hubspot_contact_id: hubspotContactId,
+      confirmation,
+    },
+  });
+}
+
+/** Un taux tel que la fenetre de retribution le regle (GEN-08) : un entier, par pas de 1 %. */
+export interface TauxAConfirmer {
+  hubspotContactId: string;
+  tauxPourcent: number;
+}
+
+/**
+ * Ecrit dans le JSON d'etude le taux de chaque intervenant (GEN-08) et rend la **fenetre a jour**
+ * — taux enregistres et avertissements recalcules par le serveur.
+ *
+ * `confirmation: true` est toujours envoye : cette fonction n'est appelee que par le bouton qui
+ * enregistre les taux, et le serveur refuse (422) une confirmation absente. Un intervenant omis
+ * garde le taux deja enregistre : la fenetre ne remet pas a zero ce qu'elle n'a pas montre.
+ */
+export function confirmerRetribution(
+  hubspotDealId: string,
+  taux: readonly TauxAConfirmer[],
+): Promise<FenetreRetribution> {
+  const lignes = taux.map((ligne) => ({
+    hubspot_contact_id: ligne.hubspotContactId,
+    taux_pourcent: ligne.tauxPourcent,
+  }));
+  return appeler<FenetreRetribution>('/generation/retribution', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      taux: lignes,
+      confirmation: true,
+    },
+  });
+}
+
+/**
+ * Exporte un document **genere** en PDF (HUB-10, GEN-05) : le PDF est produit a cote du document
+ * et rattache a lui. La reponse est le contexte complet : le lien du PDF apparait a cote du
+ * fichier, sans second aller-retour.
+ *
+ * Le serveur verifie que le document appartient bien a l'etude de cette transaction : un document
+ * d'une autre etude recoit 404, comme un identifiant inconnu.
+ */
+export function exporterPdf(
+  hubspotDealId: string,
+  documentId: number,
+): Promise<ContexteCarte> {
+  return appeler<ContexteCarte>('/documents/pdf', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: { hubspot_deal_id: hubspotDealId, document_id: documentId },
   });
 }

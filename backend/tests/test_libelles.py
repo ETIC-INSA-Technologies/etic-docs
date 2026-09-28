@@ -23,6 +23,7 @@ from app.auth.etic_members import SERVICE as SERVICE_ETIC_MEMBERS
 from app.core import constants, libelles
 from app.core.errors import external_service_unavailable
 from app.integrations import base as integrations_base
+from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES
 from app.services import audit
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
@@ -36,6 +37,7 @@ CORRESPONDANCES: dict[str, Mapping[str, str]] = {
     "LIBELLES_FAMILLE": libelles.FAMILLES_DOCUMENT,
     "LIBELLES_ROLE": libelles.ROLES_METIER,
     "LIBELLES_TYPE_CONTRAT": libelles.TYPES_CONTRAT,
+    "LIBELLES_FORMAT": libelles.FORMATS_BALISE,
 }
 
 
@@ -66,6 +68,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
     ("table", "valeurs"),
     [
         (libelles.STATUTS_DOCUMENT, constants.STATUTS_DOCUMENT),
+        (libelles.ORIGINES_DOCUMENT, constants.ORIGINES_DOCUMENT),
         (libelles.TYPES_CONTRAT, constants.TYPES_CONTRAT),
         (libelles.FAMILLES_DOCUMENT, constants.FAMILLES_DOCUMENT),
         (libelles.ROLES_METIER, constants.ROLES_METIER),
@@ -75,6 +78,11 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.CONTROLES_PHASAGE, constants.CONTROLES_PHASAGE),
         (libelles.ETATS_ANALYSE, constants.ETATS_ANALYSE),
         (libelles.ECARTS_PHASAGE, constants.ECARTS_PHASAGE),
+        (libelles.FORMATS_BALISE, constants.FORMATS_BALISE),
+        # Les deux formats remplissables d'un template (ADM-03, GEN-03) : le domaine vit dans
+        # `integrations/docs_slides.py`, comme celui des services externes dans `base.py`.
+        (libelles.TYPES_TEMPLATE, tuple(sorted(MIMES_TEMPLATE_SUPPORTES))),
+        (libelles.ORIGINES_DONNEE, constants.ORIGINES_DONNEE),
         (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
         (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
         (
@@ -101,8 +109,10 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
         for nom, valeur in vars(libelles).items()
         if nom.isupper() and isinstance(valeur, Mapping)
     ]
-    # Treize depuis le Lot 2 : les états d'analyse de phasage et ses écarts (§5.6).
-    assert len(tables) == 13
+    # Dix-sept depuis le Lot 2 : les états d'analyse de phasage et ses écarts (§5.6), les
+    # formats de balise et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un
+    # document (GEN-03, GEN-06), le format d'un template du Drive (ADM-03).
+    assert len(tables) == 17
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

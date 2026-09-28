@@ -175,10 +175,23 @@ export interface ContexteCarte {
    * carte tienne en UN aller-retour. Listes vides sans etude.
    */
   documents: DocumentsCarte;
+  /**
+   * Types de documents que la carte peut proposer de generer : **actifs et dotes d'un template**
+   * (GEN-03, HUB-08, HUB-09). Servis avec le contexte parce qu'un utilisateur `eticdocs.write`
+   * n'a pas acces au referentiel des types (reserve a `eticdocs.manage`, ADM-03) — et pour que le
+   * menu s'ouvre sans second aller-retour relaye par HubSpot. Vide sans etude.
+   */
+  types_generables: TypeGenerable[];
 }
 
 /** Statut de document (DATA-03, valeurs stockees en ASCII sans accent). */
 export type StatutDocument = 'brouillon' | 'envoye' | 'signe';
+
+/**
+ * Ce qui a fait entrer le fichier dans ETIC Docs (GEN-03, ADM-02). Seul un document `genere`
+ * s'exporte en PDF (GEN-05) : c'est ce champ qui decide de l'action « Exporter en PDF » (HUB-10).
+ */
+export type OrigineDocument = 'importe' | 'genere';
 
 /** Document reference dans ETIC Docs (`DocumentCarteOut` ; INT-04 : le fichier vit sur le Drive). */
 export interface DocumentCarte {
@@ -191,6 +204,14 @@ export interface DocumentCarte {
   statut_libelle: string;
   /** Lien d'ouverture Drive (INT-04), deduit par le serveur de l'identifiant du fichier. */
   lien_drive: string;
+  /**
+   * Lien d'ouverture du **PDF exporte** (GEN-05, HUB-10), deduit comme `lien_drive` ; `null` tant
+   * qu'aucun export n'a ete demande. GEN-05 veut que la carte propose l'ouverture des deux
+   * fichiers : les deux liens arrivent donc ensemble.
+   */
+  lien_pdf: string | null;
+  /** `genere` : ETIC Docs a produit le fichier, il peut donc etre exporte en PDF (HUB-10). */
+  origine: OrigineDocument;
 }
 
 /**
@@ -216,6 +237,166 @@ export interface DocumentsCarte {
    * le signale et renvoie vers l'admin plutot que de presenter une liste coupee comme complete.
    */
   tronque: boolean;
+}
+
+// --------------------------------------------------------------------------------------------
+// Generation des documents (HUB-08 a HUB-10, §5.5) — la simulation, la generation, la fenetre de
+// retribution et l'export PDF.
+// --------------------------------------------------------------------------------------------
+
+/**
+ * Familles du referentiel des types (§5.3). Ce sont des **codes machine** : le texte affiche est
+ * `famille_libelle`, redige par le serveur. La carte ne les lit que pour savoir **quelle section
+ * propose quel type** — « Documents d'etude » (HUB-08) ou « Gestion intervenants » (HUB-09).
+ *
+ * `famille` est servi en `string` sans enumeration : le declarer en union de litteraux mentirait
+ * sur le contrat, et une famille ajoutee cote backend ne compilerait plus alors qu'elle
+ * s'afficherait tres bien avec son libelle.
+ */
+export const FAMILLE_COMMERCIAL = 'commercial';
+export const FAMILLE_CONTRACTUEL = 'contractuel';
+export const FAMILLE_INTERVENANT = 'intervenant';
+
+/**
+ * Familles proposees par « Documents d'etude » (HUB-08) : une **liste blanche**. Les familles
+ * `tresorerie` (factures Pennylane, §6.5) et `autre` (fichiers importes, dont le phasage PT) n'y
+ * figurent pas — un type de ces familles ne se genere depuis aucune section, meme s'il porte un
+ * template.
+ */
+export const FAMILLES_DOCUMENT_ETUDE: readonly string[] = [
+  FAMILLE_COMMERCIAL,
+  FAMILLE_CONTRACTUEL,
+];
+
+/**
+ * Un type de document generable (`TypeGenerableOut`, GEN-03) : actif et dote d'un template. Servi
+ * avec le contexte de la carte ; sa `famille` dit quelle section le propose.
+ */
+export interface TypeGenerable {
+  id: number;
+  /** Code du type : `PC`, `CE`, `AV`, `RM`… (MET-04). */
+  code: string;
+  libelle: string;
+  /** Code de la famille (voir les constantes `FAMILLE_…`). */
+  famille: string;
+}
+
+/**
+ * Une donnee qu'une balise attendait et que le contexte ne porte pas (`DonneeManquanteOut`,
+ * GEN-04). **Tout est deja redige par le serveur** : `libelle` nomme la donnee, `origine_libelle`
+ * sa provenance, `message` dit ou la corriger. La carte les affiche, elle n'en reformule rien.
+ */
+export interface DonneeManquante {
+  /** Cle de la balise (`{{cle}}`) : identifiant stable de la ligne. */
+  cle: string;
+  /**
+   * Chemin configure pour la balise dans le referentiel des types ; `null` quand elle n'en a pas
+   * — le `message` dit alors qu'il reste a la configurer.
+   */
+  source: string | null;
+  libelle: string;
+  /** Code de la provenance ; le texte affiche est `origine_libelle`. */
+  origine: string;
+  origine_libelle: string;
+  /** Phrase d'action, redigee par le serveur : ou corriger cette donnee. */
+  message: string;
+}
+
+/** Issue d'une regeneration (`IssueRegeneration`, GEN-06). */
+export type IssueRegeneration = 'remplacement' | 'confirmation';
+
+/** Le document deja present qu'une regeneration remplacerait ou doublerait (`DocumentConcerneOut`). */
+export interface DocumentConcerne {
+  id: number;
+  nom_fichier: string;
+  statut: StatutDocument;
+  statut_libelle: string;
+  lien_drive: string;
+}
+
+/**
+ * Ce que la generation ferait d'un document de meme type deja present (`RegenerationOut`,
+ * GEN-06). Pour un document intervenant, « meme type » vaut a intervenant egal.
+ */
+export interface Regeneration {
+  /* Nom du champ servi par l'API : la regle « pas de DOM » du SDK ne vise pas une propriete. */
+  // eslint-disable-next-line @hubspot/ui-extensions/no-dom-access
+  document: DocumentConcerne;
+  /** `remplacement` : le brouillon cede sa place. `confirmation` : un second document sera cree. */
+  issue: IssueRegeneration;
+  /** Vrai pour un document `envoye` ou `signe` : la generation exige `confirmation`. */
+  confirmation_requise: boolean;
+  /**
+   * Code du type d'avenant suggere — `AV` pour une CE ou un BC, `ARM` pour un RM (GEN-06).
+   * `null` quand aucun avenant ne correspond au type regenere.
+   */
+  avenant_code: string | null;
+  /** Phrase deja redigee : ce qui va arriver, et la suggestion d'avenant s'il y en a une. */
+  message: string;
+}
+
+/**
+ * Le taux d'un intervenant dans la fenetre de retribution (`TauxRetributionOut`, GEN-08).
+ * `taux_pourcent` est un **entier** : la fenetre se regle par pas de 1 % (CHA-02).
+ */
+export interface TauxRetribution {
+  hubspot_contact_id: string;
+  /** `null` tant qu'aucun taux n'a ete confirme pour cet intervenant. */
+  taux_pourcent: number | null;
+  /** Total de ses JEH sur l'etude (MET-06) : ce que le taux retribue. `null` si aucune phase ne le cite. */
+  nb_jeh: number | null;
+  /** Vrai si le taux **enregistre** sort de l'intervalle usuel : la carte avertit, sans bloquer. */
+  inhabituel?: boolean;
+}
+
+/**
+ * La fenetre de retribution, pre-remplie (`FenetreRetributionOut`, GEN-08) : un controle par
+ * intervenant, ouvert par la generation d'une proposition commerciale.
+ *
+ * **Les seuils et le message viennent du serveur** : la carte n'en ecrit aucun en dur, et le jour
+ * ou ils changent, ils changent en un seul endroit. Un seuil absent de la reponse signifie que la
+ * carte n'a pas de quoi juger un taux : elle n'avertit alors pas.
+ */
+export interface FenetreRetribution {
+  etude_id: number;
+  taux?: TauxRetribution[];
+  /** Pas de reglage du controle, en points de pourcentage. */
+  pas_pourcent?: number;
+  seuil_usuel_min_pourcent?: number;
+  seuil_usuel_max_pourcent?: number;
+  /** Phrase de l'avertissement de GEN-08, a afficher pour chaque taux inhabituel. */
+  message_inhabituel?: string;
+}
+
+/**
+ * Ce que la generation produirait, **sans rien creer** (`ApercuGenerationOut`, GEN-04, GEN-06,
+ * GEN-08). C'est le seul aller-retour d'avant-clic : la carte y lit ce qui manque, ce qui serait
+ * remplace et, pour une proposition commerciale, la fenetre de retribution a ouvrir.
+ */
+export interface ApercuGeneration {
+  etude_id: number;
+  /** Type simule : c'est **lui** que la generation renvoie au serveur, jamais l'etat de l'ecran. */
+  type_document_id: number;
+  type_code: string;
+  type_libelle: string;
+  famille: string;
+  famille_libelle: string;
+  /** Intervenant du document (MET-16) ; `null` pour un document d'etude. */
+  hubspot_contact_id: string | null;
+  /** Nom sous lequel le fichier sera depose sur le Drive (INT-03) : aucun nom de personne. */
+  nom_fichier: string;
+  /** Vrai si rien ne manque : la generation aboutirait (une confirmation pouvant rester due). */
+  generation_possible: boolean;
+  donnees_manquantes?: DonneeManquante[];
+  /** `null` si l'etude n'a pas encore de document de ce type (et de cet intervenant). */
+  regeneration: Regeneration | null;
+  /** Servie pour les seuls types de la famille commerciale (GEN-08) ; `null` ailleurs. */
+  retribution: FenetreRetribution | null;
+  /**
+   * Sources externes qui n'ont pas repondu, hors HubSpot — son indisponibilite refuse l'action
+   * (MET-10). **Codes machine** : ils vont au `logger`, jamais a l'ecran.
+   */
+  sources_indisponibles?: string[];
 }
 
 // --------------------------------------------------------------------------------------------

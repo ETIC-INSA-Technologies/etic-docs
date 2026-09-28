@@ -12,7 +12,13 @@
  * lit ce fichier et échoue au moindre écart de clé ou de texte.
  */
 import type { TonBadge } from "../components/Badge";
-import type { FamilleDocument, RoleDestinataire, StatutDocument, TypeContrat } from "../types/api";
+import type {
+  FamilleDocument,
+  FormatBalise,
+  RoleDestinataire,
+  StatutDocument,
+  TypeContrat,
+} from "../types/api";
 
 const LIBELLES_STATUT: Record<StatutDocument, string> = {
   brouillon: "Brouillon",
@@ -83,4 +89,24 @@ export const TYPES_CONTRAT = Object.keys(LIBELLES_TYPE_CONTRAT) as TypeContrat[]
 
 export function libelleTypeContrat(type: TypeContrat): string {
   return LIBELLES_TYPE_CONTRAT[type];
+}
+
+/**
+ * Formats de rendu d'une balise (GEN-02).
+ *
+ * Les libellés ne servent qu'aux OPTIONS de la liste déroulante de l'éditeur de balises,
+ * qui doivent exister avant toute réponse : une balise déjà enregistrée, elle, s'affiche
+ * avec le `format_libelle` que le serveur sert à côté de son code.
+ */
+const LIBELLES_FORMAT: Record<FormatBalise, string> = {
+  texte: "Texte",
+  montant: "Montant en euros",
+  date: "Date",
+  liste: "Liste",
+};
+
+export const FORMATS_BALISE = Object.keys(LIBELLES_FORMAT) as FormatBalise[];
+
+export function libelleFormat(format: FormatBalise): string {
+  return LIBELLES_FORMAT[format];
 }

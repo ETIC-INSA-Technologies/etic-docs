@@ -101,6 +101,27 @@ export type DocumentStatutEcriture = S["DocumentStatutIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
 export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
 
+/* -- Génération des documents (§5.5) -------------------------------------- */
+
+/** Ce que la génération produirait, SANS rien créer : données manquantes, régénération
+ *  qui attend, fenêtre de rétribution. L'écran de vérité avant de générer (GEN-04). */
+export type ApercuGeneration = S["ApercuGenerationOut"];
+/** Une donnée qu'une balise attendait : son libellé, sa provenance et la phrase qui dit
+ *  OÙ la corriger, toutes rédigées par le serveur (GEN-04). */
+export type DonneeManquante = S["DonneeManquanteOut"];
+/** Ce que la génération ferait d'un document de même type déjà présent (GEN-06). */
+export type Regeneration = S["RegenerationOut"];
+/** Fenêtre de rétribution pré-remplie, SEUILS SERVIS : l'écran ne les recopie pas (GEN-08). */
+export type FenetreRetribution = S["FenetreRetributionOut"];
+/** Le taux d'un intervenant dans cette fenêtre : `null` tant qu'aucun n'a été confirmé. */
+export type TauxRetribution = S["TauxRetributionOut"];
+/** Corps de la simulation : l'étude, le type et, pour un document intervenant, la personne. */
+export type GenerationSimulation = S["GenerationIn"];
+/** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération
+ *  d'un document envoyé ou signé (GEN-06). */
+export type GenerationEcriture = S["GenerationConfirmeeIn"];
+export type RetributionEcriture = S["RetributionIn"];
+
 /* -- Analyse du phasage technique ----------------------------------------- */
 
 /** Ce qu'une étude a comme analyse — ou rien. `analyse: null` n'est pas une erreur :
@@ -139,6 +160,14 @@ export type TypeDocumentMaj = S["TypeDocumentMajIn"];
 export type Balise = S["BaliseOut"];
 export type BaliseEcriture = S["BaliseIn"];
 export type BalisesRemplacement = S["BalisesRemplacementIn"];
+/** Format de rendu d'une balise (GEN-02) : texte, montant, date ou liste. */
+export type FormatBalise = Balise["format"];
+/** Une source proposable pour une balise : le chemin à enregistrer, son libellé lisible,
+ *  sa provenance et les formats qu'elle admet. Le catalogue fait foi (ADM-03). */
+export type SourceBalise = S["SourceBaliseOut"];
+/** Un template proposable pour un type : ce qu'il faut pour l'afficher (nom, format) et
+ *  l'enregistrer (identifiant Drive). Le Drive fait autorité sur la liste (ADM-03). */
+export type TemplateDrive = S["TemplateDriveOut"];
 export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get">;
 
 /* -- Paramètres et audit -------------------------------------------------- */

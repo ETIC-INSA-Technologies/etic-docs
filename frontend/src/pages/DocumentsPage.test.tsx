@@ -34,9 +34,15 @@ function document(id: number, surcharge: Partial<Document> = {}): Document {
     type_code: "CE",
     etude_numero: "0421",
     transitions_possibles: ["envoye"],
+    // Origine d'un document de l'explorateur : importé par un membre par défaut. Seul un
+    // document `genere` s'exporte en PDF (GEN-05).
+    origine: "importe",
+    lien_pdf: null,
+    pdf_drive_file_id: null,
     ...surcharge,
-    // Le libellé suit le statut, comme le serveur le calcule.
+    // Les libellés suivent la valeur, comme le serveur les calcule.
     statut_libelle: libelleStatut(surcharge.statut ?? "brouillon"),
+    origine_libelle: (surcharge.origine ?? "importe") === "genere" ? "Généré" : "Importé",
   };
 }
 

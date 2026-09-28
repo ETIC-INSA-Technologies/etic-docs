@@ -146,6 +146,15 @@ def invalid_request(message: str = "Requête invalide.", **details: Any) -> AppE
     return AppError(CODE_INVALID_REQUEST, message, 400, details)
 
 
+#: `details.errors[0].type` d'un champ `confirmation` exigé et absent : édition du JSON d'étude
+#: (MET-17), régénération d'un document envoyé ou signé (GEN-06), confirmation des taux de
+#: rétribution (GEN-08). Chaîne machine stable, sur laquelle l'admin et la carte branchent leur
+#: écran de confirmation. Déclarée **ici**, à côté de `champ_refuse()` qui la porte, et nulle
+#: part ailleurs — même règle que les codes `CODE_*`, à ceci près que le code d'erreur reste
+#: `validation_error` : c'est bien un champ du corps qui est refusé, pas une famille d'erreur.
+TYPE_CONFIRMATION_REQUISE: Final[str] = "confirmation_requise"
+
+
 def champ_refuse(champ: str, message: str, *, type_: str, **details: Any) -> AppError:
     """422 sur un champ du corps, refuse par une regle metier plutot que par le schema.
 

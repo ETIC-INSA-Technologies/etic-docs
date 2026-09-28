@@ -8,6 +8,11 @@
  * « Gestion intervenants » (HUB-03) ; deux actions globales : « Rafraîchir la synchro »
  * (HUB-04) et « Ouvrir l'admin » (HUB-05).
  *
+ * Le Lot 2 ajoute, dans les emplacements d'actions des sections : le phasage technique du dépôt à
+ * l'application (HUB-07), la création d'un document d'étude (HUB-08) ou intervenant (HUB-09) et
+ * l'export PDF d'un document généré (HUB-10). Toutes sont des écritures : masquées à un
+ * `eticdocs.read` et retirées tant qu'une incohérence est ouverte (§7.1, §5.1.1).
+ *
  * ## Contraintes structurantes respectées ici
  * - **CHA-02** : uniquement des composants du SDK `@hubspot/ui-extensions`. Aucun CSS, aucune
  *   balise HTML, aucun composant hors SDK. La charte (§12) s'applique dans les limites du SDK :
@@ -58,6 +63,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     documentsTresorerie,
     documentsTronques,
     intervenants,
+    typesGenerables,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
@@ -67,13 +73,17 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     correction,
     correctionEnCours,
     erreurCorrection,
+    exportPdfEnCours,
+    erreurExportPdf,
     peutEcrire,
     ecritureOuverte,
     liageRequis,
     urlLiage,
     recharger,
     rafraichirContexte,
+    appliquerContexte,
     lancerResynchronisation,
+    lancerExportPdf,
     lancerCreation,
     lancerCorrection,
     finaliserLiaison,
@@ -160,6 +170,9 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         <AlerteErreur erreur={erreurResynchronisation} />
       ) : null}
 
+      {/* HUB-10 — même règle pour un export PDF refusé : les listes restent à l'écran. */}
+      {erreurExportPdf ? <AlerteErreur erreur={erreurExportPdf} /> : null}
+
       {documentsTronques ? (
         <AvisDocumentsTronques
           affiches={documentsTronques.affiches}
@@ -173,6 +186,11 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         peutEcrire={ecritureOuverte}
         phasage={phasage}
         portalId={context.portal.id}
+        hubspotDealId={hubspotDealId}
+        typesGenerables={typesGenerables}
+        onContexte={appliquerContexte}
+        onExporterPdf={lancerExportPdf}
+        exportPdfEnCours={exportPdfEnCours}
       />
 
       <SectionTresorerie
@@ -184,6 +202,11 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         intervenants={intervenants}
         portalId={context.portal.id}
         peutEcrire={ecritureOuverte}
+        hubspotDealId={hubspotDealId}
+        typesGenerables={typesGenerables}
+        onContexte={appliquerContexte}
+        onExporterPdf={lancerExportPdf}
+        exportPdfEnCours={exportPdfEnCours}
       />
     </Flex>
   );

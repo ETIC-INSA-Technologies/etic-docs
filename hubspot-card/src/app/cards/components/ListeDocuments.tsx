@@ -25,6 +25,7 @@ import type { EmptyStateProps } from '@hubspot/ui-extensions';
 import type { DocumentCarte } from '../api/types.ts';
 import { varianteStatut } from '../format.ts';
 import { EtatVideSection } from './EtatVideSection.tsx';
+import { ExportPdf } from './generation/ExportPdf.tsx';
 
 interface ProprietesListeDocuments {
   documents: DocumentCarte[];
@@ -33,12 +34,21 @@ interface ProprietesListeDocuments {
   /** Illustration de l'état vide, prise dans le catalogue du SDK HubSpot. Chaque section
    *  choisit la sienne pour que l'état vide évoque son contenu (contrats, factures…). */
   imageVide: NonNullable<EmptyStateProps['imageName']>;
+  /**
+   * HUB-10 — export PDF d'un document généré (GEN-05). Omis par une section qui n'a rien à
+   * exporter (la trésorerie, dont les factures viennent de Pennylane) ou par un utilisateur qui ne
+   * peut pas écrire : le lien d'un PDF déjà produit reste alors affiché, sans bouton.
+   */
+  onExporterPdf?: (documentId: number) => void;
+  exportPdfEnCours?: number | null;
 }
 
 export function ListeDocuments({
   documents,
   messageVide,
   imageVide,
+  onExporterPdf,
+  exportPdfEnCours,
 }: ProprietesListeDocuments) {
   if (documents.length === 0) {
     return <EtatVideSection image={imageVide} message={messageVide} />;
@@ -61,6 +71,12 @@ export function ListeDocuments({
                   {document.nom_fichier}
                 </Link>
                 <Text variant="microcopy">{document.type_code}</Text>
+                {/* HUB-10 — le PDF vit à côté du document, pas dans une autre vue. */}
+                <ExportPdf
+                  document={document}
+                  onExporter={onExporterPdf}
+                  exportEnCours={exportPdfEnCours}
+                />
               </Flex>
             </TableCell>
             <TableCell width="min">

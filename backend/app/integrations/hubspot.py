@@ -83,6 +83,29 @@ PROPRIETES_CONTACT: Final[tuple[str, ...]] = (
     "jobtitle",
 )
 
+#: Propriétés de contact lues **uniquement à la génération d'un document intervenant**
+#: (GEN-07). Ce sont les données personnelles que le récapitulatif de mission imprime :
+#: civilité, adresse, date de naissance, nationalité, numéro de sécurité sociale. Elles sont
+#: lues au moment de la génération, portées en mémoire jusqu'au document, et **jamais
+#: persistées** (MET-18, NFR-05) — c'est pourquoi elles forment un tuple **distinct** de
+#: `PROPRIETES_CONTACT` : la resynchronisation du JSON d'étude, la carte et l'agrégation du
+#: contexte ne doivent pas les lire, et un tuple commun les leur aurait servies à chaque appel.
+#:
+#: ⚠️ `code_postal` et `n__de_securite_social` sont des propriétés **numériques non formatées**
+#: du portail : HubSpot les sert en chaînes, zéros de tête compris (`01190`). Elles se recopient
+#: telles quelles — les convertir en nombre perdrait le zéro de tête. `date_of_birth` est, sur
+#: ce portail, une propriété **texte** : ce n'est pas une date HubSpot, et rien ne garantit son
+#: format.
+PROPRIETES_CONTACT_GENERATION: Final[tuple[str, ...]] = (
+    *PROPRIETES_CONTACT,
+    "civilite",
+    "adresse",
+    "code_postal",
+    "date_of_birth",
+    "nationalite",
+    "n__de_securite_social",
+)
+
 #: Propriétés d'entreprise : identité et adresse de facturation, utiles à la génération (Lot 2).
 PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
     "hs_object_id",

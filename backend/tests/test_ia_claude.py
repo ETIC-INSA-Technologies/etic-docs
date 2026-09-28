@@ -385,9 +385,12 @@ async def test_un_modele_inconnu_est_nomme(claude_simule: _Fournisseur) -> None:
 
 
 async def test_nfr07_une_panne_serveur_est_rejouee_puis_abandonnee(
-    claude_simule: _Fournisseur,
+    claude_simule: _Fournisseur, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """NFR-07 : retries bornés — le rejeu est celui du SDK, pas un second étage maison."""
+    # Le SDK attend ~0,5 s avant de rejouer : seul le nombre de tentatives compte ici. Si le
+    # SDK renomme sa constante, `setattr` échoue et le signale au lieu de ralentir la suite.
+    monkeypatch.setattr("anthropic._base_client.INITIAL_RETRY_DELAY", 0.0)
     fournisseur = FournisseurIAClaude(cle_api=CLE_API, modele=MODELE, max_retries=1)
     claude_simule.echouer(500)
     claude_simule.echouer(500)

@@ -70,8 +70,10 @@ class Etude(TimestampMixin, Base):
 
     #: JSON d'étude (1 ↔ 1). `ON DELETE CASCADE` côté base ; `passive_deletes` évite que
     #: l'ORM double la suppression déjà assurée par PostgreSQL.
-    #: TODO(Lot 2 — GEN-01, §5.5) : relation non parcourue par l'application (le contexte d'étude
-    #: lit le JSON par requête) ; réservée à l'agrégation du contexte pour la génération.
+    #: Relation **non parcourue** par l'application, et c'est délibéré : le contexte d'étude
+    #: (GEN-01) comme la carte lisent le JSON par requête (`etudes_json.chercher`), une étude
+    #: n'en ayant qu'un. Elle est déclarée pour ce qu'elle **documente et fait faire à l'ORM** :
+    #: la cascade de suppression que porte la base.
     json_etude: Mapped[EtudeJson | None] = relationship(
         "EtudeJson",
         back_populates="etude",
@@ -82,8 +84,11 @@ class Etude(TimestampMixin, Base):
 
     #: Documents rattachés. `ON DELETE RESTRICT` : la suppression d'une étude encore
     #: référencée est refusée par la base (DATABASE.md §4.5).
-    #: TODO(Lot 2 — GEN-06, §5.5) : relation non parcourue par l'application (les documents sont
-    #: lus par `services/documents.py`) ; réservée à la recherche du document à régénérer.
+    #: Relation **non parcourue** par l'application : les documents sont lus par requête
+    #: filtrée — l'explorateur pagine (`services/documents.py::lister`) et la régénération ne
+    #: cherche qu'un document précis, de même type et de même intervenant
+    #: (`services/generation.py::_document_de_meme_type`). Charger tous les documents d'une étude
+    #: pour en garder un se paierait à chaque génération. Déclarée pour le `RESTRICT` de la base.
     documents: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="etude",

@@ -1,5 +1,6 @@
 /**
- * HUB-01 — « Documents d'étude » — et HUB-07, le **phasage technique** de l'étude.
+ * HUB-01 — « Documents d'étude » —, HUB-07 le **phasage technique** de l'étude, HUB-08 la
+ * **création** d'un document pré-rempli et HUB-10 l'**export PDF** de chaque document généré.
  *
  * Liste les documents commerciaux (PC), contractuels (NDA, CE, CC, BC, AV) **et les autres
  * fichiers** référencés dans ETIC Docs pour l'étude, avec type, statut et lien d'ouverture Drive.
@@ -17,8 +18,14 @@ import { LoadingButton } from '@hubspot/ui-extensions';
 
 import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ListeDocuments } from '../components/ListeDocuments.tsx';
+import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
 import { SuiviPhasage } from '../components/phasage/SuiviPhasage.tsx';
-import type { DocumentCarte } from '../api/types.ts';
+import {
+  FAMILLES_DOCUMENT_ETUDE,
+  type ContexteCarte,
+  type DocumentCarte,
+  type TypeGenerable,
+} from '../api/types.ts';
 import type { EtatPhasageCarte } from '../hooks/usePhasage.ts';
 
 interface ProprietesSectionDocumentsEtude {
@@ -32,6 +39,15 @@ interface ProprietesSectionDocumentsEtude {
   phasage: EtatPhasageCarte;
   /** Identifiant du portail, pour les liens vers les fiches contact de l'aperçu (HUB-03). */
   portalId: number;
+  /** Transaction affichée : la génération et l'export ne connaissent que HubSpot (HUB-08, HUB-10). */
+  hubspotDealId: string;
+  /** Types générables servis avec le contexte ; la section n'en propose que les siens (HUB-08). */
+  typesGenerables: TypeGenerable[];
+  /** Applique le contexte rendu par une génération : la nouvelle entrée apparaît ici même. */
+  onContexte: (contexte: ContexteCarte) => void;
+  /** HUB-10 — export PDF d'un document généré (GEN-05). */
+  onExporterPdf: (documentId: number) => void;
+  exportPdfEnCours: number | null;
 }
 
 export function SectionDocumentsEtude({
@@ -39,6 +55,11 @@ export function SectionDocumentsEtude({
   peutEcrire,
   phasage,
   portalId,
+  hubspotDealId,
+  typesGenerables,
+  onContexte,
+  onExporterPdf,
+  exportPdfEnCours,
 }: ProprietesSectionDocumentsEtude) {
   /*
    * Emplacement d'actions de la section (§7.1).
@@ -48,12 +69,13 @@ export function SectionDocumentsEtude({
    * analyse est ouverte (`depotPossible` faux) — la reprise se fait alors depuis le suivi
    * ci-dessous, qui abandonne l'analyse avant d'ouvrir un nouveau dépôt (PHA-05).
    *
-   * TODO(Lot 2 — HUB-08, HUB-10, §7.3) : création de documents pré-remplis (GEN-03 à GEN-08,
-   * dont la fenêtre de rétribution d'une PC) et export PDF (GEN-05).
+   * HUB-08 y place la création d'un document d'étude : elle ne dépend d'aucun état de la section,
+   * et la fenêtre qu'elle ouvre porte tout le parcours (aperçu, rétribution, confirmation).
+   *
    * TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
    * (`signataire_decideur`, INT-06, après synchronisation MET-10).
    */
-  const actions =
+  const depotPhasage =
     phasage.affichable &&
     peutEcrire &&
     phasage.depotPossible &&
@@ -67,6 +89,41 @@ export function SectionDocumentsEtude({
       >
         {phasage.analyse ? 'Déposer un nouveau phasage' : 'Déposer le phasage'}
       </LoadingButton>
+    ) : null;
+
+  /*
+   * HUB-08 — la section ne propose que les familles commerciale et contractuelle : les factures
+   * viennent de Pennylane (§6.5), les documents intervenants s'affichent sous leur intervenant
+   * (HUB-09) et un fichier « autre » — dont le phasage PT — ne se génère pas.
+   */
+  const typesProposables = typesGenerables.filter((type) =>
+    FAMILLES_DOCUMENT_ETUDE.includes(type.famille),
+  );
+
+  // Aucun type proposable : aucune action, et surtout pas une rangée de boutons vide sous le titre
+  // (`ActionGeneration` ne rendrait rien).
+  const creation =
+    peutEcrire && typesProposables.length > 0 ? (
+      <ActionGeneration
+        hubspotDealId={hubspotDealId}
+        hubspotContactId={null}
+        typesProposables={typesProposables}
+        idFenetre="etic-docs-generation-etude"
+        titreFenetre="Créer un document d’étude"
+        libelleBouton="Créer un document"
+        portalId={portalId}
+        onContexte={onContexte}
+      />
+    ) : null;
+
+  // `SectionCarte` range déjà les actions dans un `ButtonRow` : le fragment n'est rendu que
+  // lorsqu'au moins une action existe, pour ne pas laisser une rangée vide sous le titre.
+  const actions =
+    depotPhasage || creation ? (
+      <>
+        {creation}
+        {depotPhasage}
+      </>
     ) : undefined;
 
   return (
@@ -76,7 +133,9 @@ export function SectionDocumentsEtude({
       <ListeDocuments
         documents={documents}
         imageVide="electronicSignature"
-        messageVide="Aucun document d’étude référencé pour le moment. Les documents importés depuis l’admin ETIC Docs apparaîtront ici."
+        messageVide="Aucun document d’étude référencé pour le moment. Les documents générés depuis cette carte et ceux importés depuis l’admin ETIC Docs apparaîtront ici."
+        onExporterPdf={peutEcrire ? onExporterPdf : undefined}
+        exportPdfEnCours={exportPdfEnCours}
       />
       <SuiviPhasage
         phasage={phasage}

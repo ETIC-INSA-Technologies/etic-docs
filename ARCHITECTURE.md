@@ -24,22 +24,33 @@ mandats). Aucune `DATABASE_URL` vers ETIC Members, aucune table miroir : uniquem
 
 ---
 
-## 1. Périmètre du squelette (Lot 1 — socle)
+## 1. Périmètre livré (Lots 1 et 2)
 
-Le squelette livre un **socle fonctionnel** : tout le transverse est réel et testé, et les règles
-métier du Lot 1 le sont aussi. **Aucun endpoint ne répond plus `501`** : la création d'une étude,
-dernier stub, est livrée depuis que §15.6 est tranchée (cahier §5.1.1). Le Lot 2 est cadré (cahier
-§3.2) mais pas implémenté : ce document décrit le code livré, et s'étendra avec lui.
+Le **socle** (Lot 1) et la **production documentaire** (Lot 2 — documents d'étude et intervenants,
+génération, analyse du phasage technique) sont livrés : tout le transverse est réel et testé, et
+les règles métier des deux lots le sont aussi. **Aucun endpoint ne répond `501`** : la création
+d'une étude, dernier stub du socle, est livrée depuis que §15.6 est tranchée (cahier §5.1.1). Ce
+document décrit le code livré, et s'étendra avec lui — le Lot 3 (cahier §3.4) n'est pas spécifié.
 
-Toutes les questions du cahier (§15) sont tranchées depuis le 2026-09-18. Certaines décisions
-changent du code déjà livré, qui reste en l'état jusqu'au Lot 2 (cahier §3.2) et porte un marqueur
-à l'endroit concerné : le statut à l'import, aujourd'hui un paramètre applicatif, deviendra un choix
-obligatoire (ADM-02, cahier §8.2) ; la resynchronisation écrit déjà les blocs de provenance HubSpot — bloc
-Personnes, identité de l'étude, montants et dates de la transaction (cahier §5.4) — mais phases,
-livrables et synthèse sont encore saisis dans l'admin, alors qu'ils viendront de l'analyse du
-phasage (PHA-06) et les taux de rétribution de la génération de la PC (GEN-08).
+Ce qui **reste** n'est pas du code : ce sont les **recettes de bout en bout** (cahier §13.2 et
+§13.4), à jouer sur le portail HubSpot, le Drive et l'API Anthropic réels. La liste de ce qu'aucun
+test ne peut constater — activation des API Google Docs et Slides dans le projet Cloud, conditions
+de traitement des données par Anthropic, classement « sensible » des propriétés de contact — est
+tenue dans `INTEGRATIONS.md` §7, et l'état d'ensemble dans `README.md`.
 
-| Zone | État attendu |
+Toutes les questions du cahier (§15) sont tranchées depuis le 2026-09-18, et celles qui portaient
+sur du code déjà livré au Lot 1 sont **appliquées** : le statut à l'import est choisi obligatoirement
+par l'utilisateur, le paramètre qui en tenait le défaut a disparu (ADM-02, cahier §8.2, migration
+`0009`) ; les frais de gestion et l'éco-participation sont des **montants** négociés au cas par cas,
+le JSON d'étude ne porte plus de bloc `taux` (décision §15.8 amendée le 2026-09-23, JSON v2,
+migration `0010`) ; la resynchronisation écrit les blocs de provenance HubSpot — bloc Personnes,
+identité de l'étude, montants et dates de la transaction (cahier §5.4) — et **préserve** les blocs
+qui ne viennent pas d'elle : phases, livrables, objectifs et limites, écrits par l'application d'une
+analyse de phasage (PHA-06), et taux de rétribution, écrits à la confirmation de la génération de la
+PC (GEN-08). L'édition du JSON par un administrateur reste **libre**, avec contrôle d'incohérence à
+la confirmation (MET-17).
+
+| Zone | État du code livré |
 |---|---|
 | `core/*`, `models/*`, `alembic/*`, seed | **Réel** — l'application démarre, migre, seede |
 | `auth/*` (SSO, introspection, garde de permission, signature HubSpot, liaison de compte) | **Réel** — AUTH-01 à AUTH-06 |
@@ -52,24 +63,36 @@ phasage (PHA-06) et les taux de rétribution de la génération de la PC (GEN-08
 | `services/parametres.py` (ADM-04), `services/export_json.py` (MET-12) | **Réel** |
 | `services/types_document.py` — CRUD référentiel (ADM-03) | **Réel + testé** — désactivation logique, aucune suppression |
 | `services/contexte_etude.py` (GEN-01) | **Réel + testé** — sources externes indépendantes, état dégradé nommé |
-| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — blocs de provenance HubSpot (cahier §5.4) : bloc Personnes, identité, blocs `transaction` et `dates` ; blocs phasage et rétribution au Lot 2 (PHA-06, GEN-08) |
-| `services/documents.py` — import (ADM-02) | **Réel + testé** — statut à l'import par défaut lu dans un **paramètre** ; choix obligatoire au Lot 2 (cahier §8.2) |
+| `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — blocs de provenance HubSpot (cahier §5.4) : bloc Personnes, identité, blocs `transaction` et `dates` ; les blocs qui ne viennent pas d'elle — phases, livrables, objectifs, limites (PHA-06) et taux de rétribution (GEN-08) — sont **préservés tels quels** |
+| `services/documents.py` — import (ADM-02) | **Réel + testé** — statut **choisi obligatoirement** à l'import, sans présélection ni repli (cahier §8.2, décision §15.3) ; l'import suit MET-10 comme toute autre action : HubSpot injoignable ou étude incohérente ⇒ **refus**, rien n'est déposé (cahier §5.1.1, amendée le 2026-09-24) ; intervenant exigé pour un document intervenant (MET-16) |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
 | `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation, vérification de l'existence de toutes les transactions ; aucune correction dans ETIC Docs |
 | `integrations/ia/` — abstraction fournisseur d'IA (INT-08, INT-09) | **Réelle + testée** — `claude.py` (SDK Anthropic, sortie structurée) et `factice.py`, le double sans réseau sur lequel tourne la suite |
-| `services/phasage_resultat.py` — rapprochement, blocs, écarts (PHA-04, PHA-06) | **Réel + testé** — module **pur** : ni base, ni appel sortant ; c'est lui qui décide ce qui est un écart et ce qui ne l'est pas |
+| `services/phasage_resultat.py` — rapprochement, blocs, écarts (PHA-04, PHA-06) | **Réel + testé** — module **pur** : ni base, ni appel sortant ; c'est lui qui décide ce qui est un écart et ce qui ne l'est pas. La **règle de rapprochement des noms** (forme normalisée : sans accent, sans casse, sans ponctuation de liaison) reste à confronter à de **vrais phasages** en recette : les tests l'exercent sur des noms écrits pour elle |
 | `services/analyse_phasage.py` — machine à états de l'analyse (§5.6) | **Réel + testé** — dépôt (PHA-01), tâche de fond (PHA-02/03), cohérence bloquante (PHA-04), sortie de l'attente (PHA-05), application (PHA-06), traçabilité (PHA-07) |
 | `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton signé, à usage unique tranché par la base, rattaché à une étude et à un membre |
-| Front admin, carte HubSpot | **Réels** sur les parcours du Lot 1 ; écrans couverts par des tests d'écran. **Le phasage (§5.6) est livré côté backend uniquement** : les écrans d'admin et de carte, et la page de dépôt, restent à écrire |
+| `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template lu et ses balises relevées, refus à données manquantes (GEN-04), copie, remplissage et référencement (GEN-03), export PDF (GEN-05), régénération et corbeille (GEN-06), rétribution (GEN-08), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
+| Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, écrans couverts par des tests d'écran : phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Plus aucune route de carte n'est servie sans écran : `tests/test_contrat_carte.py` exige désormais qu'une route de carte servie soit appelée, et qu'un champ servi soit lu |
 
 ### 1.1 Convention de marquage
 
-Tout point non livré porte un marqueur **grep-able** citant son exigence ou sa section :
+Tout point non livré porte un marqueur **grep-able** citant son exigence ou sa section. Un
+marqueur réellement présent dans le code, à titre d'exemple — `grep -rn "TODO(Lot " backend/
+frontend/ hubspot-card/` fait foi, pas cette page :
 
-```python
-# TODO(Lot 2 — ADM-02, §8.2) : statut choisi obligatoirement à l'import ; retirer le paramètre.
-# TODO(Lot 3 — §7.4) : formulaire de demande trésorerie adossé aux devis HubSpot.
+```tsx
+// hubspot-card/src/app/cards/sections/SectionTresorerie.tsx
+// TODO(Lot 3 — §7.4) : formulaire de demande liée à la trésorerie, adossé aux devis HubSpot.
 ```
+
+La forme est vérifiée par `backend/tests/test_stubs.py` : pour **tout** marqueur du front et de la
+carte, et dans le backend pour tout module qui porte un stub. Un marqueur de **Lot 2** cite une
+**exigence** (le lot est spécifié) ; un marqueur de Lot 3 peut ne citer qu'une section, le Lot 3
+n'en ayant pas encore (cahier §3.4). Les deux lots livrés, **il ne reste aucun marqueur
+`TODO(Lot 2`** : les trois qui avaient survécu à la livraison ne désignaient plus une
+fonctionnalité manquante mais un reste à trancher — une lecture HubSpot tracée dans l'audit sans
+usage, deux fonctions utilitaires que le lot n'a finalement pas appelées —, et ils ont été
+tranchés à la clôture. Un marqueur dont le motif a disparu se retire : il mentirait sur l'état.
 
 Un endpoint stub répond `501` via `AppError("not_implemented", …)` — jamais `200` avec une donnée
 inventée. Un stub ne ment pas sur son état, et il **cite l'exigence qu'il porte** : un stub sans
@@ -359,9 +382,10 @@ confrontée mot pour mot au backend par `tests/test_libelles.py`.
 - Un modèle par fichier, tous ré-exportés par `models/__init__.py` (Alembic autogenerate en dépend).
 
 Migrations : **une seule tête**, numérotation lisible (`0001_initial.py`), `downgrade` implémenté,
-`DATABASE.md` mis à jour **dans le même commit**. Le seed des six types de documents (MET-04/05,
-`DATABASE.md` §7) est une **migration de données** (`0002_…`), *create-only* : un redéploiement
-n'écrase jamais ce qu'un administrateur a modifié.
+`DATABASE.md` mis à jour **dans le même commit**. Le seed des **douze** types de documents (MET-04/05,
+`DATABASE.md` §7) tient en deux **migrations de données** (`0002_…` pour les six du socle, `0011_…`
+pour les six du Lot 2), *create-only* : un redéploiement n'écrase jamais ce qu'un administrateur a
+modifié.
 
 ---
 
@@ -506,7 +530,7 @@ automatique par `hubspot_id`** (AUTH-04) via l'annuaire et persiste la liaison,
 `methode="rapprochement_hubspot_id"` ; (5) à défaut, lève `account_link_required` (401) — la carte
 propose alors le liage SSO (AUTH-05, liage `methode="sso"`). Les droits appliqués sont ceux du compte ETIC Members lié (AUTH-06) : les
 lectures de la carte exigent `eticdocs.read`, ses écritures `eticdocs.write` : création d'étude,
-resynchronisation et, au Lot 2, génération de documents, analyse du phasage et lien de la page de
+resynchronisation, génération de documents, export PDF, analyse du phasage et lien de la page de
 dépôt (AUTH-02, AUTH-09) ; au Lot 3, envoi en signature (cahier §7.4). La carte reçoit la liste développée
 pour masquer ses actions d'écriture sans `write` et le lien « Ouvrir l'admin » sans `manage` (HUB-05).
 Chaque liage est journalisé (`compte.liage`, NFR-04) ; une requête attribuée par une liaison connue
@@ -561,11 +585,11 @@ n'écrit rien.
 > l'identité : l'app installée sur un second portail (sandbox, reprise) ne peut pas hériter des
 > liaisons du portail d'ETIC.
 
-> **Décision — anti-rejeu des actions de la carte (NFR-09), Lot 2.** Une requête signée reste
+> **Décision — anti-rejeu des actions de la carte (NFR-09), livré au Lot 2.** Une requête signée reste
 > valable pendant la tolérance de 5 min, donc rejouable. Le socle l'assumait, avec un
 > raisonnement route par route : les lectures et `/carte/resynchroniser` sont idempotentes,
 > `/carte/etudes` répond `409` au second passage, et `/carte/corriger` converge — le serveur
-> recalcule la correction depuis HubSpot à chaque appel. Les actions du Lot 2 cassent cette
+> recalcule la correction depuis HubSpot à chaque appel. Les actions livrées au Lot 2 cassent cette
 > propriété : générer un document, déposer ou appliquer un phasage, confirmer une rétribution ne
 > convergent pas, et tenir à jour une liste de convergence à chaque route nouvelle est exactement
 > ce qu'on oublie. La règle qui remplace l'analyse : **toute route d'écriture de la carte** passe
@@ -641,7 +665,9 @@ class IntegrationError(Exception):
     service: str; code: str; message: str; status: int | None
 
 def client_http(*, base_url: str, headers: dict[str, str] | None = None) -> httpx.AsyncClient:
-    """Timeout depuis EXTERNAL_TIMEOUT_SECONDS — aucun appel externe sans timeout (NFR-07)."""
+    """Timeout depuis EXTERNAL_TIMEOUT_SECONDS — aucun appel externe sans timeout (NFR-07).
+    TLS : contexte_tls(), construit une fois par processus (le chargement du magasin de
+    certificats coûte ~12 ms de CPU, que httpx repaierait à chaque client)."""
 
 async def appeler_json(client, methode, chemin, *, service: str,
                        rejouable: bool = True, **kw) -> Any:
@@ -658,7 +684,8 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | Module | Rôle | Exigences |
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
-| `integrations/drive.py` | `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template) ; lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05 |
+| `integrations/drive.py` | `ClientGoogle` : socle commun aux trois API Google (clé de compte de service et ses messages sans fuite, service `googleapiclient` **par thread**, timeout sur le transport, traduction des pannes en `IntegrationError(service=drive)`). `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `dossier_intervenant`, `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template), `telecharger` ; pour la génération : `copier` (template → dossier de l'étude, GEN-03), `exporter_pdf` (GEN-05, dossier relu dans les `parents` s'il n'est pas donné), `supprimer` (**corbeille**, pas `files.delete` : GEN-06 et compensation NFR-06). Lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05, GEN-03, GEN-05, GEN-06 |
+| `integrations/docs_slides.py` | `DocsSlidesClient.texte(file_id, mime_type) -> str` : texte d'un template (Docs `documents.get` tous onglets, en-têtes, pieds, notes et cellules de tableau ; Slides `presentations.get`, diapositives seules), **fragments d'un même paragraphe recollés** pour qu'une balise coupée par la mise en forme soit relevée — c'est ce qui permet le refus de GEN-04 **avant** la copie, donc sans fichier orphelin. `DocsSlidesClient.remplacer_balises(file_id, mime_type, remplacements) -> dict[str, int]` : les balises d'un Google Docs ou d'un Google Slides remplacées en **un seul** `batchUpdate` (atomique côté Google), et le nombre d'occurrences rendu **par texte cherché** — `0` = balise déclarée au référentiel mais absente du template, ce qui n'est pas une erreur. `remplacements` va du **texte à chercher** au texte de remplacement : la convention `{{cle}}` vit dans `services/resolution_balises.py`, pas dans la couche d'intégration, et une seule fois. **Aucun scope supplémentaire** : `auth/drive` autorise les deux `batchUpdate` (`SCOPES_DOCS_SLIDES == SCOPES_DRIVE`). Une valeur vide est remplacée telle quelle : le refus de GEN-04 se décide en amont. | GEN-02, GEN-03, INT-05 |
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
@@ -672,9 +699,14 @@ le compte de service Google n'a accès qu'au Drive partagé « ETIC Docs » (INT
 
 L'abstraction « fournisseur d'IA » (cahier §6.6) est livrée ; **aucun appel à Anthropic n'est fait
 hors de `integrations/ia/claude.py`**, et rien d'autre que le PDF du phasage, le contexte
-complémentaire et le résultat précédent n'y entre (INT-09, NFR-05). Le Lot 2 ajoutera encore à
-cette couche les appels aux API Google Docs et Slides de la génération (INT-05) ; leurs modules
-seront listés ici à leur livraison.
+complémentaire et le résultat précédent n'y entre (INT-09, NFR-05).
+
+Les API Google Docs et Slides de la génération sont **un module de plus, pas un second dispositif**
+(`integrations/docs_slides.py`) : même compte de service, mêmes scopes, même nom de service dans les
+erreurs — les trois API parlent du même Drive partagé, et annoncer « Google Docs indisponible »
+plutôt que « Google Drive » n'apprendrait rien à personne. Ce qui reste à faire côté Google Cloud
+est d'**activer** les deux API dans le projet (`INTEGRATIONS.md` §3.2) : une API non activée répond
+`403 accessNotConfigured` quel que soit le scope.
 
 Le SDK Anthropic n'utilise pas `httpx` mais `httpx2` : le filet `respx` du `conftest`, qui garantit
 qu'aucun test ne sort sur le réseau, **ne le couvre pas**. La simulation se fait donc au niveau du
@@ -682,7 +714,7 @@ client du SDK (`FournisseurIAClaude._client`), comme celle de Drive au niveau de
 
 ---
 
-## 7. API — routes du Lot 1
+## 7. API — routes
 
 `/health` à la racine. Tous les endpoints métier sous `/api/v1`, agrégés par
 `api/v1/__init__.py` dans un unique `api_v1 = APIRouter(prefix="/api/v1")` monté par `main.py`.
@@ -704,7 +736,9 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/documents?etude&type&statut` | `manage` | ADM-01 |
 | `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
+| `POST /api/v1/documents/{id}/pdf` | `manage` | GEN-05, ADM-06 — export à la demande ; un second export met le PDF précédent à la corbeille |
 | `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
+| `GET /api/v1/types-document/sources-balises` · `GET /api/v1/types-document/templates` | `manage` | ADM-03, GEN-02 — ce qu'une balise peut afficher (catalogue du code) et les templates de `ETIC Docs/Templates` (le **Drive** fait autorité, aucun accès base). Déclarées **avant** `/{type_document_id}` : ces segments ne sont pas des identifiants |
 | `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
@@ -713,6 +747,10 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/phasage/depot` (multipart : `fichier`, `jeton`) | **jeton de dépôt seul** — ni session, ni signature | AUTH-09 — page de dépôt ; le jeton fixe l'étude et le membre, et n'ouvre rien d'autre |
 | `GET /api/v1/carte/phasage?hubspot_deal_id=` | signature HubSpot + `read` | HUB-07 — un `read` voit l'état sans aucune action |
 | `POST /api/v1/carte/phasage/lien-depot` · `…/reverifier` · `…/completer` · `…/appliquer` · `…/abandonner` | signature HubSpot + `write` | AUTH-09, HUB-07, PHA-05, PHA-06 |
+| `POST /api/v1/generation/simulation` (corps `{etude_id, type_document_id, hubspot_contact_id?}`) | `manage` | GEN-04, GEN-06, GEN-08, ADM-06 — aperçu : données manquantes, régénération, fenêtre de rétribution ; **rien n'est créé**, mais la resynchronisation a lieu (MET-10) |
+| `POST /api/v1/generation` (corps `{…, confirmation}` — `confirmation: true` exigé pour régénérer un document `envoye` ou `signe`, sinon `422` sur le champ, type `confirmation_requise`) | `manage` | GEN-03 à GEN-07, ADM-06 |
+| `POST /api/v1/generation/retribution` (corps `{etude_id, taux: [{hubspot_contact_id, taux_pourcent}], confirmation}`) | `manage` | GEN-08 — un taux hors de 50–60 % est **accepté** et signalé `inhabituel`, jamais refusé |
+| `POST /api/v1/carte/generation/simulation` · `POST /api/v1/carte/generation` · `POST /api/v1/carte/generation/retribution` · `POST /api/v1/carte/documents/pdf` (corps `{hubspot_deal_id, …}`) | signature HubSpot + `write` | HUB-08 à HUB-10, GEN-03 à GEN-08 — la génération et l'export rendent le contexte complet, l'aperçu et la rétribution leur forme propre |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
@@ -738,8 +776,11 @@ en **data router** (`createBrowserRouter`).
 - Arborescence de routes : `Root` (providers) → routes publiques (`/login`, `/auth/callback`) →
   `ProtectedRoute` → `AccesAdmin` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
   changement de route : une page qui plante garde la navigation) → pages.
-- Pages : `/etudes`, `/etudes/:id` (JSON d'étude — **lien profond de HUB-05**), `/documents`
-  (explorateur ADM-01), `/types-document` (ADM-03), `/parametres` (ADM-04), `/audit` (NFR-04).
+- Pages : `/etudes`, `/etudes/:id` (JSON d'étude, phasage et génération — **lien profond de
+  HUB-05**, ADM-05, ADM-06), `/documents` (explorateur ADM-01), `/incoherences` (§5.1.1),
+  `/types-document` (ADM-03), `/parametres` (ADM-04), `/audit` (NFR-04). Plus `/phasage/depot`
+  (AUTH-09), **hors** `ProtectedRoute` : la page de dépôt n'a pas de session, son jeton signé fixe
+  à lui seul l'étude et le membre.
 - **Client HTTP unique** `api/client.ts` : `credentials: "include"`, parse l'enveloppe d'erreur et
   lève `ApiError { status, code, message, details }`, émet un événement global sur 401.
 - Un hook TanStack Query par ressource (`useEtudes`, `useDocuments`…) au-dessus d'un module
@@ -776,7 +817,7 @@ une configuration de composant.
 
 Trois sections (§7.1) : **Documents d'étude**, **Gestion trésorerie**, **Gestion intervenants**,
 plus les actions **« Rafraîchir la synchro »** (HUB-04) et **« Ouvrir l'admin »** (HUB-05, lien
-profond `ADMIN_BASE_URL/etudes/{id}`). Chaque section a un emplacement d'actions : le Lot 2 y place
+profond `ADMIN_BASE_URL/etudes/{id}`). Chaque section a un emplacement d'actions : le Lot 2 y a placé
 les siennes (HUB-07 à HUB-10, cahier §7.3), le Lot 3 y ajoutera les siennes (§7.4), sans refonte.
 
 Tous les appels passent par **`hubspot.fetch()`** vers `/api/v1/carte/*` (AUTH-03). **CHA-02** : la
@@ -803,8 +844,12 @@ def enregistrer(db, *, acteur_type: str, acteur_id: str | None, action: str,
     correlation_id capturé (NFR-08)."""
 ```
 
-Vocabulaire d'action stable (`DATABASE.md` §4.7) : `document.import`, `document.statut`,
-`json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`.
+Vocabulaire d'action stable, **contraint** à l'écriture : `services/audit.py::ACTIONS_CONNUES`
+fait foi, et `DATABASE.md` §4.7 l'énumère. Il couvre l'import, le statut, la génération et l'export
+PDF d'un document, la confirmation des rétributions, l'édition et la resynchronisation du JSON, les
+six actions de l'analyse de phasage, le référentiel des types, les paramètres, la création et
+l'alignement d'une étude, les incohérences et le liage de compte. Il n'est **pas recopié ici** : une
+liste recopiée à la main est précisément ce que §13.1 met en garde de faire.
 Le journal est **consultable** par un `manage` et **non modifiable via l'API** — garanti aussi au
 niveau des droits PostgreSQL (`eticdocs_app` : `INSERT`/`SELECT` seuls sur `evenements_audit`,
 `DATABASE.md` §9).
@@ -936,6 +981,11 @@ changement qui en dégrade un est une régression, même s'il ferme un autre poi
 - **Intégrations** : aucun client HTTP créé hors de `integrations/base.py` ; timeout non
   désactivable, retries bornés (backoff, jitter, `Retry-After`), jamais sur 4xx.
 - **Signature électronique** : interface neutre et implémentation factice ; aucun code LiveConsent.
+- **Anti-rejeu de la carte (NFR-09)** : toute route d'écriture de la carte passe par
+  `get_principal_carte_action`, qui consomme l'empreinte de la signature avant tout traitement
+  métier ; un contrôle structurel vérifie qu'aucune n'y échappe.
+- **Fournisseur d'IA** : aucun appel à Anthropic hors de `integrations/ia/claude.py` ; rien que le
+  PDF, le contexte complémentaire et le résultat précédent n'entre dans la requête (INT-09, NFR-05).
 - **Contrat d'API** : `openapi.gen.ts` dérivé de l'OpenAPI et vérifié par la CI.
 - **UI** : aucun code d'exigence (`AUTH-03`, `§5.2`…) affiché, ni dans l'admin ni dans la carte.
 - **Leçon de méthode** : des suites vertes ont coexisté avec des fonctionnalités inopérantes. Un

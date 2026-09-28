@@ -12,14 +12,14 @@ les paramètres — est construite de même. Les autres routes sont `def`.
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Final
+from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request, status
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.core.errors import champ_refuse
+from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
 from app.schemas.common import Paginated, SensTri
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import (
@@ -48,11 +48,6 @@ from app.services import (
 router = APIRouter(prefix="/etudes", tags=["etudes"])
 
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant technique de l'étude.")]
-
-#: `details.errors[0].type` d'une édition reçue sans sa confirmation (MET-17). Chaîne machine
-#: stable, sur laquelle l'admin branche sa confirmation — le code d'erreur reste
-#: `validation_error`, puisque c'est bien un champ du corps qui est refusé.
-TYPE_CONFIRMATION_REQUISE: Final[str] = "confirmation_requise"
 
 
 @router.get("", summary="Liste les études")

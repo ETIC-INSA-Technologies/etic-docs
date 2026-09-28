@@ -15,6 +15,8 @@ pour la suite — le Lot 2 en réintroduira :
 from __future__ import annotations
 
 import ast
+import fnmatch
+import functools
 import re
 from pathlib import Path
 
@@ -90,17 +92,30 @@ SOURCES_HORS_BACKEND: tuple[tuple[str, str], ...] = (
 MARQUEUR_AVEC_RENVOI = re.compile(r"TODO\(Lot [23] — [^)]*§\d|" + MARQUEUR_AVEC_EXIGENCE.pattern)
 
 
-def _marqueurs_hors_backend() -> list[tuple[str, str]]:
-    """(chemin relatif, ligne) de chaque `TODO(Lot …)` du front et de la carte."""
+@functools.cache
+def _marqueurs_hors_backend() -> tuple[tuple[str, str], ...]:
+    """(chemin relatif, ligne) de chaque `TODO(Lot …)` du front et de la carte.
+
+    `node_modules` est élagué : les dépendances de la carte sont installées **sous**
+    `hubspot-card/src`, et `rglob` y lisait des milliers de fichiers tiers à chaque appel.
+    """
     racine = Path(RACINE_APP).resolve().parent.parent
-    return [
+    return tuple(
         (str(chemin.relative_to(racine)), ligne.strip())
         for dossier, motif in SOURCES_HORS_BACKEND
-        for chemin in sorted((racine / dossier).rglob(motif))
-        if chemin.is_file()
+        for chemin in _sources(racine / dossier, motif)
         for ligne in chemin.read_text(encoding="utf-8").splitlines()
         if "TODO(Lot" in ligne
-    ]
+    )
+
+
+def _sources(dossier: Path, motif: str) -> list[Path]:
+    """Fichiers de `dossier` qui répondent à `motif`, sans descendre dans `node_modules`."""
+    trouves = []
+    for parent, sous_dossiers, fichiers in dossier.walk():
+        sous_dossiers[:] = [nom for nom in sous_dossiers if nom != "node_modules"]
+        trouves += [parent / nom for nom in fichiers if fnmatch.fnmatch(nom, motif)]
+    return sorted(trouves)
 
 
 def test_les_marqueurs_hors_backend_restent_grep_ables() -> None:

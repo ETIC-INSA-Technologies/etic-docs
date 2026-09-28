@@ -45,7 +45,6 @@ from app.core.constants import (
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_TYPE_CONTRADICTOIRE,
     LONGUEUR_NUMERO_CONVENTION,
-    MOTIF_NUMERO_BC,
     MOTIF_NUMERO_CONVENTION,
     MOTIF_NUMERO_ETUDE,
     TYPE_CONTRAT_BC,
@@ -88,7 +87,6 @@ __all__ = [
     "IdentifiantEtude",
     "constater_ecarts",
     "deriver_identifiant",
-    "est_numero_valide",
     "lire_type_contrat",
 ]
 
@@ -196,21 +194,6 @@ def _titre(reste: str | None) -> str | None:
     """Libellé restant après l'identifiant, ou `None` s'il est vide."""
     titre = (reste or "").strip()
     return titre or None
-
-
-def est_numero_valide(numero: object, type_contrat: str | None = None) -> bool:
-    """Vrai si `numero` est un identifiant canonique — pour un type donné, s'il est fourni.
-
-    TODO(Lot 2 — INT-03, §6.3) : sans appelant dans l'application. Le lien de dépôt (AUTH-09)
-    désigne son étude par sa clé en base, pas par son identifiant : c'est le nommage des
-    dossiers Drive qui contrôle la forme d'un identifiant avant de l'écrire.
-    """
-    if not isinstance(numero, str):
-        return False
-    if type_contrat is None:
-        return bool(MOTIF_NUMERO_ETUDE.match(numero))
-    motif = MOTIF_NUMERO_BC if type_contrat == TYPE_CONTRAT_BC else MOTIF_NUMERO_CONVENTION
-    return bool(motif.match(numero))
 
 
 def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEtude:

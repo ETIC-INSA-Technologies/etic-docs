@@ -141,6 +141,25 @@ def montant_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
     return None if valeur is None else arrondir_montant(valeur)
 
 
+def texte_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
+    """Propriété HubSpot **texte**, telle quelle, ou `None` si elle n'est pas renseignée.
+
+    HubSpot rend une propriété non renseignée en chaîne vide, pas en `null` : sans ce nettoyage,
+    une adresse absente passerait pour renseignée et laisserait une ligne vide dans un
+    récapitulatif de mission (GEN-07). Même compensation que `montant_hubspot` et
+    `date_hubspot` — ce module est la maison des lecteurs de propriétés.
+
+    **Aucune conversion de type**, à la différence des deux autres : `code_postal` et
+    `n__de_securite_social` sont des propriétés numériques **non formatées** du portail, donc à
+    zéros de tête conservés (`01190`), et les passer par un entier les perdrait.
+    """
+    brut = proprietes.get(nom)
+    if brut is None:
+        return None
+    texte = str(brut).strip()
+    return texte or None
+
+
 def date_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
     """Date d'une propriété HubSpot (`"2026-01-07"`), ou `None` si vide ou illisible.
 

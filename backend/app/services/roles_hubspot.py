@@ -101,24 +101,18 @@ def roles_metier() -> tuple[str, ...]:
     return tuple(_ROLE_VERS_NOM_INTERNE)
 
 
-def noms_internes_hubspot() -> tuple[str, ...]:
-    """Noms internes des libellés d'association attendus côté HubSpot.
-
-    TODO(Lot 2 — INT-01, §6.1) : sans appelant dans l'application. Réservée à la lecture des
-    associations et de leurs libellés pour le phasage (PHA-04) et la génération (GEN-07).
-    """
-    return tuple(_ROLE_VERS_NOM_INTERNE.values())
-
-
 def nom_interne_hubspot(role_metier: str) -> str:
     """Rôle métier → nom interne du libellé d'association HubSpot (MET-03).
 
     Exemple : `nom_interne_hubspot("signataire")` → `"signataire_decideur"`.
 
-    TODO(Lot 2 — GEN-07, §5.5) : sans appelant dans l'application. Le rapprochement des
-    intervenants (PHA-04) passe par les rôles métier déjà résolus dans le JSON d'étude ;
-    c'est la génération qui aura besoin du nom interne, pour désigner le contact
-    destinataire d'un document à partir du rôle par défaut de son type (MET-05).
+    TODO(Lot 3 — INT-06, §7.4) : sans appelant dans l'application, **génération comprise**.
+    On l'attendait pour GEN-07 : la génération devait traduire le rôle destinataire d'un type
+    (MET-05) en nom interne pour désigner son contact. Elle n'en a pas eu besoin — les contacts
+    lui arrivent par leur **rôle métier**, déjà résolu dans le contexte d'étude
+    (`contexte_etude`, `resolution_balises`), c'est-à-dire par la traduction **entrante**
+    (`role_metier_depuis_nom_interne`). La traduction sortante ne servira qu'à l'envoi en
+    signature, quand il faudra demander à HubSpot les contacts d'un libellé donné.
     """
     try:
         return _ROLE_VERS_NOM_INTERNE[role_metier]

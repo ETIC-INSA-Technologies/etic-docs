@@ -289,8 +289,9 @@ hubspot-card/
         types.ts                        # contrat attendu de /api/v1/carte/* (miroir de l'OpenAPI)
         client.ts                       # SEUL appelant de hubspot.fetch()
       hooks/
-        useCarte.ts                     # contexte (seul état métier), écritures, liage
+        useCarte.ts                     # contexte (seul état métier), écritures, liage, export PDF
         usePhasage.ts                   # état de l'analyse (HUB-07) : lecture, suivi, actions
+        useGeneration.ts                # une fenêtre de création (HUB-08, HUB-09) : simulation, taux, génération
       components/
         SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lots 2, 3)
         EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
@@ -309,6 +310,12 @@ hubspot-card/
           IssuesAttente.tsx             # les trois issues de l'attente (PHA-05)
           BoutonReprise.tsx             # « reprendre de zéro », en deux temps (PHA-05)
           ApercuPhasage.tsx             # aperçu avant confirmation (PHA-06)
+        generation/
+          ActionGeneration.tsx          # HUB-08/HUB-09 — bouton + fenêtre : tout le parcours
+          DonneesManquantes.tsx         # ce qui manque et où le corriger (GEN-04)
+          ConfirmationRegeneration.tsx  # issue, avenant suggéré, puis passage outre (GEN-06)
+          FenetreRetributionCarte.tsx   # un StepperInput par intervenant, pas de 1 % (GEN-08)
+          ExportPdf.tsx                 # HUB-10 — lien du PDF, ou export (GEN-05)
       sections/
         SectionDocumentsEtude.tsx       # HUB-01 + phasage technique (HUB-07)
         SectionTresorerie.tsx           # HUB-02
@@ -404,8 +411,11 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 |---|---|
 | **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
-| **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, ARM — MET-16), servis déjà assemblés par le serveur. Aucun nom affiché (MET-18) : il vit dans HubSpot, au bout du lien. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin. La **génération** d'un document intervenant reste à venir (HUB-09, §7.3) | `sections/SectionIntervenants.tsx` |
+| **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, ARM — MET-16), servis déjà assemblés par le serveur. Aucun nom affiché (MET-18) : il vit dans HubSpot, au bout du lien. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `sections/SectionIntervenants.tsx` |
 | **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les trois issues de l'attente dont le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06). Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `sections/SectionDocumentsEtude.tsx` |
+| **HUB-08** Créer un document d'étude — choix du type parmi les types actifs dotés d'un template (familles commerciale et contractuelle), **simulation systématique avant toute génération** : données manquantes avec l'endroit où corriger chacune (GEN-04), fenêtre de rétribution pour une proposition commerciale (GEN-08), issue d'une régénération avec l'avenant suggéré **avant** le passage outre (GEN-06), puis génération (GEN-03). La réponse est le contexte complet : la nouvelle entrée apparaît dans la section au statut brouillon | `components/generation/*`, `hooks/useGeneration.ts`, `sections/SectionDocumentsEtude.tsx` |
+| **HUB-09** Créer un document intervenant — même parcours, sur la **ligne de l'intervenant** concerné (la carte n'affiche aucun nom, MET-18 : une liste d'identifiants de contact ne dirait rien) ; l'entrée apparaît sous cet intervenant | `components/generation/ActionGeneration.tsx`, `sections/SectionIntervenants.tsx` |
+| **HUB-10** Exporter en PDF — proposé sur les seuls documents **générés** (`origine`, GEN-05) ; une fois produit, le lien du PDF s'affiche à côté du document, dans les deux sections | `components/generation/ExportPdf.tsx`, `hooks/useCarte.ts` |
 | **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
 | **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx` |
 | **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
@@ -423,8 +433,10 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 **Emplacements d'actions (§7.1)** : chaque section reçoit un prop `actions` rendu dans un
 `ButtonRow` sous son titre (`components/SectionCarte.tsx`). Ajouter une action revient à passer un
 nœud supplémentaire — aucune refonte, aucun changement de structure. « Documents d'étude » y porte
-désormais le **dépôt du phasage** (HUB-07) ; les points d'insertion restants portent des
-`TODO(Lot 2 — HUB-…, §7.3)` et `TODO(Lot 3 — §7.4)`, repérables par `grep`.
+désormais le **dépôt du phasage** (HUB-07) et la **création d'un document** (HUB-08) ; la création
+d'un document intervenant (HUB-09) vit sur la ligne de l'intervenant concerné, l'emplacement de sa
+section restant libre. Les points d'insertion du Lot 3 portent des `TODO(Lot 3 — §7.4)`,
+repérables par `grep`.
 
 ### Suivi de l'analyse du phasage (HUB-07) — cadence et arrêt
 
@@ -452,8 +464,11 @@ peut ni charger de CSS ni styler ses composants. L'accent orange `#FF7A59` de **
 s'applique donc **pas** ici et n'apparaît nulle part dans ce dossier — c'est exactement ce que
 prévoit **CHA-02** (« la charte s'applique dans les limites permises par le SDK »). La sobriété
 demandée se traduit par le choix des composants : `Tile`, `Table`, `StatusTag`, `EmptyState`,
-`ErrorState`, `Alert`. Le SDK n'offre pas de curseur : la fenêtre de rétribution du Lot 2 règle
-chaque taux par un `StepperInput` à pas de 1 % (HUB-08, CHA-02).
+`ErrorState`, `Alert`. Le SDK n'offre pas de curseur : la fenêtre de rétribution règle donc chaque
+taux par un `StepperInput` borné de 0 à 100, sans décimale et **à pas de 1 %** (HUB-08, CHA-02,
+GEN-08). Ses seuils d'avertissement et le message qui les accompagne sont **servis par le backend**
+(`seuil_usuel_min_pourcent`, `seuil_usuel_max_pourcent`, `message_inhabituel`) : aucun n'est écrit
+dans la carte, et un taux hors seuils avertit **sans bloquer**.
 
 ---
 
@@ -610,6 +625,10 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Lien de dépôt (AUTH-09) | `POST /api/v1/carte/phasage/lien-depot` | `url` et `expire_le` — lien **à usage unique**, ouvert dans un onglet : le PDF d'un phasage dépasse couramment le plafond de 1 Mo de `hubspot.fetch()` (§4.5) |
 | Issues de l'attente (PHA-05) | `POST /api/v1/carte/phasage/{reverifier,completer,abandonner}` | l'**analyse après l'action**, appliquée telle quelle ; `completer` envoie `contexte` (1000 caractères au plus, refus `422` au-delà) |
 | Confirmation (PHA-06) | `POST /api/v1/carte/phasage/appliquer` | l'analyse appliquée ; la carte relit ensuite le contexte, les JEH par intervenant de HUB-03 venant de changer |
+| Aperçu d'une génération (HUB-08, HUB-09) | `POST /api/v1/carte/generation/simulation` | `generation_possible`, `donnees_manquantes` (chacune avec `libelle`, `origine_libelle`, `message` **déjà rédigés** et le chemin `source` de la balise), `regeneration` (`issue`, `confirmation_requise`, `avenant_code`, `message`), `retribution` pour la famille commerciale, `nom_fichier`, `type_libelle`, `famille_libelle` ; `sources_indisponibles` va au `logger`, ce sont des codes machine. **Écriture** : elle resynchronise (MET-10), donc un `read` reçoit 403 |
+| Génération (HUB-08, HUB-09) | `POST /api/v1/carte/generation` | le contexte complet, appliqué tel quel — l'entrée apparaît dans sa section ou sous son intervenant. `confirmation` n'est envoyé que sur accord explicite après la suggestion d'avenant (GEN-06) |
+| Rétribution (GEN-08) | `POST /api/v1/carte/generation/retribution` | la fenêtre à jour : taux enregistrés et `inhabituel` recalculés par le serveur. Seuls les taux **modifiés** sont envoyés — un intervenant omis garde le sien |
+| Export PDF (HUB-10) | `POST /api/v1/carte/documents/pdf` | le contexte complet : `lien_pdf` du document est renseigné |
 | Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée
@@ -639,6 +658,12 @@ simultanées par app et par compte (au-delà : 429), délai par défaut 15 s (ma
 1 Mo par requête **et** par réponse, une nouvelle tentative automatique sur 5xx. C'est la limite
 de 1 Mo qui fait déposer le PDF du phasage (Lot 2) sur une page de `docs.etic-insa.com` ouverte
 par un lien signé à usage unique, et non par `hubspot.fetch()` (AUTH-09, §4.5).
+
+Le délai est réglé par appel dans `api/client.ts` : **15 s** partout, **90 s** sur les quatre
+routes de génération. NFR-10 accorde 60 s à une génération — resynchronisation, copie du template
+Google, remplacement des balises, export PDF — et un `hubspot.fetch()` interrompu au bout de 15 s
+n'annule rien côté serveur : le document existerait sans que l'utilisateur le sache. 90 s laissent
+la marge de NFR-10 sous le plafond de 120 s du SDK.
 
 `src/app/cards/api/types.ts` est le **miroir côté carte** du contrat ; la source de vérité reste
 l'OpenAPI généré par FastAPI. Tous les champs y sont lus **défensivement** : un champ absent
@@ -673,12 +698,13 @@ Plus aucune question du cahier ne reste ouverte pour la carte :
 - **§15.4** — refus ou échec du liage : carte bloquée, message explicite, relance du liage, aucune
   donnée (§4.3). C'est le comportement actuel (`EtatLiageRequis.tsx`).
 - **§15.2** — « Gestion trésorerie » reste un affichage ; ses actions relèvent du Lot 3 (§7.4).
-  « Gestion intervenants » porte les JEH et les documents de chaque intervenant (HUB-03) ; leur
-  génération suit avec HUB-09.
+  « Gestion intervenants » porte les JEH, les documents de chaque intervenant (HUB-03) et leur
+  génération (HUB-09).
 
-Le Lot 2 ajoute aux emplacements d'actions (§7.3), réservées à `eticdocs.write` et désactivées
-tant qu'une incohérence est signalée (§7.1) : le phasage technique, du dépôt à l'application
-(**HUB-07, livré**) ; la création d'un document d'étude (HUB-08) ou intervenant (HUB-09) ;
-l'export PDF (HUB-10). Les actions non idempotentes (génération, phasage, rétribution) sont protégées
-contre le rejeu (NFR-09). Le changement de
-statut d'un document reste hors de la carte (DATA-03).
+Le Lot 2 est **livré** dans les emplacements d'actions (§7.3), réservés à `eticdocs.write` et
+retirés tant qu'une incohérence est signalée (§7.1) : le phasage technique du dépôt à l'application
+(HUB-07), la création d'un document d'étude (HUB-08) ou intervenant (HUB-09), l'export PDF
+(HUB-10). Les actions non idempotentes (génération, phasage, rétribution) sont protégées contre le
+rejeu (NFR-09) : une requête signée rejouée est refusée en 401, et la carte n'envoie donc jamais
+deux fois le même clic. Le changement de statut d'un document reste hors de la carte (DATA-03) ;
+l'envoi en signature relève du Lot 3 (§7.4).

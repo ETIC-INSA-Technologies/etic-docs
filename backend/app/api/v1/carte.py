@@ -61,6 +61,15 @@ from app.schemas.carte import (
     analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
+from app.schemas.generation import (
+    ApercuGenerationCarteIn,
+    ApercuGenerationOut,
+    ExportPdfCarteIn,
+    FenetreRetributionOut,
+    GenerationCarteIn,
+    RetributionCarteIn,
+    TypeGenerableOut,
+)
 from app.schemas.phasage import LienDepotOut
 from app.services import (
     alignement_hubspot,
@@ -70,6 +79,7 @@ from app.services import (
     etat_phasage,
     etudes,
     etudes_json,
+    generation,
     incoherences,
 )
 
@@ -213,6 +223,8 @@ def _document_out(document: Document) -> DocumentCarteOut:
         type_code=document.type_document.code,
         statut=document.statut,  # type: ignore[arg-type]
         lien_drive=documents.lien_drive(document.drive_file_id),
+        lien_pdf=documents.lien_pdf(document),
+        origine=document.origine,  # type: ignore[arg-type]
     )
 
 
@@ -305,6 +317,7 @@ def _contexte_out(
     fraicheur = None
     intervenants: list[IntervenantCarteOut] = []
     sections = _sans_document()
+    types_generables: list[TypeGenerableOut] = []
     if etude is not None:
         ligne = etudes_json.chercher(db, etude.id)
         payload = None if ligne is None else ligne.payload
@@ -313,6 +326,8 @@ def _contexte_out(
         par_famille = _par_famille(lignes)
         intervenants = _intervenants_out(payload, par_famille[FAMILLE_INTERVENANT])
         sections = _documents_out(par_famille, total=total, intervenants=intervenants)
+        # Lus sans étude non plus : une transaction sans étude n'a rien à générer (HUB-06).
+        types_generables = generation.types_generables(db)
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=fraicheur,
@@ -324,6 +339,7 @@ def _contexte_out(
         incoherences=[_incoherence_out(incoherence) for incoherence in ouvertes],
         correction=_correction_out(db, principal, etude, ouvertes),
         documents=sections,
+        types_generables=types_generables,
     )
 
 
@@ -604,3 +620,148 @@ async def phasage_abandonner(
         db, etude_id=etude.id, principal=principal, request=request
     )
     return await run_in_threadpool(analyse_carte_out, ligne)
+
+
+# --- Génération des documents (HUB-08 à HUB-10, §5.5) ---------------------------------------
+
+
+@router.post("/generation/simulation", summary="Aperçu d'une génération (HUB-08, GEN-04, GEN-06)")
+async def generation_simulation(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: ApercuGenerationCarteIn
+) -> ApercuGenerationOut:
+    """Ce que la génération produirait, **sans rien créer** : le seul aller-retour d'avant-clic.
+
+    La carte y lit les trois choses que HUB-08 lui demande d'afficher avant de générer : les
+    **données manquantes** avec l'endroit où corriger chacune (GEN-04), la **confirmation** due
+    si un document de ce type est déjà envoyé ou signé (GEN-06), et la **fenêtre de rétribution**
+    pré-remplie pour une proposition commerciale (GEN-08).
+
+    `eticdocs.write` requis, et `CarteAction` comme toute écriture : l'aperçu **resynchronise**
+    (MET-10) pour annoncer ce que la génération ferait maintenant. Un `read` reçoit `403` et ne
+    voit donc aucun aperçu, conformément à §7.1 — les actions de la carte sont des écritures.
+
+    Réponse propre, et non le contexte complet : la carte affiche une fenêtre, elle ne remplace
+    pas encore ses listes.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    preparation = await generation.apercu(
+        db,
+        etude_id=etude.id,
+        type_document_id=donnees.type_document_id,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, preparation)
+
+
+@router.post("/generation", summary="Génère un document d'étude ou d'intervenant (HUB-08, HUB-09)")
+async def generation_document(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: GenerationCarteIn,
+) -> CarteContexteOut:
+    """Copie le template, remplace ses balises, référence le document en `brouillon` (GEN-03).
+
+    `hubspot_contact_id` désigne l'intervenant pour un document de la famille `intervenant`
+    (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
+
+    Rend le **contexte complet**, comme les autres écritures de ce routeur : la nouvelle entrée
+    apparaît dans sa section — ou sous son intervenant — sans second aller-retour.
+
+    Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
+    etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
+    (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    with chronometrage.mesurer(request, "generation"):
+        await generation.generer(
+            db,
+            etude_id=etude.id,
+            type_document_id=donnees.type_document_id,
+            hubspot_contact_id=donnees.hubspot_contact_id,
+            confirmation=donnees.confirmation,
+            principal=principal,
+            request=request,
+        )
+    with chronometrage.mesurer(request, "lecture"):
+        sortie = await run_in_threadpool(
+            _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
+        )
+    chronometrage.publier(request, response, route="generation")
+    return sortie
+
+
+@router.post("/generation/retribution", summary="Confirme les taux de rétribution (HUB-08, GEN-08)")
+async def generation_retribution(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: RetributionCarteIn
+) -> FenetreRetributionOut:
+    """Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
+
+    `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
+    `422` sur le champ `confirmation`. Un taux inférieur à 50 % ou supérieur à 60 % est
+    **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
+    (`taux[].inhabituel`), la carte avertit, et la confirmation est journalisée.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    modele = await generation.confirmer_retribution(
+        db,
+        etude_id=etude.id,
+        taux=[(ligne.hubspot_contact_id, ligne.taux_pourcent) for ligne in donnees.taux],
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.fenetre_retribution_out, etude.id, modele)
+
+
+@router.post("/documents/pdf", summary="Exporte un document généré en PDF (HUB-10, GEN-05)")
+async def exporter_pdf(
+    db: SessionDb,
+    principal: CarteAction,
+    request: Request,
+    response: Response,
+    donnees: ExportPdfCarteIn,
+) -> CarteContexteOut:
+    """Produit le PDF à côté du document et rend le contexte : le lien apparaît à côté du fichier.
+
+    La transaction accompagne l'identifiant du document, et le serveur **vérifie** que le
+    document appartient bien à son étude : la carte d'une transaction n'agit que sur les
+    documents de la sienne. Un document d'une autre étude reçoit `404`, comme un identifiant
+    inconnu — la carte n'a pas à apprendre qu'il existe ailleurs.
+
+    Chemin sans paramètre, contrairement à l'admin : toutes les routes de ce routeur reçoivent
+    la transaction dans leur corps, et la vérification ci-dessus l'exige de toute façon.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    await run_in_threadpool(_document_de_l_etude, db, etude, donnees.document_id)
+    with chronometrage.mesurer(request, "export_pdf"):
+        await generation.exporter_pdf(
+            db, document_id=donnees.document_id, principal=principal, request=request
+        )
+    with chronometrage.mesurer(request, "lecture"):
+        sortie = await run_in_threadpool(
+            _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
+        )
+    chronometrage.publier(request, response, route="documents_pdf")
+    return sortie
+
+
+def _document_de_l_etude(db: Session, etude: Etude, document_id: int) -> None:
+    """Contrôle d'appartenance : `not_found` si le document est celui d'une autre transaction.
+
+    Ne rend rien — c'est une garde, pas une lecture : l'appelant enchaîne sur le service, qui
+    recharge le document par son identifiant.
+    """
+    document = documents.obtenir(db, document_id)
+    if document.etude_id != etude.id:
+        raise not_found(
+            "Ce document n'appartient pas à l'étude de cette transaction.",
+            document_id=document_id,
+        )

@@ -1,23 +1,24 @@
 """Contexte d'étude agrégé — GEN-01 (cahier §5.5).
 
-**Ces types sont réels et définitifs ; seule leur alimentation est stubbée**
-(`services/contexte_etude.py`). C'est volontaire : le Lot 2 génèrera les documents en
-remplaçant les balises d'un template par des valeurs issues de ce contexte, et le
-référentiel de balises (ADM-03) se définit contre cette structure. Le contrat devait donc
-exister avant l'agrégation.
+Ces types ont été écrits **avant** leur alimentation, et n'ont pas eu à changer : la
+génération remplace les balises d'un template par des valeurs issues de ce contexte
+(`services/resolution_balises.py`), et le référentiel de balises (ADM-03) se définit contre
+cette structure. Seul le poste des officiers a bougé, pour suivre la forme réelle de
+l'annuaire (objet, non chaîne).
 
 Les propriétés HubSpot sont exposées en dictionnaires libres (`proprietes`) plutôt qu'en
-champs nommés : les propriétés réellement disponibles sur le portail ETIC ne sont pas
-documentées à ce stade (`INTEGRATIONS.md` en fait foi) et inventer une liste de champs
-créerait un contrat faux, plus coûteux à corriger qu'un dictionnaire à resserrer.
+champs nommés : inventer une liste de champs aurait créé un contrat faux, plus coûteux à
+corriger qu'un dictionnaire à resserrer. Le portail est désormais relevé
+(`INTEGRATIONS.md` §1.5, qui dit de chaque propriété lue où elle va) : le resserrement est
+possible, et le catalogue des sources de balises nomme déjà celles qu'il lit.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.etude import EtudeJsonOut, EtudeOut
 
@@ -112,3 +113,67 @@ class ContexteEtude(BaseModel):
 
     genere_le: datetime
     sources_indisponibles: list[str] = Field(default_factory=list)
+
+
+# --- Contexte intervenant (GEN-07) -----------------------------------------------------
+
+
+class PhaseIntervenant(BaseModel):
+    """Une phase sur laquelle l'intervenant travaille, et **ses** JEH sur cette phase.
+
+    Reprise du JSON d'étude (bloc Phases) : rien n'est recalculé ici, et `nb_jeh` est le
+    nombre de JEH **de cet intervenant** sur la phase, jamais le total de la phase.
+    """
+
+    numero: int
+    titre: str
+    nb_jeh: int
+    date_debut: date | None = None
+    date_fin: date | None = None
+
+
+class ContexteIntervenant(BaseModel):
+    """Ce qu'ajoute au contexte d'étude un document intervenant (GEN-07, cahier §5.5).
+
+    ⚠️ **Ce modèle porte des données personnelles et n'est jamais persisté** (MET-18,
+    NFR-05). Il est construit en mémoire au moment de la génération, consommé par la
+    résolution des balises, et disparaît avec la requête : aucune table ne le reçoit, aucun
+    schéma de sortie de l'API ne l'expose, aucune entrée d'audit ni aucun journal ne le cite.
+    `DATABASE.md` §10 en fait la revue.
+
+    Trois provenances s'y rejoignent, et c'est ce qui permet de dire **où corriger** une
+    donnée manquante (GEN-04) : les champs d'identité viennent des propriétés du contact
+    HubSpot, `phases` et `nb_jeh` du JSON d'étude écrit par l'analyse du phasage, et
+    `taux_retribution` de la fenêtre de rétribution ouverte à la génération de la proposition
+    commerciale (GEN-08).
+
+    `code_postal` et `numero_securite_sociale` sont des **chaînes**, recopiées telles que
+    HubSpot les sert : les propriétés correspondantes du portail sont numériques mais non
+    formatées, donc à zéros de tête conservés (`01190`). Les convertir en nombre les perdrait.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Seule donnée que le JSON d'étude conserve de cette personne (MET-11, MET-18).
+    hubspot_contact_id: str
+
+    civilite: str | None = None
+    prenom: str | None = None
+    nom: str | None = None
+    email: str | None = None
+    adresse: str | None = None
+    #: Chaîne, zéros de tête compris — jamais un entier.
+    code_postal: str | None = None
+    #: Telle que saisie dans HubSpot : la propriété y est un champ texte, pas une date.
+    date_naissance: str | None = None
+    nationalite: str | None = None
+    #: Chaîne, zéros de tête compris — jamais un entier.
+    numero_securite_sociale: str | None = None
+
+    #: Phases de l'intervenant, dans l'ordre du JSON d'étude.
+    phases: list[PhaseIntervenant] = Field(default_factory=list)
+    #: Total de ses JEH sur l'étude, tel que le calcule le JSON (MET-06).
+    nb_jeh: int = 0
+    #: Fraction du prix du JEH qui lui revient (`0.55` = 55 %) ; `null` tant que la fenêtre
+    #: de rétribution n'a pas été confirmée, et la génération le refuse alors (GEN-04).
+    taux_retribution: float | None = None

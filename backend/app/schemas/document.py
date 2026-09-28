@@ -12,6 +12,9 @@ from app.core.libelles import libelle
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
+#: Origine d'un document (GEN-03, ADM-02) — miroir de `constants.ORIGINES_DOCUMENT`.
+OrigineDocument = Literal["importe", "genere"]
+
 #: Clés de tri de l'explorateur (`?tri=`). Miroir de `services.documents.TRIS`. `etude_numero`
 #: et `type_code` trient sur les libellés affichés, pas sur les clés techniques.
 TriDocuments = Literal[
@@ -62,11 +65,30 @@ class DocumentGestionOut(BaseModel):
     #: (MET-18, NFR-05).
     hubspot_contact_id: str | None = None
 
+    #: Ce qui a fait entrer le fichier dans ETIC Docs. L'écran en déduit deux actions : seul un
+    #: document `genere` s'exporte en PDF (GEN-05) et se fait remplacer par une régénération
+    #: (GEN-06) — un fichier déposé par un membre ne part jamais à la corbeille.
+    origine: OrigineDocument
+
+    #: Identifiant Drive du PDF exporté (GEN-05) ; `null` tant qu'aucun export n'a été demandé.
+    pdf_drive_file_id: str | None = None
+
+    #: Lien d'ouverture du PDF exporté, déduit de son identifiant comme `lien_drive` ; `null`
+    #: sans PDF. GEN-05 veut que l'admin et la carte proposent « l'ouverture des deux
+    #: fichiers » : les deux liens sont donc servis ensemble, sans appel Drive.
+    lien_pdf: str | None = None
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def statut_libelle(self) -> str:
         """Statut tel qu'il s'affiche (`core/libelles.py`)."""
         return libelle(libelles.STATUTS_DOCUMENT, self.statut)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def origine_libelle(self) -> str:
+        """Origine telle qu'elle s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.ORIGINES_DOCUMENT, self.origine)
 
     #: Statuts d'arrivée admissibles, triés ; vide pour un état final (`signe`).
     transitions_possibles: list[StatutDocument]

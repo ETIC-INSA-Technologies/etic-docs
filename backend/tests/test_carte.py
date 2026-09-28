@@ -137,6 +137,10 @@ def test_hub01_hub02_documents_repartis_par_famille(
         "statut",
         "lien_drive",
         "statut_libelle",
+        # Lot 2 : le lien du PDF exporté (GEN-05, HUB-10) et l'origine du fichier, qui décide
+        # de l'action « Exporter en PDF » — seul un document généré s'exporte.
+        "lien_pdf",
+        "origine",
     }
     assert ligne["nom_fichier"]
     assert ligne["statut"] == "brouillon"

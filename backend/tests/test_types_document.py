@@ -1,9 +1,10 @@
 """Référentiel des types de documents et de leurs balises — ADM-03, MET-04, MET-05, NFR-04.
 
 Le critère d'acceptation d'ADM-03 tient en une phrase : « création, modification et
-désactivation d'un type ; association d'un template existant du Drive ; liste des balises
-éditable et persistée ». Ces tests l'exercent **par HTTP**, depuis les mêmes gardes que
-l'admin réelle — un appel direct au service prouverait le service, pas l'exigence.
+désactivation d'un type ; association d'un template choisi dans la liste des templates du
+Drive ; liste des balises, sources et formats éditable et persistée ». Ces tests l'exercent
+**par HTTP**, depuis les mêmes gardes que l'admin réelle — un appel direct au service
+prouverait le service, pas l'exigence.
 
 Deux invariants sont vérifiés ici parce qu'ils ne se voient nulle part ailleurs : aucune
 route ne supprime un type (`DATABASE.md` §4.3), et toute écriture laisse une entrée d'audit
@@ -21,7 +22,8 @@ from app.core import constants
 from app.schemas.type_document import FamilleDocument, RoleMetier
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit
-from tests.faux_drive import erreur_http
+from tests.faux_drive import MIME_DOCUMENT, MIME_PRESENTATION, erreur_http
+from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
 RACINE = "/api/v1/types-document"
 
@@ -178,12 +180,85 @@ def test_adm03_modification_partielle_ne_touche_pas_le_reste(
     assert corps["code"] == "CE"
 
 
+# --- Templates du Drive : le serveur propose, l'écran choisit (ADM-03) --------------------
+
+
+def test_adm03_les_templates_proposables_sont_les_docs_et_slides_du_dossier_templates(
+    client, entetes_manage, drive_simule
+):
+    """ADM-03 : « les fichiers Google Docs et Google Slides de `ETIC Docs/Templates` ».
+
+    Quatre pièges dans le même dossier ou à côté : un PDF déposé là par un membre (rien ne s'en
+    remplit), un template mis à la corbeille, un Google Docs rangé ailleurs dans le Drive. Aucun
+    ne doit être proposé — ce sont précisément ceux que l'association refuse ensuite.
+    """
+    doc = drive_simule.deposer_template("Convention d'étude", racine=RACINE_DRIVE)
+    slides = drive_simule.deposer_template(
+        "Proposition commerciale", racine=RACINE_DRIVE, mime_type=MIME_PRESENTATION
+    )
+    drive_simule.deposer_template("Scan", racine=RACINE_DRIVE, mime_type="application/pdf")
+    drive_simule.deposer_template("Ancien modèle", racine=RACINE_DRIVE, corbeille=True)
+    drive_simule.ajouter_fichier(
+        "Convention d'étude", parents=(drive_simule.dossier(RACINE_DRIVE, "Etudes"),)
+    )
+
+    reponse = client.get(f"{RACINE}/templates", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [ligne["drive_file_id"] for ligne in corps] == [doc, slides]
+    assert corps[0] == {
+        "drive_file_id": doc,
+        "nom": "Convention d'étude",
+        "mime_type": MIME_DOCUMENT,
+        # Le type MIME ne s'affiche jamais tel quel : l'écran a de quoi le nommer.
+        "type_libelle": "Google Docs",
+    }
+    assert corps[1]["type_libelle"] == "Google Slides"
+
+
+def test_adm03_la_liste_des_templates_cree_le_dossier_templates(
+    client, entetes_manage, drive_simule
+):
+    """INT-03 : `ETIC Docs/Templates` fait partie de l'arborescence imposée, donc créé au besoin.
+
+    Conséquence assumée : la première consultation de la liste crée le dossier. Un écran qui
+    afficherait « aucun template » sans que le dossier existe laisserait le membre chercher où
+    déposer le sien.
+    """
+    reponse = client.get(f"{RACINE}/templates", headers=entetes_manage)
+
+    assert reponse.json() == []
+    assert (RACINE_DRIVE, "Templates") in drive_simule.dossiers
+
+
+def test_adm03_la_liste_des_templates_repond_502_si_drive_ne_repond_pas(
+    client, entetes_manage, drive_simule
+):
+    """NFR-06 : Drive fait autorité sur cette liste — sa panne se dit, elle ne s'invente pas.
+
+    Un `200 []` ferait croire au référentiel qu'aucun template n'existe, et détacherait des
+    templates bien vivants au prochain enregistrement.
+    """
+    drive_simule.erreur = erreur_http(503)
+
+    reponse = client.get(f"{RACINE}/templates", headers=entetes_manage)
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["details"]["service"] == "drive"
+
+
 def test_adm03_association_d_un_template_drive(
     client, entetes_manage, make_type_document, drive_simule
 ):
-    """ADM-03 : « association d'un template existant du Drive » — puis détachement."""
+    """ADM-03 : « association d'un template choisi dans la liste des templates du Drive »."""
     type_document = make_type_document(code="CE")
+    drive_simule.deposer_template("Modèle inutilisé", racine=RACINE_DRIVE)
     template = drive_simule.deposer_template("Convention d'étude", racine=RACINE_DRIVE)
+
+    # Le template associé est l'un de ceux que le serveur propose : c'est le geste de l'écran.
+    propositions = client.get(f"{RACINE}/templates", headers=entetes_manage).json()
+    assert template in [ligne["drive_file_id"] for ligne in propositions]
 
     associe = client.patch(
         f"{RACINE}/{type_document.id}",
@@ -234,6 +309,13 @@ def test_adm03_le_template_est_verifie_a_la_creation(client, entetes_manage, dri
             lambda drive: drive.dossier(drive.dossier(RACINE_DRIVE, "Templates"), "Archives"),
             "template_n_est_pas_un_fichier",
             id="dossier",
+        ),
+        pytest.param(
+            lambda drive: drive.deposer_template(
+                "Modèle scanné", racine=RACINE_DRIVE, mime_type="application/pdf"
+            ),
+            "template_non_remplissable",
+            id="ni_docs_ni_slides",
         ),
     ],
 )
@@ -393,6 +475,102 @@ def test_adm03_les_balises_sont_editables_et_persistees(
     assert lecture.json()[1]["description"] == "Numéro à 4 chiffres"
     (entree,) = evenements_audit(db, action="type.modification")
     assert entree.details["operation"] == "balises"
+
+
+def test_adm03_une_balise_porte_sa_source_et_son_format(client, entetes_manage, make_type_document):
+    """ADM-03 : « liste des balises, **sources et formats** éditable et persistée » (GEN-02)."""
+    type_document = make_type_document(code="CE")
+    charge = {
+        "balises": [
+            {"cle": "signature", "source": "dates.signature", "format": "date", "ordre": 0},
+            {"cle": "total", "source": "totaux.prix_total", "format": "montant", "ordre": 1},
+            {"cle": "phases", "source": "phases", "format": "liste", "ordre": 2},
+            {"cle": "a_configurer", "ordre": 3},
+        ]
+    }
+
+    ecriture = client.put(
+        f"{RACINE}/{type_document.id}/balises", headers=entetes_manage, json=charge
+    )
+
+    assert ecriture.status_code == 200, ecriture.text
+    balises = {balise["cle"]: balise for balise in ecriture.json()}
+    assert balises["signature"]["source"] == "dates.signature"
+    assert balises["signature"]["format_libelle"] == "Date"
+    assert balises["phases"]["format"] == "liste"
+    # Une balise déclarée avant d'être configurée reste acceptée, sans source ni format deviné.
+    assert balises["a_configurer"]["source"] is None
+    assert balises["a_configurer"]["format"] == "texte"
+
+
+def test_adm03_une_source_qui_ne_designe_aucun_chemin_du_contexte_est_refusee(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """CA d'ADM-03 : refus **à l'enregistrement**, pas à la génération, template déjà copié."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "x", "source": "phases.titre"}]},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    detail = erreur(reponse)
+    assert detail["details"]["sources_inconnues"] == ["phases.titre"]
+    # Rien n'est écrit, et rien n'est journalisé : le refus précède toute écriture.
+    assert client.get(f"{RACINE}/{type_document.id}/balises", headers=entetes_manage).json() == []
+    assert evenements_audit(db, action="type.modification") == []
+
+
+def test_adm03_un_format_que_la_source_n_admet_pas_est_refuse(
+    client, entetes_manage, make_type_document
+):
+    """Une date sur une liste de phases ne veut rien dire : le couple est vérifié, pas la
+    source seule."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "x", "source": "phases", "format": "date"}]},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert erreur(reponse)["details"]["balises_au_format_incompatible"] == ["x (phases)"]
+
+
+def test_adm03_un_format_hors_liste_est_refuse_par_le_contrat(
+    client, entetes_manage, make_type_document
+):
+    type_document = make_type_document(code="CE")
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "x", "source": "etude.numero", "format": "html"}]},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+def test_adm03_le_catalogue_des_sources_est_servi_a_l_editeur(client, entetes_manage):
+    """L'écran propose les sources : c'est ce qui rend « refusé à l'enregistrement » utilisable."""
+    reponse = client.get(f"{RACINE}/sources-balises", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    par_chemin = {source["chemin"]: source for source in reponse.json()}
+    assert par_chemin["dates.signature"]["format_defaut"] == "date"
+    assert par_chemin["dates.signature"]["origine_libelle"] == "HubSpot"
+    assert par_chemin["phases"]["liste"] is True
+    assert par_chemin["intervenant.taux_retribution"]["intervenant"] is True
+    # Aucun libellé ne renvoie au cahier : ces textes s'affichent tels quels.
+    for source in par_chemin.values():
+        assert not MOTIF_INTERDIT.search(source["libelle"])
+
+
+def test_adm03_le_catalogue_des_sources_est_reserve_a_un_gestionnaire(client, entetes_write):
+    assert client.get(f"{RACINE}/sources-balises", headers=entetes_write).status_code == 403
 
 
 def test_adm03_le_remplacement_des_balises_est_integral(client, entetes_manage, make_type_document):

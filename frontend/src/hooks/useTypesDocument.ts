@@ -3,6 +3,8 @@ import type { ApiError } from "../api/client";
 import {
   creerTypeDocument,
   listerBalises,
+  listerSourcesBalises,
+  listerTemplatesDrive,
   listerTypesDocument,
   modifierTypeDocument,
   remplacerBalises,
@@ -11,6 +13,8 @@ import type {
   Balise,
   BaliseEcriture,
   ParamsTypesDocument,
+  SourceBalise,
+  TemplateDrive,
   TypeDocument,
   TypeDocumentCreation,
   TypeDocumentMaj,
@@ -19,6 +23,8 @@ import type {
 const clesTypesDocument = {
   liste: (params: ParamsTypesDocument) => ["types-document", "liste", params] as const,
   balises: (typeId: number) => ["types-document", "balises", typeId] as const,
+  sources: () => ["types-document", "sources-balises"] as const,
+  templates: () => ["types-document", "templates"] as const,
 };
 
 /** Listes NON paginées au contrat : le hook rend un tableau, pas `{ items }`. */
@@ -37,11 +43,58 @@ export function useBalises(typeDocumentId: number | null) {
   });
 }
 
-/** Invalide tout le référentiel : une écriture change la liste ET ses balises. */
+/**
+ * ADM-03, GEN-02 — catalogue des sources proposables pour une balise.
+ *
+ * Il vit dans le code du serveur et ne change qu'avec un déploiement : il est donc gardé
+ * pour la session plutôt que relu à chaque ouverture de l'éditeur. Aucune invalidation ne
+ * le vise — une écriture de balises ne le modifie pas.
+ */
+export function useSourcesBalises() {
+  return useQuery<SourceBalise[], ApiError>({
+    queryKey: clesTypesDocument.sources(),
+    queryFn: ({ signal }) => listerSourcesBalises(signal),
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * ADM-03 — templates du Drive proposables pour un type (§8.3).
+ *
+ * Deux choix qui tiennent à l'origine de cette liste, le Drive et non le code :
+ *
+ * • `staleTime` court, là où le catalogue des sources est gardé pour la session : un membre
+ *   qui vient de déposer un template dans « ETIC Docs/Templates » doit le voir apparaître en
+ *   rouvrant l'écran, sans recharger l'application ;
+ * • `retry: false`, seule exception à la politique commune (une reprise sur 5xx) : la liste
+ *   est un CONFORT, et le reste du formulaire se remplit sans elle. Attendre une reprise ne
+ *   ferait que retarder l'état dégradé et le bouton « Réessayer », que le membre déclenche
+ *   lui-même quand Google est revenu.
+ *
+ * Aucune écriture du référentiel ne l'invalide : associer un template ne change pas le Drive.
+ */
+export function useTemplatesDrive() {
+  return useQuery<TemplateDrive[], ApiError>({
+    queryKey: clesTypesDocument.templates(),
+    queryFn: ({ signal }) => listerTemplatesDrive(signal),
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/**
+ * Invalide le référentiel : une écriture change la liste ET les balises d'un type.
+ *
+ * Le catalogue des sources en est exclu : il vit dans le code du serveur, aucune écriture
+ * de l'admin ne le modifie, et le relire à chaque enregistrement serait un appel pour rien.
+ * La liste des templates aussi : elle vit sur le Drive, et associer un template n'y ajoute ni
+ * n'y retire de fichier — la relire coûterait un appel Google par enregistrement (§14.3).
+ */
 function useInvalidationReferentiel() {
   const queryClient = useQueryClient();
   return () => {
-    void queryClient.invalidateQueries({ queryKey: ["types-document"] });
+    void queryClient.invalidateQueries({ queryKey: ["types-document", "liste"] });
+    void queryClient.invalidateQueries({ queryKey: ["types-document", "balises"] });
   };
 }
 

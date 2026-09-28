@@ -84,6 +84,9 @@ function simulerEtude({
     // est le cas de départ et non une erreur.
     ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
     ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+    // Onglet « Génération » (ADM-06) : le référentiel est une liste NUE au contrat, pas une
+    // page — la réponse par défaut du harnais ne conviendrait pas.
+    ["/api/v1/types-document", () => reponseJson([])],
   ]);
 
   return { appels, ecritures, simulations };
@@ -131,6 +134,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+      ["/api/v1/types-document", () => reponseJson([])],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
@@ -159,6 +163,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+      ["/api/v1/types-document", () => reponseJson([])],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
@@ -210,6 +215,7 @@ describe("contenu d'une étude", () => {
       ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
       ["/json", () => reponseJson(json)],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+      ["/api/v1/types-document", () => reponseJson([])],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 

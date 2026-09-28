@@ -23,6 +23,7 @@ from app.api.v1 import (
     carte,
     documents,
     etudes,
+    generation,
     incoherences,
     parametres,
     phasage,
@@ -39,6 +40,7 @@ api_v1.include_router(etudes.router)
 api_v1.include_router(incoherences.router)
 api_v1.include_router(documents.router)
 api_v1.include_router(phasage.router)
+api_v1.include_router(generation.router)
 api_v1.include_router(types_document.router)
 api_v1.include_router(parametres.router)
 api_v1.include_router(audit.router)

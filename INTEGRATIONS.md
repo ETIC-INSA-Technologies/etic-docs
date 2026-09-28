@@ -65,7 +65,7 @@ ne modifie jamais une transaction, un contact ni une entreprise, et ne génère 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/v3/objects/deals/batch/read`, lecture elle aussi) qui vérifie que la transaction de chaque étude existe encore (§5.1.1). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
-| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Au Lot 2, lire aussi les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et rapprocher les intervenants du phasage (PHA-04). |
+| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et à rapprocher les intervenants du phasage (PHA-04). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
 
 Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième par erreur :
@@ -80,7 +80,7 @@ Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième
 | Scope écarté | Raison |
 |---|---|
 | Tout scope `*.write` | ETIC Docs ne modifie rien dans HubSpot (§6.1, §6.5). |
-| `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Aucun besoin au Lot 1 ; minimisation RGPD (NFR-05). **À CONFIRMER au Lot 2** : les propriétés de contact lues à la génération (§1.5, GEN-07) pourraient être classées sensibles dans le portail — dont le numéro de sécurité sociale. Si c'est le cas, le scope correspondant sera demandé et justifié (INT-02). |
+| `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Non demandés ; minimisation RGPD (NFR-05). **À CONSTATER EN RECETTE** (cahier §13.4) : la génération d'un document intervenant lit des propriétés de contact (§1.5, GEN-07) dont certaines — `date_of_birth`, `nationalite`, `n__de_securite_social` — **peuvent** être classées sensibles dans le portail d'ETIC. Le code les lit déjà ; ce que personne n'a encore vu, c'est la réponse du **vrai** portail : les tests simulent HubSpot, et un scope manquant s'y voit rendu, pas refusé. Si la génération d'un RM sur un contact réel les rend vides ou répond `403`, le scope correspondant est demandé et justifié (INT-02) — et l'absence de propriété continue de faire refuser la génération avec sa liste de manques (GEN-04), jamais produire un document à trous. |
 | `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 3** (cahier §7.4). À demander à ce moment-là, et seulement s'il les utilise (INT-02). |
 | `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé ; l'identité des membres vient d'ETIC Members. |
 | `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §5.4) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
@@ -243,10 +243,9 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6). Le total du JSON reste **calculé** depuis les phases (MET-06) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
-  | `dealstage` | étape du pipeline | nulle part : tracée dans l'empreinte d'audit de `json.resynchronisation`. L'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) : sa lecture cessera au Lot 2 si elle n'a pas d'autre usage (NFR-05) |
-  | `hs_object_id`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), jamais persistées |
+  | `hs_object_id`, `dealstage`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), **jamais persistées**. `dealstage` l'était : l'empreinte d'audit de `json.resynchronisation` en gardait une copie, alors que l'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) et que le Lot 2 ne lui a trouvé aucun usage. Retirée de l'audit à la clôture (NFR-05 porte sur ce qui est **conservé**) ; la lecture reste, du même statut que les autres métadonnées |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
-  | `civilite`, `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant | identité de l'intervenant dans un document intervenant | **Lot 2, non livré** : lues au moment de la génération (GEN-07) et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » à confirmer (§1.2) |
+  | `civilite`, `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant | identité de l'intervenant dans un document intervenant | **Livré** (GEN-07, `services/contexte_etude.py`) : lues au moment de la génération et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
 
   Une propriété vide **vide** le champ correspondant à la resynchronisation suivante ; une valeur
   illisible (montant non numérique, date mal formée) le laisse vide et est journalisée, sans bloquer
@@ -444,7 +443,7 @@ sur la base d'une identité non vérifiée.
 
 ---
 
-## 3. Google Drive (Docs et Slides au Lot 2)
+## 3. Google Drive, Docs et Slides
 
 ### 3.1 Dispositif
 
@@ -454,7 +453,9 @@ sur la base d'une identité non vérifiée.
 | Accès | **Compte de service** Google, membre de ce seul Drive partagé | INT-05 |
 | Identifiants | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHARED_DRIVE_ID` — variables d'environnement | NFR-02 |
 | Racine de l'arborescence | `GOOGLE_DRIVE_ROOT_FOLDER_ID` — dossier du Drive partagé, vide = sa racine | INT-03 |
-| Client | `backend/app/integrations/drive.py` — `DriveClient` | `ARCHITECTURE.md` §6 |
+| Client Drive | `backend/app/integrations/drive.py` — `DriveClient` | `ARCHITECTURE.md` §6 |
+| Client de remplissage | `backend/app/integrations/docs_slides.py` — `DocsSlidesClient` (balises d'un template Google Docs ou Slides) | GEN-03, §5.5 |
+| Socle commun | `ClientGoogle` (dans `drive.py`) : clé de service, service **par thread**, timeout, traduction des pannes. Un seul compte de service pour les trois API | NFR-02, NFR-06, NFR-07 |
 
 **Arborescence imposée (INT-03)** — le client la crée si elle manque, il ne la devine jamais :
 
@@ -468,8 +469,11 @@ ETIC Docs/                           (racine du Drive partagé)
     └── Templates/                   ← templates associés aux types de documents (ADM-03)
 ```
 
-Le Lot 2 ajoutera, sous le dossier d'une étude, `Intervenants/<Prénom Nom>/` pour les documents
-d'un intervenant (INT-03 amendée le 2026-09-18) ; ce niveau n'est pas encore créé par le client.
+Sous le dossier d'une étude, `Intervenants/<Prénom Nom>/` reçoit les documents d'un intervenant
+(INT-03 amendée le 2026-09-18) : `DriveClient.dossier_intervenant()` le crée au besoin. Ce nom vient
+du prénom et du nom du contact HubSpot, qu'ETIC Docs **ne persiste pas** (MET-18) — conséquence
+directe : le dossier d'un document intervenant n'est pas reconstructible depuis la base, et
+`exporter_pdf` le retrouve dans les `parents` du document lui-même.
 
 Le niveau `ETIC Docs TEMPORARY/` est un **confinement provisoire** : le temps de la mise en
 service, tout ce que l'application crée y reste, et la racine du Drive partagé n'est pas touchée.
@@ -497,9 +501,63 @@ Drive.
 | `files.list` | Résoudre un dossier par son nom sous un parent (INT-03) | `corpora=drive`, `driveId`, `supportsAllDrives` |
 | `files.create` (dossier) | Créer un niveau manquant de l'arborescence | |
 | `files.create` (média, `resumable`) | Téléverser un fichier importé ou déposé (ADM-02, PHA-01) | **En flux**, par blocs de 5 Mio : le contenu ne devient jamais un `bytes` en mémoire |
-| `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |
+| `files.get` | Métadonnées d'un fichier — vérification d'un template (ADM-03), et dossier parent d'un document dont on exporte le PDF (GEN-05) | `404` ⇒ identifiant faux ou hors du Drive partagé, rendu comme « absent », pas comme une panne |
 | `files.get_media` | **Relire le PDF d'un phasage déjà déposé** pour le renvoyer au fournisseur d'IA avec un contexte complémentaire (PHA-05) | Rendu **en un bloc**, contrairement au téléversement : une API d'IA reçoit le document encodé dans le corps de sa requête, et la taille est déjà bornée au dépôt (20 Mio) |
-| `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) | |
+| `files.copy` | **Copier le template** dans le dossier de l'étude ou de l'intervenant — premier geste de la génération (GEN-03) | Copie **côté serveur** : le contenu ne passe ni par le backend ni par PostgreSQL. La copie garde le `mimeType` de sa source, qui désigne ensuite l'API de remplissage |
+| `files.export` | **Exporter un document en PDF** (GEN-05, « à la demande ») | Rend des octets, que le client reverse aussitôt en fichier dans le même dossier : Drive n'écrit pas un export dans le Drive. Plafond **imposé par l'API : 10 Mio**. Un fichier non natif Google (PDF importé) répond `403 fileNotExportable` |
+| `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) ; **mettre un fichier à la corbeille** (`trashed`) | Corbeille et non `files.delete` : voir §3.2 |
+
+**Pas de `files.delete`.** Un brouillon régénéré (GEN-06) et la compensation d'une génération
+interrompue (NFR-06) mettent le fichier à la **corbeille** (`files.update trashed=true`).
+`files.delete` — suppression définitive — exige le rôle *organizer* sur le Drive partagé, que le
+compte de service n'a délibérément pas (§3.2) ; et une compensation irréversible serait un mauvais
+échange. Un fichier à la corbeille sort des listages (`trashed = false`) et reste récupérable
+30 jours.
+
+**Appels Docs et Slides émis par `DocsSlidesClient`** — deux méthodes, et rien d'autre :
+
+| Appel | Usage | Remarque |
+|---|---|---|
+| `documents.get` (`includeTabsContent=true`) | Lire le texte d'un **template** Docs pour relever les balises qu'il porte réellement (GEN-04) | **Avant** la copie : le refus de GEN-04 ne doit laisser aucun fichier (NFR-06). Tous les onglets, enfants compris — la portée de `replaceAllText` ; corps, cellules de tableau, sommaire, en-têtes, pieds et notes de bas de page. Aucun masque `fields` : un masque silencieusement incomplet ferait manquer une balise |
+| `presentations.get` | Idem pour un template Slides | Diapositives seules : formes, cellules de tableau, éléments groupés (récursif). Ni masters, ni layouts, ni **notes du présentateur** — une balise laissée dans une note est un commentaire de rédaction, pas une donnée du document. Asymétrie volontaire : `pageObjectIds` ne faisant que *restreindre*, le remplacement atteint quand même les notes, donc une balise **déclarée** y est remplie (pas de trou) et seule une balise **inconnue du référentiel** y survivrait en clair |
+| `documents.batchUpdate` (`replaceAllText`) | Remplacer les balises `{{cle}}` d'un Google Docs copié (GEN-03) | Un **seul** lot pour N balises |
+| `presentations.batchUpdate` (`replaceAllText`) | Idem pour un Google Slides | Même corps de requête ; seuls la collection et le nom du paramètre d'identifiant changent |
+
+Ce que la référence des deux API garantit réellement, vérifié le 2026-09-26 — c'est ce qui justifie
+le lot unique, l'économie d'appels n'en étant que le bénéfice visible :
+
+- « Each request is validated before being applied. If any request is not valid, then the entire
+  request will fail and nothing will be applied. » ;
+- « The updates in your request are guaranteed to be applied together atomically. » — les N
+  remplacements sont **une seule** transaction côté Google : jamais de document à moitié rempli ;
+- portée : sans `tabsCriteria` (Docs) ni `pageObjectIds` (Slides), le remplacement couvre **tous
+  les onglets** / **toutes les diapositives**. `matchCase` est posé à `true` : `{{Client}}` et
+  `{{client}}` sont deux balises ;
+- portée, précisément : `tabsCriteria` omis (Docs) → « When omitted, the replacement applies to all
+  tabs » ; `pageObjectIds` omis (Slides) → « If non-empty, limits the matches to page elements only
+  on the given pages », donc aucune restriction de page, et le critère cherche « text in a shape »
+  et « in the shape or table » (formes **et** tableaux) ;
+- les réponses arrivent **dans l'ordre des requêtes** et portent `occurrencesChanged` : le client
+  le rend par texte cherché. **`0` occurrence n'est pas une erreur** — c'est une balise déclarée au
+  référentiel (§8.3) que le template ne contient pas, et l'appel réussit.
+
+Ce que les deux références **ne** disent pas, et qu'on ne promet donc pas : le sort d'une balise
+coupée en deux fragments de mise en forme dans le template (une lettre passée en gras). Cela se
+constate sur un vrai template, pas dans un test. En revanche, la **lecture** compense ce découpage :
+`texte()` recolle les `textRun` d'un même paragraphe avant de rendre le texte, donc une balise
+fragmentée est bien **relevée** ; si elle n'était pas remplacée, son `occurrencesChanged` nul le
+dirait.
+
+**Où vit la convention `{{cle}}`** : dans `services/resolution_balises.py` (`marqueur`,
+`MOTIF_BALISE`, `cles_du_texte`), qui en a besoin de toute façon pour relever les balises réellement
+présentes dans un document copié. `DocsSlidesClient.remplacer_balises` reçoit un dictionnaire
+**texte cherché → texte de remplacement** — exactement ce que rend `ResolutionBalises.remplacements()`
+— et ne connaît donc pas les accolades. Une couche d'intégration transporte, elle n'interprète pas ;
+et une convention rendue à deux endroits finit par diverger.
+
+Enfin, une balise **sans valeur** n'est pas l'affaire de ce client : GEN-04 refuse de générer
+plutôt que de produire un document à trous, et ce refus se décide **avant** la copie du template,
+là où la provenance de la donnée manquante est connue.
 
 ### 3.2 Moindre privilège (INT-05, NFR-03)
 
@@ -511,9 +569,10 @@ domaine, ce qui est sans commune mesure avec le besoin.
 
 | Point | Décision |
 |---|---|
-| Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, et de **lire** `Templates/`. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. |
+| Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, de **lire** `Templates/`, et — pour la génération — de **copier**, **modifier** et **mettre à la corbeille** un fichier. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. C'est cette borne qui a fixé la corbeille plutôt que `files.delete` (§3.1), lequel exige *organizer*, c'est-à-dire « Gestionnaire ». |
 | Scope OAuth | **Décidé : `https://www.googleapis.com/auth/drive`** (`backend/app/integrations/drive.py`). `drive.file`, plus restrictif, ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la lecture des templates **déposés par un humain** dans `ETIC Docs/Templates`, dont ADM-03 a besoin — ce besoin est confirmé par le référentiel des types, qui associe un `template_drive_file_id` choisi parmi ces fichiers. Google n'offre aucun scope limité à un Drive partagé : le privilège est borné par l'**appartenance au seul Drive « ETIC Docs »**, et par l'absence de délégation à l'échelle du domaine. C'est cette configuration que documente INT-05. |
-| Autres API Google | Aucune au Lot 1 : le projet Google Cloud n'active que l'API Drive. Le Lot 2 y ajoutera les **API Google Docs et Google Slides** pour la génération — copie de template, remplacement de balises, export PDF (cahier §5.5, INT-05). Leurs scopes OAuth seront choisis et justifiés à ce moment-là, dans la même logique de moindre privilège. |
+| Scopes de la génération (Docs et Slides) | **Décidé : aucun scope supplémentaire.** `documents.batchUpdate` et `presentations.batchUpdate` acceptent tous deux `https://www.googleapis.com/auth/drive`, déjà demandé. Ajouter `auth/documents` et `auth/presentations` n'aurait **rien restreint** : ces scopes s'**ajoutent**, ils ne remplacent pas celui du Drive, dont la génération a besoin de bout en bout (copier, exporter, téléverser). Le moindre privilège commandait donc de n'en demander aucun. `SCOPES_DOCS_SLIDES == SCOPES_DRIVE`, et un test le fige. |
+| API à activer dans le projet Google Cloud | **API Google Docs** et **API Google Slides**, en plus de l'API Drive. Ce n'est **pas** une affaire de scope : une API non activée répond `403 accessNotConfigured` même avec le bon scope — traduit en `502 service=drive` lisible, mais dont la cause est une case à cocher dans la console. **Action de paramétrage** avant la première génération. |
 
 ### 3.3 Quotas et résilience (risque 14.3)
 
@@ -530,6 +589,23 @@ domaine, ce qui est sans commune mesure avec le besoin.
 - **Appels sur Drive partagé** : les requêtes Drive doivent porter les paramètres de prise en charge
   des Drives partagés (`supportsAllDrives`, `includeItemsFromAllDrives`) ; sans eux, l'API se
   comporte comme si le contenu n'existait pas — panne silencieuse et déroutante.
+- **Ce qu'une génération coûte** (`services/generation.py`, GEN-03), une fois les dossiers en
+  cache mémoire : `files.get` sur le template, `documents.get`/`presentations.get` pour relever ses
+  balises, `files.copy`, puis **un seul** `batchUpdate` — quatre appels, quel que soit le nombre de
+  balises. Une régénération y ajoute un `files.update` (corbeille de l'ancien fichier, et un second
+  pour son PDF s'il en avait un) ; un export PDF coûte `files.export` + `files.create`, plus un
+  `files.update` si un PDF précédent doit partir à la corbeille, et un `files.get` quand le dossier
+  n'est pas fourni. Un aperçu (GEN-04) s'arrête aux deux premiers : **aucune copie** n'est faite
+  avant que la génération ne soit décidée. Le premier appel d'un processus paie en plus la
+  résolution des dossiers de l'arborescence (un `files.list`, et un `files.create` par niveau
+  absent), mise en cache ensuite.
+- **Ordre des gestes, et ce qu'il garantit** (NFR-06) : la copie du template est le **premier**
+  geste irréversible, et tout échec postérieur la met à la corbeille. La corbeille du fichier
+  **remplacé** (GEN-06) et celle du **PDF précédent** (GEN-05) viennent, elles, *après* le `commit`
+  de la nouvelle référence : tant qu'elle n'est pas validée, l'ancien fichier est le seul que le
+  document possède. Un `commit` refusé ne laisse donc rien du tout ; une corbeille refusée après le
+  `commit` laisse un fichier non référencé dans le dossier de l'étude, journalisé avec son
+  identifiant — l'action, elle, a bien eu lieu, et la faire échouer produirait une copie de plus.
 
 ---
 
@@ -621,6 +697,22 @@ validation Pydantic du backend (`app/schemas/extraction_phasage.py`), qui rejett
 `reponse_invalide`. C'est ce que PHA-02 demande : « garanti par la sortie structurée, **puis vérifié**
 par la validation Pydantic ».
 
+**Ce que ce tableau n'a pas prouvé — à constater en recette (cahier §13.4).** Il est lu dans la
+documentation et dans le SDK, et exercé contre un **double** du client (`FournisseurIAClaude._client`) :
+aucun test ne sort sur le réseau, donc aucun test ne dit ce que l'API répond. Trois points attendent
+un appel réel, tous trois sur une étude de test :
+
+- **réflexion adaptative et sortie structurée dans le même appel** — `thinking={"type": "adaptive"}`
+  et `output_config` sont documentés séparément ; leur combinaison n'a pas été vue passer. Un refus
+  de l'API sortirait en `http_400` explicite, pas en dégradation silencieuse, et se corrigerait en
+  renonçant à l'un des deux ;
+- **`max_tokens = 16 000` face à un long phasage** — une réponse coupée est bien **détectée**
+  (`stop_reason == "max_tokens"` ⇒ panne `reponse_tronquee`, analyse `echouee`, PHA-03), donc elle ne
+  se lira jamais comme un résultat partiel ; ce qu'on ignore, c'est si un phasage réel de trente
+  pages tient dans ce plafond ;
+- **la consommation et la durée réelles** d'une analyse courante, que NFR-10 borne à 120 s et que le
+  journal `ia.analyse` consignera dès le premier appel.
+
 ### 6.3 Clé, modèle, coûts (INT-09, PHA-07)
 
 - **Clé API et modèle** réglés dans les paramètres de l'admin (ADM-04), pas en variable
@@ -677,12 +769,12 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | ~~3~~ | ~~Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non~~ — **tranché** : non demandés ; la resynchronisation livrée lit des valeurs brutes (libellés d'association, montants, dates, valeurs internes de `type_de_contrat`) | Fait (2026-09-18) | §1.2, §1.5 |
 | ~~4~~ | ~~Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email~~ — **tranché** : repli retiré pour raison de sécurité, quel que soit l'état du champ ; un membre sans `hubspot_id` se lie par le SSO. Le scope `eticmembers.directory.contact` n'est plus exercé | Fait (2026-09-21) | §2.4 |
-| 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive` | Paramétrage Google | §3.2 |
+| 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive`. La génération ne relève pas la barre : copier, modifier et mettre à la corbeille tiennent dans ce rôle — `files.delete`, qui exigerait « Gestionnaire », n'est pas utilisé (§3.1) | Paramétrage Google | §3.2 |
 | ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
 | ~~7~~ | ~~Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members~~ — **tranché** (cahier §4.3, décision §15.4) : carte bloquée, relance du liage, aucune donnée ; comportement déjà livré | Fait (2026-09-18) | §1.4 |
 | ~~8~~ | ~~Propriété qui fait foi pour la date de signature : `date_signature` ou `date_de_signature_de_la_ce`, qui coexistent dans le portail~~ — **tranché par Lino** : `date_signature` ; `date_de_signature_de_la_ce` n'est pas lue | Fait (2026-09-18) | §1.5 — `PROPRIETES_TRANSACTION`, `_PROPRIETES_DATES` |
-| 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` | Cadrage technique du Lot 2 | §1.2, §1.5 |
-| 10 | Scopes OAuth des API Google Docs et Slides pour la génération (INT-05) | Cadrage technique du Lot 2 | §3.2 |
+| 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` — le code les lit, les tests simulent HubSpot : rien ne l'a constaté sur le portail | **Recette du Lot 2** (cahier §13.4) | §1.2, §1.5 |
+| ~~10~~ | ~~Scopes OAuth des API Google Docs et Slides pour la génération (INT-05)~~ — **tranché** : **aucun scope supplémentaire**, `auth/drive` autorise déjà les deux `batchUpdate` ; reste à **activer les API Docs et Slides** dans le projet Google Cloud (paramétrage, pas scope) | Fait (2026-09-26) | §3.2 |
 | 11 | Conditions de traitement des données par Anthropic (risque 14.11) | Avant la mise en service du Lot 2 | §6 |
 
 ---
@@ -698,3 +790,5 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-09-18 | Renvois alignés sur le cahier réécrit (Lot 2 cadré, Lot 3 ; §15 entièrement tranchée). §1.2 : lecture seule aux Lots 1 et 2, devis et lignes de produit au Lot 3 (§7.4) ; §1.4 : §15.4 tranchée ; §1.5 : renvois §5.4, propriétés de contact de l'intervenant lues à la génération sans persistance (GEN-07) ; §3 : Docs et Slides au Lot 2, sous-dossier `Intervenants/` ; §4 : LiveConsent au Lot 3 ; **§6 nouvelle** : Anthropic (Claude) ; l'ancien §6 devient **§7**, points 9 à 11 ajoutés |
 | 2026-09-24 | §6 réécrite : l'abstraction « fournisseur d'IA » et son implémentation Claude sont livrées (`app/integrations/ia/`, dépendance `anthropic>=1.8,<2`). Contrat d'API réellement exercé (bloc `document` base64, sortie structurée `output_config.format`, réflexion adaptative, consommation de jetons), limites de taille, ce que la sortie structurée ne garantit pas, timeout de 120 s propre à l'analyse et retries du SDK, revue exécutable des données transmises (NFR-05). Le point 11 de §7 reste ouvert |
 | 2026-09-23 | §1.5 : décision §15.8 du cahier amendée — les frais de gestion et l'éco-participation sont des **montants en euros** négociés au cas par cas, jamais des taux (relevé du portail) ; `total_signe_sans_frais` ajouté aux propriétés lues, c'est lui qui porte le prix des phases et auquel `totaux.prix_total` se compare (cahier §5.6), avec une tolérance d'un euro par JEH ; repli sur les paramètres `montant.frais_gestion_defaut` / `montant.eco_participation_defaut` quand la propriété est vide |
+| 2026-09-26 | **Clôture documentaire du Lot 2** : les renvois qui l'annonçaient à venir décrivent ce qui est livré. §1.2 : lecture des propriétés de contact de l'intervenant et rapprochement du phasage au présent ; ligne des scopes sensibles requalifiée en **constat de recette** (le code les lit, les tests simulent HubSpot). §1.5 : propriétés de contact de l'intervenant **livrées** (GEN-07) ; `dealstage` rejoint la ligne des métadonnées — la copie qu'en gardait l'empreinte d'audit est retirée (NFR-05), la lecture reste. §6.2 : ce que le contrat d'API n'a pas prouvé — réflexion adaptative **avec** sortie structurée, `max_tokens = 16 000` sur un long phasage, consommation et durée réelles. §7 : point 9 requalifié (recette, cahier §13.4) ; points 2, 5 et 11 inchangés et ouverts |
+| 2026-09-26 | §3 renommée « Google Drive, Docs et Slides » : fondations de la génération livrées. §3.1 : `files.copy` (copie du template, GEN-03), `files.export` (PDF « à la demande », GEN-05, plafond de 10 Mio imposé par l'API), `files.update trashed` **et pas `files.delete`** (GEN-06 et compensation NFR-06), `documents.batchUpdate` / `presentations.batchUpdate` et ce que `replaceAllText` garantit réellement (validation préalable, atomicité, portée, `occurrencesChanged`)  ; `documents.get` / `presentations.get` pour **lire le texte d'un template** et relever ses balises avant la copie (GEN-04), fragments d'un paragraphe recollés ; la convention `{{cle}}` reste dans `services/resolution_balises.py`, le client d'intégration reçoit « texte cherché → remplacement » ; sous-dossier `Intervenants/` livré, et pourquoi le dossier d'un document intervenant se relit dans le Drive. §3.2 : **point 10 de §7 tranché** — aucun scope supplémentaire, `auth/drive` autorise les deux `batchUpdate` ; il reste à **activer les API Docs et Slides** dans le projet Google Cloud |

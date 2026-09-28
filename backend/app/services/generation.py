@@ -1,0 +1,1300 @@
+"""Génération des documents — GEN-03 à GEN-08 (cahier §5.5).
+
+Ce module **orchestre** ; il n'invente rien. Tout ce qu'il enchaîne existe déjà :
+la resynchronisation à l'action (`synchronisation_action`, MET-10), l'agrégation du contexte
+(`contexte_etude`, GEN-01 et GEN-07), la résolution des balises (`resolution_balises`, GEN-02),
+la copie et la corbeille du Drive (`integrations/drive`), le remplissage d'un template
+(`integrations/docs_slides`), l'écriture du JSON (`etudes_json`) et le journal (`audit`). Sa
+seule matière propre est l'**ordre** de ces gestes, et ce qu'il faut défaire quand l'un échoue.
+
+------------------------------------------------------------------------------------------
+L'ordre, et pourquoi il est celui-là (NFR-06)
+------------------------------------------------------------------------------------------
+
+Tout ce qui peut refuser la génération est fait **avant** la copie du template : MET-10, le
+type et son template, l'invariant des documents intervenants (MET-16), le contexte, la
+résolution des balises (GEN-04) et la confirmation d'une régénération (GEN-06). C'est la
+contrainte explicite du cahier : « Le refus intervient avant la copie : aucun fichier créé. »
+
+Après la copie, il n'y a plus de refus, seulement des pannes — et chacune est **compensée** :
+la copie part à la corbeille du Drive (`drive.supprimer`, idempotent) et la transaction est
+annulée. C'est vrai du remplissage des balises, du référencement en base et du `commit`
+lui-même, que ce service fait **explicitement** plutôt que de le laisser à la dépendance de
+requête : sans cela, un `commit` refusé surviendrait après le retour du service, hors de
+portée de toute compensation, et laisserait sur le Drive un document que rien ne référence.
+
+La mise à la corbeille du **fichier remplacé** (GEN-06) vient, elle, **après** le `commit` :
+tant que la nouvelle référence n'est pas validée, l'ancien fichier est le seul que le document
+possède, et le mettre à la corbeille avant reviendrait à faire dépendre son sort d'un `commit`
+qui peut encore échouer. Dans cet ordre, un `commit` refusé ne laisse rien du tout — ni copie,
+ni ligne, ni fichier perdu. Reste un résidu, borné et journalisé : si la corbeille échoue
+*après* le `commit`, l'ancien fichier survit dans le dossier de l'étude sans être référencé.
+C'est une panne Drive survenant juste après une copie Drive réussie, et le geste qui reste dû
+est réversible : l'échec est journalisé avec l'identifiant du fichier, et la génération, elle,
+a bien eu lieu. La faire échouer serait pire — l'utilisateur relancerait, et produirait une
+copie de plus.
+
+------------------------------------------------------------------------------------------
+Données personnelles (MET-18, NFR-05)
+------------------------------------------------------------------------------------------
+
+Le contexte intervenant (GEN-07) porte une adresse, une date de naissance, une nationalité et
+un numéro de sécurité sociale. **Rien n'en est écrit ni journalisé** : ni en base, ni dans
+l'entrée d'audit, ni dans les logs. Le prénom et le nom ne servent qu'à nommer le dossier
+Drive de l'intervenant (INT-03) et sont lus dans le contexte déjà agrégé, sans second appel au
+CRM. Le **nom du fichier** généré n'en porte rien non plus : il est composé de l'identifiant
+de l'étude et du type de document, et c'est le dossier qui désigne la personne — un nom de
+fichier se recopie dans `documents.nom_fichier` et dans l'audit, conservés sans limite de
+durée (`DATABASE.md` §10).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.auth.deps import Principal
+from app.core import libelles
+from app.core.constants import (
+    FAMILLE_COMMERCIAL,
+    ORIGINE_DOCUMENT_GENERE,
+    ORIGINE_DONNEE_HUBSPOT,
+    TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
+    TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
+)
+from app.core.db import conflit_si_doublon
+from app.core.errors import (
+    TYPE_CONFIRMATION_REQUISE,
+    AppError,
+    champ_refuse,
+    conflict,
+    external_service_unavailable,
+    invalid_request,
+)
+from app.integrations.base import SERVICE_HUBSPOT
+from app.integrations.docs_slides import (
+    DocsSlidesClient,
+    client_docs_slides_partage,
+    est_template_supporte,
+)
+from app.integrations.drive import (
+    DriveClient,
+    FichierDrive,
+    client_drive_partage,
+    nom_dossier_intervenant,
+)
+from app.models import Balise, Document, Etude, TypeDocument
+from app.schemas.contexte import ContexteEtude, ContexteIntervenant
+from app.schemas.etude_json import EtudeJsonV2
+from app.schemas.generation import (
+    ApercuGenerationOut,
+    DocumentConcerneOut,
+    DonneeManquanteOut,
+    FenetreRetributionOut,
+    RegenerationOut,
+    TauxRetributionOut,
+    TypeGenerableOut,
+)
+from app.services import (
+    audit,
+    contexte_etude,
+    documents,
+    etudes,
+    etudes_json,
+    resolution_balises,
+    statuts_document,
+    synchronisation_action,
+    types_document,
+)
+from app.services.resolution_balises import DonneeManquante, Resolution
+
+logger = logging.getLogger(__name__)
+
+#: Type d'avenant suggéré à la régénération d'un document déjà envoyé ou signé (GEN-06) : `AV`
+#: pour une convention d'étude ou un bon de commande, `ARM` pour un récapitulatif de mission.
+#: Une suggestion, pas une règle du référentiel : le type suggéré n'a pas à exister ni à être
+#: actif pour que la confirmation ait lieu, et un type absent de cette table n'en reçoit aucune.
+AVENANTS_SUGGERES: Final[Mapping[str, str]] = {
+    "CE": "AV",
+    "BC": "AV",
+    "RM": "ARM",
+}
+
+#: `details.raison` d'une génération refusée faute de données (GEN-04) : chaîne machine stable,
+#: sur laquelle l'admin et la carte branchent leur écran. Le code d'erreur reste `conflict` —
+#: l'état de l'étude contredit l'action demandée, comme pour une analyse non prête.
+RAISON_DONNEES_MANQUANTES: Final[str] = "donnees_manquantes"
+
+#: `details.raison` d'une génération refusée faute de template exploitable (ADM-03).
+RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
+RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
+RAISON_TEMPLATE_NON_REMPLISSABLE: Final[str] = "template_non_remplissable"
+
+#: Une balise relevée dans le template n'a pas été remplacée par Google : le document
+#: porterait son `{{…}}` en clair. Refusé après la copie, donc compensé (NFR-06).
+RAISON_BALISE_NON_REMPLACEE: Final[str] = "balise_non_remplacee"
+
+#: `details.raison` d'un export PDF refusé sur un document qu'ETIC Docs n'a pas produit (GEN-05).
+RAISON_EXPORT_IMPOSSIBLE: Final[str] = "export_impossible"
+
+#: `details.raison` d'un export PDF dont le document a disparu du Drive partagé (NFR-06).
+RAISON_DOCUMENT_ABSENT_DU_DRIVE: Final[str] = "document_absent_du_drive"
+
+
+# --------------------------------------------------------------------------------------
+# Ce que la génération ferait — partagé par l'aperçu et l'écriture
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Regeneration:
+    """Le document de même type déjà présent, et ce qui l'attend (GEN-06)."""
+
+    document: Document
+    #: `remplacement` (brouillon généré) | `confirmation` (envoyé ou signé).
+    issue: str
+    avenant_code: str | None
+    message: str
+
+    @property
+    def confirmation_requise(self) -> bool:
+        return self.issue == "confirmation"
+
+
+@dataclass(frozen=True, slots=True)
+class Preparation:
+    """Tout ce qui précède la copie du template — aperçu et génération le partagent.
+
+    Les deux passent par la même préparation, donc par les mêmes contrôles : l'aperçu ne peut
+    pas annoncer une génération que l'écriture refuserait, ni l'inverse. C'est le principe de
+    `projeter_phasage` (PHA-06), appliqué ici.
+    """
+
+    etude: Etude
+    type_document: TypeDocument
+    modele: EtudeJsonV2
+    hubspot_contact_id: str | None
+    contexte: ContexteEtude
+    intervenant: ContexteIntervenant | None
+    resolution: Resolution
+    template: FichierDrive
+    #: Clé → formes littérales du template qui ne s'écrivent pas `{{cle}}` : le remplacement
+    #: les vise en plus de la forme canonique (`_remplacements`).
+    variantes_template: dict[str, tuple[str, ...]]
+    nom_fichier: str
+    regeneration: Regeneration | None
+
+    @property
+    def donnees_manquantes(self) -> tuple[DonneeManquante, ...]:
+        return self.resolution.manquantes
+
+    @property
+    def generation_possible(self) -> bool:
+        return self.resolution.complete
+
+
+def types_generables(db: Session) -> list[TypeGenerableOut]:
+    """Types de documents que la génération accepte : **actifs et dotés d'un template** (GEN-03).
+
+    Servi avec le contexte de la carte (HUB-08, HUB-09) : le référentiel complet est réservé à
+    `eticdocs.manage` (ADM-03), et un utilisateur `eticdocs.write` n'a aucun autre moyen de
+    savoir quels types lui sont proposables. Les deux conditions sont celles que
+    `_verifier_type` oppose ensuite à la génération : proposer un type que la génération
+    refuserait serait proposer un bouton qui échoue.
+    """
+    return [
+        TypeGenerableOut.model_validate(type_document)
+        for type_document in types_document.lister(db, actifs_seulement=True)
+        if (type_document.template_drive_file_id or "").strip()
+    ]
+
+
+def retribution_attendue(type_document: TypeDocument) -> bool:
+    """La génération de ce type ouvre-t-elle la fenêtre de rétribution ? (GEN-08).
+
+    Décidé sur la **famille**, jamais sur le code : c'est la famille qui décide du comportement
+    d'un type (§5.3, `models/type_document.py`), et un administrateur peut rattacher un second
+    document commercial à la famille commerciale (ADM-03). Le cahier parle de « la proposition
+    commerciale » parce qu'elle est, aujourd'hui, le seul type de cette famille.
+    """
+    return type_document.famille == FAMILLE_COMMERCIAL
+
+
+# --------------------------------------------------------------------------------------
+# Nom du fichier déposé (INT-03, MET-18)
+# --------------------------------------------------------------------------------------
+
+
+def nom_fichier_genere(etude: Etude, type_document: TypeDocument) -> str:
+    """Nom du fichier généré : `<identifiant> - <code> - <libellé du type>`.
+
+    Aucune donnée personnelle, **y compris pour un document intervenant** : c'est le dossier
+    `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. Un nom de
+    fichier, contrairement à un nom de dossier, se recopie dans `documents.nom_fichier` puis
+    dans l'entrée d'audit, conservés sans limite de durée (MET-18, NFR-05, `DATABASE.md` §10).
+
+    Pas d'extension : un Google Docs et un Google Slides n'en portent pas sur le Drive. Le PDF
+    exporté, lui, en porte une (`nom_fichier_pdf`).
+    """
+    return f"{etude.numero} - {type_document.code} - {type_document.libelle}"
+
+
+def nom_fichier_pdf(document: Document) -> str:
+    """Nom du PDF exporté : celui du document, suivi de `.pdf` (GEN-05).
+
+    Le PDF se pose **à côté** du document, dans le même dossier : deux fichiers de même nom
+    seraient indiscernables dans le Drive, et Drive les tolère tous les deux.
+    """
+    return f"{document.nom_fichier}.pdf"
+
+
+# --------------------------------------------------------------------------------------
+# Préparation (tout ce qui peut refuser, avant la copie)
+# --------------------------------------------------------------------------------------
+
+
+def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
+    """Type actif **doté d'un template** — les deux conditions de GEN-03."""
+    type_document = types_document.obtenir(db, type_document_id)
+    if not type_document.actif:
+        raise invalid_request(
+            "Ce type de document est désactivé : choisissez un type actif.",
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
+    if not (type_document.template_drive_file_id or "").strip():
+        raise conflict(
+            f"Le type « {type_document.code} » n'a pas de template : associez-en un dans la "
+            "configuration des types de documents avant de générer.",
+            raison=RAISON_TEMPLATE_ABSENT,
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
+    return type_document
+
+
+async def _template(type_document: TypeDocument, *, drive: DriveClient) -> FichierDrive:
+    """Le template du type, son type MIME et les balises qu'il porte réellement.
+
+    Trois refus, tous **avant** la copie :
+
+    - le template a disparu du Drive partagé — un membre l'a supprimé ou déplacé hors du Drive
+      (`404` traduit ici en `409` : c'est la configuration du type qui est en cause, pas l'URL
+      demandée) — **ou il est à la corbeille**, où il reste lisible par son identifiant mais
+      n'est plus utilisable : le rattachement le refuse déjà (`types_document.verifier_template`)
+      et l'écran des types le donne pour disparu, la génération doit dire la même chose ;
+    - il n'est ni un Google Docs ni un Google Slides, donc non remplissable ;
+    - il porte un `{{…}}` que le référentiel ne déclare pas — décidé plus loin, par la
+      résolution, à qui les clés relevées ici sont passées (GEN-04).
+
+    Le texte est lu sur le **template**, pas sur sa copie : c'est ce qui permet de refuser sans
+    avoir rien créé.
+    """
+    file_id = str(type_document.template_drive_file_id)
+    fichier = await drive.fichier(file_id)
+    if fichier is None or fichier.corbeille:
+        raise conflict(
+            f"Le template du type « {type_document.code} » n'est plus dans le Drive partagé : "
+            "réassociez-en un dans la configuration des types de documents.",
+            raison=RAISON_TEMPLATE_INTROUVABLE,
+            type_document_id=type_document.id,
+            code=type_document.code,
+        )
+    if not est_template_supporte(fichier.mime_type or ""):
+        raise conflict(
+            f"Le template du type « {type_document.code} » n'est ni un Google Docs ni un "
+            "Google Slides : seuls ces deux formats se remplissent.",
+            raison=RAISON_TEMPLATE_NON_REMPLISSABLE,
+            type_document_id=type_document.id,
+            code=type_document.code,
+        )
+    return fichier
+
+
+async def _balises_du_template(
+    fichier: FichierDrive, *, docs_slides: DocsSlidesClient
+) -> tuple[list[str], dict[str, tuple[str, ...]]]:
+    """Balises `{{…}}` réellement présentes dans le template (GEN-04).
+
+    Rend leurs **clés** — ce que la résolution confronte au référentiel — et les **formes
+    littérales** qui ne s'écrivent pas `{{cle}}`, que le remplacement doit viser en plus de la
+    forme canonique (`resolution_balises.variantes_du_texte`).
+    """
+    texte = await docs_slides.texte(file_id=fichier.id, mime_type=str(fichier.mime_type))
+    return resolution_balises.cles_du_texte(texte), resolution_balises.variantes_du_texte(texte)
+
+
+def _est_brouillon_genere(document: Document) -> bool:
+    """Un brouillon **qu'ETIC Docs a produit** : le seul qu'une régénération remplace (GEN-06).
+
+    Les deux conditions comptent. Un brouillon **importé** est le fichier d'un membre : le
+    mettre à la corbeille parce qu'on régénère son type serait détruire son travail. Un document
+    généré mais déjà `envoye` ou `signe` est un engagement : il est conservé, et sa régénération
+    exige une confirmation.
+    """
+    return (
+        document.statut == statuts_document.STATUT_BROUILLON
+        and document.origine == ORIGINE_DOCUMENT_GENERE
+    )
+
+
+def _document_de_meme_type(
+    db: Session, *, etude_id: int, type_document_id: int, hubspot_contact_id: str | None
+) -> Document | None:
+    """Le document à régénérer : même étude, même type et, pour un intervenant, même personne.
+
+    Requête filtrée plutôt que parcours de `Etude.documents` : le filtre est exactement celui
+    de GEN-06, et charger tous les documents d'une étude pour en garder un serait payer la
+    liste entière à chaque génération.
+
+    Priorité au **brouillon généré**, qui se remplace sans confirmation, avant un document
+    envoyé ou signé, qui en exige une : une étude peut porter les deux — une CE signée et le
+    brouillon de sa refonte —, et c'est bien le brouillon que la régénération reprend.
+    Un brouillon **importé** n'est jamais candidat : ETIC Docs ne met pas à la corbeille le
+    fichier qu'un membre a déposé (`origine`, `DATABASE.md` §4.5).
+
+    À égalité, le plus récent : c'est celui que la carte et l'explorateur montrent en tête.
+    """
+    requete = select(Document).where(
+        Document.etude_id == etude_id,
+        Document.type_document_id == type_document_id,
+        # `== None` est compilé en `IS NULL` par SQLAlchemy : un document d'étude, qui ne
+        # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
+        # rien rendu, et aucune CE ne se serait jamais régénérée.
+        Document.hubspot_contact_id == hubspot_contact_id,
+    )
+    lignes = list(
+        db.execute(requete.order_by(Document.created_at.desc(), Document.id.desc())).scalars()
+    )
+    brouillons = [ligne for ligne in lignes if _est_brouillon_genere(ligne)]
+    if brouillons:
+        return brouillons[0]
+    engages = [ligne for ligne in lignes if ligne.statut != statuts_document.STATUT_BROUILLON]
+    return engages[0] if engages else None
+
+
+def _regeneration(document: Document | None, *, type_document: TypeDocument) -> Regeneration | None:
+    """Ce qui attend un document de même type déjà présent (GEN-06)."""
+    if document is None:
+        return None
+    if _est_brouillon_genere(document):
+        return Regeneration(
+            document=document,
+            issue="remplacement",
+            avenant_code=None,
+            message=(
+                f"Un brouillon de ce type existe déjà ({document.nom_fichier}) : il sera "
+                "remplacé, et son fichier mis à la corbeille du Drive."
+            ),
+        )
+
+    avenant = AVENANTS_SUGGERES.get(type_document.code)
+    suggestion = (
+        f" Un avenant ({avenant}) est en général préférable à une nouvelle version."
+        if avenant is not None
+        else ""
+    )
+    return Regeneration(
+        document=document,
+        issue="confirmation",
+        avenant_code=avenant,
+        message=(
+            "Ce document a déjà été "
+            f"{libelles.libelle(libelles.STATUTS_DOCUMENT, document.statut).lower()} "
+            f"({document.nom_fichier}). Il sera conservé, et un nouveau document sera créé."
+            + suggestion
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ControlesBase:
+    """Ce que la base a à dire sur une génération, lu en une fois."""
+
+    etude: Etude
+    type_document: TypeDocument
+    hubspot_contact_id: str | None
+    balises: Sequence[Balise]
+    existant: Document | None
+
+
+def _controles_base(
+    db: Session,
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None,
+) -> _ControlesBase:
+    """Tout ce que la génération lit ou décide en base, en **une seule** étape.
+
+    Étude, type actif doté d'un template, invariant du document intervenant (MET-16), balises
+    déclarées pour le type (GEN-02) et document de même type déjà présent (GEN-06) : cinq
+    lectures qui ne dépendent que des identifiants reçus, donc un seul passage dans
+    l'exécuteur. Ce module est asynchrone de bout en bout (`api/v1/generation.py`) : chaque
+    accès synchrone laissé sur la boucle d'événements la bloquerait le temps d'un aller-retour
+    PostgreSQL.
+
+    L'ordre des refus est celui de `preparer` : l'étude, puis le type, puis l'intervenant. Les
+    deux dernières lectures ne refusent rien — elles rendent ce que la suite interprète.
+    """
+    etude = etudes.obtenir(db, etude_id)
+    type_document = _verifier_type(db, type_document_id)
+    intervenant = documents.verifier_intervenant(
+        db,
+        etude=etude,
+        type_document=type_document,
+        hubspot_contact_id=hubspot_contact_id,
+    )
+    return _ControlesBase(
+        etude=etude,
+        type_document=type_document,
+        hubspot_contact_id=intervenant,
+        balises=types_document.lister_balises(db, type_document_id=type_document.id),
+        existant=_document_de_meme_type(
+            db,
+            etude_id=etude.id,
+            type_document_id=type_document.id,
+            hubspot_contact_id=intervenant,
+        ),
+    )
+
+
+async def preparer(
+    db: Session,
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None,
+    principal: Principal,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+    request: Any = None,
+) -> Preparation:
+    """Tout ce qui précède la copie du template — **sans rien créer** (GEN-03, GEN-04, GEN-06).
+
+    Séquence, dans cet ordre strict :
+
+    1. **resynchronisation** du JSON d'étude, ou refus de l'action (MET-10) — `502` si HubSpot
+       est indisponible, `409` si l'étude reste incohérente avec sa transaction ;
+    2. tout ce qui se lit en base, en une étape (`_controles_base`) : étude, **type actif doté
+       d'un template**, invariant du document intervenant (MET-16), balises déclarées pour le
+       type, et document de même type déjà présent ;
+    3. template lu dans le Drive : présent, remplissable, et ses balises relevées ;
+    4. **contexte d'étude** (GEN-01) et, pour un document intervenant, contexte de la personne
+       (GEN-07) ;
+    5. **résolution des balises** (GEN-02) : ce qui manque, et où le corriger (GEN-04) ;
+    6. l'issue qui attend le document déjà présent (GEN-06).
+
+    HubSpot indisponible **après** la resynchronisation — il vient de répondre, il ne répond
+    plus — sort en `502`, pas en liste de données manquantes : « le CRM est en panne » et « la
+    donnée n'est pas renseignée » ne se corrigent pas au même endroit (NFR-06). L'annuaire,
+    lui, reste dans `sources_indisponibles` : la résolution a déjà rédigé le message qui va
+    avec, et une génération peut légitimement échouer sur un poste non pourvu.
+    """
+    _, modele = await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_GENERATION,
+        principal=principal,
+        request=request,
+    )
+    base = await run_in_threadpool(
+        _controles_base,
+        db,
+        etude_id=etude_id,
+        type_document_id=type_document_id,
+        hubspot_contact_id=hubspot_contact_id,
+    )
+    etude, type_document, intervenant_id = base.etude, base.type_document, base.hubspot_contact_id
+
+    client_drive = drive or client_drive_partage()
+    client_docs = docs_slides or client_docs_slides_partage()
+    template = await _template(type_document, drive=client_drive)
+    cles_template, variantes_template = await _balises_du_template(
+        template, docs_slides=client_docs
+    )
+
+    contexte = await contexte_etude.agreger(db, etude_id=etude.id)
+    if SERVICE_HUBSPOT in contexte.sources_indisponibles:
+        # HubSpot répondait il y a un instant — la resynchronisation en dépendait. Qu'il ne
+        # réponde plus est une panne, pas une donnée non renseignée : les deux ne se corrigent
+        # pas au même endroit (NFR-06).
+        raise external_service_unavailable(service=SERVICE_HUBSPOT)
+
+    intervenant: ContexteIntervenant | None = None
+    if intervenant_id is not None:
+        intervenant = await contexte_etude.agreger_intervenant(
+            contexte, hubspot_contact_id=intervenant_id
+        )
+
+    resolution = resolution_balises.resoudre(
+        contexte,
+        base.balises,
+        intervenant=intervenant,
+        cles_template=cles_template,
+    )
+    if intervenant is not None:
+        sans_nom = _manquante_intervenant_sans_nom(intervenant)
+        if sans_nom is not None:
+            resolution = Resolution(
+                valeurs=resolution.valeurs, manquantes=(*resolution.manquantes, sans_nom)
+            )
+    return Preparation(
+        etude=etude,
+        type_document=type_document,
+        modele=modele,
+        hubspot_contact_id=intervenant_id,
+        contexte=contexte,
+        intervenant=intervenant,
+        resolution=resolution,
+        template=template,
+        variantes_template=variantes_template,
+        nom_fichier=nom_fichier_genere(etude, type_document),
+        regeneration=_regeneration(base.existant, type_document=type_document),
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Aperçu (GEN-04, GEN-06, GEN-08) — rien n'est créé
+# --------------------------------------------------------------------------------------
+
+
+async def apercu(
+    db: Session,
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None = None,
+    principal: Principal,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+    request: Any = None,
+) -> Preparation:
+    """Ce que la génération produirait, sans copier le template (HUB-08, ADM-06).
+
+    La **resynchronisation a lieu** (MET-10) : l'aperçu annonce ce que la génération ferait
+    maintenant, pas ce qu'elle aurait fait sur un JSON périmé. Elle est donc validée, comme
+    partout ailleurs, même si l'aperçu ne crée rien.
+    """
+    preparation = await preparer(
+        db,
+        etude_id=etude_id,
+        type_document_id=type_document_id,
+        hubspot_contact_id=hubspot_contact_id,
+        principal=principal,
+        drive=drive,
+        docs_slides=docs_slides,
+        request=request,
+    )
+    await run_in_threadpool(db.commit)
+    return preparation
+
+
+# --------------------------------------------------------------------------------------
+# Génération (GEN-03, GEN-06) — la seule qui écrive
+# --------------------------------------------------------------------------------------
+
+
+def donnee_manquante_out(manquante: DonneeManquante) -> DonneeManquanteOut:
+    """Conversion **unique** d'une donnée manquante vers sa forme publique (GEN-04).
+
+    L'aperçu la sert telle quelle, le refus de la génération la sert en `details` après
+    `model_dump()` : une seule conversion pour les deux, parce que GEN-04 veut que le refus
+    porte exactement ce que l'aperçu annonçait. Deux recopies champ par champ divergeraient au
+    premier champ ajouté à la résolution.
+    """
+    return DonneeManquanteOut.model_validate(manquante)
+
+
+def _refus_donnees_manquantes(preparation: Preparation) -> AppError:
+    """Refus de GEN-04 : la liste des données manquantes, et où corriger chacune.
+
+    Les messages viennent de la résolution, mot pour mot : elle seule sait pourquoi une donnée
+    manque — propriété vide, rôle tenu par personne ou par plusieurs, taux non fixé.
+    """
+    manquantes = preparation.donnees_manquantes
+    return conflict(
+        f"Ce document ne peut pas être généré : {len(manquantes)} donnée(s) manquante(s). "
+        "Corrigez-les, puis relancez la génération.",
+        raison=RAISON_DONNEES_MANQUANTES,
+        type_code=preparation.type_document.code,
+        donnees_manquantes=[
+            donnee_manquante_out(manquante).model_dump() for manquante in manquantes
+        ],
+    )
+
+
+def _refus_confirmation(regeneration: Regeneration) -> AppError:
+    """Refus de GEN-06 : régénérer un document envoyé ou signé demande une confirmation."""
+    return champ_refuse(
+        "confirmation",
+        regeneration.message,
+        type_=TYPE_CONFIRMATION_REQUISE,
+        document_id=regeneration.document.id,
+        statut=regeneration.document.statut,
+        avenant_code=regeneration.avenant_code,
+    )
+
+
+def _manquante_intervenant_sans_nom(
+    intervenant: ContexteIntervenant,
+) -> DonneeManquante | None:
+    """Un intervenant sans prénom ni nom n'a pas de dossier Drive possible (INT-03, GEN-07).
+
+    Constaté **à la préparation**, donc annoncé par l'aperçu et refusé par GEN-04 avant toute
+    copie. `_dossier_de_depot` le constatait seul, après l'aperçu : la carte affichait un
+    document générable puis un refus au clic, exactement ce que la préparation partagée existe
+    pour empêcher (voir la docstring de `Preparation`).
+
+    Le nom vient du contexte déjà agrégé : rien n'en est journalisé (MET-18, NFR-05).
+    """
+    try:
+        nom_dossier_intervenant(intervenant.prenom, intervenant.nom)
+    except ValueError:
+        return DonneeManquante(
+            cle="intervenant.dossier",
+            source=None,
+            libelle="Nom de l'intervenant",
+            origine=ORIGINE_DONNEE_HUBSPOT,
+            message=(
+                "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant de "
+                "générer son document."
+            ),
+        )
+    return None
+
+
+def _formes_relevees(preparation: Preparation) -> set[str]:
+    """Formes littérales **lues dans le template** pour les balises résolues.
+
+    Une forme de cet ensemble que `replaceAllText` ne trouve pas est une anomalie : le texte
+    la contenait. Une forme canonique absente, elle, est banale — le référentiel déclare une
+    balise que le template ne porte pas, ou la balise n'est que dans une note de présentateur,
+    que le relevé ne lit pas et que le remplacement atteint quand même.
+    """
+    return {
+        forme
+        for cle in preparation.resolution.valeurs
+        for forme in preparation.variantes_template.get(cle, ())
+    }
+
+
+def _remplacements(preparation: Preparation) -> dict[str, str]:
+    """Remplacements envoyés à Google : la forme canonique `{{cle}}` **et** les variantes.
+
+    Les deux sont nécessaires, pour deux raisons opposées :
+
+    - la **canonique** atteint ce que le relevé ne lit pas et que `replaceAllText` remplace
+      malgré tout — les notes du présentateur d'un Slides
+      (`integrations/docs_slides.DocsSlidesClient.texte`) ;
+    - les **variantes** atteignent `{{ cle }}`, que le relevé reconnaît (les espaces sont
+      tolérés) et que la recherche littérale de `replaceAllText` manquerait.
+    """
+    remplacements = preparation.resolution.remplacements()
+    for cle, valeur in preparation.resolution.valeurs.items():
+        for forme in preparation.variantes_template.get(cle, ()):
+            remplacements[forme] = valeur
+    return remplacements
+
+
+async def _dossier_de_depot(preparation: Preparation, *, drive: DriveClient) -> str:
+    """Dossier Drive du document : celui de l'étude, ou celui de l'intervenant (INT-03).
+
+    Le prénom et le nom viennent du contexte **déjà agrégé** (GEN-07) : aucun second appel au
+    CRM, et rien n'est journalisé de ce qui vient d'y être lu (MET-18, NFR-05).
+    """
+    etude = preparation.etude
+    if preparation.intervenant is None:
+        return await drive.dossier_etude(etude.numero, etude.type_contrat)
+    try:
+        nom = nom_dossier_intervenant(preparation.intervenant.prenom, preparation.intervenant.nom)
+    except ValueError as exc:
+        raise champ_refuse(
+            "hubspot_contact_id",
+            "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant de "
+            "générer son document.",
+            type_="intervenant_sans_nom",
+            hubspot_contact_id=preparation.hubspot_contact_id,
+        ) from exc
+    return await drive.dossier_intervenant(etude.numero, etude.type_contrat, nom_intervenant=nom)
+
+
+def _referencer(
+    db: Session,
+    *,
+    preparation: Preparation,
+    fichier: FichierDrive,
+    remplace: Document | None,
+    principal: Principal,
+    request: Any,
+) -> Document:
+    """Référence le document généré (INT-04) et journalise la génération (NFR-04).
+
+    Un brouillon remplacé **garde sa ligne** : `drive_file_id` et `nom_fichier` passent au
+    nouveau fichier, le PDF exporté de l'ancien est oublié — il ne reflète plus rien —, et
+    l'identifiant du document ne change pas. « Le nouveau prend sa place » (GEN-06) au sens
+    littéral : la carte et l'explorateur gardent la même entrée, et l'historique d'audit du
+    document reste rattaché à un seul identifiant.
+
+    L'entrée d'audit nomme le **choix fait** (NFR-04) : `remplacement`, `nouveau` après
+    confirmation, ou `creation`. De l'intervenant, seul son identifiant de contact est écrit
+    (MET-18).
+    """
+    etude, type_document = preparation.etude, preparation.type_document
+    ancien_fichier: str | None = None
+    pdf_remplace: str | None = None
+    if remplace is not None:
+        ancien_fichier = remplace.drive_file_id
+        pdf_remplace = remplace.pdf_drive_file_id
+        document = remplace
+        document.drive_file_id = fichier.id
+        document.nom_fichier = fichier.nom or preparation.nom_fichier
+        document.pdf_drive_file_id = None
+        choix = "remplacement"
+    else:
+        document = Document(
+            etude_id=etude.id,
+            type_document_id=type_document.id,
+            drive_file_id=fichier.id,
+            nom_fichier=fichier.nom or preparation.nom_fichier,
+            statut=statuts_document.statut_initial(),
+            hubspot_contact_id=preparation.hubspot_contact_id,
+            origine=ORIGINE_DOCUMENT_GENERE,
+        )
+        db.add(document)
+        choix = "nouveau" if preparation.regeneration is not None else "creation"
+
+    with conflit_si_doublon(
+        "Ce fichier Drive est déjà référencé dans ETIC Docs.", drive_file_id=fichier.id
+    ):
+        db.flush()
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_DOCUMENT_GENERATION,
+        cible_type=audit.CIBLE_DOCUMENT,
+        cible_id=str(document.id),
+        details={
+            "etude_id": etude.id,
+            "etude_numero": etude.numero,
+            "type_code": type_document.code,
+            "nom_fichier": document.nom_fichier,
+            "drive_file_id": document.drive_file_id,
+            "template_drive_file_id": preparation.template.id,
+            "statut": document.statut,
+            "hubspot_contact_id": document.hubspot_contact_id,
+            "choix": choix,
+            "drive_file_id_remplace": ancien_fichier,
+            "pdf_drive_file_id_remplace": pdf_remplace,
+            "nb_balises": len(preparation.resolution.valeurs),
+        },
+        request=request,
+    )
+    return document
+
+
+async def _mettre_a_la_corbeille(
+    drive: DriveClient, *, file_id: str, etude_id: int, raison: str
+) -> None:
+    """Met à la corbeille un fichier que plus rien ne référence, sans faire échouer l'action.
+
+    Deux usages, un seul geste. **Compensation** d'un échec survenu après la copie (NFR-06) :
+    la copie orpheline part à la corbeille, et une panne de la compensation elle-même ne doit
+    pas **masquer** l'erreur d'origine — c'est elle que l'utilisateur doit lire. **Après le
+    `commit`** (GEN-06, GEN-05) : la base est déjà cohérente, et l'échec de ce dernier geste ne
+    doit pas faire répondre en erreur une génération qui a eu lieu — l'utilisateur relancerait,
+    et produirait une copie de plus.
+
+    Idempotente et silencieuse : `drive.supprimer` rend `False` si le fichier n'y est plus. Le
+    fichier resté sur le Drive est journalisé avec son identifiant et la `raison` du geste dû,
+    pour qu'il soit retrouvable (NFR-06, NFR-08).
+    """
+    try:
+        await drive.supprimer(file_id)
+    except Exception:
+        logger.error(
+            "fichier non mis à la corbeille : à traiter sur le Drive",
+            extra={"drive_file_id": file_id, "etude_id": etude_id, "raison": raison},
+        )
+
+
+async def generer(
+    db: Session,
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None = None,
+    confirmation: bool = False,
+    principal: Principal,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+    request: Any = None,
+) -> Document:
+    """Génère un document et le référence au statut `brouillon` (GEN-03, GEN-04, GEN-06).
+
+    Refus, tous **avant** la copie du template, donc sans qu'aucun fichier n'ait été créé :
+
+    - `502` / `409` de MET-10 (HubSpot indisponible, étude incohérente) ;
+    - `404` type ou étude introuvable, `400` type désactivé, `409` template absent, disparu ou
+      non remplissable ;
+    - `422` sur `hubspot_contact_id` — intervenant absent d'un RM, posé sur un autre type, ou
+      étranger à l'étude (MET-16) ;
+    - `409 donnees_manquantes` — la liste de GEN-04, avec l'endroit où corriger chacune ;
+    - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06).
+
+    Après la copie, plus aucun refus : chaque panne est compensée (voir l'en-tête de module).
+    """
+    preparation = await preparer(
+        db,
+        etude_id=etude_id,
+        type_document_id=type_document_id,
+        hubspot_contact_id=hubspot_contact_id,
+        principal=principal,
+        drive=drive,
+        docs_slides=docs_slides,
+        request=request,
+    )
+
+    regeneration = preparation.regeneration
+    # Les deux refus qui restent, dans l'ordre du cahier : ce qui manque d'abord (GEN-04), la
+    # confirmation ensuite (GEN-06) — inutile de faire confirmer une régénération qui serait de
+    # toute façon refusée faute de données.
+    refus: AppError | None = None
+    if not preparation.generation_possible:
+        refus = _refus_donnees_manquantes(preparation)
+    elif regeneration is not None and regeneration.confirmation_requise and not confirmation:
+        refus = _refus_confirmation(regeneration)
+    if refus is not None:
+        # La resynchronisation a eu lieu, avec son entrée d'audit (MET-09) : elle est validée
+        # avant le refus, comme dans `synchronisation_action`. C'est la génération, elle, qui
+        # n'a rien écrit — elle n'a pas commencé.
+        await run_in_threadpool(db.commit)
+        raise refus
+
+    remplace = (
+        regeneration.document
+        if regeneration is not None and regeneration.issue == "remplacement"
+        else None
+    )
+    client_drive = drive or client_drive_partage()
+    client_docs = docs_slides or client_docs_slides_partage()
+
+    # Lus **avant** le référencement, qui réécrit les deux colonnes de la ligne remplacée.
+    ancien_fichier = None if remplace is None else remplace.drive_file_id
+    ancien_pdf = None if remplace is None else remplace.pdf_drive_file_id
+
+    dossier_id = await _dossier_de_depot(preparation, drive=client_drive)
+    copie = await client_drive.copier(
+        file_id=preparation.template.id, dossier_id=dossier_id, nom=preparation.nom_fichier
+    )
+
+    # Lu **avant** le `try` : `rollback()` expire les instances, `expire_on_commit=False` ou
+    # non. Le relire dans la compensation déclencherait un `SELECT` synchrone sur la boucle —
+    # et, si le `commit` a échoué parce que la connexion est tombée, ce rafraîchissement
+    # lèverait **avant** la mise à la corbeille : la copie resterait orpheline sur le Drive et
+    # l'erreur d'origine serait masquée par la sienne.
+    etude_id = preparation.etude.id
+
+    # À partir d'ici, tout échec met la copie à la corbeille et annule la transaction.
+    try:
+        remplacements = _remplacements(preparation)
+        occurrences = await client_docs.remplacer_balises(
+            file_id=copie.id,
+            mime_type=str(copie.mime_type or preparation.template.mime_type),
+            remplacements=remplacements,
+        )
+        relevees = _formes_relevees(preparation)
+        jamais_remplacees = sorted(
+            forme for forme, nombre in occurrences.items() if nombre == 0 and forme in relevees
+        )
+        if jamais_remplacees:
+            # Une forme **lue dans le template** que `replaceAllText` n'a pas trouvée : Google a
+            # découpé le paragraphe en `textRun` au milieu de la balise (une lettre en gras
+            # suffit), et `integrations/docs_slides.texte` recolle les fragments là où le
+            # remplacement ne le fait pas. Le document porterait son `{{…}}` en clair dans une
+            # pièce contractuelle : c'est un refus, pas un journal. La copie part à la corbeille.
+            raise conflict(
+                f"{len(jamais_remplacees)} balise(s) du template n'ont pas pu être remplacées, "
+                "probablement parce qu'un changement de mise en forme les coupe en deux : "
+                "réécrivez-les d'un seul trait dans le template, puis régénérez.",
+                raison=RAISON_BALISE_NON_REMPLACEE,
+                type_document_id=preparation.type_document.id,
+                code=preparation.type_document.code,
+                balises=jamais_remplacees,
+            )
+        absentes = sorted(
+            forme for forme, nombre in occurrences.items() if nombre == 0 and forme not in relevees
+        )
+        if absentes:
+            # Le référentiel déclare une balise que le template ne porte pas : le document est
+            # complet, la configuration est bavarde. Ce n'est pas un refus (GEN-04 protège
+            # l'inverse : un `{{…}}` sans valeur), mais l'écart mérite d'être visible.
+            logger.info(
+                "balises déclarées et absentes du template",
+                extra={
+                    "etude_id": preparation.etude.id,
+                    "type_code": preparation.type_document.code,
+                    "balises": absentes,
+                },
+            )
+
+        document = await run_in_threadpool(
+            _referencer,
+            db,
+            preparation=preparation,
+            fichier=copie,
+            remplace=remplace,
+            principal=principal,
+            request=request,
+        )
+        await run_in_threadpool(db.commit)
+    except BaseException:
+        await run_in_threadpool(db.rollback)
+        await _mettre_a_la_corbeille(
+            client_drive,
+            file_id=copie.id,
+            etude_id=etude_id,
+            raison="génération interrompue : copie du template",
+        )
+        raise
+
+    # Le `commit` est passé : le document désigne le nouveau fichier, et l'ancien n'est plus
+    # référencé. C'est seulement maintenant qu'il peut partir à la corbeille (GEN-06). Son PDF
+    # exporté le suit : il ne reflète plus le document, et le garder tromperait celui qui
+    # l'ouvre.
+    for file_id, raison in ((ancien_fichier, "brouillon remplacé"), (ancien_pdf, "PDF périmé")):
+        if file_id:
+            await _mettre_a_la_corbeille(
+                client_drive, file_id=file_id, etude_id=etude_id, raison=raison
+            )
+    return document
+
+
+# --------------------------------------------------------------------------------------
+# Export PDF (GEN-05)
+# --------------------------------------------------------------------------------------
+
+
+async def exporter_pdf(
+    db: Session,
+    *,
+    document_id: int,
+    principal: Principal,
+    drive: DriveClient | None = None,
+    request: Any = None,
+) -> Document:
+    """Exporte un document généré en PDF, **à côté de lui**, et le rattache à lui (GEN-05).
+
+    « À la demande » : rien n'est exporté à la génération, et un document peut être exporté
+    plusieurs fois — après une correction manuelle du Google Docs, par exemple.
+
+    **Un second export ne laisse pas deux PDF.** Drive tolère les homonymes : sans cette
+    précaution, le dossier de l'étude accumulerait des `… .pdf` indiscernables, dont un seul
+    serait référencé. Le nouveau est produit, la colonne le désigne, le `commit` passe, **puis**
+    l'ancien part à la corbeille — même ordre que le remplacement d'un brouillon, et pour la
+    même raison.
+
+    Refus : `404` document introuvable ; `409 export_impossible` sur un document **importé** —
+    un `.docx` ou un PDF déposé par un membre n'est pas un document natif Google, et l'API
+    Drive répondrait `403 fileNotExportable` ; `409 document_absent_du_drive` si le fichier a
+    disparu du Drive partagé depuis son référencement ; `502` si le Drive est indisponible
+    (NFR-06).
+
+    Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude, il rend
+    une autre forme d'un fichier déjà produit.
+    """
+    document = await run_in_threadpool(_document_exportable, db, document_id)
+    ancien_pdf = document.pdf_drive_file_id
+    client = drive or client_drive_partage()
+
+    try:
+        fichier = await client.exporter_pdf(
+            file_id=document.drive_file_id, nom=nom_fichier_pdf(document)
+        )
+    except ValueError as exc:
+        # Le fichier a été supprimé du Drive depuis son référencement (ou sorti du Drive
+        # partagé). Ce n'est pas une panne du Drive, qui répond très bien : c'est la référence
+        # en base qui ne désigne plus rien, et cela se corrige sur le Drive, pas en réessayant.
+        raise conflict(
+            "Le fichier de ce document n'est plus dans le Drive partagé : il a été supprimé "
+            "ou déplacé. Régénérez-le, ou réimportez-le.",
+            raison=RAISON_DOCUMENT_ABSENT_DU_DRIVE,
+            document_id=document_id,
+            drive_file_id=document.drive_file_id,
+        ) from exc
+    # Lu **avant** le `try`, pour la même raison qu'en génération : `rollback()` expire les
+    # instances, et relire `document.etude_id` dans la compensation lèverait avant la mise à la
+    # corbeille si la connexion est tombée — laissant le PDF orphelin sur le Drive.
+    etude_id = document.etude_id
+    try:
+        await run_in_threadpool(
+            _referencer_pdf,
+            db,
+            document=document,
+            fichier=fichier,
+            principal=principal,
+            request=request,
+        )
+        await run_in_threadpool(db.commit)
+    except BaseException:
+        await run_in_threadpool(db.rollback)
+        await _mettre_a_la_corbeille(
+            client,
+            file_id=fichier.id,
+            etude_id=etude_id,
+            raison="export interrompu : PDF produit et non référencé",
+        )
+        raise
+
+    if ancien_pdf and ancien_pdf != fichier.id:
+        await _mettre_a_la_corbeille(
+            client, file_id=ancien_pdf, etude_id=etude_id, raison="PDF remplacé"
+        )
+    return document
+
+
+def _document_exportable(db: Session, document_id: int) -> Document:
+    """Document existant et **généré** : les deux conditions de l'export (GEN-05)."""
+    document = documents.obtenir(db, document_id)
+    if document.origine != ORIGINE_DOCUMENT_GENERE:
+        raise conflict(
+            "Ce document n'a pas été généré par ETIC Docs : seuls les documents générés "
+            "s'exportent en PDF.",
+            raison=RAISON_EXPORT_IMPOSSIBLE,
+            document_id=document_id,
+            origine=document.origine,
+        )
+    return document
+
+
+def _referencer_pdf(
+    db: Session,
+    *,
+    document: Document,
+    fichier: FichierDrive,
+    principal: Principal,
+    request: Any,
+) -> None:
+    """Rattache le PDF au document (GEN-05) et journalise l'export (NFR-04)."""
+    ancien = document.pdf_drive_file_id
+    document.pdf_drive_file_id = fichier.id
+    with conflit_si_doublon(
+        "Ce fichier Drive est déjà le PDF d'un autre document.", pdf_drive_file_id=fichier.id
+    ):
+        db.flush()
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_DOCUMENT_EXPORT_PDF,
+        cible_type=audit.CIBLE_DOCUMENT,
+        cible_id=str(document.id),
+        details={
+            "etude_id": document.etude_id,
+            "nom_fichier": document.nom_fichier,
+            "drive_file_id": document.drive_file_id,
+            "pdf_drive_file_id": fichier.id,
+            "pdf_remplace": ancien,
+        },
+        request=request,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Rétribution des intervenants (GEN-08)
+# --------------------------------------------------------------------------------------
+
+
+def taux_inhabituel(taux_pourcent: int) -> bool:
+    """Un taux hors de l'intervalle usuel : l'interface avertit, le serveur accepte (GEN-08)."""
+    return not (
+        TAUX_RETRIBUTION_USUEL_MIN_POURCENT <= taux_pourcent <= TAUX_RETRIBUTION_USUEL_MAX_POURCENT
+    )
+
+
+def pourcentage(taux: float | None) -> int | None:
+    """Fraction du JSON d'étude (`0.55`) → pourcentage de la fenêtre (`55`).
+
+    Arrondi : la fenêtre se règle par pas de 1 %, et un taux corrigé à la main dans le JSON
+    (MET-17) peut porter une fraction plus fine. C'est le contrôle qui arrondit, pas le JSON —
+    la valeur persistée reste celle qui a été écrite.
+    """
+    return None if taux is None else round(taux * 100)
+
+
+def fenetre_retribution_out(etude_id: int, modele: EtudeJsonV2) -> FenetreRetributionOut:
+    """La fenêtre de GEN-08 : un contrôle par intervenant, pré-rempli avec les taux enregistrés.
+
+    L'ordre est celui du bloc Personnes, donc celui de HubSpot : la fenêtre ne réordonne rien,
+    et deux ouvertures successives montrent les mêmes contrôles dans le même ordre.
+
+    `nb_jeh` est le total calculé de l'intervenant (MET-06) — ce que le taux rétribue ; `null`
+    quand aucune phase ne le cite encore. `inhabituel` ne porte que sur un taux **déjà fixé** :
+    un contrôle vide n'a rien d'inhabituel, il est à remplir.
+    """
+    jeh = {entree.hubspot_contact_id: entree.nb_jeh for entree in modele.totaux.jeh_par_intervenant}
+    return FenetreRetributionOut(
+        etude_id=etude_id,
+        taux=[
+            TauxRetributionOut(
+                hubspot_contact_id=intervenant.hubspot_contact_id,
+                taux_pourcent=taux,
+                nb_jeh=jeh.get(intervenant.hubspot_contact_id),
+                inhabituel=taux is not None and taux_inhabituel(taux),
+            )
+            for intervenant in modele.personnes.intervenants
+            for taux in [pourcentage(intervenant.taux_retribution)]
+        ],
+    )
+
+
+def apercu_out(preparation: Preparation) -> ApercuGenerationOut:
+    """L'aperçu servi aux deux surfaces (HUB-08, ADM-06) — une seule construction.
+
+    Tout y est déjà rédigé : les données manquantes viennent de la résolution avec leur phrase
+    d'action (GEN-04), la régénération avec la sienne (GEN-06), et la fenêtre de rétribution est
+    servie pour les seuls types de la famille commerciale (GEN-08).
+    """
+    type_document = preparation.type_document
+    regeneration = preparation.regeneration
+    return ApercuGenerationOut(
+        etude_id=preparation.etude.id,
+        type_document_id=type_document.id,
+        type_code=type_document.code,
+        type_libelle=type_document.libelle,
+        famille=type_document.famille,
+        famille_libelle=libelles.libelle(libelles.FAMILLES_DOCUMENT, type_document.famille),
+        hubspot_contact_id=preparation.hubspot_contact_id,
+        nom_fichier=preparation.nom_fichier,
+        generation_possible=preparation.generation_possible,
+        donnees_manquantes=[
+            donnee_manquante_out(manquante) for manquante in preparation.donnees_manquantes
+        ],
+        regeneration=None
+        if regeneration is None
+        else RegenerationOut(
+            document=DocumentConcerneOut(
+                id=regeneration.document.id,
+                nom_fichier=regeneration.document.nom_fichier,
+                statut=regeneration.document.statut,  # type: ignore[arg-type]
+                statut_libelle=libelles.libelle(
+                    libelles.STATUTS_DOCUMENT, regeneration.document.statut
+                ),
+                lien_drive=documents.lien_drive(regeneration.document.drive_file_id),
+            ),
+            issue=regeneration.issue,  # type: ignore[arg-type]
+            confirmation_requise=regeneration.confirmation_requise,
+            avenant_code=regeneration.avenant_code,
+            message=regeneration.message,
+        ),
+        retribution=fenetre_retribution_out(preparation.etude.id, preparation.modele)
+        if retribution_attendue(type_document)
+        else None,
+        sources_indisponibles=list(preparation.contexte.sources_indisponibles),
+    )
+
+
+async def confirmer_retribution(
+    db: Session,
+    *,
+    etude_id: int,
+    taux: Sequence[tuple[str, int]],
+    confirmation: bool,
+    principal: Principal,
+    request: Any = None,
+) -> EtudeJsonV2:
+    """Écrit dans le JSON d'étude les taux confirmés (GEN-08) et les journalise.
+
+    C'est l'une des **trois seules voies** d'écriture du JSON hors de l'admin (MET-17), avec la
+    resynchronisation et l'application d'un phasage : elle passe donc par `etudes_json`, comme
+    les deux autres, et n'écrit que le taux de chaque intervenant — aucun autre bloc.
+
+    `confirmation` est exigée **ici**, avant toute lecture de HubSpot et toute écriture, comme
+    `generer` exige celle de GEN-06 : les deux surfaces (admin et carte) appellent ce service,
+    et un refus écrit dans chaque routeur serait la même phrase à deux endroits — donc deux
+    endroits à corriger, et un risque que l'un des deux oublie la garde.
+
+    Un taux **inhabituel** (< 50 % ou > 60 %) est **accepté et journalisé** : l'avertissement
+    est affaire d'interface (GEN-08), et refuser ici un taux que le cahier dit possible
+    bloquerait une négociation légitime.
+
+    Refus : `422` sur `confirmation` si elle manque ; `502` / `409` de MET-10 ; `422` sur `taux`
+    si un identifiant de contact n'est pas intervenant de l'étude — fixer le taux de quelqu'un
+    qui n'y intervient pas n'a pas de sens, et le bloc Personnes est la seule liste qui fasse
+    foi (MET-11).
+
+    Rend le **modèle validé** de ce qui vient d'être écrit, et lui seul : l'appelant sert la
+    fenêtre à jour sans rien relire, avec l'identifiant d'étude qu'il a déjà.
+    """
+    if not confirmation:
+        raise champ_refuse(
+            "confirmation",
+            "Les taux de rétribution doivent être confirmés avant d'être enregistrés.",
+            type_=TYPE_CONFIRMATION_REQUISE,
+        )
+    _, modele = await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_RETRIBUTION,
+        principal=principal,
+        request=request,
+    )
+    demandes = dict(taux)
+    connus = {intervenant.hubspot_contact_id for intervenant in modele.personnes.intervenants}
+    if inconnus := sorted(set(demandes) - connus):
+        await run_in_threadpool(db.commit)
+        raise champ_refuse(
+            "taux",
+            "Un taux a été fourni pour un contact qui n'est pas intervenant de l'étude : "
+            "rouvrez la fenêtre de rétribution, la liste vient d'être resynchronisée.",
+            type_="intervenant_hors_etude",
+            hubspot_contact_ids=inconnus,
+        )
+
+    return await run_in_threadpool(
+        _ecrire_retribution,
+        db,
+        etude_id=etude_id,
+        demandes=demandes,
+        principal=principal,
+        request=request,
+    )
+
+
+def _ecrire_retribution(
+    db: Session,
+    *,
+    etude_id: int,
+    demandes: Mapping[str, int],
+    principal: Principal,
+    request: Any,
+) -> EtudeJsonV2:
+    inhabituels = sorted(
+        contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
+    )
+    if inhabituels:
+        logger.warning(
+            "taux de rétribution inhabituels confirmés",
+            extra={
+                "etude_id": etude_id,
+                "nb_inhabituels": len(inhabituels),
+                "taux_pourcent": sorted(demandes.values()),
+            },
+        )
+    # La ligne écrite ne sert pas ici : la fenêtre de rétribution se sert du modèle validé.
+    _, modele = etudes_json.appliquer_retribution(
+        db,
+        etude_id=etude_id,
+        taux={contact: pourcent / 100 for contact, pourcent in demandes.items()},
+        inhabituels=inhabituels,
+        principal=principal,
+        request=request,
+    )
+    return modele

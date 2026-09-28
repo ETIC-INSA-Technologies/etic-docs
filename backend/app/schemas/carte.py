@@ -25,9 +25,10 @@ from app.core import libelles
 from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
-from app.schemas.document import StatutDocument
+from app.schemas.document import OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV2
+from app.schemas.generation import TypeGenerableOut
 from app.schemas.incoherence import LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, IntervenantApercuOut, champs_analyse
 
@@ -64,6 +65,15 @@ class DocumentCarteOut(BaseModel):
     statut: StatutDocument
     #: Lien d'ouverture Drive, déduit de l'identifiant de fichier (`services/documents.py`).
     lien_drive: str
+
+    #: Lien d'ouverture du **PDF exporté** (GEN-05, HUB-10), déduit de son identifiant comme
+    #: `lien_drive` ; `null` tant qu'aucun export n'a été demandé. GEN-05 veut que la carte
+    #: propose « l'ouverture des deux fichiers » : les deux liens arrivent donc ensemble.
+    lien_pdf: str | None = None
+
+    #: Ce qui a fait entrer le fichier dans ETIC Docs. Seul un document `genere` s'exporte en
+    #: PDF (GEN-05) : c'est ce champ qui décide de l'action « Exporter en PDF » de HUB-10.
+    origine: OrigineDocument
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -199,6 +209,14 @@ class CarteContexteOut(BaseModel):
     #: `hubspot.fetch()` est relayé par les serveurs de HubSpot et coûte à lui seul une
     #: fraction de seconde, avant même que le backend ne réponde.
     documents: CarteDocumentsOut
+
+    #: Types de documents que la carte peut proposer de générer : **actifs et dotés d'un
+    #: template** (GEN-03, HUB-08, HUB-09). Servis avec le contexte parce qu'un utilisateur
+    #: `eticdocs.write` n'a pas accès au référentiel, réservé à `eticdocs.manage` (ADM-03) — et
+    #: pour que le menu s'ouvre sans second aller-retour relayé par HubSpot. La `famille` de
+    #: chaque type dit quelle section le propose : « Documents d'étude » (HUB-08) ou « Gestion
+    #: intervenants » (HUB-09). Vide sans étude : il n'y a alors rien à générer.
+    types_generables: list[TypeGenerableOut]
 
 
 class ContexteCarteIn(TransactionHubSpotIn):

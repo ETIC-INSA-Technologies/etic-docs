@@ -28,6 +28,14 @@ STATUTS_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Origine d'un document (GEN-03, ADM-02) : ce qui l'a fait entrer dans ETIC Docs.
+ORIGINES_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "importe": "Importé",
+        "genere": "Généré",
+    }
+)
+
 #: Types de contrat, libellés tels qu'ils figurent dans HubSpot : les messages qui les citent
 #: doivent être reconnus des membres.
 TYPES_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
@@ -58,6 +66,38 @@ ROLES_METIER: Final[Mapping[str, str]] = MappingProxyType(
         "intervenant": "Intervenant.e",
         "signataire": "Signataire des documents légaux",
         "payeur": "Payeur",
+    }
+)
+
+#: Formats de rendu d'une balise de template, tels que l'éditeur des types les propose.
+FORMATS_BALISE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "texte": "Texte",
+        "montant": "Montant en euros",
+        "date": "Date",
+        "liste": "Liste",
+    }
+)
+
+#: Formats d'un template de génération (ADM-03, GEN-03), par type MIME Google. Ce sont les deux
+#: seuls formats remplissables (`integrations/docs_slides.MIMES_TEMPLATE_SUPPORTES`) ; le type
+#: MIME ne s'affiche jamais tel quel dans la liste des templates du Drive.
+TYPES_TEMPLATE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "application/vnd.google-apps.document": "Google Docs",
+        "application/vnd.google-apps.presentation": "Google Slides",
+    }
+)
+
+#: Provenance d'une donnée du contexte de génération : ce que le refus de génération affiche
+#: en tête de chaque donnée manquante, avant la phrase qui dit où la corriger.
+ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "hubspot": "HubSpot",
+        "phasage": "Phasage technique",
+        "retribution": "Rétribution des intervenants",
+        "annuaire": "Annuaire ETIC",
+        "configuration": "Configuration du type de document",
     }
 )
 
@@ -135,6 +175,9 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
     {
         "document.import": "Import de document",
         "document.statut": "Changement de statut",
+        "document.generation": "Génération de document",
+        "document.export_pdf": "Export PDF d'un document",
+        "retribution.confirmation": "Confirmation des taux de rétribution",
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
         "type.modification": "Modification du référentiel",

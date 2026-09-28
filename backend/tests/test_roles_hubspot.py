@@ -15,7 +15,6 @@ from app.core.constants import ROLES_METIER
 from app.core.errors import AppError
 from app.services.roles_hubspot import (
     nom_interne_hubspot,
-    noms_internes_hubspot,
     role_metier_connu,
     role_metier_depuis_nom_interne,
     roles_metier,
@@ -62,9 +61,10 @@ def test_met03_mapping_bijectif(role: str) -> None:
 
 def test_met03_bijection_sans_collision() -> None:
     """MET-03 : deux rôles ne peuvent pas partager un nom interne."""
-    assert len(set(noms_internes_hubspot())) == len(roles_metier())
+    noms_internes = [nom_interne_hubspot(role) for role in roles_metier()]
+    assert len(set(noms_internes)) == len(roles_metier())
     assert sorted(roles_metier()) == sorted(ROLES_METIER)
-    assert sorted(noms_internes_hubspot()) == sorted(TABLEAU_5_2.values())
+    assert sorted(noms_internes) == sorted(TABLEAU_5_2.values())
 
 
 def test_met03_couverture_exacte_des_roles_metier() -> None:

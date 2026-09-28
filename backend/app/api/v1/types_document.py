@@ -4,9 +4,11 @@ Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-
 route de suppression** : un type se désactive (`PATCH … {"actif": false}`), il ne s'efface
 pas — les documents déjà classés continuent de désigner leur type (`DATABASE.md` §4.3).
 
-Création et modification attendent Drive (vérification du template) : elles restent `async`,
-et la réponse — dont les horodatages posés par la base se relisent — est construite hors de la
-boucle d'événements, comme le reste de leurs accès base. Les autres routes sont `def`.
+Trois routes attendent Drive, qui fait autorité sur les templates (ADM-03) : la liste des
+templates proposables, la création et la modification (vérification du template associé). Elles
+restent `async`, et la réponse des deux écritures — dont les horodatages posés par la base se
+relisent — est construite hors de la boucle d'événements, comme le reste de leurs accès base.
+Les autres routes sont `def`.
 """
 
 from __future__ import annotations
@@ -21,11 +23,13 @@ from app.core.db import SessionDb
 from app.schemas.type_document import (
     BaliseOut,
     BalisesRemplacementIn,
+    SourceBaliseOut,
+    TemplateDriveOut,
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
     TypeDocumentOut,
 )
-from app.services import types_document
+from app.services import resolution_balises, types_document
 
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
@@ -43,6 +47,45 @@ def lister_types(
     """Référentiel complet (MET-04), trié par code ; `actifs_seulement` sert la saisie."""
     lignes = types_document.lister(db, actifs_seulement=actifs_seulement)
     return [TypeDocumentOut.model_validate(ligne) for ligne in lignes]
+
+
+@router.get("/sources-balises", summary="Sources proposables pour une balise")
+def lister_sources_balises(principal: Gestion) -> list[SourceBaliseOut]:
+    """Catalogue des données qu'une balise peut afficher (ADM-03, GEN-02).
+
+    Déclarée **avant** `/{type_document_id}` : ce segment n'est pas un identifiant, et la
+    route paramétrée le refuserait en 422. Aucun accès base — le catalogue vit dans le code.
+    """
+    return [
+        SourceBaliseOut(
+            chemin=source.chemin,
+            libelle=source.libelle,
+            origine=source.origine,
+            origine_libelle=source.origine_libelle,
+            format_defaut=source.format_defaut,  # type: ignore[arg-type]
+            formats_admis=list(source.formats_admis),  # type: ignore[arg-type]
+            liste=source.liste,
+            intervenant=source.intervenant,
+            indexable=source.indexable,
+        )
+        for source in resolution_balises.catalogue()
+    ]
+
+
+@router.get("/templates", summary="Templates du Drive proposables pour un type")
+async def lister_templates(principal: Gestion) -> list[TemplateDriveOut]:
+    """Templates de `ETIC Docs/Templates` parmi lesquels associer celui d'un type (ADM-03).
+
+    Déclarée **avant** `/{type_document_id}`, comme `/sources-balises` : ce segment n'est pas
+    un identifiant. Aucun accès base : c'est le **Drive** qui fait autorité sur cette liste, et
+    lui seul sait ce que les membres y ont déposé. Drive indisponible → `502 service=drive`
+    (NFR-06) : l'écran le signale sans perdre le reste du formulaire, un libellé se modifiant
+    sans Drive.
+    """
+    return [
+        TemplateDriveOut(drive_file_id=fichier.id, nom=fichier.nom, mime_type=fichier.mime_type)
+        for fichier in await types_document.lister_templates()
+    ]
 
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")
@@ -99,8 +142,8 @@ def remplacer_balises(
     type_document_id: IdType,
     donnees: BalisesRemplacementIn,
 ) -> list[BaliseOut]:
-    """Remplacement intégral de la liste. Le Lot 1 ne stocke que la **définition** des
-    balises ; leur résolution vers le contexte GEN-01 relève du Lot 2 (GEN-02, §5.5)."""
+    """Remplacement intégral de la liste : ce référentiel porte la **définition** des balises,
+    et `services/resolution_balises.py` leur résolution contre le contexte GEN-01 (GEN-02, §5.5)."""
     lignes = types_document.remplacer_balises(
         db,
         type_document_id=type_document_id,

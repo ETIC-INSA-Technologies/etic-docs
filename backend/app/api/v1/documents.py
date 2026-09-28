@@ -1,4 +1,9 @@
-"""Explorateur de documents, import et statuts (ADM-01, ADM-02, DATA-03)."""
+"""Explorateur de documents, import, statuts et export PDF (ADM-01, ADM-02, DATA-03, GEN-05).
+
+L'export PDF est ici, et non dans `api/v1/generation.py` : il agit sur un document qui existe
+déjà, désigné par son identifiant, et se lit à côté du changement de statut plutôt qu'à côté
+d'une création.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ from app.schemas.document import (
     StatutDocument,
     TriDocuments,
 )
-from app.services import documents
+from app.services import documents, generation
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -163,3 +168,29 @@ def changer_statut(
         request=request,
     )
     return documents.document_gestion_out(document)
+
+
+@router.post("/{document_id}/pdf", summary="Exporte un document généré en PDF (GEN-05, ADM-06)")
+async def exporter_pdf(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    document_id: Annotated[int, Path(ge=1, description="Document généré à exporter.")],
+) -> DocumentGestionOut:
+    """Produit le PDF **à côté** du document, dans le même dossier, et le rattache à lui.
+
+    À la demande, et autant de fois que nécessaire — un document corrigé à la main dans Google
+    Docs se réexporte. Un second export met le PDF précédent à la **corbeille** du Drive plutôt
+    que d'en laisser deux homonymes dans le dossier de l'étude, dont un seul serait référencé.
+
+    Refus : `404` document introuvable ; `409` (`details.raison`) sur un document **importé**
+    (`export_impossible` — un `.docx` ou un PDF déposé par un membre n'est pas un document natif
+    Google) ou dont le fichier a disparu du Drive partagé (`document_absent_du_drive`) ; `502`
+    si le Drive est indisponible (NFR-06).
+
+    Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude.
+    """
+    document = await generation.exporter_pdf(
+        db, document_id=document_id, principal=principal, request=request
+    )
+    return await run_in_threadpool(documents.document_gestion_out, document)

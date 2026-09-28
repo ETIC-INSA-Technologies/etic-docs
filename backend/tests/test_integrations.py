@@ -58,6 +58,18 @@ async def _appeler() -> object:
 # --- NFR-07 : timeout ---------------------------------------------------------------------
 
 
+def test_les_clients_partagent_un_seul_contexte_tls() -> None:
+    """Le magasin de certificats se charge une fois par processus, pas à chaque client.
+
+    Le recharger coûte ~12 ms de CPU : à chaque requête qui ouvre un client, et, dans la suite,
+    à chaque test qui ouvre une nouvelle boucle d'événements (plus d'un quart de sa durée).
+    """
+    premier, second = client_http(BASE_HUBSPOT), client_http("https://autre.test")
+
+    contextes = {id(http._transport._pool._ssl_context) for http in (premier, second)}
+    assert contextes == {id(base.contexte_tls())}
+
+
 def test_nfr07_timeout_toujours_pose() -> None:
     """NFR-07 : aucun appel externe sans timeout — il n'est pas optionnel."""
     http = client_http(BASE_HUBSPOT)

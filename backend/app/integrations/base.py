@@ -23,10 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import email.utils
+import functools
 import logging
+import os
+import ssl
 import time
 from typing import Any, Final
 
+import certifi
 import httpx
 from tenacity import (
     AsyncRetrying,
@@ -138,6 +142,21 @@ def max_retries_externe() -> int:
     return get_settings().EXTERNAL_MAX_RETRIES
 
 
+@functools.cache
+def contexte_tls() -> ssl.SSLContext:
+    """Contexte TLS de tous les clients sortants, construit **une fois** par processus.
+
+    Même magasin de certificats que le défaut de httpx (`SSL_CERT_FILE`, `SSL_CERT_DIR`, sinon
+    certifi) : c'est son chargement qui coûte, ~12 ms de CPU, et httpx le refait à chaque client
+    si on le laisse faire. Un `SSLContext` est fait pour être partagé entre connexions.
+    """
+    if fichier := os.environ.get("SSL_CERT_FILE"):
+        return ssl.create_default_context(cafile=fichier)
+    if dossier := os.environ.get("SSL_CERT_DIR"):
+        return ssl.create_default_context(capath=dossier)
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def client_http(
     base_url: str,
     *,
@@ -158,6 +177,7 @@ def client_http(
         timeout=httpx.Timeout(delai),
         follow_redirects=False,
         limits=httpx.Limits(keepalive_expiry=KEEPALIVE_SECONDES),
+        verify=contexte_tls(),
     )
 
 

@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -520,9 +520,6 @@ async def resynchroniser(
     l'incohérence `json_divergent` qu'elle avait ouverte est **levée** par le contrôle qui suit
     l'écriture : c'est la même comparaison qui l'avait ouverte (`services/coherence_json.py`).
 
-    TODO(Lot 2 — §5.4.1, NFR-05) : l'étape du pipeline ne fait pas partie du JSON ; lue pour
-    la seule empreinte d'audit, elle cessera d'être lue.
-
     Séquence : lecture et **contrôle de cohérence d'abord**, écriture ensuite. Une étude dont la
     transaction a été renommée ou dont le type de contrat ne correspond plus (§5.1.1, MET-15)
     n'est pas synchronisée : l'incohérence est consignée — et validée, puisque le refus annule
@@ -706,8 +703,6 @@ def _ecrire_resynchronisation(
             "creation": creation,
             "hubspot_deal_id": etude.hubspot_deal_id,
             "nb_contacts_associes": len(contacts),
-            # Propriété lue mais hors du JSON (§5.4.1) : voir le TODO de la docstring.
-            "dealstage": proprietes.get("dealstage"),
             "montant_transaction": modele.transaction.montant,
             **_empreinte(modele),
         },
@@ -791,6 +786,92 @@ def appliquer_phasage(
             "creation": creation,
             "analyse_id": phasage.get("analyse_id"),
             "fichier": phasage.get("fichier"),
+            **_empreinte(ecriture.modele),
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele
+
+
+# --- Confirmation des taux de rétribution (GEN-08) --------------------------------------
+
+
+def payload_avec_retribution(
+    ligne: EtudeJson | None, *, taux: Mapping[str, float]
+) -> dict[str, Any]:
+    """Payload courant dont **les seuls taux de rétribution** changent (GEN-08).
+
+    Écriture chirurgicale, à la différence de l'application d'un phasage (PHA-06) qui remplace
+    des blocs entiers : la fenêtre de rétribution ne connaît qu'une donnée par intervenant, et
+    réécrire le bloc Personnes à partir d'elle effacerait les clients, que HubSpot alimente.
+
+    Un intervenant **omis garde son taux** : la fenêtre ne remet pas à zéro ce qu'elle n'a pas
+    montré. Un intervenant du bloc que `taux` ne cite pas est donc laissé tel quel, et un
+    contact cité qui n'est pas dans le bloc est ignoré ici — l'appelant l'a déjà refusé
+    (`services/generation.py::confirmer_retribution`), et inventer une personne dans le bloc
+    Personnes serait pire que de ne rien écrire.
+    """
+    charge = dict(ligne.payload) if ligne is not None else {}
+    personnes = dict(charge.get("personnes") or {})
+    intervenants = []
+    for brut in personnes.get("intervenants") or []:
+        personne = dict(brut) if isinstance(brut, dict) else brut
+        if isinstance(personne, dict) and personne.get("hubspot_contact_id") in taux:
+            personne["taux_retribution"] = taux[str(personne["hubspot_contact_id"])]
+        intervenants.append(personne)
+    personnes["intervenants"] = intervenants
+    charge["personnes"] = personnes
+    return charge
+
+
+def appliquer_retribution(
+    db: Session,
+    *,
+    etude_id: int,
+    taux: Mapping[str, float],
+    inhabituels: Sequence[str] = (),
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV2]:
+    """Écrit les taux de rétribution confirmés (GEN-08) et journalise (NFR-04).
+
+    Troisième et dernière voie d'écriture du JSON hors de l'admin (MET-17), avec la
+    resynchronisation (MET-09) et l'application d'un phasage (PHA-06) — et, comme elles, elle
+    passe par `_ecrire` : chemin d'écriture unique, donc même validation (MET-07), mêmes
+    recalculs (MET-06) et mêmes colonnes dénormalisées (DATA-01).
+
+    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10),
+    qui est, elle, asynchrone. Rien n'est demandé à HubSpot ici.
+
+    `inhabituels` ne change **rien** à ce qui est écrit : un taux hors de l'intervalle usuel est
+    accepté (GEN-08). Il n'est là que pour l'entrée d'audit — savoir qu'un taux inhabituel a été
+    confirmé, et par qui, est précisément ce que l'avertissement de l'interface laisse passer.
+
+    Rend la ligne écrite et son modèle validé, comme `appliquer_phasage` : l'appelant sert la
+    fenêtre à jour sans rien relire, avec l'identifiant d'étude qu'il a déjà.
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = payload_avec_retribution(ligne, taux=taux)
+    # `source` n'est lu que pour une ligne absente : une confirmation conserve la fraîcheur
+    # HubSpot de la ligne (MET-08), elle n'a rien relu du CRM.
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_RETRIBUTION_CONFIRMATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            # Identifiants de contact et taux : aucune autre donnée de personne (MET-18, NFR-05).
+            "taux_pourcent": {
+                contact: round(valeur * 100) for contact, valeur in sorted(taux.items())
+            },
+            "inhabituels": list(inhabituels),
             **_empreinte(ecriture.modele),
         },
         request=request,

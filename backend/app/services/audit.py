@@ -63,6 +63,12 @@ if TYPE_CHECKING:
 
 ACTION_DOCUMENT_IMPORT: Final[str] = "document.import"
 ACTION_DOCUMENT_STATUT: Final[str] = "document.statut"
+#: Génération d'un document (GEN-03) — `details.choix` nomme la régénération quand il y en a
+#: une : `remplacement` d'un brouillon, `nouveau` document après confirmation (GEN-06, NFR-04).
+ACTION_DOCUMENT_GENERATION: Final[str] = "document.generation"
+ACTION_DOCUMENT_EXPORT_PDF: Final[str] = "document.export_pdf"
+#: Confirmation des taux de rétribution des intervenants (GEN-08).
+ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
 ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
@@ -96,6 +102,9 @@ ACTION_PARAMETRE_MODIFICATION: Final[str] = "parametre.modification"
 ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_IMPORT,
     ACTION_DOCUMENT_STATUT,
+    ACTION_DOCUMENT_GENERATION,
+    ACTION_DOCUMENT_EXPORT_PDF,
+    ACTION_RETRIBUTION_CONFIRMATION,
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_TYPE_MODIFICATION,

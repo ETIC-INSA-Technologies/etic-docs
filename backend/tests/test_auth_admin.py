@@ -38,6 +38,7 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/incoherences", {}),
     ("GET", "/api/v1/documents", {}),
     ("GET", "/api/v1/types-document", {}),
+    ("GET", "/api/v1/types-document/templates", {}),
     ("GET", "/api/v1/types-document/1", {}),
     ("GET", "/api/v1/types-document/1/balises", {}),
     ("GET", "/api/v1/parametres", {}),

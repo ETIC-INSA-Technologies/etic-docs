@@ -51,6 +51,7 @@ from app.core.db import SessionLocal, engine
 from app.core.limitation_debit import reinitialiser_limitation_debit
 from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
+from app.integrations.docs_slides import DocsSlidesClient, reinitialiser_client_docs_slides
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
@@ -59,7 +60,7 @@ from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
 from app.services import analyse_phasage, parametres
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
-from tests.faux_drive import FauxServiceDrive
+from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
 
 # --------------------------------------------------------------------------------------
 # États globaux (`ARCHITECTURE.md` §11)
@@ -84,6 +85,7 @@ def _purger_etats_globaux() -> None:
     vider_cache_officiers()
     reinitialiser_limitation_debit()
     reinitialiser_client_drive()
+    reinitialiser_client_docs_slides()
     FOURNISSEUR_SIGNATURE.reinitialiser()
     set_correlation_id(None)
 
@@ -703,6 +705,22 @@ def drive_simule(monkeypatch: pytest.MonkeyPatch) -> FauxServiceDrive:
     """
     service = FauxServiceDrive()
     monkeypatch.setattr(DriveClient, "_service", lambda self: service)
+    return service
+
+
+@pytest.fixture
+def docs_slides_simule(
+    monkeypatch: pytest.MonkeyPatch, drive_simule: FauxServiceDrive
+) -> FauxServiceDocsSlides:
+    """Remplace le seul point qui parle aux API Docs et Slides : leurs services (GEN-03).
+
+    Construit **autour** du faux Drive : copier un template, remplir ses balises puis l'exporter
+    voit bien le **même** document par trois API, comme en production. Les pannes programmées
+    (`drive_simule.erreur`) et le journal des appels sont ceux du Drive — un seul compte de
+    service, une seule simulation à régler.
+    """
+    service = FauxServiceDocsSlides(drive_simule)
+    monkeypatch.setattr(DocsSlidesClient, "_service", lambda self, mime_type: service)
     return service
 
 

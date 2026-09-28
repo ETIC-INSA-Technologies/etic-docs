@@ -142,6 +142,8 @@ tmp/
 
 # Réglages locaux Claude Code (chemins propres à la machine)
 .claude/settings.local.json
+# Worktrees des sessions et agents parallèles (voir CLAUDE.md § Travail en parallèle)
+.claude/worktrees/
 
 # Sorties du serveur MCP Playwright (captures, traces, sessions de navigation)
 .playwright-mcp/

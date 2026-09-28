@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import FAMILLE_INTERVENANT
+from app.core.constants import FAMILLE_INTERVENANT, ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, invalid_request, not_found
 from app.integrations.drive import (
@@ -110,12 +110,24 @@ def lien_drive(drive_file_id: str) -> str:
     return drive_lien_fichier(str(drive_file_id))
 
 
+def lien_pdf(document: Document) -> str | None:
+    """Lien d'ouverture du PDF exporté du document, ou `None` s'il n'y en a pas (GEN-05).
+
+    Même construction que `lien_drive` — un identifiant suffit, aucun appel Drive par ligne
+    listée (INT-04) : la carte et l'explorateur proposent « l'ouverture des deux fichiers »
+    (GEN-05) sans rien demander à Google.
+    """
+    return None if not document.pdf_drive_file_id else lien_drive(document.pdf_drive_file_id)
+
+
 def document_gestion_out(document: Document) -> DocumentGestionOut:
     """Un document tel que le sert l'admin — une seule validation par ligne.
 
     Colonnes servies, et ce que l'affichage en déduit : lien Drive, code du type et numéro
     d'étude (ADM-01), lus sur les relations chargées avec la liste ; statuts atteignables
-    depuis le sien (DATA-03), pour ne proposer que des transitions admissibles.
+    depuis le sien (DATA-03), pour ne proposer que des transitions admissibles ; lien du PDF
+    exporté quand il y en a un, et **origine** — seul un document généré s'exporte (GEN-05) et
+    se fait remplacer par une régénération (GEN-06).
     """
     return DocumentGestionOut(
         id=document.id,
@@ -125,9 +137,12 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
         nom_fichier=document.nom_fichier,
         statut=document.statut,  # type: ignore[arg-type]
         hubspot_contact_id=document.hubspot_contact_id,
+        origine=document.origine,  # type: ignore[arg-type]
         created_at=document.created_at,
         updated_at=document.updated_at,
         lien_drive=lien_drive(document.drive_file_id),
+        pdf_drive_file_id=document.pdf_drive_file_id,
+        lien_pdf=lien_pdf(document),
         type_code=document.type_document.code,
         etude_numero=document.etude.numero,
         transitions_possibles=list(statuts_document.transitions_possibles(document.statut)),
@@ -463,7 +478,7 @@ async def importer(
     # Après la resynchronisation : un intervenant que HubSpot vient d'associer à la
     # transaction est alors dans le JSON, et son document passe du premier coup.
     intervenant = await run_in_threadpool(
-        _verifier_intervenant,
+        verifier_intervenant,
         db,
         etude=etude,
         type_document=type_document,
@@ -505,7 +520,7 @@ async def importer(
     )
 
 
-def _verifier_intervenant(
+def verifier_intervenant(
     db: Session,
     *,
     etude: Etude,
@@ -513,6 +528,11 @@ def _verifier_intervenant(
     hubspot_contact_id: str | None,
 ) -> str | None:
     """Invariant de MET-16, tenu avant tout dépôt sur le Drive.
+
+    **Partagé par l'import (ADM-02) et la génération (GEN-03)** : les deux rattachent un
+    document à une étude, et un RM généré sans intervenant serait aussi mal formé qu'un RM
+    importé sans intervenant. Un second contrôle dans `services/generation.py` aurait fini par
+    diverger de celui-ci.
 
     Trois refus, chacun `422` sur le champ `hubspot_contact_id` pour que l'écran le signale :
 
@@ -650,6 +670,7 @@ def _referencer(
         nom_fichier=fichier.nom or nom,
         statut=statut,
         hubspot_contact_id=hubspot_contact_id,
+        origine=ORIGINE_DOCUMENT_IMPORTE,
     )
     db.add(document)
     try:

@@ -29,6 +29,7 @@ from app.core.constants import (
     INCOHERENCE_TRANSACTION_INTROUVABLE,
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
+from app.core.typographie import montant_francais
 from app.schemas.incoherence import LigneComparaison
 
 #: Côté sur lequel la donnée n'existe pas (ETIC Docs ne stocke pas le nom de la transaction).
@@ -68,9 +69,16 @@ def _nombre(valeur: object) -> str | None:
 
 
 def _montant(valeur: object) -> str | None:
+    """Montant en euros lisible, dans la forme exacte des documents générés.
+
+    La forme vient de `core/typographie.py` : un prix comparé à HubSpot dans un écran
+    d'incohérence s'écrit comme dans la convention qui l'engage, à l'octet près. Le rendu
+    des nombres nus, lui, reste propre à ce module (`_nombre`) : un écran écrit `4` là où un
+    document écrit `4,00`.
+    """
     if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
         return None
-    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",") + " €"
+    return montant_francais(valeur)
 
 
 def _date(valeur: object) -> str | None:

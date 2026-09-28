@@ -1,4 +1,4 @@
-"""Contrat consommé par la carte HubSpot — garde-fou d'alignement (HUB-01 à HUB-06).
+"""Contrat consommé par la carte HubSpot — garde-fou d'alignement (HUB-01 à HUB-10).
 
 **Pourquoi ce fichier existe.** La carte est compilée séparément du backend et ne peut pas
 dériver ses types de l'OpenAPI comme le fait l'admin web (`ARCHITECTURE.md` §8) : elle en tient
@@ -51,7 +51,7 @@ from urllib.parse import urlparse
 import pytest
 from fastapi import FastAPI
 
-from app.core import errors
+from app.core import constants, errors
 from app.integrations import base as integrations_base
 
 #: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
@@ -121,6 +121,8 @@ class TypesCarte:
     interfaces: dict[str, list[ChampTs]] = field(default_factory=dict)
     alias: dict[str, str] = field(default_factory=dict)
     constantes: dict[str, str] = field(default_factory=dict)
+    #: Codes de famille du référentiel, recopiés par la carte (`FAMILLE_*`).
+    familles: dict[str, str] = field(default_factory=dict)
 
 
 def _champs(corps: str) -> list[ChampTs]:
@@ -141,6 +143,10 @@ def lire_types() -> TypesCarte:
         types.alias[trouve[1]] = " ".join(trouve[2].split())
     for trouve in re.finditer(r"export const (CODE_\w+)\s*=\s*'([^']+)'", source):
         types.constantes[trouve[1]] = trouve[2]
+    # Relevées à part des codes d'erreur : `constantes` est confrontée aux `CODE_*` du backend,
+    # où une famille n'a rien à faire.
+    for trouve in re.finditer(r"export const (FAMILLE_\w+)\s*=\s*'([^']+)'", source):
+        types.familles[trouve[1]] = trouve[2]
     return types
 
 
@@ -401,6 +407,10 @@ def test_chaque_route_de_carte_servie_est_appelee_par_la_carte(openapi, appels) 
 
     `GET /carte/documents` l'a été : gardée en « repli » d'une carte antérieure alors que carte
     et backend sont toujours déployés dans leur dernière version.
+
+    Aucune tolérance : les quatre routes de génération (HUB-08 à HUB-10) ont été servies un temps
+    avant leurs écrans, sous une liste d'exception à échéance ; elle a disparu avec eux. Une route
+    de carte se livre désormais avec l'écran qui l'appelle.
     """
     prefixe = urlparse(_base_api_carte()).path.rstrip("/")
     servies = {
@@ -409,7 +419,8 @@ def test_chaque_route_de_carte_servie_est_appelee_par_la_carte(openapi, appels) 
         if chemin.startswith(prefixe + "/")
         for methode in operations
     }
-    appelees = {(prefixe + appel.chemin, appel.methode) for appel in appels}
+    par_la_carte = {(appel.chemin, appel.methode) for appel in appels}
+    appelees = {(prefixe + chemin, methode) for chemin, methode in par_la_carte}
     assert servies == appelees, (
         f"servies sans appel : {sorted(servies - appelees)} ; "
         f"appelées sans route : {sorted(appelees - servies)}"
@@ -525,6 +536,26 @@ def _codes_de_la_carte(types_carte: TypesCarte) -> tuple[set[str], set[str]]:
             assert nom in valeur, f"erreurs.tsx : {nom} n'est pas une constante de types.ts"
             replis.add(valeur[nom])
     return traites, replis
+
+
+def test_les_familles_de_la_carte_sont_celles_du_referentiel(types_carte) -> None:
+    """`famille` est servi en `string` : rien ne compile en erreur si un code est renommé.
+
+    La carte recopie les codes de famille pour décider **quelle section propose quel type**
+    (`FAMILLES_DOCUMENT_ETUDE`, HUB-08 / HUB-09). Une famille renommée d'un seul côté ferait
+    silencieusement disparaître un type de la section « Documents d'étude » — sans erreur, sans
+    trou visible. D'où les deux vérifications : le code existe dans le référentiel, et il est
+    bien celui que le backend donne à la constante du même nom (un `FAMILLE_CONTRACTUEL`
+    valant `'commercial'` passerait la première).
+    """
+    assert types_carte.familles, "aucune constante FAMILLE_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.familles.items()):
+        assert valeur in constants.FAMILLES_DOCUMENT, (
+            f"types.ts : {nom} = {valeur!r} n'est pas une famille du référentiel "
+            f"({sorted(constants.FAMILLES_DOCUMENT)})"
+        )
+        attendu = getattr(constants, nom, None)
+        assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
 
 
 def test_les_codes_d_erreur_de_la_carte_existent_cote_backend(types_carte) -> None:

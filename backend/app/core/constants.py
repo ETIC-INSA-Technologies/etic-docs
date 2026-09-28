@@ -178,6 +178,57 @@ FAMILLES_DOCUMENT: Final[tuple[str, ...]] = (
     FAMILLE_AUTRE,
 )
 
+# Origine d'un document (GEN-03, GEN-06) — miroir du `CHECK` de `documents.origine`. Deux
+# valeurs, et deux usages : GEN-06 ne remplace un brouillon que si ETIC Docs l'a **produit** (un
+# fichier depose par un membre ne part pas a la corbeille parce qu'on regenere son type), et
+# GEN-05 n'exporte en PDF qu'un document natif Google, donc genere.
+ORIGINE_DOCUMENT_IMPORTE: Final[str] = "importe"
+ORIGINE_DOCUMENT_GENERE: Final[str] = "genere"
+ORIGINES_DOCUMENT: Final[tuple[str, ...]] = (
+    ORIGINE_DOCUMENT_IMPORTE,
+    ORIGINE_DOCUMENT_GENERE,
+)
+
+# Seuils de retribution (GEN-08, cahier §5.5), en pourcentage du prix du JEH facture au client.
+# Un taux **hors** de cet intervalle est **inhabituel** : l'interface avertit, le backend
+# accepte et journalise. Ce ne sont pas des bornes de validation — un taux refuse serait un
+# blocage, que le cahier ecarte explicitement.
+TAUX_RETRIBUTION_USUEL_MIN_POURCENT: Final[int] = 50
+TAUX_RETRIBUTION_USUEL_MAX_POURCENT: Final[int] = 60
+
+# Formats de rendu d'une balise de template (GEN-02, cahier §8.3) — miroir du `CHECK` de
+# `balises.format`. Quatre formats, ceux du cahier : `texte` (chaine telle quelle), `montant`
+# (euros), `date` (date en francais), `liste` (une ligne par element). Le format decide de la
+# **presentation** dans un document contractuel ; il ne choisit pas la donnee, c'est la source
+# qui la designe.
+FORMAT_BALISE_TEXTE: Final[str] = "texte"
+FORMAT_BALISE_MONTANT: Final[str] = "montant"
+FORMAT_BALISE_DATE: Final[str] = "date"
+FORMAT_BALISE_LISTE: Final[str] = "liste"
+FORMATS_BALISE: Final[tuple[str, ...]] = (
+    FORMAT_BALISE_TEXTE,
+    FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_DATE,
+    FORMAT_BALISE_LISTE,
+)
+
+# Provenance d'une donnee du contexte de generation (GEN-02, GEN-04) : c'est elle qui dit a
+# l'utilisateur **ou corriger** une donnee manquante. `configuration` designe le referentiel des
+# types de documents lui-meme (balise sans source, source devenue inconnue), les quatre autres
+# designent une source de donnees.
+ORIGINE_DONNEE_HUBSPOT: Final[str] = "hubspot"
+ORIGINE_DONNEE_PHASAGE: Final[str] = "phasage"
+ORIGINE_DONNEE_RETRIBUTION: Final[str] = "retribution"
+ORIGINE_DONNEE_ANNUAIRE: Final[str] = "annuaire"
+ORIGINE_DONNEE_CONFIGURATION: Final[str] = "configuration"
+ORIGINES_DONNEE: Final[tuple[str, ...]] = (
+    ORIGINE_DONNEE_HUBSPOT,
+    ORIGINE_DONNEE_PHASAGE,
+    ORIGINE_DONNEE_RETRIBUTION,
+    ORIGINE_DONNEE_ANNUAIRE,
+    ORIGINE_DONNEE_CONFIGURATION,
+)
+
 # Cles de role **metier** (MET-03). La base ne stocke jamais les noms internes des libelles
 # d'association HubSpot (`signataire_decideur`, ...) : la traduction passe exclusivement par le
 # module de mapping unique `services/roles_hubspot.py` (DATABASE.md §2).

@@ -8,13 +8,15 @@ métadonnées et le **JSON d'étude**.
 
 ---
 
-## ⚠ État du dépôt — Lot 1 livré, à recetter ; Lot 2 cadré, à implémenter
+## ⚠ État du dépôt — Lots 1 et 2 livrés, à recetter
 
-`ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) est livré. Le Lot 2 — documents d'étude et
-documents intervenants, leur génération, analyse du phasage technique par Claude — est cadré par
-`CAHIER_DES_CHARGES.md` §3.2 et reste **à implémenter**. Le Lot 3 — signature LiveConsent,
-trésorerie, automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que
-les contraintes d'extensibilité (§3.4). État du Lot 1 en résumé :
+`ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) et le Lot 2 — documents d'étude et documents
+intervenants, leur génération, analyse du phasage technique par Claude — sont **livrés** ; leurs
+recettes de bout en bout (`CAHIER_DES_CHARGES.md` §13.2 et §13.4) restent à jouer sur le portail
+HubSpot, le Drive et l'API Anthropic réels. **`AUDIT_LOT2.md` en est la fiche de passage** : ce
+qu'il faut activer avant de commencer, les onze étapes et ce qu'on doit voir à chacune. Le Lot 3 — signature LiveConsent, trésorerie,
+automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que les
+contraintes d'extensibilité (§3.4). État en résumé :
 
 | Ce qui est **réel et testé** | Ce qui **reste** |
 |---|---|
@@ -23,23 +25,28 @@ les contraintes d'extensibilité (§3.4). État du Lot 1 en résumé :
 | Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Le **compte rendu du test de restauration** (DEP-03), qui demande un dump réel |
 | Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | La vérification des droits du journal d'audit **sur ETIC Data même** (`\dp evenements_audit`) : la CI l'exerce sur une base jetable provisionnée à l'identique, pas sur la production |
 | Création d'une étude CE / CC / BC depuis la carte ou l'admin, incohérences étude ↔ transaction (§5.1.1) ; identifiant d'étude (MET-13/14/15), rôles HubSpot (MET-03), statuts (DATA-03), audit (NFR-04) | |
-| Schéma du JSON d'étude (MET-06/07/11), paramètres (ADM-04), export (MET-12) | |
+| Schéma du JSON d'étude en version 2 (MET-06/07/11), paramètres dont la clé Claude chiffrée en écriture seule (ADM-04, NFR-02), export (MET-12) | |
+| Édition libre du JSON avec contrôle d'incohérence à la confirmation (MET-17), synchronisation à l'action (MET-10), anti-rejeu des requêtes signées (NFR-09) | |
+| Analyse du phasage technique par Claude : dépôt par lien à usage unique (AUTH-09), extraction déclarant ses manques (PHA-02), états persistés (PHA-03), cohérence bloquante (PHA-04), trois issues (PHA-05), aperçu et application (PHA-06) | Les **essais sur l'API Anthropic réelle** : compatibilité de la réflexion adaptative avec la sortie structurée, plafond de sortie, et la règle de rapprochement des noms sur de vrais phasages |
+| Génération : copie du template, remplacement des balises, export PDF (GEN-03/05), refus listant les données manquantes (GEN-04), régénération (GEN-06), contexte intervenant jamais persisté (GEN-07), rétribution (GEN-08) | L'**activation des API Google Docs et Slides** dans le projet Cloud : sans elle, `403 accessNotConfigured` remonté comme une panne du Drive |
+| Documents intervenants (MET-16, MET-18), douze types et leurs rôles destinataires (MET-04/05), templates choisis dans le Drive (ADM-03) | Deux générations **simultanées** du même document créeraient deux brouillons : course non fermée, limite connue |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
 donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
 grep-able `TODO(Lot 2|3 — <exigence>, §<section>)` :
 
 ```bash
-grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/
+grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/   # les deux lots livrés : sans réponse
 grep -rn "TODO(Lot 3" backend/ frontend/ hubspot-card/
 ```
 
-**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18). Celles
-qui touchent du code déjà livré en fixent l'évolution au Lot 2 : statut choisi obligatoirement à
-l'import (§15.3, ADM-02), montants par défaut de frais de gestion et d'éco-participation dans les
-paramètres (§15.8 amendée le 2026-09-23, ADM-04), JSON d'étude sans
-saisie, alimenté par HubSpot et par le phasage technique (§15.5, §5.4). La carte bloquée sans compte
-ETIC Members (§15.4) est déjà le comportement livré.
+**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18), et
+celles qui fixaient l'évolution du code livré au Lot 1 sont désormais appliquées : statut choisi
+obligatoirement à l'import (§15.3, ADM-02), montants par défaut de frais de gestion et
+d'éco-participation dans les paramètres (§15.8 amendée le 2026-09-23 : ce sont des **montants**
+négociés au cas par cas, jamais des taux), JSON d'étude sans saisie, alimenté par HubSpot et par le
+phasage technique (§15.5, §5.4). La carte bloquée sans compte ETIC Members (§15.4) est le
+comportement livré.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
 `INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
@@ -296,15 +303,21 @@ cd frontend && npm test && npx oxlint && npx tsc -b
 
 Aucun test ne sort sur le réseau : les appels externes sont mockés avec `respx`.
 
-Contrôles de la CI, à rejouer localement avant de pousser :
+Contrôles de la CI, à rejouer localement avant de pousser — une commande, une ligne par étape :
 
 ```bash
-ruff check backend && ruff format --check backend
-cd backend && pytest -n auto
-cd frontend && npm run gen:api && git diff --exit-code
-cd frontend && npx oxlint && npm test && npm run build
-pip-audit --strict && (cd frontend && npm audit --audit-level=high)
+scripts/verifier.sh                 # tout : backend, contrat, admin, carte, migrations
+scripts/verifier.sh backend carte   # seulement ces cibles ; --corriger applique ruff et prettier
 ```
+
+Chaque étape reprend la commande du job correspondant de `ci.yml` (le cycle PostgreSQL des
+migrations passe par Docker : `scripts/tester-migration.sh`). Une étape dont les fichiers n'ont pas
+changé depuis son dernier succès n'est pas relancée (`--force` pour l'exiger) ; un échec laisse son
+journal complet dans `.git/verifier/`. Restent propres à la CI : `pip-audit` / `npm audit` et la
+construction des images Docker.
+
+Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` relie le venv et les
+`node_modules` du checkout principal plutôt que de tout réinstaller.
 
 **La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
 qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :

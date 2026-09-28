@@ -10,7 +10,9 @@ interface ErreurChamp {
   type: string | null;
 }
 
-function texte(valeur: unknown): string | null {
+/** Une chaîne non vide d'un détail d'erreur, ou `null` : les détails d'une `ApiError` sont
+ *  du JSON libre, et un champ absent, vide ou d'un autre type ne s'affiche pas. */
+export function texte(valeur: unknown): string | null {
   return typeof valeur === "string" && valeur.trim() !== "" ? valeur : null;
 }
 

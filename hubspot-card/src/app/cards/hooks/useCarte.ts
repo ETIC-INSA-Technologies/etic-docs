@@ -14,6 +14,7 @@ import {
   chargerContexte,
   corriger,
   creerEtude,
+  exporterPdf,
   normaliserErreur,
   resynchroniser,
 } from '../api/client.ts';
@@ -24,6 +25,7 @@ import {
   type DocumentCarte,
   type Incoherence,
   type IntervenantCarte,
+  type TypeGenerable,
 } from '../api/types.ts';
 import { PERMISSION_WRITE } from '../config.ts';
 
@@ -43,6 +45,11 @@ export interface EtatCarte {
   documentsTronques: { affiches: number; total: number } | null;
   /** HUB-03 — intervenants de l'etude, avec leurs JEH et leurs documents (MET-16). */
   intervenants: IntervenantCarte[];
+  /**
+   * HUB-08, HUB-09 — types de documents generables (actifs, dotes d'un template), servis avec le
+   * contexte. Leur `famille` decide de la section qui les propose. Vide sans etude.
+   */
+  typesGenerables: TypeGenerable[];
   erreur: ErreurApi | null;
   /** Vrai pendant l'exécution de « Rafraîchir la synchro » (HUB-04). */
   resynchronisationEnCours: boolean;
@@ -63,6 +70,13 @@ export interface EtatCarte {
   correctionEnCours: boolean;
   /** Échec de la dernière correction, affiché sous le bandeau d'incohérence. */
   erreurCorrection: ErreurApi | null;
+  /**
+   * HUB-10 — identifiant du document dont l'export PDF est en cours, pour n'animer que **son**
+   * bouton : plusieurs documents sont affichés côte à côte. `null` quand aucun export ne tourne.
+   */
+  exportPdfEnCours: number | null;
+  /** Échec du dernier export PDF, signalé sans effacer les listes déjà affichées (NFR-06). */
+  erreurExportPdf: ErreurApi | null;
   /**
    * AUTH-06 — le compte lié détient `eticdocs.write`. Purement cosmétique : le serveur fait
    * autorité et répond 403 de toute façon. **Défaut fermé** : permissions inconnues ⇒ faux.
@@ -90,7 +104,15 @@ export interface EtatCarte {
    * donc les JEH de HUB-03) doit rafraîchir ce qui est affiché, pas le faire disparaître.
    */
   rafraichirContexte: () => void;
+  /**
+   * Applique le contexte rendu par une écriture menée ailleurs dans la carte — la génération d'un
+   * document (HUB-08, HUB-09) rend le contexte complet, comme les écritures d'ici. Aucune relecture
+   * : l'état rendu est celui d'après l'écriture.
+   */
+  appliquerContexte: (contexte: ContexteCarte) => void;
   lancerResynchronisation: () => void;
+  /** HUB-10 — exporte un document généré en PDF (GEN-05) ; le contexte rendu porte le lien. */
+  lancerExportPdf: (documentId: number) => void;
   lancerCreation: () => void;
   lancerCorrection: () => void;
   finaliserLiaison: () => void;
@@ -108,6 +130,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
   const [correctionEnCours, setCorrectionEnCours] = useState(false);
   const [erreurCorrection, setErreurCorrection] = useState<ErreurApi | null>(
+    null,
+  );
+  const [exportPdfEnCours, setExportPdfEnCours] = useState<number | null>(null);
+  const [erreurExportPdf, setErreurExportPdf] = useState<ErreurApi | null>(
     null,
   );
 
@@ -236,6 +262,31 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   }, [hubspotDealId]);
 
   /**
+   * HUB-10 — export PDF d'un document généré (GEN-05). La réponse est le contexte relu après
+   * écriture : le lien du PDF y est, à côté du document.
+   *
+   * Un refus n'efface rien (NFR-06) : il est signalé au-dessus des sections, comme celui d'une
+   * resynchronisation. Le serveur refuse l'export d'un document qu'ETIC Docs n'a pas produit —
+   * la carte ne propose l'action que sur un document `genere`, mais c'est lui qui fait autorité.
+   */
+  const lancerExportPdf = useCallback(
+    (documentId: number) => {
+      void (async () => {
+        setExportPdfEnCours(documentId);
+        setErreurExportPdf(null);
+        try {
+          setContexte(await exporterPdf(hubspotDealId, documentId));
+        } catch (cause) {
+          setErreurExportPdf(normaliserErreur(cause));
+        } finally {
+          setExportPdfEnCours(null);
+        }
+      })();
+    },
+    [hubspotDealId],
+  );
+
+  /**
    * Appelée quand l'utilisateur déclare revenir du SSO (AUTH-05).
    *
    * Rien ici ne suppose que le liage a abouti : l'onglet SSO ne rend pas la main à l'extension,
@@ -258,6 +309,16 @@ export function useCarte(hubspotDealId: string): EtatCarte {
    * (MET-16). Aucun ⇒ section vide explicite, pas d'erreur.
    */
   const intervenants = useMemo(() => contexte?.intervenants ?? [], [contexte]);
+
+  /**
+   * HUB-08, HUB-09 — types générables servis avec le contexte : la carte n'a pas accès au
+   * référentiel des types (ADM-03). Vide sans étude, ou tant qu'aucun type actif ne porte de
+   * template — les sections ne proposent alors aucune création.
+   */
+  const typesGenerables = useMemo(
+    () => contexte?.types_generables ?? [],
+    [contexte],
+  );
 
   /**
    * HUB-01 = commerciaux + contractuels + autres, HUB-02 = trésorerie, HUB-03 = les documents
@@ -298,6 +359,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     documentsTresorerie: documents.tresorerie,
     documentsTronques: documents.tronques,
     intervenants,
+    typesGenerables,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
@@ -307,6 +369,8 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     correction,
     correctionEnCours,
     erreurCorrection,
+    exportPdfEnCours,
+    erreurExportPdf,
     peutEcrire,
     ecritureOuverte: peutEcrire && incoherences.length === 0,
     liageRequis,
@@ -315,7 +379,9 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     urlLiage: liageRequis && typeof urlLiage === 'string' ? urlLiage : null,
     recharger,
     rafraichirContexte: relancerChargement,
+    appliquerContexte: setContexte,
     lancerResynchronisation,
+    lancerExportPdf,
     lancerCreation,
     lancerCorrection,
     finaliserLiaison,
