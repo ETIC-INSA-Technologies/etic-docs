@@ -20,7 +20,7 @@ import {
   TableRow,
   Text,
 } from '@hubspot/ui-extensions';
-import type { EmptyStateProps } from '@hubspot/ui-extensions';
+import type { IllustrationProps } from '@hubspot/ui-extensions';
 
 import type { DocumentCarte } from '../api/types.ts';
 import { varianteStatut } from '../format.ts';
@@ -33,7 +33,7 @@ interface ProprietesListeDocuments {
   messageVide: string;
   /** Illustration de l'état vide, prise dans le catalogue du SDK HubSpot. Chaque section
    *  choisit la sienne pour que l'état vide évoque son contenu (contrats, factures…). */
-  imageVide: NonNullable<EmptyStateProps['imageName']>;
+  imageVide: IllustrationProps['name'];
   /**
    * HUB-10 — export PDF d'un document généré (GEN-05). Omis par une section qui n'a rien à
    * exporter (la trésorerie, dont les factures viennent de Pennylane) ou par un utilisateur qui ne

@@ -11,7 +11,13 @@
  * une incohérence ouverte — deux situations qui n'appellent pas la même démarche.
  */
 
-import { EmptyState, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
+import {
+  Flex,
+  Heading,
+  Illustration,
+  LoadingButton,
+  Text,
+} from '@hubspot/ui-extensions';
 import type { ReactNode } from 'react';
 
 import type { ErreurApi } from '../api/client.ts';
@@ -44,38 +50,43 @@ export function EtatSansEtude({
     <Flex direction="column" gap="small">
       {children}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
-      {/* Illustration réduite et rangée à côté du texte : à la largeur par défaut du SDK
-          (250 px), elle repousserait le bouton de création hors de la partie visible de la
-          carte. */}
-      <EmptyState
-        title="Aucune étude ETIC Docs"
-        layout="horizontal"
-        imageName="deals"
-        imageWidth={112}
+      {/* Illustration posée à droite du texte et réduite à une vignette : le composant
+          `EmptyState` du SDK ignore sa prop `imageWidth` et empilait une image de 250 px sous
+          le bouton de création, qui sortait alors de la partie visible de la carte. */}
+      <Flex
+        direction="row"
+        justify="between"
+        align="start"
+        gap="medium"
+        wrap="nowrap"
       >
-        <Text>
-          Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
-        </Text>
-        {ecritureOuverte ? (
-          <LoadingButton
-            variant="primary"
-            loading={creationEnCours}
-            onClick={onCreer}
-          >
-            Créer l’étude
-          </LoadingButton>
-        ) : peutEcrire ? (
-          <Text variant="microcopy">
-            {correctionProposee
-              ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
-              : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
+        <Flex direction="column" gap="small">
+          <Heading>Aucune étude ETIC Docs</Heading>
+          <Text>
+            Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
           </Text>
-        ) : (
-          <Text variant="microcopy">
-            La création d’une étude est réservée aux gestionnaires ETIC Docs.
-          </Text>
-        )}
-      </EmptyState>
+          {ecritureOuverte ? (
+            <LoadingButton
+              variant="primary"
+              loading={creationEnCours}
+              onClick={onCreer}
+            >
+              Créer l’étude
+            </LoadingButton>
+          ) : peutEcrire ? (
+            <Text variant="microcopy">
+              {correctionProposee
+                ? 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : appliquez la correction proposée, ou corrigez la transaction dans HubSpot puis rechargez la carte.'
+                : 'La création est suspendue tant que l’incohérence signalée ci-dessus n’est pas levée : corrigez la transaction dans HubSpot, puis rechargez la carte.'}
+            </Text>
+          ) : (
+            <Text variant="microcopy">
+              La création d’une étude est réservée aux gestionnaires ETIC Docs.
+            </Text>
+          )}
+        </Flex>
+        <Illustration name="deals" alt="" width={88} />
+      </Flex>
     </Flex>
   );
 }
