@@ -588,7 +588,7 @@ async def phasage_completer(
     )
     await run_in_threadpool(db.commit)
     await run_in_threadpool(db.refresh, ligne)
-    taches.add_task(analyse_phasage.traiter, ligne.id, contexte=donnees.contexte)
+    taches.add_task(analyse_phasage.traiter, ligne.id)
     return await run_in_threadpool(analyse_carte_out, ligne)
 
 

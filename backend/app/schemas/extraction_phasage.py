@@ -276,13 +276,34 @@ class ElementClientExtrait(LivrableExtrait):
     """
 
 
+def _manques_en_dernier(schema: dict[str, Any], modele: type[BaseModel]) -> None:
+    """Retire la docstring (`_sans_docstring`) et place `manques` en **dernière** propriété.
+
+    Pydantic met les champs hérités en tête, et la sortie structurée suit l'ordre des
+    `properties` : sans ce hook, le modèle écrirait la liste des manques — chemins indexés
+    `phases[i]` compris — avant la synthèse et les phases, c'est-à-dire avant d'avoir écrit ce
+    qui est présent. Il les énumère ici une fois la fiche écrite. Seul l'ordre change : ni
+    champ, ni contrainte, ni validation.
+    """
+    _sans_docstring(schema, modele)
+    proprietes = schema.get("properties", {})
+    if "manques" in proprietes:
+        proprietes["manques"] = proprietes.pop("manques")
+    requis = schema.get("required", [])
+    if "manques" in requis:
+        requis.remove("manques")
+        requis.append("manques")
+
+
 class ExtractionPhasage(ResultatExtraction):
     """Résultat complet d'une analyse de phasage technique (PHA-02).
 
     Tous les blocs sont obligatoires : une analyse répond sur la synthèse, les phases, les
     livrables et les éléments à fournir par le client — quitte à répondre « liste vide » et à
-    dire pourquoi dans `manques`.
+    dire pourquoi dans `manques`, que le schéma place en dernier (`_manques_en_dernier`).
     """
+
+    model_config = ConfigDict(json_schema_extra=_manques_en_dernier)
 
     synthese: SyntheseExtraite
     phases: list[PhaseExtraite]
