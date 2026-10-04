@@ -813,6 +813,16 @@ export interface paths {
          *     `422 validation_error` sur le champ `confirmation` (`details.errors[0].type` vaut
          *     `confirmation_requise`), émis avant toute lecture de HubSpot et toute écriture. Ce
          *     qu'annonce la confirmation vient de `POST /etudes/{id}/json/simulation`.
+         *
+         *     `updated_at_lu` est le verrou optimiste : le `updated_at` lu par `GET /etudes/{id}/json`,
+         *     renvoyé tel quel. Le JSON écrit depuis par une autre voie (resynchronisation, phasage,
+         *     rétribution, autre édition) : `409 conflict`, `details.raison = json_modifie_entre_temps`,
+         *     rien n'est écrit. Absent alors que l'étude a un JSON : `422` sur `updated_at_lu` (type
+         *     `version_lue_requise`).
+         *
+         *     Une correction d'un bloc dont HubSpot fait foi (`transaction`, `dates`, `personnes`) est
+         *     remplacée par la resynchronisation qui précède toute génération (MET-10) : elle n'atteint
+         *     jamais un document généré.
          */
         put: operations["remplacer_json_api_v1_etudes__etude_id__json_put"];
         post?: never;
@@ -2196,6 +2206,8 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Updated At Lu */
+            updated_at_lu?: string | null;
         };
         /**
          * EtudeJsonIn
@@ -2209,12 +2221,23 @@ export interface components {
          *
          *     Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06), et
          *     l'identité de l'étude est réécrite par le serveur (MET-13).
+         *
+         *     `updated_at_lu` est le **verrou optimiste** de l'édition : le `updated_at` de
+         *     `GET /etudes/{id}/json` sur lequel la saisie a été faite, renvoyé tel quel. Si le JSON a été
+         *     écrit depuis (resynchronisation, application d'un phasage, confirmation de rétribution,
+         *     autre édition), la réponse est `409 conflict` avec `details.raison` à
+         *     `json_modifie_entre_temps`, et rien n'est écrit : l'enregistrement remplace tout le payload,
+         *     il effacerait sinon ce qui vient d'être écrit. `null` (ou absent) n'est admis que pour une
+         *     étude qui n'a pas encore de JSON ; dès qu'elle en a un, il est refusé en `422` sur le champ
+         *     `updated_at_lu` (type `version_lue_requise`).
          */
         EtudeJsonIn: {
             /** Payload */
             payload: {
                 [key: string]: unknown;
             };
+            /** Updated At Lu */
+            updated_at_lu?: string | null;
         };
         /**
          * EtudeJsonOut
@@ -3617,6 +3640,10 @@ export interface components {
          *     `code` est absent : le changer romprait les références des documents déjà classés.
          *     `actif=False` est la **désactivation logique** — jamais de suppression d'un type
          *     référencé (`DATABASE.md` §4.3).
+         *
+         *     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
+         *     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
+         *     colonne ne l'accepte pas.
          */
         TypeDocumentMajIn: {
             /** Actif */

@@ -263,20 +263,20 @@ def test_auth09_le_lien_porte_le_jeton_dans_le_fragment(
 
 def test_pha01_le_corps_du_depot_est_plafonne_a_la_mesure_du_phasage(client) -> None:
     """Audit S5 : 20 Mo de fichier et la marge du multipart, pas les 25 Mo de l'import."""
+    from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
     from app.main import MARGE_MULTIPART_OCTETS
-    from app.services.analyse_phasage import TAILLE_MAX_PHASAGE_OCTETS
 
     reponse = client.post(
         CHEMIN_DEPOT,
         content=b"",
         headers={
-            "Content-Length": str(TAILLE_MAX_PHASAGE_OCTETS + MARGE_MULTIPART_OCTETS + 1),
+            "Content-Length": str(TAILLE_MAX_PDF_OCTETS + MARGE_MULTIPART_OCTETS + 1),
             "Content-Type": "multipart/form-data; boundary=x",
         },
     )
 
     assert reponse.status_code == 413
-    assert erreur(reponse)["details"]["taille_max_octets"] == TAILLE_MAX_PHASAGE_OCTETS
+    assert erreur(reponse)["details"]["taille_max_octets"] == TAILLE_MAX_PDF_OCTETS
     assert "20 Mo" in erreur(reponse)["message"]
 
 

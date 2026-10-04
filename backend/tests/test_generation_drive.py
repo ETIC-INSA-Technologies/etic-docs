@@ -29,6 +29,7 @@ from app.integrations.drive import (
     MIME_PRESENTATION,
     SCOPES_DRIVE,
     SOUS_DOSSIER_ETUDES,
+    DriveClient,
 )
 from tests.faux_drive import erreur_http
 

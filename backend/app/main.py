@@ -38,6 +38,7 @@ from app.integrations.base import (
     fermer_clients_partages,
     traduire_en_app_error,
 )
+from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.schemas.common import HealthOut
 from app.services import analyse_phasage
 
@@ -73,8 +74,8 @@ MARGE_MULTIPART_OCTETS: Final[int] = 1024 * 1024
 # jamais reconnu ici et retomberait au plafond du JSON.
 ROUTES_IMPORT: Final[dict[tuple[str, str], int]] = {
     ("POST", "/api/v1/documents"): TAILLE_MAX_IMPORT_OCTETS,
-    ("POST", "/api/v1/phasage"): analyse_phasage.TAILLE_MAX_PHASAGE_OCTETS,
-    ("POST", "/api/v1/phasage/depot"): analyse_phasage.TAILLE_MAX_PHASAGE_OCTETS,
+    ("POST", "/api/v1/phasage"): TAILLE_MAX_PDF_OCTETS,
+    ("POST", "/api/v1/phasage/depot"): TAILLE_MAX_PDF_OCTETS,
 }
 
 # HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie pas cet en-tete (constate en
