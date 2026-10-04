@@ -7,10 +7,14 @@
 # minutes et ~1 Go par worktree), ce script les relie par lien symbolique à ceux du
 # checkout principal. Sans effet dans le checkout principal ; idempotent ailleurs.
 #
-# Limite assumée : un lien partage les dépendances avec main. Une branche qui change
-# un lockfile doit remplacer le lien par une vraie installation (le script le signale) :
-#   rm frontend/node_modules && (cd frontend && npm ci)
+# Un lien partage les dépendances avec main : on n'installe jamais rien à travers lui (un
+# `pip install` ou un `npm install` dans le worktree écrirait dans les dépendances de main).
+# À chaque exécution, les déclarations de dépendances du worktree sont comparées à celles de
+# main (`[project]` de backend/pyproject.toml, les deux package-lock.json) : une divergence
+# rend la vérification impossible avec les dépendances partagées, et le script échoue.
+# `scripts/verifier.sh` l'appelle à chaque démarrage.
 #
+# Code de sortie : 0 si tout est relié et conforme, 1 sinon.
 # Usage : scripts/preparer-worktree.sh [--silencieux]
 set -euo pipefail
 
@@ -34,22 +38,54 @@ declare -A dependances=(
   ["hubspot-card/src/app/cards/node_modules"]="hubspot-card/src/app/cards/package-lock.json"
 )
 
+# Ce qui, dans un fichier de dépendances, détermine ce qui est installé. Pour pyproject.toml,
+# seule la table `[project]` (dépendances, extras, version de Python) compte : une règle ruff
+# ou pytest modifiée dans le worktree ne change pas le venv.
+declarations() {
+  local fichier=$1
+  if [[ "$fichier" == *pyproject.toml ]]; then
+    "$principal/backend/.venv/bin/python" - "$fichier" << 'EOF'
+import json, sys, tomllib
+
+projet = tomllib.load(open(sys.argv[1], "rb")).get("project", {})
+cles = ("requires-python", "dependencies", "optional-dependencies")
+print(json.dumps({cle: projet.get(cle) for cle in cles}, sort_keys=True))
+EOF
+  else
+    cat "$fichier"
+  fi
+}
+
+code=0
 for chemin in "${!dependances[@]}"; do
   cible="$racine/$chemin"
   source="$principal/$chemin"
   verrou="${dependances[$chemin]}"
-  if [[ -e "$cible" || -L "$cible" ]]; then
+  if [[ -L "$cible" && ! -e "$cible" ]]; then
+    echo "✘ $chemin : lien cassé (cible absente : $(readlink "$cible"))" >&2
+    code=1
+    continue
+  elif [[ -e "$cible" ]]; then
     dire "✔ $chemin déjà présent"
   elif [[ -d "$source" ]]; then
-    ln -s "$source" "$cible"
+    if ! ln -s "$source" "$cible"; then
+      echo "✘ $chemin : lien vers $source impossible à créer" >&2
+      code=1
+      continue
+    fi
     dire "✔ $chemin → lien vers le checkout principal"
   else
-    echo "✘ $chemin absent du checkout principal : l'installer d'abord dans $principal" >&2
+    echo "✘ $chemin absent du checkout principal : à installer d'abord dans $principal" >&2
+    code=1
     continue
   fi
-  if [[ -L "$cible" ]] && ! cmp -s "$racine/$verrou" "$principal/$verrou"; then
-    echo "⚠ $verrou diffère de celui de main : $chemin est partagé avec main." >&2
-    echo "  Remplacer le lien par une installation propre avant de tester :" >&2
-    echo "  rm $chemin puis réinstaller (npm ci, ou python -m venv + pip install -e '.[dev]')" >&2
+  # Une vraie installation locale (pas un lien) a le droit de différer de main.
+  [[ -L "$cible" ]] || continue
+  if ! cmp -s <(declarations "$racine/$verrou") <(declarations "$principal/$verrou"); then
+    echo "✘ $verrou : dépendances différentes de main." >&2
+    echo "  Impossible de vérifier avec $chemin partagé (lien vers main) ;" >&2
+    echo "  ne rien installer dans le worktree : demander à Lino." >&2
+    code=1
   fi
 done
+exit "$code"
