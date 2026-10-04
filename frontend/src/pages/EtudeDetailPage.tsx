@@ -153,7 +153,12 @@ export function EtudeDetailPage() {
                 ),
               },
               // Monté même masqué : la retenue de navigation reste armée.
-              { libelle: "JSON d'étude", contenu: <EditeurJson id={id} json={json.data} /> },
+              {
+                libelle: "JSON d'étude",
+                contenu: (
+                  <EditeurJson id={id} json={json.data} onRecharger={() => void json.refetch()} />
+                ),
+              },
             ]}
           />
         )}
@@ -600,26 +605,52 @@ function cheminsDivergents(a: unknown, b: unknown, prefixe = ""): string[] {
   );
 }
 
-function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
+/** Le `409` du verrou optimiste : le JSON a été écrit depuis le début de la saisie. */
+function estJsonModifieEntreTemps(erreur: unknown): boolean {
+  return (
+    erreur instanceof ApiError &&
+    erreur.code === "conflict" &&
+    erreur.details?.["raison"] === "json_modifie_entre_temps"
+  );
+}
+
+function EditeurJson({
+  id,
+  json,
+  onRecharger,
+}: {
+  id: string;
+  json: EtudeJson;
+  onRecharger: () => void;
+}) {
   const simulation = useSimulerEtudeJson(id);
   const enregistrement = useEnregistrerEtudeJson(id);
 
   const texteInitial = useMemo(() => JSON.stringify(json.payload, null, 2), [json.payload]);
   // `null` tant que rien n'est saisi : l'éditeur montre alors la version du serveur, et
   // suit d'elle-même une nouvelle version (recalcul MET-06, resynchronisation). Une
-  // saisie en cours, elle, n'est jamais écrasée.
-  const [saisie, setSaisie] = useState<string | null>(null);
+  // saisie en cours, elle, n'est jamais écrasée, et retient la version sur laquelle elle a
+  // commencé : c'est le verrou optimiste renvoyé au serveur, tel quel (`updated_at_lu`).
+  const [saisie, setSaisie] = useState<{ texte: string; versionLue: string } | null>(null);
   // Texte EXACTEMENT simulé. L'annonce est liée à lui et non à un drapeau : une
   // frappe de plus la périme d'elle-même, et l'on ne peut donc jamais confirmer
   // autre chose que ce qui vient d'être annoncé.
   const [texteSimule, setTexteSimule] = useState<string | null>(null);
-  const texte = saisie ?? texteInitial;
+  const texte = saisie?.texte ?? texteInitial;
+  const versionLue = saisie?.versionLue ?? json.updated_at;
 
   const modifie = texte !== texteInitial;
   useBlocageNavigation(
     modifie,
     "Le JSON d'étude a été modifié et n'est pas enregistré. Quitter cette page perdra la saisie.",
   );
+
+  // Le JSON a changé sous la saisie : vu ici (onglet voisin, resynchronisation) ou refusé
+  // par le serveur. Pendant l'enregistrement, la version change justement par lui.
+  const modifieEntreTemps =
+    (saisie !== null && saisie.versionLue !== json.updated_at && !enregistrement.isPending) ||
+    estJsonModifieEntreTemps(simulation.error) ||
+    estJsonModifieEntreTemps(enregistrement.error);
 
   // Validation LOCALE : elle ne remplace pas la validation Pydantic versionnée
   // du serveur (MET-07, seule normative), elle évite juste d'envoyer un texte
@@ -649,6 +680,14 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     simulation.reset();
   }
 
+  /** Abandonne la saisie et relit la version du serveur. */
+  function recharger() {
+    setSaisie(null);
+    oublierAnnonce();
+    enregistrement.reset();
+    onRecharger();
+  }
+
   /** Premier temps (MET-17) : le serveur valide, recalcule et contrôle — sans rien écrire. */
   function simuler() {
     if (erreurLocale) return;
@@ -656,7 +695,10 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     // sous une confirmation fraîche ferait lire un refus pour l'annonce en cours.
     enregistrement.reset();
     setTexteSimule(texte);
-    simulation.mutate(JSON.parse(texte) as Record<string, unknown>);
+    simulation.mutate({
+      payload: JSON.parse(texte) as Record<string, unknown>,
+      updated_at_lu: versionLue,
+    });
   }
 
   /** Second temps : l'écriture, que le serveur refuse tant qu'elle n'est pas confirmée. */
@@ -664,7 +706,11 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
     if (erreurLocale) return;
     avantEnvoi.current = json.payload;
     // Enregistrée, la saisie laisse la place à la version renvoyée par le serveur.
-    enregistrement.mutate(JSON.parse(texte) as Record<string, unknown>, {
+    const edition = {
+      payload: JSON.parse(texte) as Record<string, unknown>,
+      updated_at_lu: versionLue,
+    };
+    enregistrement.mutate(edition, {
       onSuccess: () => {
         setSaisie(null);
         oublierAnnonce();
@@ -702,7 +748,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
    * consécutif à un `nb_jeh` saisi n'est pas une saisie refusée.
    */
   const champsReecrits = useMemo(() => {
-    const envoye = enregistrement.variables;
+    const envoye = enregistrement.variables?.payload;
     const renvoye = enregistrement.data?.payload;
     if (!enregistrement.isSuccess || !envoye || !renvoye || avantEnvoi.current === null) return [];
     const saisis = new Set(cheminsDivergents(avantEnvoi.current, envoye));
@@ -732,7 +778,9 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
               variante="primaire"
               // Neutralisé tant qu'une annonce attend sa suite : l'action a
               // basculé dans la barre de confirmation, sous l'éditeur.
-              disabled={!modifie || erreurLocale !== null || annonce !== null}
+              disabled={
+                !modifie || erreurLocale !== null || annonce !== null || modifieEntreTemps
+              }
               occupe={simulation.isPending}
               onClick={simuler}
             >
@@ -747,7 +795,7 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           rows={22}
           spellCheck={false}
           aria-label="JSON d'étude"
-          onChange={(e) => setSaisie(e.target.value)}
+          onChange={(e) => setSaisie({ texte: e.target.value, versionLue })}
         />
 
         {erreurLocale && (
@@ -758,9 +806,13 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
 
         {/* La saisie est refusée à la SIMULATION, donc avant toute confirmation :
             l'utilisateur ne confirme jamais une édition que le serveur rejettera. */}
-        {simulation.error && <RejetValidation erreur={simulation.error} />}
+        {modifieEntreTemps ? (
+          <JsonModifieEntreTemps onRecharger={recharger} />
+        ) : (
+          simulation.error && <RejetValidation erreur={simulation.error} />
+        )}
 
-        {annonce && (
+        {annonce && !modifieEntreTemps && (
           <BarreConfirmation
             annonce={annonce}
             champsRecalcules={champsRecalcules}
@@ -770,7 +822,9 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           />
         )}
 
-        {enregistrement.error && <RejetValidation erreur={enregistrement.error} />}
+        {enregistrement.error && !modifieEntreTemps && (
+          <RejetValidation erreur={enregistrement.error} />
+        )}
 
         {enregistrement.isSuccess && !modifie && champsReecrits.length === 0 && (
           <p className="text-sm text-ok">
@@ -801,13 +855,30 @@ function EditeurJson({ id, json }: { id: string; json: EtudeJson }) {
           </div>
         )}
 
-        {modifie && !erreurLocale && annonce === null && (
+        {modifie && !erreurLocale && annonce === null && !modifieEntreTemps && (
           <p className="text-xs text-muted">
             Modifications non enregistrées. Quitter la page demandera confirmation.
           </p>
         )}
       </CardBody>
     </Card>
+  );
+}
+
+/** Le JSON a été écrit depuis le début de la saisie : l'enregistrer effacerait cette écriture.
+ *  La saisie reste visible au-dessus, pour en recopier ce qui doit l'être après rechargement. */
+function JsonModifieEntreTemps({ onRecharger }: { onRecharger: () => void }) {
+  return (
+    <div role="alert" className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
+      <p className="text-sm text-ink">
+        Le JSON de cette étude a été modifié depuis le début de votre saisie.
+      </p>
+      <div className="mt-2">
+        <Button taille="sm" variante="secondaire" onClick={onRecharger}>
+          Recharger le JSON
+        </Button>
+      </div>
+    </div>
   );
 }
 

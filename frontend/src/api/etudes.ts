@@ -56,6 +56,10 @@ export function getEtude(id: string, signal?: AbortSignal) {
   return api.get<Etude>(`/api/v1/etudes/${encodeURIComponent(id)}`, { signal });
 }
 
+/** Une édition du JSON : la saisie et la version sur laquelle elle a été faite — toujours
+ *  connue ici, l'éditeur n'existant que pour une étude qui a déjà un JSON. */
+export type EditionEtudeJson = EtudeJsonSimulationEcriture & { updated_at_lu: string };
+
 export function getEtudeJson(id: string, signal?: AbortSignal) {
   return api.get<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, { signal });
 }
@@ -72,9 +76,13 @@ export function getEtudeJson(id: string, signal?: AbortSignal) {
  * `sources_indisponibles` non vide et `incoherences_prevues` vide ne veut PAS
  * dire « aucun écart » : le contrôle n'a simplement pas eu lieu, et l'écran doit
  * le dire autrement.
+ *
+ * `updated_at_lu` est le verrou optimiste : le `updated_at` du JSON sur lequel la
+ * saisie a commencé, recopié TEL QUEL (jamais reformaté par `Date` : les
+ * microsecondes comptent). JSON écrit depuis → `409` `json_modifie_entre_temps`.
  */
-export function simulerEtudeJson(id: string, payload: Record<string, unknown>) {
-  const corps: EtudeJsonSimulationEcriture = { payload };
+export function simulerEtudeJson(id: string, edition: EditionEtudeJson) {
+  const corps: EtudeJsonSimulationEcriture = edition;
   return api.post<SimulationEtudeJson>(
     `/api/v1/etudes/${encodeURIComponent(id)}/json/simulation`,
     corps,
@@ -99,9 +107,11 @@ export function simulerEtudeJson(id: string, payload: Record<string, unknown>) {
  * métier appartient au serveur, qui répond `json_schema_invalid` (422) avec le
  * détail des champs fautifs. Le typer plus finement ici ferait refuser côté
  * front des payloads que le serveur sait rejeter en expliquant pourquoi.
+ *
+ * Même verrou optimiste que la simulation (`updated_at_lu`).
  */
-export function enregistrerEtudeJson(id: string, payload: Record<string, unknown>) {
-  const corps: EtudeJsonEcriture = { payload, confirmation: true };
+export function enregistrerEtudeJson(id: string, edition: EditionEtudeJson) {
+  const corps: EtudeJsonEcriture = { ...edition, confirmation: true };
   return api.put<EtudeJson>(`/api/v1/etudes/${encodeURIComponent(id)}/json`, corps);
 }
 

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
+  type EditionEtudeJson,
   creerEtude,
   enregistrerEtudeJson,
   getEtude,
@@ -88,8 +89,8 @@ export function useEtudeJson(id: string) {
  * cache, et surtout pas le payload simulé, qui n'est pas l'état persisté.
  */
 export function useSimulerEtudeJson(id: string) {
-  return useMutation<SimulationEtudeJson, ApiError, Record<string, unknown>>({
-    mutationFn: (payload) => simulerEtudeJson(id, payload),
+  return useMutation<SimulationEtudeJson, ApiError, EditionEtudeJson>({
+    mutationFn: (edition) => simulerEtudeJson(id, edition),
   });
 }
 
@@ -98,8 +99,8 @@ export function useSimulerEtudeJson(id: string) {
  *  envoyé, sinon l'écran afficherait des champs calculés obsolètes. */
 export function useEnregistrerEtudeJson(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<EtudeJson, ApiError, Record<string, unknown>>({
-    mutationFn: (payload) => enregistrerEtudeJson(id, payload),
+  return useMutation<EtudeJson, ApiError, EditionEtudeJson>({
+    mutationFn: (edition) => enregistrerEtudeJson(id, edition),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
       // Une édition confirmée malgré les incohérences annoncées les CONSIGNE :
