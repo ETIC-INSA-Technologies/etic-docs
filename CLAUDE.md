@@ -78,7 +78,8 @@ de schéma exposé (`verifier.sh contrat` le fait).
   (`worktree-<nom>`) — `git add <ses fichiers>`, message en français, titre ≤ 72 caractères, corps
   qui dit le pourquoi. Jamais sur `main`, jamais de push (un push sur `main` part en production).
   Le rapport donne la branche et la suite : `/code-review` depuis le worktree, puis fusion dans
-  `main` par Lino.
+  `main` — par Lino, ou par Claude quand Lino le demande (« merge », « fusionne ») :
+  `git merge --no-ff` sur `main` après `scripts/verifier.sh` vert, toujours sans push.
 - **Sous-agents** : tout sous-agent qui modifie du code se lance avec `subagent_type:
   "implementeur"` (son worktree part du HEAD de la session) ; un audit en lecture seule, avec
   `subagent_type: "auditeur"`. La session intègre elle-même les branches de ses agents dans la
