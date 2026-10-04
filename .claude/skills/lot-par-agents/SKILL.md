@@ -89,17 +89,18 @@ redirections vers un autre worktree) ; `--force` si seuls restent les liens `.ve
 ## Variante audit
 
 - Sur `main`, sans worktree. Dossier de l'audit, durable et commun à tous les worktrees :
-  `$(git rev-parse --path-format=absolute --git-common-dir)/audits/<AAAA-MM-JJ>-<sujet>/` — y
-  ranger `ETAT.md` et un rapport par agent (`<domaine>.md`), jamais dans le scratchpad (vidé le
-  27/09).
+  `$(git rev-parse --path-format=absolute --git-common-dir)/audit/<AAAA-MM-JJ>-<sujet>/` — y
+  ranger `ETAT.md`, un rapport par agent (`<domaine>.md`) et la synthèse (`SYNTHESE.md`), jamais
+  dans le scratchpad (vidé le 27/09) ni dans l'arbre de travail. Les audits passés sont là :
+  `ls .git/audit/` avant d'en lancer un sur le même sujet.
 - Agents `subagent_type: "auditeur"` (lecture seule ; il porte les exigences sur les constats :
   preuve, gravité, justification cherchée avant tout retrait). La consigne ne donne que le
   domaine, les fichiers à couvrir, les questions précises et le chemin du rapport. Domaines
   usuels : sécurité et authentification, API et contrats, modèle et migrations, admin, carte,
   tests-CI-outillage, documentation. `scripts/verifier.sh` : l'orchestrateur seul, une fois.
 - L'orchestrateur **revérifie à la main chaque bloquant et chaque majeur** avant de le retenir,
-  puis écrit la synthèse dans `AUDIT_<SUJET>.md` à la racine de `main`, non commitée : Lino décide
-  de la suite. Les corrections se font ensuite comme un lot (worktree, vagues d'`implementeur`).
+  puis écrit la synthèse dans `SYNTHESE.md` du dossier de l'audit et en donne le chemin à Lino :
+  il décide de la suite. Les corrections se font ensuite comme un lot (worktree, vagues d'`implementeur`).
 
 ## Fin
 

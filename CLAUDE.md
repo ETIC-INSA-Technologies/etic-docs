@@ -22,6 +22,7 @@ section utile, jamais le fichier entier.
 | Auth, SSO, droits ETIC Members | `docs/etic-members/AUTHENTICATION.md` §0 d'abord, puis le dépôt frère |
 | Carte HubSpot : contrat, diagnostic, scopes | `hubspot-card/README.md` |
 | Déploiement, variables, sauvegardes | `README.md` § « Déploiement sur le VPS », « Sauvegarde » |
+| Audits passés (synthèse, rapports) | `.git/audit/<date>-<sujet>/SYNTHESE.md` (non versionné) |
 
 Un symbole listé dans `ARCHITECTURE.md`, une table de `DATABASE.md`, un contrat d'`INTEGRATIONS.md`
 qui change : le document se met à jour **dans le même commit** (`ARCHITECTURE.md` §13).
