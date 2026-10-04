@@ -56,10 +56,8 @@ cd hubspot-card
 hs project lint --install-missing-deps=false   # linter officiel HubSpot, n'installe rien
 hs project validate --account 8632125          # validation de schéma côté HubSpot, ne crée rien
 ```
-Les deux commandes `hs` ne modifient aucun fichier et ne créent pas de build.
-Si `verifier.sh` annonce `backend : pytest` inchangé alors que la carte a changé (son empreinte
-peut ne couvrir que `backend/`), rejouer le test du contrat à part :
-`(cd backend && .venv/bin/python -m pytest tests/test_contrat_carte.py | tail -1)`.
+Les deux commandes `hs` ne modifient aucun fichier et ne créent pas de build. L'empreinte de
+`backend : pytest` couvre `hubspot-card/src` : une carte modifiée rejoue bien `test_contrat_carte`.
 Si le SDK installé ne correspond pas au lockfile (`npm ls @hubspot/ui-extensions` en erreur) :
 `(cd hubspot-card/src/app/cards && npm ci)` puis relancer.
 
