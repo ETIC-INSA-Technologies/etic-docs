@@ -29,8 +29,8 @@ jouée sans personne devant l'écran — pas de valeur inventée, pas de ligne s
 d'échec sur une base qui porte déjà des documents.
 
 `batch_alter_table` pour les deux colonnes et les trois contraintes, comme `0011` et `0014` :
-SQLite ne sait pas ajouter une contrainte en place, et le lot y recrée la table une seule fois.
-Pas de `GRANT` : `ALTER DEFAULT PRIVILEGES` owner→app couvre les colonnes d'une table
+sans effet propre sur PostgreSQL, seule base où les migrations sont jouées, le lot s'y réduit à
+des `ALTER TABLE` successifs. Pas de `GRANT` : `ALTER DEFAULT PRIVILEGES` owner→app couvre les colonnes d'une table
 existante (DATABASE.md §9).
 
 `downgrade` : les deux colonnes sont supprimées, **avec perte**. Les PDF exportés restent sur

@@ -29,21 +29,11 @@ from app.integrations.drive import (
     MIME_PRESENTATION,
     SCOPES_DRIVE,
     SOUS_DOSSIER_ETUDES,
-    DriveClient,
 )
 from tests.faux_drive import erreur_http
 
+#: Racine que vise la fixture `client_drive` du `conftest`.
 RACINE = "RACINE"
-
-
-@pytest.fixture
-def client_drive(drive_simule) -> DriveClient:
-    """Client visant un Drive partagé et une racine explicites — jamais « My Drive »."""
-    return DriveClient(
-        service_account_json='{"type": "service_account"}',
-        shared_drive_id="DRIVE-ETIC",
-        racine_id=RACINE,
-    )
 
 
 @pytest.fixture

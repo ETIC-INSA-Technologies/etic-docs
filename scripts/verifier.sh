@@ -22,12 +22,17 @@
 #            carte    eslint, tsc, prettier --check                           (job 3 bis)
 #            migrations  cycle PostgreSQL complet (Docker)                    (job 5)
 #            tout     toutes les cibles ci-dessus (défaut)
+#   `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
+#   (contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1, mais c'est une
+#   modification du front ou de la carte qui les fait échouer.
+#   Sans Docker, `migrations` est sautée et le bilan le dit ; demandée explicitement, elle fait
+#   alors sortir en code 3.
 #   --force     ignore les résultats en cache
 #   --corriger  applique d'abord `ruff check --fix`, `ruff format` et `prettier --write`
 # Non couverts (réseau ou lents, propres à la CI) : pip-audit / npm audit, images Docker.
 set -uo pipefail
 
-VERSION=2 # à incrémenter quand une commande d'étape change : invalide tout le cache
+VERSION=3 # à incrémenter quand une commande d'étape change : invalide tout le cache
 
 racine=$(git rev-parse --show-toplevel)
 etat="$(git rev-parse --absolute-git-dir)/verifier"
@@ -102,7 +107,7 @@ empreinte() {
 
 # --- Exécution d'une étape ----------------------------------------------------------
 # etape <id> <libellé> <motif du résumé> <commande> -- <chemins lus…>
-declare -i en_cache=0 executees=0 echecs=0
+declare -i en_cache=0 executees=0 echecs=0 sautees=0
 etape() {
   local id=$1 libelle=$2 motif=$3 commande=$4
   shift 5
@@ -149,6 +154,12 @@ etape() {
 
 carte=hubspot-card/src/app/cards
 
+# Ce que pytest lit hors de `backend/` : le miroir de la carte et `app-hsmeta.json`
+# (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les marqueurs des deux
+# (`test_stubs.py`), le contrôle des listes du job 5 (`test_migrations_postgres.py`). Sans eux
+# dans l'empreinte, une carte modifiée laissait `backend : pytest` « inchangé, vert ».
+lus_par_pytest=(backend .github/scripts frontend/src hubspot-card/src)
+
 # --- Corrections automatiques (avant toute empreinte) ------------------------------------
 if ((corriger)); then
   # Les correcteurs réécrivent des arborescences entières : sur le checkout principal, partagé
@@ -174,7 +185,14 @@ if veut backend; then
     -- backend .github/scripts
   etape backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
     "cd backend && python -m pytest -n $workers -p no:warnings" \
-    -- backend
+    -- "${lus_par_pytest[@]}"
+elif veut admin || veut carte; then
+  # Sans `backend`, les seuls tests du job 1 qu'une modification du front ou de la carte peut
+  # faire échouer — en particulier le garde-fou de contrat de la carte.
+  croises="tests/test_contrat_carte.py tests/test_libelles.py tests/test_stubs.py"
+  etape backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
+    "cd backend && python -m pytest -p no:warnings $croises" \
+    -- "${lus_par_pytest[@]}"
 fi
 
 if veut contrat; then
@@ -206,12 +224,15 @@ fi
 
 if veut migrations; then
   if docker info > /dev/null 2>&1; then
+    # `app/core` : `env.py` lit la configuration, les modèles importent `constants`, que le
+    # contrôle des listes fermées compare à la base ; `pyproject.toml` fixe Alembic et SQLAlchemy.
     etape migrations "migrations : PostgreSQL" '✔|✘' \
       'scripts/tester-migration.sh' \
-      -- backend/alembic backend/alembic.ini backend/app/models backend/seeds \
-      .github/scripts/migrations_postgres.py
+      -- backend/alembic backend/alembic.ini backend/app/models backend/app/core backend/seeds \
+      backend/pyproject.toml .github/scripts/migrations_postgres.py scripts/tester-migration.sh
   else
-    echo "⚠ migrations : Docker indisponible, cycle PostgreSQL non joué"
+    sautees+=1
+    echo "⚠ migrations : Docker indisponible, cycle PostgreSQL NON JOUÉ"
   fi
 fi
 
@@ -220,5 +241,12 @@ total=$((en_cache + executees))
 if ((echecs)); then
   echo "✘ $echecs étape(s) en échec sur $total ($en_cache en cache)"
   exit 1
+fi
+if ((sautees)); then
+  echo "⚠ Vert sur $total étape(s), dont $en_cache en cache — $sautees étape(s) NON JOUÉE(S)"
+  # Demandée explicitement (un agent qui a écrit une migration), l'étape sautée n'est pas un
+  # succès : le code de sortie le dit à qui ne lit que lui.
+  [[ " ${cibles[*]} " == *" migrations "* ]] && exit 3
+  exit 0
 fi
 echo "✔ Tout est vert : $total étape(s), dont $en_cache en cache"

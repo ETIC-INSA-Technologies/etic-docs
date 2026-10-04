@@ -709,6 +709,16 @@ def drive_simule(monkeypatch: pytest.MonkeyPatch) -> FauxServiceDrive:
 
 
 @pytest.fixture
+def client_drive(drive_simule: FauxServiceDrive) -> DriveClient:
+    """Client visant un Drive partagé et une racine explicites — jamais « My Drive »."""
+    return DriveClient(
+        service_account_json='{"type": "service_account"}',
+        shared_drive_id="DRIVE-ETIC",
+        racine_id="RACINE",
+    )
+
+
+@pytest.fixture
 def docs_slides_simule(
     monkeypatch: pytest.MonkeyPatch, drive_simule: FauxServiceDrive
 ) -> FauxServiceDocsSlides:
