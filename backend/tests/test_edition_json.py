@@ -527,6 +527,79 @@ def test_un_total_de_jeh_different_de_la_transaction_est_une_incoherence_de_phas
     assert phasage["details"]["controles"] == ["total_jeh"]
 
 
+#: Bloc Personnes conforme à `CONTACTS` : seul le phasage peut alors être incohérent.
+PERSONNES = {
+    "personnes": {
+        "intervenants": [{"hubspot_contact_id": "C-2"}],
+        "clients": [{"hubspot_contact_id": "C-1"}],
+    }
+}
+
+
+def _phase(nb_jeh: int, *repartition: tuple[str, int]) -> dict[str, Any]:
+    return {
+        "numero": 1,
+        "titre": "Cadrage",
+        "nb_jeh": nb_jeh,
+        "prix_jeh": 0.0,
+        "intervenants": [
+            {"hubspot_contact_id": contact, "nb_jeh": jeh} for contact, jeh in repartition
+        ],
+    }
+
+
+def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+) -> None:
+    """§5.6 (2026-10-04) : dans chaque phase, la somme des JEH des intervenants égale les JEH de
+    la phase, et un intervenant n'y figure qu'une fois — sinon la CE et les RM se contredisent.
+    L'écart est interne au JSON : rien côté HubSpot, et rien à corriger dans HubSpot."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot(CONTACTS)
+    payload = {**PERSONNES, "phases": [_phase(10, ("C-2", 4), ("C-2", 4))]}
+
+    annonce = _simuler(client, entetes_manage, etude.id, payload)
+
+    (phasage,) = [
+        p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
+    ]
+    assert phasage["details"]["controles"] == ["repartition_jeh_phase"]
+    assert phasage["comparaison"] == [
+        {
+            "libelle": "Répartition des JEH d'une phase",
+            "etic_docs": "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois",
+            "hubspot": "—",
+        }
+    ]
+    assert phasage["message"] == "Reprenez le phasage de l'étude."
+
+    assert _editer(client, entetes_manage, etude.id, payload).status_code == 200
+    (ouverte,) = _ouvertes(client, entetes_manage, etude.id)
+    assert ouverte["nature"] == "phasage_incoherent"
+    assert ouverte["comparaison"] == phasage["comparaison"]
+
+
+@pytest.mark.parametrize(
+    "phase",
+    [_phase(10, ("C-2", 10)), _phase(10)],
+    ids=["repartition_exacte", "phase_sans_intervenant"],
+)
+def test_une_repartition_exacte_ou_pas_encore_connue_n_est_pas_incoherente(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, phase
+) -> None:
+    """Une phase sans intervenant n'est pas contrôlée : la liste reste vide tant qu'aucune
+    analyse n'a été appliquée, et une phase posée à la main ne dit pas encore qui fait quoi."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": ""})
+    contacts_hubspot(CONTACTS)
+
+    annonce = _simuler(client, entetes_manage, etude.id, {**PERSONNES, "phases": [phase]})
+
+    assert annonce.status_code == 200, annonce.text
+    assert annonce.json()["incoherences_prevues"] == []
+
+
 # --- HubSpot indisponible : l'édition reste possible ---------------------------------------
 
 
