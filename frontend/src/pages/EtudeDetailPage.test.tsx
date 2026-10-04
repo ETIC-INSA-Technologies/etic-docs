@@ -569,9 +569,13 @@ describe("verrou optimiste de l'édition", () => {
   it("signale sans attendre un JSON réécrit pendant la saisie", async () => {
     // Une resynchronisation (ou une application de phasage) écrit le JSON pendant qu'une
     // saisie est en cours : l'enregistrer effacerait cette écriture.
+    let lu: unknown = LU;
     const { simulations } = simulerEtude({
-      lecture: () => LU,
-      resynchronisation: () => reponseJson(ECRIT_DEPUIS),
+      lecture: () => lu,
+      resynchronisation: () => {
+        lu = ECRIT_DEPUIS;
+        return reponseJson(ECRIT_DEPUIS);
+      },
     });
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 

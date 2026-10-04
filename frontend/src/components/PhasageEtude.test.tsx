@@ -23,7 +23,7 @@ import {
   intervalleInterrogation,
   INTERVALLE_LENT_MS,
   INTERVALLE_RAPIDE_MS,
-  NB_INTERROGATIONS_RAPIDES,
+  DUREE_RAPIDE_MS,
 } from "../hooks/usePhasage";
 import {
   ANALYSE,
@@ -164,9 +164,11 @@ describe("phasage d'une étude", () => {
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      // Mise `en_cours` à l'instant : la cadence rapprochée s'applique.
+      const juste = new Date().toISOString();
       const { lectures } = simulerPhasage([
-        etat({ analyse: analyse({ etat: "en_cours" }) }),
-        etat({ analyse: analyse({ etat: "en_cours" }) }),
+        etat({ analyse: analyse({ etat: "en_cours", updated_at: juste }) }),
+        etat({ analyse: analyse({ etat: "en_cours", updated_at: juste }) }),
         etat({ analyse: analyse({ etat: "incomplete", etat_libelle: "Informations manquantes" }) }),
       ]);
       rendre();
@@ -189,13 +191,19 @@ describe("phasage d'une étude", () => {
   });
 
   it("choisit une cadence qui se détend sans jamais lâcher l'analyse", () => {
-    const enCours = analyse({ etat: "en_cours" });
-    expect(intervalleInterrogation(enCours, 1)).toBe(INTERVALLE_RAPIDE_MS);
-    expect(intervalleInterrogation(enCours, NB_INTERROGATIONS_RAPIDES)).toBe(INTERVALLE_LENT_MS);
+    const enCours = analyse({ etat: "en_cours", updated_at: "2026-09-20T09:00:00Z" });
+    const debut = Date.parse("2026-09-20T09:00:00Z");
+    // Deux minutes de cadence rapprochée depuis la mise `en_cours`, quel que soit le nombre de
+    // rendus ou d'interrogations entre-temps.
+    expect(intervalleInterrogation(enCours, debut + 30_000)).toBe(INTERVALLE_RAPIDE_MS);
+    expect(intervalleInterrogation(enCours, debut + DUREE_RAPIDE_MS - 1)).toBe(
+      INTERVALLE_RAPIDE_MS,
+    );
+    expect(intervalleInterrogation(enCours, debut + DUREE_RAPIDE_MS)).toBe(INTERVALLE_LENT_MS);
     // Un état qui attend l'utilisateur, ou terminal, n'est plus interrogé.
-    expect(intervalleInterrogation(analyse({ etat: "en_attente" }), 1)).toBe(false);
-    expect(intervalleInterrogation(analyse({ etat: "appliquee" }), 1)).toBe(false);
-    expect(intervalleInterrogation(null, 1)).toBe(false);
+    expect(intervalleInterrogation(analyse({ etat: "en_attente" }), debut)).toBe(false);
+    expect(intervalleInterrogation(analyse({ etat: "appliquee" }), debut)).toBe(false);
+    expect(intervalleInterrogation(null, debut)).toBe(false);
   });
 
   it("dit ce qui manque en langage métier, jamais par son chemin de champ", async () => {

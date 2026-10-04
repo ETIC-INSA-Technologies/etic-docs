@@ -76,6 +76,9 @@ export function GenerationEtude({
   const simulation = useSimulerGeneration(etudeId);
   const generation = useGenererDocument(etudeId);
   const [documentGenere, setDocumentGenere] = useState<Document | null>(null);
+  // Le dernier aperçu reçu, gardé à l'écran pendant une revérification : sans lui, la carte
+  // (et la fenêtre de rétribution qu'elle porte) disparaîtrait le temps de l'appel.
+  const [apercu, setApercu] = useState<ApercuGeneration | null>(null);
 
   /** Un aperçu ne vaut que pour le couple qu'il a examiné : changer l'un ou l'autre le jette,
    *  avec le refus et le document de la tentative précédente. */
@@ -83,14 +86,17 @@ export function GenerationEtude({
     simulation.reset();
     generation.reset();
     setDocumentGenere(null);
+    setApercu(null);
   }
 
   function choisirType(valeur: string) {
+    // Le type commande le champ « Intervenant » : passer à un type d'une autre famille oublie
+    // la personne choisie, pour qu'un intervenant retenu sur un récapitulatif de mission ne
+    // parte jamais avec une convention. D'un document intervenant à un autre (RM → avenant),
+    // c'est la même personne.
+    const nouveau = generables.find((type) => String(type.id) === valeur);
+    if (!(documentIntervenant && estTypeIntervenant(nouveau))) setContactId("");
     setTypeId(valeur);
-    // Le type commande le champ « Intervenant » : changer de type oublie la personne
-    // choisie, pour qu'un intervenant retenu sur un récapitulatif de mission ne parte
-    // jamais avec une convention — ce que le serveur refuserait, à raison.
-    setContactId("");
     oublierApercu();
   }
 
@@ -107,21 +113,43 @@ export function GenerationEtude({
     ...(documentIntervenant ? { hubspot_contact_id: contactId } : {}),
   };
 
-  const apercu = simulation.data;
   const manquantesDuRefus = donneesManquantesDuRefus(generation.error);
   const refus = refusConfirmation(generation.error);
 
+  /** Vérifie (ou revérifie) : le refus et le document d'une tentative précédente ne disent
+   *  plus rien du nouvel aperçu, qui fait foi dès qu'il arrive. */
+  function verifier() {
+    generation.reset();
+    setDocumentGenere(null);
+    simulation.mutate(cible, { onSuccess: setApercu, onError: () => setApercu(null) });
+  }
+
+  /** Les taux viennent d'être enregistrés : la fenêtre affiche la réponse sans attendre, et la
+   *  revérification recalcule ce qui manquait. */
+  function apresRetribution(fenetre: FenetreRetribution) {
+    setApercu((courant) => courant && { ...courant, retribution: fenetre });
+    verifier();
+  }
+
   function generer(confirmation: boolean) {
-    generation.mutate({ ...cible, confirmation }, { onSuccess: setDocumentGenere });
+    generation.mutate(
+      { ...cible, confirmation },
+      {
+        // Seul reste le document produit : l'aperçu qui l'a précédé, avec son bouton actif,
+        // ferait remplacer au second clic le brouillon tout juste créé.
+        onSuccess: (document) => {
+          setDocumentGenere(document);
+          simulation.reset();
+          setApercu(null);
+        },
+      },
+    );
   }
 
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader
-          titre="Générer un document"
-          description="Le template du type choisi est copié dans le dossier Drive de l'étude — ou de l'intervenant —, ses balises sont remplies et le document est référencé au statut « Brouillon ». La vérification préalable ne crée aucun fichier."
-        />
+        <CardHeader titre="Générer un document" />
         <CardBody>
           <EtatRequete
             chargement={types.isPending}
@@ -138,7 +166,7 @@ export function GenerationEtude({
                 indice={
                   documentIntervenant && typeChoisi
                     ? `Famille « ${typeChoisi.famille_libelle} » : ce document est celui d'un intervenant de l'étude, à choisir ci-dessous.`
-                    : "Seuls les types actifs dotés d'un template sont proposés."
+                    : undefined
                 }
               >
                 {(id) => (
@@ -169,16 +197,10 @@ export function GenerationEtude({
                 variante="primaire"
                 disabled={!pret}
                 occupe={simulation.isPending}
-                onClick={() => simulation.mutate(cible)}
+                onClick={verifier}
               >
                 {apercu ? "Vérifier à nouveau" : "Vérifier avant de générer"}
               </Button>
-              {!apercu && (
-                <span className="text-xs text-muted">
-                  La vérification resynchronise l'étude depuis HubSpot, puis annonce ce que la
-                  génération produirait.
-                </span>
-              )}
             </div>
 
             {simulation.error && (
@@ -198,7 +220,8 @@ export function GenerationEtude({
           onChoisirType={choisirType}
           enCours={generation.isPending}
           onGenerer={generer}
-          onRevalider={() => simulation.mutate(cible)}
+          onRevalider={verifier}
+          onRetribution={apresRetribution}
           refusManquantes={manquantesDuRefus}
           refusConfirmation={refus}
           erreurGeneration={
@@ -236,14 +259,14 @@ function ChampIntervenant({
   const connus = useIntervenants();
   const nomsIndisponibles = (connus.data?.sources_indisponibles ?? []).length > 0;
 
-  function indice(): string {
+  function indice(): string | undefined {
     if (intervenants.length === 0) {
       return `Aucun intervenant n'est rattaché à cette étude. Associez le contact à la transaction dans HubSpot avec le libellé « ${libelleRole("intervenant")} », puis resynchronisez l'étude.`;
     }
     if (nomsIndisponibles) {
       return "HubSpot n'a pas répondu : les intervenants sont proposés sans leur nom.";
     }
-    return "Le document est déposé dans le dossier de cette personne, et ses phases, ses JEH et son taux de rétribution y sont repris.";
+    return undefined;
   }
 
   return (
@@ -282,6 +305,7 @@ function ApercuGenere({
   enCours,
   onGenerer,
   onRevalider,
+  onRetribution,
   refusManquantes,
   refusConfirmation: refus,
   erreurGeneration,
@@ -293,6 +317,7 @@ function ApercuGenere({
   enCours: boolean;
   onGenerer: (confirmation: boolean) => void;
   onRevalider: () => void;
+  onRetribution: (fenetre: FenetreRetribution) => void;
   refusManquantes: DonneeManquante[];
   refusConfirmation: RefusConfirmation | null;
   erreurGeneration: unknown;
@@ -303,18 +328,17 @@ function ApercuGenere({
   const sourcesIndisponibles = apercu.sources_indisponibles ?? [];
   const perime = refusManquantes.length > 0;
   const confirmationDue = apercu.regeneration?.confirmation_requise === true || refus !== null;
-  const generationPossible = manquantes.length === 0;
+  const generationPossible = !perime && apercu.generation_possible;
 
   return (
     <Card>
       <CardHeader
         titre={`${apercu.type_code} — ${apercu.type_libelle}`}
-        description="Résultat de la vérification. Aucun fichier n'a été créé ni modifié."
         actions={<Badge ton="neutre">{apercu.famille_libelle}</Badge>}
       />
       <CardBody className="space-y-4">
         <dl className="grid gap-4 sm:grid-cols-2">
-          <Donnee libelle="Nom du fichier" indice="Nom sous lequel le document sera déposé.">
+          <Donnee libelle="Nom du fichier">
             <span className="break-words">{apercu.nom_fichier}</span>
           </Donnee>
           <Donnee libelle="Prêt à générer">
@@ -354,7 +378,7 @@ function ApercuGenere({
           <FenetreTaux
             etudeId={etudeId}
             fenetre={apercu.retribution}
-            onConfirme={onRevalider}
+            onConfirme={onRetribution}
           />
         )}
 
@@ -405,11 +429,11 @@ function DonneesManquantes({
           ? "La génération a été refusée : des données manquent"
           : "Ce document ne peut pas être généré en l'état"}
       </p>
-      <p className="mt-1 max-w-prose text-sm text-ink">
-        {perime
-          ? "Les données ont changé depuis la vérification. Aucun fichier n'a été créé."
-          : "Aucun fichier n'est créé tant qu'une balise du template reste sans valeur."}
-      </p>
+      {perime && (
+        <p className="mt-1 max-w-prose text-sm text-ink">
+          Les données ont changé depuis la vérification. Aucun fichier n'a été créé.
+        </p>
+      )}
       <div className="mt-3 space-y-3">
         {grouperDonneesManquantes(donnees).map((groupe) => (
           <div key={groupe.cle}>
@@ -477,13 +501,9 @@ function BlocRegeneration({
       </p>
       <p className="mt-1 max-w-prose text-sm text-ink">{message}</p>
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        {regeneration.document.lien_drive ? (
-          <LienExterne href={regeneration.document.lien_drive}>
-            {regeneration.document.nom_fichier}
-          </LienExterne>
-        ) : (
-          <span className="text-ink">{regeneration.document.nom_fichier}</span>
-        )}
+        <LienExterne href={regeneration.document.lien_drive}>
+          {regeneration.document.nom_fichier}
+        </LienExterne>
         <Badge ton="neutre">{regeneration.document.statut_libelle}</Badge>
       </p>
       {avenant && (
@@ -524,14 +544,11 @@ function FenetreTaux({
 }: {
   etudeId: string;
   fenetre: FenetreRetribution;
-  onConfirme: () => void;
+  onConfirme: (fenetre: FenetreRetribution) => void;
 }) {
   const confirmation = useConfirmerRetribution(etudeId);
   const connus = useIntervenants();
-  // La réponse du serveur fait foi dès qu'elle arrive : c'est elle qui porte les taux
-  // enregistrés et le verdict « inhabituel » de chacun.
-  const reference = confirmation.data ?? fenetre;
-  const taux = reference.taux ?? [];
+  const taux = fenetre.taux ?? [];
   // `null` tant que rien n'est saisi : les contrôles montrent alors la version du serveur et
   // suivent d'eux-mêmes une confirmation. Une saisie en cours, elle, n'est jamais écrasée.
   const [saisies, setSaisies] = useState<Record<string, string> | null>(null);
@@ -539,6 +556,13 @@ function FenetreTaux({
     saisies ??
     Object.fromEntries(taux.map((ligne) => [ligne.hubspot_contact_id, texteTaux(ligne)]));
 
+  // Vide : l'intervenant garde son taux enregistré. Saisi mais hors de 0 à 100 ou non
+  // entier : invalide, et rien ne part tant qu'il le reste.
+  const invalide = (contactId: string) => {
+    const valeur = valeurs[contactId] ?? "";
+    return valeur.trim() !== "" && tauxSaisi(valeur) === null;
+  };
+  const unInvalide = taux.some((ligne) => invalide(ligne.hubspot_contact_id));
   const aEnvoyer = taux.flatMap((ligne) => {
     const valeur = tauxSaisi(valeurs[ligne.hubspot_contact_id] ?? "");
     return valeur === null
@@ -551,11 +575,11 @@ function FenetreTaux({
 
   function confirmer() {
     confirmation.mutate(aEnvoyer, {
-      onSuccess: () => {
+      onSuccess: (enregistree) => {
         // La saisie repart de la réponse du serveur, et l'aperçu est revérifié : une donnée
         // manquante « rétribution » disparaît alors d'elle-même de la liste.
         setSaisies(null);
-        onConfirme();
+        onConfirme(enregistree);
       },
     });
   }
@@ -564,9 +588,7 @@ function FenetreTaux({
     <div className="rounded-lg border border-line px-4 py-3">
       <p className="text-sm font-semibold text-ink">Rétribution des intervenants</p>
       <p className="mt-1 max-w-prose text-sm text-muted">
-        Part du prix du JEH facturé au client qui revient à chaque intervenant, en pourcentage
-        entier. Elle est enregistrée dans le JSON d'étude et reprise par les récapitulatifs de
-        mission, qui ne se génèrent pas tant qu'elle n'est pas fixée.
+        Part du prix du JEH qui revient à chaque intervenant, en pourcentage entier.
       </p>
 
       {taux.length === 0 ? (
@@ -578,10 +600,11 @@ function FenetreTaux({
           <ul className="mt-3 space-y-3">
             {taux.map((ligne) => {
               const valeur = valeurs[ligne.hubspot_contact_id] ?? "";
-              const inhabituel = tauxInhabituel(tauxSaisi(valeur), reference);
-              // Identifiant STABLE de l'avertissement : il est posé hors du champ, et
+              const enErreur = invalide(ligne.hubspot_contact_id);
+              const inhabituel = !enErreur && tauxInhabituel(tauxSaisi(valeur), fenetre);
+              // Identifiant STABLE du message : il est posé hors du champ, et
               // l'`aria-describedby` de celui-ci doit le désigner exactement.
-              const idAvertissement = `taux-${ligne.hubspot_contact_id}-inhabituel`;
+              const idMessage = `taux-${ligne.hubspot_contact_id}-message`;
               return (
                 <li key={ligne.hubspot_contact_id} className="flex flex-wrap items-start gap-3">
                   <div className="w-28">
@@ -591,13 +614,11 @@ function FenetreTaux({
                       {(id) => (
                         <Input
                           id={id}
-                          type="number"
+                          type="text"
                           inputMode="numeric"
-                          min={0}
-                          max={100}
-                          step={reference.pas_pourcent}
                           value={valeur}
-                          aria-describedby={inhabituel ? idAvertissement : undefined}
+                          aria-invalid={enErreur || undefined}
+                          aria-describedby={enErreur || inhabituel ? idMessage : undefined}
                           onChange={(e) =>
                             setSaisies({ ...valeurs, [ligne.hubspot_contact_id]: e.target.value })
                           }
@@ -611,11 +632,15 @@ function FenetreTaux({
                         ? `${formaterNombre(ligne.nb_jeh)} JEH sur l'étude`
                         : "Aucune phase ne cite cette personne pour le moment."}
                     </span>
-                    {inhabituel && (
-                      <p id={idAvertissement} className="text-warn">
-                        {reference.message_inhabituel}
+                    {enErreur ? (
+                      <p id={idMessage} className="text-danger">
+                        Saisissez un nombre entier de 0 à 100.
                       </p>
-                    )}
+                    ) : inhabituel ? (
+                      <p id={idMessage} className="text-warn">
+                        {fenetre.message_inhabituel}
+                      </p>
+                    ) : null}
                   </div>
                 </li>
               );
@@ -626,7 +651,7 @@ function FenetreTaux({
             <Button
               taille="sm"
               variante="secondaire"
-              disabled={aEnvoyer.length === 0 || !modifie}
+              disabled={aEnvoyer.length === 0 || !modifie || unInvalide}
               occupe={confirmation.isPending}
               onClick={confirmer}
             >
@@ -638,7 +663,7 @@ function FenetreTaux({
               </Button>
             )}
             {confirmation.isSuccess && !modifie && (
-              <span className="text-xs text-ok">Taux enregistrés et journalisés.</span>
+              <span className="text-xs text-ok">Taux enregistrés.</span>
             )}
           </div>
           {confirmation.error && (
@@ -679,7 +704,6 @@ function DocumentProduit({
     <Card>
       <CardHeader
         titre="Document généré"
-        description="Le document est référencé au statut « Brouillon » et la génération est journalisée."
         actions={<Badge ton="ok">{courant.statut_libelle}</Badge>}
       />
       <CardBody className="space-y-3">

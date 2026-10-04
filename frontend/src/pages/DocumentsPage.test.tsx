@@ -1016,6 +1016,20 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
     expect(modale.getByText(/Rien n'a été déposé : réessayez/)).toBeDefined();
   });
 
+  it("ne parle pas du dossier de l'intervenant pour un document qui n'en a pas", async () => {
+    const modale = await importerEtLireLeRefus(
+      () =>
+        reponseErreur("external_service_unavailable", 502, {
+          service: "hubspot",
+          service_libelle: "HubSpot",
+        }),
+      "1",
+    );
+
+    expect(await modale.findByText("Service externe indisponible")).toBeDefined();
+    expect(modale.queryByText(/Le dossier de l'intervenant/)).toBeNull();
+  });
+
   it("laisse l'état d'erreur commun traiter un refus qui ne porte pas sur l'intervenant", async () => {
     const modale = await importerEtLireLeRefus(() =>
       reponseErreur("external_service_unavailable", 502, {
