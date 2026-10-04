@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { Badge } from "../components/Badge";
@@ -12,12 +12,13 @@ import { EtatRequete } from "../components/EtatRequete";
 import { Textarea } from "../components/Field";
 import { Onglets } from "../components/Onglets";
 import { PageHeader } from "../components/PageHeader";
-import { Table, Td, Th, Tr } from "../components/Table";
+import { CarteElements, CarteSynthese, TableauPhases } from "../components/ContenuEtude";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import {
   useEnregistrerEtudeJson,
   useEtude,
   useEtudeJson,
+  useIntervenants,
   useResynchroniserEtude,
   useSimulerEtudeJson,
 } from "../hooks/useEtudes";
@@ -30,10 +31,10 @@ import {
   formaterPourcentage,
 } from "../lib/format";
 import { erreursChamps } from "../lib/erreurs";
+import { libelleContact } from "../lib/intervenants";
 import { numeroConventionCadre } from "../lib/etudes";
 import { useIncoherences } from "../hooks/useIncoherences";
 import type {
-  ElementEtude,
   EtudeJson,
   EtudeJsonPayload,
   IntervenantEtude,
@@ -81,9 +82,7 @@ export function EtudeDetailPage() {
               Transaction HubSpot <code>{etude.data.hubspot_deal_id}</code> · créée le{" "}
               {formaterDateHeure(etude.data.created_at)}
             </>
-          ) : (
-            "JSON d'étude : source de vérité du suivi."
-          )
+          ) : null
         }
         actions={
           // MET-09 — pas de blocage côté écran quand une incohérence est ouverte :
@@ -193,10 +192,6 @@ function IncoherencesEtude({ id }: { id: string }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-xs text-muted">
-        Chaque incohérence se lève d'elle-même dès que sa cause disparaît : une transaction
-        corrigée dans HubSpot, ou une resynchronisation qui rétablit un bloc corrigé à la main.
-      </p>
     </div>
   );
 }
@@ -205,18 +200,21 @@ function IncoherencesEtude({ id }: { id: string }) {
 
 function ContenuEtude({ json }: { json: EtudeJson }) {
   const { payload } = json;
+  // Les intervenants sont nommés depuis HubSpot à l'affichage (MET-18) : rien n'est stocké.
+  const connus = useIntervenants();
+  const nomContact = (id: string) => libelleContact(id, connus.data?.items);
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
       <div className="min-w-0 space-y-4">
         <ChiffresCles payload={payload} />
-        <Phases payload={payload} />
-        <Synthese payload={payload} />
-        <LivrablesEtElements payload={payload} />
+        <TableauPhases payload={payload} nomContact={nomContact} avecTotal />
+        <CarteSynthese payload={payload} />
+        <CarteElements payload={payload} />
       </div>
       <div className="min-w-0 space-y-4">
         <Fraicheur json={json} />
         <Transaction payload={payload} />
-        <Personnes payload={payload} />
+        <Personnes payload={payload} nomContact={nomContact} />
       </div>
     </div>
   );
@@ -245,158 +243,6 @@ function ChiffresCles({ payload }: { payload: EtudeJsonPayload }) {
   );
 }
 
-/** Colonne chiffrée : alignée à droite sur toute sa hauteur (en-tête, lignes, total). */
-const NUMERIQUE = "text-right tabular-nums whitespace-nowrap";
-
-/**
- * MET-06 — les champs calculés (prix de phase, prix total, nombre total de
- * JEH) ne sont JAMAIS saisis : le backend les recalcule à chaque écriture et
- * ignore toute valeur fournie. L'admin les présente donc en LECTURE SEULE, en
- * le disant explicitement — sans quoi un utilisateur croirait les piloter.
- */
-function Phases({ payload }: { payload: EtudeJsonPayload }) {
-  const phases = payload.phases ?? [];
-  return (
-    <Card>
-      <CardHeader
-        titre="Phases"
-        description="Le prix de phase et les totaux sont recalculés par le serveur à chaque écriture. Les phases et leurs intervenants viennent de l'analyse du phasage technique."
-        actions={<Badge ton="neutre">Calculs en lecture seule</Badge>}
-      />
-
-      {phases.length === 0 ? (
-        <p className="px-4 py-4 text-sm text-muted">Aucune phase renseignée.</p>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>#</Th>
-              <Th>Titre</Th>
-              <Th className={NUMERIQUE}>Nb JEH</Th>
-              <Th className={NUMERIQUE}>Prix JEH</Th>
-              <Th className={NUMERIQUE}>Prix de phase</Th>
-              <Th>Période</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {phases.map((phase, index) => (
-              <Tr key={phase.numero ?? index}>
-                <Td className="font-mono">{formaterNombre(phase.numero)}</Td>
-                <Td className="font-medium text-ink">
-                  {phase.titre || "—"}
-                  <IntervenantsPhase intervenants={phase.intervenants} />
-                </Td>
-                <Td className={NUMERIQUE}>{formaterNombre(phase.nb_jeh)}</Td>
-                <Td className={NUMERIQUE}>{formaterEuros(phase.prix_jeh)}</Td>
-                <Td className={`bg-canvas/60 font-medium ${NUMERIQUE}`}>
-                  {formaterEuros(phase.prix_phase)}
-                </Td>
-                <Td className="whitespace-nowrap text-muted">
-                  {phase.date_debut || phase.date_fin
-                    ? `${formaterDate(phase.date_debut)} → ${formaterDate(phase.date_fin)}`
-                    : "—"}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-          {/* Dernière ligne de la carte : pas de filet sous le total. */}
-          <tfoot className="font-semibold text-ink [&_td]:border-b-0">
-            <tr>
-              <Td />
-              <Td>Total</Td>
-              <Td className={NUMERIQUE}>{formaterNombre(payload.totaux?.nb_jeh_total)}</Td>
-              <Td />
-              <Td className={`bg-canvas/60 ${NUMERIQUE}`}>
-                {formaterEuros(payload.totaux?.prix_total)}
-              </Td>
-              <Td />
-            </tr>
-          </tfoot>
-        </Table>
-      )}
-    </Card>
-  );
-}
-
-/**
- * Intervenants d'une phase et leurs JEH — écrits par l'application d'une analyse
- * de phasage (PHA-06).
- *
- * Rien n'est rendu tant qu'aucune analyse n'a été appliquée : une phase sans
- * répartition n'est pas une phase en défaut, et un « aucun intervenant » sur
- * chaque ligne ferait passer l'état normal d'une étude pour une alerte.
- */
-function IntervenantsPhase({
-  intervenants,
-}: {
-  intervenants: NonNullable<EtudeJsonPayload["phases"]>[number]["intervenants"];
-}) {
-  if (!intervenants || intervenants.length === 0) return null;
-  return (
-    <ul className="mt-1 space-y-0.5 text-xs font-normal text-muted">
-      {intervenants.map((intervenant, index) => (
-        <li key={intervenant.hubspot_contact_id || index}>
-          <span className="font-mono">{intervenant.hubspot_contact_id}</span> ·{" "}
-          {formaterNombre(intervenant.nb_jeh)} JEH
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Synthese({ payload }: { payload: EtudeJsonPayload }) {
-  return (
-    <Card>
-      <CardHeader titre="Synthèse" />
-      <CardBody>
-        <dl className="max-w-prose space-y-4 text-pretty">
-          <Donnee libelle="Description">{payload.synthese?.description || "—"}</Donnee>
-          <Donnee libelle="Objectifs de l'étude">{payload.synthese?.objectifs || "—"}</Donnee>
-          <Donnee libelle="Limites de l'étude">{payload.synthese?.limites || "—"}</Donnee>
-        </dl>
-      </CardBody>
-    </Card>
-  );
-}
-
-function LivrablesEtElements({ payload }: { payload: EtudeJsonPayload }) {
-  return (
-    <Card>
-      <CardHeader titre="Livrables et éléments à fournir" />
-      <CardBody className="grid gap-6 md:grid-cols-2">
-        <ListeElements titre="Livrables" elements={payload.livrables} />
-        <ListeElements titre="Éléments à fournir par le client" elements={payload.elements_client} />
-      </CardBody>
-    </Card>
-  );
-}
-
-function ListeElements({
-  titre,
-  elements,
-}: {
-  titre: string;
-  elements: ElementEtude[] | undefined;
-}) {
-  return (
-    <div>
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{titre}</h3>
-      {!elements || elements.length === 0 ? (
-        <p className="text-sm text-muted">Aucun élément renseigné.</p>
-      ) : (
-        <ul className="space-y-2">
-          {elements.map((element, index) => (
-            <li key={index} className="rounded-md border border-line px-3 py-2 text-sm">
-              <p className="font-medium text-ink">{element.nom || `Élément ${index + 1}`}</p>
-              {element.format && <p className="text-xs text-muted">Format : {element.format}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 /* -- Colonne latérale ----------------------------------------------------- */
 
 /** MET-08, ADM-05 — fraîcheur du JSON d'étude. La resynchronisation elle-même
@@ -413,21 +259,15 @@ function Fraicheur({ json }: { json: EtudeJson }) {
   return (
     <Card>
       <CardHeader titre="Synchronisation" />
-      {/* MET-08 — `sync_at` et `sync_source` vivent dans le bloc `fraicheur`
-          du contrat, pas à la racine du JSON d'étude ; ce bloc porte en plus
-          le verdict « périmée », simple affichage de la fraîcheur (MET-08),
-          calculé par le serveur (seuil configurable) plutôt que redeviné ici. */}
+      {/* MET-08 — le verdict « périmée » est calculé par le serveur (seuil
+          configurable) plutôt que redeviné ici. La provenance de la dernière
+          synchronisation n'est pas affichée (ADM-05, interface sobre). */}
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <div className="col-span-2">
           <Donnee libelle="Dernière synchronisation" indice={depuis(json.fraicheur.sync_at)}>
             {formaterDateHeure(json.fraicheur.sync_at)}
           </Donnee>
         </div>
-        <Donnee libelle="Provenance">
-          <Badge ton={json.fraicheur.sync_source === "hubspot" ? "accent" : "info"}>
-            {json.fraicheur.sync_source_libelle}
-          </Badge>
-        </Donnee>
         <Donnee libelle="État">
           <Badge ton={json.fraicheur.perimee ? "warn" : "ok"}>
             {json.fraicheur.perimee ? "Périmée" : "À jour"}
@@ -439,25 +279,18 @@ function Fraicheur({ json }: { json: EtudeJson }) {
           </Donnee>
         )}
       </dl>
-      <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        La resynchronisation met à jour l'identité de l'étude, les montants, les dates et les
-        personnes : une correction faite à la main sur ces blocs est alors remplacée.
-      </p>
     </Card>
   );
 }
 
 /**
- * Montants et dates recopiés de la transaction (§5.4.1).
- *
- * Frais de gestion et éco-participation sont stockés en MONTANTS, en euros
- * (décision du 2026-10-04) : fixés depuis la carte, portés par la transaction,
- * ou calculés depuis le pourcentage par défaut des paramètres.
+ * Montants et dates recopiés de la transaction (§5.4.1). Frais de gestion et
+ * éco-participation sont des MONTANTS, en euros (§15.8).
  */
 function Transaction({ payload }: { payload: EtudeJsonPayload }) {
   return (
     <Card>
-      <CardHeader titre="Transaction" actions={<Badge ton="accent">HubSpot</Badge>} />
+      <CardHeader titre="Transaction" />
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <div className="col-span-2">
           {/* Ce que les phases doivent totaliser : le montant, lui, y ajoute les frais. */}
@@ -474,19 +307,21 @@ function Transaction({ payload }: { payload: EtudeJsonPayload }) {
         <Donnee libelle="Date de signature">{formaterDate(payload.dates?.signature)}</Donnee>
         <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
       </dl>
-      <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        Frais fixés depuis la carte, à défaut ceux de la transaction, à défaut le pourcentage du
-        prix total signé réglé dans les paramètres. Une correction faite ici tient jusqu'à la
-        resynchronisation suivante.
-      </p>
     </Card>
   );
 }
 
 /** MET-11, MET-18 — chaque personne porte son identifiant de contact HubSpot, et
- *  l'intervenant son taux de rétribution. Le front n'affiche rien d'autre :
- *  aucune donnée personnelle du CRM n'est répliquée côté ETIC Docs (NFR-05). */
-function Personnes({ payload }: { payload: EtudeJsonPayload }) {
+ *  l'intervenant son taux de rétribution. Les intervenants sont nommés à l'affichage
+ *  (`nomContact`) ; les clients, que `/etudes/intervenants` ne couvre pas, restent
+ *  désignés par leur identifiant. */
+function Personnes({
+  payload,
+  nomContact,
+}: {
+  payload: EtudeJsonPayload;
+  nomContact: (hubspotContactId: string) => string;
+}) {
   const intervenants = payload.personnes?.intervenants ?? [];
   const clients = payload.personnes?.clients ?? [];
 
@@ -502,10 +337,7 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
 
   return (
     <Card>
-      <CardHeader
-        titre="Personnes"
-        description="Identifiants de contacts HubSpot uniquement : aucune donnée personnelle du CRM n'est recopiée dans ETIC Docs. Le taux de rétribution est fixé à la génération de la proposition commerciale ; les JEH sont calculés depuis les phases."
-      />
+      <CardHeader titre="Personnes" />
       <CardBody className="space-y-4">
         <div>
           <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
@@ -517,7 +349,7 @@ function Personnes({ payload }: { payload: EtudeJsonPayload }) {
             <ul className="space-y-1.5">
               {intervenants.map((intervenant, index) => (
                 <li key={intervenant.hubspot_contact_id || index} className="text-sm">
-                  <span className="font-mono">{intervenant.hubspot_contact_id}</span>
+                  {nomContact(intervenant.hubspot_contact_id)}
                   <DetailIntervenant
                     intervenant={intervenant}
                     nbJeh={jehParIntervenant.get(intervenant.hubspot_contact_id)}
@@ -673,7 +505,7 @@ function EditeurJson({
 
   // Payload d'avant l'envoi : sans lui, impossible de distinguer ce que
   // l'utilisateur a saisi de ce que le serveur a réécrit tout seul.
-  const avantEnvoi = useRef<unknown>(null);
+  const [avantEnvoi, setAvantEnvoi] = useState<unknown>(null);
 
   function oublierAnnonce() {
     setTexteSimule(null);
@@ -704,7 +536,7 @@ function EditeurJson({
   /** Second temps : l'écriture, que le serveur refuse tant qu'elle n'est pas confirmée. */
   function confirmer() {
     if (erreurLocale) return;
-    avantEnvoi.current = json.payload;
+    setAvantEnvoi(json.payload);
     // Enregistrée, la saisie laisse la place à la version renvoyée par le serveur.
     const edition = {
       payload: JSON.parse(texte) as Record<string, unknown>,
@@ -743,23 +575,22 @@ function EditeurJson({
    * schéma et champs calculés (MET-06). Sans ce retour, l'enregistrement réussit
    * et la saisie disparaît sans un mot — l'édition passe pour cassée.
    *
-   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » :
-   * `sync.updated_at` change à CHAQUE écriture, et le recalcul d'un `prix_phase`
-   * consécutif à un `nb_jeh` saisi n'est pas une saisie refusée.
+   * Intersection de deux écarts, et pas seulement « envoyé ≠ renvoyé » : le
+   * recalcul d'un `prix_phase` consécutif à un `nb_jeh` saisi n'est pas une saisie
+   * refusée.
    */
   const champsReecrits = useMemo(() => {
     const envoye = enregistrement.variables?.payload;
     const renvoye = enregistrement.data?.payload;
-    if (!enregistrement.isSuccess || !envoye || !renvoye || avantEnvoi.current === null) return [];
-    const saisis = new Set(cheminsDivergents(avantEnvoi.current, envoye));
+    if (!enregistrement.isSuccess || !envoye || !renvoye || avantEnvoi === null) return [];
+    const saisis = new Set(cheminsDivergents(avantEnvoi, envoye));
     return cheminsDivergents(envoye, renvoye).filter((chemin) => saisis.has(chemin));
-  }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data]);
+  }, [enregistrement.isSuccess, enregistrement.variables, enregistrement.data, avantEnvoi]);
 
   return (
     <Card>
       <CardHeader
         titre="Édition du JSON"
-        description="Tout bloc se corrige ici. Une correction tient jusqu'à ce que sa source réécrive le bloc : une resynchronisation pour les données venues de HubSpot, une application de phasage pour le contenu technique. Le serveur garde la main sur l'identité de l'étude, les métadonnées de synchronisation et les champs calculés. L'enregistrement est précédé d'une confirmation qui annonce ce que la modification créerait."
         actions={
           <div className="flex gap-2">
             <Button
@@ -827,9 +658,7 @@ function EditeurJson({
         )}
 
         {enregistrement.isSuccess && !modifie && champsReecrits.length === 0 && (
-          <p className="text-sm text-ok">
-            JSON enregistré, revalidé et recalculé par le serveur. L'action est journalisée.
-          </p>
+          <p className="text-sm text-ok">JSON enregistré.</p>
         )}
 
         {/* L'enregistrement a bien eu lieu — mais une partie de la saisie n'a pas
@@ -845,12 +674,8 @@ function EditeurJson({
               ))}
             </ul>
             <p className="mt-2 text-xs text-muted">
-              Le bloc <code>etude</code> est dérivé de la transaction HubSpot : il se corrige dans
-              HubSpot, puis en appliquant la correction proposée sur la carte de la transaction.
-              Les métadonnées <code>sync</code> et <code>schema_version</code> sont posées à chaque
-              écriture, et <code>prix_phase</code>, <code>prix_total</code>,{" "}
-              <code>nb_jeh_total</code> et <code>jeh_par_intervenant</code> sont recalculés depuis{" "}
-              <code>nb_jeh</code> et <code>prix_jeh</code>.
+              Le bloc <code>etude</code> se corrige dans HubSpot ; les totaux et prix de phase se
+              déduisent de <code>nb_jeh</code> et <code>prix_jeh</code>.
             </p>
           </div>
         )}
@@ -927,8 +752,7 @@ function BarreConfirmation({
               injoignable.
             </p>
             <p className="mt-1 text-xs text-muted">
-              Ce n'est pas une modification sans écart : le contrôle n'a pas pu avoir lieu, et rien
-              ne dit si cette saisie s'écarte de la transaction. L'enregistrement reste possible.
+              Le contrôle n'a pas pu avoir lieu. L'enregistrement reste possible.
             </p>
           </div>
         ) : incoherences.length === 0 ? (
@@ -955,18 +779,14 @@ function BarreConfirmation({
                 </li>
               ))}
             </ul>
-            <p className="mt-1 text-xs text-muted">
-              Vous pouvez enregistrer malgré tout : chaque incohérence rejoindra celles de l'étude
-              et se lèvera d'elle-même quand sa cause disparaîtra.
-            </p>
+            <p className="mt-1 text-xs text-muted">Vous pouvez enregistrer malgré tout.</p>
           </div>
         )}
 
         {champsRecalcules.length > 0 && (
           <div>
             <p className="text-sm text-ink">
-              Ces champs seront recalculés ou réécrits par le serveur ; le reste de la saisie sera
-              enregistré tel quel :
+              Ces champs seront recalculés ; le reste de la saisie sera enregistré tel quel :
             </p>
             <ul className="mt-1 space-y-0.5 font-mono text-xs text-ink">
               {champsRecalcules.map((chemin) => (

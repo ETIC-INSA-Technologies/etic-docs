@@ -224,13 +224,22 @@ describe("contenu d'une étude", () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
       ["/json", () => reponseJson(json)],
+      [
+        "/api/v1/etudes/intervenants",
+        () =>
+          reponseJson({
+            items: [{ hubspot_contact_id: "CONTACT-1", nom: "Camille Martin" }],
+            sources_indisponibles: [],
+          }),
+      ],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    // L'identifiant de contact paraît deux fois : sous sa phase et dans « Personnes ».
-    expect((await screen.findAllByText("CONTACT-1")).length).toBe(2);
+    // L'intervenant est nommé depuis HubSpot, sous sa phase comme dans « Personnes ».
+    await waitFor(() => expect(screen.getAllByText(/Camille Martin/)).toHaveLength(2));
+    expect(screen.queryByText("CONTACT-1")).toBeNull();
     // Le taux de rétribution RESTE un pourcentage (§5.4.1), avec les JEH calculés.
     expect(screen.getByText(/55 %\s*de rétribution/)).toBeDefined();
     expect(screen.getByText("Phasage appliqué")).toBeDefined();
@@ -245,6 +254,8 @@ describe("contenu d'une étude", () => {
 
     expect(await screen.findByText("Phases")).toBeDefined();
     expect(screen.queryByText("Phasage appliqué")).toBeNull();
+    // Aucune provenance affichée (ADM-05, interface sobre).
+    expect(screen.queryByText("Provenance")).toBeNull();
     expect(screen.queryByText(/% de rétribution/)).toBeNull();
   });
 });
@@ -338,7 +349,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     enregistrer();
 
     expect(await screen.findByText(/HubSpot est injoignable/)).toBeDefined();
-    expect(screen.getByText(/le contrôle n'a pas pu avoir lieu/)).toBeDefined();
+    expect(screen.getByText(/Le contrôle n'a pas pu avoir lieu/)).toBeDefined();
     // Surtout pas le message rassurant de l'autre cas.
     expect(screen.queryByText(/ne crée aucune incohérence/)).toBeNull();
     // L'enregistrement reste possible : une donnée fausse ne doit pas attendre
@@ -485,7 +496,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     enregistrer();
     await confirmer();
 
-    expect(await screen.findByText(/JSON enregistré, revalidé/)).toBeDefined();
+    expect(await screen.findByText("JSON enregistré.")).toBeDefined();
     expect(screen.queryByText("synthese.objectifs")).toBeNull();
   });
 

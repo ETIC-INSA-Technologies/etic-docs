@@ -109,7 +109,7 @@ function Formulaire({ jeton }: { jeton: string }) {
       <CardBody className="space-y-4">
         <Field
           libelle="Phasage technique"
-          indice="Un fichier PDF, de 20 Mo au plus. Le contenu est stocké sur le Drive partagé, jamais en base."
+          indice="Un fichier PDF, de 20 Mo au plus."
         >
           {(id) => (
             <input

@@ -236,7 +236,7 @@ export function TypesDocumentPage() {
           descriptionVide={
             rechercheUrl !== ""
               ? "Aucun code, libellé, famille ou rôle ne contient ce texte."
-              : "Aucun type de document n'est enregistré. Le référentiel en contient six par défaut : CE, CC, BC, FA, FI et FS."
+              : "Aucun type de document n'est enregistré."
           }
           lignesSquelette={6}
         >

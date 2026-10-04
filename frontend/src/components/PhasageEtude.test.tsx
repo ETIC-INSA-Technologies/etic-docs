@@ -112,6 +112,14 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
     ["/api/v1/phasage/42/appliquer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/abandonner", (url, init) => action(url, init)],
     [
+      "/api/v1/etudes/intervenants",
+      () =>
+        reponseJson({
+          items: [{ hubspot_contact_id: "101", nom: "Camille Martin (HubSpot)" }],
+          sources_indisponibles: [],
+        }),
+    ],
+    [
       "/api/v1/phasage",
       (url, init) => {
         if (init?.method === "POST") return action(url, init);
@@ -345,9 +353,9 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Cadrage et maquettes");
-    // Le rapprochement se vérifie : le nom du document, et le contact retenu.
+    // Le rapprochement se vérifie : le nom du document, et le contact retenu nommé par HubSpot.
     expect(screen.getAllByText("Camille Martin").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("101").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Camille Martin (HubSpot)")).toBeTruthy();
     expect(screen.getByText("Refonte du site vitrine")).toBeTruthy();
     expect(screen.getByText("Maquettes Figma")).toBeTruthy();
     expect(screen.getByText("Chartes graphiques")).toBeTruthy();

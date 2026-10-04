@@ -60,7 +60,7 @@ describe("écran des paramètres", () => {
     rendrePage(<ParametresPage />, "/parametres");
 
     expect(await screen.findByText("Aucun autre paramètre enregistré")).toBeDefined();
-    expect(screen.getByText(/valeur de repli prévue dans son code/)).toBeDefined();
+    expect(screen.getByText(/sa valeur par défaut s'applique/)).toBeDefined();
     expect(screen.queryByText(/\.env/)).toBeNull();
     // La création reste accessible quand la table est vide : c'est là qu'elle sert.
     expect(screen.getByRole("button", { name: "Nouveau paramètre" })).toBeDefined();
