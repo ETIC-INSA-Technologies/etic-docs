@@ -13,7 +13,7 @@ Références : `CAHIER_DES_CHARGES.md` §6.1 et §7 (périmètre), §4.3 (identi
 ### 1. Installer le CLI HubSpot
 
 ```bash
-npm install -g @hubspot/cli@latest      # version utilisée pour valider ce projet : 8.13.0
+npm install -g @hubspot/cli@latest      # version utilisée au dernier contrôle : 8.14.0
 hs --version
 ```
 
@@ -63,24 +63,32 @@ développement contre un backend local suppose un tunnel HTTPS public déclaré 
 
 ### 5. Contrôles avant upload
 
+Procédure complète, avec ses garde-fous (checkout principal sur `main`, `hubspot-card/` sans
+modification non commitée, contrat backend déjà poussé) : skill `/deployer-carte`.
+
 ```bash
-cd hubspot-card/src/app/cards
-npx tsc --noEmit          # types
-npx eslint .              # lint
-npx prettier --check .    # format
+scripts/verifier.sh backend carte   # depuis la racine : tsc, eslint, prettier --check de la carte,
+                                    # et test_contrat_carte (client de la carte confronté à l'API)
 
 cd hubspot-card
-hs project lint           # linter officiel HubSpot (config récupérée depuis HubSpot)
-hs project validate       # validation de schéma — nécessite un compte authentifié
+hs project lint --install-missing-deps=false   # linter officiel HubSpot, n'installe rien
+hs project validate --account 8632125          # validation de schéma — compte authentifié requis
 ```
+
+Ni `lint` ni `validate` ne modifient de fichier ni ne créent de build.
 
 ### 6. Uploader et déployer
 
 ```bash
 cd hubspot-card
-hs project upload
-hs project deploy
+hs project upload --account 8632125 -m "$(git rev-parse --short HEAD)"
 ```
+
+L'auto-deploy est actif : un build réussi part **directement en production**, sans
+`hs project deploy` (qui ne sert qu'à redéployer un ancien build). Le message `-m` rattache le
+build au commit ; l'upload envoie le dossier tel qu'il est sur le disque, d'où l'exigence d'un
+arbre commité. Un build réussi ne prouve pas le rendu : le SDK
+accepte des propriétés que HubSpot ignore à l'affichage — vérifier sur une fiche Transaction.
 
 ### 7. Poser la carte sur la fiche Transaction
 
