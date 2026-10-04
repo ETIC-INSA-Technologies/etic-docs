@@ -54,18 +54,19 @@ export function EtatSansEtude({
     <Flex direction="column" gap="small">
       {children}
       {erreurCreation ? <AlerteErreur erreur={erreurCreation} /> : null}
-      {/* Tous les éléments partagent un même bord gauche, de la vignette au bouton : le
-          composant `EmptyState` du SDK ignore sa prop `imageWidth` et empilait ici une image de
-          250 px, et une illustration posée à côté du texte coupait le titre en deux dans une
-          carte de fiche Transaction, large de quelques centaines de pixels. */}
-      <Flex direction="column" align="start" gap="medium">
-        <Illustration name="deals" alt="" width={LARGEUR_ILLUSTRATION} />
-        <Flex direction="column" gap="extra-small">
+      {/* Colonne centrée, illustration intercalée entre le texte et l'action. Le composant
+          `EmptyState` du SDK ferait la même chose mais ignore sa prop `imageWidth` : il empilait
+          ici une image de 250 px, hors d'échelle dans une carte de fiche Transaction, large de
+          quelques centaines de pixels. Aucun composant du SDK n'expose `text-align` : le centrage
+          porte sur les blocs, une phrase qui passe à la ligne reste ferrée à gauche. */}
+      <Flex direction="column" align="center" gap="medium">
+        <Flex direction="column" align="center" gap="extra-small">
           <Heading>Aucune étude ETIC Docs</Heading>
           <Text>
             Cette transaction n’est rattachée à aucune étude dans ETIC Docs.
           </Text>
         </Flex>
+        <Illustration name="deals" alt="" width={LARGEUR_ILLUSTRATION} />
         {ecritureOuverte ? (
           <LoadingButton
             variant="primary"
