@@ -41,8 +41,8 @@ laissant la base à mi-chemin. Sa famille d'origine est alors perdue : un `upgra
 ne la lui rendrait pas, le seed étant *create-only* et ne réécrivant jamais une ligne existante.
 Un tel type se corrige dans l'admin (ADM-03), où sa famille est modifiable.
 
-`batch_alter_table` pour le `CHECK`, comme `0010` : SQLite ne sait pas supprimer une contrainte
-en place ; sur PostgreSQL le lot se réduit à un `DROP CONSTRAINT` puis un `ADD CONSTRAINT`.
+`batch_alter_table` pour le `CHECK`, comme `0010` : sans effet propre sur PostgreSQL, seule base
+où les migrations sont jouées, le lot s'y réduit à un `DROP CONSTRAINT` puis un `ADD CONSTRAINT`.
 """
 
 from __future__ import annotations
@@ -252,8 +252,7 @@ def upgrade() -> None:
         appliquer_types_document(op.get_bind())
 
     # ------------------------------------------------------------- documents (§4.5)
-    # Colonne et `CHECK` dans le même lot : SQLite ne sait pas ajouter une contrainte en
-    # place, et `batch_alter_table` y recrée la table une seule fois pour les deux.
+    # Colonne et `CHECK` dans le même lot : sur PostgreSQL, deux `ALTER TABLE` successifs.
     with op.batch_alter_table("documents") as lot:
         lot.add_column(sa.Column("hubspot_contact_id", sa.Text(), nullable=True))
         lot.create_check_constraint(

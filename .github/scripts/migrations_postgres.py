@@ -10,10 +10,12 @@ qui comble ce trou, en trois sous-commandes :
   `eticdocs_app`, `ALTER DEFAULT PRIVILEGES` owner→app. Les migrations tournent donc, comme en
   production, avec un propriétaire **non superutilisateur** ;
 - `verifier-tete` : après `alembic upgrade head`, contrôle dans le catalogue les contraintes et
-  index de `0001` et de `0006` et ce que `0007` retire ou resserre, puis tente réellement
-  `UPDATE`, `DELETE` et `TRUNCATE` sur `evenements_audit` avec le rôle applicatif — c'est la
-  vérification de recette de `DATABASE.md` §9, automatisée — et vérifie que ce rôle écrit dans
-  `jetons_liage`, créée après coup ;
+  index de `0001`, `0006` et du Lot 2 (`0010` à `0015`) et ce que `0007` retire ou resserre ;
+  compare chaque liste fermée (`CHECK … IN (…)`) et chaque prédicat d'index partiel aux
+  métadonnées des modèles ; tente réellement `UPDATE`, `DELETE` et `TRUNCATE` sur
+  `evenements_audit` avec le rôle applicatif — c'est la vérification de recette de `DATABASE.md`
+  §9, automatisée — et vérifie que ce rôle écrit dans les tables créées après coup, sans `GRANT`
+  explicite (`jetons_liage`, `analyses_phasage`, `jetons_depot`, `empreintes_requetes_carte`) ;
 - `verifier-vide` : après `alembic downgrade base`, exige qu'il ne reste que `alembic_version`,
   vide.
 
@@ -21,21 +23,36 @@ Connexions (URL libpq ; le préfixe SQLAlchemy `+psycopg` est accepté et retir�
 `ADMIN_DATABASE_URL` (superutilisateur de l'instance de CI, pour `provisionner` seulement),
 `DATABASE_URL_OWNER` et `DATABASE_URL` — les mêmes variables que lit Alembic.
 
-Les noms vérifiés sont ceux de `0001_initial`, `0006` et `0007` (conventions de `DATABASE.md` §2),
-relus à la tête : une migration ultérieure qui en supprime ou en renomme un doit mettre ces listes à
-jour, et c'est voulu — c'est exactement le genre de changement qu'une revue doit voir passer.
+Les noms vérifiés sont ceux des migrations (conventions de `DATABASE.md` §2), relus à la tête : une
+migration ultérieure qui en supprime ou en renomme un doit mettre ces listes à jour, et c'est voulu
+— c'est exactement le genre de changement qu'une revue doit voir passer.
+
+**Listes fermées.** Une valeur ajoutée à une constante de `app/core/constants.py` (natures
+d'incohérence, familles, états d'analyse, formats de balise, origines…) passe la suite de tests,
+qui crée son schéma par `create_all` depuis les modèles ; sans la migration qui élargit le `CHECK`,
+elle échouerait en production à la première écriture. Le contrôle est **générique** : toute
+`CheckConstraint` de la forme `<colonne> IN (…)` des métadonnées est comparée, valeur par valeur,
+à la contrainte de même nom à la tête. Aucune liste n'est recopiée ici.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import psycopg
+import sqlalchemy as sa
 from psycopg import errors, sql
+
+#: Le `backend/` de **ce** checkout, avant toute installation éditable : dans un worktree, le
+#: paquet installé est celui du checkout principal, et comparer la base à ses modèles ne
+#: vérifierait pas les migrations du worktree.
+RACINE_BACKEND = Path(__file__).resolve().parents[2] / "backend"
 
 ROLE_PROPRIETAIRE = "eticdocs_owner"
 ROLE_APPLICATIF = "eticdocs_app"
@@ -88,6 +105,55 @@ INDEX_0001: dict[str, tuple[str, ...]] = {
 #: Index de `0006` : purge des jetons de liage échus.
 INDEX_0006: dict[str, tuple[str, ...]] = {
     "ix_jetons_liage_expire_at": ("jetons_liage", "expire_at"),
+}
+
+#: Contraintes du Lot 2 (`0010` à `0015`). Les `CHECK` de liste fermée y figurent pour leur
+#: présence ; leurs valeurs sont comparées aux modèles par `listes_check_du_modele`.
+CONTRAINTES_LOT2: dict[str, str] = {
+    # 0010 — natures d'incohérence élargies (la contrainte date de 0001, resserrée depuis)
+    "ck_incoherences_nature": "c",
+    # 0011 — intervenant désigné par un document
+    "ck_documents_hubspot_contact_id": "c",
+    # 0012 — anti-rejeu des actions de la carte
+    "pk_empreintes_requetes_carte": "p",
+    "uq_empreintes_requetes_carte_empreinte": "u",
+    # 0013 — analyses de phasage et liens de dépôt
+    "pk_analyses_phasage": "p",
+    "ck_analyses_phasage_etat": "c",
+    "fk_analyses_phasage_etude_id_etudes": "f",
+    "fk_analyses_phasage_document_id_documents": "f",
+    "pk_jetons_depot": "p",
+    "uq_jetons_depot_nonce_hash": "u",
+    "fk_jetons_depot_etude_id_etudes": "f",
+    # 0014 — source et format des balises
+    "ck_balises_format": "c",
+    "ck_balises_source": "c",
+    # 0015 — PDF exporté et origine des documents
+    "ck_documents_origine": "c",
+    "ck_documents_pdf_drive_file_id": "c",
+    "uq_documents_pdf_drive_file_id": "u",
+}
+
+#: Comportement `ON DELETE` des clés étrangères du Lot 2 (`pg_constraint.confdeltype`) :
+#: `c` = `CASCADE`, `n` = `SET NULL`.
+SUPPRESSIONS_LOT2: dict[str, str] = {
+    "fk_analyses_phasage_etude_id_etudes": "c",
+    "fk_analyses_phasage_document_id_documents": "n",
+    "fk_jetons_depot_etude_id_etudes": "c",
+}
+
+#: Index du Lot 2 : nom → fragments attendus dans `pg_indexes.indexdef`. Le prédicat de
+#: `uq_analyses_phasage_ouverte` (0013, `postgresql_where`) n'est exercé par aucun test — la
+#: suite tourne sur la variante `sqlite_where` du modèle : il est comparé valeur par valeur aux
+#: métadonnées par `predicats_partiels_du_modele`, et éprouvé par insertion dans
+#: `_ecrire_dans_les_tables_du_lot2`.
+INDEX_LOT2: dict[str, tuple[str, ...]] = {
+    "ix_documents_hubspot_contact_id": ("documents", "hubspot_contact_id"),
+    "ix_empreintes_requetes_carte_expire_at": ("empreintes_requetes_carte", "expire_at"),
+    "ix_analyses_phasage_etude_id": ("analyses_phasage", "etude_id"),
+    "uq_analyses_phasage_ouverte": ("UNIQUE", "analyses_phasage", "etude_id", "WHERE"),
+    "ix_jetons_depot_etude_id": ("jetons_depot", "etude_id"),
+    "ix_jetons_depot_expire_at": ("jetons_depot", "expire_at"),
 }
 
 #: Index supprimés par une migration ultérieure : leur retour à la tête serait une régression.
@@ -175,27 +241,165 @@ def _refuse(connexion: psycopg.Connection, requete: str) -> bool:
     return False
 
 
+# --- Listes fermées : métadonnées des modèles ↔ catalogue ----------------------------------
+
+#: `<colonne> IN (<littéraux>)`, la forme que produit `app.models.base.check_in` — et elle seule :
+#: une contrainte qui combine plusieurs conditions (`ck_etudes_numero_format`) n'est pas une liste.
+_LISTE_FERMEE = re.compile(r"\s*\w+ IN \((?P<valeurs>'[^()]*')\)\s*", re.DOTALL)
+_LITTERAL = re.compile(r"'((?:[^']|'')*)'")
+
+
+def valeurs_litterales(expression: str) -> frozenset[str]:
+    """Littéraux SQL d'une expression — `'a'::text` comme `'a'`, `''` dédoublé."""
+    return frozenset(valeur.replace("''", "'") for valeur in _LITTERAL.findall(expression))
+
+
+def _metadonnees() -> sa.MetaData:
+    """Métadonnées des modèles **de ce checkout** (voir `RACINE_BACKEND`)."""
+    sys.path.insert(0, str(RACINE_BACKEND))
+    from app.models import Base
+
+    return Base.metadata
+
+
+def listes_check_du_modele(metadonnees: sa.MetaData | None = None) -> dict[str, frozenset[str]]:
+    """Nom de chaque `CHECK … IN (…)` des modèles → ensemble des valeurs admises."""
+
+    listes: dict[str, frozenset[str]] = {}
+    for table in (metadonnees or _metadonnees()).tables.values():
+        for contrainte in table.constraints:
+            if not isinstance(contrainte, sa.CheckConstraint):
+                continue
+            correspondance = _LISTE_FERMEE.fullmatch(str(contrainte.sqltext))
+            if correspondance:
+                listes[str(contrainte.name)] = valeurs_litterales(correspondance["valeurs"])
+    return listes
+
+
+def predicats_partiels_du_modele(
+    metadonnees: sa.MetaData | None = None,
+) -> dict[str, frozenset[str]]:
+    """Nom de chaque index partiel PostgreSQL des modèles → littéraux de son prédicat."""
+    predicats: dict[str, frozenset[str]] = {}
+    for table in (metadonnees or _metadonnees()).tables.values():
+        for index in table.indexes:
+            predicat = index.dialect_options["postgresql"].get("where")
+            if predicat is not None:
+                predicats[str(index.name)] = valeurs_litterales(str(predicat))
+    return predicats
+
+
+def comparer_listes(
+    attendues: dict[str, frozenset[str]], en_base: dict[str, str], *, objet: str
+) -> list[str]:
+    """Écarts entre les listes des modèles et les définitions relues dans le catalogue."""
+    echecs: list[str] = []
+    for nom, valeurs in sorted(attendues.items()):
+        definition = en_base.get(nom)
+        if definition is None:
+            echecs.append(f"{objet} {nom} absent de la base")
+            continue
+        trouvees = valeurs_litterales(definition)
+        if trouvees != valeurs:
+            echecs.append(
+                f"{objet} {nom} : manquantes en base {sorted(valeurs - trouvees)}, "
+                f"en trop {sorted(trouvees - valeurs)} — une constante a changé sans migration ?"
+            )
+    return echecs
+
+
+def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list[str]) -> None:
+    """Le rôle applicatif écrit dans les tables du Lot 2, que rien n'a `GRANT`ées.
+
+    Tout se passe dans une transaction annulée : la base de la CI ressort intacte. L'étude
+    créée pour l'occasion porte les clés étrangères ; l'index partiel est éprouvé au passage —
+    une seconde analyse **ouverte** sur la même étude est refusée, une analyse close acceptée.
+    """
+    with applicatif.transaction(force_rollback=True):
+        (etude_id,) = applicatif.execute(
+            "INSERT INTO etudes (numero, type_contrat, hubspot_deal_id) "
+            "VALUES ('9999', 'CE', 'ci-migrations') RETURNING id"
+        ).fetchone()
+        (analyse_id,) = applicatif.execute(
+            "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, contextes, "
+            "nom_fichier, membre_id, nb_appels_ia, consommation_entree, consommation_sortie) "
+            "VALUES (%s, 'en_cours', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0) RETURNING id",
+            (etude_id,),
+        ).fetchone()
+        try:
+            with applicatif.transaction():
+                applicatif.execute(
+                    "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, "
+                    "contextes, nom_fichier, membre_id, nb_appels_ia, consommation_entree, "
+                    "consommation_sortie) "
+                    "VALUES (%s, 'prete', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
+                    (etude_id,),
+                )
+            echecs.append("uq_analyses_phasage_ouverte admet deux analyses ouvertes")
+        except errors.UniqueViolation:
+            pass
+        applicatif.execute(
+            "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, contextes, "
+            "nom_fichier, membre_id, nb_appels_ia, consommation_entree, consommation_sortie) "
+            "VALUES (%s, 'appliquee', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
+            (etude_id,),
+        )
+        applicatif.execute(
+            "UPDATE analyses_phasage SET etat = 'abandonnee' WHERE id = %s", (analyse_id,)
+        )
+        applicatif.execute("DELETE FROM analyses_phasage WHERE etude_id = %s", (etude_id,))
+
+        applicatif.execute(
+            "INSERT INTO jetons_depot (nonce_hash, etude_id, membre_id, expire_at) "
+            "VALUES ('ci', %s, 'ci', now())",
+            (etude_id,),
+        )
+        applicatif.execute("UPDATE jetons_depot SET consomme_at = now() WHERE nonce_hash = 'ci'")
+        applicatif.execute("DELETE FROM jetons_depot WHERE expire_at <= now()")
+
+        applicatif.execute(
+            "INSERT INTO empreintes_requetes_carte (empreinte, expire_at) VALUES ('ci', now())"
+        )
+        applicatif.execute(
+            "UPDATE empreintes_requetes_carte SET expire_at = now() WHERE empreinte = 'ci'"
+        )
+        applicatif.execute("DELETE FROM empreintes_requetes_carte WHERE expire_at <= now()")
+
+
 def verifier_tete() -> None:
     echecs: list[str] = []
 
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
-        contraintes = dict(
-            proprietaire.execute(
-                "SELECT c.conname, c.contype FROM pg_constraint c "
-                "JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'public'"
-            ).fetchall()
-        )
-        for nom, attendu in {**CONTRAINTES_0001, **CONTRAINTES_0006}.items():
+        lignes = proprietaire.execute(
+            "SELECT c.conname, c.contype, c.confdeltype, pg_get_constraintdef(c.oid) "
+            "FROM pg_constraint c "
+            "JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'public'"
+        ).fetchall()
+        contraintes = {nom: type_ for nom, type_, _, _ in lignes}
+        suppressions = {nom: suppression for nom, _, suppression, _ in lignes}
+        definitions = {nom: definition for nom, _, _, definition in lignes}
+        for nom, attendu in {**CONTRAINTES_0001, **CONTRAINTES_0006, **CONTRAINTES_LOT2}.items():
             trouve = contraintes.get(nom)
             if trouve != attendu:
                 echecs.append(f"contrainte {nom} : attendu contype={attendu!r}, trouvé {trouve!r}")
+        for nom, attendu in SUPPRESSIONS_LOT2.items():
+            trouve = suppressions.get(nom)
+            if trouve != attendu:
+                echecs.append(f"clé {nom} : attendu confdeltype={attendu!r}, trouvé {trouve!r}")
+        echecs += comparer_listes(listes_check_du_modele(), definitions, objet="CHECK")
 
         index = dict(
             proprietaire.execute(
                 "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'"
             ).fetchall()
         )
-        for nom, fragments in {**INDEX_0001, **INDEX_0006}.items():
+        predicats = {
+            nom: definition.split(" WHERE ", 1)[1]
+            for nom, definition in index.items()
+            if " WHERE " in definition
+        }
+        echecs += comparer_listes(predicats_partiels_du_modele(), predicats, objet="index partiel")
+        for nom, fragments in {**INDEX_0001, **INDEX_0006, **INDEX_LOT2}.items():
             definition = index.get(nom)
             if definition is None:
                 echecs.append(f"index {nom} absent")
@@ -249,11 +453,12 @@ def verifier_tete() -> None:
                 "UPDATE jetons_liage SET consomme_at = now() WHERE nonce_hash = 'ci'"
             )
             applicatif.execute("DELETE FROM jetons_liage WHERE expire_at <= now()")
+        _ecrire_dans_les_tables_du_lot2(applicatif, echecs)
 
     _conclure(
         echecs,
-        "Contraintes, index, immuabilité du journal d'audit et droits sur jetons_liage vérifiés "
-        "à la tête.",
+        "Contraintes, listes fermées, index, immuabilité du journal d'audit et droits du rôle "
+        "applicatif sur les tables créées après coup vérifiés à la tête.",
     )
 
 

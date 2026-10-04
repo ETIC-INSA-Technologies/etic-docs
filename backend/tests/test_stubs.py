@@ -1,11 +1,10 @@
 """Points non livrés — `ARCHITECTURE.md` §1.1.
 
-**État : le socle du Lot 1 ne compte plus aucun stub.** La création d'étude (§15.6), dernier
-endpoint à répondre `501`, est livrée. Ce fichier reste la garantie exécutable de la convention
-pour la suite — le Lot 2 en réintroduira :
+**État : les Lots 1 et 2 sont livrés, aucun service n'est un stub.** Ce fichier reste la garantie
+exécutable de la convention pour le Lot 3, s'il en introduit :
 
 - un stub répond `501 not_implemented`, **jamais** `200` avec une donnée inventée ;
-- il porte un marqueur `TODO(Lot 2|3 — <exigence>, §<section>)` **citant l'exigence** qu'il porte ;
+- il porte un marqueur `TODO(Lot 3 — <exigence>, §<section>)` **citant l'exigence** qu'il porte ;
 - ses `details` citent une section, jamais un code d'exigence, qui finirait affiché.
 
 **L'inventaire n'est pas écrit à la main** : il est dérivé du code par analyse AST. Tout appel à
@@ -23,7 +22,7 @@ from pathlib import Path
 from app.core.errors import not_implemented
 from tests.aides import RACINE_APP, arbre_ast, source
 
-#: Modules de service portant **délibérément** un stub. Vide : le Lot 1 est entièrement livré.
+#: Modules de service portant **délibérément** un stub. Vide : les Lots 1 et 2 sont livrés.
 #: Ajouter un stub sans l'y déclarer, ou livrer un stub sans l'en retirer, fait échouer la suite.
 MODULES_STUB_DECLARES: frozenset[str] = frozenset()
 
@@ -67,12 +66,12 @@ def test_chaque_stub_porte_son_marqueur_et_son_exigence() -> None:
 
 def test_le_marqueur_exige_un_identifiant_d_exigence() -> None:
     """La règle est vérifiée même sans stub : un renvoi à une section seule ne suffit pas."""
-    assert MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 2 — ADM-02, §8.2) : statut obligatoire.")
+    assert MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 3 — INT-06, §7.4) : envoi en signature.")
     assert not MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 3 — §7.4) : formulaire trésorerie.")
 
 
 def test_un_stub_repond_501_sans_donnee() -> None:
-    """La forme d'un stub reste celle de §1.1, prête pour le Lot 2."""
+    """La forme d'un stub reste celle de §1.1, prête pour le Lot 3."""
     erreur = not_implemented("Fonction à venir.", section="§7.3")
 
     assert erreur.http_status == 501

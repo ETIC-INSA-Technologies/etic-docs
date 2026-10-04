@@ -27,15 +27,7 @@ from app.integrations.drive import (
 )
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
 
-
-@pytest.fixture
-def client_drive(drive_simule) -> DriveClient:
-    """Client visant un Drive partagé et une racine explicites — jamais « My Drive »."""
-    return DriveClient(
-        service_account_json='{"type": "service_account"}',
-        shared_drive_id="DRIVE-ETIC",
-        racine_id="RACINE",
-    )
+# `client_drive` (racine `RACINE` du Drive partagé `DRIVE-ETIC`) vient du `conftest`.
 
 
 # --- Arborescence imposée (INT-03) ------------------------------------------------------

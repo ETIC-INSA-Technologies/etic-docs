@@ -724,7 +724,9 @@ Un routeur par feature, avec son `prefix`/`tags`.
 |---|---|---|
 | `GET /health` | — | DEP-01 |
 | `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
+| `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` | session + jeton anti-CSRF de la page de confirmation | AUTH-05 — liage depuis la carte (§5.2) |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
+| `GET /api/v1/etudes/intervenants` | `manage` | ADM-01, DATA-02 — options du filtre `intervenant` : identifiants cités par les JSON d'étude, noms lus **en direct** dans HubSpot, jamais stockés ; HubSpot indisponible, servie sans les noms. Déclarée **avant** `/{etude_id}` |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
 | `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
 | `POST /api/v1/incoherences/verifier` | `manage` | §5.1.1 — relit la transaction de chaque étude : ouvre ou lève `transaction_introuvable` |
@@ -733,13 +735,13 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |
-| `GET /api/v1/documents?etude&type&statut` | `manage` | ADM-01 |
+| `GET /api/v1/documents?etude&type&statut&intervenant` | `manage` | ADM-01, MET-16, DATA-02 — `intervenant` : identifiant de contact HubSpot du document intervenant |
 | `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
 | `POST /api/v1/documents/{id}/pdf` | `manage` | GEN-05, ADM-06 — export à la demande ; un second export met le PDF précédent à la corbeille |
 | `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/types-document/sources-balises` · `GET /api/v1/types-document/templates` | `manage` | ADM-03, GEN-02 — ce qu'une balise peut afficher (catalogue du code) et les templates de `ETIC Docs/Templates` (le **Drive** fait autorité, aucun accès base). Déclarées **avant** `/{type_document_id}` : ces segments ne sont pas des identifiants |
-| `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
+| `GET /api/v1/parametres` · `POST /api/v1/parametres` (création stricte, `409` si la clé existe) · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |

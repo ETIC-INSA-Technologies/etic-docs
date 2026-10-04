@@ -11,7 +11,7 @@
 #
 # Usage : scripts/synchro-contrats-members.sh [--appliquer]
 #   sans option   affiche les écarts (code 1 s'il y en a)
-#   --appliquer   recopie les fichiers qui diffèrent
+#   --appliquer   recopie les fichiers qui diffèrent, supprime ceux que la source a retirés
 # MEMBERS : chemin du dépôt ETIC Members (défaut : /home/linov/etic_members).
 set -euo pipefail
 
@@ -41,6 +41,20 @@ for local in "${!miroirs[@]}"; do
       echo "✔ $local/$nom mis à jour"
     else
       echo "≠ $local/$nom ($(diff "$copie" "$fichier" 2> /dev/null | grep -c '^[<>]') lignes)"
+    fi
+  done
+  # Une copie dont la source a disparu : le contrat a été retiré par ETIC Members. La garder
+  # laisserait ce dépôt s'appuyer sur un document que plus personne ne tient à jour.
+  for copie in "$racine/$local"/*.md; do
+    [[ -e "$copie" ]] || continue
+    nom=$(basename "$copie")
+    [[ -e "$source/$nom" ]] && continue
+    ecarts=$((ecarts + 1))
+    if ((appliquer)); then
+      rm "$copie"
+      echo "✔ $local/$nom supprimé (retiré d'ETIC Members)"
+    else
+      echo "− $local/$nom n'existe plus dans ETIC Members (${miroirs[$local]})"
     fi
   done
 done

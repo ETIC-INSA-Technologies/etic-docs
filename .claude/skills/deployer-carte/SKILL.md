@@ -19,13 +19,18 @@ Jamais `hs project delete` ni suppression de build.
    fichiers modifiés par cette session. L'upload expédie tout le dossier, y compris le chantier d'un
    autre : sinon, demander.
 3. **Contrat backend** : si la carte lit un champ ou appelle une route que le backend de prod ne sert
-   pas encore, elle casse en prod (aucun code de compatibilité, par principe). Test :
+   pas encore, elle casse en prod (aucun code de compatibilité, par principe). Les routes de la
+   carte (`api/v1/carte.py`) servent des schémas de **plusieurs** modules (`carte`, `etude`,
+   `generation`, `phasage`…), et un schéma partagé change sans que `schemas/carte.py` bouge : le
+   test couvre donc tout le dossier. Test :
    ```bash
-   git diff --quiet origin/main -- backend/app/api/v1/carte.py backend/app/schemas/carte.py \
-     || echo "contrat de la carte modifié depuis origin/main"
+   git fetch --quiet origin main
+   git diff --stat origin/main -- backend/app/api/v1/carte.py backend/app/schemas/
    ```
-   S'il a changé et que la carte en dépend (`hubspot-card/src/app/cards/api/`), ne pas uploader :
-   dire à Lino l'ordre — pousser et redéployer le backend dans Dokploy d'abord, carte ensuite.
+   Sortie vide : le contrat n'a pas bougé. Sinon, lire le diff : s'il touche un champ ou une route
+   que la carte lit (`hubspot-card/src/app/cards/api/types.ts`, `client.ts`), ne pas uploader et
+   dire à Lino l'ordre — pousser et redéployer le backend dans Dokploy d'abord, carte ensuite. Un
+   changement de schéma que la carte ne lit pas (admin seul) ne bloque pas : le dire en une ligne.
 4. **Rien d'interne dans l'UI** : aucun code d'exigence ni renvoi au cahier dans le texte affiché.
    ```bash
    grep -rnE '\b(ADM|NFR|MET|GEN|PHA|AUTH|DEP|INT|HUB)-[0-9]{2}\b|§ ?[0-9]' \
@@ -40,6 +45,9 @@ Jamais `hs project delete` ni suppression de build.
 ```bash
 scripts/verifier.sh carte     # eslint + tsc + prettier --check, en cache si rien n'a changé
 ```
+La cible `carte` rejoue aussi les tests backend qui lisent la carte (`test_contrat_carte.py` : le
+miroir `types.ts` contre l'OpenAPI, `app-hsmeta.json` ; `test_stubs.py`) : un échec y signale une
+carte qui ne correspond plus au backend du dépôt.
 Si le SDK installé ne correspond pas au lockfile (`npm ls @hubspot/ui-extensions` en erreur) :
 `(cd hubspot-card/src/app/cards && npm ci)` puis relancer.
 
