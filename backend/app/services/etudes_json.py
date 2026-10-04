@@ -16,11 +16,21 @@ intervenants sont reportés : ils appartiennent à la génération de la proposi
 
 **Édition libre (MET-17, ADM-05).** Un administrateur `eticdocs.manage` corrige **tout bloc**,
 y compris ceux dont HubSpot fait foi ; seule l'identité de l'étude reste détenue par le serveur
-(MET-13). Une correction vaut **jusqu'à la prochaine écriture du bloc par sa provenance**. Avant
-l'enregistrement, `simuler_edition` annonce les incohérences que la modification créerait
-(`services/coherence_json.py`) ; l'écriture les consigne, et une resynchronisation ultérieure
-les lève en rétablissant les blocs HubSpot. HubSpot indisponible, l'édition reste possible :
-le contrôle est sauté et journalisé — une donnée fausse ne doit pas bloquer une correction.
+(MET-13). Une correction vaut **jusqu'à la prochaine écriture du bloc par sa provenance**. Pour
+un bloc dont HubSpot fait foi (`transaction`, `dates`, `personnes`), cette prochaine écriture
+est la resynchronisation qui précède **toute** action (MET-10) : une correction de ces blocs
+n'atteint donc jamais un document généré, elle ne vaut que pour la lecture et l'export. Seuls
+les blocs du phasage et les taux de rétribution, que HubSpot ne porte pas, gardent une
+correction jusqu'à la génération. Avant l'enregistrement, `simuler_edition` annonce les
+incohérences que la modification créerait (`services/coherence_json.py`) ; l'écriture les
+consigne, et une resynchronisation ultérieure les lève en rétablissant les blocs HubSpot.
+HubSpot indisponible, l'édition reste possible : le contrôle est sauté et journalisé — une
+donnée fausse ne doit pas bloquer une correction.
+
+**Verrou optimiste.** L'édition remplace tout le payload par celui que l'administrateur a
+chargé. Elle porte donc le `updated_at` qu'il a lu (`updated_at_lu`) ; si le JSON a été écrit
+depuis par une autre voie, elle est refusée (`409`, raison `json_modifie_entre_temps`) plutôt
+que d'effacer en silence un phasage appliqué ou une rétribution confirmée entre-temps.
 
 **Fraîcheur (MET-08).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
 la **dernière lecture de HubSpot**, pas la dernière écriture : une édition les conserve tels
@@ -46,7 +56,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.constants import INCOHERENCE_TRANSACTION_INTROUVABLE
-from app.core.errors import CODE_NOT_FOUND, AppError, not_found
+from app.core.errors import CODE_NOT_FOUND, AppError, champ_refuse, conflict, not_found
 from app.core.horloge import en_utc
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
@@ -64,6 +74,13 @@ logger = logging.getLogger(__name__)
 
 SOURCE_ADMIN: Final[str] = "admin"
 SOURCE_HUBSPOT: Final[str] = "hubspot"
+
+#: `details.raison` du `409` d'une édition faite sur une version périmée du JSON (verrou
+#: optimiste) : chaîne machine stable, sur laquelle l'admin propose de recharger.
+RAISON_JSON_MODIFIE_ENTRE_TEMPS: Final[str] = "json_modifie_entre_temps"
+
+#: `details.errors[0].type` d'une édition sans `updated_at_lu` alors que l'étude a un JSON.
+TYPE_VERSION_LUE_REQUISE: Final[str] = "version_lue_requise"
 
 #: Seuil de fraîcheur **par défaut** (MET-08) : 24 h, réglable par le paramètre
 #: `seuil.fraicheur_heures` (ADM-04, voir `seuil_fraicheur_secondes`).
@@ -323,12 +340,53 @@ class Simulation:
     sources_indisponibles: list[str] = field(default_factory=list)
 
 
+def _verifier_version_lue(
+    ligne: EtudeJson | None, updated_at_lu: datetime | None, *, etude_id: int
+) -> None:
+    """Verrou optimiste : refuse une édition faite sur une autre version que la ligne actuelle.
+
+    `updated_at` avance à chaque écriture effective, quelle qu'en soit la voie (`_ecrire`, par
+    `onupdate`) : c'est le jeton de version. Les deux côtés passent par `en_utc`, la base
+    pouvant rendre un horodatage naïf (SQLite) ou avec fuseau (PostgreSQL).
+    """
+    if ligne is None and updated_at_lu is None:
+        return
+    if ligne is not None and updated_at_lu is None:
+        raise champ_refuse(
+            "updated_at_lu",
+            "La version du JSON sur laquelle porte la modification est requise.",
+            type_=TYPE_VERSION_LUE_REQUISE,
+            etude_id=etude_id,
+        )
+    actuel = None if ligne is None else en_utc(ligne.updated_at)
+    lu = en_utc(updated_at_lu) if updated_at_lu is not None else None
+    if actuel != lu:
+        raise _conflit_version(etude_id=etude_id, lu=lu, actuel=actuel)
+
+
+def _conflit_version(*, etude_id: int, lu: datetime | None, actuel: datetime | None) -> AppError:
+    """`409` du verrou optimiste : le JSON a été écrit depuis la version lue."""
+    return conflict(
+        "Le JSON de cette étude a été modifié depuis son chargement : rechargez-le avant "
+        "de reprendre la modification.",
+        raison=RAISON_JSON_MODIFIE_ENTRE_TEMPS,
+        etude_id=etude_id,
+        updated_at_lu=None if lu is None else lu.isoformat(),
+        updated_at_actuel=None if actuel is None else actuel.isoformat(),
+    )
+
+
 def _preparer_edition(
-    db: Session, etude_id: int, payload: dict[str, Any]
+    db: Session, etude_id: int, payload: dict[str, Any], updated_at_lu: datetime | None
 ) -> tuple[Etude, EtudeJson | None, _Ecriture]:
-    """Étude, ligne actuelle et écriture validée — avant tout appel à HubSpot (MET-07)."""
+    """Étude, ligne actuelle et écriture validée — avant tout appel à HubSpot (MET-07).
+
+    Le verrou optimiste est vérifié ici aussi, pour refuser une version périmée dès la
+    simulation ; `_ecrire_edition` le revérifie sous verrou de ligne, juste avant d'écrire.
+    """
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
+    _verifier_version_lue(ligne, updated_at_lu, etude_id=etude_id)
     return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=payload, source=SOURCE_ADMIN)
 
 
@@ -390,15 +448,19 @@ async def simuler_edition(
     *,
     etude_id: int,
     payload: dict[str, Any],
+    updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
 ) -> Simulation:
     """Simule une édition : valide, recalcule, annonce les incohérences — **sans écrire**.
 
     C'est ce que l'admin appelle avant d'afficher sa confirmation (MET-17). La validation est
     celle de l'enregistrement, au même appel près : une saisie invalide est donc refusée
-    **avant** la confirmation, avec le même `json_schema_invalid` (422), et non après.
+    **avant** la confirmation, avec le même `json_schema_invalid` (422), et non après. Une
+    version périmée (`updated_at_lu`) y est refusée de même, en `409`.
     """
-    etude, _, ecriture = await run_in_threadpool(_preparer_edition, db, etude_id, payload)
+    etude, _, ecriture = await run_in_threadpool(
+        _preparer_edition, db, etude_id, payload, updated_at_lu
+    )
     lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
     if lecture is None:
         return Simulation(modele=ecriture.modele, sources_indisponibles=[SERVICE_HUBSPOT])
@@ -414,6 +476,7 @@ async def editer(
     etude_id: int,
     payload: dict[str, Any],
     principal: Principal,
+    updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> tuple[EtudeJson, EtudeJsonV2]:
@@ -428,8 +491,13 @@ async def editer(
 
     Crée la ligne `etudes_json` si l'étude n'en a pas encore : l'édition pose l'état voulu,
     qu'il ait ou non un prédécesseur. Rend la ligne écrite et son modèle validé (`sortie`).
+
+    `updated_at_lu` est le verrou optimiste (`_verifier_version_lue`) : contrôlé avant la
+    lecture de HubSpot, puis de nouveau sous verrou de ligne au moment d'écrire.
     """
-    etude, ligne, ecriture = await run_in_threadpool(_preparer_edition, db, etude_id, payload)
+    etude, ligne, ecriture = await run_in_threadpool(
+        _preparer_edition, db, etude_id, payload, updated_at_lu
+    )
     lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
     return await run_in_threadpool(
         _ecrire_edition,
@@ -438,6 +506,7 @@ async def editer(
         ligne=ligne,
         ecriture=ecriture,
         lecture=lecture,
+        updated_at_lu=updated_at_lu,
         principal=principal,
         request=request,
     )
@@ -450,6 +519,7 @@ def _ecrire_edition(
     ligne: EtudeJson | None,
     ecriture: _Ecriture,
     lecture: tuple[dict[str, Any], list[ContactAssocie]] | None,
+    updated_at_lu: datetime | None,
     principal: Principal,
     request: Any,
 ) -> tuple[EtudeJson, EtudeJsonV2]:
@@ -458,7 +528,23 @@ def _ecrire_edition(
     Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
     transaction de l'édition (`flush`) : consignées si l'écriture aboutit, annulées avec elle
     sinon. L'entrée d'audit vient en dernier, pour citer les natures créées.
+
+    La ligne lue avant la lecture de HubSpot est **relue sous verrou** (`FOR UPDATE` sur
+    PostgreSQL) : une autre voie a pu écrire pendant l'attente, et la ligne gardée en session
+    ne le montrerait pas. Le verrou tient jusqu'à la fin de la transaction, ce qui ferme la
+    fenêtre entre ce contrôle et l'écriture. Si la version n'a pas changé, l'écriture préparée
+    reste celle de la ligne actuelle.
     """
+    if ligne is None:
+        # Aucun JSON à la préparation : s'il en est apparu un depuis, c'est un conflit, pas
+        # une version lue manquante.
+        ligne = chercher(db, etude.id)
+        if ligne is not None:
+            raise _conflit_version(etude_id=etude.id, lu=None, actuel=en_utc(ligne.updated_at))
+    else:
+        db.refresh(ligne, with_for_update=True)
+        _verifier_version_lue(ligne, updated_at_lu, etude_id=etude.id)
+
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     natures: list[str] = []
@@ -647,17 +733,16 @@ def _ecrire_resynchronisation(
     request: Any,
 ) -> tuple[EtudeJson, EtudeJsonV2]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
-    JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`."""
-    # La vérification a abouti sans écart : une incohérence restée ouverte est levée ici.
-    incoherences.synchroniser(
-        db,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=(*incoherences.NATURES_ETUDE_EXISTANTE, *natures_levees),
-        constats=[],
-        request=request,
-    )
+    JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
 
+    Les incohérences sont alignées **en une fois** : la vérification de l'étude a abouti sans
+    écart (natures `NATURES_ETUDE_EXISTANTE` et `natures_levees` levées), et les natures du JSON
+    sont établies sur la charge préparée, qui est exactement ce qui est écrit. Les blocs HubSpot
+    valent alors de nouveau la transaction, donc `json_divergent` se lève ; le phasage, lui, n'a
+    pas bougé et peut rester incohérent.
+    """
     proprietes = etudes.proprietes_transaction(objet)
+    defauts = montants_defauts(db)
     # Sans écart, le nom se dérive : seul le libellé peut avoir changé, et HubSpot en fait foi.
     etude.titre = etudes.identifiant_transaction(objet).titre
     ligne_actuelle = chercher(db, etude.id)
@@ -666,27 +751,29 @@ def _ecrire_resynchronisation(
         coherence_json.blocs_hubspot(
             proprietes,
             contacts,
-            montants_defauts=montants_defauts(db),
+            montants_defauts=defauts,
             retributions=coherence_json.retributions_du_payload(payload),
         )
     )
 
-    ligne, modele, creation = _persister(
-        db, etude=etude, ligne=ligne_actuelle, payload=payload, source=SOURCE_HUBSPOT
-    )
+    ecriture = _preparer(etude=etude, ligne=ligne_actuelle, payload=payload, source=SOURCE_HUBSPOT)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne_actuelle, ecriture=ecriture)
+    modele = ecriture.modele
 
-    # Après l'écriture seulement : les blocs HubSpot valent de nouveau la transaction, donc
-    # `json_divergent` se lève ; le phasage, lui, n'a pas bougé et peut rester incohérent.
     incoherences.synchroniser(
         db,
         hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=coherence_json.NATURES_JSON,
+        natures_verifiees=(
+            *incoherences.NATURES_ETUDE_EXISTANTE,
+            *natures_levees,
+            *coherence_json.NATURES_JSON,
+        ),
         constats=coherence_json.constats(
-            ligne.payload,
+            ecriture.charge,
             etude=etude,
             proprietes=proprietes,
             contacts=contacts,
-            montants_defauts=montants_defauts(db),
+            montants_defauts=defauts,
         ),
         request=request,
     )

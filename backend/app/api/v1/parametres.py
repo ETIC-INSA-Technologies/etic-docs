@@ -48,7 +48,8 @@ def definir_parametre(
     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
     (`seuil.fraicheur_heures`, `montant.frais_gestion_defaut`,
     `montant.eco_participation_defaut`,
-    `ia.cle_api`, `ia.modele`) : 422.
+    `ia.cle_api`, `ia.modele`) : 422. Pour les deux montants par défaut, `valeur: null`
+    efface le réglage (« aucun montant par défaut »), ce qui n'est pas la même chose que 0.
 
     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle
     n'est plus jamais restituée en clair — la réponse n'en porte que l'aperçu."""

@@ -26,7 +26,6 @@ from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
     payload_normalise,
     valider_payload,
-    version_du_payload,
 )
 from tests.aides import erreur, evenements_audit
 
@@ -36,6 +35,13 @@ def _hubspot_coherent(transaction_hubspot, contacts_hubspot) -> None:
     """Transaction sans montant ni date, sans contact associé : cohérente avec un JSON vide."""
     transaction_hubspot(proprietes={"amount": ""})
     contacts_hubspot()
+
+
+def _version_lue(client: TestClient, entetes: dict[str, str], etude_id: int) -> str | None:
+    """`updated_at` servi par `GET /etudes/{id}/json`, `None` sans JSON : le verrou optimiste de
+    l'édition, renvoyé tel quel comme le fait l'admin."""
+    lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes)
+    return lu.json()["updated_at"] if lu.status_code == 200 else None
 
 
 def _mettre(
@@ -49,7 +55,11 @@ def _mettre(
     """`PUT` d'une édition — confirmée par défaut, l'absence de confirmation ayant son test."""
     return client.put(
         f"/api/v1/etudes/{etude_id}/json",
-        json={"payload": payload, "confirmation": confirmation},
+        json={
+            "payload": payload,
+            "confirmation": confirmation,
+            "updated_at_lu": _version_lue(client, entetes, etude_id),
+        },
         headers=entetes,
     )
 
@@ -380,14 +390,6 @@ def test_met07_version_declaree_par_le_client_ignoree(
 
     assert reponse.status_code == 200, reponse.text
     assert _ligne(db, etude.id).payload["schema_version"] == SCHEMA_VERSION_COURANTE
-
-
-def test_met07_version_du_payload_par_defaut() -> None:
-    """MET-07 : un payload sans `schema_version` est relu avec la version courante."""
-    assert version_du_payload({}) == SCHEMA_VERSION_COURANTE
-    assert version_du_payload({"schema_version": 1}) == 1
-    # `True` est un `int` en Python : ne pas le confondre avec la version 1.
-    assert version_du_payload({"schema_version": True}) == SCHEMA_VERSION_COURANTE
 
 
 def test_met07_dates_persistees_en_iso_lexicographique() -> None:

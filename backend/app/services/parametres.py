@@ -126,7 +126,13 @@ def _valider_montant(cle: str, valeur: Any) -> None:
     Pas de borne haute : les frais sont **négociés au cas par cas** (décision §15.8, amendée
     le 2026-09-23), et aucun plafond ne se déduit d'une étude à l'autre. Zéro reste un réglage
     licite — une étude sans frais de gestion.
+
+    `null` **efface** le réglage : retour à « aucun montant par défaut », que les accesseurs
+    lisent comme une clé jamais réglée. Ce n'est pas zéro : sans montant, la génération refuse
+    la donnée manquante ; à zéro, elle appliquerait zéro euro sans rien dire.
     """
+    if valeur is None:
+        return
     if not montant_valide(valeur):
         raise champ_refuse(
             "valeur",

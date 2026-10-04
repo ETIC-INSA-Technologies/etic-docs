@@ -641,3 +641,133 @@ def test_adm03_un_read_ne_modifie_pas_le_referentiel(
 
     assert reponse.status_code == 403, reponse.text
     assert list(evenements_audit(db)) == []
+
+
+# --- Modifications refusées (ADM-03, MET-16) --------------------------------------------
+
+
+@pytest.mark.parametrize("champ", ["libelle", "famille", "role_destinataire", "actif"])
+def test_adm03_vider_un_champ_obligatoire_est_refuse_en_422(
+    client, entetes_manage, make_type_document, db: Session, champ: str
+):
+    """`null` sur un champ obligatoire ne veut rien dire : refus du contrat, pas un 500 de la
+    base. Seul le template se détache par `null` (testé plus haut)."""
+    type_document = make_type_document(code="CE")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={champ: None}
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["code"] == "validation_error"
+    assert corps["details"]["errors"][0]["loc"] == ["body", champ]
+    assert evenements_audit(db, action="type.modification") == []
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [{"actif": False}, {"famille": "intervenant"}],
+    ids=["desactivation", "famille"],
+)
+def test_adm03_le_type_phasage_ne_se_desactive_pas_et_garde_sa_famille(
+    client, entetes_manage, make_type_document, db: Session, modification
+):
+    """Le dépôt d'un phasage désigne PT par son code : désactivé ou passé `intervenant`, il
+    refuserait tout dépôt sans que l'utilisateur puisse rien choisir."""
+    type_document = make_type_document(code=constants.CODE_TYPE_PHASAGE, famille="autre")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json=modification
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "type_phasage_protege"
+    assert evenements_audit(db, action="type.modification") == []
+
+
+def test_adm03_le_type_phasage_reste_renommable(client, entetes_manage, make_type_document):
+    """Seuls l'activation et la famille sont protégés : le libellé se corrige, et l'écran qui
+    renvoie tout le formulaire inchangé n'est pas refusé."""
+    type_document = make_type_document(code=constants.CODE_TYPE_PHASAGE, famille="autre")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={"libelle": "Phasage technique", "famille": "autre", "actif": True},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_met16_la_famille_d_un_type_qui_a_des_documents_ne_change_pas(
+    client, entetes_manage, make_type_document, make_document, db: Session
+):
+    """MET-16 : un RM passé `contractuel` garderait son intervenant, une CE passée
+    `intervenant` n'en aurait pas — les documents déjà classés deviendraient incohérents."""
+    type_document = make_type_document(code="RM", famille="intervenant")
+    make_document(type_document=type_document, hubspot_contact_id="C-1")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"famille": "contractuel"}
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "famille_type_utilise"
+    assert corps["details"]["nb_documents"] == 1
+    assert evenements_audit(db, action="type.modification") == []
+
+
+def test_adm03_la_famille_d_un_type_sans_document_change(
+    client, entetes_manage, make_type_document
+):
+    """Sans document classé, rien ne dépend encore de la famille : le changement passe."""
+    type_document = make_type_document(code="NT", famille="contractuel")
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"famille": "commercial"}
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["famille"] == "commercial"
+
+
+def test_adm03_une_source_d_intervenant_est_refusee_hors_de_la_famille_intervenant(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """Refus à l'enregistrement : sur une CE, `intervenant.nom` échouerait à chaque génération."""
+    type_document = make_type_document(code="CE", famille="contractuel")
+
+    reponse = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "nom_intervenant", "source": "intervenant.nom"}]},
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "balises_hors_famille"
+    assert corps["details"]["balises_hors_famille"] == ["nom_intervenant (intervenant.nom)"]
+    assert evenements_audit(db, action="type.modification") == []
+
+
+def test_adm03_un_type_intervenant_ne_sort_pas_de_sa_famille_avec_ses_balises(
+    client, entetes_manage, make_type_document
+):
+    """Symétrique : un RM qui porte une balise d'intervenant ne passe pas `contractuel`."""
+    type_document = make_type_document(code="RM", famille="intervenant")
+    ecriture = client.put(
+        f"{RACINE}/{type_document.id}/balises",
+        headers=entetes_manage,
+        json={"balises": [{"cle": "nom_intervenant", "source": "intervenant.nom"}]},
+    )
+    assert ecriture.status_code == 200, ecriture.text
+
+    reponse = client.patch(
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"famille": "contractuel"}
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "balises_hors_famille"
+    assert erreur(reponse)["details"]["balises"] == ["nom_intervenant"]

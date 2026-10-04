@@ -187,7 +187,9 @@ async def simuler_edition_json(
     saisie invalide est refusée ici (`json_schema_invalid`, 422) et non après confirmation.
     Aucune écriture, aucune entrée d'audit — rien n'a eu lieu.
     """
-    simulation = await etudes_json.simuler_edition(db, etude_id=etude_id, payload=donnees.payload)
+    simulation = await etudes_json.simuler_edition(
+        db, etude_id=etude_id, payload=donnees.payload, updated_at_lu=donnees.updated_at_lu
+    )
     return SimulationEditionJsonOut(
         payload=simulation.modele,
         incoherences_prevues=[
@@ -218,6 +220,16 @@ async def remplacer_json(
     `422 validation_error` sur le champ `confirmation` (`details.errors[0].type` vaut
     `confirmation_requise`), émis avant toute lecture de HubSpot et toute écriture. Ce
     qu'annonce la confirmation vient de `POST /etudes/{id}/json/simulation`.
+
+    `updated_at_lu` est le verrou optimiste : le `updated_at` lu par `GET /etudes/{id}/json`,
+    renvoyé tel quel. Le JSON écrit depuis par une autre voie (resynchronisation, phasage,
+    rétribution, autre édition) : `409 conflict`, `details.raison = json_modifie_entre_temps`,
+    rien n'est écrit. Absent alors que l'étude a un JSON : `422` sur `updated_at_lu` (type
+    `version_lue_requise`).
+
+    Une correction d'un bloc dont HubSpot fait foi (`transaction`, `dates`, `personnes`) est
+    remplacée par la resynchronisation qui précède toute génération (MET-10) : elle n'atteint
+    jamais un document généré.
     """
     if not donnees.confirmation:
         raise champ_refuse(
@@ -229,6 +241,7 @@ async def remplacer_json(
         db,
         etude_id=etude_id,
         payload=donnees.payload,
+        updated_at_lu=donnees.updated_at_lu,
         principal=principal,
         request=request,
     )

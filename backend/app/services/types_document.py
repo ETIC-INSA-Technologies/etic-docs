@@ -17,6 +17,11 @@ Trois invariants tiennent tout le module :
   `services/roles_hubspot.py` (MET-03, `DATABASE.md` §2). Le contrat d'entrée
   (`schemas/type_document.py`) n'accepte que ces quatre clés, et le `CHECK` de la table les
   redit côté base ;
+- la famille d'un type qui a déjà des documents **ne change plus** : ses documents ont été
+  classés selon elle (un document intervenant désigne un intervenant, MET-16), et la changer
+  rendrait ces documents incohérents avec leur type ;
+- le type **PT** (phasage technique, `CODE_TYPE_PHASAGE`) est celui que le dépôt d'un phasage
+  désigne par son code : il ne se désactive pas et sa famille ne change pas ;
 - un type référencé n'est **jamais supprimé**, seulement désactivé (`actif=False`). Aucune
   route `DELETE` n'existe, et la FK `ON DELETE RESTRICT` de `documents.type_document_id`
   refuserait la suppression même par SQL direct (`DATABASE.md` §4.3) : l'historique des
@@ -44,13 +49,14 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
+from app.core.constants import CODE_TYPE_PHASAGE, FAMILLE_INTERVENANT
 from app.core.db import conflit_si_doublon
-from app.core.errors import AppError, champ_refuse, invalid_request, not_found
+from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES, est_template_supporte
 from app.integrations.drive import (
     MIME_DOSSIER,
@@ -58,7 +64,7 @@ from app.integrations.drive import (
     FichierDrive,
     client_drive_partage,
 )
-from app.models import Balise, TypeDocument
+from app.models import Balise, Document, TypeDocument
 from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
 from app.services import audit, resolution_balises
 
@@ -68,6 +74,19 @@ from app.services import audit, resolution_balises
 OPERATION_CREATION: Final[str] = "creation"
 OPERATION_MODIFICATION: Final[str] = "modification"
 OPERATION_BALISES: Final[str] = "balises"
+
+#: `details.raison` des refus d'une modification de type (`409`) : chaînes machine stables.
+RAISON_TYPE_PHASAGE_PROTEGE: Final[str] = "type_phasage_protege"
+RAISON_FAMILLE_TYPE_UTILISE: Final[str] = "famille_type_utilise"
+RAISON_BALISES_HORS_FAMILLE: Final[str] = "balises_hors_famille"
+
+#: Préfixe des sources qui n'existent que sur un document intervenant (GEN-07) — le drapeau
+#: `intervenant` de `resolution_balises.catalogue()` se calcule sur le même préfixe.
+_PREFIXE_SOURCE_INTERVENANT: Final[str] = "intervenant."
+
+
+def _source_intervenant(source: str | None) -> bool:
+    return bool(source) and str(source).strip().startswith(_PREFIXE_SOURCE_INTERVENANT)
 
 
 def _normaliser_code(code: str) -> str:
@@ -272,16 +291,16 @@ async def modifier(
 
     `code` n'est pas modifiable (absent du schéma d'entrée) : le changer romprait la lecture
     des documents déjà classés, qui désignent leur type par son code dans l'explorateur et
-    la carte.
+    la carte. Les refus métier (`_type_modifiable`) précèdent toute lecture de Drive.
 
     Le template n'est vérifié dans Drive que s'il **change** : l'écran renvoie tout le
     formulaire, et renommer un type ne doit ni dépendre de la disponibilité de Drive ni
     échouer parce qu'un template déjà associé a été déplacé depuis.
     """
-    type_document = await run_in_threadpool(obtenir, db, type_document_id)
     champs = donnees.model_dump(exclude_unset=True)
     if not champs:
         raise invalid_request("Aucune modification demandée.", type_document_id=type_document_id)
+    type_document = await run_in_threadpool(_type_modifiable, db, type_document_id, champs)
 
     template = champs.get("template_drive_file_id")
     if template and template != type_document.template_drive_file_id:
@@ -294,6 +313,60 @@ async def modifier(
         principal=principal,
         request=request,
     )
+
+
+def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any]) -> TypeDocument:
+    """Le type, s'il accepte la modification demandée — `409` explicite sinon (ADM-03).
+
+    - **PT** ne se désactive pas et ne change pas de famille : le dépôt d'un phasage le
+      désigne par son code, et le refuserait sinon sans que l'utilisateur puisse rien choisir ;
+    - la famille d'un type qui a déjà des documents ne change pas (MET-16) : un RM passé
+      `contractuel` garderait son intervenant, une CE passée `intervenant` n'en aurait pas ;
+    - un type qui sort de la famille `intervenant` ne garde pas de balise dont la source est
+      un intervenant : elle ne pourrait plus être remplie.
+    """
+    type_document = obtenir(db, type_document_id)
+    famille = champs.get("famille", type_document.famille)
+    change_de_famille = famille != type_document.famille
+
+    if type_document.code == CODE_TYPE_PHASAGE and (
+        champs.get("actif") is False or change_de_famille
+    ):
+        raise conflict(
+            "Le type « phasage technique » sert au dépôt des phasages : il ne se désactive "
+            "pas et sa famille ne change pas.",
+            raison=RAISON_TYPE_PHASAGE_PROTEGE,
+            type_document_id=type_document_id,
+        )
+    if not change_de_famille:
+        return type_document
+
+    nb_documents = db.execute(
+        select(func.count())
+        .select_from(Document)
+        .where(Document.type_document_id == type_document_id)
+    ).scalar_one()
+    if nb_documents:
+        raise conflict(
+            "Des documents sont déjà classés sous ce type : sa famille ne peut plus changer. "
+            "Créez un nouveau type si besoin.",
+            raison=RAISON_FAMILLE_TYPE_UTILISE,
+            type_document_id=type_document_id,
+            nb_documents=nb_documents,
+        )
+    if famille != FAMILLE_INTERVENANT:
+        balises = sorted(
+            balise.cle for balise in type_document.balises if _source_intervenant(balise.source)
+        )
+        if balises:
+            raise conflict(
+                "Des balises de ce type désignent l'intervenant : retirez-les avant de le "
+                "sortir de la famille « intervenant ».",
+                raison=RAISON_BALISES_HORS_FAMILLE,
+                type_document_id=type_document_id,
+                balises=balises,
+            )
+    return type_document
 
 
 def _appliquer_modification(
@@ -340,8 +413,9 @@ def lister_balises(db: Session, *, type_document_id: int) -> Sequence[Balise]:
     )
 
 
-def _verifier_sources(balises: Sequence[BaliseIn], *, type_document_id: int) -> None:
-    """Refuse une source qui ne désigne rien, et un format que la source n'admet pas (ADM-03).
+def _verifier_sources(balises: Sequence[BaliseIn], *, type_document: TypeDocument) -> None:
+    """Refuse une source qui ne désigne rien, un format que la source n'admet pas, et une
+    source d'intervenant sur un type qui n'est pas de la famille `intervenant` (ADM-03).
 
     Refus **à l'enregistrement**, jamais à la génération : là, le template est déjà copié
     dans le Drive de l'étude, et une source fautive découverte à ce moment-là laisserait un
@@ -350,6 +424,7 @@ def _verifier_sources(balises: Sequence[BaliseIn], *, type_document_id: int) -> 
 
     Une balise **sans** source passe : elle est simplement à configurer (`BaliseIn.source`).
     """
+    type_document_id = type_document.id
     inconnues = sorted(
         {
             balise.source
@@ -377,6 +452,21 @@ def _verifier_sources(balises: Sequence[BaliseIn], *, type_document_id: int) -> 
             balises_au_format_incompatible=incompatibles,
         )
 
+    if type_document.famille != FAMILLE_INTERVENANT:
+        hors_famille = sorted(
+            f"{balise.cle} ({balise.source})"
+            for balise in balises
+            if _source_intervenant(balise.source)
+        )
+        if hors_famille:
+            raise invalid_request(
+                "Ces balises désignent l'intervenant : elles ne se remplissent que sur un "
+                "document de la famille « intervenant ».",
+                type_document_id=type_document_id,
+                raison=RAISON_BALISES_HORS_FAMILLE,
+                balises_hors_famille=hors_famille,
+            )
+
 
 def remplacer_balises(
     db: Session,
@@ -398,7 +488,7 @@ def remplacer_balises(
     la génération, où le template serait déjà copié sur le Drive.
     """
     type_document = obtenir(db, type_document_id)
-    _verifier_sources(balises, type_document_id=type_document_id)
+    _verifier_sources(balises, type_document=type_document)
 
     cles = [balise.cle.strip() for balise in balises]
     if "" in cles:

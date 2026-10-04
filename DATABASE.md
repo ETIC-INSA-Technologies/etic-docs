@@ -176,7 +176,7 @@ JSON d'étude (§5.4 du cahier) : source de vérité de suivi, une ligne par ét
 | `sync_source` | `text` | `NOT NULL`, `CHECK (sync_source IN ('hubspot','admin'))` | Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le JSON n'a été écrit que par une édition. Une édition conserve la valeur en place |
 | `sync_at` | `timestamptz` | `NOT NULL` | Horodatage de la **dernière synchronisation HubSpot** (MET-08) — pas de la dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute synchronisation porte l'heure de cette création. La date de dernière écriture est `updated_at` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
-| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Date de la dernière écriture, quelle qu'en soit la voie. **Jeton de version** de l'édition (ADM-05) : `PUT /etudes/{id}/json` porte le `updated_at` lu (`updated_at_lu`) et répond `409 json_modifie_entre_temps` s'il diffère, contrôle refait sous `FOR UPDATE` |
 
 **Validation** : la base ne garantit que la forme minimale (`jsonb` objet, non nul). La validation normative — schéma Pydantic versionné, rejet des écritures invalides, recalcul des champs calculés — est **applicative** (DATA-01, MET-06, MET-07) ; aucune écriture ne doit contourner l'API. `schema_version`, `sync_source` et `sync_at` reflètent les métadonnées portées par le `payload` : l'application les maintient cohérentes à chaque écriture.
 
@@ -284,7 +284,7 @@ Paramètres applicatifs persistés (ADM-04).
 | Clé | Valeurs admises | Seed | Lu par |
 |---|---|---|---|
 | `seuil.fraicheur_heures` | nombre d'heures strictement positif (`true` n'en est pas un) | `24` | Seuil au-delà duquel la fraîcheur d'un JSON d'étude est affichée comme périmée (MET-08, HUB-04, ADM-05) ; repli sur 24 h si la clé manque |
-| `montant.frais_gestion_defaut` | **montant en euros**, fini et positif ou nul (`200` = 200 €), comme le bloc `transaction` du JSON d'étude ; pas de plafond | *(aucun)* | Montant de frais de gestion appliqué quand la transaction HubSpot ne porte pas la propriété (ADM-04, §5.4.4 du cahier) ; clé absente → montant laissé vide, jamais inventé. Les frais sont **négociés au cas par cas**, jamais un taux (décision §15.8 du cahier, amendée le 2026-09-23) |
+| `montant.frais_gestion_defaut` | **montant en euros**, fini et positif ou nul (`200` = 200 €), comme le bloc `transaction` du JSON d'étude ; pas de plafond ; `null` efface le réglage (lu comme une clé absente) | *(aucun)* | Montant de frais de gestion appliqué quand la transaction HubSpot ne porte pas la propriété (ADM-04, §5.4.4 du cahier) ; clé absente → montant laissé vide, jamais inventé. Les frais sont **négociés au cas par cas**, jamais un taux (décision §15.8 du cahier, amendée le 2026-09-23) |
 | `montant.eco_participation_defaut` | idem | *(aucun)* | Montant d'éco-participation, même règle |
 | `ia.cle_api` | chaîne de 16 à 500 caractères — **secret** (voir ci-dessous) | *(aucun)* | Clé API du fournisseur d'IA (ADM-04, INT-09) ; absente ou illisible, l'analyse du phasage est refusée explicitement |
 | `ia.modele` | identifiant de modèle (lettres, chiffres, `.`, `_`, `-`, sans espace) | `claude-opus-5` | Modèle du fournisseur d'IA (INT-09) ; repli sur `claude-opus-5` si la clé manque |

@@ -197,7 +197,14 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
         client.put(
             f"/api/v1/etudes/{etude.id}/json",
             headers=entetes_manage,
-            json={"payload": {"synthese": {"description": "Refonte"}}, "confirmation": True},
+            json={
+                "payload": {"synthese": {"description": "Refonte"}},
+                "confirmation": True,
+                # Verrou optimiste : l'import a resynchronisé, l'étude a donc un JSON.
+                "updated_at_lu": client.get(
+                    f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage
+                ).json()["updated_at"],
+            },
         ).status_code
         == 200
     )

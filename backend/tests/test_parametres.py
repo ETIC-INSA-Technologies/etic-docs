@@ -134,8 +134,8 @@ def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage,
 @pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO])
 @pytest.mark.parametrize(
     "valeur",
-    [-0.01, -200, "200", True, None, float("nan"), float("inf")],
-    ids=["negatif_petit", "negatif", "texte", "bool", "null", "nan", "infini"],
+    [-0.01, -200, "200", True, float("nan"), float("inf")],
+    ids=["negatif_petit", "negatif", "texte", "bool", "nan", "infini"],
 )
 def test_adm04_un_montant_negatif_est_refuse(
     client, entetes_manage, db: Session, cle: str, valeur
@@ -193,6 +193,26 @@ def test_adm04_les_montants_par_defaut_se_lisent_en_euros(client, entetes_manage
     db.expire_all()
     assert parametres.montant_frais_gestion_defaut(db) == 200.0
     assert parametres.montant_eco_participation_defaut(db) == 5.0
+
+
+@pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO])
+def test_adm04_un_montant_par_defaut_s_efface(
+    client, entetes_manage, db: Session, cle: str
+) -> None:
+    """Revenir à « aucun montant par défaut » : `null` efface le réglage. Saisir 0 à la place
+    ferait appliquer zéro euro en silence, là où l'absence fait refuser la donnée manquante."""
+    client.put(f"/api/v1/parametres/{cle}", json={"valeur": 200}, headers=entetes_manage)
+
+    reponse = client.put(f"/api/v1/parametres/{cle}", json={"valeur": None}, headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["valeur"] is None
+    db.expire_all()
+    assert parametres.montant_frais_gestion_defaut(db) is None
+    assert parametres.montant_eco_participation_defaut(db) is None
+    derniere = list(evenements_audit(db))[-1]
+    assert derniere.details["valeur_avant"] == 200
+    assert derniere.details["valeur_apres"] is None
 
 
 def test_adm04_un_montant_ecrit_hors_api_est_ignore_plutot_qu_applique(db: Session) -> None:
