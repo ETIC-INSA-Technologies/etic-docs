@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.orm import Session
 
+from app.models import Incoherence
 from app.services import audit, coherence_json
 from tests.aides import erreur, evenements_audit
 
@@ -150,10 +151,11 @@ def test_un_pourcentage_et_un_montant_sont_figes_en_euros(
 
 
 def test_le_montant_fige_ne_suit_plus_le_prix_et_prime_sur_hubspot(
-    client, entetes_manage, requete_carte, liaison_carte, entetes_write, etude, hubspot
+    requete_carte, liaison_carte, entetes_write, etude, hubspot, db: Session
 ):
     """Le pourcentage est traduit **à la saisie** : un prix revu ensuite ne le change pas, et
-    une propriété renseignée depuis dans HubSpot ne l'écrase pas."""
+    une propriété renseignée depuis dans HubSpot ne l'écrase pas — sans ouvrir d'incohérence,
+    puisque la référence HubSpot du contrôle tient compte de la saisie."""
     hubspot()
     _fixer(
         requete_carte,
@@ -173,6 +175,7 @@ def test_le_montant_fige_ne_suit_plus_le_prix_et_prime_sur_hubspot(
     assert reponse.json()["frais_gestion"]["montant"] == 182.93
     assert reponse.json()["eco_participation"]["montant"] == 36.59
     assert reponse.json()["prix_sans_frais"] == 5000.0
+    assert db.query(Incoherence).filter(Incoherence.levee_at.is_(None)).count() == 0
 
 
 def test_des_pourcentages_qui_atteignent_100_sont_refuses(
