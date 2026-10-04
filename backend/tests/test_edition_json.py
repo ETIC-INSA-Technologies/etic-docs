@@ -568,7 +568,7 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
     assert phasage["comparaison"] == [
         {
             "libelle": "Répartition des JEH d'une phase",
-            "etic_docs": "Phase 1 : 8 JEH répartis sur 10, intervenant cité plusieurs fois",
+            "etic_docs": "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois",
             "hubspot": "—",
         }
     ]

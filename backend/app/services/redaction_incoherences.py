@@ -186,7 +186,7 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
 
 
 def phrase_repartition(phase: Mapping[str, Any]) -> str:
-    """`Phase 2 : 8 JEH répartis sur 10, intervenant cité plusieurs fois`.
+    """`Phase 2 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois`.
 
     Sert aussi aux valeurs d'un écart d'analyse (`coherence_json`), que l'admin et la carte
     affichent telles quelles : l'écart et l'incohérence se lisent mot pour mot pareil.
@@ -201,7 +201,8 @@ def phrase_repartition(phase: Mapping[str, Any]) -> str:
             if len(doublons) == 1
             else "intervenants cités plusieurs fois"
         )
-    return f"Phase {phase.get('numero')} : " + ", ".join(fautes)
+    # « et », pas une virgule : l'admin et la carte joignent déjà les phases par des virgules.
+    return f"Phase {phase.get('numero')} : " + " et ".join(fautes)
 
 
 def _repartition(libelle: str, paire: Mapping[str, Any]) -> list[LigneComparaison]:
