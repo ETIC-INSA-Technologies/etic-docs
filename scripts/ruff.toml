@@ -1,0 +1,7 @@
+# Scripts Python du dépôt (démo locale) : mêmes règles que le backend plutôt que les défauts de
+# ruff — contrôlés par `ruff check/format scripts` (job 1 de la CI, `scripts/verifier.sh`).
+extend = "../backend/pyproject.toml"
+
+[lint.per-file-ignores]
+# Outils en ligne de commande : ils impriment (comme `backend/scripts`).
+"*" = ["T20"]

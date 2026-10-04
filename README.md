@@ -307,17 +307,26 @@ Contrôles de la CI, à rejouer localement avant de pousser — une commande, un
 
 ```bash
 scripts/verifier.sh                 # tout : backend, contrat, admin, carte, migrations
-scripts/verifier.sh backend carte   # seulement ces cibles ; --corriger applique ruff et prettier
+scripts/verifier.sh backend carte   # seulement ces cibles
+scripts/verifier.sh --corriger      # applique d'abord ruff et prettier (worktree seulement)
 ```
 
 Chaque étape reprend la commande du job correspondant de `ci.yml` (le cycle PostgreSQL des
-migrations passe par Docker : `scripts/tester-migration.sh`). Une étape dont les fichiers n'ont pas
-changé depuis son dernier succès n'est pas relancée (`--force` pour l'exiger) ; un échec laisse son
-journal complet dans `.git/verifier/`. Restent propres à la CI : `pip-audit` / `npm audit` et la
-construction des images Docker.
+migrations passe par Docker : `scripts/tester-migration.sh`). Une étape dont les fichiers, les
+dépendances installées et la commande n'ont pas changé depuis son dernier succès n'est pas relancée
+(`--force` pour l'exiger) ; ce cache est commun à tous les worktrees, et les étapes lourdes (pytest,
+vitest, build, migrations) s'attendent sous un verrou commun. Un échec affiche le chemin de son
+journal complet : `.git/verifier/` sur le checkout principal, `.git/worktrees/<nom>/verifier/` dans
+un worktree. Une dernière ligne `⚠ Vert, mais : …` signale une étape non jouée (Docker absent), un
+`openapi.gen.ts` régénéré à commiter, ou un venv en retard sur les versions que la CI installerait
+(contrôle en ligne une fois par jour ; rien n'est installé, la commande à lancer depuis le checkout
+principal est affichée). Restent propres à la CI : `pip-audit` / `npm audit` et la construction des
+images Docker.
 
 Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` relie le venv et les
-`node_modules` du checkout principal plutôt que de tout réinstaller.
+`node_modules` du checkout principal plutôt que de tout réinstaller. Il compare à chaque exécution
+(et `verifier.sh` à chaque démarrage) les dépendances déclarées à celles de main : une divergence
+fait échouer, car on n'installe jamais rien à travers ces liens.
 
 **La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
 qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :

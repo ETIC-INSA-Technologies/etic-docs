@@ -85,8 +85,9 @@ def fabriquer_gestionnaire(hote: str, port: int) -> type[BaseHTTPRequestHandler]
             if self.command != "HEAD":
                 self.wfile.write(contenu)
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _relayer
-        do_HEAD = do_OPTIONS = _relayer
+        # Noms imposés par `BaseHTTPRequestHandler`.
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _relayer  # noqa: N815
+        do_HEAD = do_OPTIONS = _relayer  # noqa: N815
 
     return Gestionnaire
 
