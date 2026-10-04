@@ -600,6 +600,7 @@ function EditeurJson({
               onClick={() => {
                 setSaisie(null);
                 oublierAnnonce();
+                enregistrement.reset();
               }}
             >
               Annuler les modifications
