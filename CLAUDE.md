@@ -21,7 +21,9 @@ réinventer, et un modèle divergent des deux côtés est un bug, pas un choix.
 
 Ne rien y modifier : c'est une référence, pas une dépendance de build. Son admin est dans
 `admin-frontend/` (pas `frontend/`). Les contrats qu'il publie sont recopiés dans `docs/etic-members/`
-et `docs/etic-data/` : `scripts/synchro-contrats-members.sh [--appliquer]` compare et recopie.
+et `docs/etic-data/`. Avant de modifier un appel à ETIC Members (SSO, jetons, droits, annuaire) ou
+la connexion à la base ETIC Data (rôles, sécurité), lancer `scripts/synchro-contrats-members.sh`
+(`--appliquer` s'il signale un écart).
 
 ## Tests et vérifications
 
