@@ -592,7 +592,10 @@ def test_les_familles_de_la_carte_sont_celles_du_referentiel(types_carte) -> Non
 
 def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) -> None:
     """`details.raison` est une chaîne libre : une raison renommée d'un seul côté ferait
-    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10)."""
+    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10).
+
+    Confrontées aux seules raisons de `services/synchronisation_action.py` : une raison prise
+    ailleurs par la carte fera échouer ce test, qui devra alors l'aller chercher où elle vit."""
     assert types_carte.raisons, "aucune constante RAISON_* relevée dans types.ts"
     for nom, valeur in sorted(types_carte.raisons.items()):
         attendu = getattr(synchronisation_action, nom, None)

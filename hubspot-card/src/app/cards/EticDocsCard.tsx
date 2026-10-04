@@ -133,6 +133,12 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     />
   );
 
+  // Relecture du contexte qui échoue après une écriture (ou un refus de création) : signalée
+  // sans rien effacer, dans les deux états.
+  const alerteRafraichissement = erreurRafraichissement ? (
+    <AlerteErreur erreur={erreurRafraichissement} />
+  ) : null;
+
   // HUB-06 — la transaction n'est associée à aucune étude ETIC Docs : état vide explicite,
   // avec la création de l'étude pour un gestionnaire (§5.1.1).
   if (!contexte?.etude) {
@@ -146,6 +152,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         onCreer={lancerCreation}
       >
         {blocIncoherences}
+        {alerteRafraichissement}
       </EtatSansEtude>
     );
   }
@@ -173,10 +180,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         <AlerteErreur erreur={erreurResynchronisation} />
       ) : null}
 
-      {/* Même règle pour une relecture du contexte qui échoue après une écriture. */}
-      {erreurRafraichissement ? (
-        <AlerteErreur erreur={erreurRafraichissement} />
-      ) : null}
+      {alerteRafraichissement}
 
       {/* HUB-10 — même règle pour un export PDF refusé : les listes restent à l'écran. */}
       {erreurExportPdf ? <AlerteErreur erreur={erreurExportPdf} /> : null}

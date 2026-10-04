@@ -127,7 +127,10 @@ export function SectionDocumentsEtude({
 
   // §5.4.4 — frais de gestion et éco-participation, que les documents d'étude impriment.
   const frais = peutEcrire ? (
-    <ActionFrais hubspotDealId={hubspotDealId} />
+    <ActionFrais
+      hubspotDealId={hubspotDealId}
+      onRafraichirContexte={onRafraichirContexte}
+    />
   ) : null;
 
   // `SectionCarte` range déjà les actions dans un `ButtonRow` : le fragment n'est rendu que
