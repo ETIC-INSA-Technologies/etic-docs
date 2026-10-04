@@ -67,7 +67,8 @@ Attendu : <comportement>, <tests à écrire>. Cibles de vérification : <backend
   rapport, mettre à jour `ETAT.md` ; la notification qui suit ne demande qu'une ligne, sans relire
   ni relancer quoi que ce soit.
 - Agent arrêté sans rapport : `SendMessage` à son identifiant pour qu'il reprenne, plutôt que de
-  refaire son travail. Vérifier son worktree (`git -C <chemin> log --oneline -3`, `status`).
+  refaire son travail. Vérifier sa branche depuis son propre worktree (`git log --oneline -3
+  <branche-agent>`) : depuis un worktree, le harnais refuse `git -C <autre worktree>`.
 - Ne pas lancer soi-même de tests pendant qu'une vague tourne : le rapport de l'agent donne la
   dernière ligne de `verifier.sh`.
 
@@ -80,8 +81,10 @@ git commit …                             # correctifs d'intégration éventuel
 ```
 Conflit ou échec dans les fichiers d'un agent : le lui renvoyer par `SendMessage` avec le journal
 (chemin donné par `verifier.sh`), sans corriger à sa place — son worktree doit donc encore exister.
-Seulement quand la vague est verte : `git worktree remove <chemin-agent> && git branch -d
-<branche-agent>` pour chacun. Puis vague suivante.
+Seulement quand la vague est verte : `git worktree remove <chemin-agent>` puis `git branch -d
+<branche-agent>`, une commande git simple par appel (le harnais refuse les boucles et les
+redirections vers un autre worktree) ; `--force` si seuls restent les liens `.venv` et
+`node_modules`. Puis vague suivante.
 
 ## Variante audit
 

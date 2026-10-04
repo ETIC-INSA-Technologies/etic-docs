@@ -82,8 +82,9 @@ de schéma exposé (`verifier.sh contrat` le fait).
   "implementeur"` (son worktree part du HEAD de la session) ; un audit en lecture seule, avec
   `subagent_type: "auditeur"`. La session intègre elle-même les branches de ses agents dans la
   sienne : `git merge --no-ff <branche>` une par une, `scripts/verifier.sh` une fois, puis
-  `git worktree remove <chemin> && git branch -d <branche>`. Trois agents ou plus, ou des agents
-  en parallèle sur du code : skill `/lot-par-agents`.
+  `git worktree remove <chemin>` et `git branch -d <branche>` (une commande git simple par appel :
+  le harnais refuse les boucles). Trois agents ou plus, ou des agents en parallèle sur du code :
+  skill `/lot-par-agents`.
 - **Sur `main`, arbre partagé** : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
   `verifier.sh --corriger` (il refuse) ; ne lister que ses propres fichiers.
 
