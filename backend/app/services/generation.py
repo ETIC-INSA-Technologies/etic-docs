@@ -16,12 +16,14 @@ type et son template, l'invariant des documents intervenants (MET-16), le contex
 résolution des balises (GEN-04) et la confirmation d'une régénération (GEN-06). C'est la
 contrainte explicite du cahier : « Le refus intervient avant la copie : aucun fichier créé. »
 
-Après la copie, il n'y a plus de refus, seulement des pannes — et chacune est **compensée** :
-la copie part à la corbeille du Drive (`drive.supprimer`, idempotent) et la transaction est
-annulée. C'est vrai du remplissage des balises, du référencement en base et du `commit`
-lui-même, que ce service fait **explicitement** plutôt que de le laisser à la dépendance de
-requête : sans cela, un `commit` refusé surviendrait après le retour du service, hors de
-portée de toute compensation, et laisserait sur le Drive un document que rien ne référence.
+Après la copie, il ne reste que des pannes et deux refus qui ne se constatent qu'à ce moment
+(une balise que Google n'a pas pu remplacer, un brouillon changé entre-temps) — et chacun est
+**compensé** : la copie part à la corbeille du Drive (`drive.supprimer`, idempotent) et la
+transaction est annulée. C'est vrai du remplissage des balises, du référencement en base et
+du `commit` lui-même, que ce service fait **explicitement** plutôt que de le laisser à la
+dépendance de requête : sans cela, un `commit` refusé surviendrait après le retour du
+service, hors de portée de toute compensation, et laisserait sur le Drive un document que
+rien ne référence.
 
 La mise à la corbeille du **fichier remplacé** (GEN-06) vient, elle, **après** le `commit` :
 tant que la nouvelle référence n'est pas validée, l'ancien fichier est le seul que le document
@@ -55,14 +57,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
+    CODE_TYPE_PHASAGE,
     FAMILLE_COMMERCIAL,
+    FAMILLE_TRESORERIE,
     ORIGINE_DOCUMENT_GENERE,
     ORIGINE_DONNEE_HUBSPOT,
     TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
@@ -131,6 +135,14 @@ AVENANTS_SUGGERES: Final[Mapping[str, str]] = {
 #: l'état de l'étude contredit l'action demandée, comme pour une analyse non prête.
 RAISON_DONNEES_MANQUANTES: Final[str] = "donnees_manquantes"
 
+#: `details.raison` d'une génération demandée pour un type qu'ETIC Docs ne génère jamais :
+#: une facture (famille trésorerie, §3.3) ou le phasage technique (§5.3).
+RAISON_TYPE_NON_GENERABLE: Final[str] = "type_non_generable"
+
+#: `details.raison` d'une régénération dont le brouillon a changé pendant la génération —
+#: passé `envoye`, ou déjà remplacé par une génération concurrente (GEN-06).
+RAISON_BROUILLON_MODIFIE: Final[str] = "brouillon_modifie"
+
 #: `details.raison` d'une génération refusée faute de template exploitable (ADM-03).
 RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
 RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
@@ -184,10 +196,15 @@ class Preparation:
     intervenant: ContexteIntervenant | None
     resolution: Resolution
     template: FichierDrive
-    #: Clé → formes littérales du template qui ne s'écrivent pas `{{cle}}` : le remplacement
-    #: les vise en plus de la forme canonique (`_remplacements`).
-    variantes_template: dict[str, tuple[str, ...]]
+    #: Clé → formes littérales sous lesquelles le template l'écrit, canonique comprise
+    #: (`resolution_balises.formes_du_texte`). Le remplacement les vise toutes, et une forme
+    #: de cette table qui n'a été remplacée nulle part refuse la génération.
+    formes_template: dict[str, tuple[str, ...]]
     nom_fichier: str
+    #: Nom du dossier Drive de l'intervenant (INT-03), calculé une fois à la préparation ;
+    #: `None` pour un document d'étude, ou pour un intervenant sans nom — alors donnée
+    #: manquante, et la génération est refusée avant la copie.
+    nom_dossier: str | None
     regeneration: Regeneration | None
 
     @property
@@ -199,19 +216,30 @@ class Preparation:
         return self.resolution.complete
 
 
+def famille_generable(type_document: TypeDocument) -> bool:
+    """Le type est-il de ceux qu'ETIC Docs peut générer, template ou non ?
+
+    Non pour une **facture** (famille trésorerie) — « ETIC Docs ne génère aucune facture »
+    (§3.3) — et pour le **phasage technique**, « référencé comme un document d'étude, jamais
+    généré » (§5.3). Un template rattaché par erreur à l'un d'eux ne les rend pas générables.
+    """
+    return type_document.famille != FAMILLE_TRESORERIE and type_document.code != CODE_TYPE_PHASAGE
+
+
 def types_generables(db: Session) -> list[TypeGenerableOut]:
-    """Types de documents que la génération accepte : **actifs et dotés d'un template** (GEN-03).
+    """Types de documents que la génération accepte : **actifs, générables et dotés d'un
+    template** (GEN-03).
 
     Servi avec le contexte de la carte (HUB-08, HUB-09) : le référentiel complet est réservé à
     `eticdocs.manage` (ADM-03), et un utilisateur `eticdocs.write` n'a aucun autre moyen de
-    savoir quels types lui sont proposables. Les deux conditions sont celles que
-    `_verifier_type` oppose ensuite à la génération : proposer un type que la génération
-    refuserait serait proposer un bouton qui échoue.
+    savoir quels types lui sont proposables. Les conditions sont celles que `_verifier_type`
+    oppose ensuite à la génération : proposer un type que la génération refuserait serait
+    proposer un bouton qui échoue.
     """
     return [
         TypeGenerableOut.model_validate(type_document)
         for type_document in types_document.lister(db, actifs_seulement=True)
-        if (type_document.template_drive_file_id or "").strip()
+        if famille_generable(type_document) and (type_document.template_drive_file_id or "").strip()
     ]
 
 
@@ -260,11 +288,19 @@ def nom_fichier_pdf(document: Document) -> str:
 
 
 def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
-    """Type actif **doté d'un template** — les deux conditions de GEN-03."""
+    """Type actif, générable (§3.3, §5.3) et **doté d'un template** (GEN-03)."""
     type_document = types_document.obtenir(db, type_document_id)
     if not type_document.actif:
         raise invalid_request(
             "Ce type de document est désactivé : choisissez un type actif.",
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
+    if not famille_generable(type_document):
+        raise conflict(
+            f"Le type « {type_document.code} » ne se génère pas : importez le document "
+            "déposé sur le Drive.",
+            raison=RAISON_TYPE_NON_GENERABLE,
             type_document_id=type_document_id,
             code=type_document.code,
         )
@@ -319,15 +355,15 @@ async def _template(type_document: TypeDocument, *, drive: DriveClient) -> Fichi
 
 async def _balises_du_template(
     fichier: FichierDrive, *, docs_slides: DocsSlidesClient
-) -> tuple[list[str], dict[str, tuple[str, ...]]]:
-    """Balises `{{…}}` réellement présentes dans le template (GEN-04).
+) -> dict[str, tuple[str, ...]]:
+    """Balises `{{…}}` réellement présentes dans le template (GEN-04) : clé → formes écrites.
 
-    Rend leurs **clés** — ce que la résolution confronte au référentiel — et les **formes
-    littérales** qui ne s'écrivent pas `{{cle}}`, que le remplacement doit viser en plus de la
-    forme canonique (`resolution_balises.variantes_du_texte`).
+    Les **clés**, dans l'ordre du texte, sont ce que la résolution confronte au référentiel ;
+    les **formes littérales**, canonique comprise, ce que le remplacement vise puis contrôle
+    (`resolution_balises.formes_du_texte`).
     """
     texte = await docs_slides.texte(file_id=fichier.id, mime_type=str(fichier.mime_type))
-    return resolution_balises.cles_du_texte(texte), resolution_balises.variantes_du_texte(texte)
+    return resolution_balises.formes_du_texte(texte)
 
 
 def _est_brouillon_genere(document: Document) -> bool:
@@ -496,6 +532,12 @@ async def preparer(
     donnée n'est pas renseignée » ne se corrigent pas au même endroit (NFR-06). L'annuaire,
     lui, reste dans `sources_indisponibles` : la résolution a déjà rédigé le message qui va
     avec, et une génération peut légitimement échouer sur un poste non pourvu.
+
+    La resynchronisation est **validée aussitôt**, avant tout ce qui peut encore refuser : son
+    JSON rafraîchi et son entrée d'audit (MET-09) survivent ainsi à n'importe quel refus ou
+    panne qui suit — dans la préparation comme après la copie —, une seule règle, comme
+    `synchronisation_action._refuser_si_incoherente`. La génération, elle, n'a encore rien
+    écrit.
     """
     _, modele = await synchronisation_action.resynchroniser_avant(
         db,
@@ -504,6 +546,7 @@ async def preparer(
         principal=principal,
         request=request,
     )
+    await run_in_threadpool(db.commit)
     base = await run_in_threadpool(
         _controles_base,
         db,
@@ -516,9 +559,7 @@ async def preparer(
     client_drive = drive or client_drive_partage()
     client_docs = docs_slides or client_docs_slides_partage()
     template = await _template(type_document, drive=client_drive)
-    cles_template, variantes_template = await _balises_du_template(
-        template, docs_slides=client_docs
-    )
+    formes_template = await _balises_du_template(template, docs_slides=client_docs)
 
     contexte = await contexte_etude.agreger(db, etude_id=etude.id)
     if SERVICE_HUBSPOT in contexte.sources_indisponibles:
@@ -537,13 +578,15 @@ async def preparer(
         contexte,
         base.balises,
         intervenant=intervenant,
-        cles_template=cles_template,
+        cles_template=list(formes_template),
     )
+    nom_dossier: str | None = None
     if intervenant is not None:
-        sans_nom = _manquante_intervenant_sans_nom(intervenant)
-        if sans_nom is not None:
+        nom_dossier = _nom_dossier(intervenant)
+        if nom_dossier is None:
             resolution = Resolution(
-                valeurs=resolution.valeurs, manquantes=(*resolution.manquantes, sans_nom)
+                valeurs=resolution.valeurs,
+                manquantes=(*resolution.manquantes, _MANQUANTE_INTERVENANT_SANS_NOM),
             )
     return Preparation(
         etude=etude,
@@ -554,8 +597,9 @@ async def preparer(
         intervenant=intervenant,
         resolution=resolution,
         template=template,
-        variantes_template=variantes_template,
+        formes_template=formes_template,
         nom_fichier=nom_fichier_genere(etude, type_document),
+        nom_dossier=nom_dossier,
         regeneration=_regeneration(base.existant, type_document=type_document),
     )
 
@@ -579,10 +623,10 @@ async def apercu(
     """Ce que la génération produirait, sans copier le template (HUB-08, ADM-06).
 
     La **resynchronisation a lieu** (MET-10) : l'aperçu annonce ce que la génération ferait
-    maintenant, pas ce qu'elle aurait fait sur un JSON périmé. Elle est donc validée, comme
-    partout ailleurs, même si l'aperçu ne crée rien.
+    maintenant, pas ce qu'elle aurait fait sur un JSON périmé. Elle est donc validée — par
+    `preparer`, comme pour la génération —, même si l'aperçu ne crée rien.
     """
-    preparation = await preparer(
+    return await preparer(
         db,
         etude_id=etude_id,
         type_document_id=type_document_id,
@@ -592,8 +636,6 @@ async def apercu(
         docs_slides=docs_slides,
         request=request,
     )
-    await run_in_threadpool(db.commit)
-    return preparation
 
 
 # --------------------------------------------------------------------------------------
@@ -642,63 +684,59 @@ def _refus_confirmation(regeneration: Regeneration) -> AppError:
     )
 
 
-def _manquante_intervenant_sans_nom(
-    intervenant: ContexteIntervenant,
-) -> DonneeManquante | None:
-    """Un intervenant sans prénom ni nom n'a pas de dossier Drive possible (INT-03, GEN-07).
+#: Un intervenant sans prénom ni nom n'a pas de dossier Drive possible (INT-03, GEN-07) :
+#: donnée manquante constatée **à la préparation**, donc annoncée par l'aperçu et refusée par
+#: GEN-04 avant toute copie — jamais un refus au clic après un aperçu favorable.
+_MANQUANTE_INTERVENANT_SANS_NOM: Final[DonneeManquante] = DonneeManquante(
+    cle="intervenant.dossier",
+    source=None,
+    libelle="Nom de l'intervenant",
+    origine=ORIGINE_DONNEE_HUBSPOT,
+    message=documents.message_intervenant_sans_nom("de générer"),
+)
 
-    Constaté **à la préparation**, donc annoncé par l'aperçu et refusé par GEN-04 avant toute
-    copie. `_dossier_de_depot` le constatait seul, après l'aperçu : la carte affichait un
-    document générable puis un refus au clic, exactement ce que la préparation partagée existe
-    pour empêcher (voir la docstring de `Preparation`).
+
+def _nom_dossier(intervenant: ContexteIntervenant) -> str | None:
+    """Nom du dossier Drive de l'intervenant (INT-03), ou `None` s'il n'a ni prénom ni nom.
 
     Le nom vient du contexte déjà agrégé : rien n'en est journalisé (MET-18, NFR-05).
     """
     try:
-        nom_dossier_intervenant(intervenant.prenom, intervenant.nom)
+        return nom_dossier_intervenant(intervenant.prenom, intervenant.nom)
     except ValueError:
-        return DonneeManquante(
-            cle="intervenant.dossier",
-            source=None,
-            libelle="Nom de l'intervenant",
-            origine=ORIGINE_DONNEE_HUBSPOT,
-            message=(
-                "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant de "
-                "générer son document."
-            ),
-        )
-    return None
+        return None
 
 
 def _formes_relevees(preparation: Preparation) -> set[str]:
-    """Formes littérales **lues dans le template** pour les balises résolues.
+    """Formes littérales **lues dans le template** pour les balises résolues, canonique comprise.
 
-    Une forme de cet ensemble que `replaceAllText` ne trouve pas est une anomalie : le texte
-    la contenait. Une forme canonique absente, elle, est banale — le référentiel déclare une
-    balise que le template ne porte pas, ou la balise n'est que dans une note de présentateur,
-    que le relevé ne lit pas et que le remplacement atteint quand même.
+    Une forme de cet ensemble que `replaceAllText` ne trouve nulle part est restée en clair
+    dans le document : le texte la contenait. Une forme canonique **non relevée**, elle, est
+    banale — le référentiel déclare une balise que le template ne porte pas, ou la balise n'est
+    que dans une note de présentateur, que le relevé ne lit pas et que le remplacement atteint
+    quand même.
     """
     return {
         forme
         for cle in preparation.resolution.valeurs
-        for forme in preparation.variantes_template.get(cle, ())
+        for forme in preparation.formes_template.get(cle, ())
     }
 
 
 def _remplacements(preparation: Preparation) -> dict[str, str]:
-    """Remplacements envoyés à Google : la forme canonique `{{cle}}` **et** les variantes.
+    """Remplacements envoyés à Google : la forme canonique `{{cle}}` **et** les formes relevées.
 
     Les deux sont nécessaires, pour deux raisons opposées :
 
-    - la **canonique** atteint ce que le relevé ne lit pas et que `replaceAllText` remplace
-      malgré tout — les notes du présentateur d'un Slides
+    - la **canonique**, toujours envoyée, atteint ce que le relevé ne lit pas et que
+      `replaceAllText` remplace malgré tout — les notes du présentateur d'un Slides
       (`integrations/docs_slides.DocsSlidesClient.texte`) ;
-    - les **variantes** atteignent `{{ cle }}`, que le relevé reconnaît (les espaces sont
+    - les **formes relevées** atteignent `{{ cle }}`, que le relevé reconnaît (les espaces sont
       tolérés) et que la recherche littérale de `replaceAllText` manquerait.
     """
     remplacements = preparation.resolution.remplacements()
     for cle, valeur in preparation.resolution.valeurs.items():
-        for forme in preparation.variantes_template.get(cle, ()):
+        for forme in preparation.formes_template.get(cle, ()):
             remplacements[forme] = valeur
     return remplacements
 
@@ -706,23 +744,46 @@ def _remplacements(preparation: Preparation) -> dict[str, str]:
 async def _dossier_de_depot(preparation: Preparation, *, drive: DriveClient) -> str:
     """Dossier Drive du document : celui de l'étude, ou celui de l'intervenant (INT-03).
 
-    Le prénom et le nom viennent du contexte **déjà agrégé** (GEN-07) : aucun second appel au
-    CRM, et rien n'est journalisé de ce qui vient d'y être lu (MET-18, NFR-05).
+    Le nom du dossier de l'intervenant a été établi à la préparation, depuis le contexte
+    **déjà agrégé** (GEN-07) : aucun second appel au CRM, et un intervenant sans nom n'arrive
+    jamais ici — GEN-04 l'a refusé avant la copie.
     """
     etude = preparation.etude
-    if preparation.intervenant is None:
+    if preparation.nom_dossier is None:
         return await drive.dossier_etude(etude.numero, etude.type_contrat)
-    try:
-        nom = nom_dossier_intervenant(preparation.intervenant.prenom, preparation.intervenant.nom)
-    except ValueError as exc:
-        raise champ_refuse(
-            "hubspot_contact_id",
-            "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant de "
-            "générer son document.",
-            type_="intervenant_sans_nom",
-            hubspot_contact_id=preparation.hubspot_contact_id,
-        ) from exc
-    return await drive.dossier_intervenant(etude.numero, etude.type_contrat, nom_intervenant=nom)
+    return await drive.dossier_intervenant(
+        etude.numero, etude.type_contrat, nom_intervenant=preparation.nom_dossier
+    )
+
+
+def _verrouiller_brouillon(db: Session, document_id: int, *, drive_file_id: str) -> None:
+    """S'assure, **en base**, que le brouillon à remplacer l'est encore (GEN-06).
+
+    La régénération est décidée à la préparation ; la copie et le remplissage prennent ensuite
+    plusieurs secondes, pendant lesquelles un `manage` peut passer le document à `envoye`, ou
+    une génération concurrente le remplacer. Réécrire la ligne sans condition ferait pointer
+    un document envoyé vers le nouveau fichier, et mettrait à la corbeille celui qui a été
+    réellement envoyé. Même technique que `documents.changer_statut` : un `UPDATE` conditionnel
+    sur l'état lu, qui pose aussi le verrou de ligne jusqu'au `commit`. Le refus est levé après
+    la copie, donc compensé (NFR-06).
+    """
+    resultat = db.execute(
+        update(Document)
+        .where(
+            Document.id == document_id,
+            Document.statut == statuts_document.STATUT_BROUILLON,
+            Document.drive_file_id == drive_file_id,
+        )
+        .values(statut=statuts_document.STATUT_BROUILLON)
+        .execution_options(synchronize_session=False)
+    )
+    if resultat.rowcount != 1:  # type: ignore[attr-defined]
+        raise conflict(
+            "Ce brouillon a changé pendant la génération (envoyé, ou déjà régénéré) : "
+            "rouvrez l'étude, puis relancez la génération.",
+            raison=RAISON_BROUILLON_MODIFIE,
+            document_id=document_id,
+        )
 
 
 def _referencer(
@@ -752,6 +813,7 @@ def _referencer(
     if remplace is not None:
         ancien_fichier = remplace.drive_file_id
         pdf_remplace = remplace.pdf_drive_file_id
+        _verrouiller_brouillon(db, remplace.id, drive_file_id=ancien_fichier)
         document = remplace
         document.drive_file_id = fichier.id
         document.nom_fichier = fichier.nom or preparation.nom_fichier
@@ -842,14 +904,16 @@ async def generer(
     Refus, tous **avant** la copie du template, donc sans qu'aucun fichier n'ait été créé :
 
     - `502` / `409` de MET-10 (HubSpot indisponible, étude incohérente) ;
-    - `404` type ou étude introuvable, `400` type désactivé, `409` template absent, disparu ou
-      non remplissable ;
+    - `404` type ou étude introuvable, `400` type désactivé, `409` type jamais généré (facture,
+      phasage technique), `409` template absent, disparu ou non remplissable ;
     - `422` sur `hubspot_contact_id` — intervenant absent d'un RM, posé sur un autre type, ou
       étranger à l'étude (MET-16) ;
     - `409 donnees_manquantes` — la liste de GEN-04, avec l'endroit où corriger chacune ;
     - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06).
 
-    Après la copie, plus aucun refus : chaque panne est compensée (voir l'en-tête de module).
+    Après la copie, deux refus seulement, compensés comme une panne (voir l'en-tête de
+    module) : `409 balise_non_remplacee` — une balise relevée dans le template est restée en
+    clair — et `409 brouillon_modifie` — le brouillon à remplacer a changé entre-temps.
     """
     preparation = await preparer(
         db,
@@ -872,10 +936,8 @@ async def generer(
     elif regeneration is not None and regeneration.confirmation_requise and not confirmation:
         refus = _refus_confirmation(regeneration)
     if refus is not None:
-        # La resynchronisation a eu lieu, avec son entrée d'audit (MET-09) : elle est validée
-        # avant le refus, comme dans `synchronisation_action`. C'est la génération, elle, qui
-        # n'a rien écrit — elle n'a pas commencé.
-        await run_in_threadpool(db.commit)
+        # La resynchronisation est déjà validée (`preparer`) ; la génération, elle, n'a rien
+        # écrit — elle n'a pas commencé.
         raise refus
 
     remplace = (
@@ -910,16 +972,16 @@ async def generer(
             mime_type=str(copie.mime_type or preparation.template.mime_type),
             remplacements=remplacements,
         )
-        relevees = _formes_relevees(preparation)
         jamais_remplacees = sorted(
-            forme for forme, nombre in occurrences.items() if nombre == 0 and forme in relevees
+            forme for forme in _formes_relevees(preparation) if occurrences.get(forme, 0) == 0
         )
         if jamais_remplacees:
-            # Une forme **lue dans le template** que `replaceAllText` n'a pas trouvée : Google a
-            # découpé le paragraphe en `textRun` au milieu de la balise (une lettre en gras
-            # suffit), et `integrations/docs_slides.texte` recolle les fragments là où le
-            # remplacement ne le fait pas. Le document porterait son `{{…}}` en clair dans une
-            # pièce contractuelle : c'est un refus, pas un journal. La copie part à la corbeille.
+            # Une forme **lue dans le template**, canonique comprise, que `replaceAllText` n'a
+            # trouvée nulle part : Google a découpé le paragraphe en `textRun` au milieu de la
+            # balise (une lettre en gras suffit), et `integrations/docs_slides.texte` recolle les
+            # fragments là où le remplacement ne le fait pas. Le document porterait son `{{…}}`
+            # en clair dans une pièce contractuelle : c'est un refus, pas un journal. La copie
+            # part à la corbeille.
             raise conflict(
                 f"{len(jamais_remplacees)} balise(s) du template n'ont pas pu être remplacées, "
                 "probablement parce qu'un changement de mise en forme les coupe en deux : "
@@ -930,12 +992,18 @@ async def generer(
                 balises=jamais_remplacees,
             )
         absentes = sorted(
-            forme for forme, nombre in occurrences.items() if nombre == 0 and forme not in relevees
+            cle
+            for cle in preparation.resolution.valeurs
+            if cle not in preparation.formes_template
+            and occurrences.get(resolution_balises.marqueur(cle), 0) == 0
         )
         if absentes:
-            # Le référentiel déclare une balise que le template ne porte pas : le document est
-            # complet, la configuration est bavarde. Ce n'est pas un refus (GEN-04 protège
-            # l'inverse : un `{{…}}` sans valeur), mais l'écart mérite d'être visible.
+            # Le référentiel déclare une balise que le template ne porte pas — ni dans son
+            # texte relevé, ni dans une note de présentateur que la forme canonique aurait
+            # atteinte : le document est complet, la configuration est bavarde. Ce n'est pas un
+            # refus (GEN-04 protège l'inverse : un `{{…}}` sans valeur), mais l'écart mérite
+            # d'être visible. Journalisé **par clé** : une balise écrite seulement `{{ cle }}`
+            # n'y figure pas, elle a été remplacée.
             logger.info(
                 "balises déclarées et absentes du template",
                 extra={
@@ -1019,12 +1087,13 @@ async def exporter_pdf(
             file_id=document.drive_file_id, nom=nom_fichier_pdf(document)
         )
     except ValueError as exc:
-        # Le fichier a été supprimé du Drive depuis son référencement (ou sorti du Drive
-        # partagé). Ce n'est pas une panne du Drive, qui répond très bien : c'est la référence
-        # en base qui ne désigne plus rien, et cela se corrige sur le Drive, pas en réessayant.
+        # Le fichier a été supprimé du Drive depuis son référencement, mis à sa corbeille ou
+        # sorti du Drive partagé. Ce n'est pas une panne du Drive, qui répond très bien : c'est
+        # la référence en base qui ne désigne plus rien, et cela se corrige sur le Drive, pas en
+        # réessayant.
         raise conflict(
-            "Le fichier de ce document n'est plus dans le Drive partagé : il a été supprimé "
-            "ou déplacé. Régénérez-le, ou réimportez-le.",
+            "Le fichier de ce document n'est plus dans le Drive partagé : il a été supprimé, "
+            "mis à la corbeille ou déplacé. Restaurez-le, régénérez-le, ou réimportez-le.",
             raison=RAISON_DOCUMENT_ABSENT_DU_DRIVE,
             document_id=document_id,
             drive_file_id=document.drive_file_id,

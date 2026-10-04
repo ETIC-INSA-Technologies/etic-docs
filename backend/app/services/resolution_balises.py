@@ -108,9 +108,13 @@ from app.services import roles_hubspot
 # Écriture d'une balise dans un template
 # --------------------------------------------------------------------------------------
 
-#: Une balise dans le texte d'un template : `{{cle}}`, espaces tolérés. Sert à l'orchestration
-#: de la génération pour relever les balises **réellement présentes** dans le document copié.
-MOTIF_BALISE: Final[re.Pattern[str]] = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+#: Une balise dans le texte d'un template : `{{cle}}`, espaces tolérés **sans saut de ligne**.
+#: Sert à l'orchestration de la génération pour relever les balises **réellement présentes**
+#: dans le template. Les paragraphes du texte relevé sont joints par des `\n`
+#: (`integrations/docs_slides.texte`) et `replaceAllText` ne franchit pas une fin de
+#: paragraphe : un `{{` resté seul en fin de paragraphe n'est donc pas une balise, ni pour le
+#: relevé des clés ni pour celui des formes — les deux lisent ce seul motif.
+MOTIF_BALISE: Final[re.Pattern[str]] = re.compile(r"\{\{[^\S\n]*([^{}\n]+?)[^\S\n]*\}\}")
 
 
 def marqueur(cle: str) -> str:
@@ -123,30 +127,24 @@ def cles_du_texte(texte: str) -> list[str]:
     return list(dict.fromkeys(trouve.group(1) for trouve in MOTIF_BALISE.finditer(texte)))
 
 
-def variantes_du_texte(texte: str) -> dict[str, tuple[str, ...]]:
-    """Balises du texte qui **ne s'écrivent pas** `{{cle}}` : clé → formes littérales.
+def formes_du_texte(texte: str) -> dict[str, tuple[str, ...]]:
+    """Balises du texte : clé → formes **littérales** sous lesquelles elle y est écrite.
 
-    `MOTIF_BALISE` tolère les espaces autour de la clé ; `replaceAllText` non, qui cherche une
-    chaîne **littérale**. Un template écrit `{{ numero_etude }}` était donc reconnu au relevé
-    — la clé est celle du référentiel, GEN-04 laissait passer — et jamais remplacé : le
-    document contractuel partait avec son `{{…}}` en clair, et seul un journal le disait.
-    Ces formes sont relevées pour être remplacées **telles qu'elles sont écrites**, à côté de
-    la forme canonique.
+    Toutes les formes, la canonique `{{cle}}` comprise. Deux usages, par la génération :
 
-    Une forme qui enjambe un retour à la ligne est écartée : les paragraphes sont joints par
-    des `\n` (`integrations/docs_slides.texte`), donc ce n'est pas une balise mais un `{{`
-    resté seul en fin de paragraphe — `replaceAllText` ne le trouverait jamais, et le refuser
-    ferait échouer une génération pour une accolade oubliée.
+    - le **remplacement** vise chaque forme telle qu'elle est écrite : `MOTIF_BALISE` tolère
+      les espaces (`{{ numero_etude }}`), `replaceAllText` non, qui cherche une chaîne
+      littérale ;
+    - le **contrôle** après remplacement : une forme relevée ici que Google n'a remplacée
+      nulle part est restée en clair dans le document — typiquement une balise coupée en deux
+      par une mise en forme, que le relevé recolle et que le remplacement ne trouve pas.
     """
-    variantes: dict[str, list[str]] = {}
+    formes: dict[str, list[str]] = {}
     for trouve in MOTIF_BALISE.finditer(texte):
-        forme, cle = trouve.group(0), trouve.group(1)
-        if forme == marqueur(cle) or "\n" in forme:
-            continue
-        formes = variantes.setdefault(cle, [])
-        if forme not in formes:
-            formes.append(forme)
-    return {cle: tuple(formes) for cle, formes in variantes.items()}
+        liste = formes.setdefault(trouve.group(1), [])
+        if trouve.group(0) not in liste:
+            liste.append(trouve.group(0))
+    return {cle: tuple(liste) for cle, liste in formes.items()}
 
 
 # --------------------------------------------------------------------------------------
@@ -438,6 +436,11 @@ def _contact(vue: _Vue, role: str) -> Any:
     Zéro et plusieurs sont deux refus distincts. Retenir le premier d'une liste enverrait une
     convention d'étude à un contact qui n'en est pas le signataire — un incident contractuel,
     pas un défaut d'affichage.
+
+    La branche « HubSpot indisponible » n'est pas atteinte par la génération, qui lève `502`
+    dès que HubSpot manque au contexte (`generation.preparer`). Elle est gardée **à dessein** :
+    ce module est pur et ne présume pas de son appelant, et sans elle un contexte partiel
+    ferait dire « associez le contact dans HubSpot » d'un contact simplement non lu.
     """
     if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
         return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
@@ -545,8 +548,28 @@ def _bloc(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
     return extraire
 
 
+def _non_nul(valeur: Any) -> Any:
+    """Un chiffre du phasage à `0` est **non renseigné**, pas une valeur à imprimer (GEN-04).
+
+    Le schéma du JSON d'étude pose `0` par défaut sur les prix et les totaux : une étude sans
+    phase porte `prix_total = 0`, et une phase dont le prix du JEH n'a pas été lu porte
+    `prix_jeh = 0` (`phasage_resultat`). Les deux sont indiscernables d'un zéro voulu, et
+    « pour un montant de 0,00 € » dans une convention est un défaut contractuel. Une phase
+    réellement gratuite n'existe pas dans une convention d'ETIC — le JEH est toujours facturé —
+    et se refuserait au pire avec un message qui renvoie au phasage, où elle se corrige.
+    """
+    return None if valeur == 0 and not isinstance(valeur, bool) else valeur
+
+
+def _bloc_non_nul(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
+    lire = _bloc(nom_bloc, champ)
+    return lambda vue: _non_nul(lire(vue))
+
+
 def _entreprise(propriete: str) -> Callable[[_Vue], Any]:
     def extraire(vue: _Vue) -> Any:
+        # Même défense que `_contact` : inatteignable depuis la génération, gardée parce que
+        # ce module est pur et qu'une entreprise non lue n'est pas une entreprise absente.
         if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
             return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
         if vue.contexte.entreprise is None:
@@ -638,10 +661,10 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Limites de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "limites")
     ),
     "totaux.prix_total": _montant_champ(
-        "Prix total des phases", ORIGINE_DONNEE_PHASAGE, _bloc("totaux", "prix_total")
+        "Prix total des phases", ORIGINE_DONNEE_PHASAGE, _bloc_non_nul("totaux", "prix_total")
     ),
     "totaux.nb_jeh_total": _Champ(
-        "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _bloc("totaux", "nb_jeh_total")
+        "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _bloc_non_nul("totaux", "nb_jeh_total")
     ),
     "entreprise.nom": _Champ(
         "Entreprise — raison sociale", ORIGINE_DONNEE_HUBSPOT, _entreprise("name")
@@ -738,9 +761,15 @@ def _liste_json(nom_bloc: str) -> Callable[[_Vue], Any]:
 
 
 def _ligne_phase(phase: Any) -> str | None:
-    prix = _rendre_montant(phase.prix_phase)
-    detail = f"{phase.nb_jeh}{INSECABLE}JEH" + (f", {prix}" if prix else "")
-    return f"Phase {phase.numero} — {phase.titre} : {detail}"
+    """Ligne d'une phase, ou `None` si son prix n'est pas renseigné (`_non_nul`).
+
+    Une ligne sans prix rendrait la liste incomplète sans que personne le voie : la liste
+    entière devient manquante (`_rendre_liste`), et la génération dit où corriger.
+    """
+    prix = _rendre_montant(_non_nul(phase.prix_phase))
+    if prix is None:
+        return None
+    return f"Phase {phase.numero} — {phase.titre} : {phase.nb_jeh}{INSECABLE}JEH, {prix}"
 
 
 def _ligne_livrable(livrable: Any) -> str | None:
@@ -777,6 +806,11 @@ def _lecture(attribut: str) -> Callable[[Any], Any]:
     return lambda element: getattr(element, attribut)
 
 
+def _lecture_non_nulle(attribut: str) -> Callable[[Any], Any]:
+    """Lecture d'un montant d'élément, `0` valant non renseigné (`_non_nul`)."""
+    return lambda element: _non_nul(getattr(element, attribut))
+
+
 #: Collections du catalogue, par racine de chemin. Aucune racine ne porte le nom d'un champ
 #: simple : c'est ce qui rend l'analyse d'un chemin sans ambiguïté.
 COLLECTIONS: Final[dict[str, _Collection]] = {
@@ -793,10 +827,10 @@ COLLECTIONS: Final[dict[str, _Collection]] = {
             ),
             "nb_jeh": _Champ("Phase — nombre de JEH", ORIGINE_DONNEE_PHASAGE, _lecture("nb_jeh")),
             "prix_jeh": _montant_champ(
-                "Phase — prix du JEH", ORIGINE_DONNEE_PHASAGE, _lecture("prix_jeh")
+                "Phase — prix du JEH", ORIGINE_DONNEE_PHASAGE, _lecture_non_nulle("prix_jeh")
             ),
             "prix_phase": _montant_champ(
-                "Phase — prix", ORIGINE_DONNEE_PHASAGE, _lecture("prix_phase")
+                "Phase — prix", ORIGINE_DONNEE_PHASAGE, _lecture_non_nulle("prix_phase")
             ),
             "date_debut": _date_champ(
                 "Phase — date de début", ORIGINE_DONNEE_PHASAGE, _lecture("date_debut")
@@ -1017,6 +1051,12 @@ class SourceCatalogue:
     intervenant: bool
     #: Chemin indexable : `phases[1].titre` désigne alors un élément précis.
     indexable: bool
+    #: Formats admis par **un élément** de la source indexée (`phases[2].prix_phase` →
+    #: `montant`), vide si la source n'est pas indexable. L'écran en a besoin dès qu'un rang
+    #: est saisi : la liste entière n'admet que `liste`, un élément jamais.
+    formats_admis_element: tuple[str, ...] = ()
+    #: Format par défaut d'un élément de la source indexée, `None` si elle n'est pas indexable.
+    format_defaut_element: str | None = None
 
     @property
     def origine_libelle(self) -> str:
@@ -1054,6 +1094,9 @@ def catalogue() -> list[SourceCatalogue]:
                 liste=True,
                 intervenant=racine.startswith("intervenant."),
                 indexable=True,
+                # `phases[2]` : la ligne composée de l'élément, rendue en texte.
+                formats_admis_element=(FORMAT_BALISE_TEXTE,),
+                format_defaut_element=FORMAT_BALISE_TEXTE,
             )
         )
         for nom, entree in collection.champs.items():
@@ -1067,6 +1110,8 @@ def catalogue() -> list[SourceCatalogue]:
                     liste=True,
                     intervenant=racine.startswith("intervenant."),
                     indexable=True,
+                    formats_admis_element=entree.formats_admis,
+                    format_defaut_element=entree.format_defaut,
                 )
             )
     return proposees
@@ -1167,6 +1212,13 @@ def resoudre(
     `cles_template` — les clés relevées dans le template copié (`cles_du_texte`) : une clé
     que le référentiel ne définit pas est une **donnée manquante** de plus, et non un
     `{{…}}` laissé dans un document contractuel. L'omettre résout seulement le référentiel.
+
+    **Toutes** les balises du référentiel sont résolues, y compris celles que le relevé n'a
+    pas trouvées dans le template : une balise déclarée sans source, ou dont la donnée
+    manque, refuse donc la génération même absente du texte relevé. C'est voulu — le relevé ne
+    lit pas les notes du présentateur d'un Slides, que le remplacement atteint (voir
+    `generation._remplacements`), et une balise sans source est une faute du référentiel
+    qu'il vaut mieux faire corriger que taire.
 
     Le résultat ne porte **aucune valeur de repli** : une balise est résolue ou manquante.
     C'est ce qui rend GEN-04 exécutable — `complete` est le feu vert de la génération.

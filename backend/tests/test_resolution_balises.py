@@ -475,28 +475,29 @@ def test_gen04_une_etude_sans_fiche_de_suivi_ne_remplit_aucun_bloc_du_json() -> 
         assert manque(source, format_, contexte=sans).source == source
 
 
-@pytest.mark.parametrize("complet", [True, False])
+@pytest.mark.parametrize("cas", ["complet", "sans_json", "sans_phase"])
 def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
-    complet: bool,
+    cas: str,
 ) -> None:
-    """**Tout** le catalogue, sur un contexte complet puis sur un contexte dépouillé.
+    """**Tout** le catalogue, sur un contexte complet, dépouillé, puis sur un JSON sans phase.
 
     C'est le filet de GEN-04 : chaque source rend soit un texte présentable dans une
     convention, soit une donnée manquante nommée et située. Jamais `None`, `[]`, un
-    horodatage ISO ni un `{{…}}` résiduel.
+    horodatage ISO, un `{{…}}` résiduel — ni un montant ou un total à zéro, qu'une étude
+    fraîchement créée porte par défaut tant qu'aucun phasage n'est appliqué.
     """
-    vue = (
-        contexte()
-        if complet
-        else contexte(sans_json=True, contacts=[], officiers=OfficiersAnnuaire())
-    )
+    vue = {
+        "complet": lambda: contexte(),
+        "sans_json": lambda: contexte(sans_json=True, contacts=[], officiers=OfficiersAnnuaire()),
+        "sans_phase": lambda: contexte(payload=_payload(phases=[])),
+    }[cas]()
     catalogue = resolution_balises.catalogue()
     balises = [
         Balise(f"b{rang}", source.chemin, source.format_defaut)
         for rang, source in enumerate(catalogue)
     ]
     resolution = resolution_balises.resoudre(
-        vue, balises, intervenant=intervenant() if complet else None
+        vue, balises, intervenant=intervenant() if cas == "complet" else None
     )
     assert len(resolution.valeurs) + len(resolution.manquantes) == len(catalogue)
     for texte in resolution.valeurs.values():
@@ -505,6 +506,7 @@ def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
         assert "[]" not in texte
         assert "{{" not in texte
         assert "T00:00" not in texte
+        assert texte not in ("0", "0,00\u00a0€")
     for manquante in resolution.manquantes:
         assert manquante.message
         assert manquante.libelle
@@ -512,6 +514,41 @@ def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
         # Ces deux textes s'affichent tels quels : ni code d'exigence, ni renvoi de section.
         assert not MOTIF_INTERDIT.search(manquante.message)
         assert not MOTIF_INTERDIT.search(manquante.libelle)
+
+
+def test_gen04_une_etude_sans_phase_n_imprime_pas_un_prix_total_a_zero() -> None:
+    """Sans phase, `totaux` vaut `0` par défaut : c'est une donnée absente, pas « 0,00 € »."""
+    sans_phase = contexte(payload=_payload(phases=[]))
+    for source, format_ in (
+        ("totaux.prix_total", FORMAT_BALISE_MONTANT),
+        ("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE),
+    ):
+        manquante = manque(source, format_, contexte=sans_phase)
+        assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+        assert "phasage" in manquante.message
+
+
+def test_gen04_un_prix_de_jeh_a_zero_est_une_donnee_manquante() -> None:
+    """`prix_jeh = 0` : le prix du JEH n'a pas été lu (`phasage_resultat` écrit `0` à défaut).
+
+    Le montant de la phase, la ligne de la phase et la liste entière deviennent manquants :
+    une liste dont une ligne n'aurait pas de prix serait plus courte que la réalité.
+    """
+    phases = [
+        {"numero": 1, "titre": "Étude", "nb_jeh": 4, "prix_jeh": 400.0},
+        {"numero": 2, "titre": "Développement", "nb_jeh": 6, "prix_jeh": 0.0},
+    ]
+    vue = contexte(payload=_payload(phases=phases))
+    for source, format_ in (
+        ("phases[2].prix_jeh", FORMAT_BALISE_MONTANT),
+        ("phases[2].prix_phase", FORMAT_BALISE_MONTANT),
+        ("phases[2]", FORMAT_BALISE_TEXTE),
+        ("phases", FORMAT_BALISE_LISTE),
+        ("phases[].prix_phase", FORMAT_BALISE_LISTE),
+    ):
+        assert manque(source, format_, contexte=vue).origine == ORIGINE_DONNEE_PHASAGE, source
+    # La phase dont le prix est connu, elle, se rend.
+    assert valeur("phases[1].prix_phase", FORMAT_BALISE_MONTANT, contexte=vue).startswith("1")
 
 
 # --------------------------------------------------------------------------------------
@@ -578,6 +615,28 @@ def test_adm03_le_catalogue_decrit_chaque_source_pour_l_ecran_de_configuration()
     assert all(source.libelle and source.origine_libelle for source in catalogue.values())
 
 
+def test_adm03_le_catalogue_dit_quels_formats_admet_un_element_d_une_source_indexee() -> None:
+    """Un rang saisi change les formats admis : `phases[2].prix_phase` est un montant.
+
+    Sans cette information, l'écran gardait `liste` après la saisie d'un rang, et
+    l'enregistrement refusait la balise.
+    """
+    catalogue = {source.chemin: source for source in resolution_balises.catalogue()}
+    prix = catalogue["phases[].prix_phase"]
+    assert prix.formats_admis == (FORMAT_BALISE_LISTE,)
+    assert prix.formats_admis_element == (FORMAT_BALISE_MONTANT,)
+    assert prix.format_defaut_element == FORMAT_BALISE_MONTANT
+    assert catalogue["phases"].formats_admis_element == (FORMAT_BALISE_TEXTE,)
+    assert catalogue["dates.signature"].formats_admis_element == ()
+    assert catalogue["dates.signature"].format_defaut_element is None
+    # Ce que le catalogue annonce est exactement ce que l'enregistrement acceptera.
+    for source in catalogue.values():
+        if source.indexable:
+            chemin = source.chemin
+            indexe = chemin.replace("[]", "[2]") if "[]" in chemin else f"{chemin}[2]"
+            assert resolution_balises.formats_admis(indexe) == source.formats_admis_element
+
+
 def test_adm03_chaque_chemin_du_catalogue_est_reconnu_et_admet_son_format_par_defaut() -> None:
     for source in resolution_balises.catalogue():
         assert resolution_balises.source_connue(source.chemin), source.chemin
@@ -629,28 +688,32 @@ def test_gen03_les_remplacements_sont_prets_pour_l_api_google() -> None:
 # --- Formes littérales d'une balise : ce que la recherche de Google manquerait --------------
 
 
-def test_gen03_les_balises_ecrites_avec_des_espaces_sont_relevees_telles_quelles():
+def test_gen03_les_balises_sont_relevees_sous_toutes_leurs_formes_ecrites():
     """`MOTIF_BALISE` tolère les espaces, `replaceAllText` cherche une chaîne **littérale**.
 
-    Une balise écrite `{{ numero }}` était donc reconnue au relevé — sa clé est celle du
+    Une balise écrite `{{ numero }}` était reconnue au relevé — sa clé est celle du
     référentiel, GEN-04 laissait passer — et jamais remplacée : le document partait avec son
-    `{{…}}` en clair. Les formes réellement écrites doivent être relevées pour être visées.
+    `{{…}}` en clair. Toutes les formes réellement écrites sont relevées, **canonique
+    comprise** : c'est sur elles que la génération contrôle ce que Google a remplacé.
     """
-    variantes = resolution_balises.variantes_du_texte(
-        "Étude {{ numero }} du {{date}}, revue {{  numero  }} et {{numero}}."
+    formes = resolution_balises.formes_du_texte(
+        "Étude {{ numero }} du {{date}}, revue {{  numero  }} et {{numero}}, {{date}}."
     )
 
-    # `{{date}}` est déjà canonique : `remplacements()` la vise, rien à relever.
-    assert set(variantes) == {"numero"}
-    # Les deux formes non canoniques, dans l'ordre, sans doublon ni forme canonique.
-    assert variantes["numero"] == ("{{ numero }}", "{{  numero  }}")
+    assert list(formes) == ["numero", "date"]
+    assert formes["numero"] == ("{{ numero }}", "{{  numero  }}", "{{numero}}")
+    assert formes["date"] == ("{{date}}",)
 
 
 def test_une_accolade_restee_en_fin_de_paragraphe_n_est_pas_une_balise():
     """Les paragraphes sont joints par des `\n` (`integrations/docs_slides.texte`).
 
-    Un `{{` oublié en fin de paragraphe et un `}}` plus bas forment donc un faux positif qui
-    enjambe le retour à la ligne. Le relever ferait échouer la génération pour une accolade
-    oubliée, alors que `replaceAllText` ne l'aurait de toute façon jamais trouvé.
+    Un `{{` oublié en fin de paragraphe et un `}}` plus bas formaient un faux positif qui
+    enjambait le retour à la ligne : `replaceAllText` ne l'aurait jamais trouvé, et le relevé
+    des **clés** le présentait comme une balise inconnue, donc refusait la génération pour une
+    accolade oubliée. Ni les clés ni les formes ne franchissent une fin de paragraphe.
     """
-    assert resolution_balises.variantes_du_texte("Reste {{\nnumero}} ici.") == {}
+    texte = "Reste {{\nvoir annexe}} ici."
+    assert resolution_balises.formes_du_texte(texte) == {}
+    assert resolution_balises.cles_du_texte(texte) == []
+    assert resolution_balises.cles_du_texte("{{ numero\n}}") == []

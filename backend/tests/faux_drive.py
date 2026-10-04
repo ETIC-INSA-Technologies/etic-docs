@@ -341,9 +341,15 @@ class FauxServiceDocsSlides:
 
     Le sort d'une balise **coupée en deux fragments de mise en forme** ne se déduit d'aucune
     garantie documentée, mais il s'observe : la recherche ne la trouve pas. `insaisissables` le
-    reproduit, forme par forme — la seule façon d'exercer le refus qui protège un document
-    contractuel d'un `{{…}}` resté en clair (`services/generation.RAISON_BALISE_NON_REMPLACEE`),
-    puisque le texte rendu par `get`, lui, recolle les fragments.
+    reproduit, forme par forme — la canonique `{{numero}}` comme une forme espacée — : c'est la
+    seule façon d'exercer le refus qui protège un document contractuel d'un `{{…}}` resté en
+    clair (`services/generation.RAISON_BALISE_NON_REMPLACEE`), puisque le texte rendu par `get`,
+    lui, recolle les fragments.
+
+    **Limite de la simulation** : une balise n'est coupée que si le test la déclare dans
+    `insaisissables`, et elle l'est alors **partout** dans le document. Une même balise intacte
+    à un endroit et coupée à un autre n'est pas simulable — et pas détectée par la génération,
+    qui ne voit que `occurrencesChanged > 0`.
     """
 
     def __init__(self, drive: FauxServiceDrive) -> None:
@@ -432,17 +438,23 @@ class _Remplacement:
         self._insaisissables = insaisissables
 
     def appliquer(self) -> dict[str, Any]:
+        """Applique les `replaceAllText` **paragraphe par paragraphe**, comme les vraies API.
+
+        Une recherche ne franchit pas une fin de paragraphe : le texte est cherché ligne par
+        ligne, et une valeur multiligne (une liste) crée de nouveaux paragraphes que les
+        requêtes suivantes voient, dans l'ordre.
+        """
         texte = self._drive.textes.get(self._identifiant, "")
         reponses: list[dict[str, Any]] = []
         for requete in self._requetes:
             remplacement = dict(requete.get("replaceAllText") or {})
             recherche = str((remplacement.get("containsText") or {}).get("text", ""))
             valeur = str(remplacement.get("replaceText", ""))
-            occurrences = (
-                texte.count(recherche) if recherche and recherche not in self._insaisissables else 0
-            )
-            if occurrences:
-                texte = texte.replace(recherche, valeur)
+            occurrences = 0
+            if recherche and recherche not in self._insaisissables:
+                lignes = texte.split("\n")
+                occurrences = sum(ligne.count(recherche) for ligne in lignes)
+                texte = "\n".join(ligne.replace(recherche, valeur) for ligne in lignes)
             reponses.append({"replaceAllText": {"occurrencesChanged": occurrences}})
         self._drive.textes[self._identifiant] = texte
         return {"replies": reponses}

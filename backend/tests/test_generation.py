@@ -51,6 +51,18 @@ RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
 INTERVENANT = "C-INTERVENANT"
 SIGNATAIRE = "C-SIGNATAIRE"
 
+#: Données personnelles de l'intervenant, sous les **noms internes** que GEN-07 lit
+#: (`contexte_etude.PROPRIETES_CONTACT_GENERATION`) : MET-18 ne se vérifie que sur des valeurs
+#: qui ont réellement traversé le contexte.
+DONNEES_PERSONNELLES: dict[str, str] = {
+    "civilite": "Madame",
+    "adresse": "12 rue des Études",
+    "code_postal": "69100",
+    "date_of_birth": "2004-03-07",
+    "nationalite": "française",
+    "n__de_securite_social": "2040369123456",
+}
+
 CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
     (
         INTERVENANT,
@@ -59,9 +71,7 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
             "firstname": "Jeanne",
             "lastname": "Martin",
             "email": "jeanne.martin@etic.test",
-            "address": "12 rue des Études",
-            "zip": "69100",
-            "nationalite": "française",
+            **DONNEES_PERSONNELLES,
         },
     ),
     (SIGNATAIRE, ("signataire_decideur",), {"firstname": "Paul", "lastname": "Durand"}),
@@ -404,6 +414,45 @@ def test_gen03_une_balise_que_le_remplacement_ne_trouve_pas_refuse_et_ne_laisse_
     assert db.query(Document).count() == 0
 
 
+def test_gen03_une_balise_canonique_coupee_par_la_mise_en_forme_refuse_et_ne_laisse_rien(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    """Le cas courant de la balise coupée : `{{numero}}`, écrite d'un trait, une lettre en gras.
+
+    Le relevé recolle les fragments et trouve `numero` ; `replaceAllText` ne trouve pas
+    `{{numero}}`. Le refus ne couvrait que les formes espacées : la forme canonique tombait
+    dans le simple journal des balises « absentes », et la convention partait avec son
+    `{{numero}}` en clair.
+    """
+    docs_slides_simule.insaisissables.add("{{numero}}")
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    corps = _erreur(reponse, 409)
+    assert corps["details"]["raison"] == "balise_non_remplacee"
+    assert corps["details"]["balises"] == ["{{numero}}"]
+    assert _a_la_corbeille(drive_simule, _copie_du_template(drive_simule)) is True
+    assert db.query(Document).count() == 0
+
+
+def test_gen03_une_balise_declaree_et_absente_du_template_se_journalise_par_cle(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session, caplog
+):
+    """Une balise déclarée que le template ne porte pas ne refuse rien : elle se journalise,
+    **par sa clé**. La balise du template, elle, n'y figure pas, même écrite avec des espaces."""
+    import logging
+
+    drive_simule.textes[type_ce.template_drive_file_id] = "Convention {{ numero }}."
+    _balise(db, type_ce, "contrat", "etude.type_contrat")
+    caplog.set_level(logging.INFO, logger="app.services.generation")
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert reponse.status_code == 201, reponse.text
+    journal = [r for r in caplog.records if r.getMessage().startswith("balises déclarées")]
+    assert [r.balises for r in journal] == [["contrat"]]
+
+
 def test_gen03_un_read_et_un_write_ne_generent_rien_depuis_l_admin(
     client, entetes_read, entetes_write, etude, type_ce, drive_simule
 ):
@@ -423,6 +472,77 @@ def test_met10_hubspot_indisponible_refuse_la_generation_sans_rien_copier(
 
     assert _erreur(reponse, 502)["details"]["service"] == "hubspot"
     assert drive_simule.parametres("copy") == []
+
+
+@pytest.mark.parametrize(("code", "famille"), [("FA", "tresorerie"), ("PT", "autre")])
+def test_gen03_une_facture_ou_un_phasage_ne_se_generent_jamais(
+    client,
+    entetes_manage,
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    etude,
+    make_type_document,
+    drive_simule,
+    db: Session,
+    code: str,
+    famille: str,
+):
+    """§3.3 : « ETIC Docs ne génère aucune facture » ; §5.3 : le PT n'est « jamais généré ».
+
+    Un template rattaché par erreur à l'un de ces types ne les rend ni proposés à la carte, ni
+    générables.
+    """
+    type_document = make_type_document(code=code, libelle="Non générable", famille=famille)
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle", racine=RACINE_DRIVE, texte="{{numero}}"
+    )
+    db.commit()
+
+    reponse = _generer(client, entetes_manage, etude, type_document)
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "type_non_generable"
+    assert drive_simule.parametres("copy") == []
+    contexte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    assert code not in [t["code"] for t in contexte["types_generables"]]
+
+
+def test_met10_un_refus_apres_la_resynchronisation_la_conserve(
+    client, entetes_manage, etude, type_ce, drive_simule, db: Session
+):
+    """Le JSON rafraîchi et son entrée d'audit survivent à **tout** refus qui suit (MET-09) —
+    pas seulement aux données manquantes : ici, un template disparu du Drive."""
+    type_ce.template_drive_file_id = "TEMPLATE-INVENTE"
+    db.commit()
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "template_introuvable"
+    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
+
+
+def test_met10_hubspot_muet_apres_la_resynchronisation_refuse_en_502(
+    client, entetes_manage, etude, type_ce, drive_simule, db: Session, monkeypatch
+):
+    """HubSpot répondait à la resynchronisation, plus à l'agrégation du contexte : c'est une
+    panne (`502`), pas une liste de données à renseigner — et rien n'est copié."""
+    from app.services import contexte_etude
+
+    vrai_agreger = contexte_etude.agreger
+
+    async def _agreger_sans_hubspot(*args: Any, **kw: Any):
+        contexte = await vrai_agreger(*args, **kw)
+        return contexte.model_copy(update={"sources_indisponibles": ["hubspot"]})
+
+    monkeypatch.setattr(contexte_etude, "agreger", _agreger_sans_hubspot)
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert _erreur(reponse, 502)["details"]["service"] == "hubspot"
+    assert drive_simule.parametres("copy") == []
+    assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
 
 
 def test_met10_la_generation_resynchronise_le_json_avant_de_produire(
@@ -566,19 +686,67 @@ def test_met16_le_rm_apparait_sous_son_intervenant_dans_la_carte(
 
 
 def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
-    client, entetes_manage, etude, type_rm, drive_simule, docs_slides_simule, db: Session
+    client,
+    entetes_manage,
+    etude,
+    make_type_document,
+    drive_simule,
+    docs_slides_simule,
+    db: Session,
+    caplog,
 ):
-    """MET-18 : « aucune donnée personnelle n'apparaît en base après une génération »."""
-    _fixer_retribution(client, entetes_manage, etude, 55)
-    corps = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
+    """MET-18 : « aucune donnée personnelle n'apparaît en base après une génération ».
 
-    # Le document, lui, porte bien l'identité : elle ne vit que sur le Drive.
-    assert "Jeanne Martin" in docs_slides_simule.texte(corps["drive_file_id"])
+    Les données cherchées **traversent** le contexte : le template les imprime toutes, et le
+    test vérifie d'abord qu'elles sont bien dans le document — sans quoi leur absence en base
+    serait garantie par construction. Puis qu'elles ne sont nulle part ailleurs : ni dans la
+    ligne du document, ni dans le JSON d'étude, ni dans l'audit, ni dans les journaux.
+    """
+    import logging
 
-    interdits = ("Jeanne", "Martin", "69100", "française", "rue des Études")
+    from app.models import EtudeJson
+
+    type_document = make_type_document(
+        code="RM",
+        libelle="Récapitulatif de mission",
+        famille="intervenant",
+        role_destinataire="intervenant",
+    )
+    sources = {
+        "qui": "intervenant.nom_complet",
+        "civilite": "intervenant.civilite",
+        "adresse": "intervenant.adresse",
+        "cp": "intervenant.code_postal",
+        "naissance": "intervenant.date_naissance",
+        "nationalite": "intervenant.nationalite",
+        "nss": "intervenant.numero_securite_sociale",
+    }
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle RM",
+        racine=RACINE_DRIVE,
+        texte=" ".join(f"{{{{{cle}}}}}" for cle in sources),
+    )
+    db.commit()
+    for cle, source in sources.items():
+        _balise(db, type_document, cle, source)
+
+    caplog.set_level(logging.DEBUG)
+    corps = _generer(
+        client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT
+    ).json()
+
+    interdits = ("Jeanne", "Martin", *DONNEES_PERSONNELLES.values())
+    texte = docs_slides_simule.texte(corps["drive_file_id"])
+    assert [mot for mot in interdits if mot not in texte] == [], "le document porte l'identité"
+
     document = db.get(Document, corps["id"])
     valeurs = [str(valeur) for valeur in document.__dict__.values()]
+    valeurs += [str(ligne.payload) for ligne in db.query(EtudeJson).all()]
     valeurs += [str(entree.details) for entree in evenements_audit(db)]
+    valeurs += [
+        f"{enregistrement.getMessage()} {enregistrement.__dict__}"
+        for enregistrement in caplog.records
+    ]
     assert not [mot for mot in interdits if any(mot in valeur for valeur in valeurs)]
 
 
@@ -698,6 +866,22 @@ def test_gen05_un_second_export_met_le_pdf_precedent_a_la_corbeille(
     assert _a_la_corbeille(drive_simule, second["pdf_drive_file_id"]) is False
 
 
+def test_gen05_un_document_mis_a_la_corbeille_ne_produit_pas_de_pdf(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    """Un membre a jeté le document à la corbeille du Drive : il reste lisible par son
+    identifiant, mais déposer un PDF à côté le ferait vivre dans un dossier que personne ne
+    regarde. Même refus qu'un fichier disparu."""
+    document = _generer(client, entetes_manage, etude, type_ce).json()
+    drive_simule._fichier(document["drive_file_id"])["trashed"] = True
+
+    reponse = client.post(f"{DOCUMENTS}/{document['id']}/pdf", headers=entetes_manage)
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "document_absent_du_drive"
+    assert drive_simule.parametres("export_media") == []
+    assert db.get(Document, document["id"]).pdf_drive_file_id is None
+
+
 def test_gen05_un_document_importe_ne_s_exporte_pas(
     client, entetes_manage, etude, type_ce, make_document, drive_simule
 ):
@@ -761,6 +945,90 @@ def test_gen06_regenerer_oublie_le_pdf_du_brouillon_remplace(
 
     assert regenere["pdf_drive_file_id"] is None
     assert _a_la_corbeille(drive_simule, pdf["pdf_drive_file_id"]) is True
+
+
+def test_gen06_un_brouillon_envoye_pendant_la_generation_n_est_pas_remplace(
+    client,
+    entetes_manage,
+    etude,
+    type_ce,
+    drive_simule,
+    docs_slides_simule,
+    db: Session,
+    monkeypatch,
+):
+    """Le brouillon passe à `envoye` **pendant** la copie : la régénération, décidée avant, ne
+    doit ni réécrire sa ligne ni mettre à la corbeille le fichier réellement envoyé.
+
+    Le passage à `envoye` est fait dans la transaction de la génération, juste avant le
+    référencement : c'est ce que verrait l'`UPDATE` conditionnel si un `manage` l'avait validé
+    entre-temps.
+    """
+    from sqlalchemy import update
+    from sqlalchemy.orm import object_session
+
+    from app.services import generation
+
+    premier = _generer(client, entetes_manage, etude, type_ce).json()
+    vrai_remplacements = generation._remplacements
+
+    def _envoyer_pendant(preparation: Any) -> dict[str, str]:
+        brouillon = preparation.regeneration.document
+        object_session(brouillon).execute(
+            update(Document).where(Document.id == brouillon.id).values(statut="envoye")
+        )
+        return vrai_remplacements(preparation)
+
+    monkeypatch.setattr(generation, "_remplacements", _envoyer_pendant)
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "brouillon_modifie"
+    monkeypatch.undo()
+    db.expire_all()
+    assert db.get(Document, premier["id"]).drive_file_id == premier["drive_file_id"]
+    assert _a_la_corbeille(drive_simule, premier["drive_file_id"]) is False
+    assert _a_la_corbeille(drive_simule, _copie_du_template(drive_simule)) is True
+
+
+def test_gen06_une_corbeille_en_echec_apres_le_commit_ne_fait_pas_echouer_la_generation(
+    client,
+    entetes_manage,
+    etude,
+    type_ce,
+    drive_simule,
+    docs_slides_simule,
+    monkeypatch,
+    caplog,
+):
+    """Le `commit` est passé, le brouillon est remplacé ; seule sa mise à la corbeille échoue.
+
+    La génération a eu lieu : elle répond `201`, et l'ancien fichier, resté sur le Drive sans
+    référence, est journalisé avec son identifiant pour être retrouvé (NFR-06, NFR-08).
+    """
+    import logging
+
+    from app.integrations.base import IntegrationError
+    from app.integrations.drive import DriveClient
+
+    premier = _generer(client, entetes_manage, etude, type_ce).json()
+    vrai_supprimer = DriveClient.supprimer
+
+    async def _supprimer(self: Any, file_id: str) -> bool:
+        if file_id == premier["drive_file_id"]:
+            raise IntegrationError("drive", "http_503", "Drive indisponible")
+        return await vrai_supprimer(self, file_id)
+
+    monkeypatch.setattr(DriveClient, "supprimer", _supprimer)
+    caplog.set_level(logging.ERROR, logger="app.services.generation")
+
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["drive_file_id"] != premier["drive_file_id"]
+    assert _a_la_corbeille(drive_simule, premier["drive_file_id"]) is False
+    journal = [r for r in caplog.records if "non mis à la corbeille" in r.getMessage()]
+    assert [r.drive_file_id for r in journal] == [premier["drive_file_id"]]
 
 
 def test_gen06_un_brouillon_importe_n_est_jamais_remplace(
@@ -895,6 +1163,20 @@ def test_gen08_la_generation_d_une_pc_ouvre_une_fenetre_avec_un_controle_par_int
     assert fenetre["taux"][0]["taux_pourcent"] is None
     assert fenetre["pas_pourcent"] == 1
     assert (fenetre["seuil_usuel_min_pourcent"], fenetre["seuil_usuel_max_pourcent"]) == (50, 60)
+
+
+def test_gen03_une_presentation_google_slides_se_genere_de_bout_en_bout(
+    client, entetes_manage, etude, type_pc, drive_simule, docs_slides_simule
+):
+    """Le chemin Slides complet : copie, remplissage par l'API Slides, référencement."""
+    reponse = _generer(client, entetes_manage, etude, type_pc)
+
+    assert reponse.status_code == 201, reponse.text
+    corps = reponse.json()
+    assert docs_slides_simule.texte(corps["drive_file_id"]) == "Proposition 0421"
+    assert drive_simule._fichier(corps["drive_file_id"])["mimeType"] == MIME_PRESENTATION
+    assert drive_simule.parametres("batchUpdate.presentationId")
+    assert not drive_simule.parametres("batchUpdate.documentId")
 
 
 def test_gen08_un_type_hors_famille_commerciale_n_ouvre_pas_la_fenetre(
