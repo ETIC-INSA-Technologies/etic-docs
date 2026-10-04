@@ -36,6 +36,8 @@ function source(modifications: Partial<SourceBalise> & { chemin: string }): Sour
     liste: false,
     intervenant: false,
     indexable: false,
+    formats_admis_element: [],
+    format_defaut_element: null,
     ...modifications,
   };
 }
@@ -59,6 +61,8 @@ const CATALOGUE: SourceBalise[] = [
     formats_admis: ["liste"],
     liste: true,
     indexable: true,
+    formats_admis_element: ["texte"],
+    format_defaut_element: "texte",
   }),
   source({
     chemin: "phases[].titre",
@@ -69,6 +73,20 @@ const CATALOGUE: SourceBalise[] = [
     formats_admis: ["liste"],
     liste: true,
     indexable: true,
+    formats_admis_element: ["texte"],
+    format_defaut_element: "texte",
+  }),
+  source({
+    chemin: "phases[].prix_phase",
+    libelle: "Prix de la phase (toutes les lignes)",
+    origine: "phasage",
+    origine_libelle: "Phasage technique",
+    format_defaut: "liste",
+    formats_admis: ["liste"],
+    liste: true,
+    indexable: true,
+    formats_admis_element: ["montant"],
+    format_defaut_element: "montant",
   }),
   source({
     chemin: "intervenant.nom",
@@ -143,13 +161,32 @@ describe("formats proposés", () => {
     expect(formatsAdmis(saisie({ chemin: "phases" }), CATALOGUE)).toEqual(["liste"]);
   });
 
-  it("s'ouvrent aux quatre formats sans source, et pour un élément désigné par son rang", () => {
-    // `phases[].prix_phase` est une liste, mais `phases[2].prix_phase` est un montant :
-    // le catalogue ne le dit pas, c'est l'enregistrement qui tranche.
+  it("s'ouvrent aux quatre formats sans source", () => {
     expect(formatsAdmis(saisie(), CATALOGUE)).toHaveLength(4);
-    expect(formatsAdmis(saisie({ chemin: "phases[].titre", rang: "2" }), CATALOGUE)).toHaveLength(
-      4,
+  });
+
+  it("sont ceux d'un élément quand un rang le désigne", () => {
+    // `phases[].prix_phase` est une liste, mais `phases[2].prix_phase` est un montant.
+    expect(formatsAdmis(saisie({ chemin: "phases[].prix_phase", rang: "2" }), CATALOGUE)).toEqual(
+      ["montant"],
     );
+    expect(formatsAdmis(saisie({ chemin: "phases", rang: "1" }), CATALOGUE)).toEqual(["texte"]);
+  });
+
+  it("passent au format d'un élément dès que le rang est saisi", () => {
+    expect(
+      formatApresChangementDeSource(
+        saisie({ chemin: "phases[].prix_phase", rang: "2", format: "liste" }),
+        CATALOGUE,
+      ),
+    ).toBe("montant");
+    // Le rang effacé, la liste entière revient.
+    expect(
+      formatApresChangementDeSource(
+        saisie({ chemin: "phases[].prix_phase", format: "montant" }),
+        CATALOGUE,
+      ),
+    ).toBe("liste");
   });
 
   it("retient le format de la source quand celui en place ne convient plus", () => {

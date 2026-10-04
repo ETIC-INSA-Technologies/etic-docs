@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import {
+  type EditionEtudeJson,
   creerEtude,
   enregistrerEtudeJson,
   getEtude,
@@ -21,12 +22,32 @@ import type {
 } from "../types/api";
 import { useListePaginee } from "./useListePaginee";
 
-const clesEtudes = {
+export const clesEtudes = {
   parNumero: (numero: string) => ["etudes", "numero", numero] as const,
   intervenants: () => ["etudes", "intervenants"] as const,
   detail: (id: string) => ["etudes", "detail", id] as const,
   json: (id: string) => ["etudes", "json", id] as const,
 };
+
+/**
+ * Ce qu'une resynchronisation côté serveur rend caduc (MET-10) : le JSON de l'étude, sa
+ * fiche, les listes filtrées sur ses intervenants ou ses dates, les options du filtre par
+ * intervenant et les incohérences — levées ou consignées, même par une action refusée.
+ *
+ * À appeler en `onSettled` de toute action qui resynchronise : resynchronisation, actions
+ * de phasage (sauf l'abandon), génération, rétribution, import. Sans `etudeId` (l'import,
+ * qui la désigne par son numéro), tous les JSON et fiches sont relus.
+ */
+export function invaliderApresSynchro(queryClient: QueryClient, etudeId?: string) {
+  const cles = [
+    etudeId ? clesEtudes.json(etudeId) : ["etudes", "json"],
+    etudeId ? clesEtudes.detail(etudeId) : ["etudes", "detail"],
+    ["etudes", "liste"],
+    clesEtudes.intervenants(),
+    ["incoherences"],
+  ];
+  for (const queryKey of cles) void queryClient.invalidateQueries({ queryKey });
+}
 
 export function useEtudes(filtres: ParamsEtudes) {
   return useListePaginee("etudes", filtres, listerEtudes);
@@ -88,8 +109,8 @@ export function useEtudeJson(id: string) {
  * cache, et surtout pas le payload simulé, qui n'est pas l'état persisté.
  */
 export function useSimulerEtudeJson(id: string) {
-  return useMutation<SimulationEtudeJson, ApiError, Record<string, unknown>>({
-    mutationFn: (payload) => simulerEtudeJson(id, payload),
+  return useMutation<SimulationEtudeJson, ApiError, EditionEtudeJson>({
+    mutationFn: (edition) => simulerEtudeJson(id, edition),
   });
 }
 
@@ -98,8 +119,8 @@ export function useSimulerEtudeJson(id: string) {
  *  envoyé, sinon l'écran afficherait des champs calculés obsolètes. */
 export function useEnregistrerEtudeJson(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<EtudeJson, ApiError, Record<string, unknown>>({
-    mutationFn: (payload) => enregistrerEtudeJson(id, payload),
+  return useMutation<EtudeJson, ApiError, EditionEtudeJson>({
+    mutationFn: (edition) => enregistrerEtudeJson(id, edition),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
       // Une édition confirmée malgré les incohérences annoncées les CONSIGNE :
@@ -117,16 +138,9 @@ export function useResynchroniserEtude(id: string) {
     mutationFn: () => resynchroniserEtude(id),
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
-      void queryClient.invalidateQueries({ queryKey: clesEtudes.detail(id) });
-      // Intervenants et dates viennent d'être relus dans HubSpot : les listes filtrées dessus
-      // et les options du filtre par intervenant sont à relire.
-      void queryClient.invalidateQueries({ queryKey: ["etudes", "liste"] });
-      void queryClient.invalidateQueries({ queryKey: clesEtudes.intervenants() });
     },
     // Succès (incohérence levée) ou refus (incohérence consignée) : le bandeau change.
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
-    },
+    onSettled: () => invaliderApresSynchro(queryClient, id),
   });
 }
 

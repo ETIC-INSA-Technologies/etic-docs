@@ -911,7 +911,7 @@ function FormulaireImport({
           )}
         </Field>
 
-        <Field libelle="Fichier" indice="Le contenu est stocké sur le Drive partagé, jamais en base.">
+        <Field libelle="Fichier">
           {(id) => (
             <input
               id={id}
@@ -924,7 +924,9 @@ function FormulaireImport({
           )}
         </Field>
 
-        {importation.error && <ErreurImport erreur={importation.error} />}
+        {importation.error && (
+          <ErreurImport erreur={importation.error} documentIntervenant={documentIntervenant} />
+        )}
       </div>
     </Modal>
   );
@@ -969,7 +971,13 @@ const REFUS_INTERVENANT: Record<string, { titre: string; message: string }> = {
   },
 };
 
-function ErreurImport({ erreur }: { erreur: unknown }) {
+function ErreurImport({
+  erreur,
+  documentIntervenant,
+}: {
+  erreur: unknown;
+  documentIntervenant: boolean;
+}) {
   if (erreur instanceof ApiError) {
     const motif = erreursChamps(erreur).find(
       (champ) => champ.chemin === "body.hubspot_contact_id" && champ.type !== null,
@@ -977,9 +985,13 @@ function ErreurImport({ erreur }: { erreur: unknown }) {
     const refus = motif?.type ? REFUS_INTERVENANT[motif.type] : undefined;
     if (refus) return <AlerteRefus titre={refus.titre} message={refus.message} />;
     // Un import intervenant lit le prénom et le nom dans HubSpot, le temps de nommer le
-    // dossier de dépôt : le CRM muet, l'import s'arrête AVANT tout dépôt. Le Drive, lui,
-    // peut aussi être indisponible — l'état commun le dit alors sans se tromper de service.
-    if (erreur.estServiceExterneIndisponible && erreur.details?.["service"] === "hubspot") {
+    // dossier de dépôt : le CRM muet, l'import s'arrête AVANT tout dépôt. Pour un autre
+    // document, ou le Drive indisponible, l'état commun le dit sans se tromper de cause.
+    if (
+      documentIntervenant &&
+      erreur.estServiceExterneIndisponible &&
+      erreur.details?.["service"] === "hubspot"
+    ) {
       return (
         <AlerteRefus
           titre="HubSpot est injoignable"

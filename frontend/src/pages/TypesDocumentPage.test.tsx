@@ -50,6 +50,8 @@ const SOURCES: SourceBalise[] = [
     liste: false,
     intervenant: false,
     indexable: false,
+    formats_admis_element: [],
+    format_defaut_element: null,
   },
   {
     chemin: "phases",
@@ -61,6 +63,8 @@ const SOURCES: SourceBalise[] = [
     liste: true,
     intervenant: false,
     indexable: true,
+    formats_admis_element: ["texte"],
+    format_defaut_element: "texte",
   },
 ];
 

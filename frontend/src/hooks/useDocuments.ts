@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import { changerStatutDocument, importerDocument, listerDocuments } from "../api/documents";
 import type { Document, ParamsDocuments, StatutDocument } from "../types/api";
+import { invaliderApresSynchro } from "./useEtudes";
 import { useListePaginee } from "./useListePaginee";
 
 export function useDocuments(filtres: ParamsDocuments) {
@@ -22,7 +23,8 @@ export function useChangerStatutDocument() {
 }
 
 /** ADM-02 — le multipart porte le statut choisi à l'import (décision §15.3) ; sans lui, le
- *  serveur refuse en `422`. Succès : la liste est relue, le document importé y apparaît. */
+ *  serveur refuse en `422`. Succès : la liste est relue, le document importé y apparaît.
+ *  L'import resynchronise l'étude d'abord (MET-10), même quand il est refusé ensuite. */
 export function useImporterDocument() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, FormData>({
@@ -30,5 +32,7 @@ export function useImporterDocument() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
     },
+    onSettled: (document) =>
+      invaliderApresSynchro(queryClient, document ? String(document.etude_id) : undefined),
   });
 }

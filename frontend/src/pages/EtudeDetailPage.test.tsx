@@ -29,6 +29,7 @@ import {
 /** Corps d'une écriture, tel que le serveur le reçoit (`EtudeJsonEditionIn`). */
 interface Ecriture {
   payload: Record<string, unknown>;
+  updated_at_lu?: unknown;
   confirmation?: unknown;
 }
 
@@ -42,13 +43,18 @@ function simulerEtude({
   simulation,
   ecriture,
   incoherences = [],
+  lecture = () => JSON_ETUDE,
+  resynchronisation,
 }: {
-  simulation?: (corps: { payload: Record<string, unknown> }) => Response;
+  simulation?: (corps: Ecriture) => Response;
   ecriture?: (corps: Ecriture) => Response;
   incoherences?: unknown[];
+  /** JSON servi par chaque `GET /json` : une fonction, pour le faire changer en cours de test. */
+  lecture?: () => unknown;
+  resynchronisation?: () => Response;
 } = {}) {
   const ecritures: Ecriture[] = [];
-  const simulations: { payload: Record<string, unknown> }[] = [];
+  const simulations: Ecriture[] = [];
 
   const appels = simulerApi(MEMBRE_MANAGE, [
     [
@@ -59,7 +65,7 @@ function simulerEtude({
     [
       "/json/simulation",
       (_url, init) => {
-        const corps = JSON.parse(String(init?.body)) as { payload: Record<string, unknown> };
+        const corps = JSON.parse(String(init?.body)) as Ecriture;
         simulations.push(corps);
         // Par défaut : le payload revient tel quel, sans écart ni source manquante.
         return simulation
@@ -72,9 +78,13 @@ function simulerEtude({
       },
     ],
     [
+      "/resynchroniser",
+      () => (resynchronisation ? resynchronisation() : reponseJson(lecture())),
+    ],
+    [
       "/json",
       (_url, init) => {
-        if (init?.method !== "PUT") return reponseJson(JSON_ETUDE);
+        if (init?.method !== "PUT") return reponseJson(lecture());
         const corps = JSON.parse(String(init.body)) as Ecriture;
         ecritures.push(corps);
         return ecriture ? ecriture(corps) : reponseJson(JSON_ETUDE);
@@ -214,13 +224,22 @@ describe("contenu d'une étude", () => {
     simulerApi(MEMBRE_MANAGE, [
       ["/api/v1/incoherences", () => reponseJson({ items: [], total: 0, limit: 50, offset: 0 })],
       ["/json", () => reponseJson(json)],
+      [
+        "/api/v1/etudes/intervenants",
+        () =>
+          reponseJson({
+            items: [{ hubspot_contact_id: "CONTACT-1", nom: "Camille Martin" }],
+            sources_indisponibles: [],
+          }),
+      ],
       ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
       ["/api/v1/types-document", () => reponseJson([])],
     ]);
     rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
 
-    // L'identifiant de contact paraît deux fois : sous sa phase et dans « Personnes ».
-    expect((await screen.findAllByText("CONTACT-1")).length).toBe(2);
+    // L'intervenant est nommé depuis HubSpot, sous sa phase comme dans « Personnes ».
+    await waitFor(() => expect(screen.getAllByText(/Camille Martin/)).toHaveLength(2));
+    expect(screen.queryByText("CONTACT-1")).toBeNull();
     // Le taux de rétribution RESTE un pourcentage (§5.4.1), avec les JEH calculés.
     expect(screen.getByText(/55 %\s*de rétribution/)).toBeDefined();
     expect(screen.getByText("Phasage appliqué")).toBeDefined();
@@ -235,6 +254,8 @@ describe("contenu d'une étude", () => {
 
     expect(await screen.findByText("Phases")).toBeDefined();
     expect(screen.queryByText("Phasage appliqué")).toBeNull();
+    // Aucune provenance affichée (ADM-05, interface sobre).
+    expect(screen.queryByText("Provenance")).toBeNull();
     expect(screen.queryByText(/% de rétribution/)).toBeNull();
   });
 });
@@ -328,7 +349,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     enregistrer();
 
     expect(await screen.findByText(/HubSpot est injoignable/)).toBeDefined();
-    expect(screen.getByText(/le contrôle n'a pas pu avoir lieu/)).toBeDefined();
+    expect(screen.getByText(/Le contrôle n'a pas pu avoir lieu/)).toBeDefined();
     // Surtout pas le message rassurant de l'autre cas.
     expect(screen.queryByText(/ne crée aucune incohérence/)).toBeNull();
     // L'enregistrement reste possible : une donnée fausse ne doit pas attendre
@@ -475,7 +496,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
     enregistrer();
     await confirmer();
 
-    expect(await screen.findByText(/JSON enregistré, revalidé/)).toBeDefined();
+    expect(await screen.findByText("JSON enregistré.")).toBeDefined();
     expect(screen.queryByText("synthese.objectifs")).toBeNull();
   });
 
@@ -489,6 +510,96 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
     const editeur = (await ouvrirEditeur()) as HTMLTextAreaElement;
     expect(editeur.value).toBe("{}");
+  });
+});
+
+describe("verrou optimiste de l'édition", () => {
+  const CORRIGE = { ...JSON_ETUDE.payload, synthese: { description: "Refonte complète" } };
+  /** Microsecondes comprises : c'est la précision du serveur, que `Date` perdrait. */
+  const LU = { ...JSON_ETUDE, updated_at: "2026-09-01T10:00:00.123456Z" };
+  const ECRIT_DEPUIS = { ...JSON_ETUDE, updated_at: "2026-09-01T10:05:00.654321Z" };
+
+  function conflit() {
+    return reponseErreur("conflict", 409, {
+      raison: "json_modifie_entre_temps",
+      etude_id: 42,
+      updated_at_lu: LU.updated_at,
+      updated_at_actuel: ECRIT_DEPUIS.updated_at,
+    });
+  }
+
+  it("renvoie la version lue, telle quelle, à la simulation et à l'enregistrement", async () => {
+    const { simulations, ecritures } = simulerEtude({ lecture: () => LU });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+    await confirmer();
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(simulations[0]?.updated_at_lu).toBe("2026-09-01T10:00:00.123456Z");
+    expect(ecritures[0]?.updated_at_lu).toBe("2026-09-01T10:00:00.123456Z");
+  });
+
+  it("propose de recharger quand le serveur refuse une simulation périmée", async () => {
+    let lu: unknown = LU;
+    const { simulations } = simulerEtude({ lecture: () => lu, simulation: conflit });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const editeur = (await saisir(CORRIGE)) as HTMLTextAreaElement;
+    lu = ECRIT_DEPUIS;
+    enregistrer();
+
+    expect(await screen.findByText(/modifié depuis le début de votre saisie/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Confirmer l'enregistrement" })).toBeNull();
+    expect(screen.queryByText(/code : conflict/)).toBeNull();
+
+    // Recharger abandonne la saisie et relit le serveur ; la suivante part de la version neuve.
+    fireEvent.click(screen.getByRole("button", { name: "Recharger le JSON" }));
+    await waitFor(() => expect(screen.queryByText(/modifié depuis le début/)).toBeNull());
+    expect(editeur.value).toBe(JSON.stringify(ECRIT_DEPUIS.payload, null, 2));
+    await saisir(CORRIGE);
+    enregistrer();
+    await waitFor(() => expect(simulations).toHaveLength(2));
+    expect(simulations[1]?.updated_at_lu).toBe(ECRIT_DEPUIS.updated_at);
+  });
+
+  it("dit le refus d'un enregistrement périmé au lieu d'une erreur générique", async () => {
+    simulerEtude({ lecture: () => LU, ecriture: conflit });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    await saisir(CORRIGE);
+    enregistrer();
+    await confirmer();
+
+    expect(await screen.findByText(/modifié depuis le début de votre saisie/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Recharger le JSON" })).toBeDefined();
+    expect(screen.queryByText("Une erreur est survenue")).toBeNull();
+  });
+
+  it("signale sans attendre un JSON réécrit pendant la saisie", async () => {
+    // Une resynchronisation (ou une application de phasage) écrit le JSON pendant qu'une
+    // saisie est en cours : l'enregistrer effacerait cette écriture.
+    let lu: unknown = LU;
+    const { simulations } = simulerEtude({
+      lecture: () => lu,
+      resynchronisation: () => {
+        lu = ECRIT_DEPUIS;
+        return reponseJson(ECRIT_DEPUIS);
+      },
+    });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const editeur = (await saisir(CORRIGE)) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" }));
+
+    expect(await screen.findByText(/modifié depuis le début de votre saisie/)).toBeDefined();
+    // La saisie reste là, mais ne part plus.
+    expect(editeur.value).toBe(JSON.stringify(CORRIGE));
+    expect(
+      (screen.getByRole("button", { name: "Enregistrer" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(simulations).toHaveLength(0);
   });
 });
 

@@ -19,7 +19,13 @@ import {
   tonEtatAnalyse,
 } from "../lib/phasage";
 import { formaterDateHeure } from "../lib/format";
-import type { AnalysePhasage, EcartPhasage, ManquePhasage } from "../types/api";
+import type {
+  AnalysePhasage,
+  ContextePhasage,
+  EcartPhasage,
+  EtatAnalyse,
+  ManquePhasage,
+} from "../types/api";
 import { ApercuPhasage } from "./ApercuPhasage";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -62,13 +68,13 @@ export function PhasageEtude({ etudeId }: { etudeId: string }) {
       lignesSquelette={4}
     >
       {etat.data &&
-        (etat.data.phasage_attendu === false ? (
+        (!etat.data.phasage_attendu ? (
           <SansPhasage />
         ) : etat.data.analyse ? (
           <SuiviAnalyse
             etudeId={etudeId}
             analyse={etat.data.analyse}
-            depotPossible={etat.data.depot_possible !== false}
+            depotPossible={etat.data.depot_possible}
             enInterrogation={etat.isFetching}
             onActualiser={() => void etat.refetch()}
           />
@@ -102,14 +108,10 @@ function SansPhasage() {
 function PremiereAnalyse({ etudeId }: { etudeId: string }) {
   return (
     <Card>
-      <CardHeader
-        titre="Analyse du phasage technique"
-        description="Le PDF du phasage est rangé dans le dossier de l'étude, puis analysé pour en extraire la synthèse, les phases avec leurs intervenants et leurs JEH, les livrables et les éléments à fournir par le client."
-      />
+      <CardHeader titre="Analyse du phasage technique" />
       <CardBody>
         <p className="mb-4 max-w-prose text-sm text-muted">
-          Aucune analyse n'a encore eu lieu pour cette étude. Rien n'est écrit dans le JSON
-          d'étude avant votre confirmation de l'aperçu.
+          Aucune analyse n'a encore eu lieu pour cette étude.
         </p>
         <FormulaireDepot etudeId={etudeId} libelleBouton="Déposer et lancer l'analyse" />
       </CardBody>
@@ -180,10 +182,7 @@ function SuiviAnalyse({
 
       {fermee && depotPossible && (
         <Card>
-          <CardHeader
-            titre="Nouvelle analyse"
-            description="Cette étude n'a plus d'analyse ouverte : un nouveau dépôt en commence une autre, sans toucher à celle-ci."
-          />
+          <CardHeader titre="Nouvelle analyse" />
           <CardBody>
             <FormulaireDepot etudeId={etudeId} libelleBouton="Déposer et lancer une analyse" />
           </CardBody>
@@ -208,9 +207,8 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
     case "en_cours":
       return (
         <p role="status" className="max-w-prose text-sm text-ink">
-          L'analyse est en cours : le document a été transmis au fournisseur d'IA. Elle aboutit
-          en général en moins de deux minutes, et cet écran se met à jour tout seul — vous
-          pouvez le quitter et y revenir.
+          L'analyse est en cours. Elle aboutit en général en moins de deux minutes ; vous pouvez
+          quitter cet écran et y revenir.
         </p>
       );
 
@@ -218,8 +216,7 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
       return (
         <div className="space-y-3">
           <p className="max-w-prose text-sm text-ink">
-            L'analyse a abouti, mais le document ne dit pas tout ce que le JSON d'étude attend.
-            Rien n'a été inventé : ce qui manque est listé tel quel.
+            L'analyse a abouti, mais le document ne dit pas tout ce que l'étude attend.
           </p>
           <Manques manques={manques} />
         </div>
@@ -232,15 +229,14 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
             <div className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2">
               <p className="max-w-prose text-sm text-ink">{analyse.erreur?.message}</p>
               <p className="mt-1 max-w-prose text-xs text-muted">
-                Ce n'est pas une analyse sans écart : le contrôle de cohérence avec la
-                transaction n'a pas pu avoir lieu, et rien ne dit si le phasage s'en écarte.
-                Revérifiez quand HubSpot répond de nouveau.
+                Le contrôle de cohérence avec la transaction n'a pas pu avoir lieu : revérifiez
+                quand HubSpot répond de nouveau.
               </p>
             </div>
           ) : (
             <p className="max-w-prose text-sm text-ink">
               Le résultat est complet, mais il s'écarte de la transaction HubSpot. Rien n'est
-              appliqué tant que l'écart demeure ; le travail déjà fait est conservé.
+              appliqué tant que l'écart demeure.
             </p>
           )}
           {ecarts.length > 0 && <Ecarts ecarts={ecarts} />}
@@ -259,23 +255,19 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
     case "appliquee":
       return (
         <p className="max-w-prose text-sm text-ok">
-          Analyse appliquée le {formaterDateHeure(analyse.applique_le)}. Les blocs de provenance
-          phasage du JSON d'étude en sont issus ; les documents déjà générés n'ont pas été
-          modifiés.
+          Analyse appliquée le {formaterDateHeure(analyse.applique_le)}. Les documents déjà
+          générés n'ont pas été modifiés.
         </p>
       );
 
     case "abandonnee":
       return (
-        <p className="max-w-prose text-sm text-muted">
-          Analyse abandonnée. Rien n'a été écrit dans le JSON d'étude ; le document et le
-          résultat sont conservés pour la traçabilité.
-        </p>
+        <p className="max-w-prose text-sm text-muted">Analyse abandonnée.</p>
       );
 
     default:
-      // `echouee`, et tout état que le serveur ajouterait : son libellé est déjà
-      // affiché en badge, et son message d'erreur est rédigé pour être lu.
+      // `echouee` : son libellé est déjà affiché en badge, et son message d'erreur est
+      // rédigé pour être lu.
       return (
         <div className="space-y-2">
           {analyse.erreur ? (
@@ -283,9 +275,7 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
               <p className="max-w-prose text-sm text-ink">{analyse.erreur.message}</p>
             </div>
           ) : null}
-          <p className="max-w-prose text-sm text-muted">
-            Rien n'a été écrit dans le JSON d'étude. Un nouveau dépôt relance une analyse.
-          </p>
+          <p className="max-w-prose text-sm text-muted">Un nouveau dépôt relance une analyse.</p>
         </div>
       );
   }
@@ -377,16 +367,13 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
 function TroisIssues({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
   return (
     <Card>
-      <CardHeader
-        titre="Sortir de l'attente"
-        description="Trois façons de reprendre, sans perdre le travail déjà fait — sauf la dernière, qui repart d'un autre document."
-      />
+      <CardHeader titre="Sortir de l'attente" />
       <ol className="divide-y divide-line">
         <li className="px-4 py-4">
           <Reverifier etudeId={etudeId} etat={analyse.etat} />
         </li>
         <li className="px-4 py-4">
-          <Completer etudeId={etudeId} analyse={analyse} />
+          <Completer etudeId={etudeId} />
         </li>
         <li className="px-4 py-4">
           <ReprendreDeZero etudeId={etudeId} />
@@ -406,7 +393,7 @@ function TroisIssues({ etudeId, analyse }: { etudeId: string; analyse: AnalysePh
  *     rien y ajouter. Le serveur l'accepte, mais l'intitulé ne doit pas faire
  *     croire le contraire — c'est le complément qui lève un manque.
  */
-function Reverifier({ etudeId, etat }: { etudeId: string; etat: string }) {
+function Reverifier({ etudeId, etat }: { etudeId: string; etat: EtatAnalyse }) {
   const reverification = useReverifierPhasage(etudeId);
   const ecartAvecLeCrm = etat === "en_attente";
   return (
@@ -416,8 +403,8 @@ function Reverifier({ etudeId, etat }: { etudeId: string; etat: string }) {
       }
       description={
         ecartAvecLeCrm
-          ? "La transaction a été corrigée — un contact associé avec le libellé « Intervenant.e », un nombre de JEH, un montant. Le résultat conservé est recontrôlé tel quel, sans nouvel appel au fournisseur d'IA, donc sans coût ni risque de réponse différente."
-          : "Ce qui manque vient du document, pas de la transaction : un recontrôle ne l'ajoutera donc pas. Il ne sert ici qu'à reprendre la main après une correction faite ailleurs dans l'étude — pour lever un manque, complétez par un contexte."
+          ? "Une fois la transaction corrigée (contact associé avec le libellé « Intervenant.e », nombre de JEH, montant), le résultat conservé est recontrôlé tel quel."
+          : "Ce qui manque vient du document : pour le lever, complétez par un contexte."
       }
       erreur={reverification.error}
     >
@@ -433,7 +420,7 @@ function Reverifier({ etudeId, etat }: { etudeId: string; etat: string }) {
   );
 }
 
-function Completer({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
+function Completer({ etudeId }: { etudeId: string }) {
   const complement = useCompleterPhasage(etudeId);
   const [texte, setTexte] = useState("");
   const contexte = texte.trim();
@@ -441,11 +428,10 @@ function Completer({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhas
   return (
     <Issue
       titre="Compléter par un contexte"
-      description="Ce que le document ne dit pas, mais que vous savez : une date de phase, la répartition des JEH, le nom complet d'un intervenant. Le fournisseur d'IA reprend le résultat conservé et le document à la lumière de ce texte — c'est un nouvel appel, et l'analyse repasse en cours."
+      description="Ce que le document ne dit pas, mais que vous savez : une date de phase, la répartition des JEH, le nom complet d'un intervenant. L'analyse est relancée avec ce contexte."
       erreur={complement.error}
     >
       <div className="space-y-2">
-        <ContextesDeja contextes={analyse.contextes ?? []} />
         <Field
           libelle="Contexte complémentaire"
           indice={`${contexte.length} / ${TAILLE_MAX_CONTEXTE} caractères`}
@@ -476,9 +462,9 @@ function Completer({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhas
   );
 }
 
-/** Les contextes déjà fournis : sans eux, on redemande à l'IA ce qu'on lui a
- *  déjà dit, sans savoir qu'elle ne l'a pas retenu. */
-function ContextesDeja({ contextes }: { contextes: { texte: string; ajoute_le?: string | null }[] }) {
+/** Les contextes déjà fournis, sous « Suivi de l'analyse » : sans eux, on redemande à l'IA
+ *  ce qu'on lui a déjà dit, sans savoir qu'elle ne l'a pas retenu. */
+function ContextesDeja({ contextes }: { contextes: ContextePhasage[] }) {
   if (contextes.length === 0) return null;
   return (
     <div className="rounded-md border border-line bg-canvas/60 px-3 py-2">
@@ -503,7 +489,7 @@ function ReprendreDeZero({ etudeId }: { etudeId: string }) {
   return (
     <Issue
       titre="Reprendre de zéro avec un autre document"
-      description="Le phasage lui-même était à corriger. L'analyse en cours est abandonnée — son résultat et ses contextes sont perdus pour la suite, mais conservés en traçabilité — et une nouvelle commence sur le document déposé."
+      description="Le phasage lui-même était à corriger : l'analyse en cours est abandonnée, et une nouvelle commence sur le document déposé."
     >
       <FormulaireDepot etudeId={etudeId} reprise libelleBouton="Abandonner et repartir de ce PDF" />
     </Issue>
@@ -626,8 +612,7 @@ function Confirmation({ etudeId }: { etudeId: string }) {
         n'est pas touché, et les documents déjà générés ne sont pas modifiés.
       </p>
       <p className="mt-1 max-w-prose text-xs text-muted">
-        Une correction faite à la main sur ces blocs sera donc remplacée. L'application est
-        journalisée.
+        Une correction faite à la main sur ces blocs sera donc remplacée.
       </p>
 
       {application.error ? (

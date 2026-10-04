@@ -236,7 +236,7 @@ export function TypesDocumentPage() {
           descriptionVide={
             rechercheUrl !== ""
               ? "Aucun code, libellé, famille ou rôle ne contient ce texte."
-              : "Aucun type de document n'est enregistré. Le référentiel en contient six par défaut : CE, CC, BC, FA, FI et FS."
+              : "Aucun type de document n'est enregistré."
           }
           lignesSquelette={6}
         >
@@ -822,7 +822,7 @@ function LigneBalise({
           indice={
             inconnue
               ? "Cette donnée ne figure pas dans la liste : choisissez-en une, sinon l'enregistrement sera refusé."
-              : source?.liste
+              : source?.liste && ligne.rang.trim() === ""
                 ? "Liste : une ligne par élément, dans le style du paragraphe où la balise est posée."
                 : undefined
           }

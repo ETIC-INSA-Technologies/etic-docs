@@ -64,7 +64,7 @@ export function ParametresPage() {
     <>
       <PageHeader
         titre="Paramètres"
-        description="Valeurs de configuration modifiables par un administrateur. Une valeur enregistrée ici est relue au redémarrage de l'application."
+        description="Valeurs de configuration modifiables par un administrateur."
         actions={
           // Dans l'en-tête et non dans le tableau : c'est quand la table est
           // vide que la création sert le plus.
@@ -127,11 +127,10 @@ export function ParametresPage() {
               <CardBody>
                 <EmptyState
                   titre="Aucun autre paramètre enregistré"
-                  // Seul énoncé exact : sans clé en base, chaque traitement
-                  // applique la valeur de repli écrite dans le code du backend
-                  // (le seuil de fraîcheur retombe par exemple sur 24 h). Rien
-                  // ne vient du fichier .env.
-                  description="Tant qu'une clé n'est pas enregistrée, l'application applique la valeur de repli prévue dans son code. Créez une clé pour la remplacer."
+                  // Sans clé en base, chaque traitement applique sa valeur par défaut
+                  // (le seuil de fraîcheur retombe par exemple sur 24 h). Rien ne
+                  // vient du fichier .env.
+                  description="Tant qu'une clé n'est pas enregistrée, sa valeur par défaut s'applique."
                 />
               </CardBody>
             ) : (

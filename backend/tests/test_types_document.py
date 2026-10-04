@@ -564,6 +564,14 @@ def test_adm03_le_catalogue_des_sources_est_servi_a_l_editeur(client, entetes_ma
     assert par_chemin["dates.signature"]["origine_libelle"] == "HubSpot"
     assert par_chemin["phases"]["liste"] is True
     assert par_chemin["intervenant.taux_retribution"]["intervenant"] is True
+    # Un élément d'une source indexée a ses propres formats : `phases[2].prix_phase` est un
+    # montant, pas une liste — l'écran le sait dès la saisie du rang.
+    assert par_chemin["phases[].prix_phase"]["formats_admis"] == ["liste"]
+    assert par_chemin["phases[].prix_phase"]["formats_admis_element"] == ["montant"]
+    assert par_chemin["phases[].prix_phase"]["format_defaut_element"] == "montant"
+    assert par_chemin["phases"]["format_defaut_element"] == "texte"
+    assert par_chemin["dates.signature"]["formats_admis_element"] == []
+    assert par_chemin["dates.signature"]["format_defaut_element"] is None
     # Aucun libellé ne renvoie au cahier : ces textes s'affichent tels quels.
     for source in par_chemin.values():
         assert not MOTIF_INTERDIT.search(source["libelle"])

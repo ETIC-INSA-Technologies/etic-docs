@@ -14,6 +14,7 @@ import type {
   GenerationSimulation,
   RetributionEcriture,
 } from "../types/api";
+import { invaliderApresSynchro } from "./useEtudes";
 
 /**
  * Génération des documents depuis l'admin — ADM-06, GEN-03 à GEN-08.
@@ -24,24 +25,20 @@ import type {
  * payload et une fraîcheur périmés.
  */
 
-/** Ce que toute action de génération rend caduc : le JSON de l'étude (resynchronisé), ses
- *  incohérences avec la transaction, et la liste des documents pour celles qui en créent. */
+/** Ce que toute action de génération rend caduc : ce que la resynchronisation change, et la
+ *  liste des documents pour celles qui en créent. */
 function useInvalidationEtude(etudeId: string) {
   const queryClient = useQueryClient();
   return (documentsAussi: boolean) => {
-    void queryClient.invalidateQueries({ queryKey: ["etudes", "json", etudeId] });
-    void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
+    invaliderApresSynchro(queryClient, etudeId);
     if (documentsAussi) void queryClient.invalidateQueries({ queryKey: ["documents"] });
   };
 }
 
-/** Corps d'une action de génération, sans l'étude : elle vient du hook, jamais de l'écran. */
-export interface CibleGeneration {
-  type_document_id: number;
-  /** Intervenant du document (MET-16) : posé pour la seule famille `intervenant`, refusé
-   *  partout ailleurs — l'écran ne l'envoie donc que là. */
-  hubspot_contact_id?: string | null;
-}
+/** Corps d'une action de génération, sans l'étude : elle vient du hook, jamais de l'écran.
+ *  L'intervenant (MET-16) n'est posé que pour la famille `intervenant`, refusé partout
+ *  ailleurs — l'écran ne l'envoie donc que là. */
+export type CibleGeneration = Omit<GenerationSimulation, "etude_id">;
 
 /**
  * GEN-04, GEN-06, GEN-08 — l'aperçu, avant toute tentative.
