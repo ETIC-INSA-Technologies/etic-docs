@@ -56,6 +56,7 @@ CLES_SENSIBLES: Final[tuple[str, ...]] = (
     "api_key",
     "apikey",
     "cle_api",
+    "encryption_key",
 )
 _MASQUE: Final[str] = "***"
 

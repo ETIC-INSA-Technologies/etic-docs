@@ -31,6 +31,7 @@ from app.auth.deps import Principal, get_principal_carte, get_principal_carte_ac
 from app.auth.hubspot_signature import (
     EN_TETE_HORODATAGE,
     EN_TETE_SIGNATURE_V3,
+    RETENTION_EMPREINTE_SECONDES,
     TOLERANCE_SECONDES,
     consigner_requete_non_rejouable,
     verifier_signature_v3,
@@ -659,7 +660,7 @@ def test_nfr09_la_signature_n_est_jamais_stockee_en_clair(db: Session) -> None:
 
 
 def test_nfr09_l_empreinte_vit_le_temps_ou_la_signature_reste_valable(db: Session) -> None:
-    """NFR-09 : rétention = horodatage **signé** + tolérance, pas l'heure courante.
+    """NFR-09 : rétention = horodatage **signé** + deux tolérances, pas l'heure courante.
 
     Une requête signée « en avance » dans la tolérance reste valable plus tard que
     `maintenant + tolérance` : caler la rétention sur l'horloge locale rouvrirait cet écart.
@@ -671,9 +672,29 @@ def test_nfr09_l_empreinte_vit_le_temps_ou_la_signature_reste_valable(db: Sessio
     db.expire_all()
     ligne = db.query(EmpreinteRequeteCarte).one()
     attendu = datetime.fromtimestamp(horodatage_ms / 1000, UTC) + timedelta(
-        seconds=TOLERANCE_SECONDES
+        seconds=RETENTION_EMPREINTE_SECONDES
     )
     assert abs((en_utc(ligne.expire_at) - attendu).total_seconds()) < 1
+
+
+def test_nfr09_un_rejeu_en_bord_de_fenetre_reste_refuse(db: Session) -> None:
+    """NFR-09 : la consignation suit la garde — l'empreinte doit lui survivre.
+
+    Scénario : une requête signée est rejouée juste avant `horodatage + tolérance` ; la
+    signature passe, puis la garde (liaison, droits auprès d'ETIC Members) prend quelques
+    instants, et la consignation s'exécute **après** `horodatage + tolérance`. Ici, les deux
+    consignations ont lieu à `horodatage + tolérance + 5 s`. Purgée à `horodatage +
+    tolérance`, l'empreinte d'origine aurait disparu et l'action serait exécutée deux fois.
+    """
+    horodatage_ms = int(time.time() * 1000) - (TOLERANCE_SECONDES + 5) * 1000
+    requete = _requete_signee(horodatage_ms=horodatage_ms)
+    consigner_requete_non_rejouable(requete)
+
+    with pytest.raises(AppError) as capture:
+        consigner_requete_non_rejouable(requete)
+
+    assert capture.value.http_status == 401
+    assert capture.value.details["raison"] == RAISON_REJEU
 
 
 def test_nfr09_les_empreintes_echues_sont_purgees_a_l_ecriture_suivante(db: Session) -> None:

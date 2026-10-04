@@ -289,7 +289,7 @@ Paramètres applicatifs persistés (ADM-04).
 | `ia.cle_api` | chaîne de 16 à 500 caractères — **secret** (voir ci-dessous) | *(aucun)* | Clé API du fournisseur d'IA (ADM-04, INT-09) ; absente ou illisible, l'analyse du phasage est refusée explicitement |
 | `ia.modele` | identifiant de modèle (lettres, chiffres, `.`, `_`, `-`, sans espace) | `claude-opus-5` | Modèle du fournisseur d'IA (INT-09) ; repli sur `claude-opus-5` si la clé manque |
 
-**Secret d'intégration** (NFR-02, amendement du 2026-09-18) : la valeur d'une clé secrète n'est **jamais** stockée en clair. Elle est rangée sous la forme `{"chiffre": "v1.…", "apercu": "sk-ant…"}` — AES-256-GCM, clé dérivée de `SESSION_SECRET` par HKDF avec un contexte propre aux paramètres (distinct de celui des jetons de `sessions_admin`, §4.10), chiffré **lié à sa clé de paramètre** : recopié sous une autre clé, il ne se déchiffre pas. En **écriture seule** : l'API n'en rend que `{"secret": true, "apercu": "…"}`, le journal d'audit n'en garde ni le clair ni le chiffré (`[REDIGE]`, NFR-04), et le clair ne se relit que par `services/parametres.py::cle_api_ia`, pour l'appel sortant. Un `SESSION_SECRET` changé rend le secret illisible : il se ré-enregistre, il ne se répare pas.
+**Secret d'intégration** (NFR-02, amendement du 2026-09-18) : la valeur d'une clé secrète n'est **jamais** stockée en clair. Elle est rangée sous la forme `{"chiffre": "v1.…", "apercu": "sk-ant…"}` — AES-256-GCM, clé dérivée de `ENCRYPTION_KEY` par HKDF avec un contexte propre aux paramètres (distinct de celui des jetons de `sessions_admin`, §4.10), chiffré **lié à sa clé de paramètre** : recopié sous une autre clé, il ne se déchiffre pas. En **écriture seule** : l'API n'en rend que `{"secret": true, "apercu": "…"}`, le journal d'audit n'en garde ni le clair ni le chiffré (`[REDIGE]`, NFR-04), et le clair ne se relit que par `services/parametres.py::cle_api_ia`, pour l'appel sortant. Une `ENCRYPTION_KEY` changée rend le secret illisible : il se ré-enregistre, il ne se répare pas.
 
 Toute autre clé reste libre (« extensible au fil du développement », ADM-04). La création passe par `POST /api/v1/parametres` (`409` si la clé existe), la modification par `PUT /api/v1/parametres/{cle}`.
 
@@ -319,7 +319,7 @@ Session serveur de l'admin web ouverte par le SSO ETIC Members (AUTH-01, `ARCHIT
 | `id` | `bigint` | PK, identity | |
 | `cle_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la clé du cookie — jamais la clé elle-même |
 | `membre_id` | `text` | `NOT NULL` | Membre ETIC Members authentifié |
-| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `SESSION_SECRET`, `cle_hash` authentifié) |
+| `jeton_acces_chiffre` | `text` | `NOT NULL` | Jeton d'accès, AES-256-GCM (clé dérivée de `ENCRYPTION_KEY`, `cle_hash` authentifié) |
 | `jeton_rafraichissement_chiffre` | `text` | `NOT NULL` | Jeton de rafraîchissement, même chiffrement — toujours émis par ETIC Members |
 | `acces_expire_at` | `timestamptz` | `NOT NULL` | Échéance du jeton d'accès — déclenche le rafraîchissement proactif |
 | `expire_at` | `timestamptz` | `NOT NULL` | Fin absolue de la session (12 h au plus), jamais prolongée |
@@ -335,7 +335,7 @@ Liage de compte demandé depuis la carte HubSpot, de l'émission du lien à sa c
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Seule référence portée par le cookie de session pendant le liage |
-| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du nonce de 128 bits scellé dans le lien — jamais le nonce lui-même |
+| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du jeton porté par le lien — un aléa de 256 bits (`auth/jeton_usage_unique.py`), jamais stocké lui-même |
 | `hubspot_user_id` | `text` | `NOT NULL` | Identifiant utilisateur HubSpot issu de la requête **signée** de la carte refusée pour liaison manquante (`account_link_required`) |
 | `email_hubspot` | `text` | `NULL` | E-mail HubSpot de la même requête (`userEmail`, couvert par la signature), affiché sur la page de confirmation ; `NULL` si HubSpot ne l'a pas transmis — la page affiche alors l'identifiant seul |
 | `expire_at` | `timestamptz` | `NOT NULL` | Échéance de la ligne : celle du lien (5 min après l'émission) tant qu'il n'a pas été ouvert, puis celle du liage en attente (10 min après l'ouverture) |
@@ -344,7 +344,7 @@ Liage de compte demandé depuis la carte HubSpot, de l'émission du lien à sa c
 
 Cycle de vie : ligne créée par la garde de la carte, avec le refus `account_link_required` qui porte le lien (`details.url_liage`) ; **réclamée** par `/auth/login` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel — la base n'accorde la réclamation qu'une fois, quel que soit le nombre de workers, et un redémarrage n'oublie rien ; **supprimée** à la confirmation (« Lier »), à l'annulation, à un retour SSO en échec, à une confirmation refusée ou à une nouvelle connexion dans le même navigateur. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
 
-**Minimisation (NFR-05)** : l'e-mail HubSpot ne quitte pas cette table — ni dans le lien (qui ne porte que le nonce), ni dans le cookie (qui ne porte que `id`), ni dans un journal — et disparaît avec la ligne, au plus tard à son échéance suivie d'une écriture.
+**Minimisation (NFR-05)** : l'e-mail HubSpot ne quitte pas cette table — ni dans le lien (qui ne porte que le jeton), ni dans le cookie (qui ne porte que `id`), ni dans un journal — et disparaît avec la ligne, au plus tard à son échéance suivie d'une écriture.
 
 ### 4.12 `empreintes_requetes_carte`
 
@@ -354,7 +354,7 @@ Anti-rejeu des actions non idempotentes de la carte HubSpot (NFR-09, `ARCHITECTU
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
 | `empreinte` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) de la signature v3 de la requête — jamais la signature. Celle-ci étant déjà le HMAC de la méthode, de l'URI, du corps et de l'horodatage, son empreinte désigne une requête signée et une seule, sans rien en restituer |
-| `expire_at` | `timestamptz` | `NOT NULL` | Horodatage **signé** de la requête + 5 min : l'instant où la vérification de signature rejette déjà la requête d'elle-même, et où garder l'empreinte ne protège donc plus de rien |
+| `expire_at` | `timestamptz` | `NOT NULL` | Horodatage **signé** de la requête + 10 min, deux fois la tolérance de la signature : au-delà de 5 min, la vérification de signature rejette déjà la requête d'elle-même ; les 5 min de plus couvrent la garde, qui s'exécute entre la vérification de signature et la consignation de l'empreinte |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
 Cycle de vie : ligne insérée — **dans sa propre transaction** — par la garde d'action de la carte (`auth/deps.py::get_principal_carte_action`), après vérification de la signature et avant tout traitement métier ; une seconde présentation de la même requête bute sur `uq_empreintes_requetes_carte_empreinte` et reçoit `401` sans avoir rien déclenché. **C'est l'`INSERT` qui tranche**, jamais une lecture suivie d'une écriture : deux requêtes identiques arrivant en même temps sur deux workers se départagent dessus, et un redémarrage n'oublie rien — même principe que `jetons_liage` (§4.11) et que les codes SSO d'ETIC Members. Les lignes échues sont purgées au début de chaque écriture sur la table, c'est-à-dire à chaque action de la carte : aucune tâche planifiée, et la table ne contient jamais plus de quelques minutes d'actions. Les **lectures** de la carte (`GET /carte/contexte`, la requête la plus fréquente) n'écrivent rien ici : rejouer une lecture ne produit rien de plus qu'elle-même.
@@ -402,14 +402,14 @@ Lien de dépôt du phasage demandé depuis la carte HubSpot (AUTH-09, cahier §4
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
-| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du nonce de 128 bits scellé dans le lien — jamais le nonce lui-même |
+| `nonce_hash` | `text` | `NOT NULL`, `UNIQUE` | SHA-256 (hex) du jeton porté par le lien — un aléa de 256 bits (`auth/jeton_usage_unique.py`), jamais stocké lui-même |
 | `etude_id` | `bigint` | `NOT NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | L'étude, et **elle seule**, que ce lien autorise à recevoir un phasage |
 | `membre_id` | `text` | `NOT NULL` | Membre qui a demandé le lien, établi par la signature v3 puis la liaison de compte ; le dépôt est journalisé en son nom |
 | `expire_at` | `timestamptz` | `NOT NULL` | Échéance courte (15 min) : le temps d'ouvrir l'onglet et de choisir un fichier |
 | `consomme_at` | `timestamptz` | `NULL` | Instant où le lien a servi ; `NULL` tant qu'il n'a pas été présenté |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-Cycle de vie : ligne créée — **dans sa propre transaction** — par `POST /carte/phasage/lien-depot`, sur requête signée d'un `eticdocs.write` ; **réclamée** par `POST /phasage/depot` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel, l'étude entrant dans la condition quand l'appelant la connaît — un lien présenté pour une autre étude ne désigne alors aucune ligne. Le lien est **brûlé dès qu'il est présenté**, avant que le dépôt ne commence : un dépôt ensuite refusé ne le rend pas, et l'utilisateur en redemande un depuis la carte. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
+Cycle de vie : ligne créée — **dans sa propre transaction** — par `POST /carte/phasage/lien-depot`, sur requête signée d'un `eticdocs.write` ; **réclamée** par `POST /phasage/depot` au moyen d'un `UPDATE … WHERE consomme_at IS NULL AND expire_at > now()` conditionnel. C'est la ligne qui fixe l'étude : la page de dépôt n'en désigne aucune. Le lien voyage dans le **fragment** de l'URL (`/phasage/depot#jeton=…`), jamais envoyé au serveur ni journalisé. Le lien est **brûlé dès qu'il est présenté**, avant que le dépôt ne commence : un dépôt ensuite refusé ne le rend pas, et l'utilisateur en redemande un depuis la carte. Les lignes échues sont purgées au début de chaque écriture sur la table — aucune tâche planifiée.
 
 **Minimisation (NFR-05)** : ni e-mail, ni nom. La page de dépôt n'affiche aucune identité et ne sert qu'à recevoir un fichier.
 

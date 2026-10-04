@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyserMontant,
   apercuSecret,
+  secretARessaisir,
   cleApiValide,
   cleParametreValide,
   formeCanonique,
@@ -101,6 +102,14 @@ describe("clé API et modèle du fournisseur d'IA (ADM-04)", () => {
     for (const valeur of [null, "sk-ant-123", 12, ["secret"], { apercu: "sk-ant…" }]) {
       expect(apercuSecret(valeur)).toBeNull();
     }
+  });
+
+  it("ne voit un secret à ressaisir que si l'API le dit illisible", () => {
+    expect(secretARessaisir({ secret: true, apercu: "sk-ant…", lisible: false })).toBe(true);
+    expect(secretARessaisir({ secret: true, apercu: "sk-ant…", lisible: true })).toBe(false);
+    expect(secretARessaisir({ secret: true, apercu: "sk-ant…" })).toBe(false);
+    expect(secretARessaisir({ lisible: false })).toBe(false);
+    expect(secretARessaisir(null)).toBe(false);
   });
 
   it("refuse une clé API tronquée, accepte une clé entière", () => {

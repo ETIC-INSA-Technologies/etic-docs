@@ -16,7 +16,7 @@ Aucune requête ne porte les deux. Faire dépendre le liage d'un cookie sur une 
 1. une requête **signée** de la carte arrive sans liaison : la garde de la carte émet un jeton
    et renvoie le lien qui le porte avec son refus `account_link_required` (`auth/deps.py`).
    C'est la signature, et elle seule, qui fixe le `hubspot_user_id`. Une ligne `jetons_liage`
-   l'enregistre, avec l'e-mail HubSpot de la même requête ; le jeton, lui, ne porte qu'un nonce ;
+   l'enregistre, avec l'e-mail HubSpot de la même requête ; le lien ne porte qu'un jeton aléatoire ;
 2. le jeton voyage dans l'URL de connexion que l'utilisateur ouvre dans un onglet ;
 3. `/api/v1/auth/login` le vérifie et **réclame** sa ligne — usage unique, garanti par la
    base — puis dépose la seule référence de cette ligne dans la session du navigateur, où le
@@ -37,65 +37,62 @@ reconnaît, là où un identifiant numérique ne dit rien à personne.
 
 **Pourquoi en base.** L'usage unique doit survivre à un redémarrage et valoir pour tous les
 workers : la réclamation est un `UPDATE` conditionnel (`consomme_at IS NULL`), que la base
-n'accorde qu'une fois, et le nonce est `UNIQUE` — même principe que les codes SSO d'ETIC
-Members (`sso_authorization_codes`).
+n'accorde qu'une fois, et l'empreinte du jeton est `UNIQUE` — même principe que les codes SSO
+d'ETIC Members (`sso_authorization_codes`). La mécanique est partagée avec le lien de dépôt
+du phasage : `auth/jeton_usage_unique.py`.
 
 **Ce qui ne sort jamais de la base.** L'e-mail HubSpot : ni dans le lien, ni dans le cookie, ni
 dans un journal. Il est effacé avec la ligne — à la confirmation, à l'annulation, à l'abandon, ou
 par la purge des lignes échues, faite à chaque écriture sur la table (aucune tâche planifiée).
 
 **Ce que le jeton n'est pas.** Ni une authentification, ni une autorisation : il ne désigne
-qu'une ligne créée par une requête déjà authentifiée par la signature v3. Il est signé
-(`itsdangerous`, même secret que la session) pour qu'une valeur forgée dans la barre d'adresse
-soit rejetée sans même interroger la base, et sa durée de vie est courte : le temps d'ouvrir
+qu'une ligne créée par une requête déjà authentifiée par la signature v3. C'est un aléa brut
+dont seule l'empreinte est en base, et sa durée de vie est courte : le temps d'ouvrir
 l'onglet, pas une session.
+
+**Il voyage en query string**, et non dans un fragment comme le jeton de dépôt : il est lu par
+le backend (`/api/v1/auth/login`), à qui un fragment n'arriverait jamais. Les journaux du
+backend masquent les valeurs de query string (`core/logging.py`), et le jeton est réclamé dès
+cette première requête : relu dans un journal d'accès, il ne sert plus.
 """
 
 from __future__ import annotations
 
-import logging
-import secrets
-import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
-from app.core.empreinte import empreinte_sha256
-from app.core.errors import AppError, invalid_request
+from app.core.errors import invalid_request
 from app.models.jeton_liage import JetonLiage
 
-from .session import DUREE_LIAGE_EN_ATTENTE_SECONDES, secret_session
-
-logger = logging.getLogger(__name__)
-
-#: Sel de signature du jeton de liage. Distinct de celui du cookie de session : un jeton de
-#: liage ne doit jamais pouvoir être lu — ni fabriqué — comme un cookie, ni l'inverse.
-SEL_LIAGE: Final = "eticdocs.liage-carte"
+from . import jeton_usage_unique
+from .jeton_usage_unique import JetonUsageUnique
+from .session import DUREE_LIAGE_EN_ATTENTE_SECONDES
 
 #: Durée de vie du jeton : le temps d'ouvrir l'onglet — il est réclamé dès `/auth/login`,
 #: avant le SSO. Au-delà, l'utilisateur relance le liage depuis la carte, qui en émet un
 #: nouveau à chaque demande.
 DUREE_JETON_SECONDES: Final = 5 * 60
 
-#: Entropie du nonce du jeton (128 bits) : c'est lui qui désigne la ligne `jetons_liage`.
-OCTETS_NONCE: Final = 16
-
 #: Longueur maximale d'une adresse e-mail (RFC 5321). Au-delà, la valeur n'est pas une adresse :
 #: elle n'est pas gardée, et la page de confirmation affiche l'identifiant seul.
 LONGUEUR_MAX_EMAIL: Final = 320
 
-#: Raison d'un jeton authentique mais échu — la seule qui déclenche une purge.
-RAISON_JETON_EXPIRE: Final = "jeton_liage_expire"
-
 MESSAGE_JETON_INVALIDE: Final = (
     "Le lien de connexion n'est plus valide. Retournez sur la fiche HubSpot et relancez le "
     "liage de compte."
+)
+
+JETONS: Final = JetonUsageUnique(
+    modele=JetonLiage,
+    duree_secondes=DUREE_JETON_SECONDES,
+    prefixe_raison="jeton_liage",
+    message=MESSAGE_JETON_INVALIDE,
+    erreur=invalid_request,
+    libelle="jeton de liage de carte",
 )
 
 
@@ -108,143 +105,27 @@ class DemandeLiage:
     email_hubspot: str | None = field(default=None, repr=False)
 
 
-def _maintenant() -> datetime:
-    """Horloge du module, dérivée de `time.time()` — celle que lit `itsdangerous`.
-
-    Une seule horloge pour la signature et pour la base : avancer l'une avance l'autre, et un
-    jeton ne peut pas être échu pour l'une et valable pour l'autre.
-    """
-    return datetime.fromtimestamp(time.time(), UTC)
-
-
-def _serialiseur() -> URLSafeTimedSerializer:
-    """Sérialiseur signé avec le secret de session (`session.py::secret_session`).
-
-    Réutiliser ce secret est délibéré : c'est déjà lui qui protège la session dans laquelle
-    la référence déposée par ce jeton finira. Lui donner un second secret ajouterait une
-    variable d'environnement à gérer sans rien renforcer. Même repli que la session quand
-    `SESSION_SECRET` est vide (`AUTH_MODE=mock` en dev seulement) : un secret aléatoire par
-    processus, jamais une chaîne vide.
-    """
-    return URLSafeTimedSerializer(secret_session(), salt=SEL_LIAGE)
-
-
-def purger_echus(db: Session, maintenant: datetime | None = None) -> None:
-    """Supprime les lignes échues — et, avec elles, les e-mails qu'elles gardaient.
-
-    Appelée au début de chaque écriture sur `jetons_liage` : la table ne contient que des
-    liages de quelques minutes, une tâche planifiée n'apporterait rien.
-    """
-    db.execute(
-        delete(JetonLiage)
-        .where(JetonLiage.expire_at <= (maintenant or _maintenant()))
-        .execution_options(synchronize_session=False)
-    )
-
-
 def emettre_jeton(hubspot_user_id: str, email_hubspot: str | None = None) -> str:
-    """Jeton signé désignant l'identité HubSpot d'une requête **déjà vérifiée** (AUTH-03).
-
-    L'appelant est responsable d'avoir vérifié la signature : ce module ne fait qu'enregistrer
-    la valeur qu'on lui donne. La ligne est validée **dans sa propre transaction**, comme les
-    sessions (`session.py`) : le lien rendu à la carte doit désigner une ligne qui existe.
-    """
-    nonce = secrets.token_urlsafe(OCTETS_NONCE)
+    """Jeton désignant l'identité HubSpot d'une requête **déjà vérifiée** (AUTH-03)."""
     email = (email_hubspot or "").strip() or None
     if email is not None and len(email) > LONGUEUR_MAX_EMAIL:
         email = None
-    maintenant = _maintenant()
-    with SessionLocal.begin() as db:
-        purger_echus(db, maintenant)
-        db.add(
-            JetonLiage(
-                nonce_hash=empreinte_sha256(nonce),
-                hubspot_user_id=hubspot_user_id,
-                email_hubspot=email,
-                expire_at=maintenant + timedelta(seconds=DUREE_JETON_SECONDES),
-            )
-        )
-    return _serialiseur().dumps({"nonce": nonce})
-
-
-def _lire_nonce(jeton: str) -> str:
-    """Nonce d'un jeton authentique et non échu ; sinon `400 invalid_request`."""
-    try:
-        charge = _serialiseur().loads(jeton, max_age=DUREE_JETON_SECONDES)
-    except SignatureExpired:
-        raise invalid_request(MESSAGE_JETON_INVALIDE, raison=RAISON_JETON_EXPIRE) from None
-    except BadSignature:
-        logger.warning(
-            "jeton de liage de carte rejeté", extra={"service": "hubspot", "raison": "signature"}
-        )
-        raise invalid_request(MESSAGE_JETON_INVALIDE, raison="jeton_liage_invalide") from None
-
-    nonce = charge.get("nonce") if isinstance(charge, dict) else None
-    if not isinstance(nonce, str) or not nonce:
-        raise invalid_request(MESSAGE_JETON_INVALIDE, raison="jeton_liage_illisible")
-    return nonce
-
-
-def reclamer(db: Session, nonce: str) -> int | None:
-    """Réclame la ligne du `nonce` dans la transaction de `db` ; rend son `id`, ou `None`.
-
-    **Le seul point qui fait l'usage unique**, et c'est la base qui tranche : un `UPDATE`
-    conditionnel (`consomme_at IS NULL`, ligne non échue) qu'une seule transaction voit aboutir
-    — les autres, quel que soit leur processus, n'en reçoivent aucune ligne. Rien n'est vérifié
-    en Python avant : une lecture préalable serait déjà périmée au moment d'écrire.
-
-    L'échéance est reportée : la ligne vit désormais le temps du SSO et de la confirmation.
-    """
-    maintenant = _maintenant()
-    return db.scalar(
-        update(JetonLiage)
-        .where(
-            JetonLiage.nonce_hash == empreinte_sha256(nonce),
-            JetonLiage.consomme_at.is_(None),
-            JetonLiage.expire_at > maintenant,
-        )
-        .values(
-            consomme_at=maintenant,
-            expire_at=maintenant + timedelta(seconds=DUREE_LIAGE_EN_ATTENTE_SECONDES),
-        )
-        .returning(JetonLiage.id)
-        .execution_options(synchronize_session=False)
-    )
+    jeton, _ = JETONS.emettre(hubspot_user_id=hubspot_user_id, email_hubspot=email)
+    return jeton
 
 
 def consommer_jeton(jeton: str) -> int:
     """Vérifie **et réclame** le jeton : rend l'`id` de sa ligne, sinon `400 invalid_request`.
 
-    **Usage unique, garanti par la base** (`reclamer`) : un jeton déjà présenté est refusé,
-    même dans sa fenêtre de validité, même sur un autre worker, même après un redémarrage. Un
-    lien ouvert une fois — dans le bon navigateur ou ailleurs — ne sert plus.
-
-    Aucun repli : un jeton absent, forgé, tronqué, périmé ou rejoué ne donne pas une identité
-    « probable », il donne une erreur. L'utilisateur relance le liage depuis la carte, où
-    l'identité HubSpot est de nouveau établie par la signature.
+    **Usage unique, garanti par la base** : un jeton déjà présenté est refusé, même dans sa
+    fenêtre de validité, même sur un autre worker, même après un redémarrage. Un lien ouvert
+    une fois — dans le bon navigateur ou ailleurs — ne sert plus. L'échéance de la ligne est
+    reportée : elle vit désormais le temps du SSO et de la confirmation.
     """
-    try:
-        nonce = _lire_nonce(jeton)
-    except AppError as erreur:
-        if erreur.details.get("raison") == RAISON_JETON_EXPIRE:
-            # Un jeton authentique mais échu laisse une ligne échue : c'est une écriture sur
-            # la table, donc l'occasion de purger. Un jeton forgé, lui, n'y touche pas.
-            with SessionLocal.begin() as db:
-                purger_echus(db)
-        raise
-
-    with SessionLocal.begin() as db:
-        purger_echus(db)
-        jeton_id = reclamer(db, nonce)
-
-    if jeton_id is None:
-        # Ligne déjà réclamée, ou déjà supprimée après confirmation ou annulation : la
-        # signature étant valable, elle a existé et a servi.
-        logger.warning(
-            "jeton de liage de carte rejoué", extra={"service": "hubspot", "raison": "rejeu"}
-        )
-        raise invalid_request(MESSAGE_JETON_INVALIDE, raison="jeton_liage_deja_utilise")
-    return jeton_id
+    ligne = JETONS.consommer(
+        jeton, JetonLiage.id, prolonger_secondes=DUREE_LIAGE_EN_ATTENTE_SECONDES
+    )
+    return int(ligne.id)
 
 
 def demande_en_attente(jeton_id: int) -> DemandeLiage | None:
@@ -254,7 +135,7 @@ def demande_en_attente(jeton_id: int) -> DemandeLiage | None:
             select(JetonLiage).where(
                 JetonLiage.id == jeton_id,
                 JetonLiage.consomme_at.is_not(None),
-                JetonLiage.expire_at > _maintenant(),
+                JetonLiage.expire_at > jeton_usage_unique.instant(),
             )
         )
     if ligne is None:
@@ -273,7 +154,7 @@ def clore(jeton_id: int) -> DemandeLiage | None:
     fait entrer dans ce cycle.
     """
     with SessionLocal.begin() as db:
-        purger_echus(db)
+        JETONS.purger(db)
         supprimee = db.execute(
             delete(JetonLiage)
             .where(JetonLiage.id == jeton_id, JetonLiage.consomme_at.is_not(None))

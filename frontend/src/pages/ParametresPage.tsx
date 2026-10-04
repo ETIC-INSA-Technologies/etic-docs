@@ -30,6 +30,7 @@ import {
   montantArrondi,
   montantDepuisValeur,
   montantValide,
+  secretARessaisir,
 } from "../lib/parametres";
 import type { Parametre } from "../types/api";
 
@@ -286,6 +287,13 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
         {parametre === undefined ? (
           <>
             <Badge ton="warn">Aucune clé enregistrée</Badge>
+            <span className="text-xs text-muted">
+              Sans clé, l'analyse du phasage ne peut pas être lancée.
+            </span>
+          </>
+        ) : secretARessaisir(parametre.valeur) ? (
+          <>
+            <Badge ton="warn">Clé à ressaisir</Badge>
             <span className="text-xs text-muted">
               Sans clé, l'analyse du phasage ne peut pas être lancée.
             </span>

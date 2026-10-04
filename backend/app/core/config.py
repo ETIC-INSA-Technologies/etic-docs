@@ -103,7 +103,15 @@ class Settings(BaseSettings):
     DATABASE_URL: str = DATABASE_URL_DEV
 
     # --- Session admin (AUTH-01) ----------------------------------------------------------
+    # Signe le cookie de session, et rien d'autre : il ne chiffre rien (`ENCRYPTION_KEY`).
     SESSION_SECRET: str = ""
+
+    # --- Chiffrement au repos (NFR-02) ----------------------------------------------------
+    # 32 octets en hexadecimal (`openssl rand -hex 32`), dont derivent les cles AES-256-GCM des
+    # jetons de session et des secrets d'integration (`core/chiffrement.py`). Distincte de
+    # `SESSION_SECRET`, comme `BACKUP_S3_ENCRYPTION_KEY` chez ETIC Members : faire tourner le
+    # secret de signature ne rend rien illisible, et l'inverse.
+    ENCRYPTION_KEY: str = ""
 
     # --- URLs publiques ------------------------------------------------------------------
     ADMIN_BASE_URL: str = "https://docs.etic-insa.com"
@@ -204,6 +212,28 @@ class Settings(BaseSettings):
         return not self.est_dev
 
 
+#: Taille de la cle de chiffrement au repos : AES-256.
+OCTETS_CLE_CHIFFREMENT: Final[int] = 32
+
+
+def lire_cle_chiffrement(valeur: str) -> bytes:
+    """32 octets depuis l'hexadecimal de `ENCRYPTION_KEY` ; `ValueError` sinon.
+
+    Meme regle que `parse_key` d'ETIC Members (`core/backup_crypto.py`) : de l'hexadecimal, 32
+    octets exactement, jamais derive d'un mot de passe. Le message ne cite pas la valeur.
+    """
+    try:
+        cle = bytes.fromhex(valeur.strip())
+    except ValueError:
+        raise ValueError("ENCRYPTION_KEY n'est pas de l'hexadecimal") from None
+    if len(cle) != OCTETS_CLE_CHIFFREMENT:
+        raise ValueError(
+            f"ENCRYPTION_KEY fait {len(cle)} octets, {OCTETS_CLE_CHIFFREMENT} attendus "
+            "(openssl rand -hex 32)"
+        )
+    return cle
+
+
 @lru_cache
 def get_settings() -> Settings:
     """Instance unique de configuration.
@@ -229,12 +259,24 @@ _SECRETS_TOUJOURS_REQUIS: Final[tuple[str, ...]] = ("SESSION_SECRET",)
 # premier appel (NFR-06) plutot qu'au demarrage.
 _SECRETS_REQUIS_HORS_DEV: Final[tuple[str, ...]] = (
     "DATABASE_URL",
+    # Hors dev seulement : en dev, une cle aleatoire par processus suffit (`core/chiffrement.py`),
+    # au prix de sessions et d'une cle Claude perdues a chaque redemarrage.
+    "ENCRYPTION_KEY",
     "ETIC_APP_SECRET",
     "HUBSPOT_APP_SECRET",
     "HUBSPOT_PRIVATE_APP_TOKEN",
     "GOOGLE_SERVICE_ACCOUNT_JSON",
     "GOOGLE_SHARED_DRIVE_ID",
 )
+
+# Comment obtenir une valeur, quand `.env.example` ne suffit pas a le dire.
+_INDICATIONS_SECRETS: Final[dict[str, str]] = {
+    "ENCRYPTION_KEY": (
+        "(32 octets en hexadecimal : `openssl rand -hex 32`, distincte de SESSION_SECRET ; "
+        "une cle neuve rend illisibles les sessions ouvertes et la cle API du fournisseur "
+        "d'IA, a ressaisir dans les parametres)"
+    ),
+}
 
 # Longueur minimale du secret de session hors dev. 32 caracteres correspondent a
 # `python -c "import secrets; print(secrets.token_urlsafe(32))"`, la commande documentee.
@@ -288,7 +330,8 @@ def check_startup_configuration(settings: Settings) -> None:
             detail = "absente" if not valeur.strip() else "laissee a une valeur d'exemple"
             problemes.append(
                 f"{nom} : variable {detail}. Renseigner une valeur reelle "
-                "(voir .env.example) — l'application ne demarre pas sans elle (NFR-02)."
+                f"{_INDICATIONS_SECRETS.get(nom, '(voir .env.example)')} — l'application ne "
+                "demarre pas sans elle (NFR-02)."
             )
 
     # 3. Base de donnees : SQLite est le moteur de la suite de tests (ARCHITECTURE.md §11), pas
@@ -313,7 +356,24 @@ def check_startup_configuration(settings: Settings) -> None:
             '`python -c "import secrets; print(secrets.token_urlsafe(32))"`.'
         )
 
-    # 5. Surface CORS en production : une origine locale ou en clair signee avec
+    # 5. Cle de chiffrement au repos (NFR-02) : bien formee des qu'elle est renseignee, et
+    # distincte du secret de signature — l'une et l'autre doivent pouvoir tourner seules.
+    cle = settings.ENCRYPTION_KEY
+    # Une valeur d'exemple est deja signalee hors dev (point 2) ; en dev, c'est ce controle qui
+    # la refuse — sinon la premiere session ouverte echouerait sur une cle illisible.
+    deja_signalee = not settings.est_dev and _est_placeholder(cle)
+    if cle.strip() and not deja_signalee:
+        try:
+            lire_cle_chiffrement(cle)
+        except ValueError as erreur:
+            problemes.append(f"{erreur} : la cle de chiffrement au repos est inutilisable.")
+    if cle.strip() and cle.strip() == settings.SESSION_SECRET.strip():
+        problemes.append(
+            "ENCRYPTION_KEY et SESSION_SECRET sont identiques : le secret qui signe le cookie ne "
+            "doit pas etre celui qui chiffre les jetons et la cle API du fournisseur d'IA."
+        )
+
+    # 6. Surface CORS en production : une origine locale ou en clair signee avec
     # `allow_credentials=True` ouvrirait la session admin a n'importe quelle page locale.
     if settings.est_production:
         origines = settings.origines_cors
@@ -335,7 +395,7 @@ def check_startup_configuration(settings: Settings) -> None:
                 "(liens profonds de la carte HubSpot, HUB-05)."
             )
 
-    # 6. Transport vers ETIC Members : le secret d'application et les jetons voyagent a chaque
+    # 7. Transport vers ETIC Members : le secret d'application et les jetons voyagent a chaque
     # appel. En clair, n'importe quel saut reseau les lirait (AUTHENTICATION.md §6).
     if not settings.est_dev:
         for nom in ("ETIC_MEMBERS_API", "ETIC_MEMBERS_AUTHORIZE_URL"):
@@ -346,7 +406,7 @@ def check_startup_configuration(settings: Settings) -> None:
                     "et les jetons ETIC Members ne transitent jamais en clair."
                 )
 
-    # 7. Portail HubSpot (AUTH-03) : `hubspot_user_id` n'est unique qu'au sein d'un portail, et
+    # 8. Portail HubSpot (AUTH-03) : `hubspot_user_id` n'est unique qu'au sein d'un portail, et
     # `liaisons_compte` le tient pour unique globalement. Sans portail attendu, une installation
     # de l'app sur un second portail (sandbox, reprise) ferait partager une liaison a deux
     # utilisateurs distincts. Un Hub ID est un entier : toute autre valeur est une erreur.

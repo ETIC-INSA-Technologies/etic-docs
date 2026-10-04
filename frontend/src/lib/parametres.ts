@@ -73,6 +73,16 @@ export function apercuSecret(valeur: unknown): string | null {
   return typeof objet["apercu"] === "string" ? objet["apercu"] : null;
 }
 
+/**
+ * Vrai si le secret servi est à ressaisir : l'API le dit `lisible: false`
+ * quand il a été chiffré avec une autre clé que la clé courante du serveur.
+ */
+export function secretARessaisir(valeur: unknown): boolean {
+  if (valeur === null || typeof valeur !== "object" || Array.isArray(valeur)) return false;
+  const objet = valeur as Record<string, unknown>;
+  return objet["secret"] === true && objet["lisible"] === false;
+}
+
 /** Bornes d'une clé API, copiées de `_LONGUEUR_MIN_CLE_API` / `_LONGUEUR_MAX_CLE_API`. */
 export const LONGUEUR_MIN_CLE_API = 16;
 export const LONGUEUR_MAX_CLE_API = 500;

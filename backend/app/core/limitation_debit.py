@@ -70,10 +70,14 @@ REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120),
     "/api/v1/incoherences/verifier": RegleDebit(par_ip=5, par_chemin=10),
     # Page de dépôt du phasage (AUTH-09) : la seule route **anonyme** hors `/auth/login`, et
-    # la seule qui reçoive un fichier sans session ni signature. Un jeton invalide ne coûte
-    # qu'une vérification de signature, mais rien n'empêcherait d'en essayer en rafale : le
-    # plafond par IP borne cette tentative, le plafond global borne le trafic de la page.
-    "/api/v1/phasage/depot": RegleDebit(par_ip=10, par_chemin=60),
+    # la seule qui reçoive un fichier sans session ni signature. Le plafond par IP borne les
+    # essais d'une source : l'IP est ici celle du navigateur, pas celle d'un relais partagé.
+    # Le global, lui, est **propre à la route et large** : le flux légitime est de quelques
+    # dépôts par jour, et un global serré (60/min) se saturait avec six IP, sans aucun jeton,
+    # rendant `429` à tous les dépôts légitimes. 300/min ne protège plus que le serveur, ce
+    # qui est son rôle — chaque requête est par ailleurs plafonnée à 20 Mo de fichier
+    # (`main.py::ROUTES_IMPORT`), et un jeton ne se devine pas (256 bits).
+    "/api/v1/phasage/depot": RegleDebit(par_ip=10, par_chemin=300),
 }
 
 # Au-delà, une source fait tourner sa clé (IP falsifiée) : la table par IP repart de zéro plutôt
