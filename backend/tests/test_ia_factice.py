@@ -6,7 +6,7 @@ Ce que ces tests prouvent :
   qu'elle n'a pas été taillée pour Anthropic, et qu'ajouter OpenAI au Lot 3 (§6.6) n'est
   qu'une classe de plus ;
 - la suite de tests **s'exécute sur l'implémentation factice, sans appel réseau** (INT-08) ;
-- la demande porte le PDF, le contexte complémentaire et le résultat précédent, **et rien
+- la demande porte le PDF, les contextes complémentaires et le résultat précédent, **et rien
   d'autre** (NFR-05, INT-09).
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 
 import pytest
+from pydantic import model_validator
 
 from app.integrations.base import IntegrationError
 from app.integrations.ia.base import (
@@ -22,6 +23,7 @@ from app.integrations.ia.base import (
     DemandeAnalyse,
     DocumentAAnalyser,
     FournisseurIA,
+    ReponseRejeteeError,
     ResultatAnalyse,
 )
 from app.integrations.ia.factice import MODELE_FACTICE, FournisseurIAFactice
@@ -106,7 +108,6 @@ async def test_int08_le_resultat_porte_la_fiche_et_ses_manques(
         "phases[1].date_debut",
         "phases[1].intervenants",
     ]
-    assert not analyse.complet
 
 
 async def test_int08_un_phasage_complet_est_complet(fournisseur: FournisseurIAFactice) -> None:
@@ -116,7 +117,6 @@ async def test_int08_un_phasage_complet_est_complet(fournisseur: FournisseurIAFa
     analyse = await fournisseur.analyser(_demande())
 
     assert analyse.manques == ()
-    assert analyse.complet
 
 
 async def test_pha07_le_resultat_porte_le_modele_et_la_consommation(
@@ -146,21 +146,41 @@ async def test_le_factice_est_deterministe(fournisseur: FournisseurIAFactice) ->
 # --- Ce qui part chez le fournisseur (NFR-05) -----------------------------------------------
 
 
-async def test_nfr05_la_demande_ne_porte_que_le_document_le_contexte_et_le_precedent(
+async def test_nfr05_la_demande_ne_porte_que_le_document_les_contextes_et_le_precedent(
     fournisseur: FournisseurIAFactice,
 ) -> None:
     """NFR-05, INT-09 : la structure d'entrée n'a **pas de place** pour une donnée du CRM."""
     champs = set(DemandeAnalyse.__dataclass_fields__)
-    assert champs == {"document", "schema", "contexte_complementaire", "resultat_precedent"}
+    assert champs == {"document", "schema", "contextes", "resultat_precedent"}
     assert set(DocumentAAnalyser.__dataclass_fields__) == {"nom", "contenu", "mime_type"}
 
     fournisseur.programmer(ExtractionPhasage.model_validate(extraction_complete()))
-    await fournisseur.analyser(_demande(contexte_complementaire="Jeanne Martin fait 5 JEH."))
+    await fournisseur.analyser(_demande(contextes=("Jeanne Martin fait 5 JEH.",)))
 
     (recue,) = fournisseur.appels
     assert recue.document.contenu == PDF_PHASAGE
-    assert recue.contexte_complementaire == "Jeanne Martin fait 5 JEH."
+    assert recue.contextes == ("Jeanne Martin fait 5 JEH.",)
     assert recue.resultat_precedent is None
+
+
+async def test_pha07_une_reponse_hors_schema_porte_sa_consommation(
+    fournisseur: FournisseurIAFactice,
+) -> None:
+    """Comme chez Claude : un résultat rejeté a été servi, l'erreur dit ce qu'il a coûté."""
+
+    class Stricte(ExtractionPhasage):
+        @model_validator(mode="after")
+        def _refuser(self) -> Stricte:
+            raise ValueError("fiche refusée par le schéma demandé")
+
+    fournisseur.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    with pytest.raises(ReponseRejeteeError) as capture:
+        await fournisseur.analyser(DemandeAnalyse(document=_document(), schema=Stricte))
+
+    assert capture.value.code == "reponse_invalide"
+    assert capture.value.modele == MODELE_FACTICE
+    assert capture.value.consommation_entree > 0
 
 
 def test_nfr08_le_document_reste_hors_des_traces(fournisseur: FournisseurIAFactice) -> None:
@@ -178,17 +198,17 @@ def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse() -> None:
 
 
 def test_pha05_un_contexte_de_1001_caracteres_est_refuse() -> None:
-    """PHA-05 : le contexte complémentaire est borné à 1000 caractères."""
+    """PHA-05 : chaque contexte complémentaire est borné à 1000 caractères."""
     DemandeAnalyse(
         document=_document(),
         schema=ExtractionPhasage,
-        contexte_complementaire="a" * TAILLE_MAX_CONTEXTE,
+        contextes=("a" * TAILLE_MAX_CONTEXTE, "b" * TAILLE_MAX_CONTEXTE),
     )
     with pytest.raises(ValueError, match="contexte"):
         DemandeAnalyse(
             document=_document(),
             schema=ExtractionPhasage,
-            contexte_complementaire="a" * (TAILLE_MAX_CONTEXTE + 1),
+            contextes=("court", "a" * (TAILLE_MAX_CONTEXTE + 1)),
         )
 
 

@@ -2,8 +2,8 @@
 
 Ce que le backend demande à une IA, et **rien de plus** : analyser un document PDF et en
 rendre un résultat conforme à un schéma imposé, accompagné de la liste de ce qui manque.
-Quatre entrées — le PDF, le schéma attendu, un contexte complémentaire éventuel, un résultat
-précédent éventuel (PHA-05) — et une sortie : `ResultatAnalyse`.
+Quatre entrées — le PDF, le schéma attendu, les contextes complémentaires éventuels, un
+résultat précédent éventuel (PHA-05) — et une sortie : `ResultatAnalyse`.
 
 Le vocabulaire est celui du **métier**, jamais celui d'un fournisseur : ni « message », ni
 « prompt », ni « token » n'apparaissent dans cette interface. C'est ce qui permet au Lot 3
@@ -14,14 +14,16 @@ Deux implémentations au Lot 2 : `claude.py` (API Anthropic, SDK officiel) et `f
 (déterministe, sans réseau — la suite de tests s'exécute dessus, INT-08).
 
 **Ce qui part chez le fournisseur (NFR-05, INT-09).** Tout ce qu'une implémentation transmet
-est construit à partir de cette `DemandeAnalyse` : le PDF déposé, le contexte complémentaire
-saisi par l'utilisateur et le résultat précédent. Rien d'autre n'entre dans cette structure —
+est construit à partir de cette `DemandeAnalyse` : le PDF déposé, les contextes complémentaires
+saisis par les utilisateurs et le résultat précédent. Rien d'autre n'entre dans cette structure —
 elle ne porte ni identifiant de transaction, ni contact HubSpot, ni membre de l'annuaire, et
 le schéma attendu (`ResultatExtraction`) interdit lui-même ces champs (`extra="forbid"`).
 
 **Contrat d'erreur.** Une défaillance du fournisseur sort en `IntegrationError(service=…)`,
 traduite au bord en `502 external_service_unavailable` comme n'importe quelle intégration
-(NFR-06) ; côté analyse, c'est l'état `echouee`, relançable (PHA-03). Une demande mal formée
+(NFR-06) ; côté analyse, c'est l'état `echouee`, relançable (PHA-03). Un appel **facturé**
+dont la réponse est rejetée sort en `ReponseRejeteeError`, qui porte de quoi le compter (PHA-07).
+Une demande mal formée
 — PDF vide, contexte trop long, résultat précédent d'un autre schéma — est une erreur de
 programmation de l'appelant, pas une panne : elle sort en `ValueError`, dès la construction
 de la demande, avant tout appel sortant.
@@ -32,6 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+from app.integrations.base import IntegrationError
 from app.schemas.extraction_phasage import Manque, ResultatExtraction
 
 #: Longueur maximale du contexte complémentaire rédigé par l'utilisateur (PHA-05). Bornée ici
@@ -41,6 +44,13 @@ TAILLE_MAX_CONTEXTE: int = 1000
 
 #: Type MIME du seul format analysé (PHA-01 : le phasage est un PDF).
 MIME_PDF: str = "application/pdf"
+
+#: Taille maximale du PDF analysé, en octets — la borne du dépôt (PHA-01) **et** celle de
+#: l'envoi au fournisseur, déclarée une fois. L'encodage base64 multiplie le volume par ~4/3 et
+#: la requête entière est plafonnée à 32 Mo par l'API Anthropic : 20 Mio de PDF laissent la
+#: marge du schéma et des consignes. Ici plutôt que dans `claude.py` : ce module ne tire pas le
+#: SDK, et le service d'analyse peut l'importer.
+TAILLE_MAX_PDF_OCTETS: int = 20 * 1024 * 1024
 
 #: Signature d'un fichier PDF. Vérifiée avant l'appel : un fichier qui n'en est pas un ferait
 #: payer un aller-retour au fournisseur pour un refus que l'on sait donner ici.
@@ -83,20 +93,20 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     `schema` est le type Pydantic attendu en sortie : c'est lui qui est imposé au fournisseur
     par sa sortie structurée, **et** lui qui vérifie la réponse côté backend (PHA-02).
 
-    `contexte_complementaire` est le texte rédigé par l'utilisateur pour lever un manque
-    (PHA-05). `resultat_precedent` est le résultat conservé que le fournisseur doit reprendre
-    et corriger à la lumière de ce contexte — pas une source d'information sur l'étude : le
-    document reste la seule autorité.
+    `contextes` sont les textes rédigés par les utilisateurs pour lever un manque (PHA-05),
+    **tous**, du plus ancien au plus récent : un second « compléter » ne doit pas faire perdre
+    ce que le premier avait apporté. `resultat_precedent` est le résultat conservé que le
+    fournisseur doit reprendre et corriger à la lumière de ces contextes — pas une source
+    d'information sur l'étude : le document et les contextes restent les seules autorités.
     """
 
     document: DocumentAAnalyser
     schema: type[ResultatT]
-    contexte_complementaire: str | None = None
+    contextes: tuple[str, ...] = ()
     resultat_precedent: ResultatT | None = None
 
     def __post_init__(self) -> None:
-        contexte = self.contexte_complementaire
-        if contexte is not None:
+        for contexte in self.contextes:
             if not contexte.strip():
                 raise ValueError("Un contexte complémentaire vide ne se transmet pas.")
             if len(contexte) > TAILLE_MAX_CONTEXTE:
@@ -136,10 +146,30 @@ class ResultatAnalyse[ResultatT: ResultatExtraction]:
         """
         return tuple(self.resultat.manques)
 
-    @property
-    def complet(self) -> bool:
-        """Vrai si rien ne manque — la condition d'un passage à `prete` (PHA-03)."""
-        return not self.resultat.manques
+
+class ReponseRejeteeError(IntegrationError):
+    """Appel **facturé** dont la réponse est inexploitable : tronquée, refusée, hors schéma.
+
+    Une panne ordinaire (`IntegrationError`) ne coûte rien de connu ; celle-ci a été servie et
+    payée. Elle porte donc ce que `ResultatAnalyse` aurait porté — modèle servi et
+    consommations — pour que l'analyse compte l'appel et le journalise (PHA-07) au lieu de ne
+    montrer, dans le journal d'audit, qu'un dépôt suivi d'un échec.
+    """
+
+    def __init__(
+        self,
+        service: str,
+        code: str,
+        message: str,
+        *,
+        modele: str,
+        consommation_entree: int = 0,
+        consommation_sortie: int = 0,
+    ) -> None:
+        super().__init__(service, code, message)
+        self.modele = modele
+        self.consommation_entree = consommation_entree
+        self.consommation_sortie = consommation_sortie
 
 
 @runtime_checkable
@@ -161,6 +191,7 @@ class FournisseurIA(Protocol):
         """Analyse le document et rend un résultat **validé** contre `demande.schema`.
 
         Lève `IntegrationError(service=self.nom, …)` sur toute défaillance : indisponibilité,
-        délai dépassé, clé refusée, réponse inexploitable ou non conforme au schéma.
+        délai dépassé, clé refusée ; `ReponseRejeteeError` quand la réponse, reçue et facturée, est
+        inexploitable ou non conforme au schéma.
         """
         ...

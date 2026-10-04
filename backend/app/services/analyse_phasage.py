@@ -67,9 +67,12 @@ from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.integrations.ia.base import (
     TAILLE_MAX_CONTEXTE,
+    TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
     DocumentAAnalyser,
     FournisseurIA,
+    ReponseRejeteeError,
+    ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Document, Etude, TypeDocument
 from app.schemas.extraction_phasage import ExtractionPhasage
@@ -94,13 +97,6 @@ TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
 #: celui de l'import (`documents.type_mime_controle`) : un HTML renommé `.pdf` est refusé là.
 EXTENSION_PDF: Final[str] = ".pdf"
 
-#: Taille maximale du phasage déposé, en octets. Alignée sur ce que le fournisseur accepte :
-#: au-delà, l'analyse échouerait après coup, une fois le fichier déposé sur le Drive et
-#: l'utilisateur parti. Recopiée ici plutôt qu'importée de `integrations/ia/claude` : importer
-#: ce module tirerait le SDK Anthropic dans tout chemin qui touche au phasage.
-#: Doit rester égale à `integrations.ia.claude.TAILLE_MAX_PDF_OCTETS` — un test le vérifie.
-TAILLE_MAX_PHASAGE_OCTETS: Final[int] = 20 * 1024 * 1024
-
 #: Statut du document PT déposé. Un phasage technique n'est ni envoyé ni signé par ETIC Docs :
 #: il entre dans le dossier de l'étude comme pièce de travail, au premier statut de la machine
 #: à états (DATA-03). Le statut n'est pas demandé à l'utilisateur, contrairement à un import
@@ -115,7 +111,7 @@ MESSAGE_ANALYSE_OUVERTE: Final[str] = (
 MESSAGE_FORMAT: Final[str] = "Le phasage technique doit être un fichier PDF."
 MESSAGE_TAILLE: Final[str] = (
     "Ce fichier dépasse la taille maximale analysable "
-    f"({TAILLE_MAX_PHASAGE_OCTETS // (1024 * 1024)} Mo)."
+    f"({TAILLE_MAX_PDF_OCTETS // (1024 * 1024)} Mo)."
 )
 MESSAGE_TYPE_CONTRAT: Final[str] = (
     "Une convention cadre n'a pas de phasage technique : ses bons de commande en ont un."
@@ -193,14 +189,30 @@ def fournisseur_ia(db: Session) -> FournisseurIA:
 # --- Lecture ----------------------------------------------------------------------------
 
 
-def ouverte(db: Session, etude_id: int) -> AnalysePhasage | None:
-    """L'analyse **ouverte** d'une étude, ou `None` — au plus une, tenue par la base."""
-    return db.execute(
-        select(AnalysePhasage).where(
-            AnalysePhasage.etude_id == etude_id,
-            AnalysePhasage.etat.in_(ETATS_ANALYSE_OUVERTS),
-        )
-    ).scalar_one_or_none()
+def ouverte(db: Session, etude_id: int, *, verrou: bool = False) -> AnalysePhasage | None:
+    """L'analyse **ouverte** d'une étude, ou `None` — au plus une, tenue par la base.
+
+    `verrou` : la ligne est verrouillée (`FOR UPDATE`) et relue en base jusqu'à la fin de la
+    transaction — pour l'action qui va la clore, et ne doit pas croiser une autre transition.
+    """
+    requete = select(AnalysePhasage).where(
+        AnalysePhasage.etude_id == etude_id,
+        AnalysePhasage.etat.in_(ETATS_ANALYSE_OUVERTS),
+    )
+    if verrou:
+        requete = requete.with_for_update().execution_options(populate_existing=True)
+    return db.execute(requete).scalar_one_or_none()
+
+
+def _verrouiller(db: Session, analyse_id: int) -> AnalysePhasage | None:
+    """La ligne d'analyse **relue en base** et verrouillée jusqu'à la fin de la transaction.
+
+    Toute transition d'état passe par là : l'objet de la carte d'identité de la session peut
+    être périmé (`expire_on_commit=False`), et une autre requête a pu clore l'analyse entre
+    deux lectures — un abandon pendant l'appel au fournisseur, une seconde confirmation.
+    L'appelant compare l'état relu à celui qu'il attend, et n'écrit rien s'il a changé.
+    """
+    return db.get(AnalysePhasage, analyse_id, with_for_update=True, populate_existing=True)
 
 
 def derniere(db: Session, etude_id: int) -> AnalysePhasage | None:
@@ -221,9 +233,9 @@ def derniere(db: Session, etude_id: int) -> AnalysePhasage | None:
     ).scalar_one_or_none()
 
 
-def obtenir_ouverte(db: Session, etude_id: int) -> AnalysePhasage:
+def obtenir_ouverte(db: Session, etude_id: int, *, verrou: bool = False) -> AnalysePhasage:
     """L'analyse ouverte d'une étude, ou `404` — l'action demandée n'a pas d'objet."""
-    ligne = ouverte(db, etude_id)
+    ligne = ouverte(db, etude_id, verrou=verrou)
     if ligne is None:
         raise not_found(MESSAGE_SANS_ANALYSE, etude_id=etude_id)
     return ligne
@@ -366,11 +378,11 @@ def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
     extension = PurePosixPath(str(nom_fichier or "")).suffix.lower()
     if extension != EXTENSION_PDF:
         raise invalid_request(MESSAGE_FORMAT, raison="format_non_accepte", extension=extension)
-    if len(contenu) > TAILLE_MAX_PHASAGE_OCTETS:
+    if len(contenu) > TAILLE_MAX_PDF_OCTETS:
         raise invalid_request(
             MESSAGE_TAILLE,
             raison="fichier_trop_volumineux",
-            taille_max_octets=TAILLE_MAX_PHASAGE_OCTETS,
+            taille_max_octets=TAILLE_MAX_PDF_OCTETS,
         )
 
 
@@ -417,9 +429,9 @@ def _ouvrir_analyse(
     fichier n'ait été référencé.
     """
     if reprise:
-        precedente = ouverte(db, etude.id)
+        precedente = ouverte(db, etude.id, verrou=True)
         if precedente is not None:
-            _cloturer(db, precedente, ETAT_ANALYSE_ABANDONNEE)
+            _poser(precedente, etat=ETAT_ANALYSE_ABANDONNEE)
             audit.enregistrer_systeme(
                 db,
                 action=audit.ACTION_PHASAGE_ABANDON,
@@ -563,148 +575,213 @@ def _referencer_depot(
 
 
 # --- Analyse en arrière-plan (PHA-02, PHA-03) --------------------------------------------
+#
+# **Aucune transaction n'est ouverte pendant un appel sortant** (Drive, IA, HubSpot) : chaque
+# étape lit ou écrit dans une transaction courte, puis la rend. Un appel au fournisseur dure
+# des minutes ; une transaction « idle » aussi longue immobiliserait une connexion du pool, et
+# une coupure par le proxy Postgres ferait perdre au commit un résultat payé.
+#
+# **Toute transition est conditionnelle.** Pendant l'appel, l'analyse a pu être abandonnée, ou
+# remplacée par une reprise de zéro : chaque écriture relit la ligne verrouillée
+# (`_verrouiller`) et n'écrit rien si l'état n'est plus celui qu'elle attend. Une analyse close
+# pendant l'appel le reste.
 
 
-async def traiter(analyse_id: int, *, contexte: str | None = None) -> None:
+async def traiter(analyse_id: int) -> None:
     """Fait analyser le document et pose l'état qui en résulte — **tâche de fond** (PHA-03).
 
-    Ouvre sa **propre** session : celle de la requête est fermée quand la réponse part. Ne
-    lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
+    Ne lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
     se lire dans l'état de l'analyse, pas dans une trace que nul ne relit (NFR-06).
 
-    `contexte` est le contexte complémentaire de PHA-05 : sa présence fait joindre à la
-    demande le résultat conservé, pour que le fournisseur le reprenne au lieu de repartir de
-    zéro.
+    Les contextes complémentaires de PHA-05 sont relus sur la ligne, **tous** : une analyse qui
+    en porte est une reprise, et le résultat conservé est joint à la demande pour que le
+    fournisseur le reprenne au lieu de repartir de zéro.
     """
     try:
-        await _traiter(analyse_id, contexte=contexte)
+        await _traiter(analyse_id)
     except Exception:  # filet de la tâche de fond : rien ne doit s'en échapper
         logger.exception("analyse de phasage interrompue", extra={"analyse_id": analyse_id})
         await run_in_threadpool(
-            _echouer_par_id,
-            analyse_id,
-            code="interne",
-            message=MESSAGE_ECHEC_IA_GENERIQUE,
+            _echouer, analyse_id, code="interne", message=MESSAGE_ECHEC_IA_GENERIQUE
         )
 
 
-async def _traiter(analyse_id: int, *, contexte: str | None) -> None:
+@dataclass(frozen=True, slots=True)
+class _Preparation:
+    """Ce dont l'appel a besoin, en valeurs simples : aucune ligne ORM ne traverse l'appel."""
+
+    fournisseur: FournisseurIA
+    etude_id: int
+    nom_fichier: str
+    drive_file_id: str | None
+    contextes: tuple[str, ...]
+    resultat_precedent: ExtractionPhasage | None
+
+
+async def _traiter(analyse_id: int) -> None:
     """Corps de la tâche : lire le document, appeler le fournisseur, poser l'état."""
-    with SessionLocal() as db:
-        contexte_appel = await run_in_threadpool(_preparer_appel, db, analyse_id, contexte)
-        if contexte_appel is None:
-            return
-        fournisseur, demande_source, etude_id = contexte_appel
-
-        try:
-            contenu = await _contenu_du_document(db, analyse_id)
-        except IntegrationError as exc:
-            await run_in_threadpool(
-                _echouer, db, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU
-            )
-            return
-        if contenu is None:
-            await run_in_threadpool(
-                _echouer, db, analyse_id, code="document_absent", message=MESSAGE_DOCUMENT_PERDU
-            )
-            return
-
-        demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
-            document=DocumentAAnalyser(nom=demande_source[0], contenu=contenu),
-            schema=ExtractionPhasage,
-            contexte_complementaire=contexte,
-            resultat_precedent=demande_source[1] if contexte else None,
-        )
-        logger.info(
-            "appel au fournisseur d'IA pour un phasage",
-            extra={
-                "analyse_id": analyse_id,
-                "etude_id": etude_id,
-                "avec_contexte": contexte is not None,
-            },
-        )
-        try:
-            resultat = await fournisseur.analyser(demande)
-        except IntegrationError as exc:
-            await run_in_threadpool(
-                _echouer,
-                db,
-                analyse_id,
-                code=exc.code,
-                message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
-            )
-            return
-
-        await run_in_threadpool(_consigner_resultat, db, analyse_id, resultat)
-        await evaluer(db, analyse_id=analyse_id)
-
-
-def _preparer_appel(
-    db: Session, analyse_id: int, contexte: str | None
-) -> tuple[FournisseurIA, tuple[str, ExtractionPhasage | None], int] | None:
-    """Fournisseur, nom du fichier, résultat conservé et étude — ou `None` si rien à faire."""
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
-        logger.warning(
-            "analyse de phasage introuvable ou close au moment de la traiter",
-            extra={"analyse_id": analyse_id},
-        )
-        return None
-    if ligne.etat != ETAT_ANALYSE_EN_COURS:
-        _poser(db, ligne, etat=ETAT_ANALYSE_EN_COURS)
-        db.commit()
-    return fournisseur_ia(db), (ligne.nom_fichier, resultat_valide(ligne)), ligne.etude_id
-
-
-async def _contenu_du_document(db: Session, analyse_id: int) -> bytes | None:
-    """Relit le PDF depuis le Drive (INT-04) — il n'est jamais en base."""
-    drive_file_id = await run_in_threadpool(_drive_file_id, db, analyse_id)
-    if drive_file_id is None:
-        return None
-    return await client_drive_partage().telecharger(drive_file_id)
-
-
-def _drive_file_id(db: Session, analyse_id: int) -> str | None:
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None or ligne.document_id is None:
-        return None
-    document = db.get(Document, ligne.document_id)
-    return None if document is None else document.drive_file_id
-
-
-def _consigner_resultat(db: Session, analyse_id: int, resultat: Any) -> None:
-    """Range le résultat et les compteurs de consommation (PHA-07) — sans décider de l'état."""
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None:  # pragma: no cover - l'étude aurait été supprimée entre-temps
+    preparation = await run_in_threadpool(_preparer_appel, analyse_id)
+    if preparation is None:
         return
-    ligne.resultat = resultat.resultat.model_dump(mode="json")
-    ligne.modele = resultat.modele
+    if preparation.drive_file_id is None:
+        await run_in_threadpool(
+            _echouer, analyse_id, code="document_absent", message=MESSAGE_DOCUMENT_PERDU
+        )
+        return
+    try:
+        contenu = await client_drive_partage().telecharger(preparation.drive_file_id)
+    except IntegrationError as exc:
+        await run_in_threadpool(_echouer, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU)
+        return
+
+    demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
+        document=DocumentAAnalyser(nom=preparation.nom_fichier, contenu=contenu),
+        schema=ExtractionPhasage,
+        contextes=preparation.contextes,
+        resultat_precedent=preparation.resultat_precedent if preparation.contextes else None,
+    )
+    logger.info(
+        "appel au fournisseur d'IA pour un phasage",
+        extra={
+            "analyse_id": analyse_id,
+            "etude_id": preparation.etude_id,
+            "nb_contextes": len(preparation.contextes),
+        },
+    )
+    try:
+        resultat = await preparation.fournisseur.analyser(demande)
+    except IntegrationError as exc:
+        await run_in_threadpool(
+            _echouer,
+            analyse_id,
+            code=exc.code,
+            message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
+            rejet=exc if isinstance(exc, ReponseRejeteeError) else None,
+        )
+        return
+
+    if not await run_in_threadpool(_consigner_resultat, analyse_id, resultat):
+        return
+    with SessionLocal() as db:
+        await evaluer(db, analyse_id=analyse_id, depuis=(ETAT_ANALYSE_EN_COURS,))
+
+
+def _preparer_appel(analyse_id: int) -> _Preparation | None:
+    """Fournisseur, document, contextes et résultat conservé — ou `None` si rien à faire.
+
+    Les chemins qui planifient la tâche (dépôt, « compléter ») ont posé `en_cours` : une
+    analyse dans un autre état a été close entre-temps, et il n'y a plus rien à analyser.
+    """
+    with SessionLocal() as db:
+        ligne = db.get(AnalysePhasage, analyse_id)
+        if ligne is None or ligne.etat != ETAT_ANALYSE_EN_COURS:
+            logger.warning(
+                "analyse de phasage introuvable ou plus en cours au moment de la traiter",
+                extra={"analyse_id": analyse_id},
+            )
+            return None
+        document = None if ligne.document_id is None else db.get(Document, ligne.document_id)
+        return _Preparation(
+            fournisseur=fournisseur_ia(db),
+            etude_id=ligne.etude_id,
+            nom_fichier=ligne.nom_fichier,
+            drive_file_id=None if document is None else document.drive_file_id,
+            contextes=tuple(
+                str(contexte["texte"])
+                for contexte in ligne.contextes or []
+                if isinstance(contexte, dict) and contexte.get("texte")
+            ),
+            resultat_precedent=resultat_valide(ligne),
+        )
+
+
+def _consigner_resultat(analyse_id: int, resultat: ResultatAnalyse[ExtractionPhasage]) -> bool:
+    """Range le résultat et compte l'appel (PHA-07) — sans décider de l'état.
+
+    Rend `False` si l'analyse n'est plus `en_cours` (abandonnée ou remplacée pendant l'appel) :
+    son résultat n'est alors **pas retenu**, comme l'écran l'a promis à qui l'a abandonnée.
+    L'appel, lui, a été facturé : il est compté et journalisé dans tous les cas.
+    """
+    with SessionLocal.begin() as db:
+        ligne = _verrouiller(db, analyse_id)
+        if ligne is None:  # pragma: no cover - l'étude aurait été supprimée entre-temps
+            return False
+        retenu = ligne.etat == ETAT_ANALYSE_EN_COURS
+        if retenu:
+            ligne.resultat = resultat.resultat.model_dump(mode="json")
+            ligne.modele = resultat.modele
+        _compter_appel(
+            db,
+            ligne,
+            modele=resultat.modele,
+            consommation_entree=resultat.consommation_entree,
+            consommation_sortie=resultat.consommation_sortie,
+            details={"nb_manques": len(resultat.manques), "retenu": retenu},
+        )
+    return retenu
+
+
+def _compter_appel(
+    db: Session,
+    ligne: AnalysePhasage,
+    *,
+    modele: str,
+    consommation_entree: int,
+    consommation_sortie: int,
+    details: Mapping[str, Any],
+) -> None:
+    """Cumule un appel facturé sur la ligne et le journalise (PHA-07), réponse retenue ou non."""
     ligne.nb_appels_ia += 1
-    ligne.consommation_entree += resultat.consommation_entree
-    ligne.consommation_sortie += resultat.consommation_sortie
+    ligne.consommation_entree += consommation_entree
+    ligne.consommation_sortie += consommation_sortie
     audit.enregistrer_systeme(
         db,
         action=audit.ACTION_PHASAGE_ANALYSE,
         cible_type=audit.CIBLE_ANALYSE_PHASAGE,
         cible_id=str(ligne.id),
-        details={
-            "etude_id": ligne.etude_id,
-            "modele": resultat.modele,
-            "nb_manques": len(resultat.manques),
-        },
+        details={"etude_id": ligne.etude_id, "modele": modele, **details},
     )
-    db.commit()
 
 
 # --- Cohérence avec HubSpot (PHA-04) -----------------------------------------------------
+
+#: États depuis lesquels une revérification demandée par un utilisateur évalue l'analyse
+#: (PHA-05). `en_cours` n'en est pas : c'est la tâche de fond qui conclura.
+ETATS_REVERIFIABLES: Final[tuple[str, ...]] = (
+    ETAT_ANALYSE_INCOMPLETE,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_PRETE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Prealable:
+    """Ce que l'évaluation a lu avant d'interroger HubSpot, et l'état de la ligne à ce moment.
+
+    `etat` et `nb_appels_ia` datent la lecture : la conclusion n'est écrite que si la ligne
+    n'a pas bougé depuis — ni close, ni relancée par un « compléter » (`_inchangee`).
+    """
+
+    etude: Etude
+    extraction: ExtractionPhasage
+    etat: str
+    nb_appels_ia: int
+
+
+def _inchangee(ligne: AnalysePhasage | None, prealable: _Prealable) -> bool:
+    return (
+        ligne is not None
+        and ligne.etat == prealable.etat
+        and ligne.nb_appels_ia == prealable.nb_appels_ia
+    )
 
 
 async def evaluer(
     db: Session,
     *,
     analyse_id: int,
+    depuis: tuple[str, ...],
     hubspot: HubSpotClient | None = None,
-    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]] | None = None,
 ) -> AnalysePhasage | None:
     """Pose l'état d'une analyse à partir de son résultat conservé (PHA-03, PHA-04).
 
@@ -717,61 +794,68 @@ async def evaluer(
       résultat **conservé** (PHA-04) ;
     - un résultat complet et concordant : `prete`, l'aperçu est disponible (PHA-06).
 
+    `depuis` : les états dans lesquels l'analyse doit se trouver pour être évaluée — `en_cours`
+    pour la tâche de fond, `ETATS_REVERIFIABLES` pour une revérification. Hors de ces états,
+    rien n'est écrit et la ligne est rendue telle qu'elle est en base.
+
     **Aucun appel au fournisseur d'IA ici** : c'est ce qui fait de la revérification de PHA-05
-    une opération gratuite et vérifiable dans les journaux. `lecture` permet à l'appelant de
-    passer la transaction et les contacts qu'il vient de lire, pour ne pas les relire.
+    une opération gratuite et vérifiable dans les journaux.
 
     HubSpot indisponible : l'analyse reste `en_attente` avec l'indisponibilité pour motif —
     rien n'est appliqué, rien n'est perdu, et une revérification ultérieure conclura (NFR-06).
     """
-    prealable = await run_in_threadpool(_prealable_evaluation, db, analyse_id)
+    prealable = await run_in_threadpool(_prealable_evaluation, db, analyse_id, depuis)
     if prealable is None:
-        return await run_in_threadpool(db.get, AnalysePhasage, analyse_id)
-    etude, extraction = prealable
+        return await run_in_threadpool(_relire, db, analyse_id)
 
-    if lecture is None:
-        try:
-            lecture = await _lire_transaction(etude, hubspot)
-        except (IntegrationError, AppError) as exc:
-            logger.warning(
-                "cohérence d'une analyse de phasage non établie : HubSpot illisible",
-                extra={"analyse_id": analyse_id, "code": getattr(exc, "code", "inconnu")},
-            )
-            return await run_in_threadpool(
-                _poser_par_id,
-                analyse_id,
-                etat=ETAT_ANALYSE_EN_ATTENTE,
-                erreur={"code": "hubspot_indisponible", "message": MESSAGE_CRM_INDISPONIBLE},
-            )
+    try:
+        lecture = await _lire_transaction(prealable.etude, hubspot)
+    except (IntegrationError, AppError) as exc:
+        logger.warning(
+            "cohérence d'une analyse de phasage non établie : HubSpot illisible",
+            extra={"analyse_id": analyse_id, "code": getattr(exc, "code", "inconnu")},
+        )
+        return await run_in_threadpool(_hubspot_indisponible, db, analyse_id, prealable)
 
     return await run_in_threadpool(
-        _conclure, db, analyse_id=analyse_id, extraction=extraction, lecture=lecture
+        _conclure, db, analyse_id=analyse_id, prealable=prealable, lecture=lecture
     )
 
 
-def _prealable_evaluation(db: Session, analyse_id: int) -> tuple[Etude, ExtractionPhasage] | None:
-    """Étude et résultat exploitable, ou `None` après avoir posé l'état qui s'impose."""
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
-        return None
+def _relire(db: Session, analyse_id: int) -> AnalysePhasage | None:
+    """La ligne telle qu'elle est en base, et non telle que la session l'a chargée."""
+    return db.get(AnalysePhasage, analyse_id, populate_existing=True)
 
-    extraction = resultat_valide(ligne)
-    if extraction is None:
-        _poser(
-            db,
-            ligne,
-            etat=ETAT_ANALYSE_ECHOUEE,
-            erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
-        )
-        db.commit()
-        return None
 
-    if phasage_resultat.manques(extraction):
-        _poser(db, ligne, etat=ETAT_ANALYSE_INCOMPLETE, ecarts=[])
-        db.commit()
-        return None
+def _prealable_evaluation(
+    db: Session, analyse_id: int, depuis: tuple[str, ...]
+) -> _Prealable | None:
+    """Étude et résultat exploitable, ou `None` après avoir posé l'état qui s'impose.
 
-    return db.get(Etude, ligne.etude_id), extraction  # type: ignore[return-value]
+    Se termine toujours par un commit : la lecture de HubSpot qui suit se fait sans
+    transaction ouverte ni verrou tenu.
+    """
+    ligne = _verrouiller(db, analyse_id)
+    prealable: _Prealable | None = None
+    if ligne is not None and ligne.etat in depuis:
+        extraction = resultat_valide(ligne)
+        if extraction is None:
+            _poser(
+                ligne,
+                etat=ETAT_ANALYSE_ECHOUEE,
+                erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
+            )
+        elif phasage_resultat.manques(extraction):
+            _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE, ecarts=[])
+        else:
+            prealable = _Prealable(
+                etude=db.get(Etude, ligne.etude_id),  # type: ignore[arg-type]
+                extraction=extraction,
+                etat=ligne.etat,
+                nb_appels_ia=ligne.nb_appels_ia,
+            )
+    db.commit()
+    return prealable
 
 
 async def _lire_transaction(
@@ -792,25 +876,43 @@ async def _lire_transaction(
     return etudes.proprietes_transaction(objet), contacts
 
 
+def _hubspot_indisponible(
+    db: Session, analyse_id: int, prealable: _Prealable
+) -> AnalysePhasage | None:
+    """`en_attente`, HubSpot pour motif — si la ligne n'a pas bougé pendant la lecture."""
+    ligne = _verrouiller(db, analyse_id)
+    if _inchangee(ligne, prealable):
+        _poser(
+            ligne,  # type: ignore[arg-type]
+            etat=ETAT_ANALYSE_EN_ATTENTE,
+            erreur={"code": "hubspot_indisponible", "message": MESSAGE_CRM_INDISPONIBLE},
+        )
+    db.commit()
+    return ligne
+
+
 def _conclure(
     db: Session,
     *,
     analyse_id: int,
-    extraction: ExtractionPhasage,
+    prealable: _Prealable,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
 ) -> AnalysePhasage | None:
-    """Confronte le résultat complet à la transaction et pose `en_attente` ou `prete`."""
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None:  # pragma: no cover - supprimée entre-temps
-        return None
-    controle = controler(db, ligne, extraction, lecture)
-    ligne.rapprochement = _rapprochement_persiste(extraction, controle.rapprochement)
+    """Confronte le résultat complet à la transaction et pose `en_attente` ou `prete`.
+
+    Rien n'est écrit si la ligne a bougé pendant la lecture de HubSpot : une analyse abandonnée
+    entre-temps n'est pas rouverte, une analyse relancée n'est pas conclue sur l'ancien résultat.
+    """
+    ligne = _verrouiller(db, analyse_id)
+    if ligne is None or not _inchangee(ligne, prealable):
+        db.commit()
+        return ligne
+    controle = controler(db, ligne, prealable.extraction, lecture)
+    ligne.rapprochement = _rapprochement_persiste(prealable.extraction, controle.rapprochement)
     _poser(
-        db,
         ligne,
         etat=ETAT_ANALYSE_EN_ATTENTE if controle.ecarts else ETAT_ANALYSE_PRETE,
         ecarts=controle.ecarts,
-        erreur=None,
     )
     db.commit()
     db.refresh(ligne)
@@ -869,7 +971,6 @@ def controler(
 
 
 def _poser(
-    db: Session,
     ligne: AnalysePhasage,
     *,
     etat: str,
@@ -884,50 +985,39 @@ def _poser(
     return ligne
 
 
-def _poser_par_id(
+def _echouer(
     analyse_id: int,
     *,
-    etat: str,
-    ecarts: list[dict[str, Any]] | None = None,
-    erreur: dict[str, Any] | None = None,
-) -> AnalysePhasage | None:
-    """Pose l'état dans une session **propre** — pour les chemins de la tâche de fond."""
+    code: str,
+    message: str,
+    rejet: ReponseRejeteeError | None = None,
+) -> None:
+    """Marque `echouee` une analyse encore `en_cours`, dans une session propre (PHA-03, NFR-06).
+
+    Une analyse close pendant l'appel (abandon, reprise de zéro) le reste : son échec ne la
+    rouvre pas plus que son succès. `rejet` — une réponse reçue, donc facturée, mais
+    inexploitable — est compté et journalisé dans tous les cas (PHA-07).
+    """
     with SessionLocal.begin() as db:
-        ligne = db.get(AnalysePhasage, analyse_id)
+        ligne = _verrouiller(db, analyse_id)
         if ligne is None:  # pragma: no cover
-            return None
-        _poser(db, ligne, etat=etat, ecarts=ecarts, erreur=erreur)
-        db.flush()
-        db.expunge(ligne)
-    return ligne
-
-
-def _cloturer(db: Session, ligne: AnalysePhasage, etat: str) -> AnalysePhasage:
-    """Ferme une analyse : elle quitte les états ouverts et libère l'étude (PHA-03)."""
-    ligne.etat = etat
-    ligne.erreur = None
-    return ligne
-
-
-def _echouer(db: Session, analyse_id: int, *, code: str, message: str) -> None:
-    """Marque l'analyse `echouee` dans la session courante (PHA-03, NFR-06)."""
-    ligne = db.get(AnalysePhasage, analyse_id)
-    if ligne is None:  # pragma: no cover
-        return
-    logger.warning(
-        "analyse de phasage échouée",
-        extra={"analyse_id": analyse_id, "etude_id": ligne.etude_id, "code": code},
-    )
-    _poser(db, ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
-    db.commit()
-
-
-def _echouer_par_id(analyse_id: int, *, code: str, message: str) -> None:
-    """Idem, dans une session propre — le filet de `traiter` n'a plus de session sûre."""
-    with SessionLocal.begin() as db:
-        ligne = db.get(AnalysePhasage, analyse_id)
-        if ligne is not None:
-            _poser(db, ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
+            return
+        if rejet is not None:
+            _compter_appel(
+                db,
+                ligne,
+                modele=rejet.modele,
+                consommation_entree=rejet.consommation_entree,
+                consommation_sortie=rejet.consommation_sortie,
+                details={"code": rejet.code},
+            )
+        if ligne.etat != ETAT_ANALYSE_EN_COURS:
+            return
+        logger.warning(
+            "analyse de phasage échouée",
+            extra={"analyse_id": analyse_id, "etude_id": ligne.etude_id, "code": code},
+        )
+        _poser(ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
 
 
 def echouer_les_analyses_interrompues() -> int:
@@ -1011,7 +1101,7 @@ async def reverifier(
         details={},
         request=request,
     )
-    evaluee = await evaluer(db, analyse_id=ligne.id, hubspot=hubspot)
+    evaluee = await evaluer(db, analyse_id=ligne.id, depuis=ETATS_REVERIFIABLES, hubspot=hubspot)
     return evaluee or ligne
 
 
@@ -1031,7 +1121,8 @@ async def completer(
     `ValueError` — une erreur de programmation, pas une saisie d'utilisateur à rapporter.
 
     L'analyse repasse `en_cours` et la tâche de fond reprend, cette fois avec le résultat
-    précédent joint à la demande : le fournisseur corrige au lieu de recommencer.
+    précédent et **tous** les contextes de la ligne joints à la demande : le fournisseur corrige
+    au lieu de recommencer, sans perdre ce qu'un contexte antérieur avait apporté.
     """
     texte = verifier_contexte(contexte)
     ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
@@ -1072,7 +1163,16 @@ def verifier_contexte(contexte: str) -> str:
 def _consigner_contexte(
     db: Session, ligne: AnalysePhasage, *, texte: str, principal: Principal, request: Any
 ) -> AnalysePhasage:
-    """Range le contexte, remet l'analyse `en_cours` et journalise (PHA-05, PHA-07)."""
+    """Range le contexte, remet l'analyse `en_cours` et journalise (PHA-05, PHA-07).
+
+    La ligne est relue verrouillée et l'état recontrôlé : deux « compléter » concurrents ont pu
+    passer tous deux le premier contrôle, pendant la resynchronisation. Le second reçoit `409`
+    — un seul appel au fournisseur — et le contexte du premier n'est pas écrasé.
+    """
+    ligne = _verrouiller(db, ligne.id)  # type: ignore[assignment]
+    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
+        raise not_found(MESSAGE_SANS_ANALYSE)
+    _exiger_reprenable(ligne)
     ligne.contextes = [
         *(ligne.contextes or []),
         {
@@ -1081,7 +1181,7 @@ def _consigner_contexte(
             "ajoute_le": datetime.now(UTC).isoformat(),
         },
     ]
-    _poser(db, ligne, etat=ETAT_ANALYSE_EN_COURS, erreur=None)
+    _poser(ligne, etat=ETAT_ANALYSE_EN_COURS)
     _journaliser_action(
         db,
         ligne,
@@ -1116,8 +1216,8 @@ async def abandonner(
 def _abandonner(
     db: Session, *, etude_id: int, principal: Principal, request: Any
 ) -> AnalysePhasage:
-    ligne = obtenir_ouverte(db, etude_id)
-    _cloturer(db, ligne, ETAT_ANALYSE_ABANDONNEE)
+    ligne = obtenir_ouverte(db, etude_id, verrou=True)
+    _poser(ligne, etat=ETAT_ANALYSE_ABANDONNEE)
     _journaliser_action(
         db,
         ligne,
@@ -1197,21 +1297,27 @@ def _ecrire_application(
 
     Tout est dans la même transaction (NFR-06) : si l'écriture du JSON échoue, l'analyse n'est
     pas marquée appliquée, et réciproquement. Aucun demi-état ne survit.
+
+    La ligne est relue verrouillée et doit être **encore** `prete` : `appliquer` l'a lue avant
+    la resynchronisation et la lecture de HubSpot, et une seconde confirmation ou une reprise
+    de zéro a pu passer entre-temps. Pas de double écriture, ni d'analyse abandonnée appliquée.
     """
-    ligne = db.get(AnalysePhasage, analyse_id)
+    ligne = _verrouiller(db, analyse_id)
     if ligne is None:  # pragma: no cover - supprimée entre-temps
         raise not_found(MESSAGE_SANS_ANALYSE)
+    if ligne.etat != ETAT_ANALYSE_PRETE:
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
     extraction = resultat_valide(ligne)
     if extraction is None or phasage_resultat.manques(extraction):
-        _poser(db, ligne, etat=ETAT_ANALYSE_INCOMPLETE)
+        _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE)
         db.commit()
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
     controle = controler(db, ligne, extraction, lecture)
     ligne.rapprochement = _rapprochement_persiste(extraction, controle.rapprochement)
     if controle.ecarts:
-        _poser(db, ligne, etat=ETAT_ANALYSE_EN_ATTENTE, ecarts=controle.ecarts)
+        _poser(ligne, etat=ETAT_ANALYSE_EN_ATTENTE, ecarts=controle.ecarts)
         db.commit()
         raise conflict(
             MESSAGE_PAS_APPLICABLE,
@@ -1230,7 +1336,7 @@ def _ecrire_application(
         principal=principal,
         request=request,
     )
-    _cloturer(db, ligne, ETAT_ANALYSE_APPLIQUEE)
+    _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
     db.commit()
     db.refresh(ligne)
     return ligne, modele
