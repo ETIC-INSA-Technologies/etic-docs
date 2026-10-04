@@ -72,7 +72,7 @@ la confirmation (MET-17).
 | `services/analyse_phasage.py` — machine à états de l'analyse (§5.6) | **Réel + testé** — dépôt (PHA-01), tâche de fond (PHA-02/03), cohérence bloquante (PHA-04), sortie de l'attente (PHA-05), application (PHA-06), traçabilité (PHA-07) |
 | `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton signé, à usage unique tranché par la base, rattaché à une étude et à un membre |
 | `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template lu et ses balises relevées, refus à données manquantes (GEN-04), copie, remplissage et référencement (GEN-03), export PDF (GEN-05), régénération et corbeille (GEN-06), rétribution (GEN-08), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
-| Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, écrans couverts par des tests d'écran : phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Plus aucune route de carte n'est servie sans écran : `tests/test_contrat_carte.py` exige désormais qu'une route de carte servie soit appelée, et qu'un champ servi soit lu |
+| Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Seul l'**admin** a des tests d'écran (vitest) ; la **carte n'en a aucun** : elle n'est vérifiée que par lint, typage et Prettier (`scripts/verifier.sh carte`), et son contrat par `tests/test_contrat_carte.py`, qui exige qu'une route de carte servie soit appelée et qu'un champ servi soit lu |
 
 ### 1.1 Convention de marquage
 
@@ -111,19 +111,30 @@ etic-docs/
   ARCHITECTURE.md            # ce document — contrat d'implémentation
   INTEGRATIONS.md            # contrats des services externes
   README.md                  # dev, déploiement, restauration
+  RECETTE_LOT2.md            # fiche de passage de la recette du Lot 2 (cahier §13.4)
+  CLAUDE.md                  # consignes de travail des sessions Claude Code
+  .claude/                   # agents (implementeur, auditeur), skills de projet, réglages
   .env.example               # TOUTES les variables, commentées
   .gitignore
   docker-compose.yml
   .github/workflows/ci.yml
-  Docs/etic-members/         # docs de référence (existant, non modifié)
+  docs/etic-members/         # contrats publiés par ETIC Members (recopiés, non modifiés)
+  docs/etic-data/            # instance PostgreSQL mutualisée (recopiée, non modifiée)
+  scripts/                   # outillage du poste — hors image, hors application
+    verifier.sh              # rejoue les jobs de la CI, avec cache par étape
+    preparer-worktree.sh     # relie venv et node_modules d'un worktree au checkout principal
+    tester-migration.sh      # cycle upgrade / downgrade / upgrade sur PostgreSQL (Docker)
+    synchro-contrats-members.sh  # compare et recopie les contrats d'ETIC Members
+    demo-locale.sh, demo_proxy_mock.py  # admin local avec données de démo (skill /demo-locale)
   backend/
     pyproject.toml           # deps + ruff + pytest
     Dockerfile
+    docker-entrypoint.py     # migrations puis seed, au démarrage du conteneur
     alembic.ini
     alembic/
       env.py
-      versions/0001_initial.py
-      versions/0002_seed_types_document.py
+      versions/              # migrations numérotées 0001_… à la tête — le dossier fait foi
+    scripts/                 # export_openapi.py (contrat du front), demo_locale.py
     app/
       main.py                # create_app() : middlewares, handlers, routeurs
       core/                  # config, db, errors, logging, constants
@@ -724,7 +735,9 @@ Un routeur par feature, avec son `prefix`/`tags`.
 |---|---|---|
 | `GET /health` | — | DEP-01 |
 | `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
+| `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | `confirmer` : session ouverte au callback + jeton de confirmation de la page · `annuler` : aucune garde (oublie la demande en attente, ne donne rien) | AUTH-05 — liage de compte demandé depuis la carte ; seul « confirmer » écrit la liaison |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
+| `GET /api/v1/etudes/intervenants` | `manage` | ADM-01, MET-16 — options du filtre `intervenant` (études, documents) : contacts cités par les JSON d'étude, noms lus dans HubSpot sans stockage ; HubSpot indisponible, servie sans les noms (`sources_indisponibles`). Déclarée **avant** `/{etude_id}` |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
 | `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
 | `POST /api/v1/incoherences/verifier` | `manage` | §5.1.1 — relit la transaction de chaque étude : ouvre ou lève `transaction_introuvable` |
@@ -733,13 +746,13 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |
-| `GET /api/v1/documents?etude&type&statut` | `manage` | ADM-01 |
+| `GET /api/v1/documents?etude&etude_numero&type&statut&intervenant&recherche` | `manage` | ADM-01 |
 | `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
 | `POST /api/v1/documents/{id}/pdf` | `manage` | GEN-05, ADM-06 — export à la demande ; un second export met le PDF précédent à la corbeille |
-| `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
+| `GET/POST/PATCH /api/v1/types-document…` + `GET/PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/types-document/sources-balises` · `GET /api/v1/types-document/templates` | `manage` | ADM-03, GEN-02 — ce qu'une balise peut afficher (catalogue du code) et les templates de `ETIC Docs/Templates` (le **Drive** fait autorité, aucun accès base). Déclarées **avant** `/{type_document_id}` : ces segments ne sont pas des identifiants |
-| `GET /api/v1/parametres` · `PUT /api/v1/parametres/{cle}` | `manage` | ADM-04 |
+| `GET /api/v1/parametres` · `POST /api/v1/parametres` (création stricte : `409` si la clé existe) · `PUT /api/v1/parametres/{cle}` (crée ou met à jour) | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |
