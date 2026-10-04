@@ -348,11 +348,6 @@ def _poser_phases_incoherentes(db: Session, etude) -> None:
     db.commit()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="analyse_phasage._ecrire_application ne rejoue pas le contrôle d'incohérence après "
-    "l'écriture : phasage_incoherent reste ouverte jusqu'à la resynchronisation suivante",
-)
 def test_met10_appliquer_une_analyse_coherente_leve_le_phasage_incoherent(
     db: Session, phasage_pret, client, entetes_manage, ia_factice
 ) -> None:

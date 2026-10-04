@@ -83,7 +83,7 @@ def test_pha04_chaque_nom_cite_designe_un_contact_intervenant():
     """PHA-04 : le rapprochement rend l'identifiant de contact de chaque nom résolu."""
     rapprochement = phasage_resultat.rapprocher(_extraction(), [JEANNE, PAUL])
 
-    assert rapprochement.complet
+    assert phasage_resultat.ecarts_de_rapprochement(rapprochement) == []
     assert set(rapprochement.par_cle.values()) == {"C-1", "C-2"}
 
 
@@ -91,7 +91,6 @@ def test_pha04_un_nom_sans_contact_est_un_ecart_nomme():
     """CA de PHA-04 : le nom **tel que le document l'écrit** est ce qu'on montre."""
     rapprochement = phasage_resultat.rapprocher(_extraction(), [JEANNE])
 
-    assert not rapprochement.complet
     assert rapprochement.introuvables == ("Paul Ferrand",)
     ecarts = phasage_resultat.ecarts_de_rapprochement(rapprochement)
     assert [ecart["ecart"] for ecart in ecarts] == [ECART_INTERVENANT_INTROUVABLE]

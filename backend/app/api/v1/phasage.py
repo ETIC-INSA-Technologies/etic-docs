@@ -143,9 +143,9 @@ async def _deposer(
 async def etat(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtatPhasageOut:
     """État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
 
-    `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
-    une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
-    l'état `prete`, jamais à chaque consultation.
+    `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
+    externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+    conservé au dernier contrôle.
     """
     return await etat_phasage.etat(db, etude_id=etude_id)
 

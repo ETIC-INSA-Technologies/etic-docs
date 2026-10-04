@@ -37,7 +37,7 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Final
@@ -62,6 +62,7 @@ from app.core.constants import (
 )
 from app.core.db import SessionLocal, conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
+from app.core.horloge import en_utc
 from app.integrations.base import IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
@@ -82,6 +83,7 @@ from app.services import (
     documents,
     etudes,
     etudes_json,
+    incoherences,
     parametres,
     phasage_resultat,
     synchronisation_action,
@@ -152,6 +154,10 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
         "Le service d'analyse a refusé de traiter ce document. Vérifiez qu'il s'agit bien "
         "d'un phasage technique."
     ),
+    "http_400": (
+        "Le service d'analyse ne parvient pas à lire ce PDF : il est peut-être protégé, "
+        "endommagé ou trop long. Déposez une version lisible du phasage."
+    ),
     "reponse_invalide": (
         "Le résultat de l'analyse est inexploitable. Relancez-la ; si cela se reproduit, "
         "signalez-le à un administrateur."
@@ -160,6 +166,7 @@ MESSAGES_ECHEC_IA: Final[Mapping[str, str]] = {
 MESSAGE_ECHEC_IA_GENERIQUE: Final[str] = (
     "L'analyse n'a pas abouti. Relancez-la ; si cela se reproduit, signalez-le à un administrateur."
 )
+MESSAGE_INTERROMPUE: Final[str] = "L'analyse a été interrompue. Relancez-la."
 MESSAGE_CRM_INDISPONIBLE: Final[str] = (
     "Le résultat n'a pas pu être confronté à HubSpot, momentanément indisponible. "
     "Revérifiez dans un moment : rien n'est perdu."
@@ -272,8 +279,9 @@ class Apercu:
     résultat — c'est le payload lui-même, passé par la même préparation que l'écriture.
 
     `intervenants` donne, pour chaque identifiant de contact retenu, le nom tel que le
-    **document** l'écrit : de quoi vérifier d'un coup d'œil que le rapprochement est le bon,
-    sans rien persister de ce nom (NFR-05).
+    **document** l'écrit : de quoi vérifier d'un coup d'œil que le rapprochement est le bon.
+    Ce nom vient du PDF, non du CRM (NFR-05) : il est conservé dans
+    `analyses_phasage.rapprochement`, jamais dans le JSON d'étude (MET-18).
     """
 
     modele: Any
@@ -508,6 +516,7 @@ async def deposer(
     # fichier derrière une analyse qui échouerait aussitôt.
     await run_in_threadpool(parametres.cle_api_ia, db)
 
+    await run_in_threadpool(echouer_si_interrompue, db, etude.id)
     ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
     if ouverte_avant is not None and not reprise:
         raise conflict(
@@ -620,7 +629,15 @@ class _Preparation:
 
 async def _traiter(analyse_id: int) -> None:
     """Corps de la tâche : lire le document, appeler le fournisseur, poser l'état."""
-    preparation = await run_in_threadpool(_preparer_appel, analyse_id)
+    try:
+        preparation = await run_in_threadpool(_preparer_appel, analyse_id)
+    except AppError as exc:
+        # Clé API ou modèle devenus illisibles depuis le dépôt : le message de `parametres`
+        # dit déjà à qui s'adresser, il vaut mieux que le message générique du filet.
+        await run_in_threadpool(
+            _echouer, analyse_id, code="parametres_ia_illisibles", message=exc.message
+        )
+        return
     if preparation is None:
         return
     if preparation.drive_file_id is None:
@@ -846,7 +863,7 @@ def _prealable_evaluation(
                 erreur={"code": "sans_resultat", "message": MESSAGE_SANS_RESULTAT},
             )
         elif phasage_resultat.manques(extraction):
-            _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE, ecarts=[])
+            _poser(ligne, etat=ETAT_ANALYSE_INCOMPLETE)
         else:
             prealable = _Prealable(
                 etude=db.get(Etude, ligne.etude_id),  # type: ignore[arg-type]
@@ -869,11 +886,18 @@ async def _lire_transaction(
     identifiant de contact écrire.
     """
     client = hubspot or HubSpotClient()
+    # `return_exceptions` : si les deux lectures échouent, la seconde exception ne doit pas
+    # rester en vol sans que personne la relise (« Task exception was never retrieved »). La
+    # première est relevée telle quelle : l'appelant trie sur son type.
     objet, contacts = await asyncio.gather(
         etudes.lire_transaction(client, etude.hubspot_deal_id),
         client.contacts_associes(etude.hubspot_deal_id),
+        return_exceptions=True,
     )
-    return etudes.proprietes_transaction(objet), contacts
+    for resultat in (objet, contacts):
+        if isinstance(resultat, BaseException):
+            raise resultat
+    return etudes.proprietes_transaction(objet), contacts  # type: ignore[arg-type]
 
 
 def _hubspot_indisponible(
@@ -974,13 +998,17 @@ def _poser(
     ligne: AnalysePhasage,
     *,
     etat: str,
-    ecarts: list[dict[str, Any]] | None = None,
+    ecarts: Sequence[dict[str, Any]] = (),
     erreur: dict[str, Any] | None = None,
 ) -> AnalysePhasage:
-    """Pose l'état d'une analyse, sans valider : l'appelant décide de la transaction."""
+    """Pose l'état d'une analyse, sans valider : l'appelant décide de la transaction.
+
+    Écarts et erreur sont **remplacés** à chaque transition : ceux d'un contrôle précédent ne
+    décrivent plus la ligne. Seul le contrôle qui conclut `en_attente` en passe ; une attente
+    pour HubSpot indisponible n'en a pas — rien n'a été confronté.
+    """
     ligne.etat = etat
-    if ecarts is not None:
-        ligne.ecarts = ecarts
+    ligne.ecarts = list(ecarts)
     ligne.erreur = erreur
     return ligne
 
@@ -1030,6 +1058,12 @@ def echouer_les_analyses_interrompues() -> int:
 
     Appelé par le `lifespan` (`main.py`), une fois par démarrage. Rend le nombre de lignes
     fermées, pour la ligne de journal.
+
+    **Suppose un seul processus** (la contrainte d'un seul worker uvicorn, `ARCHITECTURE.md`) :
+    toute ligne `en_cours` est alors orpheline. Avec plusieurs workers, ou un déploiement qui
+    démarre le nouveau conteneur avant d'arrêter l'ancien, elle ferait échouer les analyses en
+    vol des autres processus — sans les rouvrir pour autant, les transitions de la tâche étant
+    conditionnelles.
     """
     with SessionLocal.begin() as db:
         ferme = db.execute(
@@ -1037,16 +1071,53 @@ def echouer_les_analyses_interrompues() -> int:
             .where(AnalysePhasage.etat == ETAT_ANALYSE_EN_COURS)
             .values(
                 etat=ETAT_ANALYSE_ECHOUEE,
-                erreur={
-                    "code": "interrompue",
-                    "message": (
-                        "L'analyse a été interrompue par un redémarrage du service. Relancez-la."
-                    ),
-                },
+                ecarts=[],
+                erreur={"code": "interrompue", "message": MESSAGE_INTERROMPUE},
             )
             .execution_options(synchronize_session=False)
         ).rowcount
     return int(ferme or 0)
+
+
+#: Durée au-delà de laquelle une analyse `en_cours` n'a plus de tâche pour l'achever. Large
+#: devant ce qu'une tâche peut durer : téléchargement Drive, appel au fournisseur borné à
+#: 5 min rejeux compris (`integrations/ia/claude.py`), puis lecture de HubSpot.
+DUREE_MAX_EN_COURS: Final[timedelta] = timedelta(minutes=15)
+
+
+def echouer_si_interrompue(db: Session, etude_id: int) -> None:
+    """Ferme l'analyse `en_cours` d'une étude si sa tâche ne peut plus l'achever (PHA-03).
+
+    Le démarrage ferme les analyses d'un processus disparu ; reste le cas où la tâche meurt
+    sans redémarrage — son filet lui-même a échoué, base momentanément injoignable. Sans ceci,
+    l'étude resterait bloquée jusqu'au prochain redémarrage. Une ligne `en_cours` que rien
+    n'a touchée depuis `DUREE_MAX_EN_COURS` est donc tenue pour interrompue, à la lecture de
+    l'état et au dépôt. Rejoint la transaction de l'appelant ; la tâche, si elle vivait
+    encore, n'écrirait plus rien sur une ligne close.
+    """
+    ligne = ouverte(db, etude_id)
+    if ligne is None or not _perimee(ligne):
+        return
+    ligne = _verrouiller(db, ligne.id)
+    if ligne is None or not _perimee(ligne):
+        return
+    logger.warning(
+        "analyse de phasage restée en cours sans tâche, fermée",
+        extra={"analyse_id": ligne.id, "etude_id": etude_id},
+    )
+    _poser(
+        ligne,
+        etat=ETAT_ANALYSE_ECHOUEE,
+        erreur={"code": "interrompue", "message": MESSAGE_INTERROMPUE},
+    )
+    db.flush()
+
+
+def _perimee(ligne: AnalysePhasage) -> bool:
+    return (
+        ligne.etat == ETAT_ANALYSE_EN_COURS
+        and datetime.now(UTC) - en_utc(ligne.updated_at) > DUREE_MAX_EN_COURS
+    )
 
 
 # --- Sortie de l'attente (PHA-05) --------------------------------------------------------
@@ -1254,8 +1325,9 @@ async def appliquer(
        prête et celui-ci, un intervenant a pu être désassocié dans HubSpot. Un écart renvoie
        l'analyse `en_attente` et refuse l'application (`409`) — rien n'est écrit ;
     4. l'écriture, par le chemin unique du JSON d'étude, et la clôture de l'analyse en
-       `appliquee`. Les documents déjà générés ne sont pas touchés : ils vivent sur le Drive et
-       ne sont pas régénérés par une écriture du JSON.
+       `appliquee`. Les incohérences du JSON sont rétablies sur le payload écrit : un phasage
+       incohérent que l'analyse corrige est levé. Les documents déjà générés ne sont pas
+       touchés : ils vivent sur le Drive et ne sont pas régénérés par une écriture du JSON.
 
     Rend l'analyse close et le modèle écrit, pour que l'appelant serve l'un et l'autre sans
     relire.
@@ -1301,6 +1373,10 @@ def _ecrire_application(
     La ligne est relue verrouillée et doit être **encore** `prete` : `appliquer` l'a lue avant
     la resynchronisation et la lecture de HubSpot, et une seconde confirmation ou une reprise
     de zéro a pu passer entre-temps. Pas de double écriture, ni d'analyse abandonnée appliquée.
+
+    Le payload écrit est ensuite confronté à la transaction comme une édition (MET-17) :
+    l'application peut avoir lieu malgré un phasage incohérent ouvert (exception de MET-10),
+    et c'est elle qui le corrige — l'incohérence est donc levée dans la même transaction.
     """
     ligne = _verrouiller(db, analyse_id)
     if ligne is None:  # pragma: no cover - supprimée entre-temps
@@ -1328,7 +1404,7 @@ def _ecrire_application(
 
     blocs = phasage_resultat.blocs_phasage(extraction, controle.rapprochement)
     ligne.applique_le = datetime.now(UTC)
-    _, modele = etudes_json.appliquer_phasage(
+    ligne_json, modele = etudes_json.appliquer_phasage(
         db,
         etude_id=ligne.etude_id,
         blocs=blocs,
@@ -1336,10 +1412,44 @@ def _ecrire_application(
         principal=principal,
         request=request,
     )
+    _verifier_coherence_ecrite(
+        db, etudes.obtenir(db, ligne.etude_id), ligne_json.payload, lecture=lecture, request=request
+    )
     _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
     db.commit()
     db.refresh(ligne)
     return ligne, modele
+
+
+def _verifier_coherence_ecrite(
+    db: Session,
+    etude: Etude,
+    payload: Mapping[str, Any],
+    *,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    request: Any,
+) -> None:
+    """Ouvre ou lève les incohérences du JSON d'après le payload **écrit** (MET-17).
+
+    Même vérification que l'édition et la resynchronisation, sur la lecture de HubSpot qui a
+    servi au dernier contrôle : les deux natures du JSON sont entièrement établies, donc un
+    `phasage_incoherent` que l'analyse appliquée corrige est levé ici, sans attendre la
+    resynchronisation suivante.
+    """
+    proprietes, contacts = lecture
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=coherence_json.NATURES_JSON,
+        constats=coherence_json.constats(
+            payload,
+            etude=etude,
+            proprietes=proprietes,
+            contacts=contacts,
+            pourcentages_defauts=etudes_json.pourcentages_defauts(db),
+        ),
+        request=request,
+    )
 
 
 def _journaliser_action(
