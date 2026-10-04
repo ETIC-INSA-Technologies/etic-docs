@@ -12,7 +12,9 @@ Règle propre à cette surface : **une transaction sans étude n'est pas une err
 
 Chaque écriture (création, resynchronisation, correction) rend le **contexte complet** de la
 carte, comme `/contexte` : la carte l'applique tel quel, sans second aller-retour relayé par
-HubSpot. Il est relu en base — les services ont déjà confronté l'étude à sa transaction.
+HubSpot. Il est relu en base — les services ont déjà confronté l'étude à sa transaction —, à
+une exception près : les **noms des intervenants**, lus dans HubSpot à chaque contexte servi
+et jamais stockés (HUB-03, MET-18, `services/noms_intervenants.py`).
 
 Chaque route attend HubSpot : elle reste `async`, et ses accès base — SQLAlchemy est synchrone —
 passent par `run_in_threadpool`, construction de la réponse comprise (`EtudeCarteOut` et les
@@ -83,6 +85,7 @@ from app.services import (
     frais,
     generation,
     incoherences,
+    noms_intervenants,
 )
 
 router = APIRouter(prefix="/carte", tags=["carte"])
@@ -348,13 +351,31 @@ def _contexte_out(
 def _contexte_apres_ecriture(
     db: Session, principal: Principal, hubspot_deal_id: str
 ) -> CarteContexteOut:
-    """Contexte rendu par une écriture : relu en base, sans nouvel appel à HubSpot."""
+    """Contexte rendu par une écriture : relu en base, sans relire la transaction."""
     return _contexte_out(
         db,
         principal,
         etude=etudes.chercher_par_deal(db, hubspot_deal_id),
         ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
     )
+
+
+async def _nommer(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
+    """Nomme les intervenants du contexte, lus dans HubSpot à l'instant (HUB-03, MET-18).
+
+    Appliqué à **chaque** contexte servi, écritures comprises : la carte remplace son contexte
+    en bloc, et un contexte sans noms les effacerait de l'écran. Jamais levant — HubSpot
+    indisponible, `nom` reste `null` et la carte affiche l'identifiant.
+    """
+    if not contexte.intervenants:
+        return contexte
+    with chronometrage.mesurer(request, "noms"):
+        noms = await noms_intervenants.lire(
+            intervenant.hubspot_contact_id for intervenant in contexte.intervenants
+        )
+    for intervenant in contexte.intervenants:
+        intervenant.nom = noms.get(intervenant.hubspot_contact_id)
+    return contexte
 
 
 # --- Routes ---------------------------------------------------------------------------------
@@ -394,6 +415,7 @@ async def contexte(
         sortie = await run_in_threadpool(
             _contexte_out, db, principal, etude=etude, ouvertes=ouvertes
         )
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="contexte")
     return sortie
 
@@ -423,6 +445,7 @@ async def creer_etude(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="etudes")
     return sortie
 
@@ -450,6 +473,7 @@ async def resynchroniser(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="resynchroniser")
     return sortie
 
@@ -496,6 +520,7 @@ async def corriger(
             )
     with chronometrage.mesurer(request, "lecture"):
         sortie = await run_in_threadpool(_contexte_apres_ecriture, db, principal, hubspot_deal_id)
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="corriger")
     return sortie
 
@@ -694,6 +719,7 @@ async def generation_document(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="generation")
     return sortie
 
@@ -794,6 +820,7 @@ async def exporter_pdf(
         sortie = await run_in_threadpool(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
+    sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="documents_pdf")
     return sortie
 

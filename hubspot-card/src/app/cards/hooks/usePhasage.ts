@@ -25,6 +25,7 @@ import {
   completerPhasage,
   demanderLienDepot,
   normaliserErreur,
+  refusPourIncoherence,
   reverifierPhasage,
 } from '../api/client.ts';
 import {
@@ -107,17 +108,19 @@ interface OptionsPhasage {
    */
   actif: boolean;
   /**
-   * Appelée après une application réussie : les JEH par intervenant de la section « Gestion
-   * intervenants » viennent du JSON d'étude, que la confirmation vient de réécrire (HUB-03).
+   * Relit le contexte de la carte. Appelée après une application réussie — les JEH par
+   * intervenant de la section « Gestion intervenants » viennent du JSON d'étude, que la
+   * confirmation vient de réécrire (HUB-03) — et après un refus pour incohérence, pour que le
+   * bandeau apparaisse et que les écritures se retirent sans recharger la fiche (MET-10).
    */
-  onApplique: () => void;
+  rafraichirContexte: () => void;
 }
 
 export function usePhasage(
   hubspotDealId: string,
   options: OptionsPhasage,
 ): EtatPhasageCarte {
-  const { actif, onApplique } = options;
+  const { actif, rafraichirContexte } = options;
 
   const [etat, setEtat] = useState<EtatPhasage | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
@@ -160,7 +163,7 @@ export function usePhasage(
         if (recu.analyse?.id !== analyseSuivie.current?.id) {
           setInterrogations(0);
         }
-        analyseSuivie.current = recu.analyse ?? null;
+        analyseSuivie.current = recu.analyse;
         setEtat(recu);
         setErreur(null);
       } catch (cause) {
@@ -206,7 +209,9 @@ export function usePhasage(
     analyseSuivie.current = servie;
     setInterrogations(0);
     setEtat((precedent) => ({
-      ...(precedent ?? {}),
+      // Une action ne part que d'un état lu : `precedent` est connu. À défaut, une analyse
+      // existe — c'est donc que l'étude attend un phasage.
+      phasage_attendu: precedent?.phasage_attendu ?? true,
       analyse: servie,
       depot_possible: !ETATS_ANALYSE_OUVERTS.includes(servie.etat),
     }));
@@ -237,12 +242,15 @@ export function usePhasage(
           );
           setErreurAction(refus);
           setJetonLecture((jeton) => jeton + 1);
+          if (refusPourIncoherence(refus)) {
+            rafraichirContexte();
+          }
         } finally {
           setActionEnCours(null);
         }
       })();
     },
-    [],
+    [rafraichirContexte],
   );
 
   const ouvrirDepot = useCallback(() => {
@@ -288,9 +296,9 @@ export function usePhasage(
   const appliquer = useCallback(() => {
     executer('application', async () => {
       appliquerAnalyse(await appliquerPhasage(hubspotDealId));
-      onApplique();
+      rafraichirContexte();
     });
-  }, [executer, appliquerAnalyse, hubspotDealId, onApplique]);
+  }, [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte]);
 
   const recharger = useCallback(() => {
     setErreurAction(null);
@@ -305,7 +313,7 @@ export function usePhasage(
     // Tant que la lecture n'a pas abouti, on ne sait pas si l'étude a déjà une analyse
     // ouverte : proposer le dépôt reviendrait à afficher un bouton qui disparaît une demi-
     // seconde plus tard — ou, si la lecture échoue, à en proposer un voué au refus.
-    depotPossible: etat !== null && etat.depot_possible !== false,
+    depotPossible: etat !== null && etat.depot_possible,
     erreur,
     erreurAction,
     actionEnCours,

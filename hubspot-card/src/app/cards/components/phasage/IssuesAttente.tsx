@@ -56,30 +56,19 @@ export function IssuesAttente({
     <Flex direction="column" gap="small">
       <Divider size="extra-small" />
 
-      <Flex direction="column" gap="extra-small">
-        <Text format={{ fontWeight: 'demibold' }}>
-          Comment débloquer l’analyse
-        </Text>
-        <Text variant="microcopy">
-          Le travail déjà fait est conservé dans les trois cas.
-        </Text>
-      </Flex>
+      <Text format={{ fontWeight: 'demibold' }}>
+        Comment débloquer l’analyse
+      </Text>
 
-      <Flex direction="column" gap="flush">
-        <LoadingButton
-          variant="primary"
-          size="sm"
-          disabled={occupe}
-          loading={actionEnCours === 'reverification'}
-          onClick={onReverifier}
-        >
-          Revérifier après correction dans HubSpot
-        </LoadingButton>
-        <Text variant="microcopy">
-          Recontrôle le résultat déjà obtenu. Aucun nouvel appel à l’analyse
-          automatique.
-        </Text>
-      </Flex>
+      <LoadingButton
+        variant="primary"
+        size="sm"
+        disabled={occupe}
+        loading={actionEnCours === 'reverification'}
+        onClick={onReverifier}
+      >
+        Revérifier après correction dans HubSpot
+      </LoadingButton>
 
       <Flex direction="column" gap="extra-small">
         {contextes.length > 0 ? (

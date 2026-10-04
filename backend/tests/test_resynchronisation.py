@@ -375,7 +375,10 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     etude = _preparer(client, entetes_manage, make_etude)
     sources_externes()
-    contacts_hubspot(CONTACTS)
+    # Les noms des intervenants accompagnent aussi le contexte rendu par une écriture : la
+    # carte le substitue au sien, et un contexte sans noms les effacerait (HUB-03).
+    nomme = ("C-2", ("intervenant",), {"firstname": "Léa", "lastname": "Martin"})
+    contacts_hubspot((CONTACTS[0], nomme, *CONTACTS[2:]))
 
     reponse = requete_carte(
         CHEMIN_CARTE_RESYNC,
@@ -388,8 +391,8 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     assert contexte["etude"] == {"numero": "0421"}
     assert contexte["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert contexte["intervenants"] == [
-        {"hubspot_contact_id": "C-2", "nb_jeh": None, "documents": []},
-        {"hubspot_contact_id": "C-3", "nb_jeh": None, "documents": []},
+        {"hubspot_contact_id": "C-2", "nom": "Léa Martin", "nb_jeh": None, "documents": []},
+        {"hubspot_contact_id": "C-3", "nom": None, "nb_jeh": None, "documents": []},
     ]
     assert contexte["incoherences"] == []
     assert contexte["documents"]["total"] == 0

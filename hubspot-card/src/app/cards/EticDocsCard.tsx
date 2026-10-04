@@ -63,10 +63,12 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     documentsTresorerie,
     documentsTronques,
     intervenants,
+    nomsIntervenants,
     typesGenerables,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    erreurRafraichissement,
     incoherences,
     creationEnCours,
     erreurCreation,
@@ -97,8 +99,9 @@ function CarteEticDocs({ context }: ProprietesExtension) {
   const phasage = usePhasage(hubspotDealId, {
     actif: statut === 'pret' && Boolean(contexte?.etude),
     // L'application d'une analyse réécrit le JSON d'étude : les JEH par intervenant de la
-    // section « Gestion intervenants » (HUB-03) viennent d'en changer.
-    onApplique: rafraichirContexte,
+    // section « Gestion intervenants » (HUB-03) viennent d'en changer. Un refus pour
+    // incohérence fait aussi relire le contexte, pour afficher le bandeau.
+    rafraichirContexte,
   });
 
   if (statut === 'chargement') {
@@ -170,6 +173,11 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         <AlerteErreur erreur={erreurResynchronisation} />
       ) : null}
 
+      {/* Même règle pour une relecture du contexte qui échoue après une écriture. */}
+      {erreurRafraichissement ? (
+        <AlerteErreur erreur={erreurRafraichissement} />
+      ) : null}
+
       {/* HUB-10 — même règle pour un export PDF refusé : les listes restent à l'écran. */}
       {erreurExportPdf ? <AlerteErreur erreur={erreurExportPdf} /> : null}
 
@@ -189,6 +197,8 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         hubspotDealId={hubspotDealId}
         typesGenerables={typesGenerables}
         onContexte={appliquerContexte}
+        onRafraichirContexte={rafraichirContexte}
+        nomsIntervenants={nomsIntervenants}
         onExporterPdf={lancerExportPdf}
         exportPdfEnCours={exportPdfEnCours}
       />
@@ -205,6 +215,8 @@ function CarteEticDocs({ context }: ProprietesExtension) {
         hubspotDealId={hubspotDealId}
         typesGenerables={typesGenerables}
         onContexte={appliquerContexte}
+        onRafraichirContexte={rafraichirContexte}
+        nomsIntervenants={nomsIntervenants}
         onExporterPdf={lancerExportPdf}
         exportPdfEnCours={exportPdfEnCours}
       />

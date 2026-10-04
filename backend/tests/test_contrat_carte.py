@@ -34,6 +34,8 @@ un domaine en dur.
 **Limite assumée.** « Lu nulle part » se vérifie par nom (`.champ` hors de `types.ts`) : un
 champ homonyme lu sur un autre objet suffit à le satisfaire. C'est le prix d'une vérification
 sans compilateur TypeScript ; elle attrape le cas réel, un champ que plus aucun code ne touche.
+Les champs de schémas partagés avec l'admin que la carte ne lit pas sont nommés dans
+`CHAMPS_SERVIS_NON_LUS`, plutôt que couverts par un homonyme.
 
 Règle d'entretien : toute modification de `types.ts`, `client.ts` ou `erreurs.tsx` se vérifie ici,
 dans le même commit.
@@ -53,6 +55,7 @@ from fastapi import FastAPI
 
 from app.core import constants, errors
 from app.integrations import base as integrations_base
+from app.services import synchronisation_action
 
 #: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
 #: la carte (extraite par `git archive`) et vérifier qu'il en aurait vu les défauts.
@@ -60,6 +63,21 @@ RACINE_CARTE = Path(__file__).resolve().parents[2] / "hubspot-card" / "src" / "a
 
 #: Codes produits par la carte elle-même, jamais par le backend.
 CODES_LOCAUX_CARTE = frozenset({"reponse_illisible"})
+
+#: Champs **servis à la carte et qu'elle ne lit pas**, dits ici plutôt que masqués par un
+#: homonyme lu ailleurs. Tous viennent de schémas partagés avec l'admin (`schemas/generation.py`),
+#: qui les affiche : « servi ⇒ déclaré » oblige la carte à les déclarer.
+CHAMPS_SERVIS_NON_LUS = frozenset(
+    {
+        # Chemin de configuration d'une balise : un détail que la carte n'affiche pas.
+        ("DonneeManquante", "source"),
+        # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.origine`,
+        # `document.id`.
+        ("ApercuGeneration", "famille"),
+        ("DonneeManquante", "origine"),
+        ("DocumentConcerne", "id"),
+    }
+)
 
 
 # --------------------------------------------------------------------------------------------
@@ -123,6 +141,8 @@ class TypesCarte:
     constantes: dict[str, str] = field(default_factory=dict)
     #: Codes de famille du référentiel, recopiés par la carte (`FAMILLE_*`).
     familles: dict[str, str] = field(default_factory=dict)
+    #: Raisons de refus (`details.raison`) sur lesquelles la carte branche (`RAISON_*`).
+    raisons: dict[str, str] = field(default_factory=dict)
 
 
 def _champs(corps: str) -> list[ChampTs]:
@@ -147,6 +167,8 @@ def lire_types() -> TypesCarte:
     # où une famille n'a rien à faire.
     for trouve in re.finditer(r"export const (FAMILLE_\w+)\s*=\s*'([^']+)'", source):
         types.familles[trouve[1]] = trouve[2]
+    for trouve in re.finditer(r"export const (RAISON_\w+)\s*=\s*'([^']+)'", source):
+        types.raisons[trouve[1]] = trouve[2]
     return types
 
 
@@ -489,9 +511,19 @@ def test_chaque_champ_declare_est_lu_par_la_carte(types_carte) -> None:
         f"{interface}.{champ.nom}"
         for interface, champs in types_carte.interfaces.items()
         for champ in champs
-        if not re.search(rf"\.{champ.nom}\b", lecteurs)
+        if (interface, champ.nom) not in CHAMPS_SERVIS_NON_LUS
+        and not re.search(rf"\.{champ.nom}\b", lecteurs)
     )
     assert not morts, f"champs déclarés dans types.ts et lus nulle part : {morts}"
+    declares = {
+        (interface, champ.nom)
+        for interface, champs in types_carte.interfaces.items()
+        for champ in champs
+    }
+    assert declares >= CHAMPS_SERVIS_NON_LUS, (
+        f"CHAMPS_SERVIS_NON_LUS cite des champs que types.ts ne déclare plus : "
+        f"{sorted(CHAMPS_SERVIS_NON_LUS - declares)}"
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -555,6 +587,15 @@ def test_les_familles_de_la_carte_sont_celles_du_referentiel(types_carte) -> Non
             f"({sorted(constants.FAMILLES_DOCUMENT)})"
         )
         attendu = getattr(constants, nom, None)
+        assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+
+
+def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) -> None:
+    """`details.raison` est une chaîne libre : une raison renommée d'un seul côté ferait
+    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10)."""
+    assert types_carte.raisons, "aucune constante RAISON_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.raisons.items()):
+        attendu = getattr(synchronisation_action, nom, None)
         assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
 
 

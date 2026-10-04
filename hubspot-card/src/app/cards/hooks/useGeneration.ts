@@ -24,6 +24,7 @@ import {
   confirmerRetribution,
   genererDocument,
   normaliserErreur,
+  refusPourIncoherence,
   simulerGeneration,
   type TauxAConfirmer,
 } from '../api/client.ts';
@@ -66,6 +67,11 @@ export interface EtatGeneration {
   actionEnCours: ActionGenerationEnCours | null;
   /** Refus de la dernière action, affiché dans la fenêtre sans rien effacer (NFR-06). */
   erreur: ErreurApi | null;
+  /**
+   * Le dernier refus tient à une incohérence de l'étude avec sa transaction (MET-10) : à la
+   * fermeture de la fenêtre, la carte relit son contexte pour afficher le bandeau.
+   */
+  refusIncoherence: boolean;
   /** Les contrôles de la fenêtre de rétribution (GEN-08) ; vide hors famille commerciale. */
   lignesRetribution: LigneRetribution[];
   /** Seuils et message servis par le serveur, jamais écrits par la carte ; `null` hors PC. */
@@ -351,6 +357,7 @@ export function useGeneration(
     apercu,
     actionEnCours,
     erreur,
+    refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
     lignesRetribution,
     fenetreRetribution,
     tauxNonEnregistres,

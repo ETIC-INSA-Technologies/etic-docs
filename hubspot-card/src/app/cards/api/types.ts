@@ -54,6 +54,13 @@ export const CODE_INTERNAL_ERROR = 'internal_error';
 /** Code local : la reponse n'a pas pu etre lue (reseau, JSON invalide, proxy HubSpot). */
 export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';
 
+/**
+ * `details.raison` d'un refus `conflict` : l'action est refusee parce que l'etude est
+ * incoherente avec sa transaction (MET-10). La carte relit alors son contexte pour afficher le
+ * bandeau d'incoherence. Confronte au backend par `tests/test_contrat_carte.py`.
+ */
+export const RAISON_ETUDE_INCOHERENTE = 'etude_incoherente';
+
 /** Enveloppe d'erreur unique du backend (ARCHITECTURE.md §3.3). */
 export interface EnveloppeErreur {
   error?: {
@@ -88,11 +95,13 @@ export interface EtudeCarte {
  * non-conformite se corrige dans l'admin, qui la signale.
  */
 export interface IntervenantCarte {
-  /**
-   * **Seule donnee d'identite servie**, et c'est voulu : ETIC Docs ne replique pas les fiches
-   * CRM (MET-18, DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section.
-   */
   hubspot_contact_id: string;
+  /**
+   * « Prenom Nom », lu dans HubSpot par le serveur au moment de servir la carte, jamais stocke
+   * par ETIC Docs (MET-18). `null` si HubSpot n'a pas repondu a temps ou si le contact n'a ni
+   * prenom ni nom : la carte designe alors l'intervenant par son identifiant (`nomIntervenant`).
+   */
+  nom: string | null;
   /**
    * JEH de l'intervenant, toutes phases confondues (MET-06). `null` tant qu'aucun phasage n'est
    * analyse, ou pour un intervenant qu'aucune phase ne cite : la carte n'affiche alors rien —
@@ -615,19 +624,16 @@ export interface AnalysePhasage {
   etat_libelle: string;
   /** Nom du PDF analysé, tel qu'il a été déposé. */
   fichier: string;
-  manques?: ManquePhasage[];
+  manques: ManquePhasage[];
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
-  ecarts?: EcartPhasage[];
-  erreur?: ErreurAnalyse | null;
-  contextes?: ContextePhasage[];
-  /** Modèle du dernier appel au fournisseur d'IA (PHA-07) ; `null` avant tout appel. */
-  modele?: string | null;
-  nb_appels_ia?: number;
-  applique_le?: string | null;
+  ecarts: EcartPhasage[];
+  erreur: ErreurAnalyse | null;
+  contextes: ContextePhasage[];
+  applique_le: string | null;
   created_at: string;
   updated_at: string;
   /** Renseigné **uniquement** dans l'état `prete` : ailleurs, il n'y a rien à appliquer. */
-  apercu?: ApercuPhasage | null;
+  apercu: ApercuPhasage | null;
 }
 
 /**
@@ -635,11 +641,11 @@ export interface AnalysePhasage {
  * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage.
  */
 export interface EtatPhasage {
-  analyse?: AnalysePhasage | null;
+  analyse: AnalysePhasage | null;
   /** Faux pour une convention cadre : elle n'a pas de phases, donc pas de phasage (§5.6). */
-  phasage_attendu?: boolean;
+  phasage_attendu: boolean;
   /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
-  depot_possible?: boolean;
+  depot_possible: boolean;
 }
 
 /**
