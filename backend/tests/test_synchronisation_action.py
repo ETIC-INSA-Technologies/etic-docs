@@ -22,8 +22,10 @@ from app.auth.deps import Principal
 from app.core.errors import AppError
 from app.integrations.base import IntegrationError
 from app.models import EtudeJson
-from app.services import synchronisation_action
+from app.schemas.extraction_phasage import ExtractionPhasage
+from app.services import incoherences, synchronisation_action
 from tests.aides import evenements_audit
+from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
 CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
 
@@ -153,3 +155,237 @@ async def test_met10_le_refus_precede_toute_ecriture_de_l_action(
 
     assert capture.value.http_status == 409
     assert _ligne(db, etude.id) is None
+
+
+# --- Exception de MET-10 : le phasage face à sa propre incohérence (2026-10-04) ------------
+
+
+def _ouvrir_phasage_incoherent(client, entetes_manage, etude) -> None:
+    """Édition d'une étude **sans JSON** dont la phase vend 4 JEH à 1 € contre 12 300 € signés :
+    `phasage_incoherent` s'ouvre et survit à toute resynchronisation."""
+    ecriture = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        json={
+            "payload": {
+                "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 1.0}]
+            },
+            "confirmation": True,
+        },
+        headers=entetes_manage,
+    )
+    assert ecriture.status_code == 200, ecriture.text
+
+
+async def _agir(db: Session, etude_id: int, principal: Principal, action: str):
+    return await synchronisation_action.resynchroniser_avant(
+        db, etude_id=etude_id, action=action, principal=principal
+    )
+
+
+async def test_met10_un_phasage_incoherent_seul_n_empeche_pas_de_reprendre_le_phasage(
+    db: Session,
+    make_etude,
+    principal_manage,
+    transaction_hubspot,
+    contacts_hubspot,
+    client,
+    entetes_manage,
+) -> None:
+    """C'est en reprenant le phasage qu'on corrige son incohérence : l'action est admise, et
+    l'incohérence reste ouverte jusqu'à ce qu'une analyse cohérente soit appliquée."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    contacts_hubspot(CONTACTS)
+    _ouvrir_phasage_incoherent(client, entetes_manage, etude)
+
+    _, modele = await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
+
+    assert modele.etude.numero == "0421"
+    assert [i.nature for i in incoherences.ouvertes_pour_transaction(db, "DEAL-0421")] == [
+        "phasage_incoherent"
+    ]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        synchronisation_action.ACTION_GENERATION,
+        synchronisation_action.ACTION_RETRIBUTION,
+        synchronisation_action.ACTION_IMPORT,
+    ],
+)
+async def test_met10_un_phasage_incoherent_refuse_toujours_les_autres_actions(
+    db: Session,
+    make_etude,
+    principal_manage,
+    transaction_hubspot,
+    contacts_hubspot,
+    client,
+    entetes_manage,
+    action: str,
+) -> None:
+    """La génération, la rétribution et l'import produiraient ou classeraient un document sur un
+    phasage faux : l'exception ne les couvre pas."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    contacts_hubspot(CONTACTS)
+    _ouvrir_phasage_incoherent(client, entetes_manage, etude)
+
+    with pytest.raises(AppError) as capture:
+        await _agir(db, etude.id, principal_manage, action)
+
+    assert capture.value.details["raison"] == synchronisation_action.RAISON_ETUDE_INCOHERENTE
+    assert capture.value.details["natures"] == ["phasage_incoherent"]
+
+
+async def test_met10_une_autre_nature_ouverte_refuse_aussi_le_phasage(
+    db: Session,
+    make_etude,
+    principal_manage,
+    transaction_hubspot,
+    contacts_hubspot,
+    client,
+    entetes_manage,
+) -> None:
+    """L'exception vaut pour `phasage_incoherent` **seule** : un identifiant revendiqué par une
+    autre transaction, ouvert en même temps et que la resynchronisation ne lève pas, refuse le
+    phasage comme le reste — et le refus cite les deux natures."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    contacts_hubspot(CONTACTS)
+    _ouvrir_phasage_incoherent(client, entetes_manage, etude)
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id="DEAL-0421",
+        natures_verifiees=incoherences.NATURES_SANS_ETUDE,
+        constats=[incoherences.Constat(nature="identifiant_en_double", etude_id=None)],
+    )
+    db.commit()
+
+    with pytest.raises(AppError) as capture:
+        await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
+
+    assert capture.value.details["raison"] == synchronisation_action.RAISON_ETUDE_INCOHERENTE
+    assert sorted(capture.value.details["natures"]) == [
+        "identifiant_en_double",
+        "phasage_incoherent",
+    ]
+
+
+async def test_met10_une_transaction_renommee_refuse_aussi_le_phasage(
+    db: Session, make_etude, principal_manage, transaction_hubspot, contacts_hubspot
+) -> None:
+    """Les natures que la resynchronisation refuse elle-même ne connaissent aucune exception."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot("9999 - Autre étude")
+    contacts_hubspot(CONTACTS)
+
+    with pytest.raises(AppError) as capture:
+        await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
+
+    assert capture.value.code == "study_number_mismatch"
+
+
+# --- Bout en bout : reprendre le phasage lève l'incohérence (MET-10, PHA-06) ----------------
+
+#: Contacts et propriétés concordant avec `extraction_complete` : 20 JEH, 6400 € signés.
+JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
+PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+
+
+@pytest.fixture
+def phasage_pret(
+    make_etude,
+    make_type_document,
+    transaction_hubspot,
+    contacts_hubspot,
+    entreprise_hubspot,
+    officiers_annuaire,
+    drive_simule,
+    ia_factice,
+):
+    """Une étude prête à recevoir un phasage complet (même chemin que `test_analyse_phasage`)."""
+    make_type_document(
+        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
+    )
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes=PROPRIETES_CONCORDANTES)
+    contacts_hubspot((JEANNE, PAUL))
+    entreprise_hubspot()
+    officiers_annuaire()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    return etude
+
+
+def _deposer_phasage(client, entetes_manage, etude):
+    return client.post(
+        "/api/v1/phasage",
+        headers=entetes_manage,
+        files={"fichier": ("phasage.pdf", PDF_PHASAGE, "application/pdf")},
+        data={"etude_id": etude.id},
+    )
+
+
+def _poser_phases_incoherentes(db: Session, etude) -> None:
+    """Phases d'un phasage précédent qui ne valent plus la transaction (4 JEH contre 20) —
+    l'état où laisse un avenant passé dans HubSpot. Écrites hors API, directement en base."""
+    db.expire_all()
+    ligne = db.query(EtudeJson).filter(EtudeJson.etude_id == etude.id).one()
+    ligne.payload = {
+        **ligne.payload,
+        "phases": [
+            {
+                "numero": 1,
+                "titre": "Ancien phasage",
+                "nb_jeh": 4,
+                "prix_jeh": 320.0,
+                "intervenants": [{"hubspot_contact_id": "C-1", "nb_jeh": 4}],
+            }
+        ],
+    }
+    db.commit()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="analyse_phasage._ecrire_application ne rejoue pas le contrôle d'incohérence après "
+    "l'écriture : phasage_incoherent reste ouverte jusqu'à la resynchronisation suivante",
+)
+def test_met10_appliquer_une_analyse_coherente_leve_le_phasage_incoherent(
+    db: Session, phasage_pret, client, entetes_manage
+) -> None:
+    etude = phasage_pret
+    assert _deposer_phasage(client, entetes_manage, etude).status_code == 200
+    _poser_phases_incoherentes(db, etude)
+
+    reponse = client.post(f"/api/v1/phasage/{etude.id}/appliquer", headers=entetes_manage)
+
+    # L'exception de MET-10 admet l'application malgré l'incohérence ouverte…
+    assert reponse.status_code == 200, reponse.text
+    assert "phasage_incoherent" in {
+        e.details["nature"] for e in evenements_audit(db, action="incoherence.detection")
+    }
+    # … et l'analyse cohérente, une fois appliquée, la lève.
+    db.expire_all()
+    assert incoherences.ouvertes_pour_transaction(db, "DEAL-0421") == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="le dépôt passe par documents.importer, qui se resynchronise avec ACTION_IMPORT et "
+    "non ACTION_PHASAGE : l'exception de MET-10 ne le couvre pas encore",
+)
+def test_met10_deposer_un_phasage_reste_possible_malgre_un_phasage_incoherent(
+    db: Session, phasage_pret, client, entetes_manage
+) -> None:
+    etude = phasage_pret
+    resynchronisation = client.post(
+        f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage
+    )
+    assert resynchronisation.status_code == 200, resynchronisation.text
+    _poser_phases_incoherentes(db, etude)
+
+    reponse = _deposer_phasage(client, entetes_manage, etude)
+
+    assert reponse.status_code == 200, reponse.text

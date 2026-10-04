@@ -16,7 +16,8 @@ Deux natures d'incohérence en sortent (§5.1.1) :
   que la donnée cesse de diverger — typiquement à la resynchronisation suivante, qui réécrit
   ces blocs ;
 - `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
-  (§5.6) : intervenant non associé à la transaction, total de JEH, prix total.
+  (§5.6) : intervenant non associé à la transaction, total de JEH, répartition des JEH d'une
+  phase entre ses intervenants, prix total.
 
 Le module est **pur** : aucun accès base, aucune écriture. Les montants par défaut des
 Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
@@ -35,6 +36,7 @@ from app.core.constants import (
     CHAMPS_JSON_HUBSPOT,
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_PRIX_TOTAL,
+    CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
@@ -44,6 +46,7 @@ from app.models import Etude
 from app.schemas.etude_json import DateISO, arrondir_montant
 from app.services import roles_hubspot
 from app.services.incoherences import Constat
+from app.services.redaction_incoherences import SANS_OBJET, phrase_repartition
 
 logger = logging.getLogger(__name__)
 
@@ -364,6 +367,12 @@ def controles_phasage_en_echec(
     """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs **appliqués ou à
     appliquer** au JSON, avec la valeur de chaque côté (`etic_docs`, `hubspot`).
 
+    La **répartition des JEH d'une phase** (2026-10-04) ne compare rien à HubSpot : elle oppose
+    le JSON à lui-même, pour que la CE (JEH des phases) et les RM (JEH par intervenant) ne se
+    contredisent pas. Elle vit pourtant ici, et non dans le schéma : une analyse qui la viole
+    doit passer `en_attente` avec l'écart nommé (PHA-04), et une édition qui la viole doit rester
+    enregistrable, avec son incohérence (MET-17) — un refus du schéma ferait l'inverse.
+
     **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
     ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
     signalerait une incohérence à chaque étude neuve. De même, chaque contrôle est sauté quand
@@ -402,6 +411,10 @@ def controles_phasage_en_echec(
             "hubspot": None,
         }
 
+    repartition = _repartitions_en_echec(phases)
+    if repartition:
+        echecs[CONTROLE_REPARTITION_JEH_PHASE] = repartition
+
     totaux = payload.get("totaux") or {}
     nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
     if nb_jeh_vendus is not None and totaux.get("nb_jeh_total") != nb_jeh_vendus:
@@ -419,6 +432,56 @@ def controles_phasage_en_echec(
     ):
         echecs[CONTROLE_PRIX_TOTAL] = {"etic_docs": prix_total, "hubspot": total_signe}
     return echecs
+
+
+def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
+    """Phases dont les intervenants ne se répartissent pas exactement les JEH (§5.6).
+
+    Deux fautes, un seul contrôle : une somme des JEH des intervenants différente des JEH de la
+    phase, ou un même intervenant cité deux fois — la CE vendrait alors un nombre de JEH et les
+    RM en annonceraient un autre. Une phase **sans intervenant** n'est pas contrôlée : la liste
+    reste vide tant qu'aucune analyse n'a été appliquée (schéma v2), et une phase posée à la
+    main ne dit pas encore qui fait quoi.
+
+    Les valeurs suivent la forme commune des écarts (`etic_docs`, `hubspot`), que l'admin et la
+    carte affichent telles quelles : une phrase par phase côté ETIC Docs, rien côté HubSpot, qui
+    ne porte pas la répartition. `phases` garde le détail chiffré pour la rédaction de
+    l'incohérence (`services/redaction_incoherences.py`).
+    """
+    fautives: list[dict[str, Any]] = []
+    for index, phase in enumerate(phases):
+        if not isinstance(phase, dict):
+            continue
+        intervenants = [i for i in phase.get("intervenants") or [] if isinstance(i, dict)]
+        if not intervenants:
+            continue
+        identifiants = [str(i.get("hubspot_contact_id")) for i in intervenants]
+        doublons = sorted({ident for ident in identifiants if identifiants.count(ident) > 1})
+        repartis = sum(
+            i["nb_jeh"]
+            for i in intervenants
+            if isinstance(i.get("nb_jeh"), (int, float)) and not isinstance(i["nb_jeh"], bool)
+        )
+        nb_jeh = phase.get("nb_jeh")
+        if repartis == nb_jeh and not doublons:
+            continue
+        fautives.append(
+            {
+                "numero": phase.get("numero") or index + 1,
+                "nb_jeh": nb_jeh,
+                "nb_jeh_repartis": repartis,
+                "doublons": doublons,
+            }
+        )
+    if not fautives:
+        return None
+    return {
+        "etic_docs": [phrase_repartition(phase) for phase in fautives],
+        # Chaîne et non `None` : l'admin et la carte liraient `None` comme « aucun contact ne
+        # correspond ».
+        "hubspot": SANS_OBJET,
+        "phases": fautives,
+    }
 
 
 def constats(

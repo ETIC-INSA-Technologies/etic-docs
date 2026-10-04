@@ -21,6 +21,7 @@ from app.core import libelles
 from app.core.constants import (
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_PRIX_TOTAL,
+    CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
@@ -184,12 +185,51 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
     )
 
 
+def phrase_repartition(phase: Mapping[str, Any]) -> str:
+    """`Phase 2 : 8 JEH répartis sur 10, intervenant cité plusieurs fois`.
+
+    Sert aussi aux valeurs d'un écart d'analyse (`coherence_json`), que l'admin et la carte
+    affichent telles quelles : l'écart et l'incohérence se lisent mot pour mot pareil.
+    """
+    fautes = []
+    if phase.get("nb_jeh_repartis") != phase.get("nb_jeh"):
+        fautes.append(f"{phase.get('nb_jeh_repartis')} JEH répartis sur {phase.get('nb_jeh')}")
+    doublons = phase.get("doublons") or []
+    if doublons:
+        fautes.append(
+            "intervenant cité plusieurs fois"
+            if len(doublons) == 1
+            else "intervenants cités plusieurs fois"
+        )
+    return f"Phase {phase.get('numero')} : " + ", ".join(fautes)
+
+
+def _repartition(libelle: str, paire: Mapping[str, Any]) -> list[LigneComparaison]:
+    """Une ligne par phase mal répartie : le contrôle est interne au JSON, et HubSpot n'en porte
+    aucune contrepartie — d'où `SANS_OBJET` de ce côté, et non « Non renseigné »."""
+    phases = paire.get("phases")
+    if not isinstance(phases, list) or not phases:
+        return [_ligne(libelle, SANS_OBJET, SANS_OBJET)]
+    return [
+        _ligne(
+            libelle,
+            phrase_repartition(phase) if isinstance(phase, dict) else SANS_OBJET,
+            SANS_OBJET,
+        )
+        for phase in phases
+    ]
+
+
 def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
-    comparaison = []
-    for controle in _cles(details, "controles"):
+    comparaison: list[LigneComparaison] = []
+    controles = _cles(details, "controles")
+    for controle in controles:
         libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, controle)
         paire = _valeurs(details, controle) or {}
         etic_docs, hubspot = paire.get("etic_docs"), paire.get("hubspot")
+        if paire and controle == CONTROLE_REPARTITION_JEH_PHASE:
+            comparaison.extend(_repartition(libelle, paire))
+            continue
         if not paire:
             ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
         elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
@@ -201,6 +241,9 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
         else:
             ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
         comparaison.append(ligne)
+    if controles and set(controles) <= {CONTROLE_REPARTITION_JEH_PHASE}:
+        # Écart interne au phasage : HubSpot n'y est pour rien, le corriger n'y changerait rien.
+        return Redaction(comparaison, "Reprenez le phasage de l'étude.")
     return Redaction(
         comparaison, "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
     )

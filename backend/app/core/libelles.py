@@ -142,6 +142,7 @@ CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "intervenant_non_associe": "Intervenants des phases",
         "total_jeh": "Nombre total de JEH",
+        "repartition_jeh_phase": "Répartition des JEH d'une phase",
         "prix_total": "Prix total",
     }
 )
@@ -165,6 +166,7 @@ ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "intervenant_introuvable": "Intervenants sans contact correspondant",
         "intervenant_ambigu": "Intervenants correspondant à plusieurs contacts",
         "total_jeh": "Nombre total de JEH",
+        "repartition_jeh_phase": "Répartition des JEH d'une phase",
         "prix_total": "Prix total",
     }
 )
