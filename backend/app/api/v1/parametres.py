@@ -46,8 +46,8 @@ def definir_parametre(
     """`PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
-    (`seuil.fraicheur_heures`, `montant.frais_gestion_defaut`,
-    `montant.eco_participation_defaut`,
+    (`seuil.fraicheur_heures`, `pourcentage.frais_gestion_defaut`,
+    `pourcentage.eco_participation_defaut`,
     `ia.cle_api`, `ia.modele`) : 422.
 
     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle

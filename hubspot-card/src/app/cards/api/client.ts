@@ -24,6 +24,7 @@ import {
   type EnveloppeErreur,
   type EtatPhasage,
   type FenetreRetribution,
+  type FraisEtude,
   type LienDepot,
 } from './types.ts';
 
@@ -470,6 +471,46 @@ export function confirmerRetribution(
       hubspot_deal_id: hubspotDealId,
       taux: lignes,
       confirmation: true,
+    },
+  });
+}
+
+/** Facon de saisir un frais : en % du prix total signe (frais compris), ou en euros. */
+export type ModeFrais = 'pourcentage' | 'montant';
+
+/** Un frais tel que la carte l'envoie (`SaisieFraisIn`) : 15 pour 15 %, ou 2000 pour 2 000 €. */
+export interface SaisieFrais {
+  mode: ModeFrais;
+  valeur: number;
+}
+
+/**
+ * Frais de l'etude (§5.4.4), apres resynchronisation : le prix sur lequel porte un pourcentage
+ * est celui du CRM a l'instant de l'ouverture de la fenetre.
+ */
+export function lireFrais(hubspotDealId: string): Promise<FraisEtude> {
+  return appeler<FraisEtude>('/frais/lecture', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Fixe les deux frais de l'etude, chacun en % du prix total signe ou en euros : le serveur les
+ * traduit en euros et les fige dans le suivi de l'etude. Les deux partent ensemble, parce qu'un
+ * pourcentage se calcule sur un total qui contient l'autre frais.
+ */
+export function fixerFrais(
+  hubspotDealId: string,
+  fraisGestion: SaisieFrais,
+  ecoParticipation: SaisieFrais,
+): Promise<FraisEtude> {
+  return appeler<FraisEtude>('/frais', {
+    methode: 'POST',
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      frais_gestion: fraisGestion,
+      eco_participation: ecoParticipation,
     },
   });
 }

@@ -215,15 +215,16 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   resynchronisation suivante qui les réécrit ; l'écart qu'une correction crée est annoncé avant
   confirmation, puis listé en incohérence `json_divergent` et levé dès qu'il disparaît.
 
-  **Frais de gestion et éco-participation : des montants, jamais des taux** (relevé du portail du
-  2026-09-23, décision §15.8 du cahier amendée le même jour). `frais_de_gestion` et
-  `eco_participation` portent des **montants en euros** négociés au cas par cas (200 €, 5 €) ; les
-  pourcentages qu'ils représentent varient d'une étude à l'autre sans règle (7,3 %, 10,9 %, 4,4 %).
-  La transaction prime ; quand la propriété est vide, le **montant par défaut** réglé dans les
-  paramètres (ADM-04, clés `montant.frais_gestion_defaut` et `montant.eco_participation_defaut`)
-  s'applique. Le repli se décide sur l'absence de propriété, jamais sur la valeur : un
-  `frais_de_gestion` à `0` est un montant négocié à zéro, que le paramètre n'écrase pas. Aucun
-  paramètre réglé, le champ reste vide — la génération refuse alors la donnée manquante (GEN-04).
+  **Frais de gestion et éco-participation : des montants dans le JSON** (décision §15.8 du cahier,
+  amendée le 2026-10-04). `frais_de_gestion` et `eco_participation` portent des **montants en
+  euros**. Par priorité : le montant **fixé depuis la carte** (HUB-11, bloc `frais_saisis`, conservé
+  par la resynchronisation) ; la propriété de la transaction ; le **pourcentage par défaut** des
+  paramètres (ADM-04, `pourcentage.frais_gestion_defaut` et `pourcentage.eco_participation_defaut`,
+  15 % et 3 % à défaut de réglage), appliqué au **prix total signé**, frais compris :
+  `T = (total_signe_sans_frais + Σ frais fixes) / (1 − Σ %)`. La base est `total_signe_sans_frais`,
+  à défaut le prix des phases ; sans l'un ni l'autre, le frais reste vide et la génération refuse
+  la donnée manquante (GEN-04). Le repli se décide sur l'absence de propriété, jamais sur la
+  valeur : un `frais_de_gestion` à `0` est un montant négocié à zéro, que le défaut n'écrase pas.
 
   **Relation entre les montants** (vérifiée sur huit transactions, dont la 1850 : 2945, 2740, 200,
   5) : `amount = total_signe_sans_frais + frais_de_gestion + eco_participation`.
@@ -238,8 +239,8 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
   | `amount` | montant de la transaction (€), frais compris | `transaction.montant` |
   | `total_signe_sans_frais` | total signé hors frais (€) = nombre de JEH × prix du JEH, soit le prix des phases | `transaction.total_signe_sans_frais` ; c'est à lui que le contrôle de cohérence du phasage compare `totaux.prix_total` (cahier §5.6) |
-  | `frais_de_gestion` | montant des frais de gestion (€), négocié au cas par cas | `transaction.montant_frais_gestion` ; propriété vide → **montant par défaut** des paramètres (`montant.frais_gestion_defaut`, ADM-04) |
-  | `eco_participation` | montant de l'éco-participation (€), négocié au cas par cas | `transaction.montant_eco_participation` ; propriété vide → `montant.eco_participation_defaut` |
+  | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, sauf montant fixé depuis la carte (`frais_saisis`, qui prime) ; propriété vide → **pourcentage par défaut** des paramètres (`pourcentage.frais_gestion_defaut`, ADM-04) appliqué au prix total signé |
+  | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle ; propriété vide → `pourcentage.eco_participation_defaut` |
   | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6). Le total du JSON reste **calculé** depuis les phases (MET-06) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
@@ -792,3 +793,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-09-23 | §1.5 : décision §15.8 du cahier amendée — les frais de gestion et l'éco-participation sont des **montants en euros** négociés au cas par cas, jamais des taux (relevé du portail) ; `total_signe_sans_frais` ajouté aux propriétés lues, c'est lui qui porte le prix des phases et auquel `totaux.prix_total` se compare (cahier §5.6), avec une tolérance d'un euro par JEH ; repli sur les paramètres `montant.frais_gestion_defaut` / `montant.eco_participation_defaut` quand la propriété est vide |
 | 2026-09-26 | **Clôture documentaire du Lot 2** : les renvois qui l'annonçaient à venir décrivent ce qui est livré. §1.2 : lecture des propriétés de contact de l'intervenant et rapprochement du phasage au présent ; ligne des scopes sensibles requalifiée en **constat de recette** (le code les lit, les tests simulent HubSpot). §1.5 : propriétés de contact de l'intervenant **livrées** (GEN-07) ; `dealstage` rejoint la ligne des métadonnées — la copie qu'en gardait l'empreinte d'audit est retirée (NFR-05), la lecture reste. §6.2 : ce que le contrat d'API n'a pas prouvé — réflexion adaptative **avec** sortie structurée, `max_tokens = 16 000` sur un long phasage, consommation et durée réelles. §7 : point 9 requalifié (recette, cahier §13.4) ; points 2, 5 et 11 inchangés et ouverts |
 | 2026-09-26 | §3 renommée « Google Drive, Docs et Slides » : fondations de la génération livrées. §3.1 : `files.copy` (copie du template, GEN-03), `files.export` (PDF « à la demande », GEN-05, plafond de 10 Mio imposé par l'API), `files.update trashed` **et pas `files.delete`** (GEN-06 et compensation NFR-06), `documents.batchUpdate` / `presentations.batchUpdate` et ce que `replaceAllText` garantit réellement (validation préalable, atomicité, portée, `occurrencesChanged`)  ; `documents.get` / `presentations.get` pour **lire le texte d'un template** et relever ses balises avant la copie (GEN-04), fragments d'un paragraphe recollés ; la convention `{{cle}}` reste dans `services/resolution_balises.py`, le client d'intégration reçoit « texte cherché → remplacement » ; sous-dossier `Intervenants/` livré, et pourquoi le dossier d'un document intervenant se relit dans le Drive. §3.2 : **point 10 de §7 tranché** — aucun scope supplémentaire, `auth/drive` autorise les deux `batchUpdate` ; il reste à **activer les API Docs et Slides** dans le projet Google Cloud |
+| 2026-10-04 | §1.5 : décision §15.8 du cahier amendée — frais saisis depuis la carte (HUB-11) en % du prix total signé ou en euros, figés en euros dans `frais_saisis` et prioritaires sur la transaction ; défaut en **pourcentage** (`pourcentage.*_defaut`, 15 % et 3 %) au lieu d'un montant |

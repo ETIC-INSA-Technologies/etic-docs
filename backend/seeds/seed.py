@@ -73,14 +73,14 @@ def _charger_migration_seed(chemin: Path) -> ModuleType:
 #:   périmé (MET-08). 24 h est la valeur de repli du code
 #:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) ;
 #: - `ia.modele` porte le modèle du fournisseur d'IA (INT-09), lui aussi repli du code
-#:   (`services/parametres.py::MODELE_IA_DEFAUT`).
+#:   (`services/parametres.py::MODELE_IA_DEFAUT`) ;
+#: - `pourcentage.frais_gestion_defaut` et `pourcentage.eco_participation_defaut` portent les
+#:   frais par défaut, en % du prix total signé (§5.4.4) : 15 % et 3 %, replis du code
+#:   (`services/parametres.py::POURCENTAGE_*_DEFAUT`).
 #:
-#: Dans les deux cas, le seed rend le réglage **visible et modifiable** sans en changer
-#: l'effet. À l'inverse, les **montants par défaut** (ADM-04, §5.4.4) et la **clé API** du
-#: fournisseur d'IA ne sont pas semés : des frais posés ici s'appliqueraient en silence aux
-#: devis dont la transaction ne porte pas la propriété, et ils seraient faux — les montants
-#: sont négociés au cas par cas, et la génération refuse une donnée manquante, elle ne
-#: rattrape pas une donnée inventée.
+#: Dans tous les cas, le seed rend le réglage **visible et modifiable** sans en changer
+#: l'effet. À l'inverse, la **clé API** du fournisseur d'IA n'est pas semée : un secret ne
+#: s'invente pas, et l'analyse qui en dépend est refusée tant qu'il n'est pas réglé.
 #:
 #: Les rendre paramétrables suppose qu'ils **existent** ; sans ce seed, la page Paramètres
 #: afficherait « Aucun paramètre enregistré » sur une base neuve et une valeur ne serait
@@ -90,6 +90,8 @@ def _charger_migration_seed(chemin: Path) -> ModuleType:
 PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
     ("seuil.fraicheur_heures", 24),
     ("ia.modele", "claude-opus-5"),
+    ("pourcentage.frais_gestion_defaut", 15.0),
+    ("pourcentage.eco_participation_defaut", 3.0),
 )
 
 

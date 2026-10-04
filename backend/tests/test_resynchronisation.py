@@ -537,13 +537,13 @@ def test_met08_la_resynchronisation_suivante_rafraichit_la_fraicheur(
     assert corps["fraicheur"]["age_secondes"] < 60
 
 
-# --- Montants : la transaction prime, les paramètres complètent (§5.4.4, décision §15.8) ---
+# --- Frais : saisie de la carte, puis transaction, puis % par défaut (§5.4.4, §15.8) -------
 
 
-def _regler_montants(client, entetes_manage, frais: float, eco: float) -> None:
+def _regler_pourcentages(client, entetes_manage, frais: float, eco: float) -> None:
     for cle, valeur in (
-        ("montant.frais_gestion_defaut", frais),
-        ("montant.eco_participation_defaut", eco),
+        ("pourcentage.frais_gestion_defaut", frais),
+        ("pourcentage.eco_participation_defaut", eco),
     ):
         reponse = client.put(
             f"/api/v1/parametres/{cle}", json={"valeur": valeur}, headers=entetes_manage
@@ -551,26 +551,39 @@ def _regler_montants(client, entetes_manage, frais: float, eco: float) -> None:
         assert reponse.status_code == 200, reponse.text
 
 
-def test_les_montants_par_defaut_des_parametres_s_appliquent(
+def test_les_pourcentages_par_defaut_portent_sur_le_prix_total_signe(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
 ):
-    """§5.4.4 : « quand la propriété est vide, le montant par défaut réglé dans les paramètres
-    (ADM-04) s'applique »."""
-    _regler_montants(client, entetes_manage, 200, 5)
+    """§5.4.4 : sans propriété, le défaut est un % du prix total signé, **frais compris**.
+    1000 € sans frais, 15 % et 3 % : total 1219,51 €, soit 182,93 € et 36,59 €."""
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "13790"})
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "1000"})
     contacts_hubspot()
 
     payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
 
-    assert payload["transaction"]["montant_frais_gestion"] == 200.0
-    assert payload["transaction"]["montant_eco_participation"] == 5.0
+    assert payload["transaction"]["montant_frais_gestion"] == 182.93
+    assert payload["transaction"]["montant_eco_participation"] == 36.59
 
 
-def test_un_montant_jamais_regle_reste_vide(
+def test_les_pourcentages_regles_dans_les_parametres_s_appliquent(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
 ):
-    """Rien n'est inventé : un paramètre jamais réglé laisse le montant vide, et c'est la
+    _regler_pourcentages(client, entetes_manage, 10, 0)
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "900"})
+    contacts_hubspot()
+
+    payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
+
+    assert payload["transaction"]["montant_frais_gestion"] == 100.0
+    assert payload["transaction"]["montant_eco_participation"] == 0.0
+
+
+def test_sans_prix_connu_les_frais_par_defaut_restent_vides(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+):
+    """Rien n'est inventé : sans total signé ni phase, aucun montant ne se calcule, et c'est la
     génération qui refusera la donnée manquante (GEN-04)."""
     etude = _preparer(client, entetes_manage, make_etude)
     transaction_hubspot(proprietes={"amount": "13790"})
@@ -582,30 +595,32 @@ def test_un_montant_jamais_regle_reste_vide(
     assert payload["transaction"]["montant_eco_participation"] is None
 
 
-def test_la_transaction_prime_sur_le_parametre_pour_un_montant(
+def test_la_propriete_de_la_transaction_prime_sur_le_pourcentage_par_defaut(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
 ):
-    """§15.8 : les montants proviennent de la transaction HubSpot ; le paramètre ne s'applique
-    qu'à défaut. Le portail porte `frais_de_gestion` et `eco_participation` en euros."""
-    _regler_montants(client, entetes_manage, 200, 5)
+    """Un frais porté par la transaction est un montant fixe ; l'autre se calcule en % d'un
+    total qui le contient : (1000 + 150) / 0,97 × 3 % = 35,57 €."""
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "2945", "frais_de_gestion": "150"})
+    transaction_hubspot(
+        proprietes={"amount": "", "total_signe_sans_frais": "1000", "frais_de_gestion": "150"}
+    )
     contacts_hubspot()
 
     payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
 
     assert payload["transaction"]["montant_frais_gestion"] == 150.0
-    assert payload["transaction"]["montant_eco_participation"] == 5.0
+    assert payload["transaction"]["montant_eco_participation"] == 35.57
 
 
-def test_des_frais_negocies_a_zero_ne_sont_pas_remplaces_par_le_parametre(
+def test_des_frais_negocies_a_zero_ne_sont_pas_remplaces_par_le_defaut(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
 ):
     """Le repli se décide sur l'absence de propriété, pas sur la fausseté : une étude sans
-    frais de gestion porte `0`, un montant négocié, que le paramètre ne doit pas écraser."""
-    _regler_montants(client, entetes_manage, 200, 5)
+    frais de gestion porte `0`, un montant négocié, que le défaut ne doit pas écraser."""
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "1805", "frais_de_gestion": "0"})
+    transaction_hubspot(
+        proprietes={"amount": "", "total_signe_sans_frais": "1000", "frais_de_gestion": "0"}
+    )
     contacts_hubspot()
 
     payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
@@ -613,22 +628,24 @@ def test_des_frais_negocies_a_zero_ne_sont_pas_remplaces_par_le_parametre(
     assert payload["transaction"]["montant_frais_gestion"] == 0.0
 
 
-def test_un_montant_hubspot_illisible_retombe_sur_le_parametre(
+def test_un_montant_hubspot_illisible_retombe_sur_le_defaut(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, caplog
 ):
     """Une propriété illisible est journalisée et laissée vide, sans bloquer la
-    resynchronisation : le montant par défaut s'applique alors, comme si elle était vide."""
+    resynchronisation : le pourcentage par défaut s'applique alors, comme si elle était vide."""
     import logging
 
-    _regler_montants(client, entetes_manage, 200, 5)
+    _regler_pourcentages(client, entetes_manage, 10, 0)
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": "", "frais_de_gestion": "n/a"})
+    transaction_hubspot(
+        proprietes={"amount": "", "total_signe_sans_frais": "900", "frais_de_gestion": "n/a"}
+    )
     contacts_hubspot()
 
     with caplog.at_level(logging.WARNING, logger="app.services.coherence_json"):
         payload = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
 
-    assert payload["transaction"]["montant_frais_gestion"] == 200.0
+    assert payload["transaction"]["montant_frais_gestion"] == 100.0
     assert [r for r in caplog.records if "illisible" in r.getMessage()]
 
 
@@ -636,14 +653,17 @@ def test_une_correction_de_montant_est_reprise_a_la_resynchronisation(
     client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
 ):
     """MET-17 : la correction d'un administrateur vaut jusqu'à la prochaine écriture du bloc par
-    sa provenance — le bloc `transaction` est de provenance HubSpot (§5.4.1)."""
-    _regler_montants(client, entetes_manage, 200, 5)
+    sa provenance — le bloc `transaction` est recalculé à chaque resynchronisation (§5.4.1)."""
+    _regler_pourcentages(client, entetes_manage, 10, 0)
     etude = _preparer(client, entetes_manage, make_etude)
-    transaction_hubspot(proprietes={"amount": ""})
+    transaction_hubspot(proprietes={"amount": "", "total_signe_sans_frais": "900"})
     contacts_hubspot()
     lu = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
     corrigee = _editer(
-        client, entetes_manage, etude.id, {**lu, "transaction": {"montant_frais_gestion": 42}}
+        client,
+        entetes_manage,
+        etude.id,
+        {**lu, "transaction": {**lu["transaction"], "montant_frais_gestion": 42}},
     )
     assert corrigee.status_code == 200, corrigee.text
     assert corrigee.json()["payload"]["transaction"]["montant_frais_gestion"] == 42.0
@@ -652,7 +672,36 @@ def test_une_correction_de_montant_est_reprise_a_la_resynchronisation(
 
     assert reprise["transaction"] == {
         "montant": None,
-        "total_signe_sans_frais": None,
-        "montant_frais_gestion": 200.0,
-        "montant_eco_participation": 5.0,
+        "total_signe_sans_frais": 900.0,
+        "montant_frais_gestion": 100.0,
+        "montant_eco_participation": 0.0,
     }
+
+
+def test_un_frais_fixe_depuis_la_carte_prime_et_survit_a_la_resynchronisation(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot
+):
+    """§5.4.4 : `frais_saisis` appartient à ETIC Docs. Il prime sur la propriété de la
+    transaction comme sur le défaut, et une resynchronisation le conserve."""
+    etude = _preparer(client, entetes_manage, make_etude)
+    transaction_hubspot(
+        proprietes={"amount": "", "total_signe_sans_frais": "1000", "frais_de_gestion": "150"}
+    )
+    contacts_hubspot()
+    lu = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
+    saisi = _editer(
+        client,
+        entetes_manage,
+        etude.id,
+        {**lu, "frais_saisis": {"montant_frais_gestion": 2000, "montant_eco_participation": 40}},
+    )
+    assert saisi.status_code == 200, saisi.text
+
+    reprise = _resynchroniser(client, entetes_manage, etude.id).json()["payload"]
+
+    assert reprise["frais_saisis"] == {
+        "montant_frais_gestion": 2000.0,
+        "montant_eco_participation": 40.0,
+    }
+    assert reprise["transaction"]["montant_frais_gestion"] == 2000.0
+    assert reprise["transaction"]["montant_eco_participation"] == 40.0

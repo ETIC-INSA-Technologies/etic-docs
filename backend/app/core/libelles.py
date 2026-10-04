@@ -178,6 +178,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "document.generation": "Génération de document",
         "document.export_pdf": "Export PDF d'un document",
         "retribution.confirmation": "Confirmation des taux de rétribution",
+        "frais.fixation": "Frais de l'étude fixés",
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
         "type.modification": "Modification du référentiel",

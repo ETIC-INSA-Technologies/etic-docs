@@ -629,6 +629,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Génération (HUB-08, HUB-09) | `POST /api/v1/carte/generation` | le contexte complet, appliqué tel quel — l'entrée apparaît dans sa section ou sous son intervenant. `confirmation` n'est envoyé que sur accord explicite après la suggestion d'avenant (GEN-06) |
 | Rétribution (GEN-08) | `POST /api/v1/carte/generation/retribution` | la fenêtre à jour : taux enregistrés et `inhabituel` recalculés par le serveur. Seuls les taux **modifiés** sont envoyés — un intervenant omis garde le sien |
 | Export PDF (HUB-10) | `POST /api/v1/carte/documents/pdf` | le contexte complet : `lien_pdf` du document est renseigné |
+| Frais de l'étude (HUB-11) | `POST /api/v1/carte/frais/lecture` · `POST /api/v1/carte/frais` | `prix_sans_frais` et, par frais, `montant` et `pourcentage_defaut` ; la part du prix total signé se recalcule dans la carte. L'écriture envoie les **deux** frais, chacun `{mode, valeur}` (`mode` : `pourcentage` ou `montant`) : le serveur les fige en euros. `422` si les % atteignent 100 % ensemble ou portent sur un prix inconnu. **Écritures** : elles resynchronisent (MET-10), donc un `read` reçoit 403 |
 | Liage (AUTH-05) | refus `account_link_required` de n'importe quelle route | `details.url_liage` |
 
 `api/types.ts` est un **miroir écrit à la main** du contrat OpenAPI : la carte est compilée

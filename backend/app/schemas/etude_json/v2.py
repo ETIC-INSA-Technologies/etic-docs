@@ -7,10 +7,10 @@ Ce que la version 2 ajoute à la version 1 (§5.4.1) : les **intervenants de cha
 leur nombre de JEH, les **JEH par intervenant** dans les totaux calculés, le **taux de
 rétribution** de chaque intervenant dans le bloc Personnes, le **total signé sans frais** de la
 transaction, et le bloc **Phasage** (analyse appliquée, date d'application, fichier source).
-Ce qu'elle retire : le bloc `taux`. Les frais de gestion et l'éco-participation sont des
-**montants négociés au cas par cas**, jamais des taux (décision §15.8, amendée le 2026-09-23) :
-ils vivent désormais dans le bloc Transaction, en euros. Les payloads en version 1 ont été
-convertis une fois par la migration `0010` ; plus aucun code ne les relit.
+Ce qu'elle retire : le bloc `taux`. Les frais de gestion et l'éco-participation sont stockés en
+**montants**, en euros, dans le bloc Transaction (décision §15.8, amendée le 2026-10-04) — un
+pourcentage n'est qu'une façon de les **saisir** ou de les calculer par défaut. Les payloads en
+version 1 ont été convertis une fois par la migration `0010` ; plus aucun code ne les relit.
 
 Deux règles structurent l'ensemble :
 
@@ -203,11 +203,12 @@ class Transaction(_Bloc):
     depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
     justement ce qu'il faut pouvoir constater.
 
-    Frais de gestion et éco-participation sont des **montants négociés au cas par cas**, jamais
-    des taux (décision §15.8, amendée le 2026-09-23) : quand la transaction ne porte pas la
-    propriété, le **montant par défaut** réglé dans les Paramètres s'applique (ADM-04, §5.4.4).
-    Aucun paramètre réglé, le champ reste `None` : rien n'est inventé ici, et c'est la
-    génération qui refuse une donnée manquante (GEN-04).
+    Frais de gestion et éco-participation sont des **montants** en euros (décision §15.8,
+    amendée le 2026-10-04), **effectifs** : le montant fixé depuis la carte (`frais_saisis`)
+    prime, puis la propriété de la transaction ; à défaut, le pourcentage réglé dans les
+    Paramètres (ADM-04) s'applique au prix total signé (`coherence_json.montants_frais`).
+    Sans prix connu, le champ reste `None` : rien n'est inventé ici, et c'est la génération qui
+    refuse une donnée manquante (GEN-04).
 
     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
@@ -221,10 +222,23 @@ class Transaction(_Bloc):
     #: donc **le prix des phases** : c'est à lui, et non à `montant`, que se compare
     #: `totaux.prix_total` (PHA-04, §5.6).
     total_signe_sans_frais: float | None = None
-    #: Frais de gestion facturés (`frais_de_gestion`), en euros — repli sur les Paramètres.
+    #: Frais de gestion facturés, en euros — saisie de la carte, `frais_de_gestion`, ou défaut.
     montant_frais_gestion: float | None = None
-    #: Éco-participation facturée (`eco_participation`), en euros — repli sur les Paramètres.
+    #: Éco-participation facturée, en euros — saisie de la carte, `eco_participation`, ou défaut.
     montant_eco_participation: float | None = None
+
+
+class FraisSaisis(_Bloc):
+    """Frais **fixés depuis la carte** pour cette étude, en euros (§5.4.4, décision du 2026-10-04).
+
+    Le commercial les saisit en pourcentage du prix total signé ou en montant ; ETIC Docs les
+    traduit en euros **au moment de la saisie** et les fige ici. Ce bloc appartient à ETIC Docs :
+    une resynchronisation le conserve, et c'est lui qui prime sur la propriété HubSpot dans le
+    bloc `transaction`. `None` : rien n'est fixé, la transaction ou le défaut s'applique.
+    """
+
+    montant_frais_gestion: float | None = Field(default=None, ge=0)
+    montant_eco_participation: float | None = Field(default=None, ge=0)
 
 
 class IntervenantPhase(_Bloc):
@@ -403,6 +417,7 @@ class EtudeJsonV2(_Bloc):
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
     transaction: Transaction = Field(default_factory=Transaction)
+    frais_saisis: FraisSaisis = Field(default_factory=FraisSaisis)
     dates: Dates = Field(default_factory=Dates)
     phases: list[Phase] = Field(default_factory=list)
     livrables: list[Livrable] = Field(default_factory=list)

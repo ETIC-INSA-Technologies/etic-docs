@@ -31,12 +31,11 @@ Aucun scope OAuth supplémentaire, aucune nouvelle variable d'environnement : `G
 
 ### 1. Paramètres et clé API — ADM-04, NFR-02
 
-**Faire** — En `manage`, dans Admin → Paramètres : régler le montant de frais de gestion par
-défaut et le montant d'éco-participation par défaut, enregistrer la clé API Claude, laisser le
-modèle sur sa valeur par défaut.
+**Faire** — En `manage`, dans Admin → Paramètres : vérifier les pourcentages de frais par
+défaut (15 % et 3 %), enregistrer la clé API Claude, laisser le modèle sur sa valeur par défaut.
 
-**Attendu** — Les montants sont saisis **en euros**, au cas par cas (et non en taux : décision
-§15.8 amendée). Après enregistrement, l'écran n'affiche plus la clé mais ses **six premiers
+**Attendu** — Les frais par défaut se règlent **en pourcentage du prix total signé** ; 100 % ou
+plus est refusé avant envoi. Après enregistrement, l'écran n'affiche plus la clé mais ses **six premiers
 caractères suivis de `…`** ; recharger la page ne la fait pas réapparaître. Le journal d'audit
 porte `parametre.modification` **sans la valeur de la clé**.
 
@@ -81,7 +80,14 @@ l'identité de l'étude, le bloc Personnes, `transaction` et `dates`. L'audit po
 
 **Constaté** —
 
-### 5. Fenêtre de rétribution de la proposition commerciale — GEN-08
+### 5. Frais de l'étude, puis fenêtre de rétribution — HUB-11, MET-19, GEN-08
+
+**Faire** — Dans « Documents d'étude », ouvrir « Frais » : 15 % de frais de gestion, 200 €
+d'éco-participation, enregistrer. « Rafraîchir la synchro », puis rouvrir « Frais ».
+
+**Attendu** — Pendant la saisie, chaque frais affiche son équivalent dans l'autre unité. Après
+enregistrement et resynchronisation, les deux montants en euros sont inchangés, et le JSON
+d'étude (admin) les porte dans `transaction` et `frais_saisis`. L'audit porte `frais.fixation`.
 
 **Faire** — Générer la proposition commerciale. Dans la fenêtre de rétribution, descendre à 45 %,
 lire l'avertissement, remonter à 55 % et confirmer.

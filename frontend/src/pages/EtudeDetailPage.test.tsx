@@ -145,8 +145,8 @@ describe("contenu d'une étude", () => {
   });
 
   it("présente les frais de gestion et l'éco-participation en MONTANTS, jamais en taux", async () => {
-    // Décision du 2026-09-23 (§5.4.4) : des montants négociés au cas par cas.
-    // Un pourcentage affiché ici serait un chiffre inventé.
+    // Décision du 2026-10-04 (§5.4.4) : le JSON porte des montants ; un
+    // pourcentage n'est qu'une façon de les saisir depuis la carte.
     const json = {
       ...JSON_ETUDE,
       payload: {

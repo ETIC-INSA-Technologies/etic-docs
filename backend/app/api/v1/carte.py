@@ -61,6 +61,7 @@ from app.schemas.carte import (
     analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
+from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
     ApercuGenerationCarteIn,
     ApercuGenerationOut,
@@ -79,6 +80,7 @@ from app.services import (
     etat_phasage,
     etudes,
     etudes_json,
+    frais,
     generation,
     incoherences,
 )
@@ -718,6 +720,49 @@ async def generation_retribution(
         request=request,
     )
     return await run_in_threadpool(generation.fenetre_retribution_out, etude.id, modele)
+
+
+@router.post("/frais/lecture", summary="Frais de gestion et éco-participation de l'étude")
+async def frais_lecture(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: FraisCarteLectureIn
+) -> FraisOut:
+    """Frais de l'étude en euros, et la part du prix total signé que chacun représente.
+
+    Précédée d'une resynchronisation (MET-10) : le prix sur lequel la carte calcule un
+    pourcentage est celui du CRM. Refus : `502` / `409` de MET-10.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    modele = await frais.lire(db, etude_id=etude.id, principal=principal, request=request)
+    return await run_in_threadpool(frais.frais_out, db, modele)
+
+
+@router.post("/frais", summary="Fixe les frais de gestion et l'éco-participation de l'étude")
+async def frais_fixation(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: FraisCarteIn
+) -> FraisOut:
+    """Chaque frais saisi en % du prix total signé ou en euros, figé en euros dans le JSON.
+
+    Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
+    1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Le montant fixé ici prime
+    sur la propriété de la transaction et sur le défaut des Paramètres (§5.4.4).
+
+    Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
+    (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    modele = await frais.fixer(
+        db,
+        etude_id=etude.id,
+        saisies={
+            "frais_gestion": donnees.frais_gestion,
+            "eco_participation": donnees.eco_participation,
+        },
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(frais.frais_out, db, modele)
 
 
 @router.post("/documents/pdf", summary="Exporte un document généré en PDF (HUB-10, GEN-05)")

@@ -751,6 +751,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/generation` (corps `{…, confirmation}` — `confirmation: true` exigé pour régénérer un document `envoye` ou `signe`, sinon `422` sur le champ, type `confirmation_requise`) | `manage` | GEN-03 à GEN-07, ADM-06 |
 | `POST /api/v1/generation/retribution` (corps `{etude_id, taux: [{hubspot_contact_id, taux_pourcent}], confirmation}`) | `manage` | GEN-08 — un taux hors de 50–60 % est **accepté** et signalé `inhabituel`, jamais refusé |
 | `POST /api/v1/carte/generation/simulation` · `POST /api/v1/carte/generation` · `POST /api/v1/carte/generation/retribution` · `POST /api/v1/carte/documents/pdf` (corps `{hubspot_deal_id, …}`) | signature HubSpot + `write` | HUB-08 à HUB-10, GEN-03 à GEN-08 — la génération et l'export rendent le contexte complet, l'aperçu et la rétribution leur forme propre |
+| `POST /api/v1/carte/frais/lecture` · `POST /api/v1/carte/frais` (corps `{hubspot_deal_id, frais_gestion, eco_participation}`, chaque frais `{mode, valeur}`) | signature HubSpot + `write` | HUB-11, §5.4.4 — frais saisis en % du prix total signé ou en euros, figés en euros dans `frais_saisis` ; `422 pourcentages_excessifs` / `prix_inconnu` |
 
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 

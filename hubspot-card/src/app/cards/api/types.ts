@@ -368,6 +368,29 @@ export interface FenetreRetribution {
   message_inhabituel?: string;
 }
 
+// --------------------------------------------------------------------------------------------
+// Frais de l'etude (§5.4.4) — `POST /carte/frais/lecture` et `POST /carte/frais`.
+// --------------------------------------------------------------------------------------------
+
+/**
+ * Un frais de l'etude (`LigneFraisOut`). Sa part du prix total signe n'est pas servie : la fenetre
+ * la recalcule a chaque saisie (`hooks/useFrais.ts::apercuFrais`).
+ */
+export interface LigneFrais {
+  /** Montant en euros, `null` tant que le prix de l'etude n'est pas connu. */
+  montant: number | null;
+  /** Pourcentage par defaut regle dans les Parametres de l'admin. */
+  pourcentage_defaut: number;
+}
+
+/** Frais de l'etude (`FraisOut`), tels qu'enregistres apres resynchronisation (MET-10). */
+export interface FraisEtude {
+  /** Prix de l'etude sans les frais : base du calcul d'un pourcentage. */
+  prix_sans_frais: number | null;
+  frais_gestion: LigneFrais;
+  eco_participation: LigneFrais;
+}
+
 /**
  * Ce que la generation produirait, **sans rien creer** (`ApercuGenerationOut`, GEN-04, GEN-06,
  * GEN-08). C'est le seul aller-retour d'avant-clic : la carte y lit ce qui manque, ce qui serait

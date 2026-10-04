@@ -4,9 +4,9 @@ Le critère d'acceptation d'ADM-04 est explicite : « valeur relue après redém
 l'application ». Le test le simule en relisant depuis la base avec une session neuve, hors de
 tout cache de processus.
 
-Le Lot 2 y ajoute trois réglages et une exigence de plus : les **montants par défaut**
-(§5.4.4), le **modèle** du fournisseur d'IA et sa **clé API** — celle-ci en écriture seule,
-chiffrée au repos, jamais restituée en clair par l'API, l'écran, les logs ni le journal
+Le Lot 2 y ajoute trois réglages et une exigence de plus : les **pourcentages par défaut**
+des frais (§5.4.4), le **modèle** du fournisseur d'IA et sa **clé API** — celle-ci en écriture
+seule, chiffrée au repos, jamais restituée en clair par l'API, l'écran, les logs ni le journal
 d'audit (NFR-02).
 """
 
@@ -25,15 +25,15 @@ from app.services import parametres
 from app.services.audit import VALEUR_REDIGEE
 from tests.aides import base_contient, erreur, evenements_audit, requetes_sql
 
-_CLE_FRAIS = parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT
-_CLE_ECO = parametres.CLE_MONTANT_ECO_PARTICIPATION_DEFAUT
+_CLE_FRAIS = parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT
+_CLE_ECO = parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT
 
 
 def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
     """ADM-04 : la valeur vit en base, jamais dans un cache mémoire du processus."""
     reponse = client.put(
-        f"/api/v1/parametres/{parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT}",
-        json={"valeur": 200},
+        f"/api/v1/parametres/{parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT}",
+        json={"valeur": 12},
         headers=entetes_manage,
     )
 
@@ -42,7 +42,7 @@ def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
     # Session neuve : ce que verrait le processus après un redémarrage.
     session = SessionLocal()
     try:
-        assert parametres.montant_frais_gestion_defaut(session) == 200.0
+        assert parametres.pourcentage_frais_gestion_defaut(session) == 12.0
     finally:
         session.close()
 
@@ -123,25 +123,23 @@ def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage,
     assert reponse.status_code == 200, reponse.text
 
 
-# --- Montants par défaut (ADM-04, §5.4.4) ---------------------------------------------------
+# --- Pourcentages de frais par défaut (ADM-04, §5.4.4) ---------------------------------------
 #
-# Représentation : **euros**, celle du bloc `transaction` du JSON d'étude (200 = 200 €). Les
-# frais de gestion et l'éco-participation sont des montants négociés au cas par cas, jamais des
-# taux (décision §15.8, amendée le 2026-09-23) : le portail ne porte que des montants, et le
-# pourcentage qu'ils représentent varie d'une étude à l'autre sans règle.
+# Représentation : **pourcentage du prix total signé** (15 = 15 %), décision §15.8 amendée le
+# 2026-10-04. Le JSON d'étude porte, lui, des montants en euros, calculés depuis ce réglage.
 
 
 @pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO])
 @pytest.mark.parametrize(
     "valeur",
-    [-0.01, -200, "200", True, None, float("nan"), float("inf")],
-    ids=["negatif_petit", "negatif", "texte", "bool", "null", "nan", "infini"],
+    [-0.01, 100, 150, "15", True, None, float("nan"), float("inf")],
+    ids=["negatif", "cent", "au_dela", "texte", "bool", "null", "nan", "infini"],
 )
-def test_adm04_un_montant_negatif_est_refuse(
+def test_adm04_un_pourcentage_hors_bornes_est_refuse(
     client, entetes_manage, db: Session, cle: str, valeur
 ) -> None:
-    """ADM-04 : « un montant négatif est refusé ». Des frais négatifs allégeraient le devis
-    de toutes les études dont la transaction ne porte pas la propriété."""
+    """ADM-04 : des frais négatifs allégeraient le devis, et 100 % ne laisserait rien aux
+    phases — le montant n'aurait pas de solution."""
     reponse = client.put(
         f"/api/v1/parametres/{cle}",
         content=json.dumps({"valeur": valeur}),
@@ -157,22 +155,20 @@ def test_adm04_un_montant_negatif_est_refuse(
     assert list(evenements_audit(db)) == []
 
 
-def test_adm04_le_refus_d_un_montant_parle_d_euros(client, entetes_manage) -> None:
-    """Le message est celui que lira l'administrateur : des euros, ni fraction ni pourcentage."""
+def test_adm04_le_refus_d_un_pourcentage_parle_de_pourcentage(client, entetes_manage) -> None:
+    """Le message est celui que lira l'administrateur : un pourcentage, pas des euros."""
     reponse = client.put(
         f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": -1}, headers=entetes_manage
     )
 
     message = erreur(reponse)["message"]
-    assert "euros" in message
-    assert "%" not in message
-    assert "fraction" not in message.lower()
+    assert "%" in message
+    assert "euros" not in message
 
 
-@pytest.mark.parametrize("valeur", [0, 5, 200, 1360.5])
-def test_adm04_un_montant_positif_ou_nul_est_accepte(client, entetes_manage, valeur) -> None:
-    """Zéro est un réglage licite — une étude sans frais de gestion — et il n'y a pas de
-    plafond : les montants sont négociés au cas par cas."""
+@pytest.mark.parametrize("valeur", [0, 3, 15, 99.5])
+def test_adm04_un_pourcentage_admis_est_accepte(client, entetes_manage, valeur) -> None:
+    """Zéro est un réglage licite — pas de frais par défaut."""
     reponse = client.put(
         f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": valeur}, headers=entetes_manage
     )
@@ -181,26 +177,27 @@ def test_adm04_un_montant_positif_ou_nul_est_accepte(client, entetes_manage, val
     assert reponse.json()["valeur"] == valeur
 
 
-def test_adm04_les_montants_par_defaut_se_lisent_en_euros(client, entetes_manage, db: Session):
-    """Les deux accesseurs que lit le JSON d'étude quand la transaction ne porte pas le
-    montant."""
-    assert parametres.montant_frais_gestion_defaut(db) is None
-    assert parametres.montant_eco_participation_defaut(db) is None
+def test_adm04_les_pourcentages_par_defaut_replient_sur_15_et_3(
+    client, entetes_manage, db: Session
+):
+    """Sans réglage, les valeurs usuelles s'appliquent ; réglés, ils sont relus tels quels."""
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
+    assert parametres.pourcentage_eco_participation_defaut(db) == 3.0
 
-    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 200}, headers=entetes_manage)
-    client.put(f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 5}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_FRAIS}", json={"valeur": 12}, headers=entetes_manage)
+    client.put(f"/api/v1/parametres/{_CLE_ECO}", json={"valeur": 2.5}, headers=entetes_manage)
 
     db.expire_all()
-    assert parametres.montant_frais_gestion_defaut(db) == 200.0
-    assert parametres.montant_eco_participation_defaut(db) == 5.0
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 12.0
+    assert parametres.pourcentage_eco_participation_defaut(db) == 2.5
 
 
-def test_adm04_un_montant_ecrit_hors_api_est_ignore_plutot_qu_applique(db: Session) -> None:
-    """Négatif, il ne peut venir que d'une écriture hors API : ignoré, jamais appliqué."""
+def test_adm04_un_pourcentage_ecrit_hors_api_est_ignore_plutot_qu_applique(db: Session) -> None:
+    """Négatif, il ne peut venir que d'une écriture hors API : ignoré, le repli s'applique."""
     db.add(Parametre(cle=_CLE_FRAIS, valeur=-12))
     db.flush()
 
-    assert parametres.montant_frais_gestion_defaut(db) is None
+    assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
 
 
 # --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------
@@ -437,7 +434,7 @@ def test_adm04_la_creation_stricte_applique_les_memes_regles(client, entetes_man
     )
     valeur_invalide = client.post(
         "/api/v1/parametres",
-        json={"cle": parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT, "valeur": -5},
+        json={"cle": parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, "valeur": -5},
         headers=entetes_manage,
     )
 

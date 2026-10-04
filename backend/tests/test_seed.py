@@ -78,12 +78,13 @@ def test_met04_le_type_de_phasage_technique_est_reference(db: Session) -> None:
 
 
 def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Session) -> None:
-    """ADM-04 / MET-08, INT-09 : le seuil de fraîcheur et le modèle d'IA doivent exister.
+    """ADM-04 / MET-08, INT-09, §5.4.4 : seuil de fraîcheur, modèle d'IA et pourcentages de
+    frais par défaut doivent exister.
 
     Sans eux, la page Paramètres afficherait « Aucun paramètre enregistré » sur une base neuve et
     le critère d'ADM-04 — « modifier au moins un paramètre persisté » — ne serait démontrable que
-    par un appel hors interface. Les deux valeurs posées sont celles du repli du code : le seed
-    rend le réglage visible sans en changer l'effet.
+    par un appel hors interface. Les valeurs posées sont celles du repli du code : le seed rend
+    le réglage visible sans en changer l'effet.
     """
     resultat = _seeder()
 
@@ -94,28 +95,26 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
     modele = db.get(Parametre, parametres.CLE_IA_MODELE)
     assert modele is not None
     assert modele.valeur == parametres.MODELE_IA_DEFAUT
+    assert parametres.pourcentage_frais_gestion_defaut(db) == (
+        parametres.POURCENTAGE_FRAIS_GESTION_DEFAUT
+    )
+    assert db.get(Parametre, parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT).valeur == 15
+    assert db.get(Parametre, parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT).valeur == 3
     assert resultat["parametres_crees"] == [
         parametres.CLE_SEUIL_FRAICHEUR_HEURES,
         parametres.CLE_IA_MODELE,
+        parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
+        parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
     ]
 
 
-def test_adm04_le_seed_n_invente_ni_montant_ni_secret(db: Session) -> None:
-    """Des frais posés ici s'appliqueraient en silence à un devis, et ils seraient faux : les
-    montants sont négociés au cas par cas (§5.4.4).
-
-    Même raison pour la clé API : un secret ne se sème pas. Les trois se règlent dans la page
-    Paramètres, et tant qu'ils ne le sont pas, l'action qui en dépend est refusée explicitement.
-    """
+def test_adm04_le_seed_ne_seme_pas_de_secret(db: Session) -> None:
+    """Un secret ne se sème pas : la clé API se règle dans la page Paramètres, et tant qu'elle
+    ne l'est pas, l'analyse qui en dépend est refusée explicitement."""
     _seeder()
 
     db.expire_all()
-    for cle in (
-        parametres.CLE_MONTANT_FRAIS_GESTION_DEFAUT,
-        parametres.CLE_MONTANT_ECO_PARTICIPATION_DEFAUT,
-        parametres.CLE_IA_CLE_API,
-    ):
-        assert db.get(Parametre, cle) is None
+    assert db.get(Parametre, parametres.CLE_IA_CLE_API) is None
 
 
 def test_le_seed_est_idempotent_et_n_ecrase_jamais_une_valeur_administree(db: Session) -> None:

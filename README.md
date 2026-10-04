@@ -42,9 +42,9 @@ grep -rn "TODO(Lot 3" backend/ frontend/ hubspot-card/
 
 **Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18), et
 celles qui fixaient l'évolution du code livré au Lot 1 sont désormais appliquées : statut choisi
-obligatoirement à l'import (§15.3, ADM-02), montants par défaut de frais de gestion et
-d'éco-participation dans les paramètres (§15.8 amendée le 2026-09-23 : ce sont des **montants**
-négociés au cas par cas, jamais des taux), JSON d'étude sans saisie, alimenté par HubSpot et par le
+obligatoirement à l'import (§15.3, ADM-02), pourcentages par défaut de frais de gestion et
+d'éco-participation dans les paramètres (§15.8 amendée le 2026-10-04 : le JSON porte des
+**montants**, saisis depuis la carte en % du prix total signé ou en euros), JSON d'étude sans saisie, alimenté par HubSpot et par le
 phasage technique (§15.5, §5.4). La carte bloquée sans compte ETIC Members (§15.4) est le
 comportement livré.
 
