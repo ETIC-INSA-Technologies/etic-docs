@@ -17,6 +17,7 @@ Deux invariants traversent tout le fichier :
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -28,6 +29,7 @@ from app.core.constants import (
     ECART_INTERVENANT_AMBIGU,
     ECART_INTERVENANT_INTROUVABLE,
 )
+from app.integrations.base import IntegrationError
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson
 from app.schemas.extraction_phasage import ExtractionPhasage
@@ -996,3 +998,118 @@ def test_le_double_du_fournisseur_ne_sort_jamais_sur_le_reseau(
 ):
     """INT-08 : la suite s'exécute sur l'implémentation factice, sans appel réseau."""
     assert ia_factice.appels == ()
+
+
+# --- Échecs et états périmés ---------------------------------------------------------------
+
+
+def test_pha03_un_pdf_illisible_par_le_fournisseur_ne_dit_pas_de_relancer(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """NFR-06 : un `400` du fournisseur (PDF protégé, endommagé) se reproduirait à l'identique."""
+    hubspot()
+    ia_factice.programmer_panne(code="http_400")
+
+    _deposer(client, entetes_manage, etude)
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "echouee"
+    assert "ne parvient pas à lire ce PDF" in ligne.erreur["message"]
+    assert "Relancez" not in ligne.erreur["message"]
+
+
+def test_pha03_une_cle_api_retiree_avant_la_tache_dit_a_qui_s_adresser(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, monkeypatch
+):
+    """INT-09 : la clé devenue illisible entre le dépôt et la tâche n'est pas un échec générique."""
+    from app.core.errors import not_found
+    from app.services import analyse_phasage
+
+    def _cle_retiree(_db):
+        raise not_found("La clé API du fournisseur d'IA n'est pas enregistrée : renseignez-la.")
+
+    hubspot()
+    monkeypatch.setattr(analyse_phasage, "fournisseur_ia", _cle_retiree)
+
+    _deposer(client, entetes_manage, etude)
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "echouee"
+    assert ligne.erreur["message"].startswith("La clé API du fournisseur d'IA")
+    assert ligne.erreur["code"] == "parametres_ia_illisibles"
+
+
+class _CrmEnPanne:
+    """HubSpot dont les deux lectures de l'évaluation échouent."""
+
+    async def contacts_associes(self, *_args, **_kwargs):
+        raise IntegrationError("hubspot", "http_503", "Indisponible.", 503)
+
+
+async def test_pha04_une_attente_pour_hubspot_indisponible_ne_garde_pas_d_ecart_perime(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, monkeypatch
+):
+    """Les écarts d'un contrôle précédent ne décrivent plus une analyse qu'on n'a pas pu
+    confronter : l'écran afficherait sinon « cohérence non vérifiée » **et** un vieil écart."""
+    from app.services import analyse_phasage, etudes
+
+    hubspot(contacts=(JEANNE,))
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "en_attente"
+    assert ligne.ecarts
+
+    async def _transaction_en_panne(*_args, **_kwargs):
+        raise IntegrationError("hubspot", "http_503", "Indisponible.", 503)
+
+    monkeypatch.setattr(etudes, "lire_transaction", _transaction_en_panne)
+    await analyse_phasage.evaluer(
+        db,
+        analyse_id=ligne.id,
+        depuis=analyse_phasage.ETATS_REVERIFIABLES,
+        hubspot=_CrmEnPanne(),  # type: ignore[arg-type]
+    )
+
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "en_attente"
+    assert ligne.erreur["code"] == "hubspot_indisponible"
+    assert ligne.ecarts == []
+
+
+def _laisser_en_cours(db: Session, etude, *, depuis_minutes: int) -> None:
+    ligne = _analyse(db, etude)
+    ligne.etat = "en_cours"
+    ligne.updated_at = datetime.now(UTC) - timedelta(minutes=depuis_minutes)
+    db.commit()
+
+
+def test_pha03_une_analyse_en_cours_sans_tache_depuis_longtemps_est_fermee_a_la_lecture(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-03 : une tâche morte sans redémarrage ne bloque pas l'étude jusqu'au prochain."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    _laisser_en_cours(db, etude, depuis_minutes=20)
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
+
+    assert corps["analyse"]["etat"] == "echouee"
+    assert corps["analyse"]["erreur"]["code"] == "interrompue"
+    assert corps["depot_possible"] is True
+
+
+def test_pha03_une_analyse_en_cours_recente_reste_en_cours(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """La tâche d'une analyse récente peut encore aboutir : rien n'est fermé."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    _deposer(client, entetes_manage, etude)
+    _laisser_en_cours(db, etude, depuis_minutes=2)
+
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()
+
+    assert corps["analyse"]["etat"] == "en_cours"
+    assert corps["depot_possible"] is False

@@ -965,7 +965,12 @@ vivent en mémoire du processus et ne sont justes que s'il est unique :
   (`auth/etic_members.py`), et le cache des officiers (`integrations/annuaire.py`) — dupliqués, ils
   multiplient les appels amont sans rien casser ;
 - les compteurs de la limitation de débit — répartis sur N workers, chaque plafond est multiplié
-  par N.
+  par N ;
+- les analyses de phasage `en_cours` (`services/analyse_phasage.py`) : leur tâche de fond vit dans
+  le processus, et le `lifespan` ferme au démarrage **toutes** les lignes `en_cours`, tenues pour
+  orphelines. Un second worker, ou un déploiement qui démarre le nouveau conteneur avant d'arrêter
+  l'ancien, ferait échouer les analyses en vol de l'autre processus. Une ligne `en_cours` restée
+  sans tâche hors redémarrage est fermée à la lecture de l'état au-delà de 15 min.
 
 Passer à plusieurs workers ou réplicas exige d'abord de déplacer ces états dans un stockage partagé
 (PostgreSQL, ou un Redis à ajouter) — à défaut, une affinité de session ne couvre que les verrous,

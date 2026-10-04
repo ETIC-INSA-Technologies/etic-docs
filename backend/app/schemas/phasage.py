@@ -73,8 +73,9 @@ class ContexteOut(BaseModel):
 class IntervenantApercuOut(BaseModel):
     """Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
 
-    Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
-    que l'utilisateur vérifie le rapprochement avant de confirmer.
+    Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
+    n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
+    confirmer.
     """
 
     hubspot_contact_id: str
@@ -112,7 +113,8 @@ class AnalyseBaseOut(BaseModel):
     fichier: str
     #: Manques du document **et** ceux que l'application impose (PHA-02, MET-06).
     manques: list[ManqueOut] = Field(default_factory=list)
-    #: Écarts avec la transaction ; vide hors de l'état `en_attente`.
+    #: Écarts avec la transaction ; vide hors de l'état `en_attente`, et vide aussi en attente
+    #: d'un HubSpot indisponible (rien n'a pu être confronté, voir `erreur`).
     ecarts: list[EcartOut] = Field(default_factory=list)
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None

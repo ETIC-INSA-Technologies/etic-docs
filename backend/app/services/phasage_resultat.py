@@ -82,11 +82,6 @@ class Rapprochement:
     introuvables: tuple[str, ...] = ()
     ambigus: tuple[str, ...] = ()
 
-    @property
-    def complet(self) -> bool:
-        """Vrai si chaque nom cité désigne exactement un contact « Intervenant.e »."""
-        return not self.introuvables and not self.ambigus
-
 
 def _mots(valeur: str | None) -> tuple[str, ...]:
     """Mots d'un nom, sans accent, sans casse, sans ponctuation de liaison.

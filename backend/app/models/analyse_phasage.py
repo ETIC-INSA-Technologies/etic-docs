@@ -35,7 +35,8 @@ class AnalysePhasage(TimestampMixin, Base):
 
     **Une seule analyse ouverte par étude**, et c'est la base qui le tient : un index unique
     **partiel** sur `etude_id` restreint aux états ouverts. Deux dépôts simultanés se
-    départagent dessus, quel que soit le nombre de workers ; les états terminaux
+    départagent dessus, quel que soit le nombre de workers (la fermeture des analyses
+    interrompues au démarrage, elle, suppose un processus unique) ; les états terminaux
     (`appliquee`, `abandonnee`, `echouee`) en sortent, si bien qu'une étude accumule autant
     d'analyses closes que son histoire en compte — elles sont conservées sans limite de durée
     pour la traçabilité (§9.4, PHA-07).
@@ -102,7 +103,8 @@ class AnalysePhasage(TimestampMixin, Base):
     rapprochement: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
 
     #: Écarts avec la transaction constatés au dernier contrôle (PHA-04) : liste d'objets
-    #: `{"ecart": …, "valeurs": {…}}`. Vide quand le résultat concorde.
+    #: `{"ecart": …, "valeurs": {…}}`. Vide quand le résultat concorde, et dans tout autre état
+    #: qu'`en_attente` : chaque transition remplace les écarts du contrôle précédent.
     ecarts: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
 
     #: Contextes complémentaires rédigés par les utilisateurs (PHA-05), dans l'ordre :
@@ -110,8 +112,9 @@ class AnalysePhasage(TimestampMixin, Base):
     #: ils expliquent pourquoi un résultat a changé d'un appel à l'autre.
     contextes: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
 
-    #: Cause d'un échec (`etat = 'echouee'`) : `{"code": …, "message": …}`, message déjà
-    #: rédigé pour l'utilisateur. `NULL` dans tout autre état.
+    #: Cause d'un échec (`etat = 'echouee'`), ou d'une attente sans contrôle possible
+    #: (`en_attente`, HubSpot indisponible) : `{"code": …, "message": …}`, message déjà rédigé
+    #: pour l'utilisateur. `NULL` dans tout autre cas.
     erreur: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
 
     #: Nom du fichier analysé, tel qu'il a été déposé — recopié dans le bloc Phasage du JSON

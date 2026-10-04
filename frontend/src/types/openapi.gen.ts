@@ -1141,9 +1141,9 @@ export interface paths {
          * État de l'analyse de phasage d'une étude (PHA-03, ADM-06)
          * @description État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
          *
-         *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
-         *     une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
-         *     l'état `prete`, jamais à chaque consultation.
+         *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
+         *     externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+         *     conservé au dernier contrôle.
          */
         get: operations["etat_api_v1_phasage__etude_id__get"];
         put?: never;
@@ -2798,8 +2798,9 @@ export interface components {
          * IntervenantApercuOut
          * @description Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
          *
-         *     Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
-         *     que l'utilisateur vérifie le rapprochement avant de confirmer.
+         *     Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
+         *     n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
+         *     confirmer.
          */
         IntervenantApercuOut: {
             /** Hubspot Contact Id */
