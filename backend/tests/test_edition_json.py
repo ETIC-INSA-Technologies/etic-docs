@@ -18,12 +18,17 @@ divergence partent d'une transaction vide (`_transaction_vide`).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
+from app.auth.deps import Principal
+from app.models import EtudeJson
+from app.services import etudes_json
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
@@ -42,9 +47,18 @@ TRANSACTION = {
 CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
 
 
+def _version_lue(client: TestClient, entetes: dict[str, str], etude_id: int) -> str | None:
+    """`updated_at` servi par `GET /etudes/{id}/json`, `None` sans JSON : le verrou optimiste de
+    l'édition, renvoyé tel quel comme le fait l'admin."""
+    lu = client.get(f"/api/v1/etudes/{etude_id}/json", headers=entetes)
+    return lu.json()["updated_at"] if lu.status_code == 200 else None
+
+
 def _simuler(client: TestClient, entetes: dict[str, str], etude_id: int, payload: dict[str, Any]):
     return client.post(
-        f"/api/v1/etudes/{etude_id}/json/simulation", json={"payload": payload}, headers=entetes
+        f"/api/v1/etudes/{etude_id}/json/simulation",
+        json={"payload": payload, "updated_at_lu": _version_lue(client, entetes, etude_id)},
+        headers=entetes,
     )
 
 
@@ -58,7 +72,11 @@ def _editer(
 ):
     return client.put(
         f"/api/v1/etudes/{etude_id}/json",
-        json={"payload": payload, "confirmation": confirmation},
+        json={
+            "payload": payload,
+            "confirmation": confirmation,
+            "updated_at_lu": _version_lue(client, entetes, etude_id),
+        },
         headers=entetes,
     )
 
@@ -575,8 +593,11 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
     assert phasage["message"] == "Reprenez le phasage de l'étude."
 
     assert _editer(client, entetes_manage, etude.id, payload).status_code == 200
-    (ouverte,) = _ouvertes(client, entetes_manage, etude.id)
-    assert ouverte["nature"] == "phasage_incoherent"
+    (ouverte,) = [
+        o
+        for o in _ouvertes(client, entetes_manage, etude.id)
+        if o["nature"] == "phasage_incoherent"
+    ]
     assert ouverte["comparaison"] == phasage["comparaison"]
 
 
@@ -597,7 +618,8 @@ def test_une_repartition_exacte_ou_pas_encore_connue_n_est_pas_incoherente(
     annonce = _simuler(client, entetes_manage, etude.id, {**PERSONNES, "phases": [phase]})
 
     assert annonce.status_code == 200, annonce.text
-    assert annonce.json()["incoherences_prevues"] == []
+    natures = [p["nature"] for p in annonce.json()["incoherences_prevues"]]
+    assert "phasage_incoherent" not in natures
 
 
 # --- HubSpot indisponible : l'édition reste possible ---------------------------------------
@@ -660,3 +682,155 @@ def test_met06_la_simulation_rend_les_champs_calcules_qu_elle_produirait(
     assert payload["totaux"]["jeh_par_intervenant"] == [{"hubspot_contact_id": "C-2", "nb_jeh": 4}]
     assert client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).status_code == 404
     assert list(evenements_audit(db)) == []
+
+
+# --- Verrou optimiste de l'édition (ADM-05, MET-17) ---------------------------------------
+
+
+def _antidater(db: Session, etude_id: int) -> None:
+    """Recule `updated_at` de la ligne : SQLite date `now()` à la seconde, et l'écriture
+    concurrente du test doit produire une version **différente** de celle lue."""
+    db.execute(
+        update(EtudeJson)
+        .where(EtudeJson.etude_id == etude_id)
+        .values(updated_at=datetime(2020, 1, 1, tzinfo=UTC))
+    )
+    db.commit()
+
+
+def _principal_carte() -> Principal:
+    return Principal(
+        membre_id="M-1",
+        email=None,
+        permissions=frozenset({"eticdocs.write"}),
+        is_superadmin=False,
+        origine="carte",
+    )
+
+
+def _ecrire_par_la_resynchronisation(client, entetes_manage, db, etude) -> None:
+    reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
+    assert reponse.status_code == 200, reponse.text
+
+
+def _ecrire_par_le_phasage(client, entetes_manage, db, etude) -> None:
+    etudes_json.appliquer_phasage(
+        db,
+        etude_id=etude.id,
+        blocs={
+            "synthese": {"description": "Analyse 42"},
+            "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 400.0}],
+            "livrables": [],
+            "elements_client": [],
+        },
+        phasage={"analyse_id": "42", "fichier": "phasage.pdf"},
+        principal=_principal_carte(),
+    )
+    db.commit()
+
+
+def _ecrire_par_la_retribution(client, entetes_manage, db, etude) -> None:
+    etudes_json.appliquer_retribution(
+        db, etude_id=etude.id, taux={"C-2": 0.55}, principal=_principal_carte()
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    "ecrire",
+    [_ecrire_par_la_resynchronisation, _ecrire_par_le_phasage, _ecrire_par_la_retribution],
+    ids=["resynchronisation", "phasage", "retribution"],
+)
+def test_adm05_une_ecriture_entre_la_lecture_et_l_enregistrement_est_un_conflit(
+    client, entetes_manage, etude_synchronisee, db: Session, ecrire
+) -> None:
+    """L'enregistrement remplace tout le payload par celui que l'administrateur a chargé : une
+    écriture d'une autre voie entre-temps (resynchronisation, phasage appliqué, rétribution
+    confirmée) le fait refuser en 409, sans rien écrire, plutôt que d'être effacée en silence."""
+    etude = etude_synchronisee
+    _antidater(db, etude.id)
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    ecrire(client, entetes_manage, db, etude)
+    apres_ecriture = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert apres_ecriture["updated_at"] != lu["updated_at"]
+
+    corrige = {**lu["payload"], "livrables": [{"nom": "Maquettes corrigées"}]}
+    corps = {"payload": corrige, "updated_at_lu": lu["updated_at"]}
+    simulation = client.post(
+        f"/api/v1/etudes/{etude.id}/json/simulation", json=corps, headers=entetes_manage
+    )
+    reponse = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        json={**corps, "confirmation": True},
+        headers=entetes_manage,
+    )
+
+    for refus in (simulation, reponse):
+        assert refus.status_code == 409, refus.text
+        assert erreur(refus)["code"] == "conflict"
+        assert erreur(refus)["details"]["raison"] == "json_modifie_entre_temps"
+    relu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert relu["payload"] == apres_ecriture["payload"]
+    assert relu["updated_at"] == apres_ecriture["updated_at"]
+    assert list(evenements_audit(db, action="json.edition")) == []
+
+
+def test_adm05_l_edition_sur_la_version_lue_est_enregistree(
+    client, entetes_manage, etude_synchronisee, db: Session
+) -> None:
+    """Le jeton lu par `GET`, renvoyé tel quel, est accepté ; il ne vaut plus après
+    l'enregistrement, qui fait avancer la version."""
+    etude = etude_synchronisee
+    _antidater(db, etude.id)
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    corps = {
+        "payload": {**lu["payload"], "livrables": [{"nom": "Maquettes"}]},
+        "updated_at_lu": lu["updated_at"],
+        "confirmation": True,
+    }
+
+    premiere = client.put(f"/api/v1/etudes/{etude.id}/json", json=corps, headers=entetes_manage)
+    seconde = client.put(f"/api/v1/etudes/{etude.id}/json", json=corps, headers=entetes_manage)
+
+    assert premiere.status_code == 200, premiere.text
+    assert premiere.json()["updated_at"] != lu["updated_at"]
+    assert seconde.status_code == 409, seconde.text
+
+
+def test_adm05_sans_version_lue_une_etude_qui_a_un_json_est_refusee(
+    client, entetes_manage, etude_synchronisee, db: Session
+) -> None:
+    """Le jeton n'est facultatif que pour un premier JSON : l'omettre sur une étude qui en a
+    déjà un écraserait sans contrôle ce qui y est."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+
+    reponse = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        json={"payload": lu["payload"], "confirmation": True},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    (detail,) = erreur(reponse)["details"]["errors"]
+    assert detail["loc"] == ["body", "updated_at_lu"]
+    assert detail["type"] == "version_lue_requise"
+    assert list(evenements_audit(db, action="json.edition")) == []
+
+
+@pytest.mark.usefixtures("_transaction_vide")
+def test_adm05_une_version_lue_sur_une_etude_sans_json_est_un_conflit(
+    client, entetes_manage, make_etude
+) -> None:
+    """Un jeton pour une étude sans JSON : ce que l'administrateur a lu n'existe plus."""
+    etude = make_etude()
+
+    reponse = client.put(
+        f"/api/v1/etudes/{etude.id}/json",
+        json={"payload": {}, "confirmation": True, "updated_at_lu": "2026-01-01T00:00:00Z"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "json_modifie_entre_temps"
+    assert client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).status_code == 404

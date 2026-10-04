@@ -44,8 +44,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 
 from app.core.constants import SYNC_SOURCES
 
-#: Version de ce schéma. `SCHEMA_VERSION_COURANTE` (paquet) désigne la version *utilisée à
-#: l'écriture* ; les deux coïncident tant qu'il n'existe qu'une version relisible.
+#: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
+#: la reprend, le paquet ne connaissant qu'une version relisible.
 SCHEMA_VERSION: Final[int] = 2
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des

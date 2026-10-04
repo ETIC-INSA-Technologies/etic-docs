@@ -81,9 +81,11 @@ class TransactionHubSpotIn(BaseModel):
 class FraicheurOut(BaseModel):
     """Fraîcheur du JSON d'étude (MET-08) — affichée par la carte (HUB-04)."""
 
-    #: Horodatage de la dernière synchronisation ou édition.
+    #: Horodatage de la dernière synchronisation HubSpot. Une édition, une application de
+    #: phasage ou une confirmation de rétribution ne le font pas avancer (MET-08).
     sync_at: datetime
-    #: Provenance de la dernière écriture.
+    #: Provenance de la dernière synchronisation : `hubspot`, ou `admin` pour un JSON qui n'a
+    #: encore jamais été synchronisé.
     sync_source: SyncSource
     #: Âge en secondes au moment de la réponse.
     age_secondes: float
@@ -111,6 +113,9 @@ class EtudeJsonOut(BaseModel):
     schema_version: int
     payload: EtudeJsonV2
     fraicheur: FraicheurOut
+    #: Date de la dernière écriture, quelle qu'en soit la voie. C'est aussi le **jeton de
+    #: version** que l'édition renvoie dans `updated_at_lu` : à recopier tel quel, sans
+    #: reformatage (les microsecondes comptent).
     updated_at: datetime
 
 
@@ -125,11 +130,21 @@ class EtudeJsonIn(BaseModel):
 
     Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06), et
     l'identité de l'étude est réécrite par le serveur (MET-13).
+
+    `updated_at_lu` est le **verrou optimiste** de l'édition : le `updated_at` de
+    `GET /etudes/{id}/json` sur lequel la saisie a été faite, renvoyé tel quel. Si le JSON a été
+    écrit depuis (resynchronisation, application d'un phasage, confirmation de rétribution,
+    autre édition), la réponse est `409 conflict` avec `details.raison` à
+    `json_modifie_entre_temps`, et rien n'est écrit : l'enregistrement remplace tout le payload,
+    il effacerait sinon ce qui vient d'être écrit. `null` (ou absent) n'est admis que pour une
+    étude qui n'a pas encore de JSON ; dès qu'elle en a un, il est refusé en `422` sur le champ
+    `updated_at_lu` (type `version_lue_requise`).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     payload: dict[str, Any]
+    updated_at_lu: datetime | None = None
 
 
 class EtudeJsonEditionIn(EtudeJsonIn):
