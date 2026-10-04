@@ -70,7 +70,9 @@ la confirmation (MET-17).
 | `integrations/ia/` — abstraction fournisseur d'IA (INT-08, INT-09) | **Réelle + testée** — `claude.py` (SDK Anthropic, sortie structurée) et `factice.py`, le double sans réseau sur lequel tourne la suite |
 | `services/phasage_resultat.py` — rapprochement, blocs, écarts (PHA-04, PHA-06) | **Réel + testé** — module **pur** : ni base, ni appel sortant ; c'est lui qui décide ce qui est un écart et ce qui ne l'est pas. La **règle de rapprochement des noms** (forme normalisée : sans accent, sans casse, sans ponctuation de liaison) reste à confronter à de **vrais phasages** en recette : les tests l'exercent sur des noms écrits pour elle |
 | `services/analyse_phasage.py` — machine à états de l'analyse (§5.6) | **Réel + testé** — dépôt (PHA-01), tâche de fond (PHA-02/03), cohérence bloquante (PHA-04), sortie de l'attente (PHA-05), application (PHA-06), traçabilité (PHA-07) |
-| `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton signé, à usage unique tranché par la base, rattaché à une étude et à un membre |
+| `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton à usage unique tranché par la base, rattaché à une étude et à un membre, porté par le **fragment** de l'URL (jamais journalisé) |
+| `auth/jeton_usage_unique.py` — mécanique commune des liens de liage et de dépôt | **Réel + testé** — aléa de 256 bits, seule son empreinte en base (comme les codes SSO d'ETIC Members), réclamation par `UPDATE` conditionnel, purge à chaque écriture |
+| `auth/origine.py` — anti-CSRF des écritures par cookie | **Réel + testé** — `ControleOrigineMiddleware` : une méthode non sûre qui porte le cookie de session exige `Sec-Fetch-Site: same-origin` ou un `Origin` admis, sinon `403 forbidden` (`raison: origine_non_admise`) ; carte et page de dépôt exemptées |
 | `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template lu et ses balises relevées, refus à données manquantes (GEN-04), refus des factures et du phasage technique (§3.3, §5.3), copie, remplissage et référencement (GEN-03), refus d'une balise relevée et restée en clair, export PDF (GEN-05), régénération et corbeille (GEN-06, brouillon remplacé par un `UPDATE` conditionnel sur son statut), rétribution (GEN-08), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
 | Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, écrans couverts par des tests d'écran : phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Plus aucune route de carte n'est servie sans écran : `tests/test_contrat_carte.py` exige désormais qu'une route de carte servie soit appelée, et qu'un champ servi soit lu |
 
@@ -193,7 +195,8 @@ Variables (toutes documentées dans `.env.example`) :
 | `LOG_LEVEL` | niveau des logs structurés (NFR-08) |
 | `DATABASE_URL` | `postgresql+psycopg://…` — base `eticdocs`, rôle **applicatif** `eticdocs_app` (`DATABASE.md` §9) |
 | `DATABASE_URL_OWNER` | idem avec le rôle **propriétaire** `eticdocs_owner` — réservé aux migrations Alembic (DDL). Absente en exécution normale : `alembic/env.py` retombe alors sur `DATABASE_URL`. Cette séparation est ce qui garantit **au niveau base** que l'application ne peut ni modifier ni supprimer une entrée d'audit (NFR-04) |
-| `SESSION_SECRET` | signature du cookie de session de l'admin |
+| `SESSION_SECRET` | signature du cookie de session de l'admin — son seul usage |
+| `ENCRYPTION_KEY` | chiffrement au repos (jetons de session, clé API du fournisseur d'IA) : 32 octets en hexadécimal (`openssl rand -hex 32`), validés comme `parse_key` d'ETIC Members, **exigés hors dev**, **distincts** de `SESSION_SECRET` (démarrage refusé sinon). Aucune lecture d'une ancienne clé : la changer ferme les sessions et impose de ressaisir la clé Claude |
 | `ADMIN_BASE_URL` | `https://docs.etic-insa.com` — base des liens profonds (HUB-05) |
 | `CORS_ORIGINS` | origines autorisées du front admin (CSV) |
 | `ETIC_MEMBERS_API` | `https://auth.etic-insa.com` |
@@ -276,7 +279,11 @@ glissante de 60 s), même lecture de l'IP (`scope["client"]`, déjà réécrit p
 toute authentification, et son 429 porte `X-Request-ID` et les en-têtes CORS. Plafonds
 (`REGLES_DEBIT`, par IP / global, par minute) : `/api/v1/auth/login` 30 / 300 (anonyme, démarre
 un SSO) ; `/api/v1/carte/*` 60 / 120, **un seul compteur** pour toutes les routes de carte ;
-`/api/v1/incoherences/verifier` 5 / 10 (relit dans HubSpot la transaction de chaque étude). La
+`/api/v1/incoherences/verifier` 5 / 10 (relit dans HubSpot la transaction de chaque étude) ;
+`/api/v1/phasage/depot` 10 / 300 — la seule route anonyme qui reçoive un fichier : le plafond par
+IP borne une source (l'IP y est celle du navigateur), le global, propre à la route et large, ne
+protège que le serveur — serré, quelques IP sans jeton suffisaient à rendre `429` à tous les
+dépôts légitimes. La
 carte est limitée par IP et non par `hubspot_user_id` : l'identifiant n'est pas vérifié à ce
 stade, et l'IP vue est celle de la sortie de `hubspot.fetch`, partagée par tous les
 utilisateurs — le plafond par IP y est de fait un plafond de trafic de la carte, aligné sur le
@@ -412,10 +419,12 @@ Session, en deux étages (`auth/session.py`) :
   horodatage, `redirect_uri`, chemin de retour, liage en cours) et une **clé opaque** de 256 bits.
 - **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jeton d'accès et jeton de
   rafraîchissement ETIC Members, **chiffrés au repos** (AES-256-GCM, clé dérivée de
-  `SESSION_SECRET` par HKDF, liée à la ligne) — primitive partagée, `core/chiffrement.py`, avec
+  `ENCRYPTION_KEY` par HKDF, liée à la ligne) — primitive partagée, `core/chiffrement.py`, avec
   les secrets d'intégration des paramètres (`DATABASE.md` §4.8, NFR-02), chaque usage ayant son
   **contexte HKDF** : la même clé d'infrastructure ne chiffre jamais deux choses avec la même
-  clé dérivée. Plus l'empreinte SHA-256 de la clé du cookie et les échéances.
+  clé dérivée. `ENCRYPTION_KEY` est **dédiée** au chiffrement, comme la clé de sauvegarde
+  d'ETIC Members : `SESSION_SECRET` ne fait que signer, et chacun des deux tourne sans casser
+  l'autre. Une session devenue indéchiffrable (clé changée) est supprimée : on se reconnecte. Plus l'empreinte SHA-256 de la clé du cookie et les échéances.
   Clé neuve à chaque connexion ; sessions échues purgées à chaque ouverture ; durée absolue 12 h,
   jamais prolongée. Le secret d'application ne quitte jamais le backend.
 
@@ -599,8 +608,11 @@ n'écrit rien.
 > lecture suivie d'une écriture : la même requête présentée deux fois reçoit `401` au second
 > passage, sans effet, quel que soit le worker. Les lectures gardent `get_principal_carte` et
 > n'écrivent rien — rejouer une lecture ne produit rien de plus qu'elle-même. La rétention
-> s'arrête à l'horodatage signé plus la tolérance, au-delà de quoi l'horodatage rejette déjà la
-> requête ; la purge se fait à l'écriture suivante sur la table, sans tâche planifiée. Un contrôle
+> s'arrête à l'horodatage signé plus **deux** tolérances (`RETENTION_EMPREINTE_SECONDES`) : la
+> signature est vérifiée avant la garde (liaison, droits auprès d'ETIC Members), l'empreinte
+> consignée après — avec une seule tolérance, une requête rejouée en bord de fenêtre trouvait
+> l'empreinte d'origine déjà purgée au moment de la consigner. La purge se fait à l'écriture
+> suivante sur la table, sans tâche planifiée. Un contrôle
 > structurel vérifie qu'aucune écriture de la carte n'y échappe
 > (`tests/test_auth_carte_signature.py`).
 
@@ -609,11 +621,12 @@ n'écrit rien.
 > signée, relayée par les serveurs de HubSpot et donc **sans cookie** ; le membre ETIC Members
 > n'existe que dans la session ouverte par le SSO, dans le navigateur. Aucune requête ne porte
 > les deux, et faire dépendre le liage d'un cookie sur une requête signée donne un `401` par
-> construction. Le pont est un jeton signé, court (5 min), émis par la garde de la carte quand
+> construction. Le pont est un jeton à usage unique, court (5 min), émis par la garde de la carte quand
 > une requête signée arrive sans liaison, et joint à son refus `account_link_required`
 > (`details.url_liage`) — donc sur une requête **dont la signature a déjà fixé l'identité
 > HubSpot**. Cette identité, e-mail HubSpot compris, est enregistrée dans une ligne
-> `jetons_liage` (`DATABASE.md` §4.11) ; le jeton ne porte qu'un nonce de 128 bits. Le parcours
+> `jetons_liage` (`DATABASE.md` §4.11) ; le jeton n'est qu'un aléa de 256 bits, dont seule
+> l'empreinte est en base (`auth/jeton_usage_unique.py`, partagé avec le lien de dépôt). Le parcours
 > (`auth/liage_carte.py`, orchestré par `services/liaisons_compte.py`) :
 >
 > 1. `/auth/login?liage=…` vérifie le jeton et **réclame** sa ligne par un `UPDATE`
@@ -756,12 +769,15 @@ Un routeur par feature, avec son `prefix`/`tags`.
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
 Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413 ;
-1 Mo, 25 Mo sur les seuls `POST /api/v1/documents`, `POST /api/v1/phasage` et
-`POST /api/v1/phasage/depot` — un phasage technique dépasse couramment le mégaoctet, ce qui
-est précisément pourquoi il ne passe pas par `hubspot.fetch()`, §4.5 ; les deux routes de dépôt
-ont donc un chemin **statique**, l'étude voyageant dans le formulaire, ces plafonds étant
-indexés par `(méthode, chemin)` exact), limitation de débit (429, §3.3),
-`CorrelationIdMiddleware`,
+1 Mo, et sur les seules routes de fichier `ROUTES_IMPORT` la taille du fichier admis plus 1 Mo
+d'enveloppe multipart : 25 Mo pour `POST /api/v1/documents`, les 20 Mo de PHA-01 pour
+`POST /api/v1/phasage` et `POST /api/v1/phasage/depot` — un phasage technique dépasse couramment
+le mégaoctet, ce qui est précisément pourquoi il ne passe pas par `hubspot.fetch()`, §4.5 ; les
+deux routes de dépôt ont donc un chemin **statique**, l'étude voyageant dans le formulaire ou le
+jeton, ces plafonds étant indexés par `(méthode, chemin)` exact), limitation de débit (429,
+§3.3), contrôle d'origine des écritures par cookie (403, `auth/origine.py` — `SameSite=Lax`
+laisse partir le cookie depuis tout sous-domaine d'`etic-insa.com`, et un multipart n'a pas de
+preflight), `CorrelationIdMiddleware`,
 `SessionMiddleware`, CORS **restreint** aux origines du front, en-têtes de sécurité
 (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, CSP). HSTS est posé par l'application : le Traefik de Dokploy

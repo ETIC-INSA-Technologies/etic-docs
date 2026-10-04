@@ -101,7 +101,7 @@ def verifier_signature_v3(
     horodatage_ms = horodatage_en_ms(horodatage)
 
     ecart_ms = abs(int(time.time() * 1000) - horodatage_ms)
-    if ecart_ms > tolerance_secondes * 1000:
+    if ecart_ms >= tolerance_secondes * 1000:
         # Écart symétrique : un horodatage « dans le futur » est tout aussi suspect qu'un
         # horodatage périmé, et la tolérance de 5 min absorbe la dérive d'horloge normale.
         raise unauthenticated(
@@ -241,16 +241,27 @@ async def verifier_requete_carte(request: Request) -> None:
 # rejouée ne produisant rien de plus qu'elle-même.
 
 
+#: Rétention d'une empreinte : **deux** fois la tolérance de la signature après l'horodatage
+#: signé. Une seule fois ne suffirait pas : la consignation suit toute la garde de la carte
+#: (liaison en base, droits auprès d'ETIC Members, cache froid compris) et s'exécute donc
+#: *après* la vérification de signature. Une requête rejouée à `horodatage + tolérance - ε`
+#: passerait la signature, puis trouverait l'empreinte d'origine purgée au moment de la
+#: consigner. La seconde tolérance couvre toute durée de garde réaliste.
+RETENTION_EMPREINTE_SECONDES: Final = 2 * TOLERANCE_SECONDES
+
+
 def _echeance(horodatage_ms: int) -> datetime:
     """Instant au-delà duquel l'empreinte ne protège plus de rien.
 
-    C'est l'horodatage **signé** plus la tolérance : passé ce point, la vérification de
-    signature rejette la requête sur son seul horodatage, et garder l'empreinte n'ajouterait
-    rien. L'horodatage signé, et non l'heure courante : une requête signée « en avance » dans
+    L'horodatage **signé**, et non l'heure courante : une requête signée « en avance » dans
     la tolérance reste valable jusqu'à `horodatage + tolérance`, soit plus tard que
     `maintenant + tolérance` — une rétention calée sur l'horloge locale rouvrirait cet écart.
+    Plus la marge de `RETENTION_EMPREINTE_SECONDES` : la signature est vérifiée avant la
+    garde, l'empreinte consignée après.
     """
-    return datetime.fromtimestamp(horodatage_ms / 1000, UTC) + timedelta(seconds=TOLERANCE_SECONDES)
+    return datetime.fromtimestamp(horodatage_ms / 1000, UTC) + timedelta(
+        seconds=RETENTION_EMPREINTE_SECONDES
+    )
 
 
 def purger_empreintes_echues(db: Session, maintenant: datetime | None = None) -> None:

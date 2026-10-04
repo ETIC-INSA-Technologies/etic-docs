@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.chiffrement import apercu
+from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models import Parametre
@@ -228,13 +229,13 @@ def test_nfr02_la_cle_api_n_est_jamais_restituee_en_clair(
     liste = client.get("/api/v1/parametres", headers=entetes_manage)
     servi = [ligne for ligne in liste.json() if ligne["cle"] == parametres.CLE_IA_CLE_API]
     assert [ecriture.json()["valeur"]] == [ligne["valeur"] for ligne in servi]
-    assert ecriture.json()["valeur"] == {"secret": True, "apercu": "sk-ant…"}
+    assert ecriture.json()["valeur"] == {"secret": True, "apercu": "sk-ant…", "lisible": True}
     assert _CLE_API not in ecriture.text
     assert _CLE_API not in liste.text
     # Ni en clair en base, ni lisible : la colonne ne porte qu'un chiffré (NFR-02).
     assert not base_contient(_CLE_API)
     stocke = parametres.valeur(db, parametres.CLE_IA_CLE_API)
-    assert set(stocke) == {"chiffre", "apercu"}
+    assert set(stocke) == {"chiffre", "apercu", "cle"}
     assert stocke["chiffre"].startswith("v1.")
 
 
@@ -345,6 +346,22 @@ def test_int09_une_cle_api_illisible_est_refusee_comme_une_cle_absente(
 
     assert refus.value.http_status == 404
     assert "administrateur" in refus.value.message
+
+
+def test_nfr02_une_cle_api_chiffree_avec_une_autre_cle_est_a_ressaisir(
+    client, entetes_manage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit S4 : `ENCRYPTION_KEY` changée, la clé enregistrée ne se déchiffre plus. La page
+    Paramètres la montre à ressaisir — ni 500, ni « enregistrée » trompeur."""
+    _enregistrer_cle_api(client, entetes_manage)
+
+    monkeypatch.setenv("ENCRYPTION_KEY", "ab" * 32)
+    get_settings.cache_clear()
+    liste = client.get("/api/v1/parametres", headers=entetes_manage)
+
+    assert liste.status_code == 200, liste.text
+    [servi] = [ligne for ligne in liste.json() if ligne["cle"] == parametres.CLE_IA_CLE_API]
+    assert servi["valeur"] == {"secret": True, "apercu": "sk-ant…", "lisible": False}
 
 
 # --- Modèle du fournisseur d'IA (ADM-04, INT-09) --------------------------------------------

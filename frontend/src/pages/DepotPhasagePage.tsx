@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError, CODE_RESEAU } from "../api/client";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
@@ -22,6 +22,12 @@ import { refusPhasageLocal } from "../lib/phasage";
  * qu'elle vient d'ouvrir, et le titulaire du lien n'est pas forcément un
  * administrateur.
  *
+ * Le jeton voyage dans le FRAGMENT de l'URL (`/phasage/depot#jeton=…`) : un
+ * fragment n'est jamais envoyé au serveur, il n'entre donc dans aucun journal
+ * d'accès. La page le lit une fois, puis le retire de l'adresse (remplacement
+ * de l'entrée d'historique) : ni l'historique ni une copie de la barre
+ * d'adresse ne le gardent.
+ *
  * Le jeton est **consommé dès qu'il est présenté**. Un dépôt refusé ensuite ne
  * le rend pas : d'où la distinction, tenue partout dans cet écran, entre un
  * refus PRONONCÉ ICI (le lien reste utilisable) et un refus venu du serveur (le
@@ -29,8 +35,14 @@ import { refusPhasageLocal } from "../lib/phasage";
  * source de confusion possible de ce parcours.
  */
 export function DepotPhasagePage() {
-  const [params] = useSearchParams();
-  const jeton = params.get("jeton") ?? "";
+  const { hash, pathname, search } = useLocation();
+  const navigate = useNavigate();
+  // Lu au premier rendu seulement : une fois retiré de l'adresse, il vit ici.
+  const [jeton] = useState(() => jetonDuFragment(hash));
+
+  useEffect(() => {
+    if (hash !== "") navigate({ pathname, search, hash: "" }, { replace: true });
+  }, [hash, pathname, search, navigate]);
 
   return (
     <main className="mx-auto min-h-screen max-w-2xl px-4 py-10">
@@ -42,6 +54,11 @@ export function DepotPhasagePage() {
       {jeton === "" ? <LienIncomplet /> : <Formulaire jeton={jeton} />}
     </main>
   );
+}
+
+/** Jeton porté par le fragment `#jeton=…`, ou chaîne vide. */
+function jetonDuFragment(hash: string): string {
+  return new URLSearchParams(hash.replace(/^#/, "")).get("jeton") ?? "";
 }
 
 /** Page atteinte sans jeton : aucune requête n'est tentée — il n'y a rien à
@@ -160,7 +177,7 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
   jeton_depot_invalide: {
     titre: "Lien non valide",
     conduite:
-      "Ce lien n'a pas pu être vérifié : il a probablement été tronqué ou modifié en le recopiant. Rouvrez le dépôt depuis la carte de la transaction.",
+      "Ce lien n'est pas reconnu : il a expiré depuis longtemps, ou il a été modifié en le recopiant. Rouvrez le dépôt depuis la carte de la transaction.",
   },
   jeton_depot_illisible: {
     titre: "Lien illisible",

@@ -122,27 +122,27 @@ def test_aucun_jeton_dans_le_cookie_ni_en_clair_en_base(client, route_token) -> 
     assert ligne.cle_hash not in contenu  # seule l'empreinte est en base
 
 
-#: Jeton chiffré par la version précédente du code, avec le secret de la suite de tests
-#: (`tests/__init__.py`) et lié à une empreinte connue. **Ne pas régénérer** : c'est
-#: précisément la valeur figée qui prouve que les sessions déjà en base restent lisibles.
-_JETON_CHIFFRE_DE_REFERENCE = "v1.0Eh0KlLL_0LA5fDokD9y11pqfjqEphN-w7xn7q0kdnfJpBC659Tyc9Vv8YzPWg=="
-_EMPREINTE_DE_REFERENCE = "empreinte-de-reference"
+def test_les_jetons_sont_chiffres_par_encryption_key_et_non_par_session_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NFR-02 (audit S4) : la clé de chiffrement au repos est dédiée, comme chez ETIC Members.
 
-
-def test_un_jeton_chiffre_avant_le_partage_de_la_primitive_reste_lisible() -> None:
-    """Le chiffrement est passé dans `core/chiffrement.py`, partagé avec les secrets des
-    paramètres (NFR-02) : contexte HKDF, préfixe et données authentifiées ne bougent pas.
-
-    Une session déjà ouverte survit donc au déploiement ; sinon, tous les administrateurs
-    connectés seraient déconnectés — et leurs lignes supprimées comme indéchiffrables.
+    Faire tourner `SESSION_SECRET` ne rend aucune session illisible ; changer `ENCRYPTION_KEY`,
+    si — sans lecture de l'ancienne clé : on se reconnecte. Chaque chiffré reste lié à son
+    empreinte : recopié dans la ligne d'une autre session, il ne vaut rien.
     """
-    clair = session_satellite._dechiffrer(
-        _JETON_CHIFFRE_DE_REFERENCE, lie_a=_EMPREINTE_DE_REFERENCE
+    chiffre = session_satellite._CHIFFREUR.chiffrer("jeton-de-reference", lie_a="empreinte")
+    assert session_satellite._CHIFFREUR.dechiffrer(chiffre, lie_a="autre") is None
+
+    monkeypatch.setenv("SESSION_SECRET", "un-tout-autre-secret-de-signature-0421")
+    get_settings.cache_clear()
+    assert session_satellite._CHIFFREUR.dechiffrer(chiffre, lie_a="empreinte") == (
+        "jeton-de-reference"
     )
 
-    assert clair == "jeton-de-reference"
-    # Lié à son empreinte : recopié dans la ligne d'une autre session, il ne vaut rien.
-    assert session_satellite._dechiffrer(_JETON_CHIFFRE_DE_REFERENCE, lie_a="autre") is None
+    monkeypatch.setenv("ENCRYPTION_KEY", "ab" * 32)
+    get_settings.cache_clear()
+    assert session_satellite._CHIFFREUR.dechiffrer(chiffre, lie_a="empreinte") is None
 
 
 def test_session_ouverte_resout_le_principal(client, route_token, route_introspect) -> None:

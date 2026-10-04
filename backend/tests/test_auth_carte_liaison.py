@@ -14,7 +14,7 @@ import importlib
 import json
 import logging
 import re
-import time
+from datetime import timedelta
 from urllib.parse import quote
 
 import httpx
@@ -23,7 +23,7 @@ import respx
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.auth import liage_carte
+from app.auth import jeton_usage_unique, liage_carte
 from app.auth.etic_members import CHEMIN_ME, CHEMIN_REVOKE
 from app.auth.liaison import resoudre_liaison
 from app.core.constants import PERMISSION_READ
@@ -606,9 +606,8 @@ def test_auth05_jeton_de_liage_valable_cinq_minutes(
 ) -> None:
     """AUTH-05 : au-delà de cinq minutes, le lien de liage est refusé à l'ouverture."""
     url_liage = demarrer_liage(user_id="HS-SSO")
-    plus_tard = time.time() + 5 * 60 + 1
-    # `itsdangerous` lit l'horloge par `time.time()` : c'est elle qu'on avance.
-    monkeypatch.setattr(time, "time", lambda: plus_tard)
+    plus_tard = jeton_usage_unique.instant() + timedelta(seconds=5 * 60 + 1)
+    monkeypatch.setattr(jeton_usage_unique, "instant", lambda: plus_tard)
 
     reponse = client.get(url_liage.replace("https://docs.test", ""), follow_redirects=False)
 
@@ -774,11 +773,20 @@ def test_auth05_liage_exige_la_signature(client, entetes_manage, db: Session) ->
     assert _lignes_jetons_liage(db) == []
 
 
-@pytest.mark.parametrize("jeton", ["jeton-forge", ""])
-def test_auth05_jeton_de_liage_forge_refuse(client, jeton: str) -> None:
+@pytest.mark.parametrize(
+    ("jeton", "raison"),
+    [
+        ("jeton-forge", "jeton_liage_illisible"),
+        ("A" * 43, "jeton_liage_invalide"),
+        ("", None),
+    ],
+)
+def test_auth05_jeton_de_liage_forge_refuse(client, jeton: str, raison: str | None) -> None:
     """AUTH-05 : un jeton fabriqué dans la barre d'adresse ne dépose aucune identité.
 
-    Un jeton vide n'est pas un jeton : c'est une connexion admin ordinaire, qui redirige.
+    De forme inattendue, il est refusé sans consulter la base ; bien formé mais inconnu, il ne
+    désigne aucune ligne. Un jeton vide n'est pas un jeton : c'est une connexion admin
+    ordinaire, qui redirige.
     """
     reponse = client.get(
         "/api/v1/auth/login", params={"liage": jeton} if jeton else {}, follow_redirects=False
@@ -786,7 +794,7 @@ def test_auth05_jeton_de_liage_forge_refuse(client, jeton: str) -> None:
 
     if jeton:
         assert reponse.status_code == 400
-        assert erreur(reponse)["details"]["raison"] == "jeton_liage_invalide"
+        assert erreur(reponse)["details"]["raison"] == raison
     else:
         assert reponse.status_code == 302
 
@@ -840,9 +848,10 @@ def test_auth05_page_de_confirmation_affiche_l_email_hubspot(
     assert "83871199" in page.text
     for forme in (EMAIL_HUBSPOT, quote(EMAIL_HUBSPOT, safe="")):
         assert forme not in url_liage
-    # Le jeton est signé, pas chiffré : son contenu se lit. Il ne porte qu'un nonce.
+    # Le jeton est un aléa brut : il ne porte rien de l'identité qu'il désigne.
     jeton = httpx.URL(url_liage).params["liage"]
-    assert set(liage_carte._serialiseur().loads(jeton)) == {"nonce"}
+    assert len(jeton) == 43
+    assert "83871199" not in jeton
     lisible = _cookies_decodes(client)
     assert EMAIL_HUBSPOT not in lisible
     assert "83871199" not in lisible
@@ -894,8 +903,8 @@ def test_auth05_email_hubspot_efface_a_l_echeance(
     _derouler_sso(client, url_liage, membre_id=MEMBRE_ID, route_token=route_token)
     assert base_contient(EMAIL_HUBSPOT)
 
-    plus_tard = time.time() + 10 * 60 + 1
-    monkeypatch.setattr(time, "time", lambda: plus_tard)
+    plus_tard = jeton_usage_unique.instant() + timedelta(seconds=10 * 60 + 1)
+    monkeypatch.setattr(jeton_usage_unique, "instant", lambda: plus_tard)
     demarrer_liage(user_id="11111111")
 
     assert not base_contient(EMAIL_HUBSPOT)
@@ -944,16 +953,15 @@ def test_auth05_reclamation_unique_entre_deux_sessions_de_base(db: Session) -> N
     aboutir qu'une. La seconde avait pourtant lu la ligne encore libre : c'est l'`UPDATE`
     conditionnel qui tranche, pas une vérification préalable en Python."""
     jeton = liage_carte.emettre_jeton("83871199", EMAIL_HUBSPOT)
-    nonce = liage_carte._serialiseur().loads(jeton)["nonce"]
 
     with SessionLocal() as premiere, SessionLocal() as seconde:
         vue_par_la_seconde = seconde.scalar(select(JetonLiage))
         assert vue_par_la_seconde is not None
         assert vue_par_la_seconde.consomme_at is None
 
-        gagnant = liage_carte.reclamer(premiere, nonce)
+        gagnant = liage_carte.JETONS.reclamer(premiere, jeton, JetonLiage.id)
         premiere.commit()
-        perdant = liage_carte.reclamer(seconde, nonce)
+        perdant = liage_carte.JETONS.reclamer(seconde, jeton, JetonLiage.id)
         seconde.commit()
 
     assert gagnant is not None

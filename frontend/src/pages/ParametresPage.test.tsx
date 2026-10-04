@@ -433,6 +433,18 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
 
+  it("montre une clé chiffrée avec une autre clé serveur comme à ressaisir", async () => {
+    simulerReglages([
+      { ...CLE_API, valeur: { secret: true, apercu: "sk-ant…", lisible: false } },
+      MODELE,
+    ]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    expect(await screen.findByText("Clé à ressaisir")).toBeDefined();
+    expect(screen.queryByText("Clé enregistrée")).toBeNull();
+    expect(screen.getByLabelText("Remplacer la clé API")).toBeDefined();
+  });
+
   it("envoie la clé saisie comme une chaîne, puis vide le champ", async () => {
     const { ecritures } = simulerReglages([CLE_API, MODELE]);
     rendrePage(<ParametresPage />, "/parametres");

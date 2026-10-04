@@ -21,6 +21,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import api_v1
+from app.auth.origine import ControleOrigineMiddleware, origine_de
 from app.auth.session import DUREE_SESSION_SECONDES, secret_session
 from app.core.config import check_startup_configuration, get_settings
 from app.core.errors import (
@@ -51,24 +52,30 @@ NOM_COOKIE_SESSION: Final[str] = "eticdocs_session"
 
 # Plafonds de taille du corps de requete (413). Le cas general est du JSON d'administration
 # (JSON d'etude, parametres, balises) : quelques Ko, 1 Mo laisse deux ordres de grandeur de marge.
-# Seul l'import manuel de documents (ADM-02) recoit davantage — les PDF de conventions et de
-# factures d'ETIC restent tres en deca de 25 Mo. Un plafond genereux partout ne serait pas un
-# plafond : n'importe quelle route JSON accepterait alors 25 Mo a parser en memoire.
+# Seules les routes qui recoivent un fichier recoivent davantage, chacune a la mesure du fichier
+# qu'elle admet. Un plafond genereux partout ne serait pas un plafond : n'importe quelle route
+# JSON accepterait alors 25 Mo a parser en memoire.
 TAILLE_MAX_CORPS_OCTETS: Final[int] = 1024 * 1024
+#: Import manuel de documents (ADM-02) : les PDF de conventions et de factures d'ETIC restent
+#: tres en deca de 25 Mo.
 TAILLE_MAX_IMPORT_OCTETS: Final[int] = 25 * 1024 * 1024
-#: Routes `(methode, chemin)` autorisees au plafond d'import. Chemin exact : `redirect_slashes`
-#: renvoie la variante avec slash final sur celle-ci, sans en lire le corps.
-# Le depot d'un phasage technique (PHA-01) y figure aussi : un phasage depasse couramment
-# 1 Mo, ce qui est precisement pourquoi il ne passe pas par `hubspot.fetch()` (cahier §4.5).
-# Les deux routes de depot ont un chemin **statique**, l'etude voyageant dans le formulaire :
-# un chemin parametre ne serait jamais reconnu ici et retomberait au plafond du JSON.
-ROUTES_IMPORT: Final[frozenset[tuple[str, str]]] = frozenset(
-    {
-        ("POST", "/api/v1/documents"),
-        ("POST", "/api/v1/phasage"),
-        ("POST", "/api/v1/phasage/depot"),
-    }
-)
+#: Marge du corps multipart au-dela du fichier : bornes, en-tetes de parties, champs du
+#: formulaire. Quelques Ko en pratique ; 1 Mo ne laisse aucun doute.
+MARGE_MULTIPART_OCTETS: Final[int] = 1024 * 1024
+#: Routes `(methode, chemin)` qui recoivent un fichier, et la taille du **fichier** admis. Le
+#: corps est plafonne a cette taille plus `MARGE_MULTIPART_OCTETS` ; le message, lui, annonce
+#: celle du fichier. Chemin exact : `redirect_slashes` renvoie la variante avec slash final sur
+#: celle-ci, sans en lire le corps.
+# Le depot d'un phasage technique (PHA-01) est plafonne a 20 Mo par le service : son corps l'est
+# a la meme mesure, et non au plafond d'import — la route anonyme de la page de depot n'a pas a
+# offrir 5 Mo de plus a un inconnu. Les deux routes de depot ont un chemin **statique**,
+# l'etude voyageant dans le formulaire (ou dans le jeton) : un chemin parametre ne serait
+# jamais reconnu ici et retomberait au plafond du JSON.
+ROUTES_IMPORT: Final[dict[tuple[str, str], int]] = {
+    ("POST", "/api/v1/documents"): TAILLE_MAX_IMPORT_OCTETS,
+    ("POST", "/api/v1/phasage"): analyse_phasage.TAILLE_MAX_PHASAGE_OCTETS,
+    ("POST", "/api/v1/phasage/depot"): analyse_phasage.TAILLE_MAX_PHASAGE_OCTETS,
+}
 
 # HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie pas cet en-tete (constate en
 # production). Pose sans condition : un navigateur l'ignore sur une reponse HTTP, donc sans effet
@@ -90,7 +97,8 @@ Backend d'**ETIC Docs** — centralisation des documents d'etudes de la Junior-E
 class LimiteTailleCorpsMiddleware:
     """Refuse les corps de requete au-dela du plafond de la route (413).
 
-    `TAILLE_MAX_CORPS_OCTETS` partout, `TAILLE_MAX_IMPORT_OCTETS` sur les seules `ROUTES_IMPORT`.
+    `TAILLE_MAX_CORPS_OCTETS` partout ; sur les `ROUTES_IMPORT`, la taille du fichier admis
+    plus la marge du multipart.
 
     Deux niveaux :
 
@@ -112,15 +120,19 @@ class LimiteTailleCorpsMiddleware:
             return
 
         route = (scope.get("method", ""), scope.get("path", ""))
-        taille_max = TAILLE_MAX_IMPORT_OCTETS if route in ROUTES_IMPORT else TAILLE_MAX_CORPS_OCTETS
+        taille_fichier = ROUTES_IMPORT.get(route)
+        if taille_fichier is None:
+            taille_max, taille_annoncee = TAILLE_MAX_CORPS_OCTETS, TAILLE_MAX_CORPS_OCTETS
+        else:
+            taille_max, taille_annoncee = taille_fichier + MARGE_MULTIPART_OCTETS, taille_fichier
 
         annoncee = Headers(scope=scope).get("content-length")
         if annoncee is not None and annoncee.isdigit() and int(annoncee) > taille_max:
             reponse = reponse_erreur(
                 CODE_PAYLOAD_TOO_LARGE,
-                self._message(taille_max),
+                self._message(taille_annoncee),
                 413,
-                {"taille_max_octets": taille_max},
+                {"taille_max_octets": taille_annoncee},
             )
             await reponse(scope, receive, send)
             return
@@ -135,9 +147,9 @@ class LimiteTailleCorpsMiddleware:
                 if recu > taille_max:
                     raise AppError(
                         CODE_PAYLOAD_TOO_LARGE,
-                        self._message(taille_max),
+                        self._message(taille_annoncee),
                         413,
-                        {"taille_max_octets": taille_max},
+                        {"taille_max_octets": taille_annoncee},
                     )
             return message
 
@@ -274,8 +286,8 @@ def create_app() -> FastAPI:
 
     # Middlewares — `add_middleware` empile en tete : le DERNIER ajoute est le PLUS EXTERNE.
     # L'ordre ci-dessous produit donc, de l'exterieur vers l'interieur (§7) :
-    #   en-tetes de securite > CORS > session > correlation > limiteur de debit > limite de taille
-    #   > filet > routeur.
+    #   en-tetes de securite > CORS > session > correlation > controle d'origine > limiteur de
+    #   debit > limite de taille > filet > routeur.
     #
     # La limite de taille est la plus interne des cinq de §7 a dessein : la reponse 413 traverse
     # ainsi CORS et recoit ses en-tetes, sans quoi le navigateur afficherait une erreur reseau
@@ -289,6 +301,13 @@ def create_app() -> FastAPI:
     # Limiteur de debit (`core/limitation_debit.py`) : juste a l'interieur de la correlation, pour
     # que le 429 porte son `X-Request-ID` et traverse CORS comme le 413 ci-dessus.
     app.add_middleware(LimitationDebitMiddleware)
+    # Anti-CSRF des ecritures par cookie (`auth/origine.py`) : juste a l'interieur de la
+    # correlation, pour que son 403 porte un `X-Request-ID` et traverse CORS.
+    app.add_middleware(
+        ControleOrigineMiddleware,
+        nom_cookie=NOM_COOKIE_SESSION,
+        origines=[*settings.origines_cors, origine_de(settings.ADMIN_BASE_URL)],
+    )
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         SessionMiddleware,

@@ -24,15 +24,15 @@ class JetonDepot(CreatedAtMixin, Base):
 
     Ligne créée par une requête **signée** de la carte (AUTH-03) d'un utilisateur
     `eticdocs.write` ; c'est la signature, puis la liaison de compte, qui fixent `membre_id`.
-    Le jeton, lui, ne porte qu'un nonce scellé (`itsdangerous`) : une valeur forgée dans la
-    barre d'adresse est rejetée sans interroger la base.
+    Le lien, lui, ne porte qu'un aléa de 256 bits (`auth/jeton_usage_unique.py`), dont seule
+    l'empreinte est ici.
 
     **Usage unique garanti par la base** : le dépôt réclame la ligne par un `UPDATE … WHERE
     consomme_at IS NULL AND expire_at > now` conditionnel, qu'une seule transaction voit
     aboutir, quel que soit le nombre de workers, et qu'un redémarrage n'oublie pas.
 
-    **Rattaché à l'étude** : un lien présenté pour une autre étude ne désigne pas cette ligne
-    et n'ouvre rien. Les lignes échues sont purgées à la première écriture suivante sur la
+    **Rattaché à l'étude** : c'est la ligne qui fixe l'étude, la page de dépôt n'en désigne
+    aucune. Les lignes échues sont purgées à la première écriture suivante sur la
     table, sans tâche planifiée.
     """
 
@@ -40,7 +40,7 @@ class JetonDepot(CreatedAtMixin, Base):
 
     id: Mapped[int] = bigint_pk()
 
-    #: SHA-256 (hex) du nonce scellé dans le lien — jamais le nonce lui-même : une lecture de
+    #: SHA-256 (hex) du jeton porté par le lien — jamais le jeton lui-même : une lecture de
     #: la table ne donne aucun lien utilisable.
     nonce_hash: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
@@ -67,5 +67,5 @@ class JetonDepot(CreatedAtMixin, Base):
     etude: Mapped[Etude] = relationship("Etude")
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
-        # Ni nonce, ni membre : un `repr` finit toujours dans une trace.
+        # Ni jeton, ni membre : un `repr` finit toujours dans une trace.
         return f"<JetonDepot id={self.id!r} etude_id={self.etude_id!r}>"

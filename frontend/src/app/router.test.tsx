@@ -120,7 +120,7 @@ describe("arborescence de routes", () => {
 
   it("sert la page de dépôt du phasage sans session, hors de l'admin (AUTH-09)", async () => {
     const appels = simulerApi(null);
-    rendreA("/phasage/depot?jeton=jeton-signe");
+    rendreA("/phasage/depot#jeton=jeton-signe");
 
     // Ni redirection vers le SSO, ni navigation : le jeton du lien suffit.
     expect(await screen.findByText("Dépôt du phasage technique")).toBeDefined();
