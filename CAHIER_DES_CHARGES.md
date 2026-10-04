@@ -75,7 +75,7 @@ Le Lot 1 livre les fondations suivantes :
 
 Le socle ne génère ni ne signe aucun document : il met en place **les systèmes et l'accès aux bonnes informations** qui rendent le Lot 2 possible.
 
-### 3.2 Lot 2 — Documents d'étude, documents intervenants et génération
+### 3.2 Lot 2 — Documents d'étude, documents intervenants et génération (livré)
 
 **Décision** (2026-09-18) : le Lot 2 est centré sur la **production documentaire** : documents d'étude et documents intervenants, et leur **génération pré-remplie**. *Justification : c'est le besoin quotidien des chargés d'affaires ; la signature, la trésorerie et les automatisations supposent une production documentaire fiable et passent au Lot 3.*
 

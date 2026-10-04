@@ -33,7 +33,8 @@ contraintes d'extensibilité (§3.4). État en résumé :
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
 donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
-grep-able `TODO(Lot 2|3 — <exigence>, §<section>)` :
+grep-able `TODO(Lot <n> — <exigence>, §<section>)` — le Lot 3, non spécifié, peut ne citer
+qu'une section (forme vérifiée par `backend/tests/test_stubs.py`) :
 
 ```bash
 grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/   # les deux lots livrés : sans réponse
@@ -50,13 +51,15 @@ comportement livré.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
 `INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
-service sur le Drive partagé, fiabilité du champ `hubspot_id` d'ETIC Members.
+service sur le Drive partagé, classement « sensible » des propriétés de contact lues à la
+génération (et donc besoin d'un scope `sensitive.read`, à constater en recette du Lot 2),
+conditions de traitement des données par Anthropic avant la mise en service du Lot 2.
 
 ---
 
 ## Carte du dépôt — où lire quoi
 
-Cinq documents, cinq responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
+Cinq documents de référence, cinq responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
 vérité de la colonne de droite qui tranche.
 
 | Document | Ce qu'on y trouve | Autorité |
@@ -66,6 +69,8 @@ vérité de la colonne de droite qui tranche.
 | **`DATABASE.md`** | Le schéma **effectif** de la base `eticdocs` : tables, colonnes, contraintes, index, ERD, rôles PostgreSQL, revue RGPD. Tenu à jour **dans le même commit** que la migration Alembic correspondante. | Données |
 | **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane, Anthropic (Lot 2). Et la liste des **points à confirmer**. | Intégrations |
 | **`README.md`** *(ce fichier)* | Installation, développement, tests, déploiement, **restauration de sauvegarde**, actions de configuration hors dépôt. | Exploitation |
+| `RECETTE_LOT2.md` | La **fiche de passage** de la recette du Lot 2 (`CAHIER_DES_CHARGES.md` §13.4) : prérequis à activer, étapes et résultat attendu à chacune. | Recette |
+| `CLAUDE.md`, `.claude/` | Consignes de travail des sessions Claude Code, agents et skills de projet. | Outillage |
 | `docs/etic-members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
 | `docs/etic-data/README.md` | L'**instance PostgreSQL mutualisée** qui héberge la base `eticdocs` : hôte, rôles, cloisonnement, sauvegardes, restauration. | Base de données (infra) |
 | `.env.example` | **Toutes** les variables d'environnement, commentées une par une. | Configuration |
@@ -78,6 +83,7 @@ etic-docs/
 ├── frontend/       Admin React 19 + TypeScript + Vite + Tailwind + TanStack Query
 ├── hubspot-card/   Projet développeur HubSpot — UI Extension React (fiche Transaction)
 ├── docs/           Références externes non modifiées — etic-members/ · etic-data/
+├── scripts/        Outillage du poste — verifier.sh (jobs de la CI), worktrees, démo locale
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
 └── .github/             CI — sept jobs bloquants (workflows/ci.yml, scripts/)
 ```
