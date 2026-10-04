@@ -273,6 +273,29 @@ def test_met17_un_montant_modifie_est_annonce_puis_liste_puis_leve(
     }
 
 
+def test_met17_la_simulation_n_annonce_pas_une_divergence_qui_existait_deja(
+    client, entetes_manage, etude_synchronisee, transaction_hubspot
+) -> None:
+    """MET-17 n'annonce que ce que la modification « créerait » : un montant changé dans
+    HubSpot depuis la dernière synchronisation n'est pas le fait de l'administrateur, qui
+    corrige un livrable. Seule la date qu'il modifie lui-même est annoncée."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    transaction_hubspot(proprietes={**TRANSACTION, "amount": "14000"})
+    livrable = {**lu, "livrables": [{"nom": "Maquettes corrigées"}]}
+
+    annonce = _simuler(client, entetes_manage, etude.id, livrable)
+
+    assert annonce.status_code == 200, annonce.text
+    assert annonce.json()["incoherences_prevues"] == []
+
+    date = {**livrable, "dates": {**lu["dates"], "signature": "2026-02-02"}}
+    (prevue,) = _simuler(client, entetes_manage, etude.id, date).json()["incoherences_prevues"]
+    assert prevue["details"]["champs"] == ["dates.signature"]
+    assert list(prevue["details"]["valeurs"]) == ["dates.signature"]
+    assert [ligne["libelle"] for ligne in prevue["comparaison"]] == ["Date de signature"]
+
+
 def test_met17_une_incoherence_creee_est_signalee_sur_la_carte(
     client,
     entetes_manage,

@@ -582,10 +582,10 @@ def constats(
 ) -> list[Constat]:
     """Incohérences que porte (ou que porterait) ce JSON d'étude — MET-17.
 
-    Sert deux appelants au mot près : la **simulation**, qui les annonce avant confirmation, et
-    l'**écriture**, qui les consigne. Même entrée, même sortie : ce qui est annoncé est ce qui
-    est ouvert, et une resynchronisation qui rétablit les blocs HubSpot rend la liste vide, donc
-    lève les épisodes ouverts.
+    Sert deux appelants au mot près : la **simulation**, qui n'en annonce que ce que la
+    modification ajoute (`constats_crees`), et l'**écriture**, qui les consigne tous. Même
+    entrée, même sortie : une resynchronisation qui rétablit les blocs HubSpot rend la liste
+    vide, donc lève les épisodes ouverts.
     """
     reference = blocs_hubspot(
         proprietes, contacts, payload=payload, pourcentages_defauts=pourcentages_defauts
@@ -623,6 +623,51 @@ NATURES_JSON: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
 )
+
+#: Clé des détails d'un constat qui énumère ses écarts : champs divergents, contrôles en échec.
+_CLES_ECARTS: Final[dict[str, str]] = {
+    INCOHERENCE_JSON_DIVERGENT: "champs",
+    INCOHERENCE_PHASAGE_INCOHERENT: "controles",
+}
+
+
+def constats_crees(avant: Sequence[Constat], apres: Sequence[Constat]) -> list[Constat]:
+    """Ce que `apres` constate de plus qu'`avant` : les incohérences qu'une édition **créerait**
+    (MET-17), et non celles que le JSON portait déjà.
+
+    La simulation confronte à la même transaction le payload enregistré et le payload édité.
+    Un écart déjà présent — un montant changé dans HubSpot depuis la dernière synchronisation,
+    un pourcentage de frais par défaut modifié dans les Paramètres — n'est pas le fait de la
+    modification : l'annoncer comme tel en ferait porter la responsabilité à l'administrateur.
+
+    Le rapprochement se fait **par champ ou par contrôle**, pas par valeur : une valeur
+    divergente remplacée par une autre valeur divergente ne crée rien. Un constat dont il ne
+    reste aucun écart disparaît ; les autres ne gardent que les écarts nouveaux, et leurs
+    valeurs.
+    """
+    deja = {
+        constat.nature: set(constat.details.get(_CLES_ECARTS[constat.nature]) or ())
+        for constat in avant
+    }
+    crees: list[Constat] = []
+    for constat in apres:
+        cle = _CLES_ECARTS[constat.nature]
+        nouveaux = [
+            ecart
+            for ecart in constat.details.get(cle) or ()
+            if ecart not in deja.get(constat.nature, set())
+        ]
+        if not nouveaux:
+            continue
+        valeurs = constat.details.get("valeurs") or {}
+        details = {
+            **constat.details,
+            cle: nouveaux,
+            "valeurs": {ecart: valeurs[ecart] for ecart in nouveaux if ecart in valeurs},
+        }
+        crees.append(Constat(nature=constat.nature, etude_id=constat.etude_id, details=details))
+    return crees
+
 
 #: Garde-fou : les chemins comparés sont exactement ceux déclarés au domaine (`core/constants`),
 #: qui portent leurs libellés (`core/libelles.py`). Un champ ajouté au bloc `transaction` sans

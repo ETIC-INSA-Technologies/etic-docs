@@ -20,7 +20,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import Document
+from app.models import Document, TypeDocument
+from app.services import documents, synchronisation_action
 from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
@@ -418,6 +419,16 @@ def test_une_etude_incoherente_refuse_l_import(
         if r.getMessage() == "resynchronisation refusée : étude incohérente avec sa transaction"
     ]
     assert refus.etude_id == etude.id
+
+
+@pytest.mark.parametrize(
+    ("code", "action"),
+    [("PT", synchronisation_action.ACTION_PHASAGE), ("CE", synchronisation_action.ACTION_IMPORT)],
+)
+def test_met10_seul_le_phasage_technique_s_importe_comme_une_action_de_phasage(code, action):
+    """Exception de MET-10 : un phasage technique déposé reprend le phasage, et passe malgré un
+    `phasage_incoherent` ouvert ; tout autre import reste refusé sur un phasage faux."""
+    assert documents._action_import(TypeDocument(code=code)) == action
 
 
 # --- Contrôle du format (liste blanche, type établi par le serveur) ----------------------
