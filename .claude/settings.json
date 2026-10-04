@@ -2,5 +2,16 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "worktree": {
     "baseRef": "head"
-  }
+  },
+  "deniedMcpServers": [
+    { "serverName": "claude.ai Claude Docs" },
+    { "serverName": "claude.ai Notion" },
+    { "serverName": "claude.ai Slack" },
+    { "serverName": "claude.ai n8n" },
+    { "serverName": "claude.ai Webflow" },
+    { "serverName": "claude.ai Canva" },
+    { "serverName": "claude.ai Excalidraw" },
+    { "serverName": "claude.ai Google Sheets" },
+    { "serverName": "claude.ai Google Slides" }
+  ]
 }

@@ -1,6 +1,6 @@
 ---
 name: lot-par-agents
-description: Mener un lot de fonctionnalités, un groupe de corrections ou un audit d'ETIC Docs avec plusieurs sous-agents en parallèle — découpage en vagues, consignes, worktrees, intégration, une vérification par vague. À utiliser dès qu'une tâche mobilise trois agents ou plus, ou que des agents doivent modifier du code en même temps.
+description: Mener un lot de fonctionnalités, un groupe de corrections ou un audit d'ETIC Docs avec plusieurs sous-agents en parallèle — découpage en vagues, consignes, worktrees, intégration, une vérification par vague. À utiliser dès qu'une tâche mobilise trois agents ou plus, ou que plusieurs agents doivent modifier du code en même temps.
 ---
 
 # Lot par agents
@@ -14,15 +14,18 @@ façon de faire qui évite tout cela.
 
 ## 0. Préalables
 
-- **L'orchestrateur travaille dans un worktree** (`EnterWorktree`, puis
+- **Lot ou corrections : l'orchestrateur travaille dans un worktree** (`EnterWorktree`, puis
   `scripts/preparer-worktree.sh`) : il y fusionne les branches de ses agents et commite. Rien ne se
-  commite sur `main` ; Lino relira et fusionnera la branche de l'orchestrateur.
-- Les agents partent du **dernier commit** de l'orchestrateur. Si le lot dépend de travail non
-  commité de `main`, demander d'abord à Lino de le commiter.
+  commite sur `main` ; Lino relira et fusionnera la branche de l'orchestrateur. **Audit sans
+  correction** : pas de worktree, l'orchestrateur reste sur `main` pour auditer l'arbre réel.
+- Les agents partent du **dernier commit** de l'orchestrateur (`worktree.baseRef: "head"`). Si le
+  lot dépend de travail non commité de `main`, demander d'abord à Lino de le commiter.
+- Des **sous-agents** (outil Agent), pas une équipe d'agents.
 - État du lot dans `$(git rev-parse --absolute-git-dir)/lot/ETAT.md` (propre au worktree, non
-  versionné, survit à une reprise de session) : vagues, agents lancés avec leur branche, statut,
-  prochaine migration libre. Le mettre à jour **à chaque** lancement et intégration, pas en fin de
-  groupe.
+  versionné, survit à une reprise de session ; pour un audit sur `main`, voir « Variante audit ») :
+  vagues, agents lancés avec leur branche, statut, prochaine migration libre. Le mettre à jour **à
+  chaque** lancement et intégration, pas en fin de groupe. Un `ETAT.md` déjà présent au démarrage :
+  c'est une reprise, repartir de son contenu.
 
 ## 1. Découper
 
@@ -35,6 +38,11 @@ façon de faire qui évite tout cela.
   l'orchestrateur le fait avant la vague et commite.
 - **Migrations réservées** par l'orchestrateur : numéro et `down_revision` fixés dans la consigne
   (chaîne linéaire, une seule tête). Un seul agent par migration.
+- **`openapi.gen.ts` revient à l'orchestrateur** : les agents de V1 ne le régénèrent ni ne le
+  commitent (le dire dans leur consigne) ; l'orchestrateur lance `verifier.sh contrat` après
+  l'intégration de V1 et commite le fichier régénéré.
+- **Au plus 3 `implementeur` en même temps** : au-delà, les suites de tests parallèles saturent la
+  machine (agents tués le 27/09). Plus de travail : une vague de plus.
 
 ## 2. Lancer
 
@@ -49,13 +57,15 @@ Fichiers attribués (toi seul les modifies) : <liste>, et leurs tests.
 À lire avant d'écrire : <fichiers, sections, dépôt frère si objet partagé>.
 Ne pas toucher : <fichiers d'autres agents de la vague>.
 Migration réservée : <NNNN_nom.py>, down_revision = "<NNNN-1>".   (si besoin)
+openapi.gen.ts revient à l'orchestrateur : ne pas lancer la cible contrat.   (V1)
 Attendu : <comportement>, <tests à écrire>. Cibles de vérification : <backend|admin|carte|…>.
 ```
 
 ## 3. Suivre
 
-- Chaque agent notifie sa fin une fois : traiter son rapport, mettre à jour `ETAT.md`. Une
-  notification déjà traitée ne demande **aucune** réponse.
+- Chaque agent rend son rapport (message), puis sa fin arrive en notification : traiter le
+  rapport, mettre à jour `ETAT.md` ; la notification qui suit ne demande qu'une ligne, sans relire
+  ni relancer quoi que ce soit.
 - Agent arrêté sans rapport : `SendMessage` à son identifiant pour qu'il reprenne, plutôt que de
   refaire son travail. Vérifier son worktree (`git -C <chemin> log --oneline -3`, `status`).
 - Ne pas lancer soi-même de tests pendant qu'une vague tourne : le rapport de l'agent donne la
@@ -67,22 +77,26 @@ Attendu : <comportement>, <tests à écrire>. Cibles de vérification : <backend
 git merge --no-ff <branche-agent>        # une par une, dans le worktree de l'orchestrateur
 scripts/verifier.sh                      # UNE fois pour la vague ; le cache saute l'inchangé
 git commit …                             # correctifs d'intégration éventuels
-git worktree remove <chemin-agent> && git branch -d <branche-agent>
 ```
 Conflit ou échec dans les fichiers d'un agent : le lui renvoyer par `SendMessage` avec le journal
-(`<git-dir>/verifier/<étape>.log`), sans corriger à sa place. Puis vague suivante.
+(chemin donné par `verifier.sh`), sans corriger à sa place — son worktree doit donc encore exister.
+Seulement quand la vague est verte : `git worktree remove <chemin-agent> && git branch -d
+<branche-agent>` pour chacun. Puis vague suivante.
 
 ## Variante audit
 
-- Agents **en lecture seule** (`subagent_type: "Explore"` ou `general-purpose` avec consigne
-  explicite), un domaine chacun : sécurité et authentification, API et contrats, modèle et
-  migrations, admin, carte, tests-CI-outillage, documentation. Au plus une exécution de
-  `scripts/verifier.sh` par agent (souvent inutile : l'orchestrateur la fait une fois pour tous).
-- Chaque constat : `fichier:ligne`, preuve, gravité. **Avant de recommander un retrait**
-  (dépendance, code, config), chercher sa justification dans `README.md`, `ARCHITECTURE.md` et les
-  commentaires : l'audit du Lot 1 a proposé de retirer `jiti`, que le README justifiait.
-- L'orchestrateur **revérifie à la main chaque bloquant** avant de le retenir (ce qui a bien
-  marché), puis corrige par vagues d'`implementeur` sur des fichiers disjoints.
+- Sur `main`, sans worktree. Dossier de l'audit, durable et commun à tous les worktrees :
+  `$(git rev-parse --path-format=absolute --git-common-dir)/audits/<AAAA-MM-JJ>-<sujet>/` — y
+  ranger `ETAT.md` et un rapport par agent (`<domaine>.md`), jamais dans le scratchpad (vidé le
+  27/09).
+- Agents `subagent_type: "auditeur"` (lecture seule ; il porte les exigences sur les constats :
+  preuve, gravité, justification cherchée avant tout retrait). La consigne ne donne que le
+  domaine, les fichiers à couvrir, les questions précises et le chemin du rapport. Domaines
+  usuels : sécurité et authentification, API et contrats, modèle et migrations, admin, carte,
+  tests-CI-outillage, documentation. `scripts/verifier.sh` : l'orchestrateur seul, une fois.
+- L'orchestrateur **revérifie à la main chaque bloquant et chaque majeur** avant de le retenir,
+  puis écrit la synthèse dans `AUDIT_<SUJET>.md` à la racine de `main`, non commitée : Lino décide
+  de la suite. Les corrections se font ensuite comme un lot (worktree, vagues d'`implementeur`).
 
 ## Fin
 
@@ -91,6 +105,7 @@ Rapport à Lino :
 - la dernière ligne de `scripts/verifier.sh` ;
 - ce qui reste (TODO, points hors périmètre) ;
 - la suite : `/code-review` dans le worktree, puis fusion dans `main` ;
-- l'ordre de déploiement : backend dans Dokploy d'abord, puis `/deployer-carte` depuis `main`.
+- l'ordre de déploiement : un push sur `main` redéploie le backend (Dokploy, migrations
+  comprises) ; `/deployer-carte` depuis `main` ensuite, une fois le backend en ligne.
 
 Proposer aussi le message de commit de fusion.

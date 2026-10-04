@@ -13,7 +13,7 @@ métadonnées et le **JSON d'étude**.
 `ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) et le Lot 2 — documents d'étude et documents
 intervenants, leur génération, analyse du phasage technique par Claude — sont **livrés** ; leurs
 recettes de bout en bout (`CAHIER_DES_CHARGES.md` §13.2 et §13.4) restent à jouer sur le portail
-HubSpot, le Drive et l'API Anthropic réels. **`AUDIT_LOT2.md` en est la fiche de passage** : ce
+HubSpot, le Drive et l'API Anthropic réels. **`RECETTE_LOT2.md` en est la fiche de passage** : ce
 qu'il faut activer avant de commencer, les onze étapes et ce qu'on doit voir à chacune. Le Lot 3 — signature LiveConsent, trésorerie,
 automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que les
 contraintes d'extensibilité (§3.4). État en résumé :
