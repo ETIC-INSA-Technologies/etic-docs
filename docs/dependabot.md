@@ -1,6 +1,6 @@
 # Gérer les PR Dependabot
 
-Ce guide s'adresse à un administrateur du dépôt GitHub `ETIC-INSA-Technologies/etic-docs`. Il
+Ce guide s'adresse à un administrateur du dépôt GitHub `ETIC-INSA-Technologies`. Il
 explique comment accepter ou refuser les mises à jour de dépendances proposées par Dependabot.
 
 > **À retenir avant tout :** fusionner une PR dans `main`, c'est **mettre en production**. Dokploy
@@ -77,7 +77,9 @@ CI verte ?
 1. Vérifier que la CI est **verte** sur le dernier commit de la PR.
 2. Si GitHub signale que la branche est en retard sur `main` ou en conflit, commenter
    `@dependabot rebase` et attendre que la CI repasse.
-3. Cliquer sur **Squash and merge**. L'application est redéployée dans la minute.
+3. Cliquer sur **Squash and merge**. L'application est redéployée dans la minute. Ce bouton est
+   sur github.com, pas dans VS Code : onglet **Pull requests** du dépôt, ouvrir la PR, puis en bas
+   de l'onglet « Conversation », flèche ▾ à côté du bouton vert « Merge pull request ».
 4. Dependabot supprime la branche, puis met à jour les autres PR ouvertes si nécessaire.
 
 **Une PR à la fois.** Plusieurs PR d'une même partie (par ex. deux PR du frontend) modifient le
