@@ -44,15 +44,23 @@ import {
 import { CONTACT_SUPPORT } from '../config.ts';
 
 /**
+ * Refus **métier attendus**, sans écran dédié : une donnée manque, l'analyse n'est pas prête,
+ * l'étude est incohérente, une confirmation est due. Le message rédigé par le serveur dit
+ * quoi faire, et la carte vient de relire ce qui en est cause : aucun renvoi au support.
+ */
+const CODES_REFUS_METIER_SANS_ECRAN: readonly string[] = [
+  CODE_CONFLICT,
+  CODE_VALIDATION_ERROR,
+];
+
+/**
  * Refus du serveur sans écran dédié : la requête a été lue et rejetée, et le message que le
  * serveur rédige pour l'utilisateur suffit. La carte n'envoie que l'identifiant de la
  * transaction : ces refus signalent un état inattendu des données plutôt qu'une saisie à
  * corriger, d'où le renvoi vers le support.
  */
 const CODES_REFUS_SANS_ECRAN: readonly string[] = [
-  CODE_CONFLICT,
   CODE_INVALID_REQUEST,
-  CODE_VALIDATION_ERROR,
   CODE_JSON_SCHEMA_INVALID,
   CODE_INVALID_STATUS_TRANSITION,
   CODE_PAYLOAD_TOO_LARGE,
@@ -260,6 +268,16 @@ function presenterErreur(erreur: ErreurApi): Presentation {
 
     default:
       break;
+  }
+
+  if (CODES_REFUS_METIER_SANS_ECRAN.includes(erreur.code)) {
+    return {
+      titre: 'Opération refusée',
+      message:
+        erreur.message || 'ETIC Docs a refusé l’opération et n’a rien modifié.',
+      type: 'support',
+      reessayable: true,
+    };
   }
 
   if (CODES_REFUS_SANS_ECRAN.includes(erreur.code)) {

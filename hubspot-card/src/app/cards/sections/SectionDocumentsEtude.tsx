@@ -46,6 +46,10 @@ interface ProprietesSectionDocumentsEtude {
   typesGenerables: TypeGenerable[];
   /** Applique le contexte rendu par une génération : la nouvelle entrée apparaît ici même. */
   onContexte: (contexte: ContexteCarte) => void;
+  /** Relit le contexte après un refus pour incohérence (MET-10). */
+  onRafraichirContexte: () => void;
+  /** Noms des intervenants lus dans HubSpot : rétribution et aperçu du phasage (HUB-03). */
+  nomsIntervenants: ReadonlyMap<string, string>;
   /** HUB-10 — export PDF d'un document généré (GEN-05). */
   onExporterPdf: (documentId: number) => void;
   exportPdfEnCours: number | null;
@@ -59,6 +63,8 @@ export function SectionDocumentsEtude({
   hubspotDealId,
   typesGenerables,
   onContexte,
+  onRafraichirContexte,
+  nomsIntervenants,
   onExporterPdf,
   exportPdfEnCours,
 }: ProprietesSectionDocumentsEtude) {
@@ -113,13 +119,18 @@ export function SectionDocumentsEtude({
         titreFenetre="Créer un document d’étude"
         libelleBouton="Créer un document"
         portalId={portalId}
+        nomsIntervenants={nomsIntervenants}
         onContexte={onContexte}
+        onRafraichirContexte={onRafraichirContexte}
       />
     ) : null;
 
   // §5.4.4 — frais de gestion et éco-participation, que les documents d'étude impriment.
   const frais = peutEcrire ? (
-    <ActionFrais hubspotDealId={hubspotDealId} />
+    <ActionFrais
+      hubspotDealId={hubspotDealId}
+      onRafraichirContexte={onRafraichirContexte}
+    />
   ) : null;
 
   // `SectionCarte` range déjà les actions dans un `ButtonRow` : le fragment n'est rendu que
@@ -140,7 +151,7 @@ export function SectionDocumentsEtude({
       <ListeDocuments
         documents={documents}
         imageVide="electronicSignature"
-        messageVide="Aucun document d’étude référencé pour le moment. Les documents générés depuis cette carte et ceux importés depuis l’admin ETIC Docs apparaîtront ici."
+        messageVide="Aucun document d’étude pour le moment."
         onExporterPdf={peutEcrire ? onExporterPdf : undefined}
         exportPdfEnCours={exportPdfEnCours}
       />
@@ -148,6 +159,7 @@ export function SectionDocumentsEtude({
         phasage={phasage}
         ecritureOuverte={peutEcrire}
         portalId={portalId}
+        nomsIntervenants={nomsIntervenants}
       />
     </SectionCarte>
   );

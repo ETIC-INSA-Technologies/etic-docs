@@ -42,3 +42,14 @@ export function varianteStatut(
       return 'default';
   }
 }
+
+/**
+ * Nom affiché d'un intervenant (HUB-03) : celui que le serveur vient de lire dans HubSpot, ou, à
+ * défaut — HubSpot muet, contact sans prénom ni nom —, son identifiant de contact.
+ */
+export function nomIntervenant(
+  nom: string | null | undefined,
+  hubspotContactId: string,
+): string {
+  return nom ?? `Contact ${hubspotContactId}`;
+}

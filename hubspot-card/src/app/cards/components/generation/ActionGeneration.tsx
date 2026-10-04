@@ -48,8 +48,7 @@ interface ProprietesActionGeneration {
   hubspotDealId: string;
   /**
    * Intervenant du document (HUB-09, MET-16) ; `null` pour un document d'étude (HUB-08). Il vient
-   * de la ligne d'où part l'action : la carte n'affiche aucun nom, et un choix dans une liste
-   * d'identifiants de contact ne dirait rien à personne (MET-18).
+   * de la ligne d'où part l'action : le choix est fait, il n'est pas redemandé.
    */
   hubspotContactId: string | null;
   /**
@@ -63,7 +62,11 @@ interface ProprietesActionGeneration {
   libelleBouton: string;
   /** Identifiant du portail, pour les liens vers les fiches contact de la rétribution. */
   portalId: number;
+  /** Noms des intervenants lus dans HubSpot, pour nommer chaque taux de la rétribution. */
+  nomsIntervenants: ReadonlyMap<string, string>;
   onContexte: (contexte: ContexteCarte) => void;
+  /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
+  onRafraichirContexte: () => void;
 }
 
 export function ActionGeneration({
@@ -74,7 +77,9 @@ export function ActionGeneration({
   titreFenetre,
   libelleBouton,
   portalId,
+  nomsIntervenants,
   onContexte,
+  onRafraichirContexte,
 }: ProprietesActionGeneration) {
   const generation = useGeneration(hubspotDealId, {
     hubspotContactId,
@@ -104,7 +109,14 @@ export function ActionGeneration({
           // La fenêtre repart vierge à chaque ouverture : un aperçu vieux de dix minutes ne dit
           // plus ce que la génération ferait maintenant.
           onOpen={generation.reinitialiser}
-          onClose={generation.reinitialiser}
+          onClose={() => {
+            // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
+            // avec lui la fenêtre encore ouverte qui affiche le refus.
+            if (generation.refusIncoherence) {
+              onRafraichirContexte();
+            }
+            generation.reinitialiser();
+          }}
         >
           <ModalBody>
             <Flex direction="column" gap="small">
@@ -114,7 +126,6 @@ export function ActionGeneration({
                 placeholder="Choisir un type"
                 value={generation.typeChoisiId ?? undefined}
                 readOnly={occupe}
-                description="Seuls les types actifs dotés d’un modèle apparaissent ici."
                 options={typesProposables.map((type) => ({
                   label: `${type.libelle} (${type.code})`,
                   value: type.id,
@@ -184,6 +195,7 @@ export function ActionGeneration({
                       tauxNonEnregistres={generation.tauxNonEnregistres}
                       actionEnCours={actionEnCours}
                       portalId={portalId}
+                      nomsIntervenants={nomsIntervenants}
                       onReglerTaux={generation.reglerTaux}
                       onEnregistrer={generation.enregistrerTaux}
                     />
@@ -191,10 +203,7 @@ export function ActionGeneration({
 
                   {manquantes.length === 0 ? (
                     <Text variant="microcopy">
-                      Toutes les données attendues sont disponibles. Le document
-                      sera créé au statut brouillon dans le dossier de l’étude
-                      sur le Drive, puis modifiable directement dans Google
-                      Docs.
+                      Toutes les données attendues sont disponibles.
                     </Text>
                   ) : null}
                 </Flex>

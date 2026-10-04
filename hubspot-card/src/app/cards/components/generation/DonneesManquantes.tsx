@@ -7,10 +7,8 @@
  * HubSpot, phasage technique, fenêtre de rétribution, annuaire ou configuration du type. La carte
  * les affiche dans cet ordre : quoi manque, puis quoi faire.
  *
- * `source` est le chemin configuré pour la balise dans le référentiel des types (ADM-03) : il
- * accompagne la provenance en microcopie, parce qu'il nomme la donnée exacte que le serveur est
- * allé chercher. Une balise sans source n'en a pas ; son `message` dit déjà qu'elle reste à
- * configurer.
+ * `source`, le chemin configuré pour la balise dans le référentiel des types (ADM-03), n'est pas
+ * affiché : c'est un détail de configuration, et le `message` dit déjà où corriger.
  */
 
 import { Alert, Flex, Text } from '@hubspot/ui-extensions';
@@ -39,10 +37,7 @@ export function DonneesManquantes({
           <Flex key={manquante.cle} direction="column" gap="flush">
             <Text format={{ fontWeight: 'demibold' }}>{manquante.libelle}</Text>
             <Text>{manquante.message}</Text>
-            <Text variant="microcopy">
-              {manquante.origine_libelle}
-              {manquante.source === null ? '' : ` · ${manquante.source}`}
-            </Text>
+            <Text variant="microcopy">{manquante.origine_libelle}</Text>
           </Flex>
         ))}
       </Flex>

@@ -1409,22 +1409,24 @@ export interface components {
          * AnalyseCarteOut
          * @description État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
          *
-         *     Le même état que l'admin (`AnalyseBaseOut`), au seul aperçu près.
+         *     Le même état que l'admin (`AnalyseBaseOut`), à deux différences près : l'aperçu, et la
+         *     traçabilité des appels au fournisseur d'IA (PHA-07), qui reste à l'admin et aux logs — la
+         *     carte n'affiche ni le modèle ni le nombre d'appels.
          */
         AnalyseCarteOut: {
-            apercu?: components["schemas"]["ApercuCarteOut"] | null;
+            apercu: components["schemas"]["ApercuCarteOut"] | null;
             /** Applique Le */
-            applique_le?: string | null;
+            applique_le: string | null;
             /** Contextes */
-            contextes?: components["schemas"]["ContexteOut"][];
+            contextes: components["schemas"]["ContexteOut"][];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Ecarts */
-            ecarts?: components["schemas"]["EcartOut"][];
-            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
+            ecarts: components["schemas"]["EcartOut"][];
+            erreur: components["schemas"]["ErreurAnalyseOut"] | null;
             /** Etat */
             etat: string;
             /** Etat Libelle */
@@ -1436,14 +1438,7 @@ export interface components {
             /** Id */
             id: number;
             /** Manques */
-            manques?: components["schemas"]["ManqueOut"][];
-            /** Modele */
-            modele?: string | null;
-            /**
-             * Nb Appels Ia
-             * @default 0
-             */
-            nb_appels_ia: number;
+            manques: components["schemas"]["ManqueOut"][];
             /**
              * Updated At
              * Format: date-time
@@ -1895,7 +1890,7 @@ export interface components {
             /** Lien Drive */
             lien_drive: string;
             /** Lien Pdf */
-            lien_pdf?: string | null;
+            lien_pdf: string | null;
             /** Nom Fichier */
             nom_fichier: string;
             /**
@@ -2144,7 +2139,7 @@ export interface components {
          *     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
          */
         EtatPhasageCarteOut: {
-            analyse?: components["schemas"]["AnalyseCarteOut"] | null;
+            analyse: components["schemas"]["AnalyseCarteOut"] | null;
             /**
              * Depot Possible
              * @default true
@@ -2812,8 +2807,9 @@ export interface components {
          * IntervenantCarteOut
          * @description Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
          *
-         *     **Aucun nom, aucune donnée personnelle** (MET-18, NFR-05) : seul l'identifiant de contact
-         *     est servi, le nom vit dans HubSpot au bout du lien de la carte.
+         *     **Nommé, sans rien stocker** (MET-18, NFR-05) : le JSON d'étude ne porte que l'identifiant
+         *     de contact ; prénom et nom sont lus dans HubSpot au moment de servir la carte
+         *     (`services/noms_intervenants.py`), et aucune autre donnée personnelle n'est servie.
          *
          *     L'entrée vient du bloc Personnes du JSON d'étude (MET-11) ; s'y ajoute, en fin de liste, tout
          *     contact qu'un document intervenant désigne (MET-16) sans qu'il figure (ou ne figure plus)
@@ -2827,6 +2823,8 @@ export interface components {
             hubspot_contact_id: string;
             /** Nb Jeh */
             nb_jeh: number | null;
+            /** Nom */
+            nom: string | null;
         };
         /**
          * IntervenantConnu

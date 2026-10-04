@@ -5,9 +5,11 @@
  * **JEH** et ses **documents rattachés** (RM, ARM — MET-16). Le serveur sert la section déjà
  * assemblée : la carte ne recoupe ni le JSON d'étude ni la liste des documents.
  *
- * **Aucun nom affiché** (MET-18, NFR-05) : le JSON d'étude ne porte que l'identifiant de contact,
- * et le nom vit dans HubSpot, au bout du lien. Un JSON non conforme ne vide pas la section pour
- * autant : le serveur n'en sert que les intervenants dont l'identifiant est lisible.
+ * **Chaque intervenant est nommé** (HUB-03) : le JSON d'étude ne porte que l'identifiant de
+ * contact, et le serveur lit prénom et nom dans HubSpot au moment de servir la carte, sans les
+ * stocker (MET-18). HubSpot muet, l'intervenant est désigné par son identifiant. Un JSON non
+ * conforme ne vide pas la section pour autant : le serveur n'en sert que les intervenants dont
+ * l'identifiant est lisible.
  *
  * **JEH absents ≠ défaut.** Ils viennent de l'analyse du phasage technique : tant qu'aucun
  * phasage n'est appliqué, aucun intervenant n'en porte, et la carte n'affiche alors rien à cet
@@ -41,7 +43,7 @@ import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
 import { ExportPdf } from '../components/generation/ExportPdf.tsx';
 import { lienFicheContact } from '../config.ts';
-import { varianteStatut } from '../format.ts';
+import { nomIntervenant, varianteStatut } from '../format.ts';
 
 interface ProprietesSectionIntervenants {
   intervenants: IntervenantCarte[];
@@ -58,6 +60,10 @@ interface ProprietesSectionIntervenants {
   typesGenerables: TypeGenerable[];
   /** Applique le contexte rendu par une génération : l'entrée apparaît sous son intervenant. */
   onContexte: (contexte: ContexteCarte) => void;
+  /** Relit le contexte après un refus pour incohérence (MET-10). */
+  onRafraichirContexte: () => void;
+  /** Noms des intervenants, pour la fenêtre de rétribution d'une génération. */
+  nomsIntervenants: ReadonlyMap<string, string>;
   /** HUB-10 — export PDF d'un document intervenant généré (GEN-05). */
   onExporterPdf: (documentId: number) => void;
   exportPdfEnCours: number | null;
@@ -112,15 +118,15 @@ export function SectionIntervenants({
   hubspotDealId,
   typesGenerables,
   onContexte,
+  onRafraichirContexte,
+  nomsIntervenants,
   onExporterPdf,
   exportPdfEnCours,
 }: ProprietesSectionIntervenants) {
   /*
-   * HUB-09 — un document intervenant se génère **pour un intervenant**, et la carte n'affiche
-   * aucun nom (MET-18) : une liste déroulante d'identifiants de contact ne dirait rien à personne.
-   * L'action vit donc sur la ligne de l'intervenant, qui porte déjà le lien vers sa fiche HubSpot
-   * — c'est là que le choix se fait, sans le redemander. L'emplacement d'actions de la section
-   * (§7.1) reste libre pour le Lot 3.
+   * HUB-09 — un document intervenant se génère **pour un intervenant** : l'action vit sur la
+   * ligne de l'intervenant, c'est là que le choix se fait, sans le redemander. L'emplacement
+   * d'actions de la section (§7.1) reste libre pour le Lot 3.
    */
   const typesProposables = typesGenerables.filter(
     (type) => type.famille === FAMILLE_INTERVENANT,
@@ -142,63 +148,69 @@ export function SectionIntervenants({
         />
       ) : (
         <Flex direction="column" gap="small">
-          {intervenants.map((intervenant, rang) => (
-            <Flex
-              key={intervenant.hubspot_contact_id}
-              direction="column"
-              gap="extra-small"
-            >
-              {rang > 0 ? <Divider size="extra-small" /> : null}
+          {intervenants.map((intervenant, rang) => {
+            const nom = nomIntervenant(
+              intervenant.nom,
+              intervenant.hubspot_contact_id,
+            );
+            return (
+              <Flex
+                key={intervenant.hubspot_contact_id}
+                direction="column"
+                gap="extra-small"
+              >
+                {rang > 0 ? <Divider size="extra-small" /> : null}
 
-              <Flex direction="row" gap="small" align="center" wrap="wrap">
-                {/* Le nom vit dans HubSpot, au bout du lien : on n'en affiche jamais un
-                    inventé (MET-18). */}
-                <Link
-                  href={{
-                    url: lienFicheContact(
-                      portalId,
-                      intervenant.hubspot_contact_id,
-                    ),
-                    external: true,
-                  }}
-                >
-                  Contact {intervenant.hubspot_contact_id}
-                </Link>
-                {/* Pas de JEH connus : rien. Voir l'en-tête de ce fichier. */}
-                {intervenant.nb_jeh === null ? null : (
-                  <Tag inline>{intervenant.nb_jeh} JEH</Tag>
+                <Flex direction="row" gap="small" align="center" wrap="wrap">
+                  <Link
+                    href={{
+                      url: lienFicheContact(
+                        portalId,
+                        intervenant.hubspot_contact_id,
+                      ),
+                      external: true,
+                    }}
+                  >
+                    {nom}
+                  </Link>
+                  {/* Pas de JEH connus : rien. Voir l'en-tête de ce fichier. */}
+                  {intervenant.nb_jeh === null ? null : (
+                    <Tag inline>{intervenant.nb_jeh} JEH</Tag>
+                  )}
+                  {/* HUB-09 — la création part de la ligne de l'intervenant concerné. */}
+                  {peutCreer ? (
+                    <ActionGeneration
+                      hubspotDealId={hubspotDealId}
+                      hubspotContactId={intervenant.hubspot_contact_id}
+                      typesProposables={typesProposables}
+                      idFenetre={`etic-docs-generation-intervenant-${intervenant.hubspot_contact_id}`}
+                      titreFenetre={`Créer un document pour ${nom}`}
+                      libelleBouton="Créer un document"
+                      portalId={portalId}
+                      nomsIntervenants={nomsIntervenants}
+                      onContexte={onContexte}
+                      onRafraichirContexte={onRafraichirContexte}
+                    />
+                  ) : null}
+                </Flex>
+
+                {intervenant.documents.length === 0 ? (
+                  <Text variant="microcopy">
+                    Aucun document pour cet intervenant.
+                  </Text>
+                ) : (
+                  intervenant.documents.map((document) => (
+                    <LigneDocumentIntervenant
+                      key={document.id}
+                      document={document}
+                      onExporterPdf={peutEcrire ? onExporterPdf : undefined}
+                      exportPdfEnCours={exportPdfEnCours}
+                    />
+                  ))
                 )}
-                {/* HUB-09 — la création part de la ligne de l'intervenant concerné. */}
-                {peutCreer ? (
-                  <ActionGeneration
-                    hubspotDealId={hubspotDealId}
-                    hubspotContactId={intervenant.hubspot_contact_id}
-                    typesProposables={typesProposables}
-                    idFenetre={`etic-docs-generation-intervenant-${intervenant.hubspot_contact_id}`}
-                    titreFenetre="Créer un document intervenant"
-                    libelleBouton="Créer un document"
-                    portalId={portalId}
-                    onContexte={onContexte}
-                  />
-                ) : null}
               </Flex>
-
-              {intervenant.documents.length === 0 ? (
-                <Text variant="microcopy">
-                  Aucun document pour cet intervenant.
-                </Text>
-              ) : (
-                intervenant.documents.map((document) => (
-                  <LigneDocumentIntervenant
-                    key={document.id}
-                    document={document}
-                    onExporterPdf={peutEcrire ? onExporterPdf : undefined}
-                    exportPdfEnCours={exportPdfEnCours}
-                  />
-                ))
-              )}
-            </Flex>
-          ))}
+            );
+          })}
         </Flex>
       )}
     </SectionCarte>

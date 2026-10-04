@@ -17,7 +17,11 @@ import { hubspot, logger } from '@hubspot/ui-extensions';
 
 import { BASE_API_CARTE } from '../config.ts';
 import {
+  CODE_CONFLICT,
+  CODE_CONTRACT_TYPE_MISMATCH,
   CODE_REPONSE_ILLISIBLE,
+  CODE_STUDY_NUMBER_MISMATCH,
+  RAISON_ETUDE_INCOHERENTE,
   type AnalysePhasage,
   type ApercuGeneration,
   type ContexteCarte,
@@ -74,6 +78,21 @@ export function normaliserErreur(cause: unknown): ErreurApi {
     CODE_REPONSE_ILLISIBLE,
     'Erreur inattendue de la carte.',
     null,
+  );
+}
+
+/**
+ * Vrai si le refus tient a une incoherence entre l'etude et sa transaction (MET-10, MET-15) :
+ * transaction renommee, type de contrat contradictoire, ou action refusee sur une etude
+ * incoherente. Le serveur vient de consigner l'incoherence : la carte relit son contexte pour
+ * afficher le bandeau et retirer ses ecritures, au lieu d'attendre le rechargement de la fiche.
+ */
+export function refusPourIncoherence(erreur: ErreurApi): boolean {
+  return (
+    erreur.code === CODE_STUDY_NUMBER_MISMATCH ||
+    erreur.code === CODE_CONTRACT_TYPE_MISMATCH ||
+    (erreur.code === CODE_CONFLICT &&
+      erreur.details?.raison === RAISON_ETUDE_INCOHERENTE)
   );
 }
 

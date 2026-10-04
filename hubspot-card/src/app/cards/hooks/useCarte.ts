@@ -7,7 +7,7 @@
  * quel, et tout ce que les sections affichent en est dérivé.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   ErreurApi,
@@ -46,6 +46,11 @@ export interface EtatCarte {
   /** HUB-03 — intervenants de l'etude, avec leurs JEH et leurs documents (MET-16). */
   intervenants: IntervenantCarte[];
   /**
+   * HUB-03 — nom de chaque intervenant que HubSpot a su nommer, par identifiant de contact. Sert
+   * aux vues qui ne recoivent que l'identifiant : retribution, apercu du phasage.
+   */
+  nomsIntervenants: ReadonlyMap<string, string>;
+  /**
    * HUB-08, HUB-09 — types de documents generables (actifs, dotes d'un template), servis avec le
    * contexte. Leur `famille` decide de la section qui les propose. Vide sans etude.
    */
@@ -55,6 +60,8 @@ export interface EtatCarte {
   resynchronisationEnCours: boolean;
   /** Échec de la dernière resynchronisation, signalé sans masquer le reste de la carte. */
   erreurResynchronisation: ErreurApi | null;
+  /** Échec de la dernière relecture du contexte (`rafraichirContexte`), même règle. */
+  erreurRafraichissement: ErreurApi | null;
   /** §5.1.1 — incohérences ouvertes entre l'étude et sa transaction. */
   incoherences: Incoherence[];
   /** Vrai pendant la création de l'étude depuis l'état vide (§5.1.1). */
@@ -101,7 +108,8 @@ export interface EtatCarte {
   /**
    * Relit le contexte **sans masquer la carte**, contrairement à `recharger` : une écriture
    * faite ailleurs dans la carte (l'application d'un phasage, qui réécrit le JSON d'étude et
-   * donc les JEH de HUB-03) doit rafraîchir ce qui est affiché, pas le faire disparaître.
+   * donc les JEH de HUB-03), ou un refus pour incohérence, doit rafraîchir ce qui est affiché,
+   * pas le faire disparaître. Un échec garde le contexte affiché et se signale à part.
    */
   rafraichirContexte: () => void;
   /**
@@ -136,6 +144,10 @@ export function useCarte(hubspotDealId: string): EtatCarte {
   const [erreurExportPdf, setErreurExportPdf] = useState<ErreurApi | null>(
     null,
   );
+  const [erreurRafraichissement, setErreurRafraichissement] =
+    useState<ErreurApi | null>(null);
+  /** Numéro de la dernière relecture demandée : seule sa réponse est appliquée. */
+  const derniereRelecture = useRef(0);
 
   /**
    * Jeton de rechargement : l'incrémenter relance l'effet de chargement. C'est l'unique
@@ -193,8 +205,32 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     setErreur(null);
     setErreurResynchronisation(null);
     setErreurCorrection(null);
+    setErreurRafraichissement(null);
     relancerChargement();
   }, [relancerChargement]);
+
+  /**
+   * Relecture du contexte **hors** de l'effet de chargement : celui-ci remplace la carte par un
+   * écran d'erreur s'il échoue, ce qu'une relecture faite après un succès ne doit jamais
+   * provoquer — le plafond de débit, partagé par tout le trafic de la carte, peut la refuser.
+   */
+  const rafraichirContexte = useCallback(() => {
+    derniereRelecture.current += 1;
+    const relecture = derniereRelecture.current;
+    void (async () => {
+      try {
+        const relu = await chargerContexte(hubspotDealId);
+        if (relecture === derniereRelecture.current) {
+          setContexte(relu);
+          setErreurRafraichissement(null);
+        }
+      } catch (cause) {
+        if (relecture === derniereRelecture.current) {
+          setErreurRafraichissement(normaliserErreur(cause));
+        }
+      }
+    })();
+  }, [hubspotDealId]);
 
   const lancerResynchronisation = useCallback(() => {
     void (async () => {
@@ -231,12 +267,12 @@ export function useCarte(hubspotDealId: string): EtatCarte {
         setContexte(await creerEtude(hubspotDealId));
       } catch (cause) {
         setErreurCreation(normaliserErreur(cause));
-        relancerChargement();
+        rafraichirContexte();
       } finally {
         setCreationEnCours(false);
       }
     })();
-  }, [hubspotDealId, relancerChargement]);
+  }, [hubspotDealId, rafraichirContexte]);
 
   const correction = contexte?.correction ?? null;
 
@@ -310,6 +346,16 @@ export function useCarte(hubspotDealId: string): EtatCarte {
    */
   const intervenants = useMemo(() => contexte?.intervenants ?? [], [contexte]);
 
+  const nomsIntervenants = useMemo(() => {
+    const noms = new Map<string, string>();
+    for (const intervenant of intervenants) {
+      if (intervenant.nom !== null) {
+        noms.set(intervenant.hubspot_contact_id, intervenant.nom);
+      }
+    }
+    return noms;
+  }, [intervenants]);
+
   /**
    * HUB-08, HUB-09 — types générables servis avec le contexte : la carte n'a pas accès au
    * référentiel des types (ADM-03). Vide sans étude, ou tant qu'aucun type actif ne porte de
@@ -359,10 +405,12 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     documentsTresorerie: documents.tresorerie,
     documentsTronques: documents.tronques,
     intervenants,
+    nomsIntervenants,
     typesGenerables,
     erreur,
     resynchronisationEnCours,
     erreurResynchronisation,
+    erreurRafraichissement,
     incoherences,
     creationEnCours,
     erreurCreation,
@@ -378,7 +426,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
     // l'écran qui l'a reçu.
     urlLiage: liageRequis && typeof urlLiage === 'string' ? urlLiage : null,
     recharger,
-    rafraichirContexte: relancerChargement,
+    rafraichirContexte,
     appliquerContexte: setContexte,
     lancerResynchronisation,
     lancerExportPdf,

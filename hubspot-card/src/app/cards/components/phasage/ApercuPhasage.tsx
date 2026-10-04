@@ -9,7 +9,8 @@
  * dans une colonne de 300 pixels.
  *
  * `apercu.intervenants` ne sert qu'ici : le nom qu'il porte est celui que le **document** écrit,
- * il n'est jamais persisté (MET-18, NFR-05) et disparaît avec l'aperçu.
+ * il n'est jamais persisté (MET-18, NFR-05) et disparaît avec l'aperçu. Il est mis en regard du
+ * nom que **HubSpot** donne au contact retenu, lu par le serveur avec le contexte de la carte.
  */
 
 import {
@@ -27,12 +28,15 @@ import type {
   PhaseApercu,
 } from '../../api/types.ts';
 import { lienFicheContact } from '../../config.ts';
+import { nomIntervenant } from '../../format.ts';
 import { formaterDate, formaterMontant } from '../../phasage.ts';
 
 interface ProprietesApercuPhasage {
   apercu: Apercu;
   /** Identifiant du portail, pour ouvrir la fiche du contact rapproché (HUB-03). */
   portalId: number;
+  /** Noms lus dans HubSpot, par identifiant de contact (HUB-03). */
+  nomsIntervenants: ReadonlyMap<string, string>;
 }
 
 /** Une ligne « champ : valeur » de l'aperçu, omise quand le document ne dit rien. */
@@ -86,7 +90,11 @@ function periodeDePhase(phase: PhaseApercu): string | null {
   return null;
 }
 
-export function ApercuPhasage({ apercu, portalId }: ProprietesApercuPhasage) {
+export function ApercuPhasage({
+  apercu,
+  portalId,
+  nomsIntervenants,
+}: ProprietesApercuPhasage) {
   const phases = apercu.phases;
   const livrables = apercu.livrables;
   const elementsClient = apercu.elements_client;
@@ -94,8 +102,8 @@ export function ApercuPhasage({ apercu, portalId }: ProprietesApercuPhasage) {
   const synthese = apercu.synthese;
   const rapproches = apercu.intervenants;
 
-  /** Nom écrit par le document, par identifiant de contact : sert aussi aux phases. */
-  const nomsParContact = new Map(
+  /** Nom écrit par le document, par identifiant de contact : repli des phases. */
+  const nomsDocument = new Map(
     rapproches.map((intervenant) => [
       intervenant.hubspot_contact_id,
       intervenant.nom_document,
@@ -109,8 +117,13 @@ export function ApercuPhasage({ apercu, portalId }: ProprietesApercuPhasage) {
   );
 
   const aSynthese = Boolean(
-    synthese.description ?? synthese.objectifs ?? synthese.limites,
+    synthese.description || synthese.objectifs || synthese.limites,
   );
+
+  /** Nom d'un contact : celui de HubSpot, sinon celui du document, sinon l'identifiant. */
+  const nomContact = (hubspotContactId: string): string =>
+    nomsIntervenants.get(hubspotContactId) ??
+    nomIntervenant(nomsDocument.get(hubspotContactId), hubspotContactId);
 
   return (
     <Flex direction="column" gap="extra-small">
@@ -134,38 +147,40 @@ export function ApercuPhasage({ apercu, portalId }: ProprietesApercuPhasage) {
         ) : (
           <Flex direction="column" gap="extra-small">
             <Text variant="microcopy">
-              Le nom lu dans le document, et le contact HubSpot qu’ETIC Docs lui
-              a associé. Vérifiez ce rapprochement : c’est lui que la
-              confirmation enregistre.
+              Vérifiez le contact retenu pour chaque nom du document.
             </Text>
-            {rapproches.map((intervenant) => (
-              <Flex
-                key={intervenant.hubspot_contact_id}
-                direction="row"
-                justify="between"
-                align="center"
-                gap="small"
-                wrap="wrap"
-              >
-                <Flex direction="column" gap="flush">
-                  <Text>{intervenant.nom_document}</Text>
-                  <Link
-                    href={{
-                      url: lienFicheContact(
-                        portalId,
+            {rapproches.map((intervenant) => {
+              const jeh = jehParContact.get(intervenant.hubspot_contact_id);
+              return (
+                <Flex
+                  key={intervenant.hubspot_contact_id}
+                  direction="row"
+                  justify="between"
+                  align="center"
+                  gap="small"
+                  wrap="wrap"
+                >
+                  <Flex direction="column" gap="flush">
+                    <Text>{intervenant.nom_document}</Text>
+                    <Link
+                      href={{
+                        url: lienFicheContact(
+                          portalId,
+                          intervenant.hubspot_contact_id,
+                        ),
+                        external: true,
+                      }}
+                    >
+                      {nomIntervenant(
+                        nomsIntervenants.get(intervenant.hubspot_contact_id),
                         intervenant.hubspot_contact_id,
-                      ),
-                      external: true,
-                    }}
-                  >
-                    Contact {intervenant.hubspot_contact_id}
-                  </Link>
+                      )}
+                    </Link>
+                  </Flex>
+                  {jeh === undefined ? null : <Tag inline>{jeh} JEH</Tag>}
                 </Flex>
-                <Tag inline>
-                  {jehParContact.get(intervenant.hubspot_contact_id) ?? 0} JEH
-                </Tag>
-              </Flex>
-            ))}
+              );
+            })}
           </Flex>
         )}
       </Accordion>
@@ -192,9 +207,8 @@ export function ApercuPhasage({ apercu, portalId }: ProprietesApercuPhasage) {
               />
               {phase.intervenants.map((intervenant) => (
                 <Text key={intervenant.hubspot_contact_id} variant="microcopy">
-                  {nomsParContact.get(intervenant.hubspot_contact_id) ??
-                    `Contact ${intervenant.hubspot_contact_id}`}{' '}
-                  — {intervenant.nb_jeh} JEH
+                  {nomContact(intervenant.hubspot_contact_id)} —{' '}
+                  {intervenant.nb_jeh} JEH
                 </Text>
               ))}
             </Flex>
