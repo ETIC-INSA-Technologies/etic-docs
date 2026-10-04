@@ -822,7 +822,7 @@ function LigneBalise({
           indice={
             inconnue
               ? "Cette donnée ne figure pas dans la liste : choisissez-en une, sinon l'enregistrement sera refusé."
-              : source?.liste
+              : source?.liste && ligne.rang.trim() === ""
                 ? "Liste : une ligne par élément, dans le style du paragraphe où la balise est posée."
                 : undefined
           }

@@ -3393,8 +3393,12 @@ export interface components {
              * @enum {string}
              */
             format_defaut: "texte" | "montant" | "date" | "liste";
+            /** Format Defaut Element */
+            format_defaut_element: ("texte" | "montant" | "date" | "liste") | null;
             /** Formats Admis */
             formats_admis: ("texte" | "montant" | "date" | "liste")[];
+            /** Formats Admis Element */
+            formats_admis_element: ("texte" | "montant" | "date" | "liste")[];
             /** Indexable */
             indexable: boolean;
             /** Intervenant */

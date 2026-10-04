@@ -106,6 +106,12 @@ class SourceBaliseOut(BaseModel):
     intervenant: bool
     #: Un rang peut être précisé (`phases[1].titre`) pour désigner un élément.
     indexable: bool
+    #: Formats admis par **un élément** de la source indexée (`phases[2].prix_phase` →
+    #: `montant`) : la liste entière n'admet que `liste`, un élément jamais. Vide si la source
+    #: n'est pas indexable.
+    formats_admis_element: list[FormatBalise]
+    #: Format par défaut d'un élément de la source indexée, `null` si elle n'est pas indexable.
+    format_defaut_element: FormatBalise | None
 
 
 class TemplateDriveOut(BaseModel):
