@@ -7,12 +7,13 @@ est journalisée (NFR-04). Les colonnes dénormalisées `schema_version`, `sync_
 
 **Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne touche à
 rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs `transaction`
-(montants) et `dates`. Les montants de frais de gestion et d'éco-participation replient sur le
-**montant par défaut** des Paramètres quand la transaction ne porte pas la propriété (§5.4.4,
-décision §15.8, amendée le 2026-09-23). Les **taux de rétribution** des
-intervenants sont reportés : ils appartiennent à la génération de la proposition commerciale
-(GEN-08), pas au CRM. Synthèse, phases, livrables et éléments client viennent du phasage
-(PHA-06) : les écraser depuis HubSpot ferait perdre un devis à la première synchronisation.
+(montants) et `dates`. Les frais de gestion et l'éco-participation fixés depuis la carte
+(`frais_saisis`) priment sur la propriété de la transaction ; à défaut des deux, le
+**pourcentage par défaut** des Paramètres s'applique au prix total signé (§5.4.4, décision §15.8,
+amendée le 2026-10-04). Les **taux de rétribution** des intervenants et les frais fixés sont
+reportés : ils appartiennent à ETIC Docs (GEN-08, carte), pas au CRM. Synthèse, phases,
+livrables et éléments client viennent du phasage (PHA-06) : les écraser depuis HubSpot ferait
+perdre un devis à la première synchronisation.
 
 **Édition libre (MET-17, ADM-05).** Un administrateur `eticdocs.manage` corrige **tout bloc**,
 y compris ceux dont HubSpot fait foi ; seule l'identité de l'étude reste détenue par le serveur
@@ -274,17 +275,16 @@ def _persister(
     return ligne, ecriture.modele, creation
 
 
-def montants_defauts(db: Session) -> dict[str, float | None]:
-    """Montants par défaut des Paramètres (ADM-04), en euros — `None` pour une clé jamais réglée.
+def pourcentages_defauts(db: Session) -> dict[str, float]:
+    """Pourcentages par défaut des frais (ADM-04), en % du prix total signé (§5.4.4).
 
-    Repli des frais de gestion et de l'éco-participation du bloc `transaction` quand la
-    transaction HubSpot ne porte pas la propriété (§5.4.4, décision §15.8 amendée le
-    2026-09-23). Indexé par les **champs du bloc**, pour que le repli soit une simple
-    recherche côté `services/coherence_json.py`.
+    Appliqués aux frais du bloc `transaction` que ni la carte ni la transaction HubSpot ne
+    fixent (décision §15.8, amendée le 2026-10-04). Indexé par les **champs du bloc**, pour que
+    le repli soit une simple recherche côté `services/coherence_json.py`.
     """
     return {
-        "montant_frais_gestion": parametres.montant_frais_gestion_defaut(db),
-        "montant_eco_participation": parametres.montant_eco_participation_defaut(db),
+        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db),
+        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db),
     }
 
 
@@ -381,7 +381,7 @@ def _constats_coherence(
         etude=etude,
         proprietes=proprietes,
         contacts=contacts,
-        montants_defauts=montants_defauts(db),
+        pourcentages_defauts=pourcentages_defauts(db),
     )
 
 
@@ -664,10 +664,7 @@ def _ecrire_resynchronisation(
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload.update(
         coherence_json.blocs_hubspot(
-            proprietes,
-            contacts,
-            montants_defauts=montants_defauts(db),
-            retributions=coherence_json.retributions_du_payload(payload),
+            proprietes, contacts, payload=payload, pourcentages_defauts=pourcentages_defauts(db)
         )
     )
 
@@ -686,7 +683,7 @@ def _ecrire_resynchronisation(
             etude=etude,
             proprietes=proprietes,
             contacts=contacts,
-            montants_defauts=montants_defauts(db),
+            pourcentages_defauts=pourcentages_defauts(db),
         ),
         request=request,
     )
@@ -873,6 +870,54 @@ def appliquer_retribution(
             },
             "inhabituels": list(inhabituels),
             **_empreinte(ecriture.modele),
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele
+
+
+# --- Frais fixés depuis la carte (§5.4.4) -----------------------------------------------
+
+
+def appliquer_frais(
+    db: Session,
+    *,
+    etude_id: int,
+    montants: Mapping[str, float],
+    saisies: Mapping[str, Any],
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV2]:
+    """Fige les frais saisis dans la carte, en euros, et journalise la saisie (NFR-04).
+
+    Écriture chirurgicale, comme la rétribution : `frais_saisis` reçoit les montants, et le
+    bloc `transaction` les mêmes — le montant fixé depuis la carte y prime (§5.4.4), et le
+    contrôle de cohérence qui suivra une resynchronisation compare donc les mêmes valeurs.
+    `saisies` (mode et valeur, tels que saisis) ne sert qu'à l'audit : « 15 % » et « 182,93 € »
+    ne disent pas la même intention.
+
+    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = dict(ligne.payload) if ligne is not None else {}
+    charge["frais_saisis"] = {**(charge.get("frais_saisis") or {}), **montants}
+    charge["transaction"] = {**(charge.get("transaction") or {}), **montants}
+    # `source` n'est lu que pour une ligne absente : la saisie conserve la fraîcheur HubSpot.
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_FRAIS_FIXATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            "saisies": dict(saisies),
+            "montants": dict(montants),
         },
         request=request,
     )

@@ -30,11 +30,11 @@ from app.services import coherence_json
 p = {...}  # coller le dict `properties` de l'étape 2
 try: print(deriver_identifiant(p.get("dealname"), p.get("type_de_contrat")))
 except Exception as e: print(getattr(e, "code", type(e).__name__), e)
-print(coherence_json.blocs_hubspot(p, [], montants_defauts={"montant_frais_gestion": None, "montant_eco_participation": None}, retributions={}))
+print(coherence_json.blocs_hubspot(p, [], payload={}, pourcentages_defauts={"montant_frais_gestion": 15.0, "montant_eco_participation": 3.0}))
 EOF
 ```
 
-Les montants par défaut des Paramètres de prod sont inconnus : un frais vide ici peut être comblé en prod.
+Les pourcentages de frais par défaut de prod peuvent différer de 15 % et 3 %, et un frais fixé depuis la carte (`frais_saisis` du JSON d'étude) prime sur la transaction : ce calcul ne le voit pas.
 
 | Règle (code d'erreur / nature) | Propriété | Fichier : fonction |
 |---|---|---|

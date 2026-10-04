@@ -7,9 +7,9 @@ Le critère d'acceptation d'ADM-04 est explicite — « valeur relue après red�
 l'application » : la valeur vit en base, jamais dans un cache mémoire du processus.
 
 Valeur libre **sauf** pour les clés que le code consomme et dont les valeurs admises sont
-connues (`_VALIDATEURS`) : celles-là sont validées **à l'écriture** (`422`). Accepter des frais
-de gestion négatifs — qui se retrancheraient du devis au lieu de s'y ajouter — c'est laisser
-croire à un réglage qui n'a pas l'effet attendu.
+connues (`_VALIDATEURS`) : celles-là sont validées **à l'écriture** (`422`). Accepter un
+pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter — c'est
+laisser croire à un réglage qui n'a pas l'effet attendu.
 
 Un **secret d'intégration** réglé par un administrateur (la clé API du fournisseur d'IA) est
 en **écriture seule** : chiffré au repos (`core/chiffrement.py`, NFR-02), il n'est jamais
@@ -42,14 +42,16 @@ logger = logging.getLogger(__name__)
 #: `services/etudes_json.py::seuil_fraicheur_secondes`, repli sur 24 h s'il est absent.
 CLE_SEUIL_FRAICHEUR_HEURES: Final[str] = "seuil.fraicheur_heures"
 
-#: Montants par défaut de frais de gestion et d'éco-participation (ADM-04, §5.4.4) — appliqués
-#: quand la transaction HubSpot ne porte pas la propriété. **Euros**, comme le bloc
-#: `transaction` du JSON d'étude : 200 pour 200 €. Les frais sont négociés au cas par cas et
-#: ne sont **jamais** des taux (décision §15.8, amendée le 2026-09-23). Lus par
-#: `montant_frais_gestion_defaut` et `montant_eco_participation_defaut`, sans valeur inventée
-#: quand la clé manque.
-CLE_MONTANT_FRAIS_GESTION_DEFAUT: Final[str] = "montant.frais_gestion_defaut"
-CLE_MONTANT_ECO_PARTICIPATION_DEFAUT: Final[str] = "montant.eco_participation_defaut"
+#: Pourcentages par défaut des frais de gestion et de l'éco-participation (ADM-04, §5.4.4),
+#: **du prix total signé** de l'étude, frais compris : 15 pour 15 %. Le JSON d'étude porte, lui,
+#: des **montants** en euros, que ces pourcentages servent à calculer quand ni la carte ni la
+#: transaction HubSpot n'en fixent un (décision §15.8, amendée le 2026-10-04). Lus par
+#: `pourcentage_frais_gestion_defaut` et `pourcentage_eco_participation_defaut`, avec repli sur
+#: les valeurs usuelles ci-dessous — que le seed pose pour qu'elles soient visibles.
+CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_defaut"
+CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[str] = "pourcentage.eco_participation_defaut"
+POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[float] = 15.0
+POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[float] = 3.0
 
 #: Clé API du fournisseur d'IA (ADM-04, INT-09) : **secret**, chiffré au repos, en écriture
 #: seule (NFR-02). Lue par `cle_api_ia`, jamais par `valeur`.
@@ -71,7 +73,7 @@ _CHIFFREUR: Final[Chiffreur] = Chiffreur(contexte=_CONTEXTE_SECRETS, prefixe="v1
 #: Clés dont la valeur est un secret : chiffrée à l'écriture, liée à sa clé, jamais restituée.
 _CLES_SECRETES: Final[frozenset[str]] = frozenset({CLE_IA_CLE_API})
 
-#: Clés en `snake_case`, éventuellement pointées (`montant.frais_gestion_defaut`). Pour que
+#: Clés en `snake_case`, éventuellement pointées (`pourcentage.frais_gestion_defaut`). Pour que
 #: les clés restent utilisables comme identifiants côté front et lisibles dans l'audit.
 _MOTIF_CLE: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*\Z")
 _LONGUEUR_MAX_CLE: Final[int] = 80
@@ -110,30 +112,32 @@ def _valider_seuil_fraicheur(cle: str, valeur: Any) -> None:
         )
 
 
-def montant_valide(valeur: Any) -> bool:
-    """Montant en euros, fini et positif ou nul. `True` n'est pas un nombre ici."""
+def pourcentage_valide(valeur: Any) -> bool:
+    """Pourcentage fini, de 0 inclus à 100 exclu. `True` n'est pas un nombre ici.
+
+    100 % est exclu : des frais égaux au prix total signé ne laisseraient rien aux phases, et
+    le calcul du montant (`coherence_json.montants_frais`) n'aurait pas de solution.
+    """
     return (
         isinstance(valeur, (int, float))
         and not isinstance(valeur, bool)
         and math.isfinite(valeur)
-        and valeur >= 0
+        and 0 <= valeur < 100
     )
 
 
-def _valider_montant(cle: str, valeur: Any) -> None:
-    """Un montant négatif est refusé (ADM-04) : des frais négatifs allégeraient le devis.
-
-    Pas de borne haute : les frais sont **négociés au cas par cas** (décision §15.8, amendée
-    le 2026-09-23), et aucun plafond ne se déduit d'une étude à l'autre. Zéro reste un réglage
-    licite — une étude sans frais de gestion.
+def _valider_pourcentage(cle: str, valeur: Any) -> None:
+    """Un pourcentage hors de `[0, 100[` est refusé (ADM-04) : des frais négatifs allégeraient
+    le devis, et 100 % n'a pas de sens. Zéro reste un réglage licite — pas de frais par défaut.
     """
-    if not montant_valide(valeur):
+    if not pourcentage_valide(valeur):
         raise champ_refuse(
             "valeur",
-            "Ce montant se règle en euros, positif ou nul : 200 pour 200 €.",
+            "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.",
             type_=_VALEUR_NON_ADMISE,
             cle=cle,
             minimum=0,
+            maximum_exclu=100,
         )
 
 
@@ -184,8 +188,8 @@ def _valider_modele_ia(cle: str, valeur: Any) -> None:
 #: (ADM-04 : « extensible au fil du développement »).
 _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_SEUIL_FRAICHEUR_HEURES: _valider_seuil_fraicheur,
-    CLE_MONTANT_FRAIS_GESTION_DEFAUT: _valider_montant,
-    CLE_MONTANT_ECO_PARTICIPATION_DEFAUT: _valider_montant,
+    CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _valider_pourcentage,
+    CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _valider_pourcentage,
     CLE_IA_CLE_API: _valider_cle_api,
     CLE_IA_MODELE: _valider_modele_ia,
 }
@@ -227,34 +231,33 @@ def valeur(db: Session, cle: str, defaut: Any = None) -> Any:
 # --- Accès typés des paramètres que le code consomme (ADM-04) -------------------------------
 
 
-def _montant_defaut(db: Session, cle: str) -> float | None:
-    """Montant réglé pour `cle`, ou `None` : ni valeur inventée, ni traitement interrompu.
+def _pourcentage_defaut(db: Session, cle: str, repli: float) -> float:
+    """Pourcentage réglé pour `cle`, ou `repli` s'il n'est pas réglé.
 
     Une valeur non admise est refusée à l'écriture ; il ne peut en subsister qu'une écrite
     hors API. Elle est ignorée et journalisée plutôt qu'appliquée à un devis.
     """
     reglage = valeur(db, cle)
     if reglage is None:
-        return None
-    if not montant_valide(reglage):
-        logger.warning("montant par défaut non admis, ignoré", extra={"cle": cle})
-        return None
+        return repli
+    if not pourcentage_valide(reglage):
+        logger.warning("pourcentage par défaut non admis, repli", extra={"cle": cle})
+        return repli
     return float(reglage)
 
 
-def montant_frais_gestion_defaut(db: Session) -> float | None:
-    """Montant de frais de gestion par défaut, en euros (200.0 = 200 €), ou `None` (§5.4.4).
-
-    S'applique quand la transaction HubSpot ne porte pas la propriété. `None` — clé jamais
-    réglée — laisse le montant vide dans le JSON d'étude : c'est à la génération de refuser une
-    donnée manquante, pas à ce service d'inventer des frais.
-    """
-    return _montant_defaut(db, CLE_MONTANT_FRAIS_GESTION_DEFAUT)
+def pourcentage_frais_gestion_defaut(db: Session) -> float:
+    """Frais de gestion par défaut, en % du prix total signé (15.0 = 15 %) — §5.4.4."""
+    return _pourcentage_defaut(
+        db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, POURCENTAGE_FRAIS_GESTION_DEFAUT
+    )
 
 
-def montant_eco_participation_defaut(db: Session) -> float | None:
-    """Montant d'éco-participation par défaut, en euros (5.0 = 5 €), ou `None` (§5.4.4)."""
-    return _montant_defaut(db, CLE_MONTANT_ECO_PARTICIPATION_DEFAUT)
+def pourcentage_eco_participation_defaut(db: Session) -> float:
+    """Éco-participation par défaut, en % du prix total signé (3.0 = 3 %) — §5.4.4."""
+    return _pourcentage_defaut(
+        db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, POURCENTAGE_ECO_PARTICIPATION_DEFAUT
+    )
 
 
 def modele_ia(db: Session) -> str:

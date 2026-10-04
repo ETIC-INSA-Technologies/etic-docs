@@ -85,7 +85,7 @@ Le Lot 2 couvre :
 2. **Analyse du phasage technique** par Claude : dépôt du PDF, extraction structurée, signalement des manques, contrôle de cohérence avec HubSpot, aperçu et confirmation (§5.6).
 3. **Documents intervenants** : documents rattachés à un intervenant de l'étude, rangés par intervenant sur le Drive, affichés par intervenant sur la carte (§5.3, §6.3, §7.3).
 4. **Génération pré-remplie** des documents d'étude (PC, NDA, CE, CC, BC, avenants) et des documents intervenants (RM, avenants) : copie de template Google Docs/Slides, remplacement de balises, export PDF à la demande (§5.5).
-5. **Paramètres** : montants par défaut de frais de gestion et d'éco-participation, clé API et modèle Claude (§8.4).
+5. **Paramètres** : pourcentages par défaut de frais de gestion et d'éco-participation, clé API et modèle Claude (§8.4).
 6. **Import** avec choix obligatoire du statut (§8.2).
 7. **Synchronisation à l'action** : le JSON est resynchronisé avant chaque action ETIC Docs et sur demande, jamais automatiquement (MET-10).
 
@@ -338,7 +338,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
 - **MET-09** — Le socle expose une opération de **resynchronisation** du JSON avec HubSpot (données de la transaction, contacts et associations concernés), déclenchable depuis la carte (HUB-04) et l'admin (ADM-05). Elle ne modifie que les blocs de provenance HubSpot (§5.4). *CA : après resynchronisation, les données issues de HubSpot et les métadonnées de fraîcheur sont à jour, les blocs issus du phasage et les taux de rétribution sont inchangés ; l'opération est journalisée (NFR-04).*
 - **MET-10** — **Synchronisation à l'action** (amendée le 2026-09-18) : **avant toute action ETIC Docs** qui lit ou écrit le JSON — génération d'un document, lancement, revérification ou application d'une analyse de phasage, confirmation de la rétribution —, le JSON est **resynchronisé** avec HubSpot. Si HubSpot est indisponible ou si l'étude est incohérente avec sa transaction (§5.1.1), l'action est **refusée** avec une erreur explicite, sans écriture. *CA : une génération sur une transaction modifiée dans HubSpot produit un document à jour ; HubSpot simulé indisponible → action refusée, aucune écriture ; étude incohérente → action refusée.*
 - **Tranché** (§15.7, 2026-09-18) — au Lot 2, le JSON n'est synchronisé **que** lors d'une action ETIC Docs (MET-10) et par le bouton « Rafraîchir la synchro » (HUB-04, ADM-05) ; aucune synchronisation périodique ni déclenchée par HubSpot. La synchronisation automatique, complète ou partielle, est étudiée au Lot 3 (§3.4).
-- **Tranché** (§15.8, 2026-09-18, **amendé le 2026-09-23**) — les frais de gestion et l'éco-participation sont des **montants négociés au cas par cas**, jamais des taux : le portail ne porte que des montants (« 200 € de frais », « 5 € d'éco-participation »), et les pourcentages qu'ils représentent varient d'une étude à l'autre sans règle. Le JSON reprend donc les **montants** de la transaction HubSpot ; quand la propriété est vide, le **montant par défaut** réglé dans les **paramètres** (ADM-04) s'applique. *Justification : ETIC Docs reflète la façon dont l'équipe commerciale travaille ; un taux calculé à partir du montant n'aurait aucun sens métier et divergerait à chaque étude.*
+- **Tranché** (§15.8, 2026-09-18, amendé le 2026-09-23, **amendé le 2026-10-04**) — le JSON d'étude porte les frais de gestion et l'éco-participation en **montants** (euros). Un pourcentage n'est qu'une façon de les **saisir** ou de les calculer par défaut, toujours rapporté au **prix total signé** de l'étude, frais compris (`T = prix sans frais + frais de gestion + éco-participation`). Le montant de chaque frais est, par priorité : celui **fixé depuis la carte** (HUB-11) ; à défaut, la propriété de la transaction HubSpot ; à défaut, le **pourcentage par défaut** réglé dans les **paramètres** (ADM-04 — usuellement 15 % et 3 %), appliqué au prix total signé. Sans prix connu (ni total signé sans frais, ni phasage), un frais par défaut reste vide et la génération le signale (GEN-04). *Justification : les frais tournent autour de 15 % et 3 % du prix de l'étude, mais un document imprime des euros ; le commercial raisonne dans l'une ou l'autre unité selon l'étude.*
 
 #### 5.4.5 Personnes
 
@@ -462,6 +462,7 @@ Les actions de la carte sont des écritures : elles requièrent `eticdocs.write`
 - **HUB-08** — **Créer un document d'étude** (section « Documents d'étude ») : choix du type parmi les types actifs dotés d'un template, **aperçu** des données manquantes avant génération (GEN-04), fenêtre de rétribution pour une PC (GEN-08), confirmation de régénération (GEN-06), puis génération (GEN-03). La fenêtre de rétribution respecte CHA-02 : à défaut de curseur dans le SDK, chaque taux est réglé par un champ numérique à pas de 1 %. *CA : génération d'une CE depuis la carte ; la nouvelle entrée apparaît dans la section au statut `brouillon`.*
 - **HUB-09** — **Créer un document intervenant** (section « Gestion intervenants ») : même parcours que HUB-08, pour un intervenant choisi. *CA : génération d'un RM pour un intervenant ; l'entrée apparaît sous cet intervenant.*
 - **HUB-10** — **Exporter en PDF** un document généré (GEN-05). *CA : le lien du PDF apparaît à côté du document.*
+- **HUB-11** (ajoutée le 2026-10-04) — **Fixer les frais de l'étude** depuis la section « Documents d'étude » : un compte `write` fixe les frais de l'étude : pour **chacun** des deux, un pourcentage du prix total signé **ou** un montant en euros. Les deux sont traduits en euros **à la saisie** et figés dans le JSON (`frais_saisis`) : un montant fixé ne suit plus le prix de l'étude, survit aux resynchronisations et prime sur la propriété HubSpot. L'action est précédée d'une synchronisation (MET-10) et journalisée (NFR-04). *CA : 15 % de frais de gestion et 3 % d'éco-participation sur une étude de 1 000 € sans frais donnent 182,93 € et 36,59 € ; des pourcentages totalisant 100 % ou plus sont refusés ; une resynchronisation conserve les montants fixés.*
 
 Le changement de statut d'un document n'est pas proposé sur la carte au Lot 2 (DATA-03).
 
@@ -494,7 +495,7 @@ L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticd
 ### 8.4 Paramètres
 
 - **ADM-04** — Page de **paramètres** applicatifs, extensible au fil du développement. Le Lot 2 y ajoute, avec un libellé et une validation propres :
-  - les **montants par défaut** de frais de gestion et d'éco-participation (en euros, positifs ou nuls), appliqués quand la transaction ne les porte pas (§5.4.4) ;
+  - les **pourcentages par défaut** de frais de gestion et d'éco-participation (part du prix total signé, de 0 à moins de 100 %, 15 % et 3 % à défaut de réglage), appliqués quand ni la carte ni la transaction ne fixent le montant (§5.4.4) ;
   - la **clé API Claude**, en **écriture seule** : une fois enregistrée, elle n'est plus jamais renvoyée en clair ; le champ affiche ses **premiers caractères suivis de points** ;
   - le **modèle Claude** utilisé pour l'analyse du phasage.
 
@@ -644,14 +645,14 @@ Le Lot 2 est accepté quand : (1) chaque exigence nouvelle ou amendée au Lot 2 
 | Génération | GEN-02 à GEN-08 | — | §5.5 |
 | Analyse du phasage | PHA-01 à PHA-07 | — | §5.6 |
 | Intégrations externes | INT-08, INT-09 | INT-01 à INT-05 | §6 |
-| Carte HubSpot | HUB-07 à HUB-10 | HUB-01, HUB-03 | §7 |
+| Carte HubSpot | HUB-07 à HUB-11 | HUB-01, HUB-03 | §7 |
 | Interface d'administration | ADM-06 | ADM-01 à ADM-05 | §8 |
 | Données | — | DATA-02, DATA-03 | §9 |
 | Transverses | NFR-09, NFR-10 | NFR-02, NFR-04 à NFR-06 | §11 |
 
 ### 13.4 Scénario de recette bout-en-bout — Lot 2
 
-1. Dans l'admin, un utilisateur `manage` règle les montants par défaut et la clé API Claude ; l'écran n'affiche ensuite que les premiers caractères de la clé (ADM-04, NFR-02).
+1. Dans l'admin, un utilisateur `manage` règle les pourcentages de frais par défaut et la clé API Claude ; l'écran n'affiche ensuite que les premiers caractères de la clé (ADM-04, NFR-02).
 2. Sur une transaction CE de test, un utilisateur `write` ouvre la page de dépôt depuis la carte et dépose un phasage qui cite un intervenant non associé à la transaction : l'analyse passe en attente avec l'écart nommé (AUTH-09, PHA-01 à PHA-04).
 3. Il associe le contact dans HubSpot puis « revérifie » : l'analyse passe à « prête » sans nouvel appel à l'IA (PHA-05).
 4. Il consulte l'aperçu et confirme : le JSON porte les phases, livrables, objectifs, limites et JEH par intervenant ; « Rafraîchir la synchro » ne les modifie pas (PHA-06, MET-09).
@@ -692,7 +693,7 @@ Toutes les questions ouvertes à ce jour sont tranchées ; les décisions figure
 | 15.5 | ~~**Répartition champ par champ** du JSON d'étude entre données synchronisées depuis HubSpot et données saisies dans ETIC Docs (§5.4.4)~~ — **tranchée** (2026-09-18) | Aucune saisie manuelle dans le flux courant, édition libre par un administrateur (MET-17). HubSpot, qui fait foi et se corrige à la source : bloc Personnes, identité de l'étude, montants, dates et taux (repli sur les paramètres). Phasage technique analysé par IA : synthèse, phases et leurs intervenants, livrables, éléments client. Génération de la PC : taux de rétribution. Voir §5.4. |
 | 15.6 | ~~Procédure de **création d'une étude** et de rattachement à sa transaction (§5.1)~~ — **tranchée** (2026-09-13) | Création depuis la carte par un `write` et depuis l'admin par un `manage` ; trois types de contrat (CE, CC, BC) lus dans `type_de_contrat` ; identifiant à 5 chiffres ou plus pour un BC ; création automatique de la CC d'un BC ; incohérences listées et signalées, corrigées uniquement dans HubSpot. Création automatique : Lot 3. Voir §5.1.1. |
 | 15.7 | ~~**Resynchronisation automatique** périodique du JSON, en complément de l'action manuelle (§5.4.4)~~ — **tranchée** (2026-09-18) | Aucune au Lot 2 : synchronisation à l'action (MET-10) et manuelle. Synchronisation automatique étudiée au Lot 3. |
-| 15.8 | ~~Valeurs par défaut des frais de gestion et de l'éco-participation et leur lieu de configuration~~ — **tranchée** (2026-09-18), **amendée** (2026-09-23) | Page Paramètres (ADM-04) ; ce sont des **montants**, pas des taux (§5.4.4). La valeur de la transaction HubSpot prime, le paramètre s'applique quand elle est vide. |
+| 15.8 | ~~Valeurs par défaut des frais de gestion et de l'éco-participation et leur lieu de configuration~~ — **tranchée** (2026-09-18), **amendée** (2026-09-23, 2026-10-04) | Page Paramètres (ADM-04), en **pourcentage du prix total signé** ; le JSON porte des **montants** (§5.4.4). Amendée le 2026-10-04 : saisie de la carte (HUB-11), puis transaction HubSpot, puis pourcentage par défaut. |
 | 15.9 | ~~Politique de **rétention et d'archivage** des études clôturées et de leurs documents~~ — **tranchée** (2026-09-18) | Conservation illimitée, sans archivage (§9.4). |
 | 15.10 | ~~Objectifs de **performance** chiffrés~~ — **tranchée** (2026-09-18) | Seuils simples : carte < 3 s, génération < 60 s, analyse de phasage < 120 s (NFR-10). |
  

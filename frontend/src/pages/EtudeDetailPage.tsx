@@ -445,10 +445,9 @@ function Fraicheur({ json }: { json: EtudeJson }) {
 /**
  * Montants et dates recopiés de la transaction (§5.4.1).
  *
- * Frais de gestion et éco-participation sont des MONTANTS en euros, négociés au
- * cas par cas, jamais des pourcentages (décision du 2026-09-23) : le portail ne
- * porte que « 200 € de frais », et le taux que cela représente change à chaque
- * étude. Les afficher en pourcentage inventerait un chiffre.
+ * Frais de gestion et éco-participation sont stockés en MONTANTS, en euros
+ * (décision du 2026-10-04) : fixés depuis la carte, portés par la transaction,
+ * ou calculés depuis le pourcentage par défaut des paramètres.
  */
 function Transaction({ payload }: { payload: EtudeJsonPayload }) {
   return (
@@ -471,9 +470,9 @@ function Transaction({ payload }: { payload: EtudeJsonPayload }) {
         <Donnee libelle="Date de fin d'étude">{formaterDate(payload.dates?.fin_etude)}</Donnee>
       </dl>
       <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        Montants recopiés depuis la transaction ; quand elle ne porte pas les frais de gestion ou
-        l'éco-participation, les montants par défaut des paramètres s'appliquent. Une correction
-        faite ici tient jusqu'à la resynchronisation suivante.
+        Frais fixés depuis la carte, à défaut ceux de la transaction, à défaut le pourcentage du
+        prix total signé réglé dans les paramètres. Une correction faite ici tient jusqu'à la
+        resynchronisation suivante.
       </p>
     </Card>
   );

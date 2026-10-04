@@ -293,6 +293,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/frais": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fixe les frais de gestion et l'éco-participation de l'étude
+         * @description Chaque frais saisi en % du prix total signé ou en euros, figé en euros dans le JSON.
+         *
+         *     Le prix total signé **inclut** les frais : 15 % de frais de gestion sur une étude de
+         *     1 000 € sans frais, avec 3 % d'éco-participation, font 182,93 €. Le montant fixé ici prime
+         *     sur la propriété de la transaction et sur le défaut des Paramètres (§5.4.4).
+         *
+         *     Refus : `502` / `409` de MET-10 ; `422` si les pourcentages atteignent 100 % ensemble
+         *     (`pourcentages_excessifs`) ou si un pourcentage porte sur un prix inconnu (`prix_inconnu`).
+         */
+        post: operations["frais_fixation_api_v1_carte_frais_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/frais/lecture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Frais de gestion et éco-participation de l'étude
+         * @description Frais de l'étude en euros, et la part du prix total signé que chacun représente.
+         *
+         *     Précédée d'une resynchronisation (MET-10) : le prix sur lequel la carte calcule un
+         *     pourcentage est celui du CRM. Refus : `502` / `409` de MET-10.
+         */
+        post: operations["frais_lecture_api_v1_carte_frais_lecture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/generation": {
         parameters: {
             query?: never;
@@ -995,8 +1045,8 @@ export interface paths {
          * @description `PUT` idempotent : la clé vient du chemin, la valeur du corps. Le changement est
          *     journalisé avec l'ancienne et la nouvelle valeur (NFR-04) — sauf celle d'un secret, qui
          *     n'est journalisée ni en clair ni chiffrée. Valeur non admise d'une clé connue
-         *     (`seuil.fraicheur_heures`, `montant.frais_gestion_defaut`,
-         *     `montant.eco_participation_defaut`,
+         *     (`seuil.fraicheur_heures`, `pourcentage.frais_gestion_defaut`,
+         *     `pourcentage.eco_participation_defaut`,
          *     `ia.cle_api`, `ia.modele`) : 422.
          *
          *     La clé API du fournisseur d'IA est en **écriture seule** : enregistrée chiffrée, elle
@@ -2194,6 +2244,7 @@ export interface components {
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
             etude: components["schemas"]["EtudeRef"];
+            frais_saisis?: components["schemas"]["FraisSaisis"];
             /** Livrables */
             livrables?: components["schemas"]["Livrable"][];
             personnes?: components["schemas"]["Personnes"];
@@ -2505,6 +2556,49 @@ export interface components {
             readonly sync_source_libelle: string;
         };
         /**
+         * FraisCarteIn
+         * @description Frais de l'étude fixés depuis la carte.
+         */
+        FraisCarteIn: {
+            eco_participation: components["schemas"]["SaisieFraisIn"];
+            frais_gestion: components["schemas"]["SaisieFraisIn"];
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+        };
+        /**
+         * FraisCarteLectureIn
+         * @description Lecture des frais de l'étude depuis la carte.
+         */
+        FraisCarteLectureIn: {
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+        };
+        /**
+         * FraisOut
+         * @description Frais de l'étude, tels qu'enregistrés dans le JSON d'étude après resynchronisation.
+         */
+        FraisOut: {
+            eco_participation: components["schemas"]["LigneFraisOut"];
+            frais_gestion: components["schemas"]["LigneFraisOut"];
+            /** Prix Sans Frais */
+            prix_sans_frais: number | null;
+        };
+        /**
+         * FraisSaisis
+         * @description Frais **fixés depuis la carte** pour cette étude, en euros (§5.4.4, décision du 2026-10-04).
+         *
+         *     Le commercial les saisit en pourcentage du prix total signé ou en montant ; ETIC Docs les
+         *     traduit en euros **au moment de la saisie** et les fige ici. Ce bloc appartient à ETIC Docs :
+         *     une resynchronisation le conserve, et c'est lui qui prime sur la propriété HubSpot dans le
+         *     bloc `transaction`. `None` : rien n'est fixé, la transaction ou le défaut s'applique.
+         */
+        FraisSaisis: {
+            /** Montant Eco Participation */
+            montant_eco_participation?: number | null;
+            /** Montant Frais Gestion */
+            montant_frais_gestion?: number | null;
+        };
+        /**
          * GenerationCarteIn
          * @description Génération depuis la carte (HUB-08, HUB-09).
          */
@@ -2803,6 +2897,16 @@ export interface components {
             hubspot: string;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * LigneFraisOut
+         * @description Un frais de l'étude, tel qu'enregistré dans le JSON d'étude.
+         */
+        LigneFraisOut: {
+            /** Montant */
+            montant: number | null;
+            /** Pourcentage Defaut */
+            pourcentage_defaut: number;
         };
         /**
          * Livrable
@@ -3221,6 +3325,19 @@ export interface components {
             taux: components["schemas"]["TauxRetributionIn"][];
         };
         /**
+         * SaisieFraisIn
+         * @description Un frais saisi : `{"mode": "pourcentage", "valeur": 15}` ou `{"mode": "montant", …}`.
+         */
+        SaisieFraisIn: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "pourcentage" | "montant";
+            /** Valeur */
+            valeur: number;
+        };
+        /**
          * SimulationEditionJsonOut
          * @description Ce que produirait l'enregistrement d'une édition, sans rien écrire (MET-17, ADM-05).
          */
@@ -3413,11 +3530,12 @@ export interface components {
          *     depuis les phases (MET-06) : le total signé et le total du devis peuvent diverger, et c'est
          *     justement ce qu'il faut pouvoir constater.
          *
-         *     Frais de gestion et éco-participation sont des **montants négociés au cas par cas**, jamais
-         *     des taux (décision §15.8, amendée le 2026-09-23) : quand la transaction ne porte pas la
-         *     propriété, le **montant par défaut** réglé dans les Paramètres s'applique (ADM-04, §5.4.4).
-         *     Aucun paramètre réglé, le champ reste `None` : rien n'est inventé ici, et c'est la
-         *     génération qui refuse une donnée manquante (GEN-04).
+         *     Frais de gestion et éco-participation sont des **montants** en euros (décision §15.8,
+         *     amendée le 2026-10-04), **effectifs** : le montant fixé depuis la carte (`frais_saisis`)
+         *     prime, puis la propriété de la transaction ; à défaut, le pourcentage réglé dans les
+         *     Paramètres (ADM-04) s'applique au prix total signé (`coherence_json.montants_frais`).
+         *     Sans prix connu, le champ reste `None` : rien n'est inventé ici, et c'est la génération qui
+         *     refuse une donnée manquante (GEN-04).
          *
          *     Recopiés sans borne : ils reflètent HubSpot, et une valeur inattendue côté CRM ne doit pas
          *     bloquer la synchronisation des autres blocs. `None` quand la valeur n'existe nulle part —
@@ -4486,6 +4604,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    frais_fixation_api_v1_carte_frais_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FraisCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FraisOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    frais_lecture_api_v1_carte_frais_lecture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FraisCarteLectureIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FraisOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

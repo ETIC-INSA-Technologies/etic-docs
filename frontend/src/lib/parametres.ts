@@ -8,7 +8,7 @@
  */
 
 /** Copie de `_MOTIF_CLE` et `_LONGUEUR_MAX_CLE` (`backend/app/services/parametres.py`) :
- *  `snake_case`, segments éventuellement séparés par des points (`montant.frais_gestion_defaut`). */
+ *  `snake_case`, segments éventuellement séparés par des points (`pourcentage.frais_gestion_defaut`). */
 const MOTIF_CLE_PARAMETRE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 export const LONGUEUR_MAX_CLE_PARAMETRE = 80;
 
@@ -46,14 +46,14 @@ function trierCles(valeur: unknown): unknown {
  *  avec leur propre champ, hors du tableau générique : leur valeur a un sens
  *  métier qu'un JSON brut n'exprime pas — et celle d'un secret ne se réécrit
  *  même pas telle qu'elle s'affiche. */
-export const CLE_MONTANT_FRAIS_GESTION = "montant.frais_gestion_defaut";
-export const CLE_MONTANT_ECO_PARTICIPATION = "montant.eco_participation_defaut";
+export const CLE_POURCENTAGE_FRAIS_GESTION = "pourcentage.frais_gestion_defaut";
+export const CLE_POURCENTAGE_ECO_PARTICIPATION = "pourcentage.eco_participation_defaut";
 export const CLE_IA_CLE_API = "ia.cle_api";
 export const CLE_IA_MODELE = "ia.modele";
 
 export const CLES_REGLAGES: readonly string[] = [
-  CLE_MONTANT_FRAIS_GESTION,
-  CLE_MONTANT_ECO_PARTICIPATION,
+  CLE_POURCENTAGE_FRAIS_GESTION,
+  CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
 ];
@@ -92,46 +92,44 @@ export function modeleIaValide(texte: string): boolean {
 }
 
 /**
- * Montants par défaut : saisis et stockés en EUROS (ADM-04, §5.4.4).
+ * Frais par défaut : saisis et stockés en POURCENTAGE du prix total signé
+ * de l'étude, frais compris (ADM-04, §5.4.4) — 15 pour 15 %.
  *
- * Plus aucune conversion, et plus de borne haute : les frais de gestion et
- * l'éco-participation sont des MONTANTS négociés au cas par cas (décision du
- * 2026-09-23), pas des taux. Le serveur n'exige qu'un nombre fini, positif ou
- * nul (`montant_valide`) — ce que ce module reproduit à l'identique, pour que
- * l'écran refuse exactement ce qu'il refuse.
+ * Le JSON d'étude porte, lui, des montants en euros, que le serveur calcule
+ * depuis ce réglage quand ni la carte ni la transaction n'en fixent un
+ * (décision du 2026-10-04). Le serveur exige un nombre fini, de 0 inclus à
+ * 100 exclu (`pourcentage_valide`) — ce que ce module reproduit à l'identique.
  */
-const DECIMALES_MONTANT = 2;
+const DECIMALES_POURCENTAGE = 2;
 
-/** Montant lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
- *  Tolère la virgule décimale, les espaces et un « € » final, que la saisie
- *  française porte. */
-export function analyserMontant(texte: string): number | null {
-  const saisie = texte.trim().replace(/\s/g, "").replace(/€$/, "").replace(",", ".");
+/** Pourcentage lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
+ *  Tolère la virgule décimale, les espaces et un « % » final. */
+export function analyserPourcentage(texte: string): number | null {
+  const saisie = texte.trim().replace(/\s/g, "").replace(/%$/, "").replace(",", ".");
   if (saisie === "") return null;
   const nombre = Number(saisie);
   return Number.isFinite(nombre) ? nombre : null;
 }
 
-/** Copie de `montant_valide` : un montant en euros, fini et positif ou nul.
- *  Un montant négatif allégerait le devis ; rien ne le borne par le haut. */
-export function montantValide(montant: number): boolean {
-  return Number.isFinite(montant) && montant >= 0;
+/** Copie de `pourcentage_valide` : de 0 inclus à 100 exclu. Des frais négatifs
+ *  allégeraient le devis, et 100 % ne laisserait rien aux phases. */
+export function pourcentageValide(pourcentage: number): boolean {
+  return Number.isFinite(pourcentage) && pourcentage >= 0 && pourcentage < 100;
 }
 
-/** Montant à envoyer au serveur : arrondi au centime, parce que l'euro ne se
- *  divise pas plus fin et qu'une décimale flottante parasite ferait rallumer
- *  « Enregistrer » sur une valeur déjà enregistrée. */
-export function montantArrondi(montant: number): number {
-  return Number(montant.toFixed(DECIMALES_MONTANT));
+/** Pourcentage à envoyer au serveur : arrondi au centième, pour qu'une décimale
+ *  flottante parasite ne rallume pas « Enregistrer » sur une valeur enregistrée. */
+export function pourcentageArrondi(pourcentage: number): number {
+  return Number(pourcentage.toFixed(DECIMALES_POURCENTAGE));
 }
 
-/** Montant à afficher pour une valeur enregistrée : 200 → « 200 », 5.5 → « 5,5 ».
+/** Pourcentage à afficher pour une valeur enregistrée : 15 → « 15 », 2.5 → « 2,5 ».
  *  Chaîne vide si la valeur stockée n'est pas un nombre — champ laissé vide
  *  plutôt qu'un « NaN » présenté comme un réglage. */
-export function montantDepuisValeur(valeur: unknown): string {
+export function pourcentageDepuisValeur(valeur: unknown): string {
   if (typeof valeur !== "number" || !Number.isFinite(valeur)) return "";
   return valeur.toLocaleString("fr-FR", {
-    maximumFractionDigits: DECIMALES_MONTANT,
+    maximumFractionDigits: DECIMALES_POURCENTAGE,
     useGrouping: false,
   });
 }

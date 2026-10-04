@@ -285,11 +285,11 @@ describe("écran des paramètres", () => {
   });
 });
 
-/* -- Réglages du Lot 2 : montants par défaut, clé API et modèle (ADM-04, §8.4) -- */
+/* -- Réglages du Lot 2 : frais par défaut, clé API et modèle (ADM-04, §8.4) -- */
 
 const FRAIS_GESTION = {
-  cle: "montant.frais_gestion_defaut",
-  valeur: 200,
+  cle: "pourcentage.frais_gestion_defaut",
+  valeur: 15,
   updated_at: "2026-09-20T09:00:00Z",
 };
 
@@ -337,70 +337,61 @@ function simulerReglages(lignes: { cle: string; valeur: unknown; updated_at: str
   return { simulation, ecritures };
 }
 
-describe("montants par défaut (ADM-04, §5.4.4)", () => {
-  it("enregistre en euros le montant saisi, sans aucune conversion", async () => {
+describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
+  it("enregistre le pourcentage saisi, tel quel", async () => {
     const { ecritures } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await screen.findByLabelText("Frais de gestion");
-    fireEvent.change(champ, { target: { value: "200" } });
+    fireEvent.change(champ, { target: { value: "12,5" } });
     fireEvent.click(
-      screen.getByRole("button", { name: /Enregistrer le montant « Frais de gestion »/ }),
+      screen.getByRole("button", { name: /Enregistrer le pourcentage « Frais de gestion »/ }),
     );
 
-    // 200 saisi, 200 enregistré : les frais sont un MONTANT négocié au cas par
-    // cas, jamais un taux (décision du 2026-09-23).
+    // 12,5 saisi, 12.5 enregistré : le serveur en déduit le montant de chaque étude.
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]).toEqual({ cle: "montant.frais_gestion_defaut", valeur: 200 });
+    expect(ecritures[0]).toEqual({ cle: "pourcentage.frais_gestion_defaut", valeur: 12.5 });
   });
 
-  it("refuse un montant négatif avant tout envoi, en langage métier", async () => {
+  it.each(["-5", "100"])("refuse « %s » avant tout envoi, en langage métier", async (texte) => {
     const { simulation } = simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await screen.findByLabelText("Éco-participation");
-    fireEvent.change(champ, { target: { value: "-5" } });
+    fireEvent.change(champ, { target: { value: texte } });
 
-    expect(screen.getByText(/positif ou nul/)).toBeDefined();
+    expect(screen.getByText(/de 0 à moins de 100/)).toBeDefined();
     expect(champ.getAttribute("aria-invalid")).toBe("true");
     expect(
       (
         screen.getByRole("button", {
-          name: /Enregistrer le montant « Éco-participation »/,
+          name: /Enregistrer le pourcentage « Éco-participation »/,
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
 
-  it("n'oppose aucune borne haute à un montant négocié", async () => {
-    // Un taux se bornait à 100 % ; un montant de frais, lui, n'a pas de plafond.
-    const { ecritures } = simulerReglages([]);
+  it("propose la valeur usuelle de chaque frais quand rien n'est réglé", async () => {
+    simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = await screen.findByLabelText("Frais de gestion");
-    fireEvent.change(champ, { target: { value: "5000" } });
-
-    expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: /Enregistrer le montant « Frais de gestion »/ }),
-    );
-    await waitFor(() => expect(ecritures).toHaveLength(1));
-    expect(ecritures[0]?.valeur).toBe(5000);
+    const frais = (await screen.findByLabelText("Frais de gestion")) as HTMLInputElement;
+    const eco = screen.getByLabelText("Éco-participation") as HTMLInputElement;
+    expect(frais.placeholder).toBe("15");
+    expect(eco.placeholder).toBe("3");
   });
 
-  it("affiche le montant enregistré tel quel, sans proposer de le réécrire", async () => {
+  it("affiche le pourcentage enregistré tel quel, sans proposer de le réécrire", async () => {
     simulerReglages([FRAIS_GESTION]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    // 200 enregistré, « 200 » affiché — et aucune décimale parasite qui ferait
-    // croire à une modification en attente.
     const champ = (await screen.findByLabelText("Frais de gestion")) as HTMLInputElement;
-    expect(champ.value).toBe("200");
+    expect(champ.value).toBe("15");
     expect(
       (
         screen.getByRole("button", {
-          name: /Enregistrer le montant « Frais de gestion »/,
+          name: /Enregistrer le pourcentage « Frais de gestion »/,
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -411,12 +402,12 @@ describe("montants par défaut (ADM-04, §5.4.4)", () => {
   it("dit qu'une valeur enregistrée inexploitable est ignorée, plutôt que de la taire", async () => {
     // Écrite hors de l'API — le serveur refuse ce type à l'écriture et l'ignore
     // à la lecture : un champ vide laisserait croire à un réglage absent.
-    simulerReglages([{ ...FRAIS_GESTION, valeur: "200 €" }]);
+    simulerReglages([{ ...FRAIS_GESTION, valeur: "15 %" }]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = (await screen.findByLabelText("Frais de gestion")) as HTMLInputElement;
     expect(champ.value).toBe("");
-    expect(screen.getByText(/n'est pas un montant : elle est ignorée/)).toBeDefined();
+    expect(screen.getByText(/n'est pas un pourcentage : elle est ignorée/)).toBeDefined();
   });
 });
 
@@ -519,7 +510,7 @@ describe("création d'une clé : les réglages à champ propre en sont exclus", 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau paramètre" }));
     const modale = within(screen.getByRole("dialog"));
     fireEvent.change(modale.getByLabelText("Clé"), {
-      target: { value: "montant.frais_gestion_defaut" },
+      target: { value: "pourcentage.frais_gestion_defaut" },
     });
     fireEvent.change(modale.getByLabelText("Valeur (JSON)"), { target: { value: "0.05" } });
 

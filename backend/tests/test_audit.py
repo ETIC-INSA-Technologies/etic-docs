@@ -68,13 +68,18 @@ def test_nfr04_edition_du_json_produit_une_entree_exacte(
     HubSpot est déclaré **cohérent** avec l'édition : le contrôle d'incohérence (MET-17) ne
     constate rien, et l'édition reste la seule entrée du journal."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes={"amount": ""})
+    # Frais négociés à zéro : sans eux, le pourcentage par défaut s'appliquerait au prix des
+    # phases, et l'édition, qui n'en porte pas, divergerait de la référence.
+    transaction_hubspot(
+        proprietes={"amount": "", "frais_de_gestion": "0", "eco_participation": "0"}
+    )
     contacts_hubspot((("C-1", ("signataire",), {}),))
 
     reponse = client.put(
         f"/api/v1/etudes/{etude.id}/json",
         json={
             "payload": {
+                "transaction": {"montant_frais_gestion": 0, "montant_eco_participation": 0},
                 "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 100.0}],
                 "personnes": {"clients": [{"hubspot_contact_id": "C-1"}]},
             },

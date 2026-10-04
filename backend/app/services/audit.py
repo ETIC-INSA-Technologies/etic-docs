@@ -69,6 +69,8 @@ ACTION_DOCUMENT_GENERATION: Final[str] = "document.generation"
 ACTION_DOCUMENT_EXPORT_PDF: Final[str] = "document.export_pdf"
 #: Confirmation des taux de rétribution des intervenants (GEN-08).
 ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
+#: Frais de gestion et éco-participation fixés depuis la carte (§5.4.4).
+ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
 ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
@@ -105,6 +107,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_GENERATION,
     ACTION_DOCUMENT_EXPORT_PDF,
     ACTION_RETRIBUTION_CONFIRMATION,
+    ACTION_FRAIS_FIXATION,
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_TYPE_MODIFICATION,

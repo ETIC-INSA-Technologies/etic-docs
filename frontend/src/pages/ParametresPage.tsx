@@ -17,19 +17,19 @@ import {
   CLES_REGLAGES,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
-  CLE_MONTANT_ECO_PARTICIPATION,
-  CLE_MONTANT_FRAIS_GESTION,
+  CLE_POURCENTAGE_ECO_PARTICIPATION,
+  CLE_POURCENTAGE_FRAIS_GESTION,
   LONGUEUR_MAX_CLE_API,
   LONGUEUR_MAX_CLE_PARAMETRE,
-  analyserMontant,
+  analyserPourcentage,
   apercuSecret,
   cleApiValide,
   cleParametreValide,
   formeCanonique,
   modeleIaValide,
-  montantArrondi,
-  montantDepuisValeur,
-  montantValide,
+  pourcentageArrondi,
+  pourcentageDepuisValeur,
+  pourcentageValide,
 } from "../lib/parametres";
 import type { Parametre } from "../types/api";
 
@@ -37,9 +37,9 @@ import type { Parametre } from "../types/api";
  * ADM-04 — Paramètres applicatifs persistés, page volontairement extensible.
  *
  * Deux niveaux, et c'est voulu :
- *   • les réglages que le code CONSOMME (montants par défaut, clé API et modèle
+ *   • les réglages que le code CONSOMME (frais par défaut, clé API et modèle
  *     du fournisseur d'IA) ont leur libellé, leur unité et leur validation
- *     propres : un montant se saisit en euros, une clé API ne se relit pas ;
+ *     propres : un pourcentage se saisit en %, une clé API ne se relit pas ;
  *   • tout le reste est rendu tel qu'il est stocké, sans liste codée en dur, et
  *     une clé s'y crée à la main — c'est ce qui rend la page extensible.
  *
@@ -87,19 +87,21 @@ export function ParametresPage() {
         <div className="grid gap-4">
           <Card>
             <CardHeader
-              titre="Montants par défaut"
-              description="Appliqués quand la transaction HubSpot ne porte pas le montant. Celui de la transaction prime toujours, et se corrige dans HubSpot."
+              titre="Frais par défaut"
+              description="Part du prix total signé de l'étude, frais compris. S'applique quand ni la carte ni la transaction HubSpot ne fixent le montant."
             />
             <CardBody className="grid gap-4 sm:grid-cols-2">
-              <ReglageMontant
-                cle={CLE_MONTANT_FRAIS_GESTION}
+              <ReglagePourcentage
+                cle={CLE_POURCENTAGE_FRAIS_GESTION}
                 libelle="Frais de gestion"
-                parametre={parCle.get(CLE_MONTANT_FRAIS_GESTION)}
+                usuel={15}
+                parametre={parCle.get(CLE_POURCENTAGE_FRAIS_GESTION)}
               />
-              <ReglageMontant
-                cle={CLE_MONTANT_ECO_PARTICIPATION}
+              <ReglagePourcentage
+                cle={CLE_POURCENTAGE_ECO_PARTICIPATION}
                 libelle="Éco-participation"
-                parametre={parCle.get(CLE_MONTANT_ECO_PARTICIPATION)}
+                usuel={3}
+                parametre={parCle.get(CLE_POURCENTAGE_ECO_PARTICIPATION)}
               />
             </CardBody>
           </Card>
@@ -163,43 +165,45 @@ export function ParametresPage() {
 }
 
 /**
- * Montant par défaut de frais de gestion ou d'éco-participation (§5.4.4), en EUROS.
+ * Pourcentage par défaut de frais de gestion ou d'éco-participation (§5.4.4), en
+ * % du prix total signé de l'étude, frais compris.
  *
- * Décision du 2026-09-23 : ces montants sont négociés au cas par cas — « 200 € de
- * frais », « 5 € d'éco-participation » — et le pourcentage qu'ils représentent
- * change d'une étude à l'autre sans règle. Il n'y a donc plus rien à convertir :
- * ce qui est saisi est ce qui est stocké, et ce qui s'applique quand la
- * transaction ne porte pas la propriété.
+ * Décision du 2026-10-04 : les frais tournent autour de 15 % et 3 % du prix de
+ * l'étude. Le JSON d'étude porte des montants en euros, que le serveur calcule
+ * depuis ce pourcentage quand ni la carte ni la transaction n'en fixent un.
  *
  * Un champ vidé n'efface rien : « Enregistrer » reste inactif. La suppression
- * d'une clé n'existe pas au contrat, et un montant effacé par mégarde changerait
- * en silence ce qui s'applique aux études suivantes.
+ * d'une clé n'existe pas au contrat, et le serveur se replierait alors en
+ * silence sur 15 % et 3 %.
  */
-function ReglageMontant({
+function ReglagePourcentage({
   cle,
   libelle,
+  usuel,
   parametre,
 }: {
   cle: string;
   libelle: string;
+  /** Repli du serveur quand la clé n'est pas réglée (`POURCENTAGE_*_DEFAUT`). */
+  usuel: number;
   parametre: Parametre | undefined;
 }) {
   const enregistrement = useEnregistrerParametre();
-  const [texte, setTexte] = useState(() => montantDepuisValeur(parametre?.valeur));
+  const [texte, setTexte] = useState(() => pourcentageDepuisValeur(parametre?.valeur));
 
   const saisie = texte.trim();
-  const montant = analyserMontant(texte);
-  const admis = montant !== null && montantValide(montant);
+  const pourcentage = analyserPourcentage(texte);
+  const admis = pourcentage !== null && pourcentageValide(pourcentage);
 
   let erreurLocale: string | null = null;
-  if (saisie !== "" && montant === null) {
-    erreurLocale = "Ce montant s'écrit en chiffres : 200 pour 200 €.";
-  } else if (montant !== null && !admis) {
-    // Même refus que le serveur : des frais négatifs allégeraient le devis.
-    erreurLocale = "Ce montant se règle en euros, positif ou nul : 200 pour 200 €.";
+  if (saisie !== "" && pourcentage === null) {
+    erreurLocale = "Ce pourcentage s'écrit en chiffres : 15 pour 15 %.";
+  } else if (pourcentage !== null && !admis) {
+    // Même refus que le serveur : négatif, il allégerait le devis ; 100 % n'a pas de sens.
+    erreurLocale = "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.";
   }
 
-  const valeur = admis ? montantArrondi(montant) : null;
+  const valeur = admis ? pourcentageArrondi(pourcentage) : null;
   const modifie = valeur !== null && formeCanonique(valeur) !== formeCanonique(parametre?.valeur);
 
   // Une valeur enregistrée qui n'est pas un nombre laisserait le champ vide : le
@@ -207,12 +211,10 @@ function ReglageMontant({
   // écriture ; il n'en subsiste qu'une posée hors de l'API, qu'il ignore.
   const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "number";
 
-  function indice(): string {
-    if (parametre === undefined) {
-      return "Aucun montant par défaut : la valeur manquante est signalée au moment de s'en servir.";
-    }
+  function indice(): string | undefined {
+    if (parametre === undefined) return undefined;
     if (valeurInexploitable) {
-      return "La valeur enregistrée n'est pas un montant : elle est ignorée tant qu'elle n'est pas corrigée ici.";
+      return "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici.";
     }
     return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
   }
@@ -228,7 +230,7 @@ function ReglageMontant({
                 value={texte}
                 inputMode="decimal"
                 autoComplete="off"
-                placeholder="200"
+                placeholder={String(usuel)}
                 aria-invalid={erreurLocale !== null || undefined}
                 aria-describedby={`${id}-unite`}
                 className="pr-8"
@@ -238,13 +240,13 @@ function ReglageMontant({
                 id={`${id}-unite`}
                 className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted"
               >
-                €
+                %
               </span>
             </div>
             <Button
               taille="sm"
               variante="primaire"
-              aria-label={`Enregistrer le montant « ${libelle} »`}
+              aria-label={`Enregistrer le pourcentage « ${libelle} »`}
               disabled={!modifie}
               occupe={enregistrement.isPending}
               onClick={() => enregistrement.mutate({ cle, valeur })}

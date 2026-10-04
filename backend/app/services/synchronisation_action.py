@@ -56,6 +56,7 @@ ACTION_GENERATION: Final[str] = "generation_document"
 ACTION_PHASAGE: Final[str] = "analyse_phasage"
 ACTION_RETRIBUTION: Final[str] = "confirmation_retribution"
 ACTION_IMPORT: Final[str] = "import_document"
+ACTION_FRAIS: Final[str] = "frais_etude"
 
 
 def _refus_incoherent(numero: str, natures: list[str]) -> AppError:

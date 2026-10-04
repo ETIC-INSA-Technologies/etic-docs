@@ -18,8 +18,8 @@ Deux natures d'incohérence en sortent (§5.1.1) :
 - `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
   (§5.6) : intervenant non associé à la transaction, total de JEH, prix total.
 
-Le module est **pur** : aucun accès base, aucune écriture. Les montants par défaut des
-Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
+Le module est **pur** : aucun accès base, aucune écriture. Les pourcentages de frais par
+défaut des Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
 """
 
 from __future__ import annotations
@@ -57,12 +57,12 @@ PROPRIETES_MONTANTS: Final[dict[str, str]] = {
     "montant_eco_participation": "eco_participation",
 }
 
-#: Champs du bloc `transaction` qui **replient sur les Paramètres** (ADM-04, §5.4.4) quand la
-#: transaction ne porte pas la propriété : la transaction prime, le **montant par défaut**
-#: s'applique à défaut (décision §15.8, amendée le 2026-09-23). `montant` et
-#: `total_signe_sans_frais` n'y figurent pas — ils sont propres à l'étude, et aucune valeur
-#: par défaut n'aurait de sens.
-CHAMPS_REPLI_PARAMETRES: Final[tuple[str, ...]] = (
+#: Champs du bloc `transaction` qui portent des **frais** (§5.4.4, décision §15.8 amendée le
+#: 2026-10-04), dans l'ordre de priorité de leur montant effectif : saisie de la carte
+#: (`frais_saisis`), propriété de la transaction, pourcentage par défaut des Paramètres
+#: (ADM-04). `montant` et `total_signe_sans_frais` n'y figurent pas — ils sont propres à
+#: l'étude, et aucune valeur par défaut n'aurait de sens.
+CHAMPS_FRAIS: Final[tuple[str, ...]] = (
     "montant_frais_gestion",
     "montant_eco_participation",
 )
@@ -205,26 +205,105 @@ def _dates(proprietes: Mapping[str, Any]) -> dict[str, Any]:
     return dates
 
 
-def transaction_hubspot(
-    proprietes: Mapping[str, Any], *, defauts: Mapping[str, float | None]
+def montants_frais(
+    base_sans_frais: float | None,
+    *,
+    fixes: Mapping[str, float],
+    pourcentages: Mapping[str, float],
 ) -> dict[str, float | None]:
-    """Bloc `transaction` : **la transaction prime**, le paramètre s'applique à défaut (§5.4.4).
+    """Montant en euros de chaque frais, fixé ou exprimé en % du **prix total signé** (§5.4.4).
 
-    Les frais de gestion et l'éco-participation sont des **montants négociés au cas par cas**
-    (décision §15.8, amendée le 2026-09-23) : quand la propriété est vide, le montant par
-    défaut réglé dans les Paramètres (ADM-04) s'applique. `defauts` est indexé par les champs
-    du bloc, `None` quand la clé n'a jamais été réglée : le montant reste alors vide, et c'est
-    la génération qui refusera la donnée manquante (GEN-04). Inventer 200 € ici produirait des
-    devis faux à l'insu de leur auteur.
+    Le prix total signé **inclut** les frais : `T = S + Σ frais`, où `S` est le prix sans frais.
+    Un frais à `p` % vaut `p × T`, donc `T = (S + Σ fixes) / (1 − Σ p)`. Avec S = 1000 €, 15 %
+    de frais de gestion et 3 % d'éco-participation : T = 1219,51 €, soit 182,93 € et 36,59 €.
 
-    Le repli se décide sur `is None`, jamais sur la fausseté d'une valeur : `frais_de_gestion`
-    à `"0"` est un montant négocié à zéro, pas une propriété vide, et le paramètre ne doit pas
-    l'écraser.
+    Un frais en pourcentage reste `None` sans prix connu, ou si les pourcentages atteignent
+    100 % ensemble — l'équation n'a alors pas de solution. Un frais fixe est rendu tel quel.
+    """
+    resultat: dict[str, float | None] = {
+        champ: arrondir_montant(montant) for champ, montant in fixes.items()
+    }
+    if not pourcentages:
+        return resultat
+    somme = sum(pourcentages.values())
+    if base_sans_frais is None or somme >= 100:
+        resultat.update(dict.fromkeys(pourcentages))
+        return resultat
+    total = (base_sans_frais + sum(fixes.values())) / (1 - somme / 100)
+    for champ, pourcentage in pourcentages.items():
+        resultat[champ] = arrondir_montant(total * pourcentage / 100)
+    return resultat
+
+
+def prix_des_phases(payload: Mapping[str, Any]) -> float | None:
+    """Σ `nb_jeh × prix_jeh` des phases du payload, ou `None` sans phase (MET-06).
+
+    Recalculé ici plutôt que lu dans `totaux` : le payload n'est pas encore validé, et un
+    phasage tout juste appliqué n'y a pas encore recalculé ses totaux.
+    """
+    phases = [phase for phase in payload.get("phases") or [] if isinstance(phase, Mapping)]
+    if not phases:
+        return None
+    try:
+        return arrondir_montant(
+            sum(float(phase["nb_jeh"]) * float(phase["prix_jeh"]) for phase in phases)
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def frais_saisis_du_payload(payload: Mapping[str, Any]) -> dict[str, float]:
+    """Montants fixés depuis la carte (`frais_saisis`), pour qu'ils priment et soient conservés."""
+    bloc = payload.get("frais_saisis") or {}
+    if not isinstance(bloc, Mapping):
+        return {}
+    return {
+        champ: float(bloc[champ])
+        for champ in CHAMPS_FRAIS
+        if isinstance(bloc.get(champ), (int, float)) and not isinstance(bloc.get(champ), bool)
+    }
+
+
+def transaction_hubspot(
+    proprietes: Mapping[str, Any],
+    *,
+    pourcentages_defauts: Mapping[str, float],
+    frais_saisis: Mapping[str, float],
+    prix_phases: float | None,
+) -> dict[str, float | None]:
+    """Bloc `transaction`, frais **effectifs** compris (§5.4.4, décision §15.8 du 2026-10-04).
+
+    Pour chaque frais, le premier qui existe l'emporte : le montant **fixé depuis la carte**
+    (`frais_saisis`), la **propriété** de la transaction, puis le **pourcentage par défaut** des
+    Paramètres (ADM-04), appliqué au prix total signé. Ce prix part de `total_signe_sans_frais`,
+    à défaut du prix des phases ; sans l'un ni l'autre, le frais reste vide et la génération
+    refusera la donnée manquante (GEN-04) — inventer un montant ici produirait un devis faux.
+
+    La propriété se décide sur `is None`, jamais sur la fausseté d'une valeur : `frais_de_gestion`
+    à `"0"` est un montant négocié à zéro, pas une propriété vide, et le défaut ne l'écrase pas.
     """
     bloc = _bloc(proprietes, montant_hubspot, PROPRIETES_MONTANTS)
-    for champ in CHAMPS_REPLI_PARAMETRES:
-        if bloc[champ] is None:
-            bloc[champ] = defauts.get(champ)
+    fixes: dict[str, float] = {}
+    pourcentages: dict[str, float] = {}
+    for champ in CHAMPS_FRAIS:
+        hubspot = bloc[champ]
+        if champ in frais_saisis:
+            fixes[champ] = frais_saisis[champ]
+        elif hubspot is not None:
+            fixes[champ] = hubspot
+        elif champ in pourcentages_defauts:
+            pourcentages[champ] = pourcentages_defauts[champ]
+    if sum(pourcentages.values()) >= 100:
+        logger.warning(
+            "pourcentages de frais par défaut ≥ 100 %, montants laissés vides",
+            extra={"pourcentages": dict(pourcentages)},
+        )
+    base = bloc["total_signe_sans_frais"]
+    bloc.update(
+        montants_frais(
+            prix_phases if base is None else base, fixes=fixes, pourcentages=pourcentages
+        )
+    )
     return bloc
 
 
@@ -285,14 +364,23 @@ def blocs_hubspot(
     proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
     *,
-    montants_defauts: Mapping[str, float | None],
-    retributions: Mapping[str, float | None],
+    payload: Mapping[str, Any],
+    pourcentages_defauts: Mapping[str, float],
 ) -> dict[str, Any]:
-    """Les trois blocs dont HubSpot fait foi (§5.4), prêts à être fusionnés dans un payload."""
+    """Les trois blocs dont HubSpot fait foi (§5.4), prêts à être fusionnés dans `payload`.
+
+    Du payload courant ne sont repris que ce qu'ETIC Docs détient : les taux de rétribution, les
+    frais fixés depuis la carte et le prix des phases, base des frais par défaut.
+    """
     return {
-        "transaction": transaction_hubspot(proprietes, defauts=montants_defauts),
+        "transaction": transaction_hubspot(
+            proprietes,
+            pourcentages_defauts=pourcentages_defauts,
+            frais_saisis=frais_saisis_du_payload(payload),
+            prix_phases=prix_des_phases(payload),
+        ),
         "dates": _dates(proprietes),
-        "personnes": personnes_hubspot(contacts, retributions=retributions),
+        "personnes": personnes_hubspot(contacts, retributions=retributions_du_payload(payload)),
     }
 
 
@@ -427,7 +515,7 @@ def constats(
     etude: Etude,
     proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
-    montants_defauts: Mapping[str, float | None],
+    pourcentages_defauts: Mapping[str, float],
 ) -> list[Constat]:
     """Incohérences que porte (ou que porterait) ce JSON d'étude — MET-17.
 
@@ -437,10 +525,7 @@ def constats(
     lève les épisodes ouverts.
     """
     reference = blocs_hubspot(
-        proprietes,
-        contacts,
-        montants_defauts=montants_defauts,
-        retributions=retributions_du_payload(payload),
+        proprietes, contacts, payload=payload, pourcentages_defauts=pourcentages_defauts
     )
     resultat: list[Constat] = []
 

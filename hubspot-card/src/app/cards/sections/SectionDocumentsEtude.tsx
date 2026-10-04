@@ -18,6 +18,7 @@ import { LoadingButton } from '@hubspot/ui-extensions';
 
 import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ListeDocuments } from '../components/ListeDocuments.tsx';
+import { ActionFrais } from '../components/frais/ActionFrais.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
 import { SuiviPhasage } from '../components/phasage/SuiviPhasage.tsx';
 import {
@@ -116,13 +117,19 @@ export function SectionDocumentsEtude({
       />
     ) : null;
 
+  // §5.4.4 — frais de gestion et éco-participation, que les documents d'étude impriment.
+  const frais = peutEcrire ? (
+    <ActionFrais hubspotDealId={hubspotDealId} />
+  ) : null;
+
   // `SectionCarte` range déjà les actions dans un `ButtonRow` : le fragment n'est rendu que
   // lorsqu'au moins une action existe, pour ne pas laisser une rangée vide sous le titre.
   const actions =
-    depotPhasage || creation ? (
+    depotPhasage || creation || frais ? (
       <>
         {creation}
         {depotPhasage}
+        {frais}
       </>
     ) : undefined;
 
