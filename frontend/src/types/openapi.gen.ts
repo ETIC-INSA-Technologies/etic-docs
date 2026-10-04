@@ -835,7 +835,8 @@ export interface paths {
          *
          *     Refus, tous **avant** la copie, donc sans qu'aucun fichier n'ait été créé : `502` HubSpot
          *     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
-         *     type désactivé ; `409` (`details.raison` : `template_absent`, `template_introuvable`,
+         *     type désactivé ; `409` (`details.raison` : `type_non_generable` pour une facture ou le
+         *     phasage technique, `template_absent`, `template_introuvable`,
          *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
          *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
          *     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
@@ -844,8 +845,10 @@ export interface paths {
          *     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
          *     demande pas, et la poser sans qu'elle soit due ne change rien.
          *
-         *     Après la copie, plus aucun refus : toute panne met la copie à la corbeille du Drive et annule
-         *     l'écriture (NFR-06).
+         *     Après la copie, deux refus seulement — `409 balise_non_remplacee` (une balise du template
+         *     coupée par la mise en forme, nommée dans `details.balises`) et `409 brouillon_modifie` (le
+         *     brouillon à remplacer a changé entre-temps) — et des pannes : chacun met la copie à la
+         *     corbeille du Drive et annule l'écriture (NFR-06).
          */
         post: operations["generer_document_api_v1_generation_post"];
         delete?: never;
@@ -2887,8 +2890,10 @@ export interface components {
          * @description Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
          *
          *     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
-         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) sert les
-         *     accords de la génération (« le président » / « la présidente », Lot 2) ; `nom_affiche`
+         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
+         *     servi tel que l'annuaire le rend ; aucune balise du catalogue ne le lit aujourd'hui
+         *     (`services/resolution_balises.CHAMPS`) — un accord « le président » / « la présidente »
+         *     s'écrit dans le template, ou via l'intitulé du poste (`president.poste`) ; `nom_affiche`
          *     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
          */
         Officier: {

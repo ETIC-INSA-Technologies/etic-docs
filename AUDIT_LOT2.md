@@ -106,9 +106,11 @@ alors qu'**aucune de ces données n'entre en base** (vérifié à l'étape 10).
 **À noter au passage** — deux façons d'écrire une balise de travers, toutes deux traitées :
 une balise **espacée** (`{{ numero_etude }}`) est remplacée comme la forme serrée ; une balise
 **coupée en deux** par un changement de mise en forme (une moitié en gras) ne peut pas être
-remplacée, et la génération est alors **refusée** en la nommant, la copie partant à la corbeille.
-Aucun document ne sort avec un `{{…}}` en clair. Si ce refus tombe, la correction est dans le
-template : réécrire la balise d'un seul trait.
+remplacée, et la génération est alors **refusée** en la nommant, la copie partant à la corbeille
+— que la balise soit écrite serrée (`{{numero_etude}}`) ou espacée. Si ce refus tombe, la
+correction est dans le template : réécrire la balise d'un seul trait. Seule limite : une balise
+coupée à un endroit **et** intacte à un autre du même document n'est pas détectée (Google
+remplace l'occurrence intacte) — relire le document produit si le template répète ses balises.
 
 **Constaté** —
 
@@ -124,7 +126,9 @@ moitié du parcours — un échec **après** la copie (remplissage, référencem
 à la corbeille et annule la transaction.
 
 Deux fautes symétriques, à ne pas confondre : une balise **sans source** refuse le document (ici) ;
-une balise **avec source mais absente du template** ne refuse rien et se journalise (étape 6).
+une balise **avec source mais absente du template** ne refuse rien **si sa donnée est
+présente**, et se journalise (étape 6) — une balise déclarée est résolue même absente du
+template, donc refuse le document si sa donnée manque.
 
 **Constaté** —
 

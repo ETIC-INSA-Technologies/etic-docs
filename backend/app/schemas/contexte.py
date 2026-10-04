@@ -74,8 +74,10 @@ class Officier(BaseModel):
     """Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
 
     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
-    `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) sert les
-    accords de la génération (« le président » / « la présidente », Lot 2) ; `nom_affiche`
+    `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
+    servi tel que l'annuaire le rend ; aucune balise du catalogue ne le lit aujourd'hui
+    (`services/resolution_balises.CHAMPS`) — un accord « le président » / « la présidente »
+    s'écrit dans le template, ou via l'intitulé du poste (`president.poste`) ; `nom_affiche`
     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
     """
 

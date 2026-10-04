@@ -76,7 +76,7 @@ class Document(TimestampMixin, Base):
     #: sécurité sociale (MET-18, NFR-05). Ces données se lisent dans HubSpot au moment où
     #: elles servent, et ne sont jamais écrites ici.
     #:
-    #: **Invariant applicatif** (`services/documents.py::_verifier_intervenant`) : renseigné
+    #: **Invariant applicatif** (`services/documents.py::verifier_intervenant`) : renseigné
     #: exactement pour les documents dont le type appartient à la famille `intervenant`, nul
     #: pour tous les autres. La base ne peut pas le dire — la famille vit sur `types_document`,
     #: et un `CHECK` ne franchit pas la table ; elle garantit seulement que la valeur, quand

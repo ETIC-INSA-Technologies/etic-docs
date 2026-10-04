@@ -601,6 +601,17 @@ def _intervenants_de_l_etude(db: Session, *, etude_id: int) -> frozenset[str]:
     )
 
 
+def message_intervenant_sans_nom(geste: str) -> str:
+    """Refus d'un intervenant sans prénom ni nom (INT-03) — partagé par l'import et la génération.
+
+    `geste` complète la phrase : `"d'importer"` ou `"de générer"`.
+    """
+    return (
+        "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant "
+        f"{geste} son document."
+    )
+
+
 async def _nom_dossier_intervenant(
     hubspot_contact_id: str, *, hubspot: HubSpotClient | None
 ) -> str:
@@ -622,8 +633,7 @@ async def _nom_dossier_intervenant(
     except ValueError as exc:
         raise champ_refuse(
             "hubspot_contact_id",
-            "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant "
-            "d'importer son document.",
+            message_intervenant_sans_nom("d'importer"),
             type_="intervenant_sans_nom",
             hubspot_contact_id=hubspot_contact_id,
         ) from exc

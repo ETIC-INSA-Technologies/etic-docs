@@ -116,6 +116,25 @@ async def test_nfr06_un_template_introuvable_ne_produit_pas_de_copie(client_driv
     assert drive_simule.fichiers == []
 
 
+async def test_nfr06_une_copie_en_echec_transitoire_n_est_pas_rejouee(drive_simule):
+    """`files.copy` n'est pas idempotent : un `503` rendu après une copie réussie côté Google
+    produirait, au rejeu, une seconde copie dont la première resterait orpheline."""
+    template = drive_simule.deposer_template("Convention", racine=RACINE)
+    drive_simule.erreurs_transitoires = [erreur_http(503)]
+    client = DriveClient(
+        service_account_json='{"type": "service_account"}',
+        shared_drive_id="DRIVE-ETIC",
+        racine_id=RACINE,
+        max_retries=3,
+    )
+
+    with pytest.raises(IntegrationError):
+        await client.copier(file_id=template, dossier_id=RACINE, nom="Convention 0421")
+
+    assert drive_simule.num_retries_recus == [0]
+    assert len(drive_simule.parametres("copy")) == 1
+
+
 # --- Remplacement des balises (GEN-03, GEN-02) --------------------------------------------
 
 
