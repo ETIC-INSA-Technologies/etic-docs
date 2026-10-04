@@ -735,7 +735,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 |---|---|---|
 | `GET /health` | — | DEP-01 |
 | `GET /api/v1/auth/login` → 302 · `GET /api/v1/auth/callback` · `GET /api/v1/auth/me` · `POST /api/v1/auth/logout` | session | AUTH-01 |
-| `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | session ouverte au callback + jeton de confirmation | AUTH-05 — liage de compte demandé depuis la carte ; seul « confirmer » écrit la liaison |
+| `POST /api/v1/auth/liage/confirmer` · `POST /api/v1/auth/liage/annuler` (pages HTML, seuls écrans servis par l'API) | `confirmer` : session ouverte au callback + jeton de confirmation de la page · `annuler` : aucune garde (oublie la demande en attente, ne donne rien) | AUTH-05 — liage de compte demandé depuis la carte ; seul « confirmer » écrit la liaison |
 | `GET /api/v1/etudes` · `GET /api/v1/etudes/{id}` | `manage` | AUTH-08 |
 | `GET /api/v1/etudes/intervenants` | `manage` | ADM-01, MET-16 — options du filtre `intervenant` (études, documents) : contacts cités par les JSON d'étude, noms lus dans HubSpot sans stockage ; HubSpot indisponible, servie sans les noms (`sources_indisponibles`). Déclarée **avant** `/{etude_id}` |
 | `POST /api/v1/etudes` | `manage` | §5.1.1 — création depuis l'identifiant de transaction |
@@ -750,7 +750,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/documents` (multipart) | `manage` | ADM-02, INT-03, INT-04 |
 | `PATCH /api/v1/documents/{id}/statut` | `manage` | DATA-03 |
 | `POST /api/v1/documents/{id}/pdf` | `manage` | GEN-05, ADM-06 — export à la demande ; un second export met le PDF précédent à la corbeille |
-| `GET/POST/PATCH /api/v1/types-document…` + `PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
+| `GET/POST/PATCH /api/v1/types-document…` + `GET/PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/types-document/sources-balises` · `GET /api/v1/types-document/templates` | `manage` | ADM-03, GEN-02 — ce qu'une balise peut afficher (catalogue du code) et les templates de `ETIC Docs/Templates` (le **Drive** fait autorité, aucun accès base). Déclarées **avant** `/{type_document_id}` : ces segments ne sont pas des identifiants |
 | `GET /api/v1/parametres` · `POST /api/v1/parametres` (création stricte : `409` si la clé existe) · `PUT /api/v1/parametres/{cle}` (crée ou met à jour) | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |

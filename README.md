@@ -59,7 +59,7 @@ conditions de traitement des données par Anthropic avant la mise en service du 
 
 ## Carte du dépôt — où lire quoi
 
-Cinq documents de référence, cinq responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
+Les documents de référence et leurs responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
 vérité de la colonne de droite qui tranche.
 
 | Document | Ce qu'on y trouve | Autorité |
@@ -85,7 +85,7 @@ etic-docs/
 ├── docs/           Références externes non modifiées — etic-members/ · etic-data/
 ├── scripts/        Outillage du poste — verifier.sh (jobs de la CI), worktrees, démo locale
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
-└── .github/             CI — sept jobs bloquants (workflows/ci.yml, scripts/)
+└── .github/             CI — sept jobs bloquants (workflows/ci.yml)
 ```
 
 ---
