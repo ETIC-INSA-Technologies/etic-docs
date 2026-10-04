@@ -27,7 +27,9 @@ reprenant le phasage qu'on la corrige. La refuser enfermerait l'étude : plus de
 d'application, et seule une réécriture des phases à la main dans l'éditeur JSON en sortirait.
 Le risque que couvre la règle générale n'existe pas ici : une analyse est recontrôlée contre
 HubSpot avant toute écriture (PHA-04), et l'application d'une analyse cohérente lève
-l'incohérence. La génération, la rétribution et l'import restent refusés : ils produiraient ou
+l'incohérence. Le dépôt d'un phasage passe par l'import d'un document (`documents.importer`),
+qui se resynchronise au nom du phasage pour le seul type phasage technique. La génération, la
+rétribution et l'import de tout autre document restent refusés : ils produiraient ou
 classeraient un document sur un phasage faux. Toute autre nature ouverte refuse tout, phasage
 compris — elle dit que l'étude elle-même ne désigne plus la bonne transaction.
 

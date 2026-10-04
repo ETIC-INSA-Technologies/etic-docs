@@ -372,11 +372,6 @@ def test_met10_appliquer_une_analyse_coherente_leve_le_phasage_incoherent(
     assert incoherences.ouvertes_pour_transaction(db, "DEAL-0421") == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="le dépôt passe par documents.importer, qui se resynchronise avec ACTION_IMPORT et "
-    "non ACTION_PHASAGE : l'exception de MET-10 ne le couvre pas encore",
-)
 def test_met10_deposer_un_phasage_reste_possible_malgre_un_phasage_incoherent(
     db: Session, phasage_pret, client, entetes_manage, ia_factice
 ) -> None:

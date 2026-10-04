@@ -458,16 +458,35 @@ async def simuler_edition(
     **avant** la confirmation, avec le même `json_schema_invalid` (422), et non après. Une
     version périmée (`updated_at_lu`) y est refusée de même, en `409`.
     """
-    etude, _, ecriture = await run_in_threadpool(
+    etude, ligne, ecriture = await run_in_threadpool(
         _preparer_edition, db, etude_id, payload, updated_at_lu
     )
     lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
     if lecture is None:
         return Simulation(modele=ecriture.modele, sources_indisponibles=[SERVICE_HUBSPOT])
     constats = await run_in_threadpool(
-        _constats_coherence, db, etude=etude, charge=ecriture.charge, lecture=lecture
+        _constats_crees, db, etude=etude, ligne=ligne, charge=ecriture.charge, lecture=lecture
     )
     return Simulation(modele=ecriture.modele, constats=constats)
+
+
+def _constats_crees(
+    db: Session,
+    *,
+    etude: Etude,
+    ligne: EtudeJson | None,
+    charge: dict[str, Any],
+    lecture: tuple[dict[str, Any], list[ContactAssocie]],
+) -> list[incoherences.Constat]:
+    """Incohérences que l'édition **créerait** (MET-17) : celles du payload édité, moins celles
+    que le payload enregistré porte déjà face à la même transaction (`constats_crees`)."""
+    avant = (
+        []
+        if ligne is None
+        else _constats_coherence(db, etude=etude, charge=ligne.payload, lecture=lecture)
+    )
+    apres = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
+    return coherence_json.constats_crees(avant, apres)
 
 
 async def editer(

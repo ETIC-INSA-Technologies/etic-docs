@@ -140,8 +140,8 @@ template, donc refuse le document si sa donnée manque.
 
 ### 8. Régénération d'un document signé — DATA-03, GEN-06
 
-**Faire** — Dans l'admin, passer la CE au statut `signé`. Depuis la carte, demander sa
-régénération, lire la confirmation, confirmer.
+**Faire** — Dans l'admin, passer la CE au statut `envoyé`, puis `signé` (le passage direct est
+refusé). Depuis la carte, demander sa régénération, lire la confirmation, confirmer.
 
 **Attendu** — La confirmation **suggère un avenant** plutôt qu'une régénération. Après
 confirmation, la CE signée est **conservée** (elle n'est ni écrasée ni mise à la corbeille) et une
