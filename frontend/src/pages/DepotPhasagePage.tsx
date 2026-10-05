@@ -130,7 +130,7 @@ function Formulaire({ jeton }: { jeton: string }) {
         {/* Le lien à usage unique est la seule chose que l'utilisateur risque de
             perdre : le dire AVANT le dépôt vaut mieux que de l'expliquer après. */}
         <p className="max-w-prose text-xs text-muted">
-          Ce lien ne sert qu'une fois et reste valable quinze minutes. Une fois le dépôt
+          Ce lien ne sert qu'une fois et n'est valable que peu de temps. Une fois le dépôt
           envoyé, il ne pourra plus servir — même si le fichier est refusé.
         </p>
 
@@ -172,7 +172,7 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
   jeton_depot_expire: {
     titre: "Lien expiré",
     conduite:
-      "Un lien de dépôt reste valable quinze minutes. Retournez sur la transaction dans HubSpot et rouvrez le dépôt depuis la carte pour en obtenir un nouveau.",
+      "Un lien de dépôt n'est valable que peu de temps. Retournez sur la transaction dans HubSpot et rouvrez le dépôt depuis la carte pour en obtenir un nouveau.",
   },
   jeton_depot_invalide: {
     titre: "Lien non valide",

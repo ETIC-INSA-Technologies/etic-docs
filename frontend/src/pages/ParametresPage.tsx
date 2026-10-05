@@ -364,7 +364,7 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
   const saisie = texte.trim();
   const erreurLocale =
     saisie !== "" && !modeleIaValide(saisie)
-      ? "Un modèle se désigne par son identifiant, sans espace (par exemple claude-opus-5)."
+      ? "Un modèle se désigne par son identifiant, sans espace."
       : null;
   const modifie =
     saisie !== "" &&
@@ -377,10 +377,10 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
 
   function indice(): string {
     if (parametre === undefined) {
-      return "Aucun modèle enregistré : l'application utilise claude-opus-5.";
+      return "Aucun modèle enregistré : l'application utilise son modèle par défaut.";
     }
     if (valeurInexploitable) {
-      return "La valeur enregistrée n'est pas un modèle : l'application utilise claude-opus-5.";
+      return "La valeur enregistrée n'est pas un modèle : l'application utilise son modèle par défaut.";
     }
     return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
   }
@@ -395,7 +395,6 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
               value={texte}
               autoComplete="off"
               spellCheck={false}
-              placeholder="claude-opus-5"
               aria-invalid={erreurLocale !== null || undefined}
               className="min-w-0 flex-1 font-mono"
               onChange={(e) => setTexte(e.target.value)}
