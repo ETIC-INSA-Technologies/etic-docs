@@ -5,6 +5,7 @@ import { EcartIncoherence } from "../components/EcartIncoherence";
 import { ErrorState } from "../components/ErrorState";
 import { EditeurJsonEtude } from "../components/etude/EditeurJsonEtude";
 import { OngletContenu } from "../components/etude/OngletContenu";
+import { SuppressionEtude } from "../components/etude/SuppressionEtude";
 import { GenerationEtude } from "../components/GenerationEtude";
 import { PhasageEtude } from "../components/PhasageEtude";
 import { EtatRequete } from "../components/EtatRequete";
@@ -12,7 +13,7 @@ import { Onglets } from "../components/Onglets";
 import { PageHeader } from "../components/PageHeader";
 import { useEtude, useEtudeJson, useResynchroniserEtude } from "../hooks/useEtudes";
 import { formaterDateHeure } from "../lib/format";
-import { numeroConventionCadre } from "../lib/etudes";
+import { nomEtude, numeroConventionCadre } from "../lib/etudes";
 import { useIncoherences } from "../hooks/useIncoherences";
 
 /**
@@ -39,7 +40,8 @@ export function EtudeDetailPage() {
         <Link to="/etudes">← Toutes les études</Link>
       </p>
       <PageHeader
-        titre={etude.data ? `Étude ${etude.data.numero}` : "Étude"}
+        // Le titre est celui du JSON (`etude.titre`), que le serveur y recopie de l'étude.
+        titre={etude.data ? `Étude ${nomEtude(etude.data)}` : "Étude"}
         badge={etude.data && <Badge>{etude.data.type_contrat_libelle}</Badge>}
         description={
           etude.data ? (
@@ -59,17 +61,20 @@ export function EtudeDetailPage() {
           ) : null
         }
         actions={
-          // MET-09 — pas de blocage côté écran quand une incohérence est ouverte :
-          // c'est justement la resynchronisation qui la lève une fois la
-          // transaction corrigée dans HubSpot.
-          <Button
-            variante="primaire"
-            taille="sm"
-            occupe={resync.isPending}
-            onClick={() => resync.mutate()}
-          >
-            Resynchroniser depuis HubSpot
-          </Button>
+          <>
+            {/* MET-09 — pas de blocage côté écran quand une incohérence est ouverte :
+                c'est justement la resynchronisation qui la lève une fois la
+                transaction corrigée dans HubSpot. */}
+            <Button
+              variante="primaire"
+              taille="sm"
+              occupe={resync.isPending}
+              onClick={() => resync.mutate()}
+            >
+              Resynchroniser depuis HubSpot
+            </Button>
+            {etude.data && <SuppressionEtude etude={etude.data} />}
+          </>
         }
       />
 

@@ -11,6 +11,7 @@ import {
   listerIntervenants,
   resynchroniserEtude,
   simulerEtudeJson,
+  supprimerEtude,
 } from "../api/etudes";
 import type {
   Etude,
@@ -21,6 +22,7 @@ import type {
   SimulationEtudeJson,
 } from "../types/api";
 import { invaliderCles } from "../lib/queryClient";
+import { invaliderDocuments } from "./useDocuments";
 import { clesIncoherences } from "./useIncoherences";
 import { useListePaginee } from "./useListePaginee";
 
@@ -151,6 +153,24 @@ export function useResynchroniserEtude(id: string) {
     // Succès (incohérence levée) ou refus (incohérence consignée) : le bandeau change. Le
     // JSON rendu par un succès vient d'être posé : seul un refus le fait relire.
     onSettled: (json) => invaliderApresSynchro(queryClient, id, { jsonAJour: json !== undefined }),
+  });
+}
+
+/**
+ * Suppression de l'étude ; l'argument est la confirmation (documents référencés). Ce que la
+ * page de l'étude observe encore — fiche, JSON, incohérences — quitte le cache sans être relu
+ * (une étude supprimée répondrait 404, et la page se ferme) ; les listes sont relues.
+ */
+export function useSupprimerEtude(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation<null, ApiError, boolean>({
+    mutationFn: (confirmation) => supprimerEtude(id, confirmation),
+    onSuccess: () => {
+      for (const queryKey of [clesEtudes.detail(id), clesEtudes.json(id), clesIncoherences.tout()])
+        queryClient.removeQueries({ queryKey });
+      invaliderCles(queryClient, clesEtudes.tout());
+      invaliderDocuments(queryClient);
+    },
   });
 }
 

@@ -10,6 +10,10 @@ interface ErreurChamp {
   type: string | null;
 }
 
+/** `details.errors[].type` d'un refus qui attend une confirmation explicite : chaîne machine
+ *  unique du serveur (`core/errors.py::TYPE_CONFIRMATION_REQUISE`). */
+const TYPE_CONFIRMATION_REQUISE = "confirmation_requise";
+
 /** Une chaîne non vide d'un détail d'erreur, ou `null` : les détails d'une `ApiError` sont
  *  du JSON libre, et un champ absent, vide ou d'un autre type ne s'affiche pas. */
 export function texte(valeur: unknown): string | null {
@@ -29,4 +33,19 @@ export function erreursChamps(erreur: unknown): ErreurChamp[] {
     const { loc, msg, type } = (entree ?? {}) as { loc?: unknown; msg?: unknown; type?: unknown };
     return { chemin: Array.isArray(loc) ? loc.join(".") : "", msg: texte(msg), type: texte(type) };
   });
+}
+
+/**
+ * Le refus « confirmation requise » du champ `chemin` (`body.confirmation` pour un corps,
+ * `query.confirmation` pour un paramètre), ou `null` si l'erreur est d'une autre nature.
+ */
+export function confirmationRequise(
+  erreur: unknown,
+  chemin = "body.confirmation",
+): ErreurChamp | null {
+  return (
+    erreursChamps(erreur).find(
+      (entree) => entree.type === TYPE_CONFIRMATION_REQUISE && entree.chemin === chemin,
+    ) ?? null
+  );
 }

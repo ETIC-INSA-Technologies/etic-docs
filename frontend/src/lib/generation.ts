@@ -17,15 +17,12 @@
  */
 import { ApiError } from "../api/client";
 import type { DonneeManquante, FenetreRetribution } from "../types/api";
-import { erreursChamps, texte } from "./erreurs";
+import { confirmationRequise, texte } from "./erreurs";
 import { grouperPar, type Groupe } from "./grouper";
 
 /** `details.raison` d'une génération refusée faute de données (GEN-04) : chaîne machine
  *  stable du serveur, jamais un texte affiché. */
 const RAISON_DONNEES_MANQUANTES = "donnees_manquantes";
-
-/** `details.errors[].type` d'un refus qui attend une confirmation explicite (GEN-06). */
-const TYPE_CONFIRMATION_REQUISE = "confirmation_requise";
 
 /* -- Données manquantes (GEN-04) ------------------------------------------ */
 
@@ -97,10 +94,7 @@ export interface RefusConfirmation {
  */
 export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
   if (!(erreur instanceof ApiError)) return null;
-  const champ = erreursChamps(erreur).find(
-    (entree) =>
-      entree.type === TYPE_CONFIRMATION_REQUISE && entree.chemin === "body.confirmation",
-  );
+  const champ = confirmationRequise(erreur);
   if (!champ) return null;
   return {
     message: champ.msg ?? erreur.message,

@@ -33,7 +33,7 @@ from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import HubSpotClient
 from app.models import Etude, EtudeJson, Incoherence
-from app.schemas.etude import IntervenantConnu, IntervenantsConnus
+from app.schemas.etude import EtudeOut, IntervenantConnu, IntervenantsConnus
 from app.services import incoherences
 
 # Import nominatif et minimal : une recherche « qui dérive un identifiant d'étude ? » doit
@@ -72,6 +72,22 @@ def lien_admin(etude_id: int) -> str:
     """
     base = str(get_settings().ADMIN_BASE_URL).rstrip("/")
     return f"{base}/etudes/{etude_id}"
+
+
+def lien_hubspot(hubspot_deal_id: str) -> str | None:
+    """Fiche de la transaction dans HubSpot (`0-3` : type d'objet Transaction) ; `None` tant
+    que `HUBSPOT_PORTAL_ID` est vide (poste de développement) — sans portail, nulle part."""
+    portail = get_settings().HUBSPOT_PORTAL_ID
+    if not portail:
+        return None
+    return f"https://app.hubspot.com/contacts/{portail}/record/0-3/{hubspot_deal_id}"
+
+
+def sortie(etude: Etude) -> EtudeOut:
+    """Une étude telle que l'API la sert, avec son lien HubSpot."""
+    return EtudeOut.model_validate(etude).model_copy(
+        update={"lien_hubspot": lien_hubspot(etude.hubspot_deal_id)}
+    )
 
 
 #: Clés de tri acceptées par `lister()` — miroir de `schemas.etude.TriEtudes`.

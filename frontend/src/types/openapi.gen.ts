@@ -767,7 +767,16 @@ export interface paths {
         get: operations["obtenir_etude_api_v1_etudes__etude_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Supprime une étude
+         * @description Supprime l'étude d'ETIC Docs : son JSON, ses analyses, ses incohérences.
+         *
+         *     HubSpot et le Drive ne sont pas touchés. Une convention cadre qui encadre encore des bons
+         *     de commande est refusée (`409`). Une étude qui référence des documents répond `422` sur
+         *     `confirmation` (type `confirmation_requise`, `details.documents`) tant que
+         *     `confirmation=true` n'est pas passé.
+         */
+        delete: operations["supprimer_etude_api_v1_etudes__etude_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2346,6 +2355,8 @@ export interface components {
              * @default 0
              */
             incoherences_ouvertes: number;
+            /** Lien Hubspot */
+            lien_hubspot?: string | null;
             /** Numero */
             numero: string;
             /** Titre */
@@ -2382,6 +2393,8 @@ export interface components {
             hubspot_deal_id: string;
             /** Id */
             id: number;
+            /** Lien Hubspot */
+            lien_hubspot?: string | null;
             /** Numero */
             numero: string;
             /** Titre */
@@ -6556,6 +6569,93 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EtudeOut"];
                 };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    supprimer_etude_api_v1_etudes__etude_id__delete: {
+        parameters: {
+            query?: {
+                /** @description Supprime aussi les références de ses documents. */
+                confirmation?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Identifiant technique de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {

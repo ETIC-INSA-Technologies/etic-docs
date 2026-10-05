@@ -229,7 +229,7 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-`ON DELETE RESTRICT` : on ne supprime ni une étude ni un type tant que des documents les référencent — la suppression de documents est un acte explicite, journalisé.
+`ON DELETE RESTRICT` : on ne supprime ni une étude ni un type tant que des documents les référencent — la suppression de documents est un acte explicite, journalisé. La suppression confirmée d'une étude (`services/suppression_etude.py`) retire d'abord ces lignes, puis l'étude ; les fichiers du Drive restent.
 
 **Régénération et PDF** (GEN-05, GEN-06) : la régénération d'un **brouillon généré** réécrit `drive_file_id`, `nom_fichier` et remet `pdf_drive_file_id` à `NULL` **sur la même ligne** — « le nouveau prend sa place » au sens littéral, l'identifiant du document ne change pas et son historique d'audit reste d'un seul tenant. L'ancien fichier et son PDF partent à la **corbeille** du Drive (récupérables, jamais supprimés définitivement : le compte de service n'en a pas le droit — INT-05 — et une compensation après échec ne doit pas être irréversible). La régénération d'un document `envoye` ou `signe`, elle, **insère une nouvelle ligne** après confirmation explicite, l'ancienne restant intacte. L'ordre des écritures est celui de NFR-06 : la corbeille de l'ancien fichier suit le `commit` de la nouvelle référence, jamais l'inverse (`services/generation.py`).
 
@@ -261,7 +261,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.application`, `phasage.abandon` |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.application`, `phasage.abandon` |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |

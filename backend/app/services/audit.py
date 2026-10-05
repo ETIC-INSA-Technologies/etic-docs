@@ -81,6 +81,8 @@ ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
 #: transaction HubSpot, et étude rattachée à une autre transaction (cahier §5.1.1).
 ACTION_ETUDE_ALIGNEMENT_HUBSPOT: Final[str] = "etude.alignement_hubspot"
 ACTION_ETUDE_RATTACHEMENT: Final[str] = "etude.rattachement"
+#: Suppression d'une étude d'ETIC Docs (`services/suppression_etude.py`).
+ACTION_ETUDE_SUPPRESSION: Final[str] = "etude.suppression"
 #: Détection et levée d'une incohérence étude ↔ transaction (cahier §5.1.1).
 ACTION_INCOHERENCE_DETECTION: Final[str] = "incoherence.detection"
 ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
@@ -116,6 +118,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_ETUDE_CREATION,
     ACTION_ETUDE_ALIGNEMENT_HUBSPOT,
     ACTION_ETUDE_RATTACHEMENT,
+    ACTION_ETUDE_SUPPRESSION,
     ACTION_INCOHERENCE_DETECTION,
     ACTION_INCOHERENCE_LEVEE,
     ACTION_PHASAGE_DEPOT,

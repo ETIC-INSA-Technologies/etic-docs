@@ -44,6 +44,9 @@ class EtudeOut(BaseModel):
     titre: str | None = None
     #: Pour un bon de commande, l'étude de sa convention cadre ; `null` sinon.
     convention_cadre_id: int | None = None
+    #: Fiche de la transaction dans HubSpot (`services/etudes.py::lien_hubspot`) ; `null` sans
+    #: portail configuré.
+    lien_hubspot: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -261,6 +261,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "etude.creation": "Création d'étude",
         "etude.alignement_hubspot": "Alignement de l'étude sur HubSpot",
         "etude.rattachement": "Rattachement à une transaction",
+        "etude.suppression": "Suppression d'étude",
         "incoherence.detection": "Incohérence détectée",
         "incoherence.levee": "Incohérence levée",
         "phasage.depot": "Dépôt d'un phasage technique",

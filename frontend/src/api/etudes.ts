@@ -56,6 +56,20 @@ export function getEtude(id: string, signal?: AbortSignal) {
   return api.get<Etude>(`/api/v1/etudes/${encodeURIComponent(id)}`, { signal });
 }
 
+/**
+ * Suppression de l'étude d'ETIC Docs — ni HubSpot ni le Drive ne sont touchés.
+ *
+ * Une étude qui référence des documents répond d'abord `422` sur `confirmation`
+ * (type `confirmation_requise`, `details.documents`) : la même demande, rejouée avec
+ * `confirmation`, les retire avec elle. Une convention cadre qui encadre encore des
+ * bons de commande est refusée, confirmation ou non.
+ */
+export function supprimerEtude(id: string, confirmation: boolean) {
+  return api.delete<null>(
+    `/api/v1/etudes/${encodeURIComponent(id)}${queryString({ confirmation: confirmation || undefined })}`,
+  );
+}
+
 /** Une édition du JSON : la saisie et la version sur laquelle elle a été faite — toujours
  *  connue ici, l'éditeur n'existant que pour une étude qui a déjà un JSON. */
 export type EditionEtudeJson = EtudeJsonSimulationEcriture & { updated_at_lu: string };

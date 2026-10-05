@@ -46,6 +46,7 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}, "confirmation": True}}),
     ("POST", "/api/v1/etudes/{etude}/json/simulation", {"json": {"payload": {}}}),
     ("POST", "/api/v1/etudes/{etude}/resynchroniser", {}),
+    ("DELETE", "/api/v1/etudes/{etude}", {}),
     ("GET", "/api/v1/etudes/export", {}),
     ("PATCH", "/api/v1/documents/{document}/statut", {"json": {"statut": "envoye"}}),
     (

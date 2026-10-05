@@ -28,6 +28,7 @@ const ETUDES = {
       convention_cadre_id: null,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
+      lien_hubspot: "https://app.hubspot.com/contacts/8632125/record/0-3/DEAL-CC",
       incoherences_ouvertes: 0,
     },
     {
@@ -40,6 +41,7 @@ const ETUDES = {
       convention_cadre_id: 1,
       created_at: "2026-09-01T10:00:00Z",
       updated_at: "2026-09-01T10:00:00Z",
+      lien_hubspot: null,
       incoherences_ouvertes: 2,
     },
   ],
@@ -49,15 +51,23 @@ const ETUDES = {
 };
 
 describe("page des études", () => {
-  it("affiche par défaut le titre et le type de contrat, sans la convention cadre", async () => {
+  it("n'affiche que l'identifiant, le type, le titre et le lien vers la transaction", async () => {
     simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
     rendrePage(<EtudesPage />, "/etudes");
 
     expect(await screen.findByText("41171")).toBeDefined();
-    expect(screen.getByRole("columnheader", { name: "Titre" })).toBeDefined();
+    const entetes = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent?.replace(/[▲▼]/, "").trim());
+    expect(entetes).toEqual(["Identifiant", "Type", "Titre", "Transaction"]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.getByText("EDF")).toBeDefined();
     expect(screen.getAllByText("Bon de commande").length).toBeGreaterThan(1);
-    expect(screen.queryByRole("columnheader", { name: "Convention cadre" })).toBeNull();
+
+    const lien = screen.getByRole("link", { name: "HubSpot" });
+    expect(lien.getAttribute("href")).toBe(ETUDES.items[0].lien_hubspot);
+    expect(lien.getAttribute("target")).toBe("_blank");
+    expect(lien.closest("tr")?.textContent).toContain("4117");
   });
 
   it("signale discrètement les études aux incohérences non résolues", async () => {
@@ -69,17 +79,6 @@ describe("page des études", () => {
     expect(signaux).toHaveLength(1);
     expect(signaux[0].getAttribute("aria-label")).toBe("2 incohérences non résolues");
     expect(signaux[0].closest("tr")?.textContent).toContain("41171");
-  });
-
-  it("relie un BC à sa convention cadre une fois la colonne activée", async () => {
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/etudes", () => reponseJson(ETUDES)]]);
-    rendrePage(<EtudesPage />, "/etudes");
-
-    await screen.findByText("41171");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Convention cadre" }));
-
-    const lien = screen.getByRole("link", { name: "4117" });
-    expect(lien.getAttribute("href")).toBe("/etudes/1");
   });
 
   it("traduit le menu de type en paramètre `type_contrat`", async () => {

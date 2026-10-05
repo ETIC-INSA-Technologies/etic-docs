@@ -117,14 +117,14 @@ describe("tri, taille de page et pagination", () => {
     const { router } = rendrePage(<EtudesPage />, "/etudes");
 
     await screen.findByText("4117");
-    fireEvent.click(screen.getByRole("button", { name: /^Créée le/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Type/ }));
 
     await waitFor(() =>
-      expect(simulation.appels.some((a) => a.url.includes("tri=created_at") && a.url.includes("sens=asc"))).toBe(
+      expect(simulation.appels.some((a) => a.url.includes("tri=type_contrat") && a.url.includes("sens=asc"))).toBe(
         true,
       ),
     );
-    expect(router.state.location.search).toContain("tri=created_at");
+    expect(router.state.location.search).toContain("tri=type_contrat");
   });
 
   it("change la taille de page et repart de la première page", async () => {

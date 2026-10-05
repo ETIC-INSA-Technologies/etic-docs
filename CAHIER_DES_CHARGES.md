@@ -203,7 +203,9 @@ Une **étude** est l'unité de travail d'ETIC. Elle correspond à **une transact
 - **signalées sur la carte** par un bandeau d'erreur, tant qu'elles persistent — la consultation reste possible, les actions d'écriture sont désactivées, et l'utilisateur est invité à corriger la transaction dans HubSpot ;
 - **levées automatiquement** dès que la cause disparaît (vérification à la synchronisation et à l'ouverture de la carte), chaque levée étant journalisée.
 
-**Transaction introuvable** (2026-09-21). Une transaction supprimée n'a plus de carte : son étude ne serait plus jamais relue et resterait « fantôme ». Elle est détectée à la resynchronisation (qui est alors refusée, comme l'import qui la déclenche) et par l'action **« Vérifier les transactions »** de l'écran des incohérences (`eticdocs.manage`), qui relit la transaction de **chaque** étude — lecture groupée, puis confirmation à l'unité de chaque absente ; une lecture qui n'aboutit pas ne lève ni n'ouvre rien. Elle est levée quand la transaction revient (restaurée depuis la corbeille HubSpot) ou quand l'étude est rattachée à une autre transaction. L'étude n'est **jamais supprimée** : conservation illimitée (§9.4), et ses documents la référencent.
+**Transaction introuvable** (2026-09-21). Une transaction supprimée n'a plus de carte : son étude ne serait plus jamais relue et resterait « fantôme ». Elle est détectée à la resynchronisation (qui est alors refusée, comme l'import qui la déclenche) et par l'action **« Vérifier les transactions »** de l'écran des incohérences (`eticdocs.manage`), qui relit la transaction de **chaque** étude — lecture groupée, puis confirmation à l'unité de chaque absente ; une lecture qui n'aboutit pas ne lève ni n'ouvre rien. Elle est levée quand la transaction revient (restaurée depuis la corbeille HubSpot) ou quand l'étude est rattachée à une autre transaction. L'étude n'est **jamais supprimée automatiquement** : seul un administrateur peut la supprimer (ci-dessous).
+
+**Suppression d'une étude** (2026-10-05). Un utilisateur `eticdocs.manage` peut supprimer une étude d'ETIC Docs depuis sa vue dans l'admin, après confirmation. Disparaissent l'étude, son JSON, ses analyses de phasage et ses incohérences, ainsi que les **références** de ses documents — une étude qui en référence demande une seconde confirmation qui en annonce le nombre. Ne sont touchés ni la transaction HubSpot (l'étude peut être recréée depuis la carte), ni les fichiers du Drive, ni le journal d'audit, qui consigne la suppression. Une convention cadre qui encadre encore des bons de commande n'est jamais supprimée : ses BC doivent l'être d'abord.
 
 **L'étude suit HubSpot quand HubSpot est juste** (2026-09-15). HubSpot est souvent mal renseigné à la création ; une fois la transaction corrigée, l'incohérence qui en résulte ne se lèverait qu'en rendant la transaction fausse à nouveau. La carte propose donc, sous le bandeau, une **correction** ouverte à tout utilisateur `eticdocs.write` — jamais automatique, toujours dans le sens de HubSpot :
 - **aligner l'étude** sur sa transaction : identifiant, type de contrat et convention cadre d'un BC sont **redérivés** du nom et du type actuels, par la même règle qu'à la création. Couvre le type corrigé (CE ↔ CC), le numéro corrigé, et l'étude qui était en réalité un bon de commande (ou l'inverse) — la convention cadre est alors retrouvée, ou créée depuis HubSpot comme à la création d'un BC ;
@@ -516,7 +518,8 @@ L'admin est accessible après SSO (§4.2) et réservée aux titulaires de `eticd
   - champs calculés en lecture seule, recalculés (MET-06) ;
   - fraîcheur (MET-08) et état de la dernière analyse de phasage ;
   - édition de tout bloc, enregistrée après une simple confirmation qui annonce les incohérences que la modification créerait (MET-17) ;
-  - déclenchement de la resynchronisation (MET-09).
+  - déclenchement de la resynchronisation (MET-09) ;
+  - suppression de l'étude après confirmation (§5.1.1, 2026-10-05).
 
   *CA : une édition valide est confirmée, persistée, recalculée et journalisée (NFR-04) ; une édition invalide est rejetée avec un message explicite ; la resynchronisation met à jour les blocs issus de HubSpot et la fraîcheur affichée.*
 
@@ -554,7 +557,7 @@ Arborescence et répartition fichiers/métadonnées : INT-03 à INT-05 (§6.3).
 
 ### 9.4 Rétention
 
-**Décision** (§15.9 tranchée, 2026-09-18) : les études, leurs JSON et leurs documents sont **conservés sans limite de durée** ; aucune purge ni aucun archivage automatique. Les analyses de phasage abandonnées ou appliquées sont conservées pour la traçabilité (PHA-07). *Justification : volumétrie du Drive sans contrainte ; la question sera rouverte au Lot 3 si le besoin apparaît.* L'effacement des données personnelles sur demande reste possible (NFR-05).
+**Décision** (§15.9 tranchée, 2026-09-18) : les études, leurs JSON et leurs documents sont **conservés sans limite de durée** ; aucune purge ni aucun archivage automatique. Seule la suppression d'une étude par un administrateur (§5.1.1, 2026-10-05) retire une étude, son JSON et les références de ses documents ; les fichiers du Drive restent. Les analyses de phasage abandonnées ou appliquées sont conservées pour la traçabilité (PHA-07). *Justification : volumétrie du Drive sans contrainte ; la question sera rouverte au Lot 3 si le besoin apparaît.* L'effacement des données personnelles sur demande reste possible (NFR-05).
  
 ## 10. Stack technique et déploiement
 

@@ -43,6 +43,7 @@ from app.services import (
     etudes_json,
     export_json,
     incoherences,
+    suppression_etude,
 )
 
 router = APIRouter(prefix="/etudes", tags=["etudes"])
@@ -118,7 +119,10 @@ def lister_etudes(
     return Paginated[EtudeListeOut](
         items=[
             EtudeListeOut.model_validate(ligne).model_copy(
-                update={"incoherences_ouvertes": ouvertes.get(ligne.id, 0)}
+                update={
+                    "incoherences_ouvertes": ouvertes.get(ligne.id, 0),
+                    "lien_hubspot": etudes.lien_hubspot(ligne.hubspot_deal_id),
+                }
             )
             for ligne in lignes
         ],
@@ -152,7 +156,7 @@ def exporter_json(
 
 @router.get("/{etude_id}", summary="Détail d'une étude")
 def obtenir_etude(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtudeOut:
-    return EtudeOut.model_validate(etudes.obtenir(db, etude_id))
+    return etudes.sortie(etudes.obtenir(db, etude_id))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Crée l'étude d'une transaction")
@@ -166,7 +170,33 @@ async def creer_etude(
     etude = await creation_etude.creer(
         db, hubspot_deal_id=donnees.hubspot_deal_id, principal=principal, request=request
     )
-    return await run_in_threadpool(EtudeOut.model_validate, etude)
+    return await run_in_threadpool(etudes.sortie, etude)
+
+
+@router.delete("/{etude_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Supprime une étude")
+def supprimer_etude(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    etude_id: IdEtude,
+    confirmation: Annotated[
+        bool, Query(description="Supprime aussi les références de ses documents.")
+    ] = False,
+) -> None:
+    """Supprime l'étude d'ETIC Docs : son JSON, ses analyses, ses incohérences.
+
+    HubSpot et le Drive ne sont pas touchés. Une convention cadre qui encadre encore des bons
+    de commande est refusée (`409`). Une étude qui référence des documents répond `422` sur
+    `confirmation` (type `confirmation_requise`, `details.documents`) tant que
+    `confirmation=true` n'est pas passé.
+    """
+    suppression_etude.supprimer(
+        db,
+        etude_id=etude_id,
+        confirmation=confirmation,
+        principal=principal,
+        request=request,
+    )
 
 
 @router.get("/{etude_id}/json", summary="JSON d'étude (ADM-05)")

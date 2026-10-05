@@ -21,7 +21,7 @@ alignees ; `schemas/common.py::ErrorEnvelope` porte le meme avertissement.
 from __future__ import annotations
 
 import logging
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -148,24 +148,34 @@ def invalid_request(message: str = "Requête invalide.", **details: Any) -> AppE
 
 #: `details.errors[0].type` d'un champ `confirmation` exigé et absent : édition du JSON d'étude
 #: (MET-17), régénération d'un document envoyé ou signé (GEN-06), confirmation des taux de
-#: rétribution (GEN-08). Chaîne machine stable, sur laquelle l'admin et la carte branchent leur
+#: rétribution (GEN-08), suppression d'une étude qui référence des documents (paramètre de
+#: requête). Chaîne machine stable, sur laquelle l'admin et la carte branchent leur
 #: écran de confirmation. Déclarée **ici**, à côté de `champ_refuse()` qui la porte, et nulle
 #: part ailleurs — même règle que les codes `CODE_*`, à ceci près que le code d'erreur reste
-#: `validation_error` : c'est bien un champ du corps qui est refusé, pas une famille d'erreur.
+#: `validation_error` : c'est bien un champ de la requête qui est refusé, pas une famille
+#: d'erreur.
 TYPE_CONFIRMATION_REQUISE: Final[str] = "confirmation_requise"
 
 
-def champ_refuse(champ: str, message: str, *, type_: str, **details: Any) -> AppError:
-    """422 sur un champ du corps, refuse par une regle metier plutot que par le schema.
+def champ_refuse(
+    champ: str,
+    message: str,
+    *,
+    type_: str,
+    emplacement: Literal["body", "query"] = "body",
+    **details: Any,
+) -> AppError:
+    """422 sur un champ du corps (ou un paramètre de requête), refuse par une regle metier
+    plutot que par le schema.
 
-    Meme code et meme enveloppe (`details.errors[].loc/type/msg`) que le rejet d'un corps
+    Meme code et meme enveloppe (`details.errors[].loc/type/msg`) que le rejet d'une requete
     invalide par FastAPI : le front signale le champ fautif sans traitement particulier.
     """
     return AppError(
         CODE_VALIDATION_ERROR,
         message,
         422,
-        {"errors": [{"loc": ["body", champ], "type": type_, "msg": message}], **details},
+        {"errors": [{"loc": [emplacement, champ], "type": type_, "msg": message}], **details},
     )
 
 

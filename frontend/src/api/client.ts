@@ -273,4 +273,6 @@ export const api = {
     apiFetch<T>(chemin, { ...options, method: "PUT", body }),
   patch: <T>(chemin: string, body?: unknown, options?: OptionsRequete) =>
     apiFetch<T>(chemin, { ...options, method: "PATCH", body }),
+  delete: <T>(chemin: string, options?: OptionsRequete) =>
+    apiFetch<T>(chemin, { ...options, method: "DELETE" }),
 };

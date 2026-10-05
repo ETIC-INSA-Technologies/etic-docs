@@ -45,6 +45,7 @@ function simulerEtude({
   incoherences = [],
   lecture = () => JSON_ETUDE,
   resynchronisation,
+  suppression = () => new Response(null, { status: 204 }),
 }: {
   simulation?: (corps: Ecriture) => Response;
   ecriture?: (corps: Ecriture) => Response;
@@ -52,6 +53,8 @@ function simulerEtude({
   /** JSON servi par chaque `GET /json` : une fonction, pour le faire changer en cours de test. */
   lecture?: () => unknown;
   resynchronisation?: () => Response;
+  /** Réponse à `DELETE /etudes/42`, selon son URL (paramètre `confirmation`). */
+  suppression?: (url: string) => Response;
 } = {}) {
   const ecritures: Ecriture[] = [];
   const simulations: Ecriture[] = [];
@@ -93,7 +96,10 @@ function simulerEtude({
     // Onglet « Phasage technique » (ADM-06) : l'étude n'a pas d'analyse, ce qui
     // est le cas de départ et non une erreur.
     ["/api/v1/phasage", () => reponseJson(ETAT_PHASAGE_VIDE)],
-    ["/api/v1/etudes/42", () => reponseJson(ETUDE)],
+    [
+      "/api/v1/etudes/42",
+      (url, init) => (init?.method === "DELETE" ? suppression(url) : reponseJson(ETUDE)),
+    ],
     // Onglet « Génération » (ADM-06) : le référentiel est une liste NUE au contrat, pas une
     // page — la réponse par défaut du harnais ne conviendrait pas.
     ["/api/v1/types-document", () => reponseJson([])],
@@ -635,5 +641,86 @@ describe("incohérences sur la page d'une étude", () => {
     // l'écran ne doit pas la bloquer.
     const resync = screen.getByRole("button", { name: "Resynchroniser depuis HubSpot" });
     expect((resync as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("en-tête et suppression d'une étude", () => {
+  /** Ouvre la confirmation depuis l'en-tête. */
+  async function demanderSuppression() {
+    fireEvent.click(await screen.findByRole("button", { name: "Supprimer" }));
+    return within(screen.getByRole("dialog", { name: "Supprimer l'étude" }));
+  }
+
+  it("affiche le titre de l'étude à côté de son identifiant", async () => {
+    simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    expect(await screen.findByRole("heading", { name: "Étude 0421 — Site vitrine" })).toBeDefined();
+  });
+
+  it("ne supprime rien sans confirmation, puis revient à la liste", async () => {
+    const { appels } = simulerEtude();
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const modale = await demanderSuppression();
+    expect(appels.appels.some((a) => a.methode === "DELETE")).toBe(false);
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
+    const suppressions = appels.appels.filter((a) => a.methode === "DELETE");
+    expect(suppressions).toHaveLength(1);
+    expect(suppressions[0].url).not.toContain("confirmation");
+  });
+
+  it("annule sans rien envoyer", async () => {
+    const { appels } = simulerEtude();
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const modale = await demanderSuppression();
+    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(appels.appels.some((a) => a.methode === "DELETE")).toBe(false);
+  });
+
+  it("redemande avec le nombre de documents, puis confirme", async () => {
+    const { appels } = simulerEtude({
+      suppression: (url) =>
+        url.includes("confirmation=true")
+          ? new Response(null, { status: 204 })
+          : reponseErreur("validation_error", 422, {
+              errors: [
+                { loc: ["query", "confirmation"], type: "confirmation_requise", msg: "Refus." },
+              ],
+              documents: 3,
+            }),
+    });
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const modale = await demanderSuppression();
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    expect(await modale.findByText(/référence 3 documents/)).toBeDefined();
+    // La question reformulée n'est pas une erreur : aucun bandeau d'échec.
+    expect(modale.queryByText(/Refus : validation_error/)).toBeNull();
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer quand même" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
+    const suppressions = appels.appels.filter((a) => a.methode === "DELETE");
+    expect(suppressions.map((a) => a.url.includes("confirmation=true"))).toEqual([false, true]);
+  });
+
+  it("affiche dans la boîte un refus ferme, sans proposer de forcer", async () => {
+    simulerEtude({
+      suppression: () => reponseErreur("conflict", 409, { bons_de_commande: ["04211"] }),
+    });
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const modale = await demanderSuppression();
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    expect(await modale.findByText(/Refus : conflict/)).toBeDefined();
+    expect(modale.queryByRole("button", { name: "Supprimer quand même" })).toBeNull();
+    expect(router.state.location.pathname).toBe("/etudes/42");
   });
 });

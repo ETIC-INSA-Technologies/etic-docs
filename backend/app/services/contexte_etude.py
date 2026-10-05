@@ -163,7 +163,7 @@ def _entreprise(brute: EntrepriseAssociee | None) -> EntrepriseHubSpot | None:
 def _etude_et_json(db: Session, etude: Etude) -> tuple[EtudeOut, EtudeJsonOut | None]:
     """Part base du contexte : l'étude et son JSON, tels que les sert l'admin."""
     ligne = etudes_json.chercher(db, etude.id)
-    return EtudeOut.model_validate(etude), None if ligne is None else etudes_json.sortie(ligne)
+    return etudes.sortie(etude), None if ligne is None else etudes_json.sortie(ligne)
 
 
 async def agreger(

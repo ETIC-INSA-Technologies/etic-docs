@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type Variante = "primaire" | "secondaire" | "discret";
+type Variante = "primaire" | "secondaire" | "discret" | "danger";
 type Taille = "sm" | "md";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -24,6 +24,8 @@ const VARIANTES: Record<Variante, string> = {
   primaire: "border-transparent bg-accent text-ink hover:brightness-95 active:brightness-90",
   secondaire: "border-line bg-surface text-ink hover:bg-canvas",
   discret: "border-transparent bg-transparent text-muted hover:bg-canvas hover:text-ink",
+  // Action destructrice : blanc sur `danger` atteint 6,5:1.
+  danger: "border-transparent bg-danger text-white hover:brightness-95 active:brightness-90",
 };
 
 const TAILLES: Record<Taille, string> = {

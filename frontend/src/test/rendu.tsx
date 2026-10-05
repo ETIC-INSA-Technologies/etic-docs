@@ -45,6 +45,7 @@ export const ETUDE = {
   created_at: "2026-09-01T10:00:00Z",
   updated_at: "2026-09-01T10:00:00Z",
   type_contrat_libelle: "Convention d'étude",
+  lien_hubspot: "https://app.hubspot.com/contacts/8632125/record/0-3/DEAL-0421",
 } satisfies Etude;
 
 export const JSON_ETUDE = {

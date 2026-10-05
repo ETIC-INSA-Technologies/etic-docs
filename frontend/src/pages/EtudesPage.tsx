@@ -1,98 +1,34 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ChampRecherche } from "../components/ChampRecherche";
-import { CellulesColonnes, EnTetesColonnes } from "../components/Colonnes";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
 import { Field, Input, Select } from "../components/Field";
 import { IconeAlerte } from "../components/Icones";
+import { LienExterne } from "../components/LienExterne";
 import { Modal } from "../components/Modal";
 import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { Pagination } from "../components/Pagination";
-import { SelecteurColonnes } from "../components/SelecteurColonnes";
-import { Table, Td, Tr } from "../components/Table";
-import { useColonnes, type Colonne } from "../hooks/useColonnes";
+import { Table, Td, Th, Tr } from "../components/Table";
 import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
-import { numeroConventionCadre } from "../lib/etudes";
 import {
   libelleContactInconnu,
   libelleIntervenant,
   nomsIndisponibles,
 } from "../lib/intervenants";
 import { estActivationLigne } from "../lib/ligne";
-import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
 import type { EtudeListe, ParamsEtudes, TriEtudes, TypeContrat } from "../types/api";
 
-/** Colonnes triables, telles que le contrat les accepte (`?tri=`). */
-const CLES_TRI: readonly TriEtudes[] = [
-  "numero",
-  "type_contrat",
-  "hubspot_deal_id",
-  "created_at",
-  "updated_at",
-];
-
-/** Colonnes facultatives de la liste — l'identifiant, lui, est toujours là. */
-const COLONNES: Colonne<EtudeListe, TriEtudes>[] = [
-  {
-    cle: "titre",
-    libelle: "Titre",
-    // Nom de la transaction sans son identifiant, repris à chaque resynchronisation.
-    rendu: (etude) => etude.titre ?? <span className="text-muted">—</span>,
-  },
-  {
-    cle: "type_contrat",
-    libelle: "Type",
-    tri: "type_contrat",
-    rendu: (etude) => (
-      <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
-        {etude.type_contrat_libelle}
-      </Badge>
-    ),
-  },
-  {
-    cle: "convention_cadre",
-    libelle: "Convention cadre",
-    // Dérivée de la ligne (4 premiers chiffres du BC) : rien à trier côté serveur.
-    rendu: (etude) =>
-      etude.convention_cadre_id ? (
-        <Link to={`/etudes/${etude.convention_cadre_id}`}>{numeroConventionCadre(etude.numero)}</Link>
-      ) : (
-        <span className="text-muted">—</span>
-      ),
-  },
-  {
-    cle: "hubspot_deal_id",
-    libelle: "Transaction HubSpot",
-    tri: "hubspot_deal_id",
-    rendu: (etude) => etude.hubspot_deal_id,
-    classe: "font-mono text-xs text-muted",
-  },
-  {
-    cle: "created_at",
-    libelle: "Créée le",
-    tri: "created_at",
-    rendu: (etude) => formaterDateHeure(etude.created_at),
-    classe: "whitespace-nowrap text-muted",
-  },
-  {
-    cle: "updated_at",
-    libelle: "Modifiée le",
-    tri: "updated_at",
-    rendu: (etude) => formaterDateHeure(etude.updated_at),
-    classe: "whitespace-nowrap text-muted",
-  },
-];
-
-const VISIBLES_PAR_DEFAUT = ["titre", "type_contrat", "hubspot_deal_id", "created_at"];
+/** Colonnes triables affichées, parmi celles que le contrat accepte (`?tri=`). */
+const CLES_TRI: readonly TriEtudes[] = ["numero", "type_contrat"];
 
 /** Une date de l'URL n'est envoyée que bien formée (`AAAA-MM-JJ`) : une valeur retouchée à
  *  la main reviendrait en 422, et le champ de date l'afficherait vide. */
@@ -114,8 +50,8 @@ type ClePeriode = (typeof CLES_PERIODES)[number];
  * unique ; le paramètre `type_contrat` reste répétable côté API, la page n'en
  * envoie qu'un.
  *
- * Un clic sur une ligne ouvre l'étude ; les liens internes (convention cadre)
- * gardent leur cible propre.
+ * Colonnes fixes : identifiant, type, titre et lien vers la transaction HubSpot.
+ * Un clic sur une ligne ouvre l'étude ; le lien HubSpot garde sa cible propre.
  */
 export function EtudesPage() {
   const liste = useParametresListe(CLES_TRI, { tri: "numero", sens: "desc", limit: 25 });
@@ -158,8 +94,6 @@ export function EtudesPage() {
   const intervenantHorsListe =
     saisie.intervenant !== "" &&
     !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
-
-  const { colonnesActives, selecteur } = useColonnes("etudes", COLONNES, VISIBLES_PAR_DEFAUT);
 
   function ouvrir(evenement: MouseEvent<HTMLTableRowElement>, etude: EtudeListe) {
     if (!estActivationLigne(evenement)) return;
@@ -262,9 +196,7 @@ export function EtudesPage() {
             />
           </ChampRecherche>
         }
-      >
-        <SelecteurColonnes {...selecteur} />
-      </OutilsListe>
+      />
 
       <Card>
         <EtatRequete
@@ -289,7 +221,14 @@ export function EtudesPage() {
                   etat={liste}
                   onTrier={liste.trierPar}
                 />
-                <EnTetesColonnes colonnes={colonnesActives} etat={liste} onTrier={liste.trierPar} />
+                <EnTeteTriable
+                  libelle="Type"
+                  cle="type_contrat"
+                  etat={liste}
+                  onTrier={liste.trierPar}
+                />
+                <Th>Titre</Th>
+                <Th>Transaction</Th>
               </tr>
             </thead>
             <tbody>
@@ -301,7 +240,20 @@ export function EtudesPage() {
                       <SignalIncoherences nombre={etude.incoherences_ouvertes} />
                     </span>
                   </Td>
-                  <CellulesColonnes colonnes={colonnesActives} ligne={etude} />
+                  <Td>
+                    <Badge ton={etude.type_contrat === "CE" ? "neutre" : "info"}>
+                      {etude.type_contrat_libelle}
+                    </Badge>
+                  </Td>
+                  {/* Nom de la transaction sans son identifiant, repris à chaque resynchronisation. */}
+                  <Td>{etude.titre ?? <span className="text-muted">—</span>}</Td>
+                  <Td className="whitespace-nowrap">
+                    {etude.lien_hubspot ? (
+                      <LienExterne href={etude.lien_hubspot}>HubSpot</LienExterne>
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
+                  </Td>
                 </Tr>
               ))}
             </tbody>
