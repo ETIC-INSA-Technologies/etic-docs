@@ -48,21 +48,23 @@ de schéma exposé (`verifier.sh contrat` le fait).
 
 ## Travail en parallèle
 
-- **Par défaut, une session travaille sur `main`**, sans commiter. Si, au démarrage d'une tâche qui
-  modifie du code, une autre session modifie déjà l'arbre (`ListAgents`, `git status` qui montre des
-  fichiers étrangers à la tâche), passer dans un worktree (`EnterWorktree`), puis lancer
-  `scripts/preparer-worktree.sh` (relie venv et `node_modules`).
-- **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
-  Si la tâche en dépend, le dire à Lino avant de commencer.
-- **Dans un worktree, commiter sur sa branche** (`worktree-<nom>`) en fin de tâche, après
-  `scripts/verifier.sh` : jamais sur `main`, jamais de push. Le rapport donne la branche et la suite
-  pour Lino : `/code-review` depuis le worktree, puis fusion dans `main` (c'est Lino qui fusionne).
-- **Tout sous-agent qui modifie du code** se lance avec `subagent_type: "implementeur"` (worktree
-  isolé, vérification et commit sur sa branche). Un lot ou un audit à plusieurs agents : skill
-  `/lot-par-agents`.
-- Sur un arbre partagé : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
-  `verifier.sh --corriger` (il refuse sur `main`) ; en fin de tâche, ne lister que ses propres
-  fichiers.
+- **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
+  (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh`. Ne pas créer un worktree depuis une branche non fusionnée.
+- **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis `/simplify` et
+  `/code-review medium` (outil Skill), corrections appliquées et revérifiées, commit sur sa branche
+  (`git add <ses fichiers>`). Puis **demander à Lino : « Fusionner
+  `<branche>` dans main ? »**, avec le résumé et la dernière ligne de `verifier.sh`.
+- **Sur son accord, fusionner** : `ExitWorktree` (garder le worktree), `git merge --no-ff <branche>`
+  sur `main`, résoudre les conflits (documents compris), `scripts/verifier.sh` une fois, puis
+  `git worktree remove <chemin>` et `git branch -d <branche>`. **Jamais de push** : un push sur
+  `main` part en production, c'est Lino qui pousse.
+- **Sous-agents** qui modifient du code : `subagent_type: "implementeur"`. La
+  session fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
+  supprime aussitôt le worktree et la branche de l'agent ; les correctifs se font dans sa propre
+  branche. Puis fin de tâche comme ci-dessus.
+- **Sur `main`, arbre partagé** : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
+  `verifier.sh --corriger` ; ne lister que ses propres fichiers.
+
 
 ## Exploitation
 

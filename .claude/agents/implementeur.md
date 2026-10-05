@@ -1,6 +1,6 @@
 ---
 name: implementeur
-description: Implémente une tâche de code bornée d'ETIC Docs (backend, admin ou carte) dans son propre worktree git, vérifie son travail et le commite sur sa branche. À utiliser pour tout sous-agent qui modifie du code, en particulier quand plusieurs agents travaillent en parallèle (lot par agents, corrections d'audit).
+description: Implémente une tâche de code bornée d'ETIC Docs (backend, admin ou carte) dans son propre worktree git, vérifie son travail et le commite sur sa branche. À utiliser pour tout sous-agent qui modifie du code, en particulier quand plusieurs agents travaillent en parallèle (lot, corrections d'audit).
 isolation: worktree
 ---
 
