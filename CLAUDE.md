@@ -77,10 +77,19 @@ de schéma exposé (`verifier.sh contrat` le fait).
   correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
   Si la tâche en dépend, demander à Lino de les commiter avant de commencer.
-- **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis `/simplify` et
-  `/code-review medium` (outil Skill), corrections appliquées et revérifiées, commit sur sa branche
-  (`git add <ses fichiers>`). Puis **demander à Lino : « Fusionner
-  `<branche>` dans main ? »**, avec le résumé et la dernière ligne de `verifier.sh`.
+- **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis une relecture
+  (outil Skill) **à la mesure du risque** :
+  - **risque faible** — diff petit (≤ 150 lignes hors tests et `openapi.gen.ts`) **sans changement
+    de contrat** : UI, textes, styles, documentation, tests seuls → un seul passage,
+    `/code-review low` ;
+  - **sinon** — route, schéma exposé ou contrat d'API, migration, action destructrice ou
+    irréversible, intégration externe (HubSpot, Drive, IA), auth et droits, ou diff plus gros →
+    `/simplify` puis `/code-review medium` ;
+  - dans le doute, le circuit complet ; le niveau retenu est dit dans la question de fusion.
+
+  Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
+  **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la dernière ligne
+  de `verifier.sh`.
 - **Sur son accord, fusionner en squash** : `ExitWorktree` (garder le worktree), puis sur `main`
   `git merge --squash <branche>` — un seul commit par tâche sur `main`, pas de commits
   intermédiaires ni de commit de fusion. Résoudre les conflits (documents compris),
