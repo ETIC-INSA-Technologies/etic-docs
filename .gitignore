@@ -50,7 +50,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.venv/
+.venv
 venv/
 env/
 ENV/
@@ -82,7 +82,7 @@ junit*.xml
 
 
 # --- Node / frontend / carte HubSpot ------------------------------------------
-node_modules/
+node_modules
 .npm/
 .yarn/
 .pnpm-store/

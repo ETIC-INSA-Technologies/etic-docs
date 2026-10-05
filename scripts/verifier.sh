@@ -2,18 +2,28 @@
 # =============================================================================
 # Rejoue localement les contrôles de la CI, sans refaire ce qui n'a pas changé.
 # =============================================================================
-# Chaque étape reprend une commande de `.github/workflows/ci.yml` et déclare les
-# chemins qu'elle lit. Son empreinte couvre le contenu de ces chemins dans l'arbre de
-# travail (fichiers suivis, modifiés ou non suivis) : une étape passée au vert sur la
-# même empreinte n'est pas relancée. C'est ce qui évite qu'une session, ou chacun de
-# ses agents, relance la suite complète trois fois sur un code qui n'a pas bougé.
+# Chaque étape reprend une commande de `.github/workflows/ci.yml` et déclare ce qu'elle
+# lit : des chemins de l'arbre de travail (fichiers suivis, modifiés ou non suivis), et les
+# dépendances installées qu'elle utilise (`pip freeze` du venv, lockfiles des node_modules).
+# Son empreinte couvre ce contenu et le texte de sa commande : une étape passée au vert sur
+# la même empreinte n'est pas relancée.
 #
-# L'état (empreintes, journaux) vit dans le répertoire git du worktree courant : deux
-# worktrees ne partagent rien. Deux vérifications simultanées dans le même worktree
-# s'attendent, et la seconde profite des résultats de la première.
+# Les succès sont mis en cache sous le répertoire git commun (`git rev-parse
+# --git-common-dir`) : la clé étant un hash de contenu, un worktree profite des succès d'un
+# autre (l'orchestrateur ne rejoue rien après fusion d'un code déjà vérifié). Les étapes
+# lourdes (pytest, vitest, build, migrations) prennent un verrou commun à tous les worktrees,
+# pour que des agents parallèles ne saturent pas la machine. Deux vérifications dans le même
+# worktree s'attendent.
 #
-# Un échec laisse son journal complet dans `<git-dir>/verifier/<étape>.log` : le lire
-# plutôt que relancer l'étape pour voir la sortie.
+# Un échec laisse son journal complet dans le répertoire git du worktree — `.git/verifier/`
+# sur le checkout principal, `.git/worktrees/<nom>/verifier/` ailleurs ; le chemin exact est
+# affiché : le lire plutôt que relancer l'étape pour voir la sortie.
+#
+# Dernière ligne : `✔ Tout est vert` si tout a été joué sans réserve ; `⚠ Vert, mais : …`
+# (code 0) si une étape n'a pas pu être jouée, si openapi.gen.ts vient d'être régénéré (à
+# commiter) ou si le venv est en retard sur les versions que la CI installerait ; `✘` (code 1)
+# en cas d'échec. Dans un worktree relié à main, des dépendances déclarées différentes de
+# celles de main font échouer d'emblée (code 2).
 #
 # Usage : scripts/verifier.sh [cible…] [--force] [--corriger]
 #   cibles   backend  ruff check + ruff format --check, pytest -n <workers>   (job 1)
@@ -23,16 +33,14 @@
 #            migrations  cycle PostgreSQL complet (Docker)                    (job 5)
 #            tout     toutes les cibles ci-dessus (défaut)
 #   --force     ignore les résultats en cache
-#   --corriger  applique d'abord `ruff check --fix`, `ruff format` et `prettier --write`
+#   --corriger  applique d'abord `ruff check --fix`, `ruff format` et `prettier --write` ;
+#               refusé sur le checkout principal (worktrees seulement)
 # Non couverts (réseau ou lents, propres à la CI) : pip-audit / npm audit, images Docker.
 set -uo pipefail
 
-VERSION=2 # à incrémenter quand une commande d'étape change : invalide tout le cache
-
-racine=$(git rev-parse --show-toplevel)
-etat="$(git rev-parse --absolute-git-dir)/verifier"
-mkdir -p "$etat"
-cd "$racine" || exit 2
+racine=$(git rev-parse --show-toplevel) || exit 2
+# Le premier worktree listé est toujours le checkout principal.
+principal=$(git worktree list --porcelain | awk 'NR == 1 { print $2 }')
 
 force=0
 corriger=0
@@ -52,13 +60,28 @@ for argument in "$@"; do
       ;;
   esac
 done
+
+# Les correcteurs réécrivent des arborescences entières : sur le checkout principal, partagé
+# entre sessions, ils toucheraient aussi le chantier des autres. Refus avant toute action.
+if ((corriger)) && [[ "$racine" == "$principal" ]]; then
+  echo "✘ --corriger réécrit tout backend/, scripts/ et la carte, y compris les fichiers" >&2
+  echo "  d'autres sessions : réservé aux worktrees. Sur le checkout principal, corriger ses" >&2
+  echo "  propres fichiers (ruff format <fichiers>)." >&2
+  exit 2
+fi
+
 ((${#cibles[@]})) || cibles=(tout)
 veut() { [[ " ${cibles[*]} " == *" $1 "* || " ${cibles[*]} " == *" tout "* ]]; }
 
-# Dans un worktree, relier venv et node_modules du checkout principal.
-if [[ ! -e backend/.venv || ! -e frontend/node_modules ]]; then
-  scripts/preparer-worktree.sh --silencieux
-fi
+cd "$racine" || exit 2
+# Journaux et verrou du worktree ; cache des succès, verrou lourd et dérive : communs.
+etat="$(git rev-parse --absolute-git-dir)/verifier"
+commun="$(git rev-parse --path-format=absolute --git-common-dir)/verifier"
+mkdir -p "$etat" "$commun/ok"
+
+# Dans un worktree : relier venv et node_modules de main, et refuser des dépendances déclarées
+# différentes de celles de main (le script le dit sur la sortie d'erreur).
+scripts/preparer-worktree.sh --silencieux || exit 2
 export PATH="$racine/backend/.venv/bin:$PATH"
 
 # Workers pytest-xdist : `-n auto` en lance un par thread logique (16 sur le poste de Lino, dont
@@ -78,48 +101,150 @@ if ! flock -n 9; then
 fi
 
 # Les succès de plus de deux semaines ne servent plus : on les oublie.
-find "$etat/ok" -type f -mtime +14 -delete 2> /dev/null
+find "$commun/ok" -type f -mtime +14 -delete 2> /dev/null
+find "$commun" -maxdepth 1 -name 'derive.*' -mtime +2 -delete 2> /dev/null
 
-# --- Empreinte -----------------------------------------------------------------
-# Liste triée des fichiers (suivis + non suivis non ignorés) puis hash de leur contenu
-# courant : une suppression, un ajout ou une modification change l'empreinte.
+declare -a avertissements=()
+
+# Venv réellement utilisé : celui de main quand le worktree le relie.
+venv_reel=$(readlink -f backend/.venv)
+gel=""
+if veut backend || veut contrat || veut migrations; then
+  # Sans la ligne éditable : pip y écrit le commit courant, qui changerait à chaque commit.
+  gel=$(python -m pip freeze --all --exclude-editable 2> /dev/null)
+fi
+
+# --- Dérive du venv ----------------------------------------------------------------------
+# La CI installe les dernières versions permises par backend/pyproject.toml (pas de lockfile,
+# choix documenté dans ce fichier). Une résolution à blanc (`pip install --dry-run`, rien
+# n'est installé) donne ces versions ; les paquets locaux en retard sont signalés. Réseau
+# requis : au plus une résolution par jour et par état du venv, en arrière-plan pendant les
+# étapes ; un échec réseau est silencieux.
+pid_derive=""
+derive=""
+if [[ -n "$gel" ]]; then
+  derive="$commun/derive.$(date +%F).$({
+    echo "$gel"
+    cat backend/pyproject.toml
+  } | sha256sum | cut -c1-16)"
+  if [[ ! -f "$derive" ]]; then
+    (
+      rapport=$(mktemp)
+      trap 'rm -f "$rapport" "$derive.$$"' EXIT
+      if timeout 90 python -m pip install --dry-run --quiet --no-input \
+        --disable-pip-version-check --retries 1 --timeout 10 \
+        --upgrade --upgrade-strategy eager --report "$rapport" \
+        -e "$racine/backend[dev]" > /dev/null 2>&1; then
+        python - "$rapport" > "$derive.$$" << 'EOF' && mv "$derive.$$" "$derive"
+import json, sys
+from importlib.metadata import PackageNotFoundError, version
+
+for paquet in json.load(open(sys.argv[1]))["install"]:
+    if (paquet["download_info"].get("dir_info") or {}).get("editable"):
+        continue
+    nom, cible = paquet["metadata"]["name"], paquet["metadata"]["version"]
+    try:
+        installe = version(nom)
+    except PackageNotFoundError:
+        installe = "absent"
+    if installe != cible:
+        print(f"{nom} {installe} → {cible}")
+EOF
+      else
+        echo "# résolution impossible (réseau ?)" > "$derive"
+      fi
+    ) 8>&- 9>&- &
+    pid_derive=$!
+  fi
+fi
+
+# --- Empreinte -----------------------------------------------------------------------------
+# empreinte <commande> <chemin ou marqueur…>
+# Texte de la commande, liste triée des fichiers (suivis + non suivis non ignorés, hors
+# node_modules) puis hash de leur contenu courant : une suppression, un ajout ou une
+# modification change l'empreinte. Marqueurs des dépendances installées : `@venv` (pip
+# freeze), `@node-admin` et `@node-carte` (lockfile installé dans node_modules).
+carte=hubspot-card/src/app/cards
 empreinte() {
-  local -a fichiers presents=()
-  mapfile -d '' fichiers < <(git ls-files -z -c -o --exclude-standard -- "$@" | LC_ALL=C sort -zu)
-  local f
+  local commande=$1 a f
+  shift
+  local -a chemins=() marqueurs=() fichiers=() presents=()
+  for a in "$@"; do
+    if [[ "$a" == @* ]]; then marqueurs+=("$a"); else chemins+=("$a"); fi
+  done
+  mapfile -d '' fichiers < <(git ls-files -z -c -o --exclude-standard -- "${chemins[@]}" \
+    ':(exclude,glob)**/node_modules' ':(exclude,glob)**/node_modules/**' | LC_ALL=C sort -zu)
   for f in "${fichiers[@]}"; do [[ -f "$f" ]] && presents+=("$f"); done
   {
-    echo "v$VERSION"
+    printf '%s\n' "$commande"
     printf '%s\n' "${fichiers[@]}"
     ((${#presents[@]})) && printf '%s\n' "${presents[@]}" | git hash-object --stdin-paths
-    # Dépendances installées : une réinstallation invalide les étapes qui les utilisent.
-    for f in frontend/node_modules/.package-lock.json \
-      hubspot-card/src/app/cards/node_modules/.package-lock.json; do
-      [[ "$*" == *"${f%%/node_modules*}"* && -f "$f" ]] && git hash-object "$f"
+    for a in "${marqueurs[@]}"; do
+      case "$a" in
+        @venv) printf '%s\n' "$gel" ;;
+        @node-admin) git hash-object frontend/node_modules/.package-lock.json 2> /dev/null ;;
+        @node-carte) git hash-object "$carte/node_modules/.package-lock.json" 2> /dev/null ;;
+      esac
     done
   } | sha256sum | cut -c1-16
 }
 
-# --- Exécution d'une étape ----------------------------------------------------------
-# etape <id> <libellé> <motif du résumé> <commande> -- <chemins lus…>
+# --- Exécution d'une étape ------------------------------------------------------------------
+# etape [--lourd] [--si <test> <raison>] <id> <libellé> <motif du résumé> <commande> -- <lus…>
+#   --lourd  prend le verrou commun à tous les worktrees pendant l'exécution
+#   --si     condition d'exécution : faute de quoi l'étape n'est pas jouée (avertissement),
+#            sauf si un succès est déjà en cache pour la même empreinte
 declare -i en_cache=0 executees=0 echecs=0
 etape() {
+  local lourd=0 si="" raison=""
+  while [[ "$1" == --* ]]; do
+    case "$1" in
+      --lourd) lourd=1 && shift ;;
+      --si) si=$2 raison=$3 && shift 3 ;;
+    esac
+  done
   local id=$1 libelle=$2 motif=$3 commande=$4
   shift 5
-  local avant
-  avant=$(empreinte "$@")
+  local avant succes
   # Un succès par empreinte, conservé : revenir à un état déjà vérifié (retrait d'un
-  # essai, bascule de branche) ne relance rien non plus.
-  local succes="$etat/ok/$id.$avant"
-  if ((!force)) && [[ -f "$succes" ]]; then
+  # essai, bascule de branche, fusion) ne relance rien non plus.
+  en_cache_pour() {
+    avant=$(empreinte "$commande" "$@")
+    succes="$commun/ok/$id.$avant"
+    ((!force)) && [[ -f "$succes" ]]
+  }
+  afficher_cache() {
     printf '✔ %-26s inchangé, vert à %s — %s\n' "$libelle" \
       "$(sed -n 1p "$succes")" "$(sed -n 2p "$succes")"
     en_cache+=1
+  }
+  if en_cache_pour "$@"; then
+    afficher_cache
     return 0
   fi
+  if [[ -n "$si" ]] && ! bash -c "$si" > /dev/null 2>&1 8>&- 9>&-; then
+    printf '⚠ %-26s non jouée : %s\n' "$libelle" "$raison"
+    avertissements+=("$libelle non jouée ($raison)")
+    return 0
+  fi
+  if ((lourd)); then
+    exec 8> "$commun/verrou-lourd"
+    if ! flock -n 8; then
+      echo "… $libelle : une étape lourde tourne déjà (autre worktree ou session) —" \
+        "attente du verrou commun"
+      flock 8
+      # L'autre vérification portait peut-être sur le même contenu.
+      if en_cache_pour "$@"; then
+        exec 8>&-
+        afficher_cache
+        return 0
+      fi
+    fi
+  fi
   local debut=${EPOCHREALTIME%.*} journal="$etat/$id.log" code
-  bash -c "$commande" > "$journal" 2>&1
+  bash -c "$commande" > "$journal" 2>&1 8>&- 9>&-
   code=$?
+  ((lourd)) && exec 8>&-
   executees+=1
   local duree=$((${EPOCHREALTIME%.*} - debut)) resume apres
   resume=$(grep -E -- "$motif" "$journal" | tail -1 |
@@ -127,13 +252,12 @@ etape() {
   [[ -n "$resume" ]] || resume="ok"
   [[ "$id" == contrat ]] && resume="openapi.gen.ts conforme au backend"
   if ((code == 0)); then
-    apres=$(empreinte "$@")
+    apres=$(empreinte "$commande" "$@")
     # L'étape `contrat` écrit le fichier qu'elle vérifie : c'est l'état qu'elle laisse
     # qui est vert. Pour les autres, un fichier modifié pendant l'exécution (autre
     # session, autre agent) rend le résultat douteux : il n'est pas mis en cache.
-    [[ "$id" == contrat ]] && succes="$etat/ok/$id.$apres"
+    [[ "$id" == contrat ]] && succes="$commun/ok/$id.$apres"
     if [[ "$id" == contrat || "$apres" == "$avant" ]]; then
-      mkdir -p "$etat/ok"
       printf '%s\n%s\n' "$(date '+%d/%m %H:%M')" "$resume" > "$succes"
       printf '✔ %-26s %3ss — %s\n' "$libelle" "$duree" "$resume"
     else
@@ -147,34 +271,25 @@ etape() {
   fi
 }
 
-carte=hubspot-card/src/app/cards
-
 # --- Corrections automatiques (avant toute empreinte) ------------------------------------
 if ((corriger)); then
-  # Les correcteurs réécrivent des arborescences entières : sur le checkout principal, partagé
-  # entre sessions, ils toucheraient aussi le chantier des autres. Réservé aux worktrees.
-  principal=$(git worktree list --porcelain | awk 'NR == 1 { print $2 }')
-  if [[ "$racine" == "$principal" ]] && ((!force)); then
-    echo "✘ --corriger réécrit tout backend/ et la carte, y compris les fichiers d'autres" >&2
-    echo "  sessions : réservé aux worktrees. Sur main, corriger ses propres fichiers" >&2
-    echo "  (ruff format <fichiers>), ou ajouter --force si l'arbre n'est pas partagé." >&2
-    exit 2
-  fi
   if veut backend; then
-    ruff check --fix --quiet backend .github/scripts > /dev/null 2>&1
-    ruff format --quiet backend .github/scripts
+    ruff check --fix --quiet backend .github/scripts scripts > /dev/null 2>&1
+    ruff format --quiet backend .github/scripts scripts
   fi
   if veut carte; then (cd "$carte" && npx --no-install prettier --write --log-level warn .); fi
 fi
 
 # --- Étapes, dans l'ordre de dépendance --------------------------------------------------
 if veut backend; then
+  python_lu="backend .github/scripts scripts"
   etape backend-lint "backend : ruff" 'All checks passed|files? (would be|already|left)|error' \
-    'ruff check backend .github/scripts && ruff format --check backend .github/scripts' \
-    -- backend .github/scripts
-  etape backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
-    "cd backend && python -m pytest -n $workers -p no:warnings" \
-    -- backend
+    "ruff check $python_lu && ruff format --check $python_lu" \
+    -- backend .github/scripts 'scripts/*.py' scripts/ruff.toml @venv
+  # Les tests lisent aussi le front et la carte (libellés, contrat de la carte, marqueurs).
+  etape --lourd backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
+    "cd backend && python -m pytest -n $workers --disable-warnings" \
+    -- backend frontend/src hubspot-card/src @venv
 fi
 
 if veut contrat; then
@@ -183,35 +298,52 @@ if veut contrat; then
   avant_gen=$(git hash-object "$genere")
   etape contrat "contrat : gen:api" 'openapi.gen.ts' \
     'cd frontend && npm run -s gen:api' \
-    -- backend/app backend/scripts backend/pyproject.toml frontend/scripts "$genere"
+    -- backend/app backend/scripts backend/pyproject.toml frontend/scripts "$genere" \
+    @venv @node-admin
   if [[ $(git hash-object "$genere") != "$avant_gen" ]]; then
     echo "  ⚠ $genere était périmé : régénéré, à inclure dans le diff"
+    avertissements+=("openapi.gen.ts régénéré, à commiter")
   fi
 fi
 
 if veut admin; then
   etape admin-lint "admin : oxlint" 'Found|warning|error' \
-    'cd frontend && npx --no-install oxlint' -- frontend
-  etape admin-tests "admin : vitest" '^ +Tests ' \
-    'cd frontend && npm test' -- frontend
-  etape admin-build "admin : build" 'built in|error' \
-    'cd frontend && npm run -s build' -- frontend
+    'cd frontend && npx --no-install oxlint' -- frontend @node-admin
+  etape --lourd admin-tests "admin : vitest" '^ +Tests ' \
+    'cd frontend && npm test' -- frontend @node-admin
+  etape --lourd admin-build "admin : build" 'built in|error' \
+    'cd frontend && npm run -s build' -- frontend @node-admin
 fi
 
 if veut carte; then
   etape carte "carte : lint/tsc/prettier" 'All matched|Code style issues|error' \
     "cd $carte && npm run -s lint && npm run -s typecheck && npm run -s format:check" \
-    -- "$carte"
+    -- "$carte" @node-carte
 fi
 
 if veut migrations; then
-  if docker info > /dev/null 2>&1; then
-    etape migrations "migrations : PostgreSQL" '✔|✘' \
-      'scripts/tester-migration.sh' \
-      -- backend/alembic backend/alembic.ini backend/app/models backend/seeds \
-      .github/scripts/migrations_postgres.py
-  else
-    echo "⚠ migrations : Docker indisponible, cycle PostgreSQL non joué"
+  etape --lourd --si 'docker info' 'Docker indisponible' \
+    migrations "migrations : PostgreSQL" '✔|✘' 'scripts/tester-migration.sh' \
+    -- backend/alembic backend/alembic.ini backend/app/models backend/app/core backend/seeds \
+    backend/pyproject.toml .github/scripts/migrations_postgres.py scripts/tester-migration.sh \
+    @venv
+fi
+
+# --- Dérive du venv : résultat ------------------------------------------------------------
+if [[ -n "$derive" ]]; then
+  if [[ -n "$pid_derive" ]] && kill -0 "$pid_derive" 2> /dev/null; then
+    echo "… dérive du venv : résolution des dernières versions permises (réseau, une fois par jour)"
+  fi
+  [[ -n "$pid_derive" ]] && wait "$pid_derive"
+  if [[ -f "$derive" ]] && grep -qv '^#' "$derive"; then
+    retard=$(grep -cv '^#' "$derive")
+    echo "⚠ venv en retard sur les versions que la CI installerait (backend/pyproject.toml) :"
+    grep -v '^#' "$derive" | head -8 | sed 's/^/    /'
+    ((retard > 8)) && echo "    … et $((retard - 8)) autre(s) : liste complète dans $derive"
+    echo "  Rien n'est installé automatiquement. Mettre à jour, depuis le checkout principal :"
+    echo "  cd $(dirname "$venv_reel") && .venv/bin/pip install -U \\"
+    echo "    --upgrade-strategy eager -e '.[dev]'"
+    avertissements+=("venv en retard de $retard paquet(s) sur la CI")
   fi
 fi
 
@@ -220,5 +352,10 @@ total=$((en_cache + executees))
 if ((echecs)); then
   echo "✘ $echecs étape(s) en échec sur $total ($en_cache en cache)"
   exit 1
+fi
+if ((${#avertissements[@]})); then
+  liste=$(printf '%s ; ' "${avertissements[@]}")
+  echo "⚠ Vert, mais : ${liste% ; } — $total étape(s), dont $en_cache en cache"
+  exit 0
 fi
 echo "✔ Tout est vert : $total étape(s), dont $en_cache en cache"

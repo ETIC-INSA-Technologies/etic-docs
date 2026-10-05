@@ -9,13 +9,13 @@ Lecture seule : **rien n'est écrit dans HubSpot ni dans le dépôt**. La base d
 
 ## 1. Charger les outils (un seul appel)
 
-`ToolSearch` `select:mcp__claude_ai_HubSpot__search_crm_objects,mcp__claude_ai_HubSpot__get_crm_objects,mcp__claude_ai_HubSpot__search_properties` — `chatInsights` est obligatoire dans `search_crm_objects` ; `objectIds`/`objectIdValues` sont des entiers.
+`ToolSearch` `select:mcp__claude_ai_HubSpot__search_crm_objects,mcp__claude_ai_HubSpot__get_crm_objects,mcp__claude_ai_HubSpot__search_properties` — `chatInsights` est obligatoire dans `search_crm_objects`. Identifiants : `get_crm_objects.objectIds` = liste d'**entiers** ; dans `associatedWith`, utiliser `objectIdValues` (entiers) — `objectIds` y est une liste de **chaînes**, dépréciée.
 
 ## 2. Lire la transaction
 
 - Jeton = **les 4 premiers chiffres** (un BC `NNNNn` se cherche par `NNNN`). `search_crm_objects` DEAL, `filterGroups: [{"filters": [{"propertyName": "dealname", "operator": "CONTAINS_TOKEN", "value": "NNNN"}]}]` — même filtre que `HubSpotClient.chercher_transactions`. La réponse mêle la CC **et** ses BC : trier par `type_de_contrat`, puis `dealname.strip().startswith("NNNN")`.
 - `properties` = `PROPRIETES_TRANSACTION` (`backend/app/integrations/hubspot.py`), telles quelles : `hs_object_id, dealname, type_de_contrat, dealstage, pipeline, amount, total_signe_sans_frais, frais_de_gestion, eco_participation, nombre_de_jeh, date_signature, date_de_fin, closedate, createdate, hs_lastmodifieddate`.
-- Associations : `search_crm_objects` CONTACT (puis COMPANY) avec `filterGroups: [{"associatedWith": [{"objectType": "deals", "operator": "EQUAL", "objectIdValues": [<id>]}]}]`, `properties: ["firstname", "lastname"]`. **Le MCP ne rend pas les libellés d'association** : les lire sur la fiche (panneau Associations) ou dans l'audit de la dernière resynchronisation (`nb_contacts_associes`, `nb_intervenants`, `nb_clients`).
+- Associations : `search_crm_objects` CONTACT (puis COMPANY) avec `filterGroups: [{"associatedWith": [{"objectType": "deals", "operator": "EQUAL", "objectIdValues": [<id>]}]}]`, `properties: ["firstname", "lastname"]`. **Le MCP ne rend pas les libellés d'association** : les lire sur la fiche (panneau Associations) ou dans l'audit de la dernière resynchronisation (`nb_contacts_associes`, `nb_intervenants`, `nb_clients` — l'audit ne compte ni signataires ni payeurs).
 - `dealname` en repr (le JSON brut montre les doubles espaces, pas les insécables) :
   `python3 - <<'EOF'` / `print(repr("""<dealname>"""))` / `EOF`.
 
@@ -50,7 +50,7 @@ Les pourcentages de frais par défaut de prod peuvent différer de 15 % et 3 %, 
 | Bloc `dates` : vidé entièrement si fin < signature | `date_signature`, `date_de_fin` | `coherence_json.py` : `_dates` |
 | `json_divergent` : bloc HubSpot corrigé dans l'admin ⇒ levé par une resync | montants, dates, contacts | `coherence_json.py` : `_champs_divergents` |
 | `phasage_incoherent` (seulement s'il y a des phases) : JEH des phases = `nombre_de_jeh` ; `prix_total` vs `total_signe_sans_frais` à `max(1 €, 1 € × nb JEH)` près ; intervenant de phase associé | `nombre_de_jeh`, `total_signe_sans_frais` | `coherence_json.py` : `controles_phasage_en_echec` |
-| Personnes : `signataire` = **client**, `signataire_decideur` = signataire, `intervenant` | libellés d'association | `roles_hubspot.py` : `role_metier_connu` |
+| Personnes (nom interne du libellé → rôle) : `signataire` = **client**, `signataire_decideur` = signataire, `intervenant`, `payeur` (destinataire des factures) ; tout autre libellé est ignoré | libellés d'association | `roles_hubspot.py` : `role_metier_connu` |
 | Titre = nom sans le préfixe (`None` si rien ne suit) ; réécrit à la resync et à l'alignement | `dealname` | `numero_etude.py` : `IdentifiantEtude.titre` |
 
 ## 4. Conclure (format court)

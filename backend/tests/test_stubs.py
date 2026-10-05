@@ -1,11 +1,10 @@
 """Points non livrés — `ARCHITECTURE.md` §1.1.
 
-**État : le socle du Lot 1 ne compte plus aucun stub.** La création d'étude (§15.6), dernier
-endpoint à répondre `501`, est livrée. Ce fichier reste la garantie exécutable de la convention
-pour la suite — le Lot 2 en réintroduira :
+**État : les Lots 1 et 2 sont livrés, aucun service ne porte de stub.** Ce fichier reste la
+garantie exécutable de la convention pour tout point qui ne serait pas livré, Lot 3 compris :
 
 - un stub répond `501 not_implemented`, **jamais** `200` avec une donnée inventée ;
-- il porte un marqueur `TODO(Lot 2|3 — <exigence>, §<section>)` **citant l'exigence** qu'il porte ;
+- il porte un marqueur `TODO(Lot <n> — <exigence>, §<section>)` **citant l'exigence** qu'il porte ;
 - ses `details` citent une section, jamais un code d'exigence, qui finirait affiché.
 
 **L'inventaire n'est pas écrit à la main** : il est dérivé du code par analyse AST. Tout appel à
@@ -23,7 +22,7 @@ from pathlib import Path
 from app.core.errors import not_implemented
 from tests.aides import RACINE_APP, arbre_ast, source
 
-#: Modules de service portant **délibérément** un stub. Vide : le Lot 1 est entièrement livré.
+#: Modules de service portant **délibérément** un stub. Vide : les Lots 1 et 2 sont livrés.
 #: Ajouter un stub sans l'y déclarer, ou livrer un stub sans l'en retirer, fait échouer la suite.
 MODULES_STUB_DECLARES: frozenset[str] = frozenset()
 
@@ -72,7 +71,7 @@ def test_le_marqueur_exige_un_identifiant_d_exigence() -> None:
 
 
 def test_un_stub_repond_501_sans_donnee() -> None:
-    """La forme d'un stub reste celle de §1.1, prête pour le Lot 2."""
+    """La forme d'un stub reste celle de §1.1, prête pour un point non livré."""
     erreur = not_implemented("Fonction à venir.", section="§7.3")
 
     assert erreur.http_status == 501
