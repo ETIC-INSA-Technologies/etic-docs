@@ -670,6 +670,23 @@ describe("en-tête et suppression d'une étude", () => {
     const suppressions = appels.appels.filter((a) => a.methode === "DELETE");
     expect(suppressions).toHaveLength(1);
     expect(suppressions[0].url).not.toContain("confirmation");
+    // Case décochée par défaut : le dossier Drive reste en place.
+    expect(suppressions[0].url).not.toContain("corbeille_drive");
+  });
+
+  it("met le dossier Drive à la corbeille quand l'administrateur le demande", async () => {
+    const { appels } = simulerEtude();
+    const { router } = rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const modale = await demanderSuppression();
+    const caseDrive = modale.getByRole("checkbox", { name: /dossier Drive/ });
+    expect((caseDrive as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(caseDrive);
+    fireEvent.click(modale.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/etudes"));
+    const suppression = appels.appels.find((a) => a.methode === "DELETE");
+    expect(suppression?.url).toContain("corbeille_drive=true");
   });
 
   it("annule sans rien envoyer", async () => {

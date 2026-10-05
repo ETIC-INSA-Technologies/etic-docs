@@ -24,7 +24,8 @@ function documentsAConfirmer(erreur: unknown): number | null {
 /**
  * Suppression de l'étude d'ETIC Docs, en deux temps comme dans ETIC Members : une première
  * demande, puis, si l'étude référence des documents, la question reformulée avec leur
- * nombre et « Supprimer quand même ».
+ * nombre et « Supprimer quand même ». L'administrateur choisit si le dossier Drive de
+ * l'étude part à la corbeille avec elle.
  */
 export function SuppressionEtude({ etude }: { etude: Etude }) {
   const [ouverte, setOuverte] = useState(false);
@@ -45,12 +46,17 @@ function ModaleSuppression({ etude, onFermer }: { etude: Etude; onFermer: () => 
   // Gardé hors de la mutation : la relance remet son erreur à zéro, la question ne doit
   // pas revenir à sa première forme pendant qu'elle part.
   const [documents, setDocuments] = useState<number | null>(null);
+  // Décochée par défaut : jeter des fichiers est un choix explicite, jamais une valeur reçue.
+  const [corbeilleDrive, setCorbeilleDrive] = useState(false);
 
   function confirmer() {
-    suppression.mutate(documents !== null, {
-      onSuccess: () => naviguer("/etudes", { replace: true }),
-      onError: (erreur) => setDocuments((courant) => documentsAConfirmer(erreur) ?? courant),
-    });
+    suppression.mutate(
+      { confirmation: documents !== null, corbeilleDrive },
+      {
+        onSuccess: () => naviguer("/etudes", { replace: true }),
+        onError: (erreur) => setDocuments((courant) => documentsAConfirmer(erreur) ?? courant),
+      },
+    );
   }
 
   return (
@@ -60,8 +66,10 @@ function ModaleSuppression({ etude, onFermer }: { etude: Etude; onFermer: () => 
         documents !== null ? (
           <>
             L'étude {nomEtude(etude)} référence{" "}
-            {documents === 1 ? "1 document" : `${documents} documents`}. Leurs fichiers restent
-            sur le Drive, mais ETIC Docs ne les suivra plus.
+            {documents === 1 ? "1 document" : `${documents} documents`}.{" "}
+            {corbeilleDrive
+              ? "Leurs fichiers partiront à la corbeille du Drive avec le dossier de l'étude."
+              : "Leurs fichiers restent sur le Drive, mais ETIC Docs ne les suivra plus."}
           </>
         ) : (
           <>
@@ -71,10 +79,25 @@ function ModaleSuppression({ etude, onFermer }: { etude: Etude; onFermer: () => 
         )
       }
       details={
-        <p className="text-muted">
-          Son JSON, ses analyses de phasage et ses incohérences sont supprimés. La transaction
-          HubSpot n'est pas modifiée : l'étude pourra être recréée depuis sa carte.
-        </p>
+        <>
+          <p className="text-muted">
+            Son JSON, ses analyses de phasage et ses incohérences sont supprimés. La transaction
+            HubSpot n'est pas modifiée : l'étude pourra être recréée depuis sa carte.
+          </p>
+          <label className="flex items-start gap-2 select-none">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={corbeilleDrive}
+              disabled={suppression.isPending}
+              onChange={(e) => setCorbeilleDrive(e.target.checked)}
+            />
+            <span>
+              Mettre aussi à la corbeille le dossier Drive de l'étude et tous ses fichiers
+              <span className="block text-muted">Récupérable depuis la corbeille du Drive pendant 30 jours.</span>
+            </span>
+          </label>
+        </>
       }
       libelleConfirmer={documents !== null ? "Supprimer quand même" : "Supprimer"}
       erreur={documentsAConfirmer(suppression.error) === null ? suppression.error : null}

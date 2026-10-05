@@ -771,10 +771,11 @@ export interface paths {
          * Supprime une étude
          * @description Supprime l'étude d'ETIC Docs : son JSON, ses analyses, ses incohérences.
          *
-         *     HubSpot et le Drive ne sont pas touchés. Une convention cadre qui encadre encore des bons
-         *     de commande est refusée (`409`). Une étude qui référence des documents répond `422` sur
-         *     `confirmation` (type `confirmation_requise`, `details.documents`) tant que
-         *     `confirmation=true` n'est pas passé.
+         *     HubSpot n'est pas touché ; le dossier Drive de l'étude n'est mis à la corbeille qu'avec
+         *     `corbeille_drive=true` (Drive indisponible : `502`, rien n'est supprimé). Une convention
+         *     cadre qui encadre encore des bons de commande est refusée (`409`). Une étude qui référence
+         *     des documents répond `422` sur `confirmation` (type `confirmation_requise`,
+         *     `details.documents`) tant que `confirmation=true` n'est pas passé.
          */
         delete: operations["supprimer_etude_api_v1_etudes__etude_id__delete"];
         options?: never;
@@ -6640,6 +6641,8 @@ export interface operations {
             query?: {
                 /** @description Supprime aussi les références de ses documents. */
                 confirmation?: boolean;
+                /** @description Met aussi le dossier Drive de l'étude à la corbeille. */
+                corbeille_drive?: boolean;
             };
             header?: never;
             path: {

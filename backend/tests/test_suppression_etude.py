@@ -1,8 +1,9 @@
-"""Suppression d'une étude d'ETIC Docs — cahier §5.1.1 (décision du 2026-10-05).
+"""Suppression d'une étude d'ETIC Docs — cahier §5.1.1 (décisions des 2026-10-05 et -06).
 
-Trois propriétés : la suppression emporte ce que la base rattache à l'étude, mais ni le journal
+Quatre propriétés : la suppression emporte ce que la base rattache à l'étude, mais ni le journal
 d'audit ni les autres études ; une convention cadre qui encadre des BC est refusée sans recours ;
-des documents référencés exigent une confirmation, comme dans ETIC Members.
+des documents référencés exigent une confirmation, comme dans ETIC Members ; le dossier Drive
+n'est mis à la corbeille que sur demande, et jamais avant qu'un refus ait pu tomber.
 """
 
 from __future__ import annotations
@@ -13,12 +14,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import TYPE_CONFIRMATION_REQUISE
+from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.services import audit
-from tests import PORTAIL_HUBSPOT
+from tests import PORTAIL_HUBSPOT, VARIABLES
 from tests.aides import erreur, evenements_audit
+from tests.faux_drive import FauxServiceDrive, erreur_http
 
 RACINE = "/api/v1/etudes"
+RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
+#: Racine du client explicite de la fixture `client_drive`.
+RACINE_CLIENT = "RACINE"
+
+
+def _dossier_etude(drive: FauxServiceDrive, nom: str) -> str:
+    return drive.dossier(drive.dossier(RACINE_DRIVE, SOUS_DOSSIER_ETUDES), nom)
 
 
 def _compter(db: Session, modele: type) -> int:
@@ -137,3 +147,141 @@ def test_lien_hubspot_vers_la_fiche_transaction(client, entetes_manage, make_etu
     assert corps["lien_hubspot"] == (
         f"https://app.hubspot.com/contacts/{PORTAIL_HUBSPOT}/record/0-3/123456"
     )
+
+
+# --- Dossier Drive -------------------------------------------------------------------------
+
+
+def _details_audit(db: Session) -> dict:
+    (evenement,) = evenements_audit(db, action=audit.ACTION_ETUDE_SUPPRESSION)
+    return evenement.details
+
+
+def test_sans_demande_le_drive_n_est_pas_appele(
+    client, entetes_manage, db: Session, make_etude, drive_simule: FauxServiceDrive
+) -> None:
+    etude = make_etude(numero="3732")
+    _dossier_etude(drive_simule, "3732 - CE")
+
+    assert client.delete(f"{RACINE}/{etude.id}", headers=entetes_manage).status_code == 204
+
+    assert drive_simule.appels == []
+    assert _details_audit(db)["dossier_drive"] is None
+
+
+def test_dossier_drive_mis_a_la_corbeille_sur_demande(
+    client, entetes_manage, db: Session, make_etude, drive_simule: FauxServiceDrive
+) -> None:
+    etude = make_etude(numero="3732")
+    dossier = _dossier_etude(drive_simule, "3732 - CE")
+    convention = drive_simule.ajouter_fichier("Convention.pdf", parents=(dossier,))
+    intervenant = drive_simule.dossier(drive_simule.dossier(dossier, "Intervenants"), "Ada L")
+    autre = drive_simule.ajouter_fichier(
+        "Autre.pdf", parents=(_dossier_etude(drive_simule, "3733 - CE"),)
+    )
+
+    reponse = client.delete(
+        f"{RACINE}/{etude.id}", headers=entetes_manage, params={"corbeille_drive": "true"}
+    )
+
+    assert reponse.status_code == 204, reponse.text
+    # Le dossier emporte son contenu, sous-dossiers d'intervenants compris — et rien d'autre.
+    assert {dossier, intervenant} <= drive_simule.dossiers_corbeille.keys()
+    assert drive_simule._fichier(convention)["trashed"] is True
+    assert drive_simule._fichier(autre)["trashed"] is False
+    assert _details_audit(db)["dossier_drive"] == "corbeille"
+    assert _compter(db, Etude) == 0
+
+
+def test_etude_sans_dossier_drive_supprimee_quand_meme(
+    client, entetes_manage, db: Session, make_etude, drive_simule: FauxServiceDrive
+) -> None:
+    etude = make_etude(numero="3732")
+
+    reponse = client.delete(
+        f"{RACINE}/{etude.id}", headers=entetes_manage, params={"corbeille_drive": "true"}
+    )
+
+    assert reponse.status_code == 204, reponse.text
+    assert drive_simule.dossiers_corbeille == {}
+    # Ni `Etudes` ni le dossier de l'étude ne sont créés pour être aussitôt jetés.
+    assert drive_simule.parametres("create") == []
+    assert _details_audit(db)["dossier_drive"] == "absent"
+
+
+def test_drive_indisponible_rien_n_est_supprime(
+    client, entetes_manage, db: Session, make_etude, drive_simule: FauxServiceDrive
+) -> None:
+    etude = make_etude(numero="3732")
+    drive_simule.erreur = erreur_http(500)
+
+    reponse = client.delete(
+        f"{RACINE}/{etude.id}", headers=entetes_manage, params={"corbeille_drive": "true"}
+    )
+
+    assert reponse.status_code == 502
+    assert _compter(db, Etude) == 1
+    assert evenements_audit(db, action=audit.ACTION_ETUDE_SUPPRESSION) == []
+
+
+def test_un_refus_tombe_avant_toute_corbeille(
+    client, entetes_manage, db: Session, make_document, drive_simule: FauxServiceDrive
+) -> None:
+    document = make_document()
+
+    reponse = client.delete(
+        f"{RACINE}/{document.etude_id}",
+        headers=entetes_manage,
+        params={"corbeille_drive": "true"},
+    )
+
+    assert reponse.status_code == 422
+    assert drive_simule.appels == []
+
+
+async def test_un_dossier_mis_a_la_corbeille_quitte_le_cache(
+    client_drive: DriveClient, drive_simule: FauxServiceDrive
+) -> None:
+    """Une étude recréée sous le même identifiant ne déposera pas dans le dossier jeté."""
+    ancien = await client_drive.dossier_etude("3732", "CE")
+
+    assert await client_drive.corbeille_dossier_etude("3732", "CE") == ancien
+    assert await client_drive.dossier_etude("3732", "CE") != ancien
+    assert await client_drive.corbeille_dossier_etude("0421", "CE") is None
+
+
+async def test_le_cache_perime_ne_designe_pas_le_dossier_a_jeter(
+    client_drive: DriveClient, drive_simule: FauxServiceDrive
+) -> None:
+    """Un dossier renommé par un autre worker reste en cache sous son ancien nom : la corbeille
+    relit le Drive, et ne jette pas le dossier d'une autre étude."""
+    dossier = await client_drive.dossier_etude("3732", "CE")
+    etudes = drive_simule.dossier(RACINE_CLIENT, SOUS_DOSSIER_ETUDES)
+    del drive_simule.dossiers[(etudes, "3732 - CE")]
+    drive_simule.dossiers[(etudes, "3733 - CE")] = dossier
+
+    assert await client_drive.corbeille_dossier_etude("3732", "CE") is None
+    assert dossier not in drive_simule.dossiers_corbeille
+
+
+def test_un_bon_de_commande_cree_pendant_la_corbeille_est_refuse(
+    client, entetes_manage, db: Session, make_etude, monkeypatch
+) -> None:
+    """Les refus sont rejoués avant d'écrire : un BC apparu pendant l'appel Drive donne un 409,
+    pas l'erreur de contrainte de la base."""
+    cc = make_etude(numero="4117", type_contrat="CC")
+    cc_id = cc.id
+
+    async def _corbeille(self, numero: str, type_contrat: str) -> str:
+        make_etude(numero="41171", type_contrat="BC", convention_cadre=cc)
+        return "dossier-4117"
+
+    monkeypatch.setattr(DriveClient, "corbeille_dossier_etude", _corbeille)
+
+    reponse = client.delete(
+        f"{RACINE}/{cc_id}", headers=entetes_manage, params={"corbeille_drive": "true"}
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["bons_de_commande"] == ["41171"]
+    assert _compter(db, Etude) == 2

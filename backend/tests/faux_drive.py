@@ -54,6 +54,9 @@ class FauxServiceDrive:
 
     def __init__(self) -> None:
         self.dossiers: dict[tuple[str, str], str] = {}
+        #: Dossiers à la corbeille : identifiant → `(parent, nom)`. Toujours lisibles par
+        #: `files().get` (`trashed: true`), plus jamais trouvés par leur nom.
+        self.dossiers_corbeille: dict[str, tuple[str, str]] = {}
         self.fichiers: list[dict[str, Any]] = []
         #: Contenu des fichiers, par identifiant — `files().get_media` le ressert.
         self.contenus: dict[str, bytes] = {}
@@ -90,6 +93,25 @@ class FauxServiceDrive:
     def _fichier(self, identifiant: str) -> dict[str, Any] | None:
         """Le fichier de cet identifiant, **modifiable en place**, ou `None` s'il est inconnu."""
         return next((f for f in self.fichiers if f["id"] == identifiant), None)
+
+    def _dossier(self, identifiant: str) -> tuple[str, str] | None:
+        """`(parent, nom)` du dossier vivant de cet identifiant, ou `None`."""
+        return next((cle for cle, valeur in self.dossiers.items() if valeur == identifiant), None)
+
+    def _jeter_dossier(self, identifiant: str) -> None:
+        """Corbeille d'un dossier **et de tout ce qu'il contient**, comme sur un Drive partagé :
+        il n'est plus trouvé par son nom (`trashed = false`), ses fichiers non plus."""
+        cle = self._dossier(identifiant)
+        if cle is None:
+            return
+        del self.dossiers[cle]
+        self.dossiers_corbeille[identifiant] = cle
+        for fichier in self.fichiers:
+            if identifiant in fichier.get("parents", ()):
+                fichier["trashed"] = True
+        for (parent, _nom), enfant in list(self.dossiers.items()):
+            if parent == identifiant:
+                self._jeter_dossier(enfant)
 
     # -- Préparation par les tests ----------------------------------------------------------
 
@@ -223,10 +245,20 @@ class _FauxFichiers:
         for fichier in self._service.fichiers:
             if fichier["id"] == identifiant:
                 return _Requete(self._service, {"trashed": False, **fichier})
-        for (parent, nom), valeur in self._service.dossiers.items():
-            if valeur == identifiant:
-                dossier = {"id": valeur, "name": nom, "mimeType": MIME_DOSSIER, "parents": [parent]}
-                return _Requete(self._service, {**dossier, "trashed": False})
+        identifiant = str(identifiant)
+        cle = self._service._dossier(identifiant)
+        jete = cle is None and identifiant in self._service.dossiers_corbeille
+        if jete:
+            cle = self._service.dossiers_corbeille[identifiant]
+        if cle is not None:
+            parent, nom = cle
+            dossier = {
+                "id": identifiant,
+                "name": nom,
+                "mimeType": MIME_DOSSIER,
+                "parents": [parent],
+            }
+            return _Requete(self._service, {**dossier, "trashed": jete})
         return _Requete(self._service, None, erreur=erreur_http(404))
 
     def create(self, **kw: Any) -> _Requete:
@@ -302,8 +334,9 @@ class _FauxFichiers:
         return _Requete(self._service, contenu)
 
     def update(self, **kw: Any) -> _Requete:
-        """Deux usages du client : renommer un dossier (§5.1.1) et mettre un fichier à la
-        corbeille (`trashed`, GEN-06 et la compensation de NFR-06).
+        """Trois usages du client : renommer un dossier (§5.1.1), mettre un fichier à la
+        corbeille (`trashed`, GEN-06 et la compensation de NFR-06), et y mettre le dossier d'une
+        étude supprimée, avec son contenu.
 
         `404` sur une corbeille visant un fichier inconnu : c'est ce cas que le client tolère,
         et il ne le tolérerait pour rien si la simulation le rendait impossible.
@@ -311,19 +344,22 @@ class _FauxFichiers:
         self._service.appels.append(("update", kw))
         identifiant = str(kw.get("fileId"))
         corps = dict(kw.get("body") or {})
+        dossier = self._service._dossier(identifiant)
 
         if "trashed" in corps:
             fichier = self._service._fichier(identifiant)
-            if fichier is None:
+            if fichier is not None:
+                fichier["trashed"] = bool(corps["trashed"])
+            elif dossier is not None:
+                self._service._jeter_dossier(identifiant)
+            else:
                 return _Requete(self._service, None, erreur=erreur_http(404))
-            fichier["trashed"] = bool(corps["trashed"])
-            return _Requete(self._service, {"id": identifiant, "trashed": fichier["trashed"]})
+            return _Requete(self._service, {"id": identifiant, "trashed": bool(corps["trashed"])})
 
         nom = str(corps.get("name"))
-        for (parent, ancien), valeur in list(self._service.dossiers.items()):
-            if valeur == identifiant:
-                del self._service.dossiers[(parent, ancien)]
-                self._service.dossiers[(parent, nom)] = valeur
+        if dossier is not None:
+            del self._service.dossiers[dossier]
+            self._service.dossiers[(dossier[0], nom)] = identifiant
         return _Requete(self._service, {"id": identifiant, "name": nom})
 
 

@@ -438,10 +438,10 @@ class DriveClient(ClientGoogle):
         ancien_nom = nom_dossier_etude(ancien_numero, ancien_type)
         nouveau_nom = nom_dossier_etude(nouveau_numero, nouveau_type)
         async with self._verrou:
-            parent = await self._dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
-            dossier_id = await self._chercher_dossier(parent, ancien_nom)
-            if dossier_id is None:
+            trouve = await self._chercher_dossier_etude(ancien_nom)
+            if trouve is None:
                 return None
+            parent, dossier_id = trouve
             if await self._chercher_dossier(parent, nouveau_nom) is not None:
                 logger.warning(
                     "dossier d'étude non renommé : le nouveau nom existe déjà",
@@ -467,6 +467,26 @@ class DriveClient(ClientGoogle):
             await self._appeler(_renommer, http_error, f"renommer dossier {ancien_nom}")
             del self._cache_dossiers[(parent, ancien_nom)]
             self._cache_dossiers[(parent, nouveau_nom)] = dossier_id
+            return dossier_id
+
+    async def corbeille_dossier_etude(self, numero: str, type_contrat: str) -> str | None:
+        """Met à la corbeille le dossier d'une étude supprimée, à la demande de l'administrateur.
+
+        Le dossier emporte tout ce qu'il contient : documents, PDF exportés, sous-dossiers
+        `Intervenants/…`. Rend son identifiant, ou `None` s'il n'existait pas (aucun dépôt) — ce
+        n'est pas une erreur. Le dossier est cherché **sur le Drive, pas dans le cache** (une
+        entrée périmée ferait jeter un autre dossier), **jamais créé**, et quitte le cache : une
+        étude recréée sous le même identifiant aura un dossier neuf, du moins dans ce processus
+        (voir `_dossier` pour les autres workers).
+        """
+        nom = nom_dossier_etude(numero, type_contrat)
+        async with self._verrou:
+            trouve = await self._chercher_dossier_etude(nom, relire=True)
+            if trouve is None:
+                return None
+            parent, dossier_id = trouve
+            await self.supprimer(dossier_id)
+            self._cache_dossiers.pop((parent, nom), None)
             return dossier_id
 
     async def dossier_templates(self) -> str:
@@ -614,9 +634,10 @@ class DriveClient(ClientGoogle):
         disparaît des listages (`lister` filtre `trashed = false`) et de l'explorateur : c'est bien
         « supprimé du Drive » du point de vue de l'utilisateur, en restant récupérable 30 jours.
 
-        Deux appelants, tous deux au Lot 2 : GEN-06, qui remplace un brouillon régénéré et supprime
-        l'ancien fichier ; et la **compensation** de NFR-06 — un échec après la copie d'un template
-        ne doit pas laisser de fichier orphelin. Ce second usage explique l'idempotence : un
+        Trois appelants : GEN-06, qui remplace un brouillon régénéré et supprime l'ancien
+        fichier ; `corbeille_dossier_etude`, à la suppression d'une étude ; et la
+        **compensation** de NFR-06 — un échec après la copie d'un template ne doit pas laisser
+        de fichier orphelin. Ce dernier usage explique l'idempotence : un
         `404` signifie que le fichier n'est plus là, donc que le but est atteint. Le faire échouer
         masquerait l'erreur d'origine, celle qu'on est en train de compenser.
         """
@@ -756,11 +777,12 @@ class DriveClient(ClientGoogle):
 
         **Deux limites assumées**, l'une et l'autre sans conséquence sur l'intégrité des données :
 
-        - le cache n'est **pas invalidé** : un dossier mis à la corbeille reste mémorisé jusqu'au
-          redémarrage du processus, et les téléversements suivants atterriraient dans un dossier
-          supprimé. Mettre à la corbeille un dossier d'étude est un acte d'administration
-          exceptionnel — l'invalider automatiquement supposerait de re-vérifier son existence à
-          chaque import, c'est-à-dire de payer un appel Drive par document (§14.3) ;
+        - le cache n'est **pas revérifié** : un dossier mis à la corbeille hors de ce processus
+          (à la main, ou par la suppression d'une étude traitée par un autre worker) reste
+          mémorisé jusqu'au redémarrage, et les téléversements suivants atterriraient dans un
+          dossier supprimé. `corbeille_dossier_etude` retire l'entrée du cache de son propre
+          processus ; revérifier l'existence à chaque import coûterait un appel Drive par
+          document (§14.3) pour un acte d'administration exceptionnel ;
         - le verrou est un `asyncio.Lock` **d'instance**, partagé par tout le processus via
           `client_drive_partage()`. Ce qu'il **garantit** : dans un worker, deux imports
           simultanés sur une étude dont le dossier n'existe pas encore n'en créent qu'un — le
@@ -795,10 +817,28 @@ class DriveClient(ClientGoogle):
         self._cache_dossiers[(parent_id, nom)] = identifiant
         return identifiant
 
-    async def _chercher_dossier(self, parent_id: str, nom: str) -> str | None:
-        """Sous-dossier existant par son nom, ou `None` — **ne crée rien**. Mémorisé s'il existe."""
+    async def _chercher_dossier_etude(
+        self, nom: str, *, relire: bool = False
+    ) -> tuple[str, str] | None:
+        """`(dossier Etudes, dossier de l'étude)` existants, ou `None` — **ne crée rien**, pas
+        même `Etudes` : renommer ou jeter le dossier d'une étude sans dépôt n'a rien à faire.
+        `relire` ignore le cache pour le dossier de l'étude (voir `_chercher_dossier`)."""
+        parent = await self._chercher_dossier(self._racine_id, SOUS_DOSSIER_ETUDES)
+        if parent is None:
+            return None
+        dossier_id = await self._chercher_dossier(parent, nom, relire=relire)
+        return None if dossier_id is None else (parent, dossier_id)
+
+    async def _chercher_dossier(
+        self, parent_id: str, nom: str, *, relire: bool = False
+    ) -> str | None:
+        """Sous-dossier existant par son nom, ou `None` — **ne crée rien**. Mémorisé s'il existe.
+
+        `relire` interroge le Drive même si le nom est en cache : avant un geste destructeur,
+        une entrée périmée (dossier renommé par un autre worker) désignerait un autre dossier.
+        """
         cle = (parent_id, nom)
-        if cle in self._cache_dossiers:
+        if not relire and cle in self._cache_dossiers:
             return self._cache_dossiers[cle]
 
         _, http_error = _charger_google()

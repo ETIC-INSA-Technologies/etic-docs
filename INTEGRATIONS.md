@@ -507,10 +507,12 @@ Drive.
 | `files.get_media` | **Relire le PDF d'un phasage déjà déposé** pour le renvoyer au fournisseur d'IA avec un contexte complémentaire (PHA-05) | Rendu **en un bloc**, contrairement au téléversement : une API d'IA reçoit le document encodé dans le corps de sa requête, et la taille est déjà bornée au dépôt (20 Mio) |
 | `files.copy` | **Copier le template** dans le dossier de l'étude ou de l'intervenant — premier geste de la génération (GEN-03) | Copie **côté serveur** : le contenu ne passe ni par le backend ni par PostgreSQL. La copie garde le `mimeType` de sa source, qui désigne ensuite l'API de remplissage |
 | `files.export` | **Exporter un document en PDF** (GEN-05, « à la demande ») | Rend des octets, que le client reverse aussitôt en fichier dans le même dossier : Drive n'écrit pas un export dans le Drive. Plafond **imposé par l'API : 10 Mio**. Un fichier non natif Google (PDF importé) répond `403 fileNotExportable` |
-| `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) ; **mettre un fichier à la corbeille** (`trashed`) | Corbeille et non `files.delete` : voir §3.2 |
+| `files.update` | Renommer le dossier d'une étude alignée sur sa transaction (§1.5) ; **mettre un fichier ou le dossier d'une étude supprimée à la corbeille** (`trashed`) | Corbeille et non `files.delete` : voir §3.2 |
 
-**Pas de `files.delete`.** Un brouillon régénéré (GEN-06) et la compensation d'une génération
-interrompue (NFR-06) mettent le fichier à la **corbeille** (`files.update trashed=true`).
+**Pas de `files.delete`.** Un brouillon régénéré (GEN-06), la compensation d'une génération
+interrompue (NFR-06) et la suppression d'une étude, quand l'administrateur le demande
+(`DriveClient.corbeille_dossier_etude`, tout le dossier de l'étude), mettent à la **corbeille**
+(`files.update trashed=true`).
 `files.delete` — suppression définitive — exige le rôle *organizer* sur le Drive partagé, que le
 compte de service n'a délibérément pas (§3.2) ; et une compensation irréversible serait un mauvais
 échange. Un fichier à la corbeille sort des listages (`trashed = false`) et reste récupérable

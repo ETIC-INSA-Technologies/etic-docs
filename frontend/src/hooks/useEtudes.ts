@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import type { ApiError } from "../api/client";
 import {
   type EditionEtudeJson,
+  type OptionsSuppressionEtude,
   creerEtude,
   enregistrerEtudeJson,
   getEtude,
@@ -157,14 +158,14 @@ export function useResynchroniserEtude(id: string) {
 }
 
 /**
- * Suppression de l'étude ; l'argument est la confirmation (documents référencés). Ce que la
+ * Suppression de l'étude (documents référencés confirmés, dossier Drive à la corbeille). Ce que la
  * page de l'étude observe encore — fiche, JSON, incohérences — quitte le cache sans être relu
  * (une étude supprimée répondrait 404, et la page se ferme) ; les listes sont relues.
  */
 export function useSupprimerEtude(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<null, ApiError, boolean>({
-    mutationFn: (confirmation) => supprimerEtude(id, confirmation),
+  return useMutation<null, ApiError, OptionsSuppressionEtude>({
+    mutationFn: (options) => supprimerEtude(id, options),
     onSuccess: () => {
       for (const queryKey of [clesEtudes.detail(id), clesEtudes.json(id), clesIncoherences.tout()])
         queryClient.removeQueries({ queryKey });

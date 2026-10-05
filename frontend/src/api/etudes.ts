@@ -56,18 +56,29 @@ export function getEtude(id: string, signal?: AbortSignal) {
   return api.get<Etude>(`/api/v1/etudes/${encodeURIComponent(id)}`, { signal });
 }
 
+/** Options d'une suppression d'étude. */
+export interface OptionsSuppressionEtude {
+  /** Retire aussi les références de ses documents (réponse à la seconde question). */
+  confirmation: boolean;
+  /** Met aussi le dossier Drive de l'étude à la corbeille. */
+  corbeilleDrive: boolean;
+}
+
 /**
- * Suppression de l'étude d'ETIC Docs — ni HubSpot ni le Drive ne sont touchés.
+ * Suppression de l'étude d'ETIC Docs — HubSpot n'est pas touché ; son dossier Drive part
+ * à la corbeille avec `corbeilleDrive`, et reste en place sinon.
  *
  * Une étude qui référence des documents répond d'abord `422` sur `confirmation`
  * (type `confirmation_requise`, `details.documents`) : la même demande, rejouée avec
  * `confirmation`, les retire avec elle. Une convention cadre qui encadre encore des
  * bons de commande est refusée, confirmation ou non.
  */
-export function supprimerEtude(id: string, confirmation: boolean) {
-  return api.delete<null>(
-    `/api/v1/etudes/${encodeURIComponent(id)}${queryString({ confirmation: confirmation || undefined })}`,
-  );
+export function supprimerEtude(id: string, { confirmation, corbeilleDrive }: OptionsSuppressionEtude) {
+  const params = {
+    confirmation: confirmation || undefined,
+    corbeille_drive: corbeilleDrive || undefined,
+  };
+  return api.delete<null>(`/api/v1/etudes/${encodeURIComponent(id)}${queryString(params)}`);
 }
 
 /** Une édition du JSON : la saisie et la version sur laquelle elle a été faite — toujours

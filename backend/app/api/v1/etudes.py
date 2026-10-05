@@ -174,7 +174,7 @@ async def creer_etude(
 
 
 @router.delete("/{etude_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Supprime une étude")
-def supprimer_etude(
+async def supprimer_etude(
     db: SessionDb,
     principal: Gestion,
     request: Request,
@@ -182,18 +182,23 @@ def supprimer_etude(
     confirmation: Annotated[
         bool, Query(description="Supprime aussi les références de ses documents.")
     ] = False,
+    corbeille_drive: Annotated[
+        bool, Query(description="Met aussi le dossier Drive de l'étude à la corbeille.")
+    ] = False,
 ) -> None:
     """Supprime l'étude d'ETIC Docs : son JSON, ses analyses, ses incohérences.
 
-    HubSpot et le Drive ne sont pas touchés. Une convention cadre qui encadre encore des bons
-    de commande est refusée (`409`). Une étude qui référence des documents répond `422` sur
-    `confirmation` (type `confirmation_requise`, `details.documents`) tant que
-    `confirmation=true` n'est pas passé.
+    HubSpot n'est pas touché ; le dossier Drive de l'étude n'est mis à la corbeille qu'avec
+    `corbeille_drive=true` (Drive indisponible : `502`, rien n'est supprimé). Une convention
+    cadre qui encadre encore des bons de commande est refusée (`409`). Une étude qui référence
+    des documents répond `422` sur `confirmation` (type `confirmation_requise`,
+    `details.documents`) tant que `confirmation=true` n'est pas passé.
     """
-    suppression_etude.supprimer(
+    await suppression_etude.supprimer(
         db,
         etude_id=etude_id,
         confirmation=confirmation,
+        corbeille_drive=corbeille_drive,
         principal=principal,
         request=request,
     )
