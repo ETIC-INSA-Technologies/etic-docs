@@ -99,8 +99,8 @@ class JetonUsageUnique:
             .execution_options(synchronize_session=False)
         )
 
-    def emettre(self, **colonnes: Any) -> tuple[str, datetime]:
-        """Crée la ligne de `colonnes` ; rend le jeton qui la désigne et son échéance.
+    def emettre(self, **colonnes: Any) -> str:
+        """Crée la ligne de `colonnes` ; rend le jeton qui la désigne.
 
         L'appelant est responsable d'avoir vérifié la signature et la permission : ce module ne
         fait qu'enregistrer ce qu'on lui donne. La ligne est validée **dans sa propre
@@ -113,7 +113,7 @@ class JetonUsageUnique:
         with SessionLocal.begin() as db:
             self.purger(db, quand)
             db.add(self.modele(nonce_hash=empreinte_sha256(jeton), expire_at=expire_at, **colonnes))
-        return jeton, expire_at
+        return jeton
 
     def reclamer(
         self,

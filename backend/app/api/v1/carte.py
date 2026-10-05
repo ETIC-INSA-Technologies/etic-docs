@@ -572,10 +572,10 @@ async def lien_depot(
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
-    jeton, expire_le = await run_in_threadpool(
+    jeton = await run_in_threadpool(
         depot_phasage.emettre_jeton, etude_id=etude.id, membre_id=principal.membre_id
     )
-    return LienDepotOut(url=depot_phasage.url_depot(jeton), expire_le=expire_le)
+    return LienDepotOut(url=depot_phasage.url_depot(jeton))
 
 
 @router.post("/phasage/reverifier", summary="Revérifie l'analyse sans appeler l'IA (PHA-05)")

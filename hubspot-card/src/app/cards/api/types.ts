@@ -648,9 +648,9 @@ export interface EtatPhasage {
 
 /**
  * Lien de dépôt du phasage (`LienDepotOut`, AUTH-09) : **usage unique**, courte durée. Le PDF
- * ne passe pas par la carte (`hubspot.fetch` plafonne à 1 Mo, §4.5) mais par cette page.
+ * ne passe pas par la carte (`hubspot.fetch` plafonne à 1 Mo, §4.5) mais par cette page, ouverte
+ * dans une fenêtre HubSpot.
  */
 export interface LienDepot {
   url: string;
-  expire_le: string;
 }

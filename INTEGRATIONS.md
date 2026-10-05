@@ -791,6 +791,7 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` — le code les lit, les tests simulent HubSpot : rien ne l'a constaté sur le portail | **Recette du Lot 2** (cahier §13.4) | §1.2, §1.5 |
 | ~~10~~ | ~~Scopes OAuth des API Google Docs et Slides pour la génération (INT-05)~~ — **tranché** : **aucun scope supplémentaire**, `auth/drive` autorise déjà les deux `batchUpdate` ; reste à **activer les API Docs et Slides** dans le projet Google Cloud (paramétrage, pas scope) | Fait (2026-09-26) | §3.2 |
 | 11 | Conditions de traitement des données par Anthropic (risque 14.11) | Avant la mise en service du Lot 2 | §6 |
+| 12 | Page de dépôt dans une fenêtre HubSpot (`openIframeModal`, AUTH-09) : la fenêtre est hébergée sous `https://app.hubspot.com` (seule origine du `frame-ancestors` de `frontend/nginx.conf`) ; le fragment `#jeton=…` parvient à la page ; `permittedUrls.iframe` accepte un chemin (repli : l'origine seule) ; `closeOverlay` déclenche l'`onClose` du panneau du phasage (sinon, après « reprendre de zéro », la barre latérale tait les erreurs). Fenêtre blanche = l'un des deux premiers | Déploiement de la carte, recette du Lot 2 (cahier §13.4, étape 2) | `hubspot-card/README.md` § « `permittedUrls` », `EticDocsCard.tsx` |
 
 ---
 
@@ -811,3 +812,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-05 | §1.5 : HUB-03 amendée le 2026-10-04 — la carte **nomme** les intervenants : `firstname` / `lastname` lus à chaque contexte servi à la carte, sans stockage ni journalisation |
 | 2026-10-04 | §6 (audit du Lot 2) : appel **streamé** (`messages.stream`), échéance globale de 300 s, délai de lecture entre fragments, aucun rejeu d'un délai dépassé ; NFR-10 requalifié en cible mesurée, non en coupure ; `ReponseRejeteeError` porte la consommation d'un appel facturé puis rejeté ; tous les contextes complémentaires sont transmis, dans l'ordre |
 | 2026-10-05 | §6.2, §6.3, §6.4 : catalogue des modèles (`GET /v1/models`) lu avec la clé enregistrée pour proposer le modèle en liste déroulante dans l'admin, filtré sur la réflexion adaptative et la sortie structurée ; seule la clé part |
+| 2026-10-05 | §7 : point 12 ajouté — page de dépôt du phasage ouverte dans une fenêtre HubSpot (`openIframeModal`), quatre comportements à constater sur le portail |

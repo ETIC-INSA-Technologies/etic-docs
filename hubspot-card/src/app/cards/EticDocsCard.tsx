@@ -25,6 +25,7 @@
  */
 
 import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
+import { useCallback } from 'react';
 
 import { AvisDocumentsTronques } from './components/AvisDocumentsTronques.tsx';
 import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
@@ -32,6 +33,7 @@ import { AlerteErreur, EtatErreurCarte } from './components/erreurs.tsx';
 import { EnTeteCarte } from './components/EnTeteCarte.tsx';
 import { EtatLiageRequis } from './components/EtatLiageRequis.tsx';
 import { EtatSansEtude } from './components/EtatSansEtude.tsx';
+import { ID_PANNEAU_PHASAGE } from './components/phasage/AccesPhasage.tsx';
 import type { EmplacementCarte, ProprietesExtension } from './extension.ts';
 import { useCarte } from './hooks/useCarte.ts';
 import { usePhasage } from './hooks/usePhasage.ts';
@@ -43,15 +45,15 @@ import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
  * L'emplacement passé en paramètre de type n'a d'effet qu'à la compilation : il donne à `actions`
  * le contrat exact de la barre latérale (voir `extension.ts`).
  *
- * `actions` est transmis sans être consommé aujourd'hui : le liage passe par un lien vers un
- * onglet et non par `openIframeModal` (voir `EtatLiageRequis.tsx`). Le prop reste au contrat de
- * l'emplacement, que les actions de section des Lots 2 et 3 utiliseront (§7.3, §7.4).
+ * `actions` sert à ouvrir la page de dépôt du phasage dans une fenêtre HubSpot
+ * (`openIframeModal`, AUTH-09). Le liage, lui, passe par un onglet : le SSO n'est pas
+ * embarquable (voir `EtatLiageRequis.tsx`).
  */
 hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
 ));
 
-function CarteEticDocs({ context }: ProprietesExtension) {
+function CarteEticDocs({ context, actions }: ProprietesExtension) {
   // La transaction affichée. `objectTypes` du fichier de configuration garantit que la carte
   // n'est montée que sur une fiche Transaction.
   const hubspotDealId = String(context.crm.objectId);
@@ -92,6 +94,29 @@ function CarteEticDocs({ context }: ProprietesExtension) {
   } = useCarte(hubspotDealId);
 
   /*
+   * AUTH-09 — la page de dépôt s'ouvre dans une fenêtre HubSpot : elle n'a pas de session, son
+   * jeton à usage unique lui suffit, et l'admin l'autorise sous `app.hubspot.com`
+   * (`frontend/nginx.conf`). Le panneau du phasage est refermé d'abord — « reprendre de zéro »
+   * s'y déclenche — plutôt que d'empiler deux fenêtres modales. Sa fermeture rend la main à la
+   * carte, qui relit l'état de l'analyse.
+   */
+  const ouvrirPageDepot = useCallback(
+    (url: string, auRetour: () => void) => {
+      actions.closeOverlay(ID_PANNEAU_PHASAGE);
+      actions.openIframeModal(
+        {
+          uri: url,
+          title: 'Déposer le phasage technique',
+          width: 720,
+          height: 640,
+        },
+        auRetour,
+      );
+    },
+    [actions],
+  );
+
+  /*
    * HUB-07 — l'analyse du phasage a son propre appel, et c'est voulu : la carte ne doit jamais
    * attendre après elle (NFR-10). Il n'est lancé qu'une fois l'étude connue — sans étude, la
    * route répondrait 404, et l'écran de liage (AUTH-05) ne montre rien d'autre que lui-même.
@@ -102,6 +127,7 @@ function CarteEticDocs({ context }: ProprietesExtension) {
     // section « Gestion intervenants » (HUB-03) viennent d'en changer. Un refus pour
     // incohérence fait aussi relire le contexte, pour afficher le bandeau.
     rafraichirContexte,
+    ouvrirPageDepot,
   });
 
   if (statut === 'chargement') {

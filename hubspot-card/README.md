@@ -314,7 +314,6 @@ hubspot-card/
         phasage/
           AccesPhasage.tsx              # HUB-07 — état et accès dans la barre latérale, panneau
           SuiviPhasage.tsx              # HUB-07 — le parcours complet, contenu du panneau
-          LienDepotPhasage.tsx          # page de dépôt ouverte dans un onglet (AUTH-09)
           ManquesPhasage.tsx            # manques traduits en langage métier (PHA-02)
           EcartsPhasage.tsx             # écarts avec HubSpot, côte à côte (PHA-04)
           IssuesAttente.tsx             # les trois issues de l'attente (PHA-05)
@@ -381,7 +380,8 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 
 | Ce que fait la carte | Exemple à consulter | Ce qu'il apporte |
 |---|---|---|
-| **AUTH-05** — liage SSO dans un onglet (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` — **contre-exemple** | L'usage de référence d'`openIframeModal`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe** : c'est le cas du SSO ETIC Members (`frame-ancestors 'none'`, Google, session en `localStorage`). La carte ouvre donc le lien de liage dans un onglet (`Link` externe) et n'utilise pas `openIframeModal`. |
+| **AUTH-05** — liage SSO dans un onglet (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` — **contre-exemple** | L'usage de référence d'`openIframeModal`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe** : c'est le cas du SSO ETIC Members (`frame-ancestors 'none'`, Google, session en `localStorage`). La carte ouvre donc le lien de liage dans un onglet (`Link` externe). |
+| **AUTH-09** — page de dépôt du phasage dans une fenêtre (`EticDocsCard.tsx`) | `display-iframe-modal` | Le cas où `openIframeModal` convient : une page sans session, que l'admin autorise sous `app.hubspot.com` (`frontend/nginx.conf`). Le rappel de fermeture fait relire l'état de l'analyse. |
 | **HUB-01 / HUB-02** — tables de documents (`components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
 | **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
@@ -449,22 +449,22 @@ section restant libre. Les points d'insertion du Lot 3 portent des `TODO(Lot 3 �
 repérables par `grep`.
 
 **Grandes surfaces (CHA-02)** : la carte est une colonne de quelques centaines de pixels. Ce qui
-demande de lire ou de comparer sort donc de la barre latérale, sans jamais quitter HubSpot ni
-passer par une iframe — l'admin et le SSO servent `frame-ancestors 'none'`.
+demande de lire ou de comparer sort donc de la barre latérale, sans jamais quitter HubSpot. Une
+seule surface passe par une iframe, la page de dépôt du phasage : le reste de l'admin et le SSO
+servent `frame-ancestors 'none'`.
 
 | Surface | Où | Pourquoi celle-là |
 |---|---|---|
 | `Panel` `lg`, `variant="modal"` | phasage technique (`components/phasage/AccesPhasage.tsx`) | De la consultation : fichier, manques, écarts côte à côte, aperçu des phases. Le panneau se referme sans rien perdre — l'état vit dans `usePhasage`, au niveau de la carte, et le suivi continue d'interroger le serveur panneau fermé |
 | `Modal` `lg` | création d'un document (`components/generation/ActionGeneration.tsx`), HUB-08 et HUB-09 | Une action que l'on mène jusqu'au bout : choix du type, simulation, manques, rétribution, confirmation. Modale parce qu'elle se termine ou s'annule |
 | `Modal` `md` | frais de gestion (`components/frais/ActionFrais.tsx`) | Deux champs : la largeur n'y ajouterait rien |
+| `openIframeModal` 720 × 640 | dépôt du phasage (`EticDocsCard.tsx`), AUTH-09 | Le PDF dépasse le plafond de 1 Mo de `hubspot.fetch()` : il se dépose sur la page `/phasage/depot` de l'admin, affichée dans la fenêtre. Le panneau du phasage est refermé avant — « reprendre de zéro » s'y déclenche — et la fermeture de la fenêtre fait relire l'état |
 
 La barre latérale garde de chaque parcours ce qui se lit d'un coup d'œil ou s'enchaîne sans
-détour : son état, le bouton qui l'ouvre, et le lien de dépôt émis une seule fois (AUTH-09).
-Trois blocs appartiennent au parcours et non à une surface — le lien de dépôt (AUTH-09), le
-refus d'une action, l'échec d'une lecture : chacun peut naître d'un bouton de l'une ou de
-l'autre (« reprendre de zéro » se déclenche dans le panneau et émet un lien de dépôt). Ils sont
-donc rendus des deux côtés, et la barre latérale masque les siens tant que le panneau est
-ouvert (`onOpen`/`onClose`).
+détour : son état et le bouton qui l'ouvre. Deux blocs appartiennent au parcours et non à une
+surface — le refus d'une action, l'échec d'une lecture : chacun peut naître d'un bouton de l'une
+ou de l'autre. Ils sont donc rendus des deux côtés, et la barre latérale masque les siens tant
+que le panneau est ouvert (`onOpen`/`onClose`).
 
 Deux pièges du prop `overlay` du SDK, vérifiés dans `@hubspot/ui-extensions` : le contenu d'une
 fenêtre est **rendu et transmis à l'hôte même fermé** — il n'est pas différé à l'ouverture, donc
@@ -541,14 +541,16 @@ traitées comme des **préfixes** ; les jokers ne sont pas supportés et `localh
 ```json
 "permittedUrls": {
   "fetch":  ["https://docs.etic-insa.com/api/v1/carte/"],
-  "iframe": [],
+  "iframe": ["https://docs.etic-insa.com/phasage/depot"],
   "img":    []
 }
 ```
 
-`iframe` est vide : la carte n'ouvre aucune iframe. Le liage d'AUTH-05 passe par un onglet du
-navigateur (`Link` externe), que `permittedUrls` ne contrôle pas — le SSO ETIC Members refuse
-d'être embarqué, et `openIframeModal` n'aurait affiché qu'une page vide.
+`iframe` ne nomme que la page de dépôt du phasage (AUTH-09), ouverte par `openIframeModal`.
+L'admin ne l'autorise elle-même que sous `https://app.hubspot.com` (`frontend/nginx.conf`) : si
+le portail change d'hôte HubSpot, les deux bougent ensemble. Le liage d'AUTH-05 passe par un
+onglet du navigateur (`Link` externe), que `permittedUrls` ne contrôle pas — le SSO ETIC Members
+refuse d'être embarqué, et `openIframeModal` n'aurait affiché qu'une page vide.
 
 > Ces URL doivent rester **strictement cohérentes** avec `src/app/cards/config.ts`. Toute
 > modification de l'une impose la modification de l'autre **dans le même commit**.
@@ -656,7 +658,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
 | État du phasage (HUB-07) | `GET /api/v1/carte/phasage?hubspot_deal_id=` | `analyse` (`null` = l'étude n'a jamais reçu de phasage, **pas** une erreur), `phasage_attendu` (faux pour une convention cadre), `depot_possible` ; dans l'analyse : `etat` et `etat_libelle` rédigé, `fichier`, `manques`, `ecarts` (avec `valeurs.etic_docs` / `valeurs.hubspot`), `erreur` (message rédigé), `contextes` — ni modèle ni nombre d'appels à l'IA, réservés à l'admin et aux logs (PHA-07) —, `apercu` **seulement** dans l'état `prete` — et restreint aux blocs que la confirmation écrit (`synthese`, `phases`, `livrables`, `elements_client`, `totaux`) plus le rapprochement `intervenants` : le reste du JSON d'étude ne change pas, et la carte ne le reçoit pas. **Appel distinct du contexte** : l'aperçu projette le JSON d'étude complet côté serveur, travail que toutes les transactions paieraient s'il était embarqué dans l'ouverture de la carte |
-| Lien de dépôt (AUTH-09) | `POST /api/v1/carte/phasage/lien-depot` | `url` et `expire_le` — lien **à usage unique**, ouvert dans un onglet : le PDF d'un phasage dépasse couramment le plafond de 1 Mo de `hubspot.fetch()` (§4.5) |
+| Lien de dépôt (AUTH-09) | `POST /api/v1/carte/phasage/lien-depot` | `url` — lien **à usage unique**, ouvert dans une fenêtre HubSpot (`openIframeModal`) : le PDF d'un phasage dépasse couramment le plafond de 1 Mo de `hubspot.fetch()` (§4.5) |
 | Issues de l'attente (PHA-05) | `POST /api/v1/carte/phasage/{reverifier,completer,abandonner}` | l'**analyse après l'action**, appliquée telle quelle ; `completer` envoie `contexte` (1000 caractères au plus, refus `422` au-delà) |
 | Confirmation (PHA-06) | `POST /api/v1/carte/phasage/appliquer` | l'analyse appliquée ; la carte relit ensuite le contexte, les JEH par intervenant de HUB-03 venant de changer |
 | Aperçu d'une génération (HUB-08, HUB-09) | `POST /api/v1/carte/generation/simulation` | `generation_possible`, `donnees_manquantes` (chacune avec `libelle`, `origine_libelle`, `message` **déjà rédigés** et le chemin `source` de la balise), `regeneration` (`issue`, `confirmation_requise`, `avenant_code`, `message`), `retribution` pour la famille commerciale, `nom_fichier`, `type_libelle`, `famille_libelle` ; `sources_indisponibles` va au `logger`, ce sont des codes machine. **Écriture** : elle resynchronise (MET-10), donc un `read` reçoit 403 |

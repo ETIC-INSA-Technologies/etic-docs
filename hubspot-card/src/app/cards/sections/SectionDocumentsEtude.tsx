@@ -87,10 +87,7 @@ export function SectionDocumentsEtude({
    * (`signataire_decideur`, INT-06, après synchronisation MET-10).
    */
   const depotPhasage =
-    phasage.affichable &&
-    peutEcrire &&
-    phasage.depotPossible &&
-    phasage.lienDepot === null ? (
+    phasage.affichable && peutEcrire && phasage.depotPossible ? (
       <LoadingButton
         variant="secondary"
         size="sm"

@@ -110,8 +110,7 @@ def emettre_jeton(hubspot_user_id: str, email_hubspot: str | None = None) -> str
     email = (email_hubspot or "").strip() or None
     if email is not None and len(email) > LONGUEUR_MAX_EMAIL:
         email = None
-    jeton, _ = JETONS.emettre(hubspot_user_id=hubspot_user_id, email_hubspot=email)
-    return jeton
+    return JETONS.emettre(hubspot_user_id=hubspot_user_id, email_hubspot=email)
 
 
 def consommer_jeton(jeton: str) -> int:

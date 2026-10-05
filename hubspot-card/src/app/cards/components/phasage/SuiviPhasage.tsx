@@ -8,10 +8,10 @@
  *
  * **Ce bloc suppose une analyse.** Le titre, l'état, le premier chargement et l'absence
  * d'analyse appartiennent à `AccesPhasage`, qui ne propose d'ouvrir le panneau que lorsqu'il y a
- * du détail à lire. Ici, `analyse` est acquise. En revanche le lien de dépôt, le refus d'une
- * action et l'échec d'une lecture sont rendus ici **et** dans la barre latérale : « reprendre de
- * zéro » émet un lien de dépôt depuis ce panneau, qui doit s'y lire sans le refermer. La barre
- * latérale masque les siens tant que le panneau est ouvert — lui seul est alors lu.
+ * du détail à lire. Ici, `analyse` est acquise. En revanche le refus d'une action et l'échec
+ * d'une lecture sont rendus ici **et** dans la barre latérale ; celle-ci masque les siens tant
+ * que le panneau est ouvert — lui seul est alors lu. « Reprendre de zéro » referme le panneau
+ * pour ouvrir la page de dépôt dans une fenêtre HubSpot (AUTH-09).
  *
  * **Ce que voit un `eticdocs.read`** : le fichier analysé, les manques, les écarts, l'aperçu
  * d'une analyse prête — et **aucun bouton**. Les actions sont des écritures (AUTH-06) ; une
@@ -44,7 +44,6 @@ import { ApercuPhasage } from './ApercuPhasage.tsx';
 import { BoutonReprise } from './BoutonReprise.tsx';
 import { EcartsPhasage } from './EcartsPhasage.tsx';
 import { IssuesAttente } from './IssuesAttente.tsx';
-import { LienDepotPhasage } from './LienDepotPhasage.tsx';
 import { ManquesPhasage } from './ManquesPhasage.tsx';
 
 /** Partagé avec `AccesPhasage`, qui passe le même quatuor au panneau tel quel. */
@@ -200,15 +199,6 @@ export function SuiviPhasage({
           </Flex>
         ) : null}
       </Flex>
-
-      {/* AUTH-09 : le lien vient d'être émis, il n'est affiché qu'une fois. « Reprendre de
-          zéro » en émet un depuis ce panneau — il doit se lire sans le refermer. */}
-      {phasage.lienDepot ? (
-        <LienDepotPhasage
-          lien={phasage.lienDepot}
-          onRetour={phasage.confirmerDepot}
-        />
-      ) : null}
 
       {/* Échec de la dernière action, sous les boutons qui l'ont déclenchée (NFR-06). */}
       {phasage.erreurAction ? (

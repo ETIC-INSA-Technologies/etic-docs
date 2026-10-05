@@ -33,7 +33,6 @@ import {
   ETAT_ANALYSE_EN_COURS,
   type AnalysePhasage,
   type EtatPhasage,
-  type LienDepot,
 } from '../api/types.ts';
 
 /**
@@ -78,18 +77,11 @@ export interface EtatPhasageCarte {
   /** Échec de la dernière action, affiché sous les boutons qui l'ont déclenchée. */
   erreurAction: ErreurApi | null;
   actionEnCours: ActionPhasage | null;
-  /**
-   * Lien de dépôt obtenu (AUTH-09), tant que l'utilisateur ne déclare pas son retour. À usage
-   * unique : il n'est jamais réaffiché après coup, et un nouveau dépôt en redemande un.
-   */
-  lienDepot: LienDepot | null;
   /** La cadence d'interrogation s'est arrêtée d'elle-même : à l'utilisateur de rafraîchir. */
   suiviInterrompu: boolean;
   recharger: () => void;
-  /** Demande un lien de dépôt et l'affiche : c'est l'entrée du parcours (PHA-01). */
+  /** Demande un lien de dépôt et ouvre la page de dépôt : c'est l'entrée du parcours (PHA-01). */
   ouvrirDepot: () => void;
-  /** L'utilisateur déclare avoir déposé son PDF : la carte relit l'état. */
-  confirmerDepot: () => void;
   /** Première issue de l'attente (PHA-05) : recontrôler après correction de HubSpot. */
   reverifier: () => void;
   /** Deuxième issue (PHA-05) : relancer l'analyse avec un contexte complémentaire. */
@@ -114,13 +106,19 @@ interface OptionsPhasage {
    * bandeau apparaisse et que les écritures se retirent sans recharger la fiche (MET-10).
    */
   rafraichirContexte: () => void;
+  /**
+   * Ouvre la page de dépôt d'un lien tout juste émis (AUTH-09) et appelle `auRetour` quand
+   * l'utilisateur la referme. Le lien est à usage unique : il n'est gardé nulle part, et un
+   * nouveau dépôt en redemande un.
+   */
+  ouvrirPageDepot: (url: string, auRetour: () => void) => void;
 }
 
 export function usePhasage(
   hubspotDealId: string,
   options: OptionsPhasage,
 ): EtatPhasageCarte {
-  const { actif, rafraichirContexte } = options;
+  const { actif, rafraichirContexte, ouvrirPageDepot } = options;
 
   const [etat, setEtat] = useState<EtatPhasage | null>(null);
   const [erreur, setErreur] = useState<ErreurApi | null>(null);
@@ -128,7 +126,6 @@ export function usePhasage(
   const [actionEnCours, setActionEnCours] = useState<ActionPhasage | null>(
     null,
   );
-  const [lienDepot, setLienDepot] = useState<LienDepot | null>(null);
 
   /** Jeton de lecture : l'incrémenter est le **seul** chemin menant à une lecture de l'état. */
   const [jetonLecture, setJetonLecture] = useState(0);
@@ -253,19 +250,24 @@ export function usePhasage(
     [rafraichirContexte],
   );
 
-  const ouvrirDepot = useCallback(() => {
-    executer('lien', async () => {
-      setLienDepot(await demanderLienDepot(hubspotDealId));
-    });
-  }, [executer, hubspotDealId]);
-
-  const confirmerDepot = useCallback(() => {
-    // Le lien a servi — ou a expiré. Dans les deux cas il ne vaut plus rien : l'oublier évite
-    // qu'un second clic mène à un refus (AUTH-09).
-    setLienDepot(null);
+  const recharger = useCallback(() => {
     setErreurAction(null);
+    setInterrogations(0);
     relire();
   }, [relire]);
+
+  /**
+   * Demande un lien et ouvre la page de dépôt. À son retour, rien ne dit à la carte si un PDF a
+   * été déposé : c'est le backend, relu par `recharger`, qui le sait.
+   */
+  const ouvrirPageDepotEmise = useCallback(async () => {
+    const lien = await demanderLienDepot(hubspotDealId);
+    ouvrirPageDepot(lien.url, recharger);
+  }, [ouvrirPageDepot, recharger, hubspotDealId]);
+
+  const ouvrirDepot = useCallback(() => {
+    executer('lien', ouvrirPageDepotEmise);
+  }, [executer, ouvrirPageDepotEmise]);
 
   const reverifier = useCallback(() => {
     executer('reverification', async () => {
@@ -285,13 +287,14 @@ export function usePhasage(
   const reprendreDeZero = useCallback(() => {
     executer('reprise', async () => {
       // Deux écritures pour une seule décision : l'analyse en cours est abandonnée d'abord —
-      // sans quoi le dépôt serait refusé (une seule analyse ouverte à la fois) —, puis le lien
-      // du nouveau PDF est demandé. L'abandon est définitif dès ce clic, même si l'utilisateur
-      // ne dépose finalement rien : le résultat reste consultable côté serveur (PHA-07).
+      // sans quoi le dépôt serait refusé (une seule analyse ouverte à la fois) —, puis la page
+      // de dépôt du nouveau PDF est ouverte. L'abandon est définitif dès ce clic, même si
+      // l'utilisateur ne dépose finalement rien : le résultat reste consultable côté serveur
+      // (PHA-07).
       appliquerAnalyse(await abandonnerPhasage(hubspotDealId));
-      setLienDepot(await demanderLienDepot(hubspotDealId));
+      await ouvrirPageDepotEmise();
     });
-  }, [executer, appliquerAnalyse, hubspotDealId]);
+  }, [executer, appliquerAnalyse, ouvrirPageDepotEmise, hubspotDealId]);
 
   const appliquer = useCallback(() => {
     executer('application', async () => {
@@ -299,12 +302,6 @@ export function usePhasage(
       rafraichirContexte();
     });
   }, [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte]);
-
-  const recharger = useCallback(() => {
-    setErreurAction(null);
-    setInterrogations(0);
-    relire();
-  }, [relire]);
 
   return {
     affichable: etat?.phasage_attendu !== false,
@@ -317,11 +314,9 @@ export function usePhasage(
     erreur,
     erreurAction,
     actionEnCours,
-    lienDepot,
     suiviInterrompu: enCours && suiviEpuise,
     recharger,
     ouvrirDepot,
-    confirmerDepot,
     reverifier,
     completer,
     reprendreDeZero,

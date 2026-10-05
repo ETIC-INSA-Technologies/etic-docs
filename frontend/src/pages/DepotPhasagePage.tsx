@@ -23,6 +23,12 @@ import { useDeposerAvecJeton } from "../hooks/usePhasage";
  * qu'elle vient d'ouvrir, et le titulaire du lien n'est pas forcément un
  * administrateur.
  *
+ * La carte l'ouvre dans une FENÊTRE HubSpot (`openIframeModal`) : pas de
+ * bandeau ni de pleine hauteur, la fenêtre porte déjà le titre. C'est la seule
+ * page que nginx laisse afficher en iframe, et sous `app.hubspot.com` seulement
+ * (`frontend/nginx.conf`). Fermer la fenêtre rend la main à la carte, qui relit
+ * l'état de l'analyse.
+ *
  * Le jeton voyage dans le FRAGMENT de l'URL (`/phasage/depot#jeton=…`) : un
  * fragment n'est jamais envoyé au serveur, il n'entre donc dans aucun journal
  * d'accès. La page le lit une fois, puis le retire de l'adresse (remplacement
@@ -46,12 +52,7 @@ export function DepotPhasagePage() {
   }, [hash, pathname, search, navigate]);
 
   return (
-    <main className="mx-auto min-h-screen max-w-2xl px-4 py-10">
-      <div className="mb-6 flex items-center gap-2">
-        <span className="size-2.5 rounded-full bg-accent" aria-hidden="true" />
-        <span className="text-sm font-semibold text-ink">ETIC Docs</span>
-      </div>
-
+    <main className="mx-auto max-w-2xl px-4 py-6">
       {jeton === "" ? <LienIncomplet /> : <Formulaire jeton={jeton} />}
     </main>
   );
@@ -158,7 +159,7 @@ const CONDUITES: Record<string, { titre: string; conduite: string }> = {
   jeton_depot_expire: {
     titre: "Lien expiré",
     conduite:
-      "Un lien de dépôt n'est valable que peu de temps. Retournez sur la transaction dans HubSpot et rouvrez le dépôt depuis la carte pour en obtenir un nouveau.",
+      "Un lien de dépôt n'est valable que peu de temps. Fermez cette fenêtre et rouvrez le dépôt depuis la carte pour en obtenir un nouveau.",
   },
   jeton_depot_invalide: {
     titre: "Lien non valide",
@@ -282,13 +283,10 @@ function Depose({ nomFichier, etat }: { nomFichier: string; etat: string }) {
             l'étude. L'analyse a commencé : {etat.toLocaleLowerCase("fr-FR")}.
           </p>
           <p className="mt-2 max-w-prose text-sm text-ink">
-            Elle aboutit en général en moins de deux minutes. Suivez-la, consultez l'aperçu et
-            confirmez-le depuis la carte ETIC Docs de la transaction, dans HubSpot.
+            Elle aboutit en général en moins de deux minutes. Fermez cette fenêtre : la carte
+            ETIC Docs de la transaction en affiche le suivi, puis l'aperçu à confirmer.
           </p>
         </div>
-        <p className="mt-3 max-w-prose text-xs text-muted">
-          Vous pouvez fermer cet onglet : le lien de dépôt a joué son rôle et ne sert plus.
-        </p>
       </CardBody>
     </Card>
   );

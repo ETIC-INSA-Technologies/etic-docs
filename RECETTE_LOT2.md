@@ -43,15 +43,18 @@ porte `parametre.modification` **sans la valeur de la clé**.
 
 ### 2. Dépôt d'un phasage et écart nommé — AUTH-09, PHA-01 à PHA-04
 
-**Faire** — Sur la transaction CE de test, ouvrir la carte en `write`, demander le lien de dépôt,
-suivre le lien, déposer le PDF de phasage (0.6) qui cite un intervenant non associé. Ajouter
-éventuellement un contexte complémentaire (1000 caractères au plus).
+**Faire** — Sur la transaction CE de test, ouvrir la carte en `write`, cliquer « Déposer le
+phasage », déposer dans la fenêtre le PDF de phasage (0.6) qui cite un intervenant non associé,
+puis fermer la fenêtre. Ajouter éventuellement un contexte complémentaire (1000 caractères au
+plus).
 
-**Attendu** — La page de dépôt (`/phasage/depot`) s'ouvre **sans passer par l'authentification de
-l'admin**. L'analyse passe par « Analyse en cours », puis s'arrête sur **« En attente de
-correction »** avec l'écart **nommé** : le ou les intervenants cités que la transaction n'associe
-pas. Le lien de dépôt est **brûlé** : le rouvrir échoue. L'audit porte `phasage.depot` puis
-`phasage.analyse` (et `phasage.contexte` si un contexte a été saisi).
+**Attendu** — La page de dépôt (`/phasage/depot`) s'affiche **dans une fenêtre HubSpot**, **sans
+passer par l'authentification de l'admin** ; une fenêtre blanche signale un refus d'iframe
+(`frame-ancestors` de `frontend/nginx.conf`, `permittedUrls.iframe` de la carte). À la fermeture,
+la carte relit l'état sans autre clic. L'analyse passe par « Analyse en cours », puis s'arrête sur
+**« En attente de correction »** avec l'écart **nommé** : le ou les intervenants cités que la
+transaction n'associe pas. L'audit porte `phasage.depot` puis `phasage.analyse` (et
+`phasage.contexte` si un contexte a été saisi).
 
 **À noter au passage** — la durée de l'appel (NFR-10 borne à 120 s), la consommation rendue, et si
 le résultat déclare des **manques**.

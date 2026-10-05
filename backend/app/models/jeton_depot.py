@@ -56,7 +56,7 @@ class JetonDepot(CreatedAtMixin, Base):
     #: (NFR-05) — la page de dépôt n'affiche aucune identité.
     membre_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
-    #: Échéance du lien — de courte durée : le temps d'ouvrir l'onglet et de choisir un fichier.
+    #: Échéance du lien — de courte durée : le temps d'ouvrir la page et de choisir un fichier.
     expire_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, index=True
     )

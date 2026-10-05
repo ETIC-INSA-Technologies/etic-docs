@@ -12,10 +12,10 @@ ni signature HubSpot (elle n'est pas servie par la carte). Le lien est sa seule 
    lien pour l'étude affichée. Signature puis liaison de compte ont établi l'identité : c'est
    elle qui fixe `membre_id`, jamais le corps de la requête. Une ligne `jetons_depot` enregistre
    l'étude, le membre et l'échéance ; le lien ne porte qu'un jeton aléatoire ;
-2. le jeton voyage dans le **fragment** de l'URL que l'utilisateur ouvre dans un onglet
-   (`/phasage/depot#jeton=…`) : un fragment n'est jamais envoyé au serveur, il n'apparaît donc
-   dans aucun journal d'accès (nginx, Traefik), et la page le retire de l'adresse dès qu'elle
-   l'a lu ;
+2. le jeton voyage dans le **fragment** de l'URL que la carte ouvre dans une fenêtre HubSpot
+   (`/phasage/depot#jeton=…`, `openIframeModal`) : un fragment n'est jamais envoyé au
+   serveur, il n'apparaît donc dans aucun journal d'accès (nginx, Traefik), et la page le
+   retire de l'adresse dès qu'elle l'a lu ;
 3. la page de dépôt renvoie le jeton avec le fichier ; `POST /api/v1/phasage/depot` **réclame**
    la ligne — usage unique, garanti par la base — et en tire l'étude et le membre.
 
@@ -24,7 +24,7 @@ la page ne lit aucune donnée d'étude et ne déclenche aucune autre action. **L
 l'étude ; la page n'en désigne aucune** : la route de dépôt ne reçoit aucun champ d'étude, il
 n'y a donc pas de jeton « présenté pour une autre étude ». La mécanique du jeton (aléa brut,
 empreinte en base, usage unique) est celle de `auth/jeton_usage_unique.py`, et sa durée de vie
-est courte : le temps d'ouvrir l'onglet et de choisir un fichier, pas une session.
+est courte : le temps d'ouvrir la page et de choisir un fichier, pas une session.
 
 **Ce que le jeton n'est pas.** Ni une authentification, ni une autorisation générale : il ne
 désigne qu'une ligne créée par une requête déjà authentifiée et déjà autorisée. Le
@@ -39,7 +39,6 @@ planifiée — même règle que `jetons_liage`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Final
 
 from app.auth.deps import Principal
@@ -49,7 +48,7 @@ from app.core.constants import PERMISSION_WRITE
 from app.core.errors import unauthenticated
 from app.models.jeton_depot import JetonDepot
 
-#: Durée de vie du lien : le temps d'ouvrir l'onglet et de choisir un fichier. Au-delà,
+#: Durée de vie du lien : le temps d'ouvrir la page et de choisir un fichier. Au-delà,
 #: l'utilisateur en redemande un depuis la carte, qui en émet un à chaque demande.
 DUREE_JETON_SECONDES: Final = 15 * 60
 
@@ -101,11 +100,8 @@ class DepotAutorise:
         )
 
 
-def emettre_jeton(*, etude_id: int, membre_id: str) -> tuple[str, datetime]:
-    """Jeton pour une étude et un membre **déjà authentifié** (AUTH-03, AUTH-09).
-
-    Rend le jeton et son échéance — la carte affiche jusqu'à quand le lien vaut.
-    """
+def emettre_jeton(*, etude_id: int, membre_id: str) -> str:
+    """Jeton pour une étude et un membre **déjà authentifié** (AUTH-03, AUTH-09)."""
     return JETONS.emettre(etude_id=etude_id, membre_id=membre_id)
 
 
@@ -122,7 +118,7 @@ def consommer_jeton(jeton: str) -> DepotAutorise:
 
 
 def url_depot(jeton: str) -> str:
-    """URL de la page de dépôt à ouvrir dans un onglet, jeton dans le **fragment**.
+    """URL de la page de dépôt, jeton dans le **fragment**.
 
     Construite depuis `ADMIN_BASE_URL`, comme l'URL de liage : la carte n'assemble aucune
     adresse d'ETIC Docs elle-même. Le fragment ne part jamais vers le serveur : le jeton

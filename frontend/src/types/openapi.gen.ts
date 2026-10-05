@@ -2943,13 +2943,11 @@ export interface components {
         /**
          * LienDepotOut
          * @description Le lien de dépôt rendu à la carte (AUTH-09) : à usage unique et de courte durée.
+         *
+         *     La page qu'il ouvre dit elle-même un lien expiré : la carte, qui l'ouvre aussitôt dans une
+         *     fenêtre HubSpot, n'a pas d'échéance à afficher.
          */
         LienDepotOut: {
-            /**
-             * Expire Le
-             * Format: date-time
-             */
-            expire_le: string;
             /** Url */
             url: string;
         };

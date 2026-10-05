@@ -13,12 +13,12 @@
  * bouton d'ouverture, lui, est ici et non dans cet emplacement, parce qu'il n'a de sens
  * qu'accolé à l'état qu'il détaille.
  *
- * **Ce qui s'affiche des deux côtés, jamais en même temps.** Trois blocs appartiennent au
- * parcours, pas à une surface : le lien de dépôt émis une seule fois (AUTH-09), le refus d'une
- * action, l'échec d'une lecture. Chacun peut naître d'un bouton de la barre latérale ou d'un
- * bouton du panneau — « reprendre de zéro », déclenché dans le panneau, émet un lien de dépôt.
- * Ils sont donc rendus dans les deux, et la barre latérale masque les siens tant que le panneau
- * est ouvert : lui seul est alors lu.
+ * **Ce qui s'affiche des deux côtés, jamais en même temps.** Deux blocs appartiennent au
+ * parcours, pas à une surface : le refus d'une action et l'échec d'une lecture. Chacun peut
+ * naître d'un bouton de la barre latérale ou d'un bouton du panneau. Ils sont donc rendus dans
+ * les deux, et la barre latérale masque les siens tant que le panneau est ouvert : lui seul est
+ * alors lu. La page de dépôt (AUTH-09) s'ouvre, elle, dans une fenêtre HubSpot, panneau refermé
+ * (`EticDocsCard.tsx`).
  *
  * **Une convention cadre n'a pas de phases** (§5.6) : rien ne s'affiche, pas même le titre.
  */
@@ -38,11 +38,13 @@ import { useState } from 'react';
 
 import { varianteEtatAnalyse } from '../../phasage.ts';
 import { AlerteErreur } from '../erreurs.tsx';
-import { LienDepotPhasage } from './LienDepotPhasage.tsx';
 import { SuiviPhasage, type ProprietesSuiviPhasage } from './SuiviPhasage.tsx';
 
-/** Un seul panneau de phasage par carte : l'étude n'a qu'une analyse ouverte à la fois. */
-const ID_PANNEAU = 'etic-docs-phasage';
+/**
+ * Un seul panneau de phasage par carte : l'étude n'a qu'une analyse ouverte à la fois. Exporté
+ * pour que la carte le referme avant d'ouvrir la page de dépôt.
+ */
+export const ID_PANNEAU_PHASAGE = 'etic-docs-phasage';
 
 /** Le même quatuor que le panneau, qu'il reçoit tel quel. */
 type ProprietesAccesPhasage = ProprietesSuiviPhasage;
@@ -100,7 +102,7 @@ export function AccesPhasage({
             size="sm"
             overlay={
               <Panel
-                id={ID_PANNEAU}
+                id={ID_PANNEAU_PHASAGE}
                 title="Phasage technique"
                 width="lg"
                 // `modal` : le panneau prend le focus et le rend à la carte en se fermant. Le
@@ -150,18 +152,10 @@ export function AccesPhasage({
         </Text>
       ) : null}
 
-      {/* Les trois blocs du parcours, que le panneau porte aussi : il les montre dès qu'il est
+      {/* Les blocs du parcours, que le panneau porte aussi : il les montre dès qu'il est
           ouvert, la barre latérale prend le relais à la fermeture. */}
       {ouvert ? null : (
         <>
-          {/* AUTH-09 : le lien vient d'être émis, il n'est affiché qu'une fois. */}
-          {phasage.lienDepot ? (
-            <LienDepotPhasage
-              lien={phasage.lienDepot}
-              onRetour={phasage.confirmerDepot}
-            />
-          ) : null}
-
           {/* L'échec d'une lecture n'efface pas ce qui est déjà affiché (NFR-06). */}
           {phasage.erreur ? <AlerteErreur erreur={phasage.erreur} /> : null}
 

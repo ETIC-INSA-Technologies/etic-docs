@@ -18,7 +18,7 @@
     },
     "permittedUrls": {
       "fetch": ["https://docs.etic-insa.com/api/v1/carte/"],
-      "iframe": [],
+      "iframe": ["https://docs.etic-insa.com/phasage/depot"],
       "img": []
     },
     "support": {

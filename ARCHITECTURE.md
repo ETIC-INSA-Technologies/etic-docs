@@ -667,6 +667,14 @@ n'écrit rien.
 > retour, et le backend réinterrogé qui fait foi — la carte n'a jamais supposé que le liage avait
 > abouti.
 
+> **Décision — la page de dépôt s'ouvre dans une fenêtre HubSpot (AUTH-09).** Aucun des trois
+> obstacles du liage ne la concerne : elle n'a ni SSO ni session, son jeton à usage unique voyage
+> dans le fragment de l'URL. La carte l'ouvre par `openIframeModal`, dont la fermeture fait
+> relire l'état de l'analyse. C'est la seule page de l'admin qu'nginx laisse afficher en
+> iframe, et sous `https://app.hubspot.com` seulement (maps `$eticdocs_frame_ancestors` et
+> `$eticdocs_xfo` de `frontend/nginx.conf`, sans `X-Frame-Options`) ; la carte la déclare dans
+> `permittedUrls.iframe`.
+
 > **Décision — l'écart de numéro est constaté à la lecture, jamais corrigé (MET-15).** Le nom de
 > la transaction n'est pas stocké : `GET /carte/contexte` le relit dans HubSpot (INT-01) et
 > compare le numéro qu'il désigne à celui de l'étude. Le contrôle est **non levant** : HubSpot
@@ -811,7 +819,7 @@ en **data router** (`createBrowserRouter`).
   HUB-05**, ADM-05, ADM-06), `/documents` (explorateur ADM-01), `/incoherences` (§5.1.1),
   `/types-document` (ADM-03), `/parametres` (ADM-04), `/audit` (NFR-04). Plus `/phasage/depot`
   (AUTH-09), **hors** `ProtectedRoute` : la page de dépôt n'a pas de session, son jeton signé fixe
-  à lui seul l'étude et le membre.
+  à lui seul l'étude et le membre. Seule page embarquable, dans une fenêtre HubSpot (§5).
 - **Client HTTP unique** `api/client.ts` : `credentials: "include"`, parse l'enveloppe d'erreur et
   lève `ApiError { status, code, message, details }`, émet un événement global sur 401.
 - Un hook TanStack Query par ressource (`useEtudes`, `useDocuments`…) au-dessus d'un module

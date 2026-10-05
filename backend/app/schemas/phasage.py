@@ -187,10 +187,13 @@ class EtatPhasageOut(BaseModel):
 
 
 class LienDepotOut(BaseModel):
-    """Le lien de dépôt rendu à la carte (AUTH-09) : à usage unique et de courte durée."""
+    """Le lien de dépôt rendu à la carte (AUTH-09) : à usage unique et de courte durée.
+
+    La page qu'il ouvre dit elle-même un lien expiré : la carte, qui l'ouvre aussitôt dans une
+    fenêtre HubSpot, n'a pas d'échéance à afficher.
+    """
 
     url: str
-    expire_le: datetime
 
 
 class ContexteIn(BaseModel):
