@@ -81,10 +81,13 @@ de schéma exposé (`verifier.sh contrat` le fait).
   `/code-review medium` (outil Skill), corrections appliquées et revérifiées, commit sur sa branche
   (`git add <ses fichiers>`). Puis **demander à Lino : « Fusionner
   `<branche>` dans main ? »**, avec le résumé et la dernière ligne de `verifier.sh`.
-- **Sur son accord, fusionner** : `ExitWorktree` (garder le worktree), `git merge --no-ff <branche>`
-  sur `main`, résoudre les conflits (documents compris), `scripts/verifier.sh` une fois, puis
-  `git worktree remove <chemin>` et `git branch -d <branche>`. **Jamais de push** : un push sur
-  `main` part en production, c'est Lino qui pousse.
+- **Sur son accord, fusionner en squash** : `ExitWorktree` (garder le worktree), puis sur `main`
+  `git merge --squash <branche>` — un seul commit par tâche sur `main`, pas de commits
+  intermédiaires ni de commit de fusion. Résoudre les conflits (documents compris),
+  `scripts/verifier.sh` une fois, puis `git commit` : titre ≤ 72 caractères qui dit la tâche,
+  corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
+  <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
+  fusionnée). **Jamais de push** : un push sur `main` part en production, c'est Lino qui pousse.
 - **Sous-agents** qui modifient du code : `subagent_type: "implementeur"` (son worktree part du
   HEAD de la session) ; un audit en lecture seule : `subagent_type: "auditeur"`. La session
   fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
