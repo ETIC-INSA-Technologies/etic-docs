@@ -312,7 +312,8 @@ hubspot-card/
         AvisDocumentsTronques.tsx       # liste de documents bornée
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
         phasage/
-          SuiviPhasage.tsx              # HUB-07 — le parcours complet, dans la section HUB-01
+          AccesPhasage.tsx              # HUB-07 — état et accès dans la barre latérale, panneau
+          SuiviPhasage.tsx              # HUB-07 — le parcours complet, contenu du panneau
           LienDepotPhasage.tsx          # page de dépôt ouverte dans un onglet (AUTH-09)
           ManquesPhasage.tsx            # manques traduits en langage métier (PHA-02)
           EcartsPhasage.tsx             # écarts avec HubSpot, côte à côte (PHA-04)
@@ -421,7 +422,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
 | **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
 | **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, ARM — MET-16), servis déjà assemblés par le serveur, **nommés** : prénom et nom lus dans HubSpot par le serveur à chaque contexte servi, jamais stockés (MET-18) ; HubSpot muet, l'identifiant de contact les remplace. Les mêmes noms désignent les taux de la fenêtre de rétribution et les contacts de l'aperçu du phasage. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `sections/SectionIntervenants.tsx` |
-| **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les trois issues de l'attente dont le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06). Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `sections/SectionDocumentsEtude.tsx` |
+| **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les trois issues de l'attente dont le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06), le tout dans un **panneau** ouvert depuis la barre latérale, qui n'en garde que l'état et l'accès. Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `sections/SectionDocumentsEtude.tsx` |
 | **HUB-08** Créer un document d'étude — choix du type parmi les types actifs dotés d'un template (familles commerciale et contractuelle), **simulation systématique avant toute génération** : données manquantes avec l'endroit où corriger chacune (GEN-04), fenêtre de rétribution pour une proposition commerciale (GEN-08), issue d'une régénération avec l'avenant suggéré **avant** le passage outre (GEN-06), puis génération (GEN-03). La réponse est le contexte complet : la nouvelle entrée apparaît dans la section au statut brouillon | `components/generation/*`, `hooks/useGeneration.ts`, `sections/SectionDocumentsEtude.tsx` |
 | **HUB-09** Créer un document intervenant — même parcours, sur la **ligne de l'intervenant** concerné (le choix est fait, il n'est pas redemandé) ; l'entrée apparaît sous cet intervenant | `components/generation/ActionGeneration.tsx`, `sections/SectionIntervenants.tsx` |
 | **HUB-10** Exporter en PDF — proposé sur les seuls documents **générés** (`origine`, GEN-05) ; une fois produit, le lien du PDF s'affiche à côté du document, dans les deux sections, avec « Réexporter en PDF » pour reprendre un brouillon corrigé dans Google Docs (l'ancien PDF est remplacé) | `components/generation/ExportPdf.tsx`, `hooks/useCarte.ts` |
@@ -446,6 +447,30 @@ désormais le **dépôt du phasage** (HUB-07) et la **création d'un document** 
 d'un document intervenant (HUB-09) vit sur la ligne de l'intervenant concerné, l'emplacement de sa
 section restant libre. Les points d'insertion du Lot 3 portent des `TODO(Lot 3 — §7.4)`,
 repérables par `grep`.
+
+**Grandes surfaces (CHA-02)** : la carte est une colonne de quelques centaines de pixels. Ce qui
+demande de lire ou de comparer sort donc de la barre latérale, sans jamais quitter HubSpot ni
+passer par une iframe — l'admin et le SSO servent `frame-ancestors 'none'`.
+
+| Surface | Où | Pourquoi celle-là |
+|---|---|---|
+| `Panel` `lg`, `variant="modal"` | phasage technique (`components/phasage/AccesPhasage.tsx`) | De la consultation : fichier, manques, écarts côte à côte, aperçu des phases. Le panneau se referme sans rien perdre — l'état vit dans `usePhasage`, au niveau de la carte, et le suivi continue d'interroger le serveur panneau fermé |
+| `Modal` `lg` | création d'un document (`components/generation/ActionGeneration.tsx`), HUB-08 et HUB-09 | Une action que l'on mène jusqu'au bout : choix du type, simulation, manques, rétribution, confirmation. Modale parce qu'elle se termine ou s'annule |
+| `Modal` `md` | frais de gestion (`components/frais/ActionFrais.tsx`) | Deux champs : la largeur n'y ajouterait rien |
+
+La barre latérale garde de chaque parcours ce qui se lit d'un coup d'œil ou s'enchaîne sans
+détour : son état, le bouton qui l'ouvre, et le lien de dépôt émis une seule fois (AUTH-09).
+Trois blocs appartiennent au parcours et non à une surface — le lien de dépôt (AUTH-09), le
+refus d'une action, l'échec d'une lecture : chacun peut naître d'un bouton de l'une ou de
+l'autre (« reprendre de zéro » se déclenche dans le panneau et émet un lien de dépôt). Ils sont
+donc rendus des deux côtés, et la barre latérale masque les siens tant que le panneau est
+ouvert (`onOpen`/`onClose`).
+
+Deux pièges du prop `overlay` du SDK, vérifiés dans `@hubspot/ui-extensions` : le contenu d'une
+fenêtre est **rendu et transmis à l'hôte même fermé** — il n'est pas différé à l'ouverture, donc
+un déclencheur qui n'ouvrirait rien d'utile ne se rend pas du tout ; et il n'est **pas démonté à
+la fermeture** — l'état d'un parcours vit donc dans son hook, et ce qui reste local se réinitialise
+à chaque ouverture (`onOpen` de la fenêtre de création, `key` du contenu du panneau).
 
 ### Suivi de l'analyse du phasage (HUB-07) — cadence et arrêt
 

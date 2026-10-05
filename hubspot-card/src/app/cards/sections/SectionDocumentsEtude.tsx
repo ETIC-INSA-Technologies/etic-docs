@@ -11,7 +11,8 @@
  * la page dédiée (AUTH-09), suivi de l'analyse (PHA-03), manques et écarts (PHA-02, PHA-04),
  * issues de l'attente (PHA-05), aperçu et confirmation (PHA-06). Il est ici parce que le
  * phasage est un document d'étude — c'est d'ailleurs sous le type PT que le PDF déposé apparaît
- * dans la liste ci-dessus.
+ * dans la liste ci-dessus. La barre latérale n'en garde que l'état et l'accès ; le détail
+ * s'ouvre dans un panneau (`components/phasage/AccesPhasage.tsx`).
  */
 
 import { LoadingButton } from '@hubspot/ui-extensions';
@@ -20,7 +21,7 @@ import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ListeDocuments } from '../components/ListeDocuments.tsx';
 import { ActionFrais } from '../components/frais/ActionFrais.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
-import { SuiviPhasage } from '../components/phasage/SuiviPhasage.tsx';
+import { AccesPhasage } from '../components/phasage/AccesPhasage.tsx';
 import {
   FAMILLES_DOCUMENT_ETUDE,
   type ContexteCarte,
@@ -73,8 +74,11 @@ export function SectionDocumentsEtude({
    *
    * HUB-07 y place le dépôt du phasage : c'est l'entrée du parcours, et la seule action de la
    * section qui existe indépendamment d'une analyse en cours. Elle disparaît tant qu'une
-   * analyse est ouverte (`depotPossible` faux) — la reprise se fait alors depuis le suivi
-   * ci-dessous, qui abandonne l'analyse avant d'ouvrir un nouveau dépôt (PHA-05).
+   * analyse est ouverte (`depotPossible` faux) — la reprise se fait alors depuis le panneau de
+   * phasage, qui abandonne l'analyse avant d'ouvrir un nouveau dépôt (PHA-05).
+   *
+   * Le bouton qui ouvre ce panneau n'est pas ici mais dans le corps de la section, accolé à
+   * l'état de l'analyse qu'il détaille (`components/phasage/AccesPhasage.tsx`).
    *
    * HUB-08 y place la création d'un document d'étude : elle ne dépend d'aucun état de la section,
    * et la fenêtre qu'elle ouvre porte tout le parcours (aperçu, rétribution, confirmation).
@@ -155,7 +159,7 @@ export function SectionDocumentsEtude({
         onExporterPdf={peutEcrire ? onExporterPdf : undefined}
         exportPdfEnCours={exportPdfEnCours}
       />
-      <SuiviPhasage
+      <AccesPhasage
         phasage={phasage}
         ecritureOuverte={peutEcrire}
         portalId={portalId}

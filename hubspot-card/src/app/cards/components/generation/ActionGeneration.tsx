@@ -105,7 +105,9 @@ export function ActionGeneration({
         <Modal
           id={idFenetre}
           title={titreFenetre}
-          width="md"
+          // `lg` : le choix du type entraîne la simulation, les manques, la rétribution et la
+          // confirmation dans la même fenêtre. En `md`, tout cela défilait.
+          width="lg"
           // La fenêtre repart vierge à chaque ouverture : un aperçu vieux de dix minutes ne dit
           // plus ce que la génération ferait maintenant.
           onOpen={generation.reinitialiser}
