@@ -40,7 +40,9 @@ réinventer, et un modèle divergent des deux côtés est un bug, pas un choix.
 
 Ne rien y modifier : c'est une référence, pas une dépendance de build. Son admin est dans
 `admin-frontend/` (pas `frontend/`). Les contrats qu'il publie sont recopiés dans `docs/etic-members/`
-et `docs/etic-data/` : `scripts/synchro-contrats-members.sh [--appliquer]` compare et recopie.
+et `docs/etic-data/`. Avant de modifier un appel à ETIC Members (SSO, jetons, droits, annuaire) ou
+la connexion à la base ETIC Data (rôles, sécurité), lancer `scripts/synchro-contrats-members.sh`
+(`--appliquer` s'il signale un écart).
 
 ## Tests et vérifications
 
@@ -67,26 +69,28 @@ de schéma exposé (`verifier.sh contrat` le fait).
 
 ## Travail en parallèle
 
-- **Toute tâche qui modifie du code se fait dans un worktree** : `EnterWorktree` (outil différé :
-  le charger par `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
+- **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
+  (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
   au checkout principal — ne jamais y lancer `pip install` ni `npm install`, qui écriraient dans
-  ceux de `main`). Lecture, diagnostic, audit sans correction : sur `main`, rien à commiter.
-- **Un worktree part du dernier commit** (`worktree.baseRef: "head"` : celui de la session qui le
-  crée) : il ne voit pas les modifications non commitées de `main`. Si la tâche en dépend,
-  demander à Lino de les commiter avant de commencer.
-- **Fin de tâche en worktree** : `scripts/verifier.sh`, puis commit sur sa branche
-  (`worktree-<nom>`) — `git add <ses fichiers>`, message en français, titre ≤ 72 caractères, corps
-  qui dit le pourquoi. Jamais sur `main`, jamais de push (un push sur `main` part en production).
-  Le rapport donne la branche et la suite : `/code-review` depuis le worktree, puis fusion dans
-  `main` — par Lino, ou par Claude quand Lino le demande (« merge », « fusionne ») :
-  `git merge --no-ff` sur `main` après `scripts/verifier.sh` vert, toujours sans push.
-- **Sous-agents** : tout sous-agent qui modifie du code se lance avec `subagent_type:
-  "implementeur"` (son worktree part du HEAD de la session) ; un audit en lecture seule, avec
-  `subagent_type: "auditeur"`. La session intègre elle-même les branches de ses agents dans la
-  sienne : `git merge --no-ff <branche>` une par une, `scripts/verifier.sh` une fois, puis
-  `git worktree remove <chemin>` et `git branch -d <branche>` (une commande git simple par appel :
-  le harnais refuse les boucles). Trois agents ou plus, ou des agents en parallèle sur du code :
-  skill `/lot-par-agents`.
+  ceux de `main`). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
+  sous-agents partent de la branche de leur session). Lecture, diagnostic, audit sans
+  correction : sur `main`, rien à commiter.
+- **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
+  Si la tâche en dépend, demander à Lino de les commiter avant de commencer.
+- **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis `/simplify` et
+  `/code-review medium` (outil Skill), corrections appliquées et revérifiées, commit sur sa branche
+  (`git add <ses fichiers>`). Puis **demander à Lino : « Fusionner
+  `<branche>` dans main ? »**, avec le résumé et la dernière ligne de `verifier.sh`.
+- **Sur son accord, fusionner** : `ExitWorktree` (garder le worktree), `git merge --no-ff <branche>`
+  sur `main`, résoudre les conflits (documents compris), `scripts/verifier.sh` une fois, puis
+  `git worktree remove <chemin>` et `git branch -d <branche>`. **Jamais de push** : un push sur
+  `main` part en production, c'est Lino qui pousse.
+- **Sous-agents** qui modifient du code : `subagent_type: "implementeur"` (son worktree part du
+  HEAD de la session) ; un audit en lecture seule : `subagent_type: "auditeur"`. La session
+  fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
+  supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
+  harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
+  comme ci-dessus.
 - **Sur `main`, arbre partagé** : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
   `verifier.sh --corriger` (il refuse) ; ne lister que ses propres fichiers.
 
@@ -104,8 +108,8 @@ de schéma exposé (`verifier.sh contrat` le fait).
   section.
 - **Secrets** : jamais recopiés dans une réponse, un fichier ou une consigne d'agent ; si Lino en
   colle un, le signaler pour qu'il le fasse tourner.
-- **Outils différés** (`EnterWorktree`, `ListAgents`, `SendMessage`, outils Playwright) : les charger
-  par `ToolSearch` avant le premier appel.
+- **Outils différés** (`EnterWorktree`, `ListAgents`, `SendMessage`, outils Playwright) : les
+  charger par `ToolSearch` avant le premier appel.
 
 ## Exploitation
 

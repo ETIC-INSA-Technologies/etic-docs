@@ -1,6 +1,6 @@
 ---
 name: auditeur
-description: Audite en lecture seule un domaine d'ETIC Docs (sécurité, API et contrats, modèle et migrations, admin, carte, outillage, documentation…) et écrit un rapport de constats vérifiés. À utiliser pour chaque agent d'un audit à plusieurs agents (/lot-par-agents, variante audit), ou pour une revue ciblée sans correction.
+description: Audite en lecture seule un domaine d'ETIC Docs (sécurité, API et contrats, modèle et migrations, admin, carte, outillage, documentation…) et écrit un rapport de constats vérifiés. À utiliser pour chaque agent d'un audit à plusieurs agents, ou pour une revue ciblée sans correction.
 tools: Read, Grep, Glob, Bash, Write
 ---
 
