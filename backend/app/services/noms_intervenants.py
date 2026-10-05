@@ -13,11 +13,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
-from typing import Any, Final
+from typing import Final
 
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import HubSpotClient
-from app.services.etudes import PROPRIETES_NOM_CONTACT
+from app.services.etudes import PROPRIETES_NOM_CONTACT, nom_contact
 
 logger = logging.getLogger(__name__)
 
@@ -25,14 +25,6 @@ logger = logging.getLogger(__name__)
 #: vérification de cohérence (`etudes.DELAI_VERIFICATION_CARTE_SECONDES`), et elle abandonne
 #: au bout de 15 s — mieux vaut des identifiants qu'un écran d'erreur.
 DELAI_NOMS_SECONDES: Final[float] = 2.5
-
-
-def nom_affiche(proprietes: dict[str, Any] | None) -> str | None:
-    """« Prénom Nom », ou `None` si le contact n'a ni l'un ni l'autre dans HubSpot."""
-    if not proprietes:
-        return None
-    morceaux = (str(proprietes.get(cle) or "").strip() for cle in PROPRIETES_NOM_CONTACT)
-    return " ".join(morceau for morceau in morceaux if morceau) or None
 
 
 async def lire(
@@ -60,5 +52,5 @@ async def lire(
             },
         )
         return {}
-    noms = {contact_id: nom_affiche(contacts.get(contact_id)) for contact_id in ids}
+    noms = {contact_id: nom_contact(contacts.get(contact_id)) for contact_id in ids}
     return {contact_id: nom for contact_id, nom in noms.items() if nom is not None}
