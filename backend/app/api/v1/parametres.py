@@ -8,7 +8,7 @@ from fastapi import APIRouter, Path, Request, status
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.schemas.parametre import ParametreCreationIn, ParametreMajIn, ParametreOut
+from app.schemas.parametre import ModeleIAOut, ParametreCreationIn, ParametreMajIn, ParametreOut
 from app.services import parametres
 
 router = APIRouter(prefix="/parametres", tags=["parametres"])
@@ -17,6 +17,14 @@ router = APIRouter(prefix="/parametres", tags=["parametres"])
 @router.get("", summary="Liste les paramètres applicatifs")
 def lister_parametres(db: SessionDb, principal: Gestion) -> list[ParametreOut]:
     return [ParametreOut.model_validate(ligne) for ligne in parametres.lister(db)]
+
+
+@router.get("/ia/modeles", summary="Liste les modèles d'IA accessibles à la clé (ADM-04)")
+def lister_modeles_ia(db: SessionDb, principal: Gestion) -> list[ModeleIAOut]:
+    """Lus chez le fournisseur avec la clé enregistrée, les plus récents d'abord — seuls ceux
+    que l'analyse du phasage sait employer. Sans clé : 404 ; clé refusée ou fournisseur
+    injoignable : 502."""
+    return [ModeleIAOut.model_validate(modele) for modele in parametres.modeles_ia_disponibles(db)]
 
 
 @router.post(

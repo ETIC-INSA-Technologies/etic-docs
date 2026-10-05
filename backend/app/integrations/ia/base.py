@@ -153,6 +153,17 @@ class ResultatAnalyse[ResultatT: ResultatExtraction]:
         return tuple(self.resultat.manques)
 
 
+@dataclass(frozen=True, slots=True)
+class ModeleDisponible:
+    """Un modèle que la clé enregistrée peut appeler, proposé au réglage du modèle (ADM-04).
+
+    `id` est ce qui s'enregistre dans `ia.modele` ; `nom`, ce qui s'affiche.
+    """
+
+    id: str
+    nom: str
+
+
 class ReponseRejeteeError(IntegrationError):
     """Appel **facturé** dont la réponse est inexploitable : tronquée, refusée, hors schéma.
 

@@ -652,3 +652,92 @@ def test_int09_une_cle_vide_ne_laisse_pas_le_sdk_chercher_ailleurs() -> None:
         FournisseurIAClaude(cle_api="   ", modele=MODELE)
     with pytest.raises(ValueError, match="modèle"):
         FournisseurIAClaude(cle_api=CLE_API, modele="")
+
+
+# --- Catalogue des modèles, pour le réglage `ia.modele` (ADM-04) ----------------------------
+
+
+def _modele(identifiant: str, cree_le: str, *, adaptative: bool = True) -> dict[str, Any]:
+    """Un modèle tel que `GET /v1/models` le décrit."""
+    oui, non = {"supported": True}, {"supported": False}
+    return {
+        "type": "model",
+        "id": identifiant,
+        "display_name": identifiant.replace("-", " ").title(),
+        "created_at": cree_le,
+        "capabilities": {
+            "batch": oui,
+            "citations": oui,
+            "code_execution": oui,
+            "context_management": {"supported": True},
+            "effort": {"supported": True},
+            "image_input": oui,
+            "pdf_input": oui,
+            "structured_outputs": oui,
+            "thinking": {
+                "supported": True,
+                "types": {"adaptive": oui if adaptative else non, "enabled": oui},
+            },
+        },
+    }
+
+
+def _catalogue(*pages: list[dict[str, Any]]) -> tuple[httpx2.MockTransport, list[httpx2.Request]]:
+    """Transport du SDK qui sert `pages` l'une après l'autre, `has_more` entre elles."""
+    recues: list[httpx2.Request] = []
+
+    def traiter(requete: httpx2.Request) -> httpx2.Response:
+        recues.append(requete)
+        page = pages[len(recues) - 1]
+        return httpx2.Response(
+            200,
+            json={
+                "data": page,
+                "has_more": len(recues) < len(pages),
+                "first_id": page[0]["id"],
+                "last_id": page[-1]["id"],
+            },
+        )
+
+    return httpx2.MockTransport(traiter), recues
+
+
+def test_adm04_le_catalogue_suit_toutes_les_pages_et_ecarte_les_modeles_inutilisables() -> None:
+    """Toutes les pages, les plus récents d'abord ; un modèle sans réflexion adaptative
+    échouerait en `http_400` à l'analyse : il n'est pas proposé."""
+    transport, recues = _catalogue(
+        [_modele("claude-sonnet-5", "2026-03-01T00:00:00Z")],
+        [
+            _modele("claude-opus-5-5", "2026-08-01T00:00:00Z"),
+            _modele("claude-haiku-4-5", "2025-10-01T00:00:00Z", adaptative=False),
+        ],
+    )
+
+    modeles = claude.lister_modeles(CLE_API, transport=transport)
+
+    assert [modele.id for modele in modeles] == ["claude-opus-5-5", "claude-sonnet-5"]
+    assert modeles[0].nom == "Claude Opus 5 5"
+    assert len(recues) == 2
+    # Seule la clé part chez le fournisseur (NFR-05) : une lecture, sans corps.
+    assert all(requete.method == "GET" and not requete.content for requete in recues)
+    assert recues[0].headers["x-api-key"] == CLE_API
+    assert recues[0].url.params["limit"] == "1000"
+
+
+def test_adm04_une_cle_refusee_par_le_catalogue_le_dit() -> None:
+    transport = httpx2.MockTransport(
+        lambda _requete: httpx2.Response(
+            401, json={"type": "error", "error": {"type": "authentication_error"}}
+        )
+    )
+
+    with pytest.raises(IntegrationError) as capture:
+        claude.lister_modeles(CLE_API, transport=transport)
+
+    assert capture.value.service == "claude"
+    assert capture.value.code == "cle_api_invalide"
+
+
+def test_int09_le_catalogue_ne_part_pas_sans_cle() -> None:
+    with pytest.raises(ValueError, match="clé API"):
+        claude.lister_modeles("  ")

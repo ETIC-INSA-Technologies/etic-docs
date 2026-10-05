@@ -22,9 +22,16 @@ const PARAMETRE = {
   updated_at: "2026-09-01T10:00:00Z",
 };
 
+/** Avant la route des paramètres, dont l'URL est un préfixe : sans clé, pas de catalogue. */
+const SANS_CATALOGUE: [string, () => Response] = [
+  "/api/v1/parametres/ia/modeles",
+  () => reponseErreur("not_found", 404),
+];
+
 describe("écran des paramètres", () => {
   it("enregistre une valeur modifiée (ADM-04)", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       ["/api/v1/parametres", (_url, init) => reponseJson(init?.method === "PUT" ? PARAMETRE : [PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -44,6 +51,7 @@ describe("écran des paramètres", () => {
 
   it("refuse localement une valeur qui n'est pas du JSON", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -56,7 +64,7 @@ describe("écran des paramètres", () => {
   });
 
   it("n'affirme pas que les valeurs par défaut viennent du fichier .env", async () => {
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/parametres", () => reponseJson([])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     expect(await screen.findByText("Aucun autre paramètre enregistré")).toBeDefined();
@@ -69,6 +77,7 @@ describe("écran des paramètres", () => {
   it("crée une clé depuis l'écran, par la route de création stricte (ADM-04)", async () => {
     const corps: unknown[] = [];
     const simulation = simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -107,6 +116,7 @@ describe("écran des paramètres", () => {
   it("affiche le refus du serveur quand la clé a été créée entre-temps (409)", async () => {
     let listes = 0;
     simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -147,6 +157,7 @@ describe("écran des paramètres", () => {
 
   it("refuse localement une clé que le serveur rejetterait", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       ["/api/v1/parametres", () => reponseJson([PARAMETRE])],
     ]);
     rendrePage(<ParametresPage />, "/parametres");
@@ -164,7 +175,7 @@ describe("écran des paramètres", () => {
   it("signale localement une clé déjà listée, sans attendre le refus du serveur", async () => {
     // Confort : le serveur refuserait de toute façon (409), mais la liste
     // affichée suffit à le dire avant l'envoi.
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([PARAMETRE])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau paramètre" }));
@@ -178,7 +189,7 @@ describe("écran des paramètres", () => {
 
   it("ne garde pas « Enregistrer » actif sur une valeur équivalente autrement formatée", async () => {
     const objet = { ...PARAMETRE, cle: "exemple.objet", valeur: { a: 2, b: 1 } };
-    simulerApi(MEMBRE_MANAGE, [["/api/v1/parametres", () => reponseJson([PARAMETRE, objet])]]);
+    simulerApi(MEMBRE_MANAGE, [SANS_CATALOGUE, ["/api/v1/parametres", () => reponseJson([PARAMETRE, objet])]]);
     rendrePage(<ParametresPage />, "/parametres");
 
     const champ = await screen.findByLabelText(`Valeur de ${PARAMETRE.cle}`);
@@ -201,6 +212,7 @@ describe("écran des paramètres", () => {
   it("désactive « Enregistrer » une fois la valeur enregistrée, même saisie avec des espaces", async () => {
     let stockee: unknown = PARAMETRE.valeur;
     simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       [
         "/api/v1/parametres",
         (_url, init) => {
@@ -228,6 +240,7 @@ describe("écran des paramètres", () => {
 
   it("présente un refus de validation du serveur comme une saisie à corriger", async () => {
     simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       [
         "/api/v1/parametres",
         (_url, init) =>
@@ -262,6 +275,7 @@ describe("écran des paramètres", () => {
 
   it("liste les motifs d'un refus de schéma (details.errors)", async () => {
     simulerApi(MEMBRE_MANAGE, [
+      SANS_CATALOGUE,
       [
         "/api/v1/parametres",
         (_url, init) =>
@@ -313,11 +327,25 @@ interface Ecriture {
 
 /**
  * Serveur simulé : la liste part de `lignes`, et chaque `PUT` y écrit — comme le
- * vrai, qui masque la valeur d'un secret dans sa réponse.
+ * vrai, qui masque la valeur d'un secret dans sa réponse. `catalogue` : les
+ * modèles que le fournisseur proposerait, servis comme le vrai serveur tant
+ * qu'une clé est enregistrée ; absent, la liste est indisponible.
  */
-function simulerReglages(lignes: { cle: string; valeur: unknown; updated_at: string }[]) {
+function simulerReglages(
+  lignes: { cle: string; valeur: unknown; updated_at: string }[],
+  catalogue?: { id: string; nom: string }[],
+) {
   const ecritures: Ecriture[] = [];
   const simulation = simulerApi(MEMBRE_MANAGE, [
+    catalogue === undefined
+      ? SANS_CATALOGUE
+      : [
+          "/api/v1/parametres/ia/modeles",
+          () =>
+            lignes.some((ligne) => ligne.cle === CLE_API.cle)
+              ? reponseJson(catalogue)
+              : reponseErreur("not_found", 404),
+        ],
     [
       "/api/v1/parametres",
       (url, init) => {
@@ -399,6 +427,14 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(screen.queryByLabelText(`Valeur de ${FRAIS_GESTION.cle}`)).toBeNull();
   });
 
+  it("n'affiche aucune date de modification", async () => {
+    simulerReglages([FRAIS_GESTION, CLE_API, MODELE, PARAMETRE]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    expect(await screen.findByLabelText(`Valeur de ${PARAMETRE.cle}`)).toBeDefined();
+    expect(screen.queryByText(/Modifiée? le/)).toBeNull();
+  });
+
   it("dit qu'une valeur enregistrée inexploitable est ignorée, plutôt que de la taire", async () => {
     // Écrite hors de l'API — le serveur refuse ce type à l'écriture et l'ignore
     // à la lecture : un champ vide laisserait croire à un réglage absent.
@@ -475,12 +511,103 @@ describe("clé API du fournisseur d'IA : écriture seule (ADM-04, NFR-02)", () =
   });
 });
 
-describe("modèle du fournisseur d'IA (ADM-04)", () => {
+const CATALOGUE = [
+  { id: "claude-opus-5-5", nom: "Claude Opus 5.5" },
+  { id: "claude-opus-5", nom: "Claude Opus 5" },
+];
+
+describe("modèle du fournisseur d'IA, choisi dans la liste du fournisseur (ADM-04)", () => {
+  it("propose les modèles de la clé et enregistre celui qui est choisi", async () => {
+    const { ecritures } = simulerReglages([CLE_API, MODELE], CATALOGUE);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const liste = (await screen.findByRole("combobox", { name: "Modèle" })) as HTMLSelectElement;
+    await waitFor(() => expect(liste.disabled).toBe(false));
+    expect(liste.value).toBe("claude-opus-5");
+    expect(within(liste).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Claude Opus 5.5",
+      "Claude Opus 5",
+    ]);
+
+    const bouton = screen.getByRole("button", { name: "Enregistrer le modèle" });
+    expect((bouton as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(liste, { target: { value: "claude-opus-5-5" } });
+    fireEvent.click(bouton);
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "ia.modele", valeur: "claude-opus-5-5" });
+  });
+
+  it("ne relit la liste chez le fournisseur qu'au changement de clé", async () => {
+    const { simulation, ecritures } = simulerReglages([CLE_API, MODELE], CATALOGUE);
+    rendrePage(<ParametresPage />, "/parametres");
+    const lectures = () =>
+      simulation.appels.filter((appel) => appel.url.endsWith("/parametres/ia/modeles")).length;
+
+    await screen.findByRole("option", { name: "Claude Opus 5.5" });
+    fireEvent.change(screen.getByLabelText("Frais de gestion"), { target: { value: "12" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Enregistrer le pourcentage « Frais de gestion »/ }),
+    );
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(lectures()).toBe(1);
+
+    fireEvent.change(screen.getByLabelText("Remplacer la clé API"), {
+      target: { value: `sk-ant-api03-${"y".repeat(30)}` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remplacer la clé" }));
+    await waitFor(() => expect(lectures()).toBe(2));
+  });
+
+  it("garde dans la liste un identifiant saisi avant l'enregistrement de la clé", async () => {
+    const { ecritures } = simulerReglages([], CATALOGUE);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByRole("textbox", { name: "Modèle" }), {
+      target: { value: "claude-sonnet-5" },
+    });
+    fireEvent.change(screen.getByLabelText("Clé API"), {
+      target: { value: `sk-ant-api03-${"z".repeat(30)}` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la clé" }));
+
+    const liste = (await screen.findByRole("combobox", { name: "Modèle" })) as HTMLSelectElement;
+    await waitFor(() => expect(liste.disabled).toBe(false));
+    // Ce qu'« Enregistrer » enverrait est ce que la liste montre.
+    expect(liste.value).toBe("claude-sonnet-5");
+    expect(liste.selectedOptions[0]?.textContent).toBe("claude-sonnet-5 (indisponible)");
+    expect(ecritures.map((ecriture) => ecriture.cle)).toEqual(["ia.cle_api"]);
+  });
+
+  it("garde à l'écran un modèle enregistré que le fournisseur ne propose plus", async () => {
+    simulerReglages([CLE_API, { ...MODELE, valeur: "claude-opus-4-1" }], CATALOGUE);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const liste = (await screen.findByRole("combobox", { name: "Modèle" })) as HTMLSelectElement;
+    await waitFor(() => expect(liste.disabled).toBe(false));
+    expect(liste.value).toBe("claude-opus-4-1");
+    expect(within(liste).getByRole("option", { name: "claude-opus-4-1 (indisponible)" })).toBeDefined();
+  });
+
+  it("ne présélectionne aucun modèle quand rien n'est réglé", async () => {
+    simulerReglages([CLE_API], CATALOGUE);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const liste = (await screen.findByRole("combobox", { name: "Modèle" })) as HTMLSelectElement;
+    await waitFor(() => expect(liste.disabled).toBe(false));
+    expect(liste.value).toBe("");
+    expect(
+      (screen.getByRole("button", { name: "Enregistrer le modèle" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});
+
+describe("modèle du fournisseur d'IA, saisi quand la liste est indisponible (ADM-04)", () => {
   it("enregistre un identifiant de modèle", async () => {
     const { ecritures } = simulerReglages([MODELE]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = (await screen.findByLabelText("Modèle")) as HTMLInputElement;
+    const champ = (await screen.findByRole("textbox", { name: "Modèle" })) as HTMLInputElement;
     expect(champ.value).toBe("claude-opus-5");
     fireEvent.change(champ, { target: { value: "claude-sonnet-5" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer le modèle" }));
@@ -493,7 +620,7 @@ describe("modèle du fournisseur d'IA (ADM-04)", () => {
     simulerReglages([{ ...MODELE, valeur: 42 }]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    const champ = (await screen.findByLabelText("Modèle")) as HTMLInputElement;
+    const champ = (await screen.findByRole("textbox", { name: "Modèle" })) as HTMLInputElement;
     expect(champ.value).toBe("");
     expect(screen.getByText(/n'est pas un modèle/)).toBeDefined();
   });
@@ -502,7 +629,7 @@ describe("modèle du fournisseur d'IA (ADM-04)", () => {
     const { simulation } = simulerReglages([MODELE]);
     rendrePage(<ParametresPage />, "/parametres");
 
-    fireEvent.change(await screen.findByLabelText("Modèle"), {
+    fireEvent.change(await screen.findByRole("textbox", { name: "Modèle" }), {
       target: { value: "le dernier Claude" },
     });
 

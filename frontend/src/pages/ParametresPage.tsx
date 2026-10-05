@@ -6,13 +6,17 @@ import { Card, CardBody, CardHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { EtatRequete } from "../components/EtatRequete";
-import { Field, Input } from "../components/Field";
+import { Field, Input, Select } from "../components/Field";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Table, Td, Th, Tr } from "../components/Table";
-import { useCreerParametre, useEnregistrerParametre, useParametres } from "../hooks/useParametres";
+import {
+  useCreerParametre,
+  useEnregistrerParametre,
+  useModelesIa,
+  useParametres,
+} from "../hooks/useParametres";
 import { erreursChamps } from "../lib/erreurs";
-import { formaterDateHeure } from "../lib/format";
 import {
   CLES_REGLAGES,
   CLE_IA_CLE_API,
@@ -139,7 +143,6 @@ export function ParametresPage() {
                   <tr>
                     <Th>Clé</Th>
                     <Th>Valeur (JSON)</Th>
-                    <Th>Modifié le</Th>
                     <Th />
                   </tr>
                 </thead>
@@ -211,17 +214,16 @@ function ReglagePourcentage({
   // écriture ; il n'en subsiste qu'une posée hors de l'API, qu'il ignore.
   const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "number";
 
-  function indice(): string | undefined {
-    if (parametre === undefined) return undefined;
-    if (valeurInexploitable) {
-      return "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici.";
-    }
-    return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
-  }
-
   return (
     <div>
-      <Field libelle={libelle} indice={indice()}>
+      <Field
+        libelle={libelle}
+        indice={
+          valeurInexploitable
+            ? "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici."
+            : undefined
+        }
+      >
         {(id) => (
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
@@ -303,9 +305,6 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
           <>
             <Badge ton="ok">Clé enregistrée</Badge>
             {apercu && <code className="font-mono text-xs text-ink">{apercu}</code>}
-            <span className="text-xs text-muted">
-              Modifiée le {formaterDateHeure(parametre.updated_at)}.
-            </span>
           </>
         )}
       </div>
@@ -354,12 +353,18 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
   );
 }
 
-/** Modèle utilisé pour l'analyse du phasage : un identifiant de modèle, sans espace. */
+/**
+ * Modèle utilisé pour l'analyse du phasage : un identifiant de modèle, sans espace.
+ *
+ * Choisi dans la liste que le fournisseur rend pour la clé enregistrée, qui suit
+ * ses sorties et retraits. Sans cette liste — pas de clé, clé refusée, fournisseur
+ * injoignable —, l'identifiant se saisit à la main, comme avant.
+ */
 function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
   const enregistrement = useEnregistrerParametre();
-  const [texte, setTexte] = useState(() =>
-    typeof parametre?.valeur === "string" ? parametre.valeur : "",
-  );
+  const modeles = useModelesIa();
+  const enregistre = typeof parametre?.valeur === "string" ? parametre.valeur : "";
+  const [texte, setTexte] = useState(enregistre);
 
   const saisie = texte.trim();
   const erreurLocale =
@@ -375,30 +380,67 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
   // se dit plutôt que de laisser un champ vide passer pour un réglage absent.
   const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "string";
 
-  function indice(): string {
+  function indice(): string | undefined {
     if (parametre === undefined) {
       return "Aucun modèle enregistré : l'application utilise son modèle par défaut.";
     }
     if (valeurInexploitable) {
       return "La valeur enregistrée n'est pas un modèle : l'application utilise son modèle par défaut.";
     }
-    return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
+    return undefined;
   }
+
+  // Le modèle enregistré reste affiché même quand le fournisseur ne le propose
+  // plus : l'écran dit ce qui est réglé, pas ce qu'il voudrait voir réglé. De même
+  // pour un identifiant saisi à la main avant que la liste n'arrive : la liste
+  // montre ce qu'« Enregistrer » enverrait.
+  const options = modeles.data ?? [];
+  const horsListe = [...new Set([enregistre, texte])].filter(
+    (valeur) => valeur !== "" && !options.some((modele) => modele.id === valeur),
+  );
 
   return (
     <div>
       <Field libelle="Modèle" indice={indice()}>
         {(id) => (
           <div className="flex items-center gap-2">
-            <Input
-              id={id}
-              value={texte}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={erreurLocale !== null || undefined}
-              className="min-w-0 flex-1 font-mono"
-              onChange={(e) => setTexte(e.target.value)}
-            />
+            {modeles.isError ? (
+              <Input
+                id={id}
+                value={texte}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={erreurLocale !== null || undefined}
+                className="min-w-0 flex-1 font-mono"
+                onChange={(e) => setTexte(e.target.value)}
+              />
+            ) : (
+              <Select
+                id={id}
+                value={texte}
+                disabled={modeles.isPending}
+                className="min-w-0 flex-1"
+                onChange={(e) => setTexte(e.target.value)}
+              >
+                {/* Sans réglage, rien n'est présélectionné : « Enregistrer » ne
+                    s'allume que sur un choix. */}
+                {texte === "" && (
+                  <option value="" disabled>
+                    Choisir un modèle
+                  </option>
+                )}
+                {horsListe.map((valeur) => (
+                  <option key={valeur} value={valeur}>
+                    {modeles.isPending ? valeur : `${valeur} (indisponible)`}
+                  </option>
+                ))}
+                {options.map((modele) => (
+                  <option key={modele.id} value={modele.id}>
+                    {modele.nom}
+                  </option>
+                ))}
+              </Select>
+            )}
             <Button
               taille="sm"
               variante="primaire"
@@ -478,7 +520,6 @@ function LigneParametre({ parametre }: { parametre: Parametre }) {
             className="font-mono"
           />
         </Td>
-        <Td className="text-muted">{formaterDateHeure(parametre.updated_at)}</Td>
         <Td>
           <Button
             taille="sm"
@@ -494,7 +535,7 @@ function LigneParametre({ parametre }: { parametre: Parametre }) {
       {(erreurLocale || enregistrement.error) && (
         <tr>
           <Td className="bg-canvas" />
-          <td className="border-b border-line px-4 py-2" colSpan={3}>
+          <td className="border-b border-line px-4 py-2" colSpan={2}>
             {erreurLocale ? (
               <p role="alert" className="text-sm text-danger">
                 {erreurLocale}

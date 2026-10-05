@@ -686,6 +686,7 @@ Points repris de la documentation Anthropic et du SDK `anthropic` **1.11.0**, co
 | Plafond de réponse | `max_tokens = 16 000`, réflexion comprise |
 | Consommation | `usage.input_tokens` / `usage.output_tokens` / `usage.cache_read_input_tokens` |
 | Erreurs | exceptions typées du SDK (`APITimeoutError`, `AuthenticationError`, `NotFoundError`, `APIStatusError`…) |
+| Catalogue des modèles | `GET /v1/models`, via `Anthropic().models.list()` (paginé par le SDK) : alimente la liste déroulante du réglage `ia.modele` (`claude.py::lister_modeles`). Seuls les modèles dont `capabilities` déclare `thinking.types.adaptive` **et** `structured_outputs` sont proposés ; un modèle sans `capabilities` est gardé. Pages de 1 000, délai de lecture 10 s, un rejeu au plus ; l'admin ne relit la liste qu'au changement de clé |
 
 **Limites de l'API à connaître** : requête plafonnée à 32 Mo et PDF à 600 pages (100 pages sur les
 modèles à fenêtre de 200 k). ETIC Docs refuse **avant l'appel** un PDF de plus de 20 Mio — l'encodage
@@ -701,8 +702,8 @@ par la validation Pydantic ».
 
 **Ce que ce tableau n'a pas prouvé — à constater en recette (cahier §13.4).** Il est lu dans la
 documentation et dans le SDK, et exercé contre un **double** du client (`FournisseurIAClaude._client`) :
-aucun test ne sort sur le réseau, donc aucun test ne dit ce que l'API répond. Trois points attendent
-un appel réel, tous trois sur une étude de test :
+aucun test ne sort sur le réseau, donc aucun test ne dit ce que l'API répond. Quatre points attendent
+un appel réel — les trois premiers sur une étude de test, le dernier sur la page Paramètres :
 
 - **réflexion adaptative et sortie structurée dans le même appel** — `thinking={"type": "adaptive"}`
   et `output_config` sont documentés séparément ; leur combinaison n'a pas été vue passer. Un refus
@@ -713,7 +714,10 @@ un appel réel, tous trois sur une étude de test :
   se lira jamais comme un résultat partiel ; ce qu'on ignore, c'est si un phasage réel de trente
   pages tient dans ce plafond ;
 - **la consommation et la durée réelles** d'une analyse courante, que NFR-10 borne à 120 s et que le
-  journal `ia.analyse` consignera dès le premier appel.
+  journal `ia.analyse` consignera dès le premier appel ;
+- **l'arbre `capabilities` du catalogue des modèles** — lu dans les types du SDK, pas dans une
+  réponse réelle : la liste déroulante du réglage du modèle doit proposer les modèles courants. Une
+  liste vide trahirait un filtre trop strict.
 
 ### 6.3 Clé, modèle, coûts (INT-09, PHA-07)
 
@@ -726,7 +730,10 @@ un appel réel, tous trois sur une étude de test :
   variable d'environnement `ANTHROPIC_API_KEY` ou sur un profil d'authentification local.
 - **Modèle** : repli sur `claude-opus-5` à défaut de réglage. Le modèle réglé doit appartenir à la
   génération courante : la réflexion adaptative est rejetée par les modèles plus anciens, ce qui
-  sort en `http_400` explicite plutôt qu'en comportement dégradé silencieux.
+  sort en `http_400` explicite plutôt qu'en comportement dégradé silencieux. L'admin le choisit
+  dans la liste que rend `GET /api/v1/parametres/ia/modeles` — le catalogue du fournisseur pour la
+  clé enregistrée, filtré sur ces capacités (§6.2) ; sans clé (`404`) ou clé refusée (`502`),
+  l'identifiant se saisit à la main.
 - **Journal** : chaque appel écrit `ia.analyse` avec le modèle demandé, le modèle servi et la
   consommation de jetons — **avant** l'exploitation de la réponse, pour qu'un appel payé puis
   rejeté laisse quand même sa trace de coût. Jamais le contenu du document, le contexte, le
@@ -736,7 +743,8 @@ un appel réel, tous trois sur une étude de test :
 ### 6.4 Données transmises (NFR-05)
 
 Le PDF du phasage, le contexte complémentaire, le résultat précédent, le prompt système et la
-consigne d'analyse — **et rien d'autre**. Aucune donnée issue de HubSpot ni de l'annuaire.
+consigne d'analyse — **et rien d'autre**. Aucune donnée issue de HubSpot ni de l'annuaire. La
+lecture du catalogue des modèles (§6.2) n'envoie que la clé : une requête `GET` sans corps.
 
 Ce n'est pas une intention mais une propriété de structure, vérifiée à trois niveaux :
 la structure d'entrée (`DemandeAnalyse`) n'a pas de champ où loger une donnée du CRM ; le schéma
@@ -802,3 +810,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-04 | §1.5 : décision §15.8 du cahier amendée — frais saisis depuis la carte (HUB-11) en % du prix total signé ou en euros, figés en euros dans `frais_saisis` et prioritaires sur la transaction ; défaut en **pourcentage** (`pourcentage.*_defaut`, 15 % et 3 %) au lieu d'un montant |
 | 2026-10-05 | §1.5 : HUB-03 amendée le 2026-10-04 — la carte **nomme** les intervenants : `firstname` / `lastname` lus à chaque contexte servi à la carte, sans stockage ni journalisation |
 | 2026-10-04 | §6 (audit du Lot 2) : appel **streamé** (`messages.stream`), échéance globale de 300 s, délai de lecture entre fragments, aucun rejeu d'un délai dépassé ; NFR-10 requalifié en cible mesurée, non en coupure ; `ReponseRejeteeError` porte la consommation d'un appel facturé puis rejeté ; tous les contextes complémentaires sont transmis, dans l'ordre |
+| 2026-10-05 | §6.2, §6.3, §6.4 : catalogue des modèles (`GET /v1/models`) lu avec la clé enregistrée pour proposer le modèle en liste déroulante dans l'admin, filtré sur la réflexion adaptative et la sortie structurée ; seule la clé part |

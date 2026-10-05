@@ -1,6 +1,12 @@
 /** Paramètres applicatifs persistés (ADM-04, DATABASE.md §4.8). */
-import type { Parametre, ParametreCreation, ParametreEcriture } from "../types/api";
+import type { ModeleIA, Parametre, ParametreCreation, ParametreEcriture } from "../types/api";
 import { api } from "./client";
+
+/** Modèles proposés au réglage `ia.modele`, lus chez le fournisseur avec la clé
+ *  enregistrée, les plus récents d'abord. Sans clé : `404` ; clé refusée : `502`. */
+export function listerModelesIa(signal?: AbortSignal) {
+  return api.get<ModeleIA[]>("/api/v1/parametres/ia/modeles", { signal });
+}
 
 /** ⚠️ Non paginé au contrat : `GET /api/v1/parametres` renvoie un tableau nu et
  *  n'accepte aucun paramètre de requête — la table est bornée par nature. */

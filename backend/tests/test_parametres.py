@@ -405,6 +405,43 @@ def test_adm04_un_modele_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) 
     assert parametres.modele_ia(db) == parametres.MODELE_IA_DEFAUT
 
 
+def test_adm04_les_modeles_proposes_sont_lus_avec_la_cle_enregistree(
+    client, entetes_manage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le catalogue part avec la clé déchiffrée, et seulement elle (`claude.lister_modeles`
+    est exercé contre un transport simulé dans `test_ia_claude.py`)."""
+    from app.integrations.ia import claude
+    from app.integrations.ia.base import ModeleDisponible
+
+    cles_recues: list[str] = []
+
+    def lister(cle_api: str) -> list[ModeleDisponible]:
+        cles_recues.append(cle_api)
+        return [ModeleDisponible(id="claude-opus-5-5", nom="Claude Opus 5.5")]
+
+    monkeypatch.setattr(claude, "lister_modeles", lister)
+    _enregistrer_cle_api(client, entetes_manage)
+
+    reponse = client.get("/api/v1/parametres/ia/modeles", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == [{"id": "claude-opus-5-5", "nom": "Claude Opus 5.5"}]
+    assert cles_recues == [_CLE_API]
+
+
+def test_adm04_sans_cle_api_aucun_modele_n_est_propose(client, entetes_manage) -> None:
+    reponse = client.get("/api/v1/parametres/ia/modeles", headers=entetes_manage)
+
+    assert reponse.status_code == 404, reponse.text
+    assert "administrateur" in erreur(reponse)["message"]
+
+
+def test_adm04_les_modeles_proposes_sont_reserves_a_un_manage(client, entetes_read) -> None:
+    reponse = client.get("/api/v1/parametres/ia/modeles", headers=entetes_read)
+
+    assert reponse.status_code == 403, reponse.text
+
+
 # --- Création stricte (ADM-04) --------------------------------------------------------------
 
 

@@ -713,9 +713,9 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
-| `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, **tous** les contextes complémentaires dans l'ordre, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques), `ReponseRejeteeError` (réponse facturée mais rejetée, porte la consommation), `TAILLE_MAX_PDF_OCTETS` (borne du dépôt et de l'envoi). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
+| `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, **tous** les contextes complémentaires dans l'ordre, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques), `ReponseRejeteeError` (réponse facturée mais rejetée, porte la consommation), `ModeleDisponible` (un modèle proposé au réglage), `TAILLE_MAX_PDF_OCTETS` (borne du dépôt et de l'envoi). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
 | `integrations/ia/prompt.py` | Consignes données au modèle — le seul endroit où se joue l'anti-invention (PHA-02). Relu comme du code. | PHA-02 |
-| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, appel **streamé** sous une échéance globale de 300 s (`ia/base.py::ECHEANCE_ANALYSE_SECONDES` ; les 120 s de NFR-10 sont une cible mesurée, pas une coupure), retries du SDK (`EXTERNAL_MAX_RETRIES`) sauf sur délai dépassé, journal du modèle et de la consommation de jetons, échecs compris. | INT-08, INT-09, PHA-07 |
+| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, appel **streamé** sous une échéance globale de 300 s (`ia/base.py::ECHEANCE_ANALYSE_SECONDES` ; les 120 s de NFR-10 sont une cible mesurée, pas une coupure), retries du SDK (`EXTERNAL_MAX_RETRIES`) sauf sur délai dépassé, journal du modèle et de la consommation de jetons, échecs compris. `lister_modeles` : catalogue `GET /v1/models` de la clé, réduit aux modèles à réflexion adaptative et sortie structurée, pour le réglage du modèle (ADM-04). | INT-08, INT-09, PHA-07, ADM-04 |
 | `integrations/ia/factice.py` | Implémentation factice à réponses programmées (résultats, pannes, réponses rejetées, effet exécuté pendant l'appel), sans réseau — la suite de tests tourne dessus. | INT-08 |
 
 Les scopes HubSpot demandés sont **de lecture seule** et listés dans `INTEGRATIONS.md` (INT-02) ;
@@ -723,7 +723,8 @@ le compte de service Google n'a accès qu'au Drive partagé « ETIC Docs » (INT
 
 L'abstraction « fournisseur d'IA » (cahier §6.6) est livrée ; **aucun appel à Anthropic n'est fait
 hors de `integrations/ia/claude.py`**, et rien d'autre que le PDF du phasage, le contexte
-complémentaire et le résultat précédent n'y entre (INT-09, NFR-05).
+complémentaire et le résultat précédent n'y entre (INT-09, NFR-05) ; la lecture du catalogue des
+modèles, pour le réglage `ia.modele`, n'envoie que la clé.
 
 Les API Google Docs et Slides de la génération sont **un module de plus, pas un second dispositif**
 (`integrations/docs_slides.py`) : même compte de service, mêmes scopes, même nom de service dans les
@@ -765,7 +766,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `POST /api/v1/documents/{id}/pdf` | `manage` | GEN-05, ADM-06 — export à la demande ; un second export met le PDF précédent à la corbeille |
 | `GET/POST/PATCH /api/v1/types-document…` + `GET/PUT …/balises` | `manage` | ADM-03, MET-04, MET-05 — **aucune route `DELETE`** |
 | `GET /api/v1/types-document/sources-balises` · `GET /api/v1/types-document/templates` | `manage` | ADM-03, GEN-02 — ce qu'une balise peut afficher (catalogue du code) et les templates de `ETIC Docs/Templates` (le **Drive** fait autorité, aucun accès base). Déclarées **avant** `/{type_document_id}` : ces segments ne sont pas des identifiants |
-| `GET /api/v1/parametres` · `POST /api/v1/parametres` (création stricte : `409` si la clé existe) · `PUT /api/v1/parametres/{cle}` (crée ou met à jour) | `manage` | ADM-04 |
+| `GET /api/v1/parametres` · `POST /api/v1/parametres` (création stricte : `409` si la clé existe) · `PUT /api/v1/parametres/{cle}` (crée ou met à jour) · `GET /api/v1/parametres/ia/modeles` (modèles accessibles à la clé enregistrée, lus chez le fournisseur : `404` sans clé, `502` clé refusée) | `manage` | ADM-04 |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |

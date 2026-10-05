@@ -33,6 +33,7 @@ from app.auth.deps import Principal
 from app.core.chiffrement import Chiffreur, dechiffrer_enveloppe, enveloppe, est_enveloppe
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
+from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
 from app.services import audit
 
@@ -271,6 +272,17 @@ def modele_ia(db: Session) -> str:
         )
         return MODELE_IA_DEFAUT
     return str(reglage)
+
+
+def modeles_ia_disponibles(db: Session) -> list[ModeleDisponible]:
+    """Modèles proposés au réglage `ia.modele`, lus chez le fournisseur avec la clé enregistrée.
+
+    Sans clé, le même refus que l'analyse (`cle_api_ia`). L'import du SDK est fait ici, comme
+    dans `analyse_phasage.fournisseur_ia` : lister les paramètres ne doit pas le tirer.
+    """
+    from app.integrations.ia import claude
+
+    return claude.lister_modeles(cle_api_ia(db))
 
 
 def cle_api_ia(db: Session) -> str:

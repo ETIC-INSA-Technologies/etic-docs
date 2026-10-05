@@ -2,7 +2,8 @@
 
 Seule implémentation réelle de `FournisseurIA` au Lot 2 (§6.6). Elle fait exactement une
 chose : soumettre un PDF et une consigne, et rendre le résultat structuré que le schéma
-impose.
+impose. À côté, hors de l'interface `FournisseurIA`, `lister_modeles` lit le catalogue des
+modèles accessibles à la clé, pour le réglage du modèle dans l'admin (ADM-04).
 
 **Ce qui sort d'ETIC Docs (NFR-05, INT-09), et rien d'autre** — la requête est construite
 ici, et nulle part ailleurs :
@@ -79,6 +80,7 @@ from app.integrations.ia.base import (
     MIME_PDF,
     TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
+    ModeleDisponible,
     ReponseRejeteeError,
     ResultatAnalyse,
 )
@@ -113,6 +115,12 @@ _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 #: Plafond de la réponse, réflexion comprise. Une fiche d'extraction complète tient très en
 #: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
+
+#: Délai de lecture de la liste des modèles : une réponse courte, attendue par un écran.
+_DELAI_CATALOGUE_SECONDES: Final[float] = 10.0
+
+#: Taille de page maximale de `GET /v1/models`.
+_TAILLE_PAGE_CATALOGUE: Final[int] = 1000
 
 
 class _DelaiAvantReponseError(Exception):
@@ -226,40 +234,21 @@ class FournisseurIAClaude:
                 ) as flux,
             ):
                 reponse = await flux.get_final_message()
-        except (
-            TimeoutError,
-            _DelaiAvantReponseError,
-            anthropic.APITimeoutError,
-            httpx2.TimeoutException,
-        ) as exc:
-            # Échéance globale, délai avant les en-têtes, ou silence du flux une fois ouvert.
-            raise self._panne("timeout", "Délai dépassé pendant l'analyse du document.") from exc
-        except (anthropic.APIConnectionError, httpx2.TransportError) as exc:
-            raise self._panne(
-                "network_error", f"Erreur réseau vers le fournisseur : {type(exc).__name__}."
-            ) from exc
-        except anthropic.AuthenticationError as exc:
-            # Distinct de « clé absente », traité dans les paramètres : ici la clé existe et
-            # le fournisseur la refuse. Un administrateur doit la vérifier, pas la saisir.
-            raise self._panne(
-                "cle_api_invalide", "La clé API est refusée par le fournisseur.", 401
-            ) from exc
-        except anthropic.NotFoundError as exc:
-            raise self._panne(
-                "modele_inconnu", f"Le modèle « {self.modele} » est inconnu du fournisseur.", 404
-            ) from exc
-        except anthropic.APIStatusError as exc:
-            if exc.status_code < 400:
+        except _ERREURS_SDK as exc:
+            if isinstance(exc, anthropic.NotFoundError):
+                raise _panne(
+                    "modele_inconnu",
+                    f"Le modèle « {self.modele} » est inconnu du fournisseur.",
+                    404,
+                ) from exc
+            if isinstance(exc, anthropic.APIStatusError) and exc.status_code < 400:
                 # Événement `error` reçu dans un flux déjà ouvert (surcharge en cours de
                 # génération) : la réponse HTTP était un succès, son statut ne dit rien.
-                raise self._panne(
+                raise _panne(
                     "flux_interrompu", "Le fournisseur a interrompu sa réponse en cours de flux."
                 ) from exc
-            raise self._panne(
-                f"http_{exc.status_code}",
-                f"Réponse {exc.status_code} du fournisseur.",
-                exc.status_code,
-            ) from exc
+            # Échéance globale, délai avant les en-têtes, ou silence du flux une fois ouvert.
+            raise _panne_sdk(exc, delai="Délai dépassé pendant l'analyse du document.") from exc
 
         # Avant toute exploitation : l'appel a été payé, sa trace de coût est due (PHA-07).
         self._journaliser(reponse)
@@ -289,7 +278,7 @@ class FournisseurIAClaude:
     def _verifier_taille(self, demande: DemandeAnalyse[Any]) -> None:
         taille = len(demande.document.contenu)
         if taille > TAILLE_MAX_PDF_OCTETS:
-            raise self._panne(
+            raise _panne(
                 "document_trop_volumineux",
                 f"Le document fait {taille} octets, au-delà de la limite du fournisseur.",
                 413,
@@ -397,10 +386,86 @@ class FournisseurIAClaude:
             },
         )
 
-    @staticmethod
-    def _panne(code: str, message: str, status: int | None = None) -> IntegrationError:
-        """Toute défaillance porte le nom du service (NFR-06, NFR-08)."""
-        return IntegrationError(NOM_FOURNISSEUR, code, message, status)
+
+def _panne(code: str, message: str, status: int | None = None) -> IntegrationError:
+    """Toute défaillance porte le nom du service (NFR-06, NFR-08)."""
+    return IntegrationError(NOM_FOURNISSEUR, code, message, status)
+
+
+#: Ce que le SDK et son transport lèvent sur une défaillance — traduit par `_panne_sdk`.
+_ERREURS_SDK: Final = (
+    TimeoutError,
+    _DelaiAvantReponseError,
+    anthropic.APIConnectionError,
+    anthropic.APIStatusError,
+    httpx2.TransportError,
+)
+
+
+def _panne_sdk(exc: BaseException, *, delai: str) -> IntegrationError:
+    """Traduction commune d'une exception de `_ERREURS_SDK` ; `delai` dit ce qui a expiré."""
+    if isinstance(
+        exc,
+        (TimeoutError, _DelaiAvantReponseError, anthropic.APITimeoutError, httpx2.TimeoutException),
+    ):
+        return _panne("timeout", delai)
+    if isinstance(exc, anthropic.AuthenticationError):
+        # Distinct de « clé absente », traité dans les paramètres : ici la clé existe et le
+        # fournisseur la refuse. Un administrateur doit la vérifier, pas la saisir.
+        return _panne("cle_api_invalide", "La clé API est refusée par le fournisseur.", 401)
+    if isinstance(exc, anthropic.APIStatusError):
+        return _panne(
+            f"http_{exc.status_code}", f"Réponse {exc.status_code} du fournisseur.", exc.status_code
+        )
+    return _panne("network_error", f"Erreur réseau vers le fournisseur : {type(exc).__name__}.")
+
+
+def lister_modeles(
+    cle_api: str, *, transport: httpx2.BaseTransport | None = None
+) -> list[ModeleDisponible]:
+    """Modèles que `cle_api` peut appeler **et** que l'analyse sait employer (ADM-04).
+
+    `GET /v1/models`, paginé par le SDK : la liste suit les sorties et retraits d'Anthropic
+    sans rien coder en dur. Seule la clé part chez le fournisseur — aucun contenu (NFR-05).
+    Un modèle sans réflexion adaptative ni sortie structurée est écarté : l'analyse les exige
+    toutes deux, il échouerait en `http_400`. Un modèle dont l'API ne déclare pas les
+    capacités est gardé : rien ne permet de l'écarter. Les plus récents d'abord.
+
+    Pas de middleware anti-rejeu ici : une lecture de catalogue ne coûte rien à rejouer. Un
+    seul rejeu, en revanche : un écran attend la réponse.
+    """
+    if not cle_api.strip():
+        raise ValueError("La liste des modèles exige une clé API non vide.")
+    client = anthropic.Anthropic(
+        api_key=cle_api.strip(),
+        timeout=anthropic.Timeout(_DELAI_CATALOGUE_SECONDES, connect=_TIMEOUT_CONNEXION_SECONDES),
+        max_retries=min(1, max_retries_externe()),
+        http_client=None if transport is None else httpx2.Client(transport=transport),
+    )
+    try:
+        with client:
+            # `limit` au maximum de l'API : une seule page en pratique, au lieu de pages de 20.
+            modeles = [
+                modele
+                for modele in client.models.list(limit=_TAILLE_PAGE_CATALOGUE)
+                if _modele_compatible(modele)
+            ]
+    except _ERREURS_SDK as exc:
+        raise _panne_sdk(exc, delai="Délai dépassé en lisant la liste des modèles.") from exc
+    modeles.sort(key=lambda modele: modele.created_at, reverse=True)
+    return [
+        ModeleDisponible(id=modele.id, nom=modele.display_name or modele.id) for modele in modeles
+    ]
+
+
+def _modele_compatible(modele: Any) -> bool:
+    """Réflexion adaptative et sortie structurée : ce que `_analyser` envoie à chaque appel."""
+    capacites = modele.capabilities
+    if capacites is None:
+        return True
+    return bool(
+        capacites.thinking.types.adaptive.supported and capacites.structured_outputs.supported
+    )
 
 
 def _nombre(usage: Any, champ: str) -> int:

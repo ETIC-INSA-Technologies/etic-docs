@@ -175,6 +175,8 @@ export type ParamsTypesDocument = Query<"lister_types_api_v1_types_document_get"
 export type Parametre = S["ParametreOut"];
 export type ParametreEcriture = S["ParametreMajIn"];
 export type ParametreCreation = S["ParametreCreationIn"];
+/** Un modèle d'IA accessible à la clé enregistrée, lu chez le fournisseur (ADM-04). */
+export type ModeleIA = S["ModeleIAOut"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;

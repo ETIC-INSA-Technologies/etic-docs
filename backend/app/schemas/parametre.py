@@ -32,6 +32,15 @@ class ParametreOut(BaseModel):
         return vue_publique(valeur)
 
 
+class ModeleIAOut(BaseModel):
+    """Un modèle proposé au réglage `ia.modele` : `id` s'enregistre, `nom` s'affiche."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    nom: str
+
+
 class ParametreMajIn(BaseModel):
     """Écriture d'un paramètre (ADM-04) — la clé vient du chemin, jamais du corps.
 
