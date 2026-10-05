@@ -335,6 +335,12 @@ Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` rel
 (et `verifier.sh` à chaque démarrage) les dépendances déclarées à celles de main : une divergence
 fait échouer, car on n'installe jamais rien à travers ces liens.
 
+Une session Claude Code entrée dans un worktree y range sa conversation : arrêtée avant d'en
+ressortir (poste éteint), elle n'apparaît plus dans la liste des sessions d'`etic_docs`.
+`scripts/reprendre-sessions.sh` rouvre, dans une fenêtre Windows Terminal, un onglet par worktree
+sur sa dernière session non ouverte ailleurs (`--liste` : seulement les afficher). Sans le script :
+`claude --resume`, puis Ctrl+W pour voir les sessions de tous les worktrees.
+
 **La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
 qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :
 

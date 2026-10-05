@@ -110,7 +110,8 @@ de schéma exposé (`verifier.sh contrat` le fait).
 
 - **Fin de tour** : dire ce qui est fait, ce qui ne l'est pas, et comment reprendre. Après une
   interruption ou une reprise, relire `git status` et `git log` avant d'agir, et revérifier une
-  question ancienne plutôt que la reposer telle quelle.
+  question ancienne plutôt que la reposer telle quelle. Sessions disparues après un redémarrage
+  (restées dans leur worktree) : `scripts/reprendre-sessions.sh` les rouvre, un onglet chacune.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
   garde-fou existant sans l'avoir proposé à Lino.
 - **Modifier le code avec Edit/Write**, pas par heredoc ou script Python : le suivi des fichiers et
