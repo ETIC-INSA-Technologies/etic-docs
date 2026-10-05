@@ -95,9 +95,9 @@ describe("valeurs d'un écart", () => {
 });
 
 describe("présentation d'un état", () => {
-  it("donne un ton à chaque état connu, et reste neutre sur un état inconnu", () => {
+  it("donne un ton à chaque état", () => {
     expect(tonEtatAnalyse("prete")).toBe("accent");
     expect(tonEtatAnalyse("appliquee")).toBe("ok");
-    expect(tonEtatAnalyse("etat_futur")).toBe("neutre");
+    expect(tonEtatAnalyse("abandonnee")).toBe("neutre");
   });
 });

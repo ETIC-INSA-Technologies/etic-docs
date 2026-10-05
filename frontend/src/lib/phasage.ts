@@ -11,13 +11,12 @@
  *   • les `valeurs` d'un écart, deux valeurs nues à montrer côte à côte, dont
  *     l'unité dépend de ce qui est comparé (des JEH, des euros, des noms).
  *
- * Aucune table de couleurs ni de libellés d'état n'est recopiée ici : `etat` ne
- * voyage jamais sans `etat_libelle`, et le jour où le serveur en ajoute un, cet
- * écran l'affiche sans rien changer.
+ * Aucune table de libellés d'état n'est recopiée ici : `etat` ne voyage jamais
+ * sans `etat_libelle`.
  */
 import { TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
 import type { TonBadge } from "../components/Badge";
-import type { EcartPhasage, ManquePhasage } from "../types/api";
+import type { EcartPhasage, EtatAnalyse, ManquePhasage } from "../types/api";
 import { formaterEuros, formaterNombre } from "./format";
 
 /* -- Chemins des manques -------------------------------------------------- */
@@ -151,10 +150,11 @@ export function ecartSansContrepartie(ecart: EcartPhasage): boolean {
 
 /**
  * Couleur du badge d'un état — affaire de RENDU, donc locale (même parti pris
- * que `tonStatut`). Le texte affiché, lui, reste `etat_libelle` : un état
- * inconnu de cette table s'affiche en neutre plutôt que de ne pas s'afficher.
+ * que `tonStatut`). Le texte affiché, lui, reste `etat_libelle`. La table est
+ * exhaustive : un état ajouté côté serveur ne compile plus tant qu'il n'a pas
+ * de couleur.
  */
-const TONS_ETAT: Record<string, TonBadge> = {
+const TONS_ETAT: Record<EtatAnalyse, TonBadge> = {
   en_cours: "info",
   incomplete: "warn",
   en_attente: "warn",
@@ -164,17 +164,17 @@ const TONS_ETAT: Record<string, TonBadge> = {
   echouee: "warn",
 };
 
-export function tonEtatAnalyse(etat: string): TonBadge {
-  return TONS_ETAT[etat] ?? "neutre";
+export function tonEtatAnalyse(etat: EtatAnalyse): TonBadge {
+  return TONS_ETAT[etat];
 }
 
 /** États où l'utilisateur a la main, et où les trois issues de l'attente ont un sens. */
-export function analyseEnAttenteDUneIssue(etat: string): boolean {
+export function analyseEnAttenteDUneIssue(etat: EtatAnalyse): boolean {
   return etat === "incomplete" || etat === "en_attente";
 }
 
 /** États qui laissent l'étude sans analyse ouverte : un nouveau dépôt y repart de zéro. */
-export function analyseFermee(etat: string): boolean {
+export function analyseFermee(etat: EtatAnalyse): boolean {
   return etat === "appliquee" || etat === "abandonnee" || etat === "echouee";
 }
 

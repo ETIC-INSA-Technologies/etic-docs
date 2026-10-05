@@ -22,8 +22,10 @@ from app.core.constants import (
     TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
     TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
 )
+from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import StatutDocument
 from app.schemas.etude import IdentifiantTransaction
+from app.schemas.type_document import FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
 #: fichier part à la corbeille du Drive. `confirmation` : le document envoyé ou signé est
@@ -45,7 +47,7 @@ class DonneeManquanteOut(BaseModel):
     cette seule conversion (`services/generation.py::donnee_manquante_out`).
     """
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
 
     cle: str
     #: Chemin configuré pour la balise ; `null` quand la balise n'en a pas — elle est alors
@@ -74,6 +76,8 @@ class RegenerationOut(BaseModel):
     ne régénère pas celui de Paul.
     """
 
+    model_config = SORTIE_COMPLETE
+
     document: DocumentConcerneOut
     issue: IssueRegeneration
     #: Vrai pour un document `envoye` ou `signe` : la génération est refusée tant que
@@ -94,6 +98,8 @@ class TauxRetributionOut(BaseModel):
     n'a été confirmé pour cet intervenant.
     """
 
+    model_config = SORTIE_COMPLETE
+
     hubspot_contact_id: str
     taux_pourcent: int | None = None
     #: Total de ses JEH sur l'étude (MET-06) : ce que le taux rétribue. `null` si aucune phase
@@ -110,6 +116,8 @@ class FenetreRetributionOut(BaseModel):
     pré-rempli avec les taux déjà enregistrés. Les seuils sont servis plutôt que recopiés dans
     l'écran — le jour où ils changent, ils changent en un seul endroit.
     """
+
+    model_config = SORTIE_COMPLETE
 
     etude_id: int
     taux: list[TauxRetributionOut] = Field(default_factory=list)
@@ -137,11 +145,13 @@ class ApercuGenerationOut(BaseModel):
     aurait fait sur un JSON périmé.
     """
 
+    model_config = SORTIE_COMPLETE
+
     etude_id: int
     type_document_id: int
     type_code: str
     type_libelle: str
-    famille: str
+    famille: FamilleDocument
     famille_libelle: str
     #: Intervenant du document (MET-16) ; `null` pour un document d'étude.
     hubspot_contact_id: str | None = None
@@ -176,7 +186,7 @@ class TypeGenerableOut(BaseModel):
     libelle: str
     #: Famille du type (§5.3) : elle décide de la section de la carte qui le propose — « créer
     #: un document d'étude » (HUB-08) ou « créer un document intervenant » (HUB-09).
-    famille: str
+    famille: FamilleDocument
 
 
 # --- Entrées ----------------------------------------------------------------------------

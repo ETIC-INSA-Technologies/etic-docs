@@ -49,6 +49,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.constants import (
     CODE_TYPE_PHASAGE,
+    ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
     ETAT_ANALYSE_ABANDONNEE,
     ETAT_ANALYSE_APPLIQUEE,
     ETAT_ANALYSE_ECHOUEE,
@@ -909,7 +910,10 @@ def _hubspot_indisponible(
         _poser(
             ligne,  # type: ignore[arg-type]
             etat=ETAT_ANALYSE_EN_ATTENTE,
-            erreur={"code": "hubspot_indisponible", "message": MESSAGE_CRM_INDISPONIBLE},
+            erreur={
+                "code": ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
+                "message": MESSAGE_CRM_INDISPONIBLE,
+            },
         )
     db.commit()
     return ligne

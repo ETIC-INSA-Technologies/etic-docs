@@ -197,8 +197,8 @@ function SuiviAnalyse({
 /** Ce que l'état courant veut dire, et ce qu'il appelle — une phrase par état,
  *  jamais le code machine. */
 function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
-  const manques = analyse.manques ?? [];
-  const ecarts = analyse.ecarts ?? [];
+  const manques = analyse.manques;
+  const ecarts = analyse.ecarts;
   // Le contrôle de cohérence n'a pas pu avoir lieu : une liste d'écarts vide
   // n'y veut PAS dire « aucun écart », et le taire ferait confirmer sans filet.
   const crmInjoignable = analyse.erreur?.code === "hubspot_indisponible";
@@ -265,9 +265,8 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
         <p className="max-w-prose text-sm text-muted">Analyse abandonnée.</p>
       );
 
-    default:
-      // `echouee` : son libellé est déjà affiché en badge, et son message d'erreur est
-      // rédigé pour être lu.
+    case "echouee":
+      // Son libellé est déjà affiché en badge, et son message d'erreur est rédigé pour être lu.
       return (
         <div className="space-y-2">
           {analyse.erreur ? (
@@ -475,9 +474,7 @@ function ContextesDeja({ contextes }: { contextes: ContextePhasage[] }) {
         {contextes.map((contexte, index) => (
           <li key={index} className="text-sm text-ink">
             <span className="text-pretty">{contexte.texte}</span>
-            {contexte.ajoute_le && (
-              <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
-            )}
+            <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
           </li>
         ))}
       </ul>
@@ -680,7 +677,7 @@ function Abandon({ etudeId, enCours }: { etudeId: string; enCours: boolean }) {
  *  mais présent : c'est ce qui permet de comprendre après coup ce qui a été
  *  demandé au fournisseur, et ce que chaque relance a coûté. */
 function Suivi({ analyse }: { analyse: AnalysePhasage }) {
-  const contextes = analyse.contextes ?? [];
+  const contextes = analyse.contextes;
   return (
     <Card>
       <CardHeader titre="Suivi de l'analyse" />

@@ -25,11 +25,12 @@ import {
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   ETAT_ANALYSE_PRETE,
+  type EtatAnalyse,
 } from './api/types.ts';
 
 /** Couleur de l'étiquette d'état. Le texte, lui, est toujours `etat_libelle` (PHA-03). */
 export function varianteEtatAnalyse(
-  etat: string,
+  etat: EtatAnalyse,
 ): 'danger' | 'warning' | 'info' | 'success' | 'default' {
   switch (etat) {
     case ETAT_ANALYSE_EN_COURS:
@@ -43,10 +44,6 @@ export function varianteEtatAnalyse(
     case ETAT_ANALYSE_ECHOUEE:
       return 'danger';
     case ETAT_ANALYSE_ABANDONNEE:
-      return 'default';
-    default:
-      // Un état ajouté côté backend s'affiche avec son libellé plutôt que de faire planter la
-      // carte : il n'a simplement pas encore de couleur.
       return 'default';
   }
 }

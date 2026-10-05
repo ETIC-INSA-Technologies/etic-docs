@@ -1427,8 +1427,11 @@ export interface components {
             /** Ecarts */
             ecarts: components["schemas"]["EcartOut"][];
             erreur: components["schemas"]["ErreurAnalyseOut"] | null;
-            /** Etat */
-            etat: string;
+            /**
+             * Etat
+             * @enum {string}
+             */
+            etat: "en_cours" | "incomplete" | "en_attente" | "prete" | "appliquee" | "abandonnee" | "echouee";
             /** Etat Libelle */
             etat_libelle: string;
             /** Etude Id */
@@ -1457,21 +1460,24 @@ export interface components {
          *     puisqu'il n'y a rien à appliquer.
          */
         AnalyseOut: {
-            apercu?: components["schemas"]["ApercuOut"] | null;
+            apercu: components["schemas"]["ApercuOut"] | null;
             /** Applique Le */
-            applique_le?: string | null;
+            applique_le: string | null;
             /** Contextes */
-            contextes?: components["schemas"]["ContexteOut"][];
+            contextes: components["schemas"]["ContexteOut"][];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Ecarts */
-            ecarts?: components["schemas"]["EcartOut"][];
-            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
-            /** Etat */
-            etat: string;
+            ecarts: components["schemas"]["EcartOut"][];
+            erreur: components["schemas"]["ErreurAnalyseOut"] | null;
+            /**
+             * Etat
+             * @enum {string}
+             */
+            etat: "en_cours" | "incomplete" | "en_attente" | "prete" | "appliquee" | "abandonnee" | "echouee";
             /** Etat Libelle */
             etat_libelle: string;
             /** Etude Id */
@@ -1481,9 +1487,9 @@ export interface components {
             /** Id */
             id: number;
             /** Manques */
-            manques?: components["schemas"]["ManqueOut"][];
+            manques: components["schemas"]["ManqueOut"][];
             /** Modele */
-            modele?: string | null;
+            modele: string | null;
             /**
              * Nb Appels Ia
              * @default 0
@@ -1544,23 +1550,26 @@ export interface components {
          */
         ApercuGenerationOut: {
             /** Donnees Manquantes */
-            donnees_manquantes?: components["schemas"]["DonneeManquanteOut"][];
+            donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
             etude_id: number;
-            /** Famille */
-            famille: string;
+            /**
+             * Famille
+             * @enum {string}
+             */
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Famille Libelle */
             famille_libelle: string;
             /** Generation Possible */
             generation_possible: boolean;
             /** Hubspot Contact Id */
-            hubspot_contact_id?: string | null;
+            hubspot_contact_id: string | null;
             /** Nom Fichier */
             nom_fichier: string;
-            regeneration?: components["schemas"]["RegenerationOut"] | null;
-            retribution?: components["schemas"]["FenetreRetributionOut"] | null;
+            regeneration: components["schemas"]["RegenerationOut"] | null;
+            retribution: components["schemas"]["FenetreRetributionOut"] | null;
             /** Sources Indisponibles */
-            sources_indisponibles?: string[];
+            sources_indisponibles: string[];
             /** Type Code */
             type_code: string;
             /** Type Document Id */
@@ -1578,7 +1587,7 @@ export interface components {
          */
         ApercuOut: {
             /** Intervenants */
-            intervenants?: components["schemas"]["IntervenantApercuOut"][];
+            intervenants: components["schemas"]["IntervenantApercuOut"][];
             json_etude: components["schemas"]["EtudeJsonV2"];
         };
         /**
@@ -1847,8 +1856,11 @@ export interface components {
          *     pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
          */
         ContexteOut: {
-            /** Ajoute Le */
-            ajoute_le?: string | null;
+            /**
+             * Ajoute Le
+             * Format: date-time
+             */
+            ajoute_le: string;
             /** Texte */
             texte: string;
         };
@@ -2037,7 +2049,7 @@ export interface components {
             /** Origine Libelle */
             origine_libelle: string;
             /** Source */
-            source?: string | null;
+            source: string | null;
         };
         /**
          * EcartOut
@@ -2048,12 +2060,15 @@ export interface components {
          *     comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
          */
         EcartOut: {
-            /** Ecart */
-            ecart: string;
+            /**
+             * Ecart
+             * @enum {string}
+             */
+            ecart: "intervenant_introuvable" | "intervenant_ambigu" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
             /** Valeurs */
-            valeurs?: {
+            valeurs: {
                 [key: string]: unknown;
             };
         };
@@ -2094,6 +2109,10 @@ export interface components {
         /**
          * ErreurAnalyseOut
          * @description Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06).
+         *
+         *     `code` reste une chaîne libre : il reprend aussi le code d'échec d'une intégration
+         *     (fournisseur d'IA, Drive), ensemble ouvert. Seul `hubspot_indisponible` est lu par les
+         *     écrans (`constants.ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE`).
          */
         ErreurAnalyseOut: {
             /** Code */
@@ -2160,7 +2179,7 @@ export interface components {
          *     cas de départ, et l'écran y affiche une invitation à déposer, pas un message d'échec.
          */
         EtatPhasageOut: {
-            analyse?: components["schemas"]["AnalyseOut"] | null;
+            analyse: components["schemas"]["AnalyseOut"] | null;
             /**
              * Depot Possible
              * @default true
@@ -2531,7 +2550,7 @@ export interface components {
              */
             seuil_usuel_min_pourcent: number;
             /** Taux */
-            taux?: components["schemas"]["TauxRetributionOut"][];
+            taux: components["schemas"]["TauxRetributionOut"][];
         };
         /**
          * FraicheurCarteOut
@@ -3309,7 +3328,7 @@ export interface components {
          */
         RegenerationOut: {
             /** Avenant Code */
-            avenant_code?: string | null;
+            avenant_code: string | null;
             /** Confirmation Requise */
             confirmation_requise: boolean;
             document: components["schemas"]["DocumentConcerneOut"];
@@ -3493,9 +3512,9 @@ export interface components {
              */
             inhabituel: boolean;
             /** Nb Jeh */
-            nb_jeh?: number | null;
+            nb_jeh: number | null;
             /** Taux Pourcent */
-            taux_pourcent?: number | null;
+            taux_pourcent: number | null;
         };
         /**
          * TemplateDriveOut
@@ -3723,8 +3742,11 @@ export interface components {
         TypeGenerableOut: {
             /** Code */
             code: string;
-            /** Famille */
-            famille: string;
+            /**
+             * Famille
+             * @enum {string}
+             */
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Id */
             id: number;
             /** Libelle */

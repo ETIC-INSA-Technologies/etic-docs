@@ -9,8 +9,9 @@ pas — un JSON d'étude non conforme au schéma — ne la fait plus échouer en
 Les valeurs contrôlées arrivent avec leur libellé (`core/libelles.py`) : la carte n'a aucune table
 de traduction à tenir.
 
-Un champ à valeur par défaut est toujours sérialisé : `SORTIE_COMPLETE` le déclare **requis**
-dans l'OpenAPI, pour que la carte n'ait pas à prévoir l'absence d'un champ qui ne manque jamais.
+Un champ à valeur par défaut est toujours sérialisé : `SORTIE_COMPLETE` (`schemas/common.py`) le
+déclare **requis** dans l'OpenAPI, pour que la carte n'ait pas à prévoir l'absence d'un champ qui
+ne manque jamais.
 
 Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-06) — `etude` vaut
 `null` et la carte affiche une invitation, pas une erreur rouge.
@@ -29,15 +30,13 @@ from app.core import libelles
 from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
+from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV2
 from app.schemas.generation import TypeGenerableOut
 from app.schemas.incoherence import LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, IntervenantApercuOut, champs_analyse
-
-#: Configuration des schémas de sortie de la carte qui portent des valeurs par défaut.
-SORTIE_COMPLETE = ConfigDict(json_schema_serialization_defaults_required=True)
 
 
 class EtudeCarteOut(BaseModel):

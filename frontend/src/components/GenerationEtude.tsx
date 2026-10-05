@@ -324,8 +324,8 @@ function ApercuGenere({
 }) {
   // Le refus de la génération fait foi sur l'aperçu : il est plus récent que lui.
   const manquantes =
-    refusManquantes.length > 0 ? refusManquantes : (apercu.donnees_manquantes ?? []);
-  const sourcesIndisponibles = apercu.sources_indisponibles ?? [];
+    refusManquantes.length > 0 ? refusManquantes : apercu.donnees_manquantes;
+  const sourcesIndisponibles = apercu.sources_indisponibles;
   const perime = refusManquantes.length > 0;
   const confirmationDue = apercu.regeneration?.confirmation_requise === true || refus !== null;
   const generationPossible = !perime && apercu.generation_possible;
@@ -548,7 +548,7 @@ function FenetreTaux({
 }) {
   const confirmation = useConfirmerRetribution(etudeId);
   const connus = useIntervenants();
-  const taux = fenetre.taux ?? [];
+  const taux = fenetre.taux;
   // `null` tant que rien n'est saisi : les contrôles montrent alors la version du serveur et
   // suivent d'eux-mêmes une confirmation. Une saisie en cours, elle, n'est jamais écrasée.
   const [saisies, setSaisies] = useState<Record<string, string> | null>(null);

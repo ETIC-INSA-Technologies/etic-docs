@@ -138,6 +138,11 @@ ECARTS_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_PRIX_TOTAL,
 )
 
+# Code d'erreur d'une analyse restee `en_attente` sans confrontation : HubSpot n'a pas repondu,
+# la liste d'ecarts est vide sans que rien ait ete controle (PHA-04). L'admin et la carte le
+# lisent pour ne pas presenter ce vide comme « aucun ecart ».
+ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE: Final[str] = "hubspot_indisponible"
+
 # Code du type de document du phasage technique dans le referentiel (§5.3, seed de `0011`) :
 # le PDF depose est range dans le dossier Drive de l'etude et reference sous ce type (PHA-01).
 CODE_TYPE_PHASAGE: Final[str] = "PT"

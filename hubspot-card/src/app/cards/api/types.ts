@@ -355,7 +355,7 @@ export interface TauxRetribution {
   /** Total de ses JEH sur l'etude (MET-06) : ce que le taux retribue. `null` si aucune phase ne le cite. */
   nb_jeh: number | null;
   /** Vrai si le taux **enregistre** sort de l'intervalle usuel : la carte avertit, sans bloquer. */
-  inhabituel?: boolean;
+  inhabituel: boolean;
 }
 
 /**
@@ -363,18 +363,17 @@ export interface TauxRetribution {
  * intervenant, ouvert par la generation d'une proposition commerciale.
  *
  * **Les seuils et le message viennent du serveur** : la carte n'en ecrit aucun en dur, et le jour
- * ou ils changent, ils changent en un seul endroit. Un seuil absent de la reponse signifie que la
- * carte n'a pas de quoi juger un taux : elle n'avertit alors pas.
+ * ou ils changent, ils changent en un seul endroit.
  */
 export interface FenetreRetribution {
   etude_id: number;
-  taux?: TauxRetribution[];
+  taux: TauxRetribution[];
   /** Pas de reglage du controle, en points de pourcentage. */
-  pas_pourcent?: number;
-  seuil_usuel_min_pourcent?: number;
-  seuil_usuel_max_pourcent?: number;
+  pas_pourcent: number;
+  seuil_usuel_min_pourcent: number;
+  seuil_usuel_max_pourcent: number;
   /** Phrase de l'avertissement de GEN-08, a afficher pour chaque taux inhabituel. */
-  message_inhabituel?: string;
+  message_inhabituel: string;
 }
 
 // --------------------------------------------------------------------------------------------
@@ -419,7 +418,7 @@ export interface ApercuGeneration {
   nom_fichier: string;
   /** Vrai si rien ne manque : la generation aboutirait (une confirmation pouvant rester due). */
   generation_possible: boolean;
-  donnees_manquantes?: DonneeManquante[];
+  donnees_manquantes: DonneeManquante[];
   /** `null` si l'etude n'a pas encore de document de ce type (et de cet intervenant). */
   regeneration: Regeneration | null;
   /** Servie pour les seuls types de la famille commerciale (GEN-08) ; `null` ailleurs. */
@@ -428,7 +427,7 @@ export interface ApercuGeneration {
    * Sources externes qui n'ont pas repondu, hors HubSpot — son indisponibilite refuse l'action
    * (MET-10). **Codes machine** : ils vont au `logger`, jamais a l'ecran.
    */
-  sources_indisponibles?: string[];
+  sources_indisponibles: string[];
 }
 
 // --------------------------------------------------------------------------------------------
@@ -436,14 +435,20 @@ export interface ApercuGeneration {
 // --------------------------------------------------------------------------------------------
 
 /**
- * États d'une analyse (PHA-03). Ce sont des **codes machine** : le texte affiché est toujours
- * `etat_libelle`, rédigé par le serveur. Ces constantes ne servent qu'à brancher l'écran —
- * quelle issue proposer, quand interroger de nouveau, quand un aperçu existe.
- *
- * `etat` est servi en `string` sans énumération dans l'OpenAPI : le déclarer en union de
- * littéraux ici mentirait sur le contrat, et un état ajouté côté backend ne compilerait plus
- * alors qu'il s'afficherait très bien avec son libellé.
+ * États d'une analyse (PHA-03), servis en énumération fermée (`EtatAnalyse` du backend). Ce sont
+ * des **codes machine** : le texte affiché est toujours `etat_libelle`, rédigé par le serveur.
+ * Les constantes ne servent qu'à brancher l'écran — quelle issue proposer, quand interroger de
+ * nouveau, quand un aperçu existe.
  */
+export type EtatAnalyse =
+  | 'en_cours'
+  | 'incomplete'
+  | 'en_attente'
+  | 'prete'
+  | 'appliquee'
+  | 'abandonnee'
+  | 'echouee';
+
 export const ETAT_ANALYSE_EN_COURS = 'en_cours';
 export const ETAT_ANALYSE_INCOMPLETE = 'incomplete';
 export const ETAT_ANALYSE_EN_ATTENTE = 'en_attente';
@@ -456,7 +461,7 @@ export const ETAT_ANALYSE_ECHOUEE = 'echouee';
  * États dans lesquels l'analyse est **ouverte** : l'étude n'en accepte pas d'autre tant que
  * celle-ci n'est pas fermée (PHA-03). Les trois autres sont terminaux.
  */
-export const ETATS_ANALYSE_OUVERTS: readonly string[] = [
+export const ETATS_ANALYSE_OUVERTS: readonly EtatAnalyse[] = [
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   ETAT_ANALYSE_EN_ATTENTE,
@@ -504,7 +509,7 @@ export interface ManquePhasage {
 export interface EcartPhasage {
   ecart: string;
   ecart_libelle: string;
-  valeurs?: Record<string, unknown>;
+  valeurs: Record<string, unknown>;
 }
 
 /** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */
@@ -516,8 +521,7 @@ export interface ErreurAnalyse {
 /** Un contexte complémentaire déjà pris en compte (`ContexteOut`, PHA-05) : relu, pas ressaisi. */
 export interface ContextePhasage {
   texte: string;
-  /** `null` pour un contexte écrit avant que la date ne soit consignée. */
-  ajoute_le?: string | null;
+  ajoute_le: string;
 }
 
 /**
@@ -620,7 +624,7 @@ export interface AnalysePhasage {
   /** Étude ETIC Docs concernée : jamais affiché, journalisé pour recouper avec les logs serveur. */
   etude_id: number;
   /** Code de l'état (voir les constantes `ETAT_ANALYSE_…`) ; le texte affiché est `etat_libelle`. */
-  etat: string;
+  etat: EtatAnalyse;
   etat_libelle: string;
   /** Nom du PDF analysé, tel qu'il a été déposé. */
   fichier: string;
