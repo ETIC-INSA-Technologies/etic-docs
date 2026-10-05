@@ -11,11 +11,8 @@ import {
 import {
   analyseEnAttenteDUneIssue,
   analyseFermee,
-  ecartSansContrepartie,
-  formaterValeurEcart,
   grouperManques,
   refusPhasageLocal,
-  SANS_CONTREPARTIE_HUBSPOT,
   tonEtatAnalyse,
 } from "../lib/phasage";
 import { formaterDateHeure } from "../lib/format";
@@ -44,10 +41,9 @@ import { Field, Textarea } from "./Field";
  *     (`useEtatPhasage`), à cadence rapprochée tant qu'elle travaille, plus du
  *     tout dès qu'elle attend l'utilisateur ou qu'elle est terminée. L'écran
  *     n'est jamais bloqué pendant ce temps (NFR-10) ;
- *   • **rien de brut n'est montré.** Un manque désigne son champ par un chemin
- *     (`phases[0].intervenants[2].nb_jeh`) : il est traduit en langage métier.
- *     Un écart porte deux valeurs nues : elles sont montrées côte à côte, avec
- *     ce que dit le phasage et ce que dit la transaction ;
+ *   • **rien de brut n'est montré.** Le champ d'un manque et les deux valeurs
+ *     d'un écart arrivent rédigés par le serveur ; les valeurs sont montrées
+ *     côte à côte, ce que dit le phasage et ce que dit la transaction ;
  *   • **l'attente a trois issues, et ce sont trois choix** (PHA-05), pas trois
  *     boutons alignés : chacune est présentée avec ce qu'elle suppose d'avoir
  *     fait avant et ce qu'elle coûte — seule la troisième jette le travail fait.
@@ -197,8 +193,8 @@ function SuiviAnalyse({
 /** Ce que l'état courant veut dire, et ce qu'il appelle — une phrase par état,
  *  jamais le code machine. */
 function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
-  const manques = analyse.manques ?? [];
-  const ecarts = analyse.ecarts ?? [];
+  const manques = analyse.manques;
+  const ecarts = analyse.ecarts;
   // Le contrôle de cohérence n'a pas pu avoir lieu : une liste d'écarts vide
   // n'y veut PAS dire « aucun écart », et le taire ferait confirmer sans filet.
   const crmInjoignable = analyse.erreur?.code === "hubspot_indisponible";
@@ -265,9 +261,8 @@ function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
         <p className="max-w-prose text-sm text-muted">Analyse abandonnée.</p>
       );
 
-    default:
-      // `echouee` : son libellé est déjà affiché en badge, et son message d'erreur est
-      // rédigé pour être lu.
+    case "echouee":
+      // Son libellé est déjà affiché en badge, et son message d'erreur est rédigé pour être lu.
       return (
         <div className="space-y-2">
           {analyse.erreur ? (
@@ -313,7 +308,7 @@ function Manques({ manques }: { manques: ManquePhasage[] }) {
 }
 
 /** PHA-04 — les écarts, chacun avec ses deux valeurs côte à côte : ce que le
- *  phasage dit, ce que la transaction dit. Le libellé de l'écart est rédigé par
+ *  phasage dit, ce que la transaction dit. Libellé et valeurs sont rédigés par
  *  le serveur, comme pour une incohérence. */
 function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   return (
@@ -338,14 +333,8 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
               </thead>
               <tbody>
                 <tr className="align-baseline">
-                  <td className="pr-4 text-ink">
-                    {formaterValeurEcart(ecart.ecart, ecart.valeurs?.["etic_docs"])}
-                  </td>
-                  <td className="text-ink">
-                    {ecartSansContrepartie(ecart)
-                      ? SANS_CONTREPARTIE_HUBSPOT
-                      : formaterValeurEcart(ecart.ecart, ecart.valeurs?.["hubspot"])}
-                  </td>
+                  <td className="pr-4 text-ink">{ecart.etic_docs}</td>
+                  <td className="text-ink">{ecart.hubspot}</td>
                 </tr>
               </tbody>
             </table>
@@ -475,9 +464,7 @@ function ContextesDeja({ contextes }: { contextes: ContextePhasage[] }) {
         {contextes.map((contexte, index) => (
           <li key={index} className="text-sm text-ink">
             <span className="text-pretty">{contexte.texte}</span>
-            {contexte.ajoute_le && (
-              <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
-            )}
+            <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
           </li>
         ))}
       </ul>
@@ -680,7 +667,7 @@ function Abandon({ etudeId, enCours }: { etudeId: string; enCours: boolean }) {
  *  mais présent : c'est ce qui permet de comprendre après coup ce qui a été
  *  demandé au fournisseur, et ce que chaque relance a coûté. */
 function Suivi({ analyse }: { analyse: AnalysePhasage }) {
-  const contextes = analyse.contextes ?? [];
+  const contextes = analyse.contextes;
   return (
     <Card>
       <CardHeader titre="Suivi de l'analyse" />

@@ -327,7 +327,7 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     suivi = requete_carte(
         CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
-    assert suivi["analyse"]["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+    assert suivi["analyse"]["ecarts"][0]["etic_docs"] == "Paul Ferrand"
 
     # 3. le contact est associé dans HubSpot, puis « revérifier » — sans appel à l'IA.
     hubspot(contacts=(JEANNE, PAUL))

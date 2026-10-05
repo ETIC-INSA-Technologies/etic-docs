@@ -268,7 +268,12 @@ def _ids_intervenants(db: Session) -> dict[str, int]:
     return {str(contact_id): int(nb) for contact_id, nb in db.execute(requete).all()}
 
 
-def _nom_contact(proprietes: dict[str, Any] | None) -> str | None:
+def nom_contact(proprietes: dict[str, Any] | None) -> str | None:
+    """« Prénom Nom » d'un contact lu dans HubSpot, ou `None` s'il n'a ni l'un ni l'autre.
+
+    Seule mise en forme d'un nom de contact : le filtre des études et les noms servis à la
+    carte (`noms_intervenants`) désignent la même personne de la même façon.
+    """
     if not proprietes:
         return None
     morceaux = (str(proprietes.get(cle) or "").strip() for cle in PROPRIETES_NOM_CONTACT)
@@ -305,7 +310,7 @@ async def intervenants_connus(
 
     items = [
         IntervenantConnu(
-            hubspot_contact_id=contact_id, nom=_nom_contact(noms.get(contact_id)), nb_etudes=nb
+            hubspot_contact_id=contact_id, nom=nom_contact(noms.get(contact_id)), nb_etudes=nb
         )
         for contact_id, nb in compte.items()
     ]

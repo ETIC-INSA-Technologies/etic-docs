@@ -49,6 +49,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core.constants import (
     CODE_TYPE_PHASAGE,
+    ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
     ETAT_ANALYSE_ABANDONNEE,
     ETAT_ANALYSE_APPLIQUEE,
     ETAT_ANALYSE_ECHOUEE,
@@ -67,6 +68,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.integrations.ia.base import (
+    ECHEANCE_ANALYSE_SECONDES,
     TAILLE_MAX_CONTEXTE,
     TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
@@ -83,7 +85,6 @@ from app.services import (
     documents,
     etudes,
     etudes_json,
-    incoherences,
     parametres,
     phasage_resultat,
     synchronisation_action,
@@ -909,7 +910,10 @@ def _hubspot_indisponible(
         _poser(
             ligne,  # type: ignore[arg-type]
             etat=ETAT_ANALYSE_EN_ATTENTE,
-            erreur={"code": "hubspot_indisponible", "message": MESSAGE_CRM_INDISPONIBLE},
+            erreur={
+                "code": ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
+                "message": MESSAGE_CRM_INDISPONIBLE,
+            },
         )
     db.commit()
     return ligne
@@ -1079,10 +1083,18 @@ def echouer_les_analyses_interrompues() -> int:
     return int(ferme or 0)
 
 
-#: Durée au-delà de laquelle une analyse `en_cours` n'a plus de tâche pour l'achever. Large
-#: devant ce qu'une tâche peut durer : téléchargement Drive, appel au fournisseur borné à
-#: 5 min rejeux compris (`integrations/ia/claude.py`), puis lecture de HubSpot.
-DUREE_MAX_EN_COURS: Final[timedelta] = timedelta(minutes=15)
+#: Ce qu'une tâche fait en dehors de l'appel au fournisseur : télécharger le PDF depuis le
+#: Drive, lire HubSpot, écrire l'état. Chacun de ces appels est borné par les délais et rejeux
+#: communs des intégrations ; la marge les couvre largement.
+MARGE_HORS_APPEL_IA: Final[timedelta] = timedelta(minutes=10)
+
+#: Durée au-delà de laquelle une analyse `en_cours` n'a plus de tâche pour l'achever : la plus
+#: longue tâche possible, soit l'échéance de l'appel au fournisseur (rejeux compris,
+#: `integrations/ia/base.py`) plus la marge. Dérivée, pour qu'allonger l'échéance ne fasse pas
+#: fermer des analyses encore en vol.
+DUREE_MAX_EN_COURS: Final[timedelta] = (
+    timedelta(seconds=ECHEANCE_ANALYSE_SECONDES) + MARGE_HORS_APPEL_IA
+)
 
 
 def echouer_si_interrompue(db: Session, etude_id: int) -> None:
@@ -1412,44 +1424,17 @@ def _ecrire_application(
         principal=principal,
         request=request,
     )
-    _verifier_coherence_ecrite(
-        db, etudes.obtenir(db, ligne.etude_id), ligne_json.payload, lecture=lecture, request=request
+    etudes_json.synchroniser_coherence(
+        db,
+        etude=etudes.obtenir(db, ligne.etude_id),
+        charge=ligne_json.payload,
+        lecture=lecture,
+        request=request,
     )
     _poser(ligne, etat=ETAT_ANALYSE_APPLIQUEE)
     db.commit()
     db.refresh(ligne)
     return ligne, modele
-
-
-def _verifier_coherence_ecrite(
-    db: Session,
-    etude: Etude,
-    payload: Mapping[str, Any],
-    *,
-    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
-    request: Any,
-) -> None:
-    """Ouvre ou lève les incohérences du JSON d'après le payload **écrit** (MET-17).
-
-    Même vérification que l'édition et la resynchronisation, sur la lecture de HubSpot qui a
-    servi au dernier contrôle : les deux natures du JSON sont entièrement établies, donc un
-    `phasage_incoherent` que l'analyse appliquée corrige est levé ici, sans attendre la
-    resynchronisation suivante.
-    """
-    proprietes, contacts = lecture
-    incoherences.synchroniser(
-        db,
-        hubspot_deal_id=etude.hubspot_deal_id,
-        natures_verifiees=coherence_json.NATURES_JSON,
-        constats=coherence_json.constats(
-            payload,
-            etude=etude,
-            proprietes=proprietes,
-            contacts=contacts,
-            pourcentages_defauts=etudes_json.pourcentages_defauts(db),
-        ),
-        request=request,
-    )
 
 
 def _journaliser_action(

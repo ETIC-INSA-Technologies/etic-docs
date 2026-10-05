@@ -18,11 +18,12 @@ Deux invariants traversent tout le fichier :
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core import constants
 from app.core.constants import (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_TOTAL_JEH,
@@ -33,6 +34,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson
 from app.schemas.extraction_phasage import ExtractionPhasage
+from app.schemas.phasage import CodeEcart, EtatAnalyse
 from app.services import audit
 from tests.aides import erreur, evenements_audit
 from tests.phasage_exemples import PDF_PHASAGE, extraction_complete, extraction_lacunaire
@@ -371,7 +373,8 @@ def test_pha04_un_intervenant_non_associe_met_l_analyse_en_attente_avec_l_ecart_
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
     assert corps["etat"] == "en_attente"
     assert [ecart["ecart"] for ecart in corps["ecarts"]] == [ECART_INTERVENANT_INTROUVABLE]
-    assert corps["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+    assert corps["ecarts"][0]["etic_docs"] == "Paul Ferrand"
+    assert corps["ecarts"][0]["hubspot"] == "Aucun contact associé ne porte ce nom"
     assert corps["ecarts"][0]["ecart_libelle"]
     assert _json_etude(db, etude)["phases"] == []
 
@@ -1113,3 +1116,16 @@ def test_pha03_une_analyse_en_cours_recente_reste_en_cours(
 
     assert corps["analyse"]["etat"] == "en_cours"
     assert corps["depot_possible"] is False
+
+
+@pytest.mark.parametrize(
+    ("contrat", "domaine"),
+    [(EtatAnalyse, constants.ETATS_ANALYSE), (CodeEcart, constants.ECARTS_PHASAGE)],
+    ids=["etat", "ecart"],
+)
+def test_les_codes_servis_sont_exactement_ceux_du_domaine(
+    contrat: Any, domaine: tuple[str, ...]
+) -> None:
+    """Le `Literal` servi aux écrans et le domaine de la base décrivent la même liste : un état
+    ajouté d'un seul côté ferait échouer la réponse (500) ou serait inconnu des écrans."""
+    assert list(get_args(contrat)) == list(domaine)

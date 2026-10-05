@@ -42,6 +42,12 @@ from app.schemas.extraction_phasage import Manque, ResultatExtraction
 #: — reprise, rejeu, test — ne peut envoyer davantage au fournisseur.
 TAILLE_MAX_CONTEXTE: int = 1000
 
+#: Échéance d'un appel d'analyse entier, rejeux compris : au-delà, le fournisseur lève
+#: `IntegrationError(code="timeout")`. Déclarée ici, au contrat de `FournisseurIA.analyser`, et
+#: non dans un fournisseur : l'analyse du phasage en dérive le délai au-delà duquel une analyse
+#: `en_cours` n'a plus de tâche pour l'achever (`analyse_phasage.DUREE_MAX_EN_COURS`).
+ECHEANCE_ANALYSE_SECONDES: float = 300.0
+
 #: Type MIME du seul format analysé (PHA-01 : le phasage est un PDF).
 MIME_PDF: str = "application/pdf"
 

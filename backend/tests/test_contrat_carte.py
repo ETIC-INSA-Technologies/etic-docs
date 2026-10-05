@@ -55,6 +55,7 @@ from fastapi import FastAPI
 
 from app.core import constants, errors
 from app.integrations import base as integrations_base
+from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.services import synchronisation_action
 
 #: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
@@ -143,6 +144,13 @@ class TypesCarte:
     familles: dict[str, str] = field(default_factory=dict)
     #: Raisons de refus (`details.raison`) sur lesquelles la carte branche (`RAISON_*`).
     raisons: dict[str, str] = field(default_factory=dict)
+    #: Codes de l'analyse du phasage recopiés par la carte : états, écarts, erreurs
+    #: (`ETAT_ANALYSE_*`, `ECART_*`, `ERREUR_ANALYSE_*`).
+    analyse: dict[str, str] = field(default_factory=dict)
+    #: Liste `ETATS_ANALYSE_OUVERTS`, résolue en codes.
+    etats_ouverts: list[str] = field(default_factory=list)
+    #: `TAILLE_MAX_CONTEXTE`, ou `None` si la carte ne la déclare pas.
+    taille_max_contexte: int | None = None
 
 
 def _champs(corps: str) -> list[ChampTs]:
@@ -169,6 +177,15 @@ def lire_types() -> TypesCarte:
         types.familles[trouve[1]] = trouve[2]
     for trouve in re.finditer(r"export const (RAISON_\w+)\s*=\s*'([^']+)'", source):
         types.raisons[trouve[1]] = trouve[2]
+    motif_analyse = r"export const ((?:ETAT_ANALYSE|ECART|ERREUR_ANALYSE)_\w+)\s*=\s*'([^']+)'"
+    for trouve in re.finditer(motif_analyse, source):
+        types.analyse[trouve[1]] = trouve[2]
+    ouverts = re.search(r"export const ETATS_ANALYSE_OUVERTS\b[^=]*=\s*\[", source)
+    if ouverts:
+        noms = _decouper(_bloc(source, ouverts.end() - 1), ",")
+        types.etats_ouverts = [types.analyse.get(nom, nom) for nom in noms]
+    taille = re.search(r"export const TAILLE_MAX_CONTEXTE\s*=\s*(\d+)", source)
+    types.taille_max_contexte = int(taille[1]) if taille else None
     return types
 
 
@@ -600,6 +617,26 @@ def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) ->
     for nom, valeur in sorted(types_carte.raisons.items()):
         attendu = getattr(synchronisation_action, nom, None)
         assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+
+
+def test_les_codes_d_analyse_de_la_carte_sont_ceux_du_backend(types_carte) -> None:
+    """Le suivi d'une analyse tient à `'en_cours'` (la carte interroge tant que l'analyse
+    travaille), le dépôt à `ETATS_ANALYSE_OUVERTS`, l'avertissement « cohérence non vérifiée »
+    à `hubspot_indisponible`. Un code renommé d'un seul côté arrêterait le suivi ou tairait
+    l'avertissement sans erreur : chaque constante doit valoir celle du même nom côté backend,
+    et la liste des états ouverts être exactement celle du domaine.
+    """
+    assert types_carte.analyse, "aucune constante ETAT_ANALYSE_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.analyse.items()):
+        attendu = getattr(constants, nom, None)
+        assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+    assert types_carte.etats_ouverts == list(constants.ETATS_ANALYSE_OUVERTS)
+
+
+def test_la_taille_maximale_du_contexte_est_celle_du_backend(types_carte) -> None:
+    """La carte refuse localement un contexte trop long (PHA-05) : avec une borne plus haute
+    que celle du serveur, elle laisserait partir une saisie refusée en 422."""
+    assert types_carte.taille_max_contexte == TAILLE_MAX_CONTEXTE
 
 
 def test_les_codes_d_erreur_de_la_carte_existent_cote_backend(types_carte) -> None:

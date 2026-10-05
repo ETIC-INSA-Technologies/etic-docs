@@ -24,7 +24,7 @@ export function ApercuPhasage({ apercu }: { apercu: Apercu }) {
   const payload = apercu.json_etude;
   const connus = useIntervenants();
   const noms = new Map(
-    (apercu.intervenants ?? []).map((intervenant) => [
+    apercu.intervenants.map((intervenant) => [
       intervenant.hubspot_contact_id,
       intervenant.nom_document,
     ]),
@@ -47,7 +47,7 @@ export function ApercuPhasage({ apercu }: { apercu: Apercu }) {
  *  personne qu'il s'agit ? ». */
 function Rapprochement({ apercu }: { apercu: Apercu }) {
   const connus = useIntervenants();
-  const intervenants = apercu.intervenants ?? [];
+  const intervenants = apercu.intervenants;
   if (intervenants.length === 0) return null;
 
   return (

@@ -8,8 +8,7 @@
  *
  * **Les seuils viennent du serveur** (`seuil_usuel_min_pourcent`, `seuil_usuel_max_pourcent`) et
  * l'avertissement aussi (`message_inhabituel`) : aucun n'est écrit ici. Un taux hors seuils
- * **avertit sans bloquer** — il est inhabituel, pas invalide. Si le serveur ne sert pas ses
- * seuils, la carte n'avertit pas plutôt que d'en inventer.
+ * **avertit sans bloquer** — il est inhabituel, pas invalide.
  *
  * Les taux sont **enregistrés** avant la génération : ils vivent dans le JSON d'étude, et un
  * récapitulatif de mission ne peut pas être généré tant qu'ils n'y sont pas (GEN-04). Tant qu'une
@@ -35,12 +34,6 @@ import type {
   ActionGenerationEnCours,
   LigneRetribution,
 } from '../../hooks/useGeneration.ts';
-
-/**
- * Pas du contrôle, si le serveur ne le sert pas : 1 point de pourcentage, comme l'exige GEN-08.
- * Le serveur sert la même valeur ; ce repli évite un pas nul qui figerait le contrôle.
- */
-const PAS_DEFAUT = 1;
 
 interface ProprietesFenetreRetribution {
   fenetre: FenetreRetribution;
@@ -75,7 +68,7 @@ export function FenetreRetributionCarte({
         </Text>
         <Text variant="microcopy">
           Pourcentage du prix du JEH facturé au client, réglé par pas de{' '}
-          {fenetre.pas_pourcent ?? PAS_DEFAUT} %.
+          {fenetre.pas_pourcent} %.
         </Text>
       </Flex>
 
@@ -97,7 +90,7 @@ export function FenetreRetributionCarte({
               min={0}
               max={100}
               precision={0}
-              stepSize={fenetre.pas_pourcent ?? PAS_DEFAUT}
+              stepSize={fenetre.pas_pourcent}
               readOnly={occupe}
               description={
                 ligne.nb_jeh === null
@@ -128,8 +121,7 @@ export function FenetreRetributionCarte({
       )}
 
       {/* Phrase rédigée par le serveur, affichée une fois : la barre latérale est étroite. */}
-      {lignes.some((ligne) => ligne.inhabituel) &&
-      fenetre.message_inhabituel ? (
+      {lignes.some((ligne) => ligne.inhabituel) ? (
         <Alert title="Taux inhabituel" variant="warning">
           {fenetre.message_inhabituel}
         </Alert>

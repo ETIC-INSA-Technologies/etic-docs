@@ -7,8 +7,8 @@
  *     rien du tout ;
  *   • rien ne pousse : une analyse `en_cours` est INTERROGÉE, et l'interrogation
  *     s'arrête dès que l'état n'attend plus le serveur ;
- *   • ce qui manque et ce qui s'écarte se lit en langage métier — jamais un
- *     chemin de champ brut, et un écart montre toujours ses deux valeurs ;
+ *   • ce qui manque et ce qui s'écarte se lit tel que le serveur le rédige —
+ *     jamais un chemin de champ brut, et un écart montre ses deux valeurs ;
  *   • un contrôle de cohérence qui n'a PAS pu avoir lieu ne se confond pas avec
  *     un contrôle sans écart ;
  *   • les trois issues de l'attente sont trois actions distinctes, et seule la
@@ -221,12 +221,21 @@ describe("phasage d'une étude", () => {
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
           manques: [
-            { champ: "phases[0].date_debut", raison: "Aucune date n'est indiquée pour cette phase." },
+            {
+              champ: "phases[0].date_debut",
+              champ_libelle: "Phase 1 · date de début",
+              raison: "Aucune date n'est indiquée pour cette phase.",
+            },
             {
               champ: "phases[0].intervenants[1].nb_jeh",
+              champ_libelle: "Phase 1 · intervenant 2 · nombre de JEH",
               raison: "Le document n'indique pas le nombre de JEH de cet intervenant.",
             },
-            { champ: "synthese.objectifs", raison: "Le document n'énonce pas d'objectifs." },
+            {
+              champ: "synthese.objectifs",
+              champ_libelle: "Synthèse · objectifs de l'étude",
+              raison: "Le document n'énonce pas d'objectifs.",
+            },
           ],
         }),
       }),
@@ -253,12 +262,14 @@ describe("phasage d'une étude", () => {
             {
               ecart: "intervenant_introuvable",
               ecart_libelle: "Intervenants sans contact correspondant",
-              valeurs: { etic_docs: ["Camille Martin"], hubspot: null },
+              etic_docs: "Camille Martin",
+              hubspot: "Aucun contact associé ne porte ce nom",
             },
             {
               ecart: "total_jeh",
               ecart_libelle: "Nombre total de JEH",
-              valeurs: { etic_docs: 12, hubspot: 10 },
+              etic_docs: "12",
+              hubspot: "10",
             },
           ],
         }),
@@ -269,8 +280,7 @@ describe("phasage d'une étude", () => {
     await screen.findByText("2 écarts avec la transaction");
     expect(screen.getByText("Intervenants sans contact correspondant")).toBeTruthy();
     expect(screen.getByText("Camille Martin")).toBeTruthy();
-    // Une colonne HubSpot nulle n'est pas « zéro » : c'est l'absence de contrepartie.
-    expect(screen.getByText(/Aucun contact « Intervenant.e » de la transaction/)).toBeTruthy();
+    expect(screen.getByText("Aucun contact associé ne porte ce nom")).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getByText("10")).toBeTruthy();
   });
@@ -302,7 +312,7 @@ describe("phasage d'une étude", () => {
         etat: "en_attente",
         etat_libelle: "En attente de correction",
         ecarts: [
-          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", valeurs: { etic_docs: 12, hubspot: 10 } },
+          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", etic_docs: "12", hubspot: "10" },
         ],
       }),
     });
@@ -417,7 +427,13 @@ describe("phasage d'une étude", () => {
         analyse: analyse({
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
-          manques: [{ champ: "phases[0].nb_jeh", raison: "Pas de JEH indiqué." }],
+          manques: [
+            {
+              champ: "phases[0].nb_jeh",
+              champ_libelle: "Phase 1 · nombre de JEH",
+              raison: "Pas de JEH indiqué.",
+            },
+          ],
         }),
       }),
     ]);

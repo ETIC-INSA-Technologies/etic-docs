@@ -81,10 +81,7 @@ export function IssuesAttente({
                 key={`${rang}-${contexte.texte.slice(0, 16)}`}
                 variant="microcopy"
               >
-                {contexte.ajoute_le
-                  ? `${formaterHorodatage(contexte.ajoute_le)} — `
-                  : ''}
-                {contexte.texte}
+                {`${formaterHorodatage(contexte.ajoute_le)} — ${contexte.texte}`}
               </Text>
             ))}
           </Flex>

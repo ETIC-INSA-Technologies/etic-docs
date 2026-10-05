@@ -23,6 +23,8 @@ from app.core.constants import (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
+    ECART_INTERVENANT_AMBIGU,
+    ECART_INTERVENANT_INTROUVABLE,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
@@ -188,8 +190,8 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
 def phrase_repartition(phase: Mapping[str, Any]) -> str:
     """`Phase 2 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois`.
 
-    Sert aussi aux valeurs d'un écart d'analyse (`coherence_json`), que l'admin et la carte
-    affichent telles quelles : l'écart et l'incohérence se lisent mot pour mot pareil.
+    Sert aussi aux valeurs d'un écart d'analyse (`coherence_json`, `rediger_ecart`) : l'écart
+    et l'incohérence se lisent mot pour mot pareil.
     """
     fautes = []
     if phase.get("nb_jeh_repartis") != phase.get("nb_jeh"):
@@ -201,7 +203,7 @@ def phrase_repartition(phase: Mapping[str, Any]) -> str:
             if len(doublons) == 1
             else "intervenants cités plusieurs fois"
         )
-    # « et », pas une virgule : l'admin et la carte joignent déjà les phases par des virgules.
+    # « et », pas une virgule : `rediger_ecart` joint déjà les phases par des virgules.
     return f"Phase {phase.get('numero')} : " + " et ".join(fautes)
 
 
@@ -221,6 +223,15 @@ def _repartition(libelle: str, paire: Mapping[str, Any]) -> list[LigneComparaiso
     ]
 
 
+def _totaux(controle: str, etic_docs: object, hubspot: object) -> tuple[object, object]:
+    """Les deux côtés d'un contrôle de totaux : JEH en nombre, prix en euros."""
+    if controle == CONTROLE_TOTAL_JEH:
+        return _nombre(etic_docs), _nombre(hubspot)
+    if controle == CONTROLE_PRIX_TOTAL:
+        return _montant(etic_docs), _montant(hubspot)
+    return SANS_OBJET, SANS_OBJET
+
+
 def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
     comparaison: list[LigneComparaison] = []
     controles = _cles(details, "controles")
@@ -235,12 +246,8 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
             ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
         elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
             ligne = _ligne(libelle, _contacts(etic_docs), "Non associés à la transaction")
-        elif controle == CONTROLE_TOTAL_JEH:
-            ligne = _ligne(libelle, _nombre(etic_docs), _nombre(hubspot))
-        elif controle == CONTROLE_PRIX_TOTAL:
-            ligne = _ligne(libelle, _montant(etic_docs), _montant(hubspot))
         else:
-            ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
+            ligne = _ligne(libelle, *_totaux(controle, etic_docs, hubspot))
         comparaison.append(ligne)
     if controles and set(controles) <= {CONTROLE_REPARTITION_JEH_PHASE}:
         # Écart interne au phasage : HubSpot n'y est pour rien, le corriger n'y changerait rien.
@@ -294,6 +301,37 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
             action="alignez l'étude", correction="corrigez le type de contrat"
         ),
     )
+
+
+#: Ce que HubSpot oppose à des noms du document qui ne désignent pas exactement un contact :
+#: la colonne n'est pas vide par oubli, c'est le cœur de l'écart (PHA-04).
+_SANS_CONTREPARTIE: Final[Mapping[str, str]] = {
+    ECART_INTERVENANT_INTROUVABLE: "Aucun contact associé ne porte ce nom",
+    ECART_INTERVENANT_AMBIGU: "Plusieurs contacts associés portent ce nom",
+}
+
+
+def _liste(valeur: object) -> str | None:
+    """Noms, ou phrases de répartition, joints par des virgules."""
+    if not isinstance(valeur, list):
+        return None
+    return ", ".join(str(element) for element in valeur) or None
+
+
+def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> LigneComparaison:
+    """Un écart d'analyse (PHA-04) rédigé pour l'affichage, comme une ligne d'incohérence.
+
+    Les écarts de totaux sont les contrôles mêmes de `phasage_incoherent` (MET-17) : mis en
+    forme ici par les mêmes fonctions, ils se lisent mot pour mot comme l'incohérence qu'ils
+    ouvriraient. L'admin et la carte affichent la ligne telle quelle.
+    """
+    libelle = libelles.libelle(libelles.ECARTS_PHASAGE, ecart)
+    etic_docs, hubspot = valeurs.get("etic_docs"), valeurs.get("hubspot")
+    if ecart in _SANS_CONTREPARTIE:
+        return _ligne(libelle, _liste(etic_docs), _SANS_CONTREPARTIE[ecart])
+    if ecart == CONTROLE_REPARTITION_JEH_PHASE:
+        return _ligne(libelle, _liste(etic_docs), SANS_OBJET)
+    return _ligne(libelle, *_totaux(ecart, etic_docs, hubspot))
 
 
 def rediger(

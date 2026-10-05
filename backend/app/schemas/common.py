@@ -13,12 +13,17 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 #: Sens d'un tri de liste (`?tri=…&sens=…`). Les cles de tri, elles, sont propres a chaque
 #: liste et declarees dans son schema (`TriEtudes`, `TriAudit`...) : le front en derive les
 #: en-tetes de colonne triables, sans rien deviner.
 SensTri = Literal["asc", "desc"]
+
+#: Configuration des schemas de sortie qui portent des valeurs par defaut. Un champ a valeur
+#: par defaut est toujours serialise : il est donc declare **requis** dans l'OpenAPI, pour que
+#: ni l'admin ni la carte n'aient a prevoir l'absence d'un champ qui ne manque jamais.
+SORTIE_COMPLETE = ConfigDict(json_schema_serialization_defaults_required=True)
 
 
 # Syntaxe generique PEP 695 (Python 3.12), supportee par Pydantic v2 : `Paginated[EtudeOut]`

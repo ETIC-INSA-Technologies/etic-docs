@@ -402,10 +402,7 @@ def test_pha04_une_phase_mal_repartie_met_l_analyse_en_attente_avec_l_ecart_nomm
         {
             "ecart": "repartition_jeh_phase",
             "ecart_libelle": "Répartition des JEH d'une phase",
-            "valeurs": {
-                "etic_docs": ["Phase 1 : 7 JEH répartis sur 8"],
-                "hubspot": "—",
-                "phases": [{"numero": 1, "nb_jeh": 8, "nb_jeh_repartis": 7, "doublons": []}],
-            },
+            "etic_docs": "Phase 1 : 7 JEH répartis sur 8",
+            "hubspot": "—",
         }
     ]
