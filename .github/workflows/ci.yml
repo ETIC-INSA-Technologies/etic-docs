@@ -90,11 +90,11 @@ jobs:
         run: python -m pip install -e "./backend[dev]"
 
       - name: ruff check
-        # `.github/scripts` : outillage Python de la CI (job 5), soumis aux mêmes règles.
-        run: ruff check backend .github/scripts
+        # `.github/scripts` (outillage de la CI, job 5) et `scripts` (démo locale) : mêmes règles.
+        run: ruff check backend .github/scripts scripts
 
       - name: ruff format --check
-        run: ruff format --check backend .github/scripts
+        run: ruff format --check backend .github/scripts scripts
 
       - name: pytest
         working-directory: backend

@@ -7,7 +7,8 @@ description: Lancer l'admin ETIC Docs en local avec des données de démo fictiv
 
 Navigateur → Vite `:5183` → proxy d'en-têtes `:8012` (`scripts/demo_proxy_mock.py`, ajoute
 `X-Mock-*` : membre de démo avec `eticdocs.manage/write/read`) → API `:8011` sur une base
-SQLite de démo (`backend/scripts/demo_locale.py`). Marche aussi depuis un worktree.
+SQLite de démo (`backend/scripts/demo_locale.py`). Marche aussi depuis un worktree (vérifié :
+`start` y sert le code du worktree, `status` affiche sa racine).
 
 ## Procédure
 
@@ -17,16 +18,16 @@ SQLite de démo (`backend/scripts/demo_locale.py`). Marche aussi depuis un workt
    Idempotent : relancé, il garde ce qui tourne (et la base de l'API déjà active).
 2. Vérification rapide sans navigateur :
    `curl -s http://127.0.0.1:5183/api/v1/etudes?limit=3` → 200 avec les études de démo.
-3. Captures avec le MCP Playwright (`mcp__playwright__browser_navigate`, `_snapshot`,
-   `_take_screenshot`, `_click`…) sur `http://127.0.0.1:5183/<page>` : `etudes`,
-   `etudes/1`, `documents`, `incoherences`, `types-document`, `parametres`, `audit`.
+3. Captures avec le MCP Playwright. Ses outils sont **différés** : les charger d'abord en un seul
+   appel, `ToolSearch` `select:mcp__playwright__browser_navigate,mcp__playwright__browser_wait_for,mcp__playwright__browser_snapshot,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_click,mcp__playwright__browser_close`
+   (appelés sans ce chargement, ils échouent). Puis naviguer sur
+   `http://127.0.0.1:5183/<page>` : `etudes`, `etudes/1`, `documents`, `incoherences`, `types-document`, `parametres`, `audit`.
    Attendre la fin du chargement avant de capturer (`browser_wait_for` sur un texte de la page,
    par ex. « éléments » pour une liste) : la première seconde n'affiche que des squelettes.
    Le fichier de capture doit être sous `.playwright-mcp/` (ex.
    `filename: ".playwright-mcp/etudes.png"`) ; le relire avec `Read` pour le voir.
 4. Fin : `mcp__playwright__browser_close`, `scripts/demo-locale.sh stop`,
-   `rm -rf .playwright-mcp/`, puis `git diff .gitignore` (le MCP peut y ajouter une ligne :
-   la retirer si c'est lui).
+   `rm -rf .playwright-mcp/` (déjà ignoré par `.gitignore`, mais inutile à garder).
 
 `scripts/demo-locale.sh status` donne l'état des ports et la racine qui a lancé la démo.
 Journaux, PID et base : `${TMPDIR:-/tmp}/etic-docs-demo/` (`api.log`, `proxy.log`,

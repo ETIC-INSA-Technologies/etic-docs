@@ -13,7 +13,7 @@ métadonnées et le **JSON d'étude**.
 `ARCHITECTURE.md` §1 fait foi. Le Lot 1 (socle) et le Lot 2 — documents d'étude et documents
 intervenants, leur génération, analyse du phasage technique par Claude — sont **livrés** ; leurs
 recettes de bout en bout (`CAHIER_DES_CHARGES.md` §13.2 et §13.4) restent à jouer sur le portail
-HubSpot, le Drive et l'API Anthropic réels. **`AUDIT_LOT2.md` en est la fiche de passage** : ce
+HubSpot, le Drive et l'API Anthropic réels. **`RECETTE_LOT2.md` en est la fiche de passage** : ce
 qu'il faut activer avant de commencer, les onze étapes et ce qu'on doit voir à chacune. Le Lot 3 — signature LiveConsent, trésorerie,
 automatisations, recherche vectorielle — n'est pas cadré : le cahier n'en retient que les
 contraintes d'extensibilité (§3.4). État en résumé :
@@ -33,7 +33,8 @@ contraintes d'extensibilité (§3.4). État en résumé :
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
 donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
-grep-able `TODO(Lot 2|3 — <exigence>, §<section>)` :
+grep-able `TODO(Lot <n> — <exigence>, §<section>)` — le Lot 3, non spécifié, peut ne citer
+qu'une section (forme vérifiée par `backend/tests/test_stubs.py`) :
 
 ```bash
 grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/   # les deux lots livrés : sans réponse
@@ -50,13 +51,15 @@ comportement livré.
 
 À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
 `INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
-service sur le Drive partagé, fiabilité du champ `hubspot_id` d'ETIC Members.
+service sur le Drive partagé, classement « sensible » des propriétés de contact lues à la
+génération (et donc besoin d'un scope `sensitive.read`, à constater en recette du Lot 2),
+conditions de traitement des données par Anthropic avant la mise en service du Lot 2.
 
 ---
 
 ## Carte du dépôt — où lire quoi
 
-Cinq documents, cinq responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
+Les documents de référence et leurs responsabilités. En cas de désaccord entre deux d'entre eux, c'est la source de
 vérité de la colonne de droite qui tranche.
 
 | Document | Ce qu'on y trouve | Autorité |
@@ -66,6 +69,8 @@ vérité de la colonne de droite qui tranche.
 | **`DATABASE.md`** | Le schéma **effectif** de la base `eticdocs` : tables, colonnes, contraintes, index, ERD, rôles PostgreSQL, revue RGPD. Tenu à jour **dans le même commit** que la migration Alembic correspondante. | Données |
 | **`INTEGRATIONS.md`** | Les contrats **externes** : HubSpot (scopes, signature), ETIC Members (SSO, annuaire), Google Drive, abstraction de signature, non-intégration Pennylane, Anthropic (Lot 2). Et la liste des **points à confirmer**. | Intégrations |
 | **`README.md`** *(ce fichier)* | Installation, développement, tests, déploiement, **restauration de sauvegarde**, actions de configuration hors dépôt. | Exploitation |
+| `RECETTE_LOT2.md` | La **fiche de passage** de la recette du Lot 2 (`CAHIER_DES_CHARGES.md` §13.4) : prérequis à activer, étapes et résultat attendu à chacune. | Recette |
+| `CLAUDE.md`, `.claude/` | Consignes de travail des sessions Claude Code, agents et skills de projet. | Outillage |
 | `docs/etic-members/` | Documentation **de référence** d'ETIC Members (SSO, annuaire, architecture). **Non modifiée**, jamais dupliquée : on y renvoie. | ETIC Members |
 | `docs/etic-data/README.md` | L'**instance PostgreSQL mutualisée** qui héberge la base `eticdocs` : hôte, rôles, cloisonnement, sauvegardes, restauration. | Base de données (infra) |
 | `.env.example` | **Toutes** les variables d'environnement, commentées une par une. | Configuration |
@@ -78,8 +83,9 @@ etic-docs/
 ├── frontend/       Admin React 19 + TypeScript + Vite + Tailwind + TanStack Query
 ├── hubspot-card/   Projet développeur HubSpot — UI Extension React (fiche Transaction)
 ├── docs/           Références externes non modifiées — etic-members/ · etic-data/
+├── scripts/        Outillage du poste — verifier.sh (jobs de la CI), worktrees, démo locale
 ├── docker-compose.yml   api · frontend (toujours) · postgres · backup (profil `dev`)
-└── .github/             CI — sept jobs bloquants (workflows/ci.yml, scripts/)
+└── .github/             CI — sept jobs bloquants (workflows/ci.yml)
 ```
 
 ---
@@ -307,17 +313,26 @@ Contrôles de la CI, à rejouer localement avant de pousser — une commande, un
 
 ```bash
 scripts/verifier.sh                 # tout : backend, contrat, admin, carte, migrations
-scripts/verifier.sh backend carte   # seulement ces cibles ; --corriger applique ruff et prettier
+scripts/verifier.sh backend carte   # seulement ces cibles
+scripts/verifier.sh --corriger      # applique d'abord ruff et prettier (worktree seulement)
 ```
 
 Chaque étape reprend la commande du job correspondant de `ci.yml` (le cycle PostgreSQL des
-migrations passe par Docker : `scripts/tester-migration.sh`). Une étape dont les fichiers n'ont pas
-changé depuis son dernier succès n'est pas relancée (`--force` pour l'exiger) ; un échec laisse son
-journal complet dans `.git/verifier/`. Restent propres à la CI : `pip-audit` / `npm audit` et la
-construction des images Docker.
+migrations passe par Docker : `scripts/tester-migration.sh`). Une étape dont les fichiers, les
+dépendances installées et la commande n'ont pas changé depuis son dernier succès n'est pas relancée
+(`--force` pour l'exiger) ; ce cache est commun à tous les worktrees, et les étapes lourdes (pytest,
+vitest, build, migrations) s'attendent sous un verrou commun. Un échec affiche le chemin de son
+journal complet : `.git/verifier/` sur le checkout principal, `.git/worktrees/<nom>/verifier/` dans
+un worktree. Une dernière ligne `⚠ Vert, mais : …` signale une étape non jouée (Docker absent), un
+`openapi.gen.ts` régénéré à commiter, ou un venv en retard sur les versions que la CI installerait
+(contrôle en ligne une fois par jour ; rien n'est installé, la commande à lancer depuis le checkout
+principal est affichée). Restent propres à la CI : `pip-audit` / `npm audit` et la construction des
+images Docker.
 
 Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` relie le venv et les
-`node_modules` du checkout principal plutôt que de tout réinstaller.
+`node_modules` du checkout principal plutôt que de tout réinstaller. Il compare à chaque exécution
+(et `verifier.sh` à chaque démarrage) les dépendances déclarées à celles de main : une divergence
+fait échouer, car on n'installe jamais rien à travers ces liens.
 
 **La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
 qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :
