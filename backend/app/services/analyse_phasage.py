@@ -816,6 +816,9 @@ async def evaluer(
     pour la tâche de fond, `ETATS_REVERIFIABLES` pour une revérification. Hors de ces états,
     rien n'est écrit et la ligne est rendue telle qu'elle est en base.
 
+    `hubspot` : le client de l'action (revérification) — la transaction et les associations
+    que sa resynchronisation a lues n'y sont pas relues ; la tâche de fond n'en passe pas.
+
     **Aucun appel au fournisseur d'IA ici** : c'est ce qui fait de la revérification de PHA-05
     une opération gratuite et vérifiable dans les journaux.
 
@@ -877,7 +880,8 @@ def _prealable_evaluation(
 
 
 async def _lire_transaction(
-    etude: Etude, hubspot: HubSpotClient | None
+    etude: Etude,
+    hubspot: HubSpotClient | None,
 ) -> tuple[Mapping[str, Any], Sequence[ContactAssocie]]:
     """Transaction et contacts associés, **avec leurs prénoms et noms** (PHA-04).
 
@@ -885,6 +889,9 @@ async def _lire_transaction(
     s'en passe : le rapprochement se fait par prénom et nom, il lui faut les deux. Elles ne
     sont ni persistées ni journalisées (NFR-05, MET-18) — elles ne servent qu'à décider quel
     identifiant de contact écrire.
+
+    Avec le client d'une action qui vient de se resynchroniser (MET-10), transaction et
+    associations sont déjà en mémoire : seules les propriétés des contacts sont lues.
     """
     client = hubspot or HubSpotClient()
     # `return_exceptions` : si les deux lectures échouent, la seconde exception ne doit pas
@@ -1167,12 +1174,15 @@ async def reverifier(
     """
     ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
     await run_in_threadpool(_exiger_reprenable, ligne)
-    _, _ = await synchronisation_action.resynchroniser_avant(
+    # Un client pour toute l'action : l'évaluation reprend la transaction et les associations
+    # que la resynchronisation vient de lire — rien ne les a écrites depuis.
+    client = hubspot or HubSpotClient()
+    await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
         action=synchronisation_action.ACTION_PHASAGE,
         principal=principal,
-        hubspot=hubspot,
+        hubspot=client,
         request=request,
     )
     await run_in_threadpool(
@@ -1184,7 +1194,7 @@ async def reverifier(
         details={},
         request=request,
     )
-    evaluee = await evaluer(db, analyse_id=ligne.id, depuis=ETATS_REVERIFIABLES, hubspot=hubspot)
+    evaluee = await evaluer(db, analyse_id=ligne.id, depuis=ETATS_REVERIFIABLES, hubspot=client)
     return evaluee or ligne
 
 
@@ -1348,17 +1358,20 @@ async def appliquer(
     if ligne.etat != ETAT_ANALYSE_PRETE:
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
+    client = hubspot or HubSpotClient()
     await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
         action=synchronisation_action.ACTION_PHASAGE,
         principal=principal,
-        hubspot=hubspot,
+        hubspot=client,
         request=request,
     )
 
+    # PHA-04 rejoué sur la transaction que la resynchronisation vient de lire, gardée par le
+    # client — rien ne l'a écrite depuis —, et sur les contacts relus avec leurs noms.
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
-    lecture = await _lire_transaction(etude, hubspot)
+    lecture = await _lire_transaction(etude, client)
     return await run_in_threadpool(
         _ecrire_application,
         db,

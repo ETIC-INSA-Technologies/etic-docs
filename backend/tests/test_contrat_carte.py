@@ -58,6 +58,8 @@ from app.integrations import base as integrations_base
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.services import synchronisation_action
 
+pytestmark = pytest.mark.croise
+
 #: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
 #: la carte (extraite par `git archive`) et vérifier qu'il en aurait vu les défauts.
 RACINE_CARTE = Path(__file__).resolve().parents[2] / "hubspot-card" / "src" / "app"

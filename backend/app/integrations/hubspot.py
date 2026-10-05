@@ -161,12 +161,23 @@ class HubSpotClient:
     ETIC Members) : ces lectures bloquent une requête de la carte, qui abandonne au bout de 15 s.
     Sans budget, timeout et rejeux pouvaient dépasser 30 s, et le backend écrivait après que
     l'utilisateur avait vu une erreur.
+
+    **Une instance par action, qui garde ses lectures** : une transaction (`transaction`) et les
+    associations d'une transaction (`_associations`) ne sont lues qu'une fois par instance. Une
+    action enchaîne la resynchronisation (MET-10), puis son contrôle ou son contexte, sur la même
+    donnée : chacun redemande ce dont il a besoin sans relire HubSpot. La mémoire vit et meurt
+    avec l'instance — jamais de cache global, qui servirait une donnée périmée à l'action
+    suivante. Ce client n'écrit jamais : aucune lecture mémorisée ne peut être rendue fausse par
+    l'instance elle-même. Les propriétés de contact, elles, sont relues à chaque appel : chaque
+    lecteur en demande un jeu différent (`PROPRIETES_CONTACT`, `_GENERATION`, ou aucune).
     """
 
     def __init__(self, *, token: str | None = None, base_url: str | None = None) -> None:
         settings = get_settings()
         self._token = token or settings.HUBSPOT_PRIVATE_APP_TOKEN
         self._base_url = base_url or settings.HUBSPOT_API_BASE
+        self._transactions: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
+        self._associations_lues: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     @property
     def _client(self) -> httpx.AsyncClient:
@@ -211,12 +222,17 @@ class HubSpotClient:
         Renvoie l'objet HubSpot brut (`{"id": …, "properties": {…}}`). La dérivation du numéro
         d'étude à partir de `dealname` appartient à `app/services/numero_etude.py` (MET-13/14) :
         ce client ne valide ni ne réécrit le nom de la transaction.
+
+        Lue une fois par instance et par jeu de propriétés ; une erreur n'est pas mémorisée.
         """
-        return await self._appeler(
-            "GET",
-            f"/crm/v3/objects/deals/{deal_id}",
-            params={"properties": ",".join(proprietes), "archived": "false"},
-        )
+        cle = (deal_id, proprietes)
+        if cle not in self._transactions:
+            self._transactions[cle] = await self._appeler(
+                "GET",
+                f"/crm/v3/objects/deals/{deal_id}",
+                params={"properties": ",".join(proprietes), "archived": "false"},
+            )
+        return self._transactions[cle]
 
     async def transactions_presentes(self, deal_ids: list[str]) -> set[str]:
         """Identifiants, parmi `deal_ids`, que HubSpot rend **sous ce même identifiant**.
@@ -367,7 +383,15 @@ class HubSpotClient:
     # ------------------------------------------------------------------ interne
 
     async def _associations(self, deal_id: str, vers: str) -> list[dict[str, Any]]:
-        """Associations sortantes d'une transaction (API v4, libellés inclus), paginées."""
+        """Associations sortantes d'une transaction (API v4, libellés inclus), paginées.
+
+        Lues une fois par instance (docstring de la classe) : la resynchronisation lit les
+        associations de contacts sans propriétés, le contrôle ou le contexte qui la suit ne
+        relit que les propriétés des contacts.
+        """
+        cle = (deal_id, vers)
+        if cle in self._associations_lues:
+            return self._associations_lues[cle]
         resultats: list[dict[str, Any]] = []
         params: dict[str, Any] = {"limit": _LIMITE_ASSOCIATIONS}
         while True:
@@ -379,6 +403,7 @@ class HubSpotClient:
             resultats.extend(page.get("results") or [])
             apres = ((page.get("paging") or {}).get("next") or {}).get("after")
             if not apres:
+                self._associations_lues[cle] = resultats
                 return resultats
             params = {"limit": _LIMITE_ASSOCIATIONS, "after": apres}
 

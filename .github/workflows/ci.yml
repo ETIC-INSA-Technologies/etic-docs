@@ -287,7 +287,8 @@ jobs:
   # découpage de rôles : un propriétaire NON superutilisateur migre, le rôle
   # applicatif `eticdocs_app` existe avant la première migration.
   #
-  # Séquence : upgrade head → contrôles → seed (deux passes : idempotent) →
+  # Séquence : JSON d'étude semés puis migrés aller-retour → upgrade head →
+  # contrôles → seed (deux passes : idempotent) →
   # downgrade base → schéma vide → upgrade head → contrôles. Un `downgrade`
   # cassé se découvre ici, pas le jour où on en a besoin.
   migrations:
@@ -340,6 +341,12 @@ jobs:
       - name: Une seule tête de révision
         # `alembic heads` en liste une par ligne : deux lignes = deux têtes à fusionner.
         run: test "$(alembic heads | wc -l)" -eq 1 || { alembic heads; exit 1; }
+
+      - name: JSON d'étude semés dans la version précédente, migrés aller-retour
+        # La dernière migration de version du JSON d'étude (MET-07) jouée sur des lignes réelles :
+        # semis avant elle, relecture par le schéma courant après `upgrade head`, retour exact
+        # après `downgrade`, puis retrait des lignes avant le reste du cycle.
+        run: python ../.github/scripts/migrations_postgres.py cycle-json
 
       - name: alembic upgrade head
         run: alembic upgrade head

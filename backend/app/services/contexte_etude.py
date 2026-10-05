@@ -182,7 +182,9 @@ async def agreger(
     (NFR-06, NFR-08). Une erreur qui n'est pas une indisponibilité (`IntegrationError`) est un
     défaut du code : elle est levée.
 
-    Les clients sont injectables pour les tests.
+    `hubspot` : le client de l'action — la génération passe celui de sa resynchronisation, dont
+    la transaction et les associations de contacts ne sont pas relues (`HubSpotClient`). Les
+    clients sont injectables pour les tests.
     """
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     sources_indisponibles: list[str] = []

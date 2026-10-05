@@ -21,7 +21,8 @@
 #
 # Dernière ligne : `✔ Tout est vert` si tout a été joué sans réserve ; `⚠ Vert, mais : …`
 # (code 0) si une étape n'a pas pu être jouée, si openapi.gen.ts vient d'être régénéré (à
-# commiter) ou si le venv est en retard sur les versions que la CI installerait ; `✘` (code 1)
+# commiter) ou si le venv est en retard sur les versions que la CI installerait ; code 3 si
+# l'étape non jouée relève d'une cible demandée explicitement (pas `tout`) ; `✘` (code 1)
 # en cas d'échec. Dans un worktree relié à main, des dépendances déclarées différentes de
 # celles de main font échouer d'emblée (code 2).
 #
@@ -33,8 +34,9 @@
 #            migrations  cycle PostgreSQL complet (Docker)                    (job 5)
 #            tout     toutes les cibles ci-dessus (défaut)
 #   `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
-#   (contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1, mais c'est une
-#   modification du front ou de la carte qui les fait échouer.
+#   (marqueur `croise` : contrat de la carte, libellés de l'admin, marqueurs) : ils sont du
+#   job 1, mais c'est une modification du front ou de la carte qui les fait échouer. Un pytest
+#   complet déjà vert sur le même contenu en tient lieu.
 #   Sans Docker, `migrations` est sautée et le bilan le dit ; demandée explicitement, elle fait
 #   alors sortir en code 3.
 #   --force     ignore les résultats en cache
@@ -113,11 +115,12 @@ declare -a avertissements=()
 
 # Venv réellement utilisé : celui de main quand le worktree le relie.
 venv_reel=$(readlink -f backend/.venv)
-gel=""
-if veut backend || veut contrat || veut migrations; then
-  # Sans la ligne éditable : pip y écrit le commit courant, qui changerait à chaque commit.
-  gel=$(python -m pip freeze --all --exclude-editable 2> /dev/null)
-fi
+# État du venv, lu par le marqueur `@venv` des empreintes. Toute cible planifie au moins une
+# étape qui le lit (`admin` et `carte` seules : les tests croisés), d'où un calcul sans
+# condition. `pip freeze` (~0,2 s) plutôt que la liste des `*.dist-info` : il suit aussi une
+# installation depuis une URL ou un chemin, que le seul nom de version ne distingue pas. Sans la
+# ligne éditable : pip y écrit le commit courant, qui changerait à chaque commit.
+gel=$(python -m pip freeze --all --exclude-editable 2> /dev/null)
 
 # --- Dérive du venv ----------------------------------------------------------------------
 # La CI installe les dernières versions permises par backend/pyproject.toml (pas de lockfile,
@@ -127,7 +130,7 @@ fi
 # étapes ; un échec réseau est silencieux.
 pid_derive=""
 derive=""
-if [[ -n "$gel" ]]; then
+if { veut backend || veut contrat || veut migrations; } && [[ -n "$gel" ]]; then
   derive="$commun/derive.$(date +%F).$({
     echo "$gel"
     cat backend/pyproject.toml
@@ -177,8 +180,11 @@ empreinte() {
   for a in "$@"; do
     if [[ "$a" == @* ]]; then marqueurs+=("$a"); else chemins+=("$a"); fi
   done
-  mapfile -d '' fichiers < <(git ls-files -z -c -o --exclude-standard -- "${chemins[@]}" \
-    ':(exclude,glob)**/node_modules' ':(exclude,glob)**/node_modules/**' | LC_ALL=C sort -zu)
+  # node_modules filtré en sortie, pas par un pathspec `:(exclude)` : avec `-c -o`, git 2.43
+  # rend une liste VIDE pour la carte dès qu'un motif d'exclusion est donné — l'empreinte ne
+  # couvrait plus aucun fichier, et l'étape restait « inchangé » quoi qu'on modifie.
+  mapfile -d '' fichiers < <(git ls-files -z -c -o --exclude-standard -- "${chemins[@]}" |
+    grep -zEv '(^|/)node_modules(/|$)' | LC_ALL=C sort -zu)
   for f in "${fichiers[@]}"; do [[ -f "$f" ]] && presents+=("$f"); done
   {
     printf '%s\n' "$commande"
@@ -199,24 +205,33 @@ empreinte() {
 #   --lourd  prend le verrou commun à tous les worktrees pendant l'exécution
 #   --si     condition d'exécution : faute de quoi l'étape n'est pas jouée (avertissement),
 #            sauf si un succès est déjà en cache pour la même empreinte
+#   --couverte-par <id> <commande>
+#            étape incluse dans une autre, qui lit les mêmes entrées : un succès de celle-ci
+#            pour la même empreinte vaut succès (affiché en cache)
 declare -i en_cache=0 executees=0 echecs=0
+declare -a non_jouees=() # identifiants des étapes sautées faute de leur condition --si
 etape() {
-  local lourd=0 si="" raison=""
+  local lourd=0 si="" raison="" id_large="" commande_large=""
   while [[ "$1" == --* ]]; do
     case "$1" in
       --lourd) lourd=1 && shift ;;
       --si) si=$2 raison=$3 && shift 3 ;;
+      --couverte-par) id_large=$2 commande_large=$3 && shift 3 ;;
     esac
   done
   local id=$1 libelle=$2 motif=$3 commande=$4
   shift 5
-  local avant succes
+  local avant succes large
   # Un succès par empreinte, conservé : revenir à un état déjà vérifié (retrait d'un
   # essai, bascule de branche, fusion) ne relance rien non plus.
   en_cache_pour() {
     avant=$(empreinte "$commande" "$@")
     succes="$commun/ok/$id.$avant"
-    ((!force)) && [[ -f "$succes" ]]
+    ((!force)) || return 1
+    [[ -f "$succes" ]] && return 0
+    [[ -n "$id_large" ]] || return 1
+    large="$commun/ok/$id_large.$(empreinte "$commande_large" "$@")"
+    [[ -f "$large" ]] && succes=$large
   }
   afficher_cache() {
     printf '✔ %-26s inchangé, vert à %s — %s\n' "$libelle" \
@@ -230,6 +245,7 @@ etape() {
   if [[ -n "$si" ]] && ! bash -c "$si" > /dev/null 2>&1 8>&- 9>&-; then
     printf '⚠ %-26s non jouée : %s\n' "$libelle" "$raison"
     avertissements+=("$libelle non jouée ($raison)")
+    non_jouees+=("$id")
     return 0
   fi
   if ((lourd)); then
@@ -286,16 +302,27 @@ if ((corriger)); then
 fi
 
 # --- Étapes, dans l'ordre de dépendance --------------------------------------------------
+# Ce que pytest lit hors de `backend/` : le miroir de la carte et `app-hsmeta.json`
+# (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les marqueurs des deux
+# (`test_stubs.py`), le contrôle des listes du job 5 (`test_migrations_postgres.py`).
+lus_par_pytest=(backend .github/scripts frontend/src hubspot-card/src @venv)
+pytest_complet="cd backend && python -m pytest -n $workers --disable-warnings"
 if veut backend; then
   python_lu="backend .github/scripts scripts"
   etape backend-lint "backend : ruff" 'All checks passed|files? (would be|already|left)|error' \
     "ruff check $python_lu && ruff format --check $python_lu" \
     -- backend .github/scripts 'scripts/*.py' scripts/ruff.toml @venv
-  # Les tests lisent aussi le front et la carte (libellés, contrat de la carte, marqueurs) et
-  # le contrôle des listes du job 5 (`test_migrations_postgres.py`).
   etape --lourd backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
-    "cd backend && python -m pytest -n $workers --disable-warnings" \
-    -- backend .github/scripts frontend/src hubspot-card/src @venv
+    "$pytest_complet" -- "${lus_par_pytest[@]}"
+elif veut admin || veut carte; then
+  # Sans `backend`, les seuls tests du job 1 qu'une modification du front ou de la carte peut
+  # faire échouer — en particulier le garde-fou de contrat de la carte : ceux qui portent le
+  # marqueur `croise` (backend/pyproject.toml). Un pytest complet vert sur le même contenu les
+  # a déjà joués.
+  etape --couverte-par backend-tests "$pytest_complet" \
+    backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
+    "cd backend && python -m pytest --disable-warnings -m croise" \
+    -- "${lus_par_pytest[@]}"
 fi
 
 if veut contrat; then
@@ -331,6 +358,7 @@ if veut migrations; then
   etape --lourd --si 'docker info' 'Docker indisponible' \
     migrations "migrations : PostgreSQL" '✔|✘' 'scripts/tester-migration.sh' \
     -- backend/alembic backend/alembic.ini backend/app/models backend/app/core backend/seeds \
+    backend/app/schemas/etude_json \
     backend/pyproject.toml .github/scripts/migrations_postgres.py scripts/tester-migration.sh \
     @venv
 fi
@@ -362,6 +390,12 @@ fi
 if ((${#avertissements[@]})); then
   liste=$(printf '%s ; ' "${avertissements[@]}")
   echo "⚠ Vert, mais : ${liste% ; } — $total étape(s), dont $en_cache en cache"
+  # Une étape sautée d'une cible demandée explicitement (un agent qui a écrit une migration)
+  # n'est pas un succès : le code de sortie le dit à qui ne lit que lui. La cible d'une étape
+  # est le préfixe de son identifiant.
+  for id in "${non_jouees[@]}"; do
+    [[ " ${cibles[*]} " == *" ${id%%-*} "* ]] && exit 3
+  done
   exit 0
 fi
 echo "✔ Tout est vert : $total étape(s), dont $en_cache en cache"

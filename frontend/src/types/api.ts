@@ -52,9 +52,9 @@ export type Etude = S["EtudeOut"];
 /** Ligne de la liste des études : l'étude et son nombre d'incohérences ouvertes. */
 export type EtudeListe = S["EtudeListeOut"];
 export type EtudeJson = S["EtudeJsonOut"];
-/** Schéma normatif versionné du JSON d'étude (MET-07), en version 2 depuis le Lot 2 :
- *  intervenants des phases, JEH par intervenant, taux de rétribution, bloc Phasage. */
-export type EtudeJsonPayload = S["EtudeJsonV2"];
+/** Schéma normatif versionné du JSON d'étude (MET-07), en version 3 : intervenants des
+ *  phases, JEH par intervenant, taux de rétribution, bloc Phasage, identité complète. */
+export type EtudeJsonPayload = S["EtudeJsonV3"];
 /** Corps de la SIMULATION : le payload seul — le serveur n'écrit rien (MET-17). */
 export type EtudeJsonSimulationEcriture = S["EtudeJsonIn"];
 /** Corps de l'ÉCRITURE : le payload et la confirmation, que le serveur exige (MET-17). */

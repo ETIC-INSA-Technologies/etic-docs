@@ -3,7 +3,7 @@
 La suite de tests crée le schéma par `create_all` sur SQLite : elle ne joue jamais une migration,
 et ne voit donc ni les index que `0001_initial` crée en SQL explicite, ni le `REVOKE` qui rend le
 journal d'audit immuable au niveau de la base (NFR-04, `DATABASE.md` §9). Ce script outille le job
-qui comble ce trou, en trois sous-commandes :
+qui comble ce trou, en trois sous-commandes de contrôle du schéma, plus celles du JSON d'étude :
 
 - `provisionner` : rejoue sur l'instance de la CI le provisionnement d'ETIC Data
   (`docs/etic-data/README.md`) — base `eticdocs` possédée par `eticdocs_owner`, rôle runtime
@@ -17,7 +17,12 @@ qui comble ce trou, en trois sous-commandes :
   §9, automatisée — et vérifie que ce rôle écrit dans les tables créées après coup, sans `GRANT`
   explicite (`jetons_liage`, `analyses_phasage`, `jetons_depot`, `empreintes_requetes_carte`) ;
 - `verifier-vide` : après `alembic downgrade base`, exige qu'il ne reste que `alembic_version`,
-  vide.
+  vide ;
+- `cycle-json` : la dernière migration de version du JSON d'étude (MET-07) est jouée **sur des
+  données** — base amenée à la révision de semis, payloads écrits dans la version précédente,
+  `upgrade head` puis relecture par le schéma courant, `downgrade` jusqu'à la révision de semis
+  puis retour exact exigé, et retrait des lignes avant le reste du cycle. Alembic y est appelé
+  en sous-processus : la CI et `scripts/tester-migration.sh` jouent la même séquence.
 
 Connexions (URL libpq ; le préfixe SQLAlchemy `+psycopg` est accepté et retiré) :
 `ADMIN_DATABASE_URL` (superutilisateur de l'instance de CI, pour `provisionner` seulement),
@@ -40,6 +45,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -48,6 +54,7 @@ from urllib.parse import urlsplit
 import psycopg
 import sqlalchemy as sa
 from psycopg import errors, sql
+from psycopg.types.json import Jsonb
 
 #: Le `backend/` de **ce** checkout, avant toute installation éditable : dans un worktree, le
 #: paquet installé est celui du checkout principal, et comparer la base à ses modèles ne
@@ -167,6 +174,64 @@ COLONNES_NOT_NULL_0007: tuple[tuple[str, str], ...] = (
 #: Colonnes supprimées par `0007` : `(table, colonne)`.
 COLONNES_SUPPRIMEES_0007: tuple[tuple[str, str], ...] = (
     ("liaisons_compte", "derniere_utilisation_at"),
+)
+
+# --- JSON d'étude : la dernière migration de version, jouée sur des données ------------------
+#
+# À reporter à chaque nouvelle version du JSON d'étude (MET-07, `DATABASE.md` §8) : révision
+# qui précède sa migration, version qu'elle convertit, payloads semés dans cette version.
+
+#: Révision qui précède la migration de la version courante du JSON d'étude (`0017`).
+REVISION_AVANT_JSON = "0016"
+#: Version que cette migration convertit.
+VERSION_JSON_PRECEDENTE = 2
+_SYNC_V2 = {"updated_at": "2026-09-30T08:00:00+00:00", "source": "hubspot"}
+
+#: Études semées en `REVISION_AVANT_JSON` : `(numero, type_contrat, titre, cadre, payload)`.
+#: Les formes que la production peut porter : une ligne v1 initiale passée par `0010` (ni type
+#: ni titre), une convention cadre sans titre, un bon de commande au titre périmé dans le JSON.
+ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]], ...] = (
+    (
+        "9001",
+        "CE",
+        "Refonte",
+        None,
+        {
+            "schema_version": VERSION_JSON_PRECEDENTE,
+            "etude": {"numero": "9001", "hubspot_deal_id": "CI-9001"},
+            "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 2, "prix_jeh": 400.0}],
+            "phasage": {"analyse_id": None, "applique_le": None, "fichier": None},
+            "sync": _SYNC_V2,
+        },
+    ),
+    (
+        "9002",
+        "CC",
+        None,
+        None,
+        {
+            "schema_version": VERSION_JSON_PRECEDENTE,
+            "etude": {"numero": "9002", "hubspot_deal_id": "CI-9002", "type_contrat": "CC"},
+            "sync": {**_SYNC_V2, "source": "admin"},
+        },
+    ),
+    (
+        "90021",
+        "BC",
+        "Lot 1",
+        "9002",
+        {
+            "schema_version": VERSION_JSON_PRECEDENTE,
+            "etude": {
+                "numero": "90021",
+                "hubspot_deal_id": "CI-90021",
+                "type_contrat": "BC",
+                "titre": "Ancien titre",
+            },
+            "frais_saisis": {"montant_frais_gestion": 120.0, "montant_eco_participation": None},
+            "sync": _SYNC_V2,
+        },
+    ),
 )
 
 
@@ -480,6 +545,136 @@ def verifier_vide() -> None:
     _conclure(echecs, "Schéma vide après downgrade base.")
 
 
+# --- JSON d'étude : migration de version sur données semées --------------------------------
+
+
+def _alembic(*arguments: str) -> None:
+    """`alembic …` dans le `backend/` de ce checkout, avec l'interpréteur courant."""
+    _ecrire(f"alembic {' '.join(arguments)}")
+    resultat = subprocess.run(
+        [sys.executable, "-m", "alembic", *arguments], cwd=RACINE_BACKEND, check=False
+    )
+    if resultat.returncode:
+        sys.exit(resultat.returncode)
+
+
+def cycle_json() -> None:
+    """Dernière migration de version du JSON d'étude, aller-retour sur des données semées."""
+    _alembic("upgrade", REVISION_AVANT_JSON)
+    semer_json()
+    _alembic("upgrade", "head")
+    verifier_json()
+    _alembic("downgrade", REVISION_AVANT_JSON)
+    verifier_json_precedent()
+    purger_json()
+
+
+def semer_json() -> None:
+    """Sème `ETUDES_SEMEES` et leur JSON dans la version précédente (base en
+    `REVISION_AVANT_JSON`)."""
+    with psycopg.connect(_url("DATABASE_URL_OWNER")) as proprietaire:
+        identifiants: dict[str, int] = {}
+        for numero, type_contrat, titre, cadre, payload in ETUDES_SEMEES:
+            (identifiant,) = proprietaire.execute(
+                "INSERT INTO etudes (numero, type_contrat, titre, hubspot_deal_id, "
+                "convention_cadre_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                (numero, type_contrat, titre, f"CI-{numero}", identifiants.get(cadre or "")),
+            ).fetchone()
+            identifiants[numero] = identifiant
+            proprietaire.execute(
+                "INSERT INTO etudes_json (etude_id, payload, schema_version, sync_source, sync_at) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (
+                    identifiant,
+                    Jsonb(payload),
+                    VERSION_JSON_PRECEDENTE,
+                    payload["sync"]["source"],  # type: ignore[index]
+                    payload["sync"]["updated_at"],  # type: ignore[index]
+                ),
+            )
+    _ecrire(f"{len(ETUDES_SEMEES)} JSON d'étude semés en version {VERSION_JSON_PRECEDENTE}.")
+
+
+def _json_semes(connexion: psycopg.Connection) -> list[tuple[str, str, str | None, int, object]]:
+    """`(numero, type_contrat, titre, schema_version, payload)` des études semées."""
+    return connexion.execute(
+        "SELECT e.numero, e.type_contrat, e.titre, j.schema_version, j.payload "
+        "FROM etudes e JOIN etudes_json j ON j.etude_id = e.id "
+        "WHERE e.numero = ANY(%s) ORDER BY e.numero",
+        ([numero for numero, *_ in ETUDES_SEMEES],),
+    ).fetchall()
+
+
+def verifier_json() -> None:
+    """Après `upgrade head` : chaque JSON semé est en version courante, relisible par le schéma
+    du paquet, et porte l'identité de sa ligne `etudes`.
+
+    Échoue d'abord si la version courante ne suit pas `VERSION_JSON_PRECEDENTE` : une nouvelle
+    version dont on a oublié de reporter le semis jouerait encore l'avant-dernière migration.
+    """
+    sys.path.insert(0, str(RACINE_BACKEND))
+    from app.core.errors import AppError
+    from app.schemas.etude_json import SCHEMA_VERSION_COURANTE, valider_payload
+
+    if SCHEMA_VERSION_COURANTE != VERSION_JSON_PRECEDENTE + 1:
+        _conclure(
+            [
+                f"JSON d'étude en version {SCHEMA_VERSION_COURANTE}, semis en version "
+                f"{VERSION_JSON_PRECEDENTE} : reporter REVISION_AVANT_JSON, "
+                "VERSION_JSON_PRECEDENTE et ETUDES_SEMEES sur la nouvelle migration de version."
+            ],
+            "",
+        )
+
+    echecs: list[str] = []
+    with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
+        lignes = _json_semes(proprietaire)
+    if len(lignes) != len(ETUDES_SEMEES):
+        echecs.append(f"{len(lignes)} JSON semés retrouvés sur {len(ETUDES_SEMEES)}")
+    for numero, type_contrat, titre, version, payload in lignes:
+        if version != SCHEMA_VERSION_COURANTE:
+            echecs.append(f"étude {numero} : schema_version {version} ≠ {SCHEMA_VERSION_COURANTE}")
+            continue
+        try:
+            modele = valider_payload(payload, version=version)
+        except AppError as exc:
+            echecs.append(f"étude {numero} : JSON illisible après migration — {exc.details}")
+            continue
+        if (modele.etude.type_contrat, modele.etude.titre) != (type_contrat, titre):
+            echecs.append(f"étude {numero} : identité du JSON différente de la ligne etudes")
+    _conclure(echecs, f"JSON d'étude semés migrés en version {SCHEMA_VERSION_COURANTE}.")
+
+
+def verifier_json_precedent() -> None:
+    """Après `downgrade` jusqu'à `REVISION_AVANT_JSON` : chaque JSON semé est revenu tel qu'il
+    a été semé, à l'identité près — détenue par le serveur, elle reste celle de `etudes`."""
+    echecs: list[str] = []
+    semes = {numero: payload for numero, *_, payload in ETUDES_SEMEES}
+    with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
+        lignes = _json_semes(proprietaire)
+    for numero, type_contrat, titre, version, payload in lignes:
+        identite = {"type_contrat": type_contrat, "titre": titre}
+        attendu = {**semes[numero], "schema_version": VERSION_JSON_PRECEDENTE}
+        attendu["etude"] = {**attendu["etude"], **identite}  # type: ignore[dict-item]
+        if version != VERSION_JSON_PRECEDENTE or payload != attendu:
+            echecs.append(f"étude {numero} : downgrade inattendu — {version}, {payload}")
+    _conclure(echecs, f"JSON d'étude semés revenus en version {VERSION_JSON_PRECEDENTE}.")
+
+
+def purger_json() -> None:
+    """Retire les études semées (le JSON part en cascade) : la suite du cycle reste celle d'une
+    base sans données, dont les `downgrade` anciens ne savent pas toujours traiter des lignes."""
+    numeros = [numero for numero, *_ in ETUDES_SEMEES]
+    with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
+        # Les bons de commande d'abord : la convention cadre est en `ON DELETE RESTRICT`.
+        proprietaire.execute(
+            "DELETE FROM etudes WHERE numero = ANY(%s) AND convention_cadre_id IS NOT NULL",
+            (numeros,),
+        )
+        proprietaire.execute("DELETE FROM etudes WHERE numero = ANY(%s)", (numeros,))
+    _ecrire("Études semées retirées.")
+
+
 def _ecrire(ligne: str) -> None:
     """Sortie du job : `::error::` en tête de ligne devient une annotation GitHub Actions."""
     sys.stdout.write(f"{ligne}\n")
@@ -497,6 +692,7 @@ COMMANDES: dict[str, Callable[[], None]] = {
     "provisionner": provisionner,
     "verifier-tete": verifier_tete,
     "verifier-vide": verifier_vide,
+    "cycle-json": cycle_json,
 }
 
 

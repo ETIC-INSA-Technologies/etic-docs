@@ -415,6 +415,34 @@ async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.M
     assert contacts[0].proprietes == {"firstname": "Clara"}
 
 
+async def test_int01_une_instance_garde_transaction_et_associations(
+    respx_router: respx.MockRouter,
+) -> None:
+    """Une instance ne relit ni la transaction ni ses associations ; les propriétés des
+    contacts, demandées par jeux différents, sont relues. Une autre instance relit tout."""
+    transaction = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+    ).mock(return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}}))
+    associations = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/contacts"
+    ).mock(return_value=httpx.Response(200, json={"results": [{"toObjectId": 1}]}))
+    lecture_groupee = respx_router.route(
+        method="POST", host=HOTE_HUBSPOT, path="/crm/v3/objects/contacts/batch/read"
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+
+    hubspot = HubSpotClient()
+    await hubspot.transaction("DEAL-1")
+    await hubspot.transaction("DEAL-1")
+    await hubspot.contacts_associes("DEAL-1", proprietes=())
+    await hubspot.contacts_associes("DEAL-1")
+
+    assert (transaction.call_count, associations.call_count) == (1, 1)
+    assert lecture_groupee.call_count == 1
+
+    await HubSpotClient().transaction("DEAL-1")
+    assert transaction.call_count == 2
+
+
 async def test_int01_transaction_sans_entreprise_vaut_none(
     respx_router: respx.MockRouter,
 ) -> None:

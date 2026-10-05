@@ -354,6 +354,75 @@ def test_adm03_un_template_inutilisable_est_refuse_en_422(
     assert list(evenements_audit(db)) == []
 
 
+@pytest.mark.parametrize(
+    ("operation", "code", "famille"),
+    [
+        pytest.param("creation", "FX", constants.FAMILLE_TRESORERIE, id="creation_facture"),
+        pytest.param("creation", "pt", "autre", id="creation_phasage"),
+        pytest.param("rattachement", "FA", constants.FAMILLE_TRESORERIE, id="facture"),
+        pytest.param("rattachement", constants.CODE_TYPE_PHASAGE, "autre", id="phasage"),
+        pytest.param("passage_tresorerie", "NT", "contractuel", id="famille_changee"),
+    ],
+)
+def test_adm03_un_type_jamais_genere_ne_recoit_pas_de_template(
+    client,
+    entetes_manage,
+    make_type_document,
+    drive_simule,
+    db: Session,
+    operation: str,
+    code: str,
+    famille: str,
+):
+    """Facture et phasage technique ne se génèrent jamais : leur rattacher un template est
+    refusé à l'enregistrement, avant toute lecture du Drive, plutôt qu'à la génération."""
+    template = drive_simule.deposer_template("Modèle", racine=RACINE_DRIVE)
+    if operation == "creation":
+        reponse = client.post(
+            RACINE,
+            headers=entetes_manage,
+            json=_creation(code=code, famille=famille, template_drive_file_id=template),
+        )
+    else:
+        type_document = make_type_document(code=code, famille=famille)
+        if operation == "rattachement":
+            corps = {"template_drive_file_id": template}
+        else:
+            type_document.template_drive_file_id = template
+            db.commit()
+            corps = {"famille": constants.FAMILLE_TRESORERIE}
+        reponse = client.patch(f"{RACINE}/{type_document.id}", headers=entetes_manage, json=corps)
+
+    assert reponse.status_code == 422, reponse.text
+    corps_erreur = erreur(reponse)
+    assert corps_erreur["details"]["errors"][0]["loc"] == ["body", "template_drive_file_id"]
+    assert corps_erreur["details"]["errors"][0]["type"] == "template_type_non_generable"
+    assert not MOTIF_INTERDIT.search(corps_erreur["message"])
+    assert drive_simule.parametres("get") == []
+    assert list(evenements_audit(db)) == []
+
+
+def test_adm03_un_type_jamais_genere_se_renomme_avec_tout_le_formulaire(
+    client, entetes_manage, make_type_document
+):
+    """L'écran renvoie tout le formulaire, template vide compris : le refus d'un template ne
+    gêne pas le renommage d'un type qui n'en a pas."""
+    type_document = make_type_document(code="FA", famille=constants.FAMILLE_TRESORERIE)
+
+    renomme = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={
+            "libelle": "Facture d'acompte",
+            "famille": constants.FAMILLE_TRESORERIE,
+            "template_drive_file_id": None,
+        },
+    )
+
+    assert renomme.status_code == 200, renomme.text
+    assert renomme.json()["libelle"] == "Facture d'acompte"
+
+
 def test_adm03_drive_indisponible_a_la_verification_du_template_repond_502(
     client, entetes_manage, drive_simule, db: Session
 ):

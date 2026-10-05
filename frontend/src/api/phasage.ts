@@ -21,6 +21,13 @@ import { api } from "./client";
  */
 export const TAILLE_MAX_PHASAGE_OCTETS = 20 * 1024 * 1024;
 
+/** La même borne, telle que l'interface l'écrit (« 20 Mo »). */
+export const TAILLE_MAX_PHASAGE_LIBELLE = `${TAILLE_MAX_PHASAGE_OCTETS / (1024 * 1024)} Mo`;
+
+/** Filtre du sélecteur de fichier d'un phasage — confort seulement : le serveur refuse tout
+ *  ce qui n'est pas un PDF. */
+export const ACCEPT_PHASAGE = ".pdf,application/pdf";
+
 /** Longueur maximale d'un contexte complémentaire (PHA-05) : au-delà, le serveur
  *  refuse le corps en 422, avant tout appel au fournisseur d'IA. */
 export const TAILLE_MAX_CONTEXTE = 1000;

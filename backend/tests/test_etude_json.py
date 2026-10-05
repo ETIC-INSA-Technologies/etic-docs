@@ -29,6 +29,15 @@ from app.schemas.etude_json import (
 )
 from tests.aides import erreur, evenements_audit
 
+#: Bloc `etude` complet, pour les tests qui valident le schéma directement (sans le serveur, qui
+#: le réécrit depuis la base).
+ETUDE: dict[str, Any] = {
+    "numero": "0421",
+    "hubspot_deal_id": "DEAL-0421",
+    "type_contrat": "CE",
+    "titre": "Refonte",
+}
+
 
 @pytest.fixture(autouse=True)
 def _hubspot_coherent(transaction_hubspot, contacts_hubspot) -> None:
@@ -148,8 +157,8 @@ def test_met06_recalcul_impossible_a_contourner_en_construisant_le_modele() -> N
     """MET-06 : le recalcul vit dans un `model_validator` — aucun chemin ne l'évite."""
     modele = valider_payload(
         {
-            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
-            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "etude": ETUDE,
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
             "phases": [{"numero": 1, "titre": "P", "nb_jeh": 2, "prix_jeh": 50.0}],
             "totaux": {"prix_total": 7.0, "nb_jeh_total": 99},
         }
@@ -193,7 +202,7 @@ def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
         client,
         entetes_manage,
         etude.id,
-        {"sync": {"updated_at": "2000-01-01T00:00:00+00:00", "source": "hubspot"}},
+        {"sync": {"synchronise_le": "2000-01-01T00:00:00+00:00", "source": "hubspot"}},
     )
 
     assert reponse.status_code == 200, reponse.text
@@ -251,9 +260,9 @@ def test_met07_dates_invalides_rejetees_par_le_schema(cas: str, dates: dict[str,
     with pytest.raises(AppError) as exc:
         valider_payload(
             {
-                "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+                "etude": ETUDE,
                 "dates": dates,
-                "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+                "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
             }
         )
     assert exc.value.code == "json_schema_invalid", cas
@@ -396,9 +405,9 @@ def test_met07_dates_persistees_en_iso_lexicographique() -> None:
     """MET-07 : les dates sortent en `AAAA-MM-JJ` — les index d'expression en dépendent."""
     modele = valider_payload(
         {
-            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+            "etude": ETUDE,
             "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"},
-            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
         }
     )
 
@@ -440,8 +449,8 @@ def test_met07_payload_normalise_est_json_pur() -> None:
     """MET-07 : `payload_normalise` produit du JSON, pas des objets Python."""
     modele = valider_payload(
         {
-            "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
-            "sync": {"updated_at": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "etude": ETUDE,
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
             "dates": {"signature": "2026-09-01"},
         }
     )
@@ -449,7 +458,7 @@ def test_met07_payload_normalise_est_json_pur() -> None:
     normalise = payload_normalise(modele)
 
     assert normalise["dates"]["signature"] == "2026-09-01"
-    assert isinstance(normalise["sync"]["updated_at"], str)
+    assert isinstance(normalise["sync"]["synchronise_le"], str)
 
 
 # --- ADM-05 : lecture ----------------------------------------------------------------------
@@ -652,17 +661,17 @@ def test_met10_un_seuil_illisible_en_base_retombe_sur_24_heures(
 def test_met07_une_version_remplacee_n_est_plus_relue(
     make_etude, client, entetes_manage, db
 ) -> None:
-    """MET-07 : « les JSON en version 1 sont migrés une fois ; aucun code ne lit ensuite la v1 ».
+    """MET-07 : une version remplacée est migrée une fois ; aucun code ne la lit ensuite.
 
-    Une ligne restée en v1 — migration `0010` non jouée — est refusée **explicitement** plutôt
+    Une ligne restée en v2 — migration `0017` non jouée — est refusée **explicitement** plutôt
     que relue par un schéma qui n'est plus le sien. C'est ce qui fait de la migration un
     prérequis de mise en service, et non une opération de fond différable."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     db.add(
         EtudeJson(
             etude_id=etude.id,
-            payload={"schema_version": 1, "etude": {"numero": "0421"}},
-            schema_version=1,
+            payload={"schema_version": 2, "etude": {"numero": "0421"}},
+            schema_version=2,
             sync_source="hubspot",
             sync_at=datetime(2026, 8, 20, 10, tzinfo=UTC),
         )
@@ -677,12 +686,12 @@ def test_met07_une_version_remplacee_n_est_plus_relue(
     assert corps["details"]["versions_supportees"] == [SCHEMA_VERSION_COURANTE]
 
 
-def test_met07_les_champs_requis_de_la_v2_publiee_sont_figes() -> None:
+def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     """Garde-fou de la procédure : rendre un champ **requis** dans une version publiée casse
     la relecture des payloads déjà écrits — c'est un changement cassant, qui impose une
     nouvelle version. Ce test échoue si quelqu'un le fait en place."""
     from app.schemas.etude_json import (
-        EtudeJsonV2,
+        EtudeJsonV3,
         EtudeRef,
         Intervenant,
         IntervenantPhase,
@@ -695,7 +704,7 @@ def test_met07_les_champs_requis_de_la_v2_publiee_sont_figes() -> None:
     requis = {
         modele.__name__: {nom for nom, champ in modele.model_fields.items() if champ.is_required()}
         for modele in (
-            EtudeJsonV2,
+            EtudeJsonV3,
             EtudeRef,
             Phase,
             IntervenantPhase,
@@ -707,14 +716,14 @@ def test_met07_les_champs_requis_de_la_v2_publiee_sont_figes() -> None:
     }
 
     assert requis == {
-        "EtudeJsonV2": {"etude", "sync"},
-        "EtudeRef": {"numero", "hubspot_deal_id"},
+        "EtudeJsonV3": {"etude", "sync"},
+        "EtudeRef": {"numero", "hubspot_deal_id", "type_contrat", "titre"},
         "Phase": {"numero", "titre", "nb_jeh"},
         "IntervenantPhase": {"hubspot_contact_id", "nb_jeh"},
         "Personne": {"hubspot_contact_id"},
         "Intervenant": {"hubspot_contact_id"},
         "Phasage": set(),
-        "SyncMeta": {"updated_at", "source"},
+        "SyncMeta": {"synchronise_le", "source"},
     }
 
 

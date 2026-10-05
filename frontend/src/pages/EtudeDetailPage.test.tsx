@@ -454,7 +454,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
 
   /**
    * Réponse d'un PUT tel que le serveur la produit : le payload persisté, avec
-   * un `sync.updated_at` neuf à CHAQUE écriture. C'est ce nouvel horodatage qui
+   * un `sync.synchronise_le` différent de celui chargé. C'est cet horodatage qui
    * fait que l'éditeur se réaligne sur le serveur — et donc qui rend visible (ou
    * non) ce que le serveur a réécrit.
    */
@@ -463,7 +463,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
       ...JSON_ETUDE,
       payload: {
         ...JSON_ETUDE.payload,
-        sync: { updated_at: "2026-09-02T11:00:00Z", source: "admin" },
+        sync: { synchronise_le: "2026-09-02T11:00:00Z", source: "admin" },
       },
     });
   }

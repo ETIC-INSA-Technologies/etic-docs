@@ -11,10 +11,12 @@ import base64
 import functools
 import hashlib
 import hmac
+import importlib.util
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from urllib.parse import urlencode
 
@@ -27,6 +29,17 @@ from app.models import Base, EvenementAudit
 
 #: Racine du code applicatif — cible des vérifications « par recherche dans le code ».
 RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
+
+
+def charger_module(chemin: Path) -> ModuleType:
+    """Charge un module Python par son chemin — migration Alembic ou script de la CI, dont le
+    nom n'est pas importable."""
+    specification = importlib.util.spec_from_file_location(chemin.stem, chemin)
+    assert specification is not None
+    assert specification.loader is not None
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
 
 
 # --- Signature v3 HubSpot (AUTH-03) -----------------------------------------------------
@@ -84,6 +97,24 @@ def chemin_avec_params(chemin: str, **params: str | None) -> str:
 
 
 # --- Lecture de l'audit (NFR-04) --------------------------------------------------------
+
+
+def _lectures(routeur: Any, chemin: str) -> int:
+    return sum(
+        1
+        for appel in routeur.calls
+        if appel.request.method == "GET" and appel.request.url.path == chemin
+    )
+
+
+def lectures_transaction(routeur: Any, hubspot_deal_id: str) -> int:
+    """Lectures `GET /crm/v3/objects/deals/{id}` reçues par le HubSpot simulé (`respx_router`)."""
+    return _lectures(routeur, f"/crm/v3/objects/deals/{hubspot_deal_id}")
+
+
+def lectures_associations_contacts(routeur: Any, hubspot_deal_id: str) -> int:
+    """Lectures des associations de contacts d'une transaction reçues par le HubSpot simulé."""
+    return _lectures(routeur, f"/crm/v4/objects/deals/{hubspot_deal_id}/associations/contacts")
 
 
 def evenements_audit(db: Session, *, action: str | None = None) -> Sequence[EvenementAudit]:

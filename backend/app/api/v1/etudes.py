@@ -257,10 +257,12 @@ async def resynchroniser(
     Un renommage de la transaction répond `409 study_number_mismatch` sans renuméroter
     (MET-15) ; HubSpot indisponible répond `502` sans écriture partielle (NFR-06).
     """
-    ligne, modele = await etudes_json.resynchroniser(
+    resynchronisation = await etudes_json.resynchroniser(
         db, etude_id=etude_id, principal=principal, request=request
     )
-    return await run_in_threadpool(etudes_json.sortie, ligne, modele)
+    return await run_in_threadpool(
+        etudes_json.sortie, resynchronisation.ligne, resynchronisation.modele
+    )
 
 
 @router.get("/{etude_id}/contexte", summary="Contexte d'étude agrégé (GEN-01)")

@@ -32,6 +32,7 @@ from app.integrations.hubspot import (
 from app.models import Base, EtudeJson
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import EtudeOut
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from app.services import contexte_etude, etudes_json
 from tests import HOTE_HUBSPOT
 from tests.conftest import CHEMIN_BATCH_CONTACTS
@@ -67,8 +68,13 @@ PROPRIETES_PERSONNELLES = (
 def _payload() -> dict[str, Any]:
     """JSON d'étude portant l'intervenant, ses phases et son taux (§5.4.1)."""
     return {
-        "schema_version": 2,
-        "etude": {"numero": "0421", "hubspot_deal_id": "DEAL-0421"},
+        "schema_version": SCHEMA_VERSION_COURANTE,
+        "etude": {
+            "numero": "0421",
+            "hubspot_deal_id": "DEAL-0421",
+            "type_contrat": "CE",
+            "titre": None,
+        },
         "phases": [
             {
                 "numero": 1,
@@ -98,7 +104,7 @@ def _payload() -> dict[str, Any]:
             ],
             "clients": [{"hubspot_contact_id": "C-1"}],
         },
-        "sync": {"updated_at": "2026-08-14T10:00:00Z", "source": "hubspot"},
+        "sync": {"synchronise_le": "2026-08-14T10:00:00Z", "source": "hubspot"},
     }
 
 
@@ -110,7 +116,7 @@ def contexte(db: Session, make_etude) -> ContexteEtude:
         EtudeJson(
             etude_id=etude.id,
             payload=_payload(),
-            schema_version=2,
+            schema_version=SCHEMA_VERSION_COURANTE,
             sync_source="hubspot",
             sync_at=datetime(2026, 8, 14, 10, 0, tzinfo=UTC),
         )

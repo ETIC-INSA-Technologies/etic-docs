@@ -256,7 +256,7 @@ def _payload(spec: dict[str, Any]) -> dict[str, Any]:
             "clients": [{"hubspot_contact_id": c} for c in spec.get("clients", [])],
         },
         "sync": {
-            "updated_at": _il_y_a(heures=spec["fraicheur_heures"]).isoformat(),
+            "synchronise_le": _il_y_a(heures=spec["fraicheur_heures"]).isoformat(),
             "source": "hubspot",
         },
     }

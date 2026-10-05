@@ -9,7 +9,7 @@
  * Aucune table de libellés d'état n'est recopiée ici : `etat` ne voyage jamais
  * sans `etat_libelle`.
  */
-import { TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
+import { TAILLE_MAX_PHASAGE_LIBELLE, TAILLE_MAX_PHASAGE_OCTETS } from "../api/phasage";
 import type { TonBadge } from "../components/Badge";
 import type { EtatAnalyse, ManquePhasage } from "../types/api";
 
@@ -91,7 +91,7 @@ export async function refusPhasageLocal(fichier: File): Promise<string | null> {
     return "Seul un fichier PDF est accepté. Choisissez le PDF du phasage technique.";
   }
   if (fichier.size > TAILLE_MAX_PHASAGE_OCTETS) {
-    return "Le fichier dépasse 20 Mo. Allégez le document (images, annexes) puis réessayez.";
+    return `Le fichier dépasse ${TAILLE_MAX_PHASAGE_LIBELLE}. Allégez le document (images, annexes) puis réessayez.`;
   }
   try {
     const entete = await fichier.slice(0, 5).text();
@@ -99,8 +99,8 @@ export async function refusPhasageLocal(fichier: File): Promise<string | null> {
       return "Le contenu du fichier n'est pas un PDF, malgré son extension. Réexportez le document en PDF.";
     }
   } catch {
-    // Lecture impossible dans ce navigateur : le serveur fera le contrôle.
-    return null;
+    // Fichier devenu illisible depuis son choix (déplacé, partage réseau coupé) : le dépôt
+    // part quand même, et le serveur fera le contrôle — plutôt qu'un clic sans effet.
   }
   return null;
 }

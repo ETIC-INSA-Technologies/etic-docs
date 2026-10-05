@@ -25,7 +25,12 @@ from app.models import EtudeJson
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import incoherences, synchronisation_action
 from tests.aides import evenements_audit
-from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
+from tests.phasage_exemples import (
+    PDF_PHASAGE,
+    creer_type_phasage,
+    extraction_complete,
+    installateur_hubspot,
+)
 
 CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
 
@@ -53,8 +58,9 @@ async def test_met10_l_action_travaille_sur_un_json_resynchronise(
     transaction_hubspot(proprietes={"amount": "13790", "date_signature": "2026-01-07"})
     contacts_hubspot(CONTACTS)
 
-    ligne, modele = await _preparer_action(db, etude.id, principal_manage)
+    resynchronisation = await _preparer_action(db, etude.id, principal_manage)
 
+    ligne, modele = resynchronisation.ligne, resynchronisation.modele
     assert modele.transaction.montant == 13790.0
     assert modele.dates.signature.isoformat() == "2026-01-07"
     assert [p.hubspot_contact_id for p in modele.personnes.intervenants] == ["C-2"]
@@ -198,9 +204,9 @@ async def test_met10_un_phasage_incoherent_seul_n_empeche_pas_de_reprendre_le_ph
     contacts_hubspot(CONTACTS)
     _ouvrir_phasage_incoherent(client, entetes_manage, etude)
 
-    _, modele = await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
+    resync = await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
 
-    assert modele.etude.numero == "0421"
+    assert resync.modele.etude.numero == "0421"
     assert [i.nature for i in incoherences.ouvertes_pour_transaction(db, "DEAL-0421")] == [
         "phasage_incoherent"
     ]
@@ -288,11 +294,6 @@ async def test_met10_une_transaction_renommee_refuse_aussi_le_phasage(
 
 # --- Bout en bout : reprendre le phasage lève l'incohérence (MET-10, PHA-06) ----------------
 
-#: Contacts et propriétés concordant avec `extraction_complete` : 20 JEH, 6400 € signés.
-JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
-PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
-PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
-
 
 @pytest.fixture
 def phasage_pret(
@@ -305,15 +306,13 @@ def phasage_pret(
     drive_simule,
     ia_factice,
 ):
-    """Une étude prête à recevoir un phasage complet (même chemin que `test_analyse_phasage`)."""
-    make_type_document(
-        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
-    )
+    """Une étude prête à recevoir un phasage complet (même chemin que `test_analyse_phasage`) :
+    transaction et contacts concordant avec `extraction_complete`."""
+    creer_type_phasage(make_type_document)
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    transaction_hubspot(proprietes=PROPRIETES_CONCORDANTES)
-    contacts_hubspot((JEANNE, PAUL))
-    entreprise_hubspot()
-    officiers_annuaire()
+    installateur_hubspot(
+        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
+    )()
     return etude
 
 

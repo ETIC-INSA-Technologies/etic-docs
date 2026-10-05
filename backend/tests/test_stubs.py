@@ -19,8 +19,12 @@ import functools
 import re
 from pathlib import Path
 
+import pytest
+
 from app.core.errors import not_implemented
 from tests.aides import RACINE_APP, arbre_ast, source
+
+pytestmark = pytest.mark.croise
 
 #: Modules de service portant **délibérément** un stub. Vide : les Lots 1 et 2 sont livrés.
 #: Ajouter un stub sans l'y déclarer, ou livrer un stub sans l'en retirer, fait échouer la suite.

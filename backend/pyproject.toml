@@ -145,3 +145,6 @@ pythonpath = ["."]
 # Les clients d'integration sont asynchrones : « auto » evite un decorateur par test.
 asyncio_mode = "auto"
 addopts = "-q --strict-markers"
+# `croise` : tests qui lisent des sources hors de backend/ (admin, carte) ; `verifier.sh admin`
+# ou `carte` sans `backend` les rejoue seuls (`pytest -m croise`).
+markers = ["croise: lit des sources de l'admin ou de la carte"]

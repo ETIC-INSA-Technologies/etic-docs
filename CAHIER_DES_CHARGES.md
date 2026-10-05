@@ -259,7 +259,12 @@ Chaque étude possède un **JSON d'étude** : document structuré, stocké en JS
 
 *Justification : HubSpot reste la source des données commerciales, et il fait foi : ses données se corrigent dans HubSpot ; le phasage technique, rédigé par l'intervenant, est la seule source fiable du contenu technique ; rien n'est ressaisi.* Une resynchronisation ne modifie **que** les blocs de provenance HubSpot ; une application de phasage ne modifie **que** les blocs de provenance phasage.
 
-**Décision** (2026-09-18) : le JSON reste **librement modifiable par un administrateur** (`eticdocs.manage`), pour des corrections rapides — sa compétence est supposée. *Justification : une donnée fausse ne doit pas bloquer la production d'un document le temps de corriger la source.* Une correction vaut jusqu'à la prochaine écriture du bloc par sa provenance : une resynchronisation réécrit les blocs HubSpot, une application de phasage les blocs phasage, une confirmation de rétribution les taux de rétribution.
+**Décision** (2026-09-18) : le JSON reste **librement modifiable par un administrateur** (`eticdocs.manage`), pour des corrections rapides — sa compétence est supposée. *Justification : une donnée fausse ne doit pas bloquer la production d'un document le temps de corriger la source.* Une correction vaut jusqu'à la prochaine écriture du bloc par sa provenance : une resynchronisation réécrit les blocs HubSpot, une application de phasage les blocs phasage, une confirmation de rétribution les taux de rétribution. **Précision** (2026-10-05) : la
+justification ne vaut pas pour les blocs de provenance HubSpot. Toute action qui lit le JSON le
+resynchronise d'abord (MET-10), si bien qu'une correction d'un bloc HubSpot est écrasée avant même
+la génération du document : une donnée HubSpot fausse se corrige dans HubSpot. La correction libre
+sert aux blocs phasage et aux taux de rétribution ; les champs calculés, eux, sont recalculés à
+chaque écriture (MET-06). L'interface n'en dit rien (interface sobre).
 
 #### 5.4.1 Contenu
 
@@ -276,13 +281,13 @@ Chaque étude possède un **JSON d'étude** : document structuré, stocké en JS
 | **Totaux (calculés)** | prix total (somme des prix de phases), nombre total de JEH (somme des JEH des phases), **JEH par intervenant** (somme de ses JEH sur toutes les phases) | Calcul |
 | **Personnes** | liste des intervenants et liste des clients, chacun avec son **identifiant de contact HubSpot** (permet des requêtes ultérieures) ; pour chaque intervenant, son **taux de rétribution** (pourcentage du prix du JEH facturé au client) | HubSpot ; rétribution : génération de la PC |
 | **Phasage** | identifiant de l'analyse appliquée, date d'application, fichier source | Phasage |
-| **Métadonnées** | version du schéma, `updated_at`, provenance de la dernière synchronisation | — |
+| **Métadonnées** | version du schéma, `synchronise_le`, provenance de la dernière synchronisation | — |
 
 Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pydantic versionné :
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "etude": { "numero": "0421", "hubspot_deal_id": "…", "type_contrat": "CE", "titre": "…" },
   "synthese": { "description": "…", "objectifs": "…", "limites": "…" },
   "dates": { "signature": "2026-09-01", "fin_etude": "2026-12-15" },
@@ -307,7 +312,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
     "clients": [ { "hubspot_contact_id": "…" } ]
   },
   "phasage": { "analyse_id": "…", "applique_le": "2026-09-01T09:00:00Z", "fichier": "…" },
-  "sync": { "updated_at": "2026-08-14T10:00:00Z", "source": "hubspot" }
+  "sync": { "synchronise_le": "2026-08-14T10:00:00Z", "source": "hubspot" }
 }
 ```
 
@@ -336,7 +341,7 @@ Exemple **illustratif, non normatif** — le schéma normatif est le modèle Pyd
 
 #### 5.4.4 Fraîcheur et synchronisation HubSpot
 
-- **MET-08** — Chaque JSON porte des **métadonnées de fraîcheur** : `updated_at` et provenance de la dernière synchronisation. *CA : ces métadonnées sont présentes et mises à jour à chaque synchronisation ou application.*
+- **MET-08** — Chaque JSON porte des **métadonnées de fraîcheur** : `synchronise_le` et provenance de la dernière synchronisation. *CA : ces métadonnées sont présentes et mises à jour à chaque synchronisation ou application.*
 - **MET-09** — Le socle expose une opération de **resynchronisation** du JSON avec HubSpot (données de la transaction, contacts et associations concernés), déclenchable depuis la carte (HUB-04) et l'admin (ADM-05). Elle ne modifie que les blocs de provenance HubSpot (§5.4). *CA : après resynchronisation, les données issues de HubSpot et les métadonnées de fraîcheur sont à jour, les blocs issus du phasage, les taux de rétribution et les frais fixés depuis la carte sont inchangés ; l'opération est journalisée (NFR-04).*
 - **MET-10** — **Synchronisation à l'action** : **avant toute action ETIC Docs** qui lit ou écrit le JSON — génération d'un document, lancement, revérification ou application d'une analyse de phasage, confirmation de la rétribution, lecture ou fixation des frais (HUB-11) —, le JSON est **resynchronisé** avec HubSpot. Si HubSpot est indisponible ou si l'étude est incohérente avec sa transaction (§5.1.1), l'action est **refusée** avec une erreur explicite, sans écriture. **Exception** : une incohérence de phasage seule (« phasage incohérent avec la transaction », MET-17) ne refuse **pas** les actions de phasage — dépôt, revérification, complément, application —, puisque c'est en reprenant le phasage qu'on la corrige ; l'application d'une analyse cohérente la lève. Elle refuse toujours la génération, la rétribution et la fixation des frais. *CA : une génération sur une transaction modifiée dans HubSpot produit un document à jour ; HubSpot simulé indisponible → action refusée, aucune écriture ; étude incohérente → action refusée.*
 - **Tranché** (§15.7, 2026-09-18) — au Lot 2, le JSON n'est synchronisé **que** lors d'une action ETIC Docs (MET-10) et par le bouton « Rafraîchir la synchro » (HUB-04, ADM-05) ; aucune synchronisation périodique ni déclenchée par HubSpot. La synchronisation automatique, complète ou partielle, est étudiée au Lot 3 (§3.4).
@@ -455,7 +460,7 @@ Les actions de la carte sont des écritures : elles requièrent `eticdocs.write`
 - **HUB-01** — **Documents d'étude** : liste des documents commerciaux, contractuels et autres fichiers associés à la transaction (référencés dans ETIC Docs), avec type, statut et lien d'ouverture (Drive). *CA : pour une transaction liée à une étude comportant N documents référencés, la carte affiche les N entrées avec leur statut exact et des liens fonctionnels.*
 - **HUB-02** — **Gestion trésorerie** : liste des documents de trésorerie référencés (FA/FI/FS…), statut et liens d'ouverture. Aucune action de génération (§6.5). *CA : une FS importée via l'admin apparaît dans cette section avec son lien Drive.*
 - **HUB-03** — **Gestion intervenants** (amendée le 2026-09-18, §15.2 tranchée) : les intervenants de l'étude issus du JSON d'étude (bloc Personnes), **nommés** (prénom et nom lus dans HubSpot à l'affichage, jamais stockés par ETIC Docs — MET-18, 2026-10-04), avec lien vers leur fiche contact HubSpot, leurs JEH et, **pour chacun, ses documents intervenants** (type, statut, liens). *CA : les intervenants listés correspondent exactement au JSON après resynchronisation ; un RM importé ou généré pour un intervenant apparaît sous cet intervenant.*
-- **HUB-04** — Action **« Rafraîchir la synchro »** : déclenche la resynchronisation du JSON d'étude (MET-09) et affiche la fraîcheur (date et provenance de la dernière synchronisation). *CA : après le clic, `updated_at` et la provenance sont mis à jour et affichés.*
+- **HUB-04** — Action **« Rafraîchir la synchro »** : déclenche la resynchronisation du JSON d'étude (MET-09) et affiche la fraîcheur (date et provenance de la dernière synchronisation). *CA : après le clic, `synchronise_le` et la provenance sont mis à jour et affichés.*
 - **HUB-05** — Action **« Ouvrir l'admin »** : lien profond vers l'étude concernée dans `docs.etic-insa.com`, proposé aux seuls titulaires de `eticdocs.manage` (AUTH-08). *CA : le lien ouvre directement la vue de l'étude ; il n'est proposé ni à un utilisateur `read` ni à un utilisateur `write`.*
 - **HUB-06** — Si la transaction n'est associée à aucune étude ETIC Docs, la carte affiche un état vide explicite (message, pas d'erreur). *CA : transaction sans étude → message explicite ; aucun appel en échec visible.*
 

@@ -51,7 +51,7 @@ def test_pha06_les_noms_de_champs_sont_ceux_du_json_d_etude() -> None:
     Les champs communs au JSON d'étude portent **le même nom** des deux côtés ; si l'un des
     deux schémas dérive, ce test le dit avant que l'application ne le découvre.
     """
-    from app.schemas.etude_json.v2 import Livrable, Phase, Synthese
+    from app.schemas.etude_json import Livrable, Phase, Synthese
 
     communs_phase = {"numero", "titre", "description", "nb_jeh", "prix_jeh", "date_debut"}
     assert communs_phase <= set(Phase.model_fields)

@@ -1,16 +1,21 @@
-"""JSON d'étude — schéma normatif, **version 2** (MET-06, MET-07, MET-11, cahier §5.4).
+"""JSON d'étude — schéma normatif, **version 3** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Ce module est le schéma **normatif** du JSON d'étude. L'exemple JSON du cahier §5.4.1 est
 explicitement *illustratif, non normatif* : en cas d'écart, c'est ce fichier qui fait foi.
 
-Ce que la version 2 ajoute à la version 1 (§5.4.1) : les **intervenants de chaque phase** avec
-leur nombre de JEH, les **JEH par intervenant** dans les totaux calculés, le **taux de
-rétribution** de chaque intervenant dans le bloc Personnes, le **total signé sans frais** de la
-transaction, et le bloc **Phasage** (analyse appliquée, date d'application, fichier source).
-Ce qu'elle retire : le bloc `taux`. Les frais de gestion et l'éco-participation sont stockés en
-**montants**, en euros, dans le bloc Transaction (décision §15.8, amendée le 2026-10-04) — un
-pourcentage n'est qu'une façon de les **saisir** ou de les calculer par défaut. Les payloads en
-version 1 ont été convertis une fois par la migration `0010` ; plus aucun code ne les relit.
+La version 3 retire ce que la version 2 gardait pour relire les payloads de la version 1 :
+`etude.type_contrat` et `etude.titre` sont **requis** (le titre reste nullable : une transaction
+dont le nom ne porte que l'identifiant n'en a pas), et l'horodatage du bloc `sync` s'appelle
+`synchronise_le` — l'ancien nom `updated_at` laissait croire à la date de la dernière écriture.
+Les payloads en version 2 ont été convertis une fois par la migration `0017` ; plus aucun code
+ne les relit.
+
+Depuis la version 2 : les **intervenants de chaque phase** avec leur nombre de JEH, les **JEH
+par intervenant** dans les totaux calculés, le **taux de rétribution** de chaque intervenant, le
+**total signé sans frais** de la transaction et le bloc **Phasage** ; pas de bloc `taux` — les
+frais de gestion et l'éco-participation sont des **montants**, en euros, dans le bloc
+Transaction (décision §15.8, amendée le 2026-10-04), un pourcentage n'étant qu'une façon de les
+**saisir** ou de les calculer par défaut.
 
 Deux règles structurent l'ensemble :
 
@@ -18,7 +23,7 @@ Deux règles structurent l'ensemble :
   `nb_jeh_total` et `jeh_par_intervenant` sont recalculés à **chaque** validation, donc à
   chaque écriture. Toute valeur fournie par le client est ignorée et remplacée. Le recalcul
   vit dans un `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut
-  le contourner, pas même `EtudeJsonV2(...)` appelé directement dans un test.
+  le contourner, pas même `EtudeJsonV3(...)` appelé directement dans un test.
 - **MET-11 — pas de personne anonyme.** `hubspot_contact_id` est obligatoire et non vide
   sur chaque intervenant et chaque client ; c'est lui qui rend possibles les requêtes
   ultérieures vers le CRM, et c'est la seule donnée personnelle conservée (NFR-05).
@@ -46,7 +51,7 @@ from app.core.constants import SYNC_SOURCES
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
-SCHEMA_VERSION: Final[int] = 2
+SCHEMA_VERSION: Final[int] = 3
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
 #: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
@@ -159,12 +164,12 @@ class EtudeRef(_Bloc):
 
     numero: str = Field(pattern=_MOTIF_NUMERO_ETUDE)
     hubspot_deal_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
-    #: Type de contrat (§5.1.1). Optionnel pour rester lisible sur les JSON écrits avant son
-    #: introduction : le serveur le renseigne à chaque écriture, comme les deux champs précédents.
-    type_contrat: Literal["CE", "CC", "BC"] | None = None
-    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`).
-    #: Détenu par le serveur comme les champs précédents, et optionnel pour la même raison.
-    titre: str | None = None
+    #: Type de contrat (§5.1.1), détenu par le serveur comme les deux champs précédents.
+    type_contrat: Literal["CE", "CC", "BC"]
+    #: Nom de la transaction privé de son identifiant (`4123 - BC 3 - Refonte` → `Refonte`),
+    #: détenu par le serveur. Requis mais nullable : `None` quand le nom ne porte que
+    #: l'identifiant, ou tant que l'étude n'a pas été resynchronisée (`etudes.titre`).
+    titre: str | None
 
 
 class Synthese(_Bloc):
@@ -400,19 +405,18 @@ class SyncMeta(_Bloc):
     dernière écriture, elle, est `etudes_json.updated_at`.
     """
 
-    #: Horodatage de la dernière synchronisation HubSpot (nom conservé pour la compatibilité
-    #: des payloads v1 : ce n'est pas la date de la dernière écriture).
-    updated_at: datetime
+    #: Horodatage de la dernière synchronisation HubSpot — pas de la dernière écriture.
+    synchronise_le: datetime
     source: SyncSource
 
 
 # --- Document complet ------------------------------------------------------------------
 
 
-class EtudeJsonV2(_Bloc):
-    """JSON d'étude, version 2 — source de vérité de suivi de l'étude (cahier §5.4)."""
+class EtudeJsonV3(_Bloc):
+    """JSON d'étude, version 3 — source de vérité de suivi de l'étude (cahier §5.4)."""
 
-    schema_version: Literal[2] = SCHEMA_VERSION
+    schema_version: Literal[3] = SCHEMA_VERSION
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
@@ -428,13 +432,13 @@ class EtudeJsonV2(_Bloc):
     sync: SyncMeta
 
     @model_validator(mode="after")
-    def _appliquer_champs_calcules(self) -> EtudeJsonV2:
+    def _appliquer_champs_calcules(self) -> EtudeJsonV3:
         """MET-06 : recalcul systématique, quel que soit le chemin de construction."""
         appliquer_calculs(self)
         return self
 
 
-def appliquer_calculs(modele: EtudeJsonV2) -> None:
+def appliquer_calculs(modele: EtudeJsonV3) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` ·

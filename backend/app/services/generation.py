@@ -52,6 +52,7 @@ durée (`DATABASE.md` §10).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -64,9 +65,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.deps import Principal
 from app.core import libelles
 from app.core.constants import (
-    CODE_TYPE_PHASAGE,
     FAMILLE_COMMERCIAL,
-    FAMILLE_TRESORERIE,
     ORIGINE_DOCUMENT_GENERE,
     ORIGINE_DONNEE_HUBSPOT,
     TAUX_RETRIBUTION_USUEL_MAX_POURCENT,
@@ -93,9 +92,10 @@ from app.integrations.drive import (
     client_drive_partage,
     nom_dossier_intervenant,
 )
+from app.integrations.hubspot import HubSpotClient
 from app.models import Balise, Document, Etude, TypeDocument
 from app.schemas.contexte import ContexteEtude, ContexteIntervenant
-from app.schemas.etude_json import EtudeJsonV2
+from app.schemas.etude_json import EtudeJsonV3
 from app.schemas.generation import (
     ApercuGenerationOut,
     DocumentConcerneOut,
@@ -190,7 +190,7 @@ class Preparation:
 
     etude: Etude
     type_document: TypeDocument
-    modele: EtudeJsonV2
+    modele: EtudeJsonV3
     hubspot_contact_id: str | None
     contexte: ContexteEtude
     intervenant: ContexteIntervenant | None
@@ -216,16 +216,6 @@ class Preparation:
         return self.resolution.complete
 
 
-def famille_generable(type_document: TypeDocument) -> bool:
-    """Le type est-il de ceux qu'ETIC Docs peut générer, template ou non ?
-
-    Non pour une **facture** (famille trésorerie) — « ETIC Docs ne génère aucune facture »
-    (§3.3) — et pour le **phasage technique**, « référencé comme un document d'étude, jamais
-    généré » (§5.3). Un template rattaché par erreur à l'un d'eux ne les rend pas générables.
-    """
-    return type_document.famille != FAMILLE_TRESORERIE and type_document.code != CODE_TYPE_PHASAGE
-
-
 def types_generables(db: Session) -> list[TypeGenerableOut]:
     """Types de documents que la génération accepte : **actifs, générables et dotés d'un
     template** (GEN-03).
@@ -239,7 +229,8 @@ def types_generables(db: Session) -> list[TypeGenerableOut]:
     return [
         TypeGenerableOut.model_validate(type_document)
         for type_document in types_document.lister(db, actifs_seulement=True)
-        if famille_generable(type_document) and (type_document.template_drive_file_id or "").strip()
+        if types_document.est_generable(code=type_document.code, famille=type_document.famille)
+        and (type_document.template_drive_file_id or "").strip()
     ]
 
 
@@ -296,7 +287,7 @@ def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
             type_document_id=type_document_id,
             code=type_document.code,
         )
-    if not famille_generable(type_document):
+    if not types_document.est_generable(code=type_document.code, famille=type_document.famille):
         raise conflict(
             f"Le type « {type_document.code} » ne se génère pas : importez le document "
             "déposé sur le Drive.",
@@ -521,9 +512,9 @@ async def preparer(
     2. tout ce qui se lit en base, en une étape (`_controles_base`) : étude, **type actif doté
        d'un template**, invariant du document intervenant (MET-16), balises déclarées pour le
        type, et document de même type déjà présent ;
-    3. template lu dans le Drive : présent, remplissable, et ses balises relevées ;
-    4. **contexte d'étude** (GEN-01) et, pour un document intervenant, contexte de la personne
-       (GEN-07) ;
+    3. template lu dans le Drive — présent, remplissable, et ses balises relevées — et, **en
+       même temps**, **contexte d'étude** (GEN-01) ;
+    4. pour un document intervenant, contexte de la personne (GEN-07) ;
     5. **résolution des balises** (GEN-02) : ce qui manque, et où le corriger (GEN-04) ;
     6. l'issue qui attend le document déjà présent (GEN-06).
 
@@ -539,11 +530,15 @@ async def preparer(
     `synchronisation_action._refuser_si_incoherente`. La génération, elle, n'a encore rien
     écrit.
     """
-    _, modele = await synchronisation_action.resynchroniser_avant(
+    # Un client HubSpot pour toute la préparation : le contexte reprend la transaction et les
+    # associations que la resynchronisation vient de lire — rien ne les a écrites depuis.
+    hubspot = HubSpotClient()
+    resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
         action=synchronisation_action.ACTION_GENERATION,
         principal=principal,
+        hubspot=hubspot,
         request=request,
     )
     await run_in_threadpool(db.commit)
@@ -558,10 +553,24 @@ async def preparer(
 
     client_drive = drive or client_drive_partage()
     client_docs = docs_slides or client_docs_slides_partage()
-    template = await _template(type_document, drive=client_drive)
-    formes_template = await _balises_du_template(template, docs_slides=client_docs)
 
-    contexte = await contexte_etude.agreger(db, etude_id=etude.id)
+    async def _lire_template() -> tuple[FichierDrive, dict[str, tuple[str, ...]]]:
+        fichier = await _template(type_document, drive=client_drive)
+        return fichier, await _balises_du_template(fichier, docs_slides=client_docs)
+
+    # Template et contexte sont indépendants : lus **ensemble**. `return_exceptions` : un échec
+    # n'abandonne pas l'autre lecture en vol ; celui du template est relevé en premier, le refus
+    # d'un template absent passant avant tout le reste, comme lorsqu'il était lu d'abord.
+    lu_template, lu_contexte = await asyncio.gather(
+        _lire_template(),
+        contexte_etude.agreger(db, etude_id=etude.id, hubspot=hubspot),
+        return_exceptions=True,
+    )
+    for resultat in (lu_template, lu_contexte):
+        if isinstance(resultat, BaseException):
+            raise resultat
+    template, formes_template = lu_template  # type: ignore[misc]
+    contexte: ContexteEtude = lu_contexte  # type: ignore[assignment]
     if SERVICE_HUBSPOT in contexte.sources_indisponibles:
         # HubSpot répondait il y a un instant — la resynchronisation en dépendait. Qu'il ne
         # réponde plus est une panne, pas une donnée non renseignée : les deux ne se corrigent
@@ -571,7 +580,7 @@ async def preparer(
     intervenant: ContexteIntervenant | None = None
     if intervenant_id is not None:
         intervenant = await contexte_etude.agreger_intervenant(
-            contexte, hubspot_contact_id=intervenant_id
+            contexte, hubspot_contact_id=intervenant_id, hubspot=hubspot
         )
 
     resolution = resolution_balises.resoudre(
@@ -591,7 +600,7 @@ async def preparer(
     return Preparation(
         etude=etude,
         type_document=type_document,
-        modele=modele,
+        modele=resynchronisation.modele,
         hubspot_contact_id=intervenant_id,
         contexte=contexte,
         intervenant=intervenant,
@@ -1198,7 +1207,7 @@ def pourcentage(taux: float | None) -> int | None:
     return None if taux is None else round(taux * 100)
 
 
-def fenetre_retribution_out(etude_id: int, modele: EtudeJsonV2) -> FenetreRetributionOut:
+def fenetre_retribution_out(etude_id: int, modele: EtudeJsonV3) -> FenetreRetributionOut:
     """La fenêtre de GEN-08 : un contrôle par intervenant, pré-rempli avec les taux enregistrés.
 
     L'ordre est celui du bloc Personnes, donc celui de HubSpot : la fenêtre ne réordonne rien,
@@ -1278,7 +1287,7 @@ async def confirmer_retribution(
     confirmation: bool,
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV2:
+) -> EtudeJsonV3:
     """Écrit dans le JSON d'étude les taux confirmés (GEN-08) et les journalise.
 
     C'est l'une des **trois seules voies** d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1308,7 +1317,7 @@ async def confirmer_retribution(
             "Les taux de rétribution doivent être confirmés avant d'être enregistrés.",
             type_=TYPE_CONFIRMATION_REQUISE,
         )
-    _, modele = await synchronisation_action.resynchroniser_avant(
+    resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
         action=synchronisation_action.ACTION_RETRIBUTION,
@@ -1316,7 +1325,10 @@ async def confirmer_retribution(
         request=request,
     )
     demandes = dict(taux)
-    connus = {intervenant.hubspot_contact_id for intervenant in modele.personnes.intervenants}
+    connus = {
+        intervenant.hubspot_contact_id
+        for intervenant in resynchronisation.modele.personnes.intervenants
+    }
     if inconnus := sorted(set(demandes) - connus):
         await run_in_threadpool(db.commit)
         raise champ_refuse(
@@ -1344,7 +1356,7 @@ def _ecrire_retribution(
     demandes: Mapping[str, int],
     principal: Principal,
     request: Any,
-) -> EtudeJsonV2:
+) -> EtudeJsonV3:
     inhabituels = sorted(
         contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
     )

@@ -9,6 +9,7 @@ import {
   getEtatPhasage,
   reverifierPhasage,
 } from "../api/phasage";
+import { invaliderCles } from "../lib/queryClient";
 import type { AnalysePhasage, EtatPhasage } from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
 
@@ -93,7 +94,7 @@ function useActionPhasage<T>(
   return useMutation<AnalysePhasage, ApiError, T>({
     mutationFn: action,
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: clesPhasage.etat(etudeId) });
+      invaliderCles(queryClient, clesPhasage.etat(etudeId));
       if (resynchronise) invaliderApresSynchro(queryClient, etudeId);
     },
   });

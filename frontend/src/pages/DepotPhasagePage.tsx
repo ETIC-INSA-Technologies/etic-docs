@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError, CODE_RESEAU } from "../api/client";
+import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../api/phasage";
 import { Button } from "../components/Button";
 import { Card, CardBody, CardHeader } from "../components/Card";
-import { Field } from "../components/Field";
+import { ChampFichier } from "../components/ChampFichier";
+import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useDeposerAvecJeton } from "../hooks/usePhasage";
-import { refusPhasageLocal } from "../lib/phasage";
 
 /**
  * AUTH-09 — page de dépôt du phasage technique.
@@ -83,17 +84,14 @@ function LienIncomplet() {
 
 function Formulaire({ jeton }: { jeton: string }) {
   const depot = useDeposerAvecJeton();
-  const [fichier, setFichier] = useState<File | null>(null);
-  // Refus prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
-  const [refusLocal, setRefusLocal] = useState<string | null>(null);
+  // Son refus est prononcé AVANT l'envoi : le lien n'a pas été présenté, il sert encore.
+  const pdf = useFichierPhasage();
 
   if (depot.isSuccess) return <Depose nomFichier={depot.data.fichier} etat={depot.data.etat_libelle} />;
 
   async function envoyer() {
+    const fichier = await pdf.controler();
     if (!fichier) return;
-    const refus = await refusPhasageLocal(fichier);
-    setRefusLocal(refus);
-    if (refus) return;
     const formulaire = new FormData();
     formulaire.append("jeton", jeton);
     formulaire.append("fichier", fichier);
@@ -107,25 +105,13 @@ function Formulaire({ jeton }: { jeton: string }) {
         description="Le document est rangé dans le dossier de l'étude et analysé pour en extraire les phases, les livrables et la répartition des JEH."
       />
       <CardBody className="space-y-4">
-        <Field
+        <ChampFichier
           libelle="Phasage technique"
-          indice="Un fichier PDF, de 20 Mo au plus."
-        >
-          {(id) => (
-            <input
-              id={id}
-              type="file"
-              // Confort seulement : le serveur refuse tout ce qui n'est pas un PDF.
-              accept=".pdf,application/pdf"
-              disabled={depot.isPending}
-              className="w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-canvas file:px-3 file:py-1.5 file:text-sm file:text-ink"
-              onChange={(e) => {
-                setFichier(e.target.files?.[0] ?? null);
-                setRefusLocal(null);
-              }}
-            />
-          )}
-        </Field>
+          indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
+          accept={ACCEPT_PHASAGE}
+          desactive={depot.isPending}
+          onChoisir={pdf.choisir}
+        />
 
         {/* Le lien à usage unique est la seule chose que l'utilisateur risque de
             perdre : le dire AVANT le dépôt vaut mieux que de l'expliquer après. */}
@@ -134,13 +120,13 @@ function Formulaire({ jeton }: { jeton: string }) {
           envoyé, il ne pourra plus servir — même si le fichier est refusé.
         </p>
 
-        {refusLocal && <RefusLocal message={refusLocal} />}
+        {pdf.refus && <RefusLocal message={pdf.refus} />}
         {depot.error && <RefusServeur erreur={depot.error} />}
 
         <div>
           <Button
             variante="primaire"
-            disabled={fichier === null}
+            disabled={pdf.fichier === null}
             occupe={depot.isPending}
             onClick={() => void envoyer()}
           >

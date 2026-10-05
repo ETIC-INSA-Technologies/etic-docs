@@ -54,8 +54,6 @@ from app.core import libelles
 from app.core.constants import INCOHERENCE_PHASAGE_INCOHERENT
 from app.core.errors import AppError, conflict
 from app.integrations.hubspot import HubSpotClient
-from app.models import EtudeJson
-from app.schemas.etude_json import EtudeJsonV2
 from app.services import etudes_json, incoherences
 
 logger = logging.getLogger(__name__)
@@ -140,11 +138,14 @@ async def resynchroniser_avant(
     principal: Principal,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> etudes_json.Resynchronisation:
     """Resynchronise le JSON d'étude, ou refuse l'action — **à appeler avant toute écriture**.
 
-    Rend la ligne fraîchement synchronisée et son modèle validé : l'appelant travaille sur la
-    donnée à jour sans la relire. Lève, sans que l'action ait rien écrit :
+    Rend la ligne fraîchement synchronisée et son modèle validé
+    (`etudes_json.Resynchronisation`) : l'appelant travaille sur la donnée à jour sans relire le
+    JSON. Qu'il passe le client `hubspot` de son action à ses lectures suivantes, et la
+    transaction et les associations lues ici ne seront pas relues (`HubSpotClient`). Lève, sans
+    que l'action ait rien écrit :
 
     - `502 external_service_unavailable` — HubSpot indisponible (NFR-06) ;
     - `409 study_number_mismatch` / `409 contract_type_mismatch` / `404 not_found` — la
@@ -154,19 +155,20 @@ async def resynchroniser_avant(
 
     `action` nomme l'action refusée dans les journaux (`ACTION_*`).
     """
-    ligne, modele = await etudes_json.resynchroniser(
+    resynchronisation = await etudes_json.resynchroniser(
         db, etude_id=etude_id, principal=principal, hubspot=hubspot, request=request
     )
+    etude = resynchronisation.modele.etude
     await run_in_threadpool(
         _refuser_si_incoherente,
         db,
         etude_id=etude_id,
-        hubspot_deal_id=modele.etude.hubspot_deal_id,
-        numero=modele.etude.numero,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        numero=etude.numero,
         action=action,
     )
     logger.info(
         "JSON d'étude resynchronisé avant une action",
         extra={"etude_id": etude_id, "action": action},
     )
-    return ligne, modele
+    return resynchronisation

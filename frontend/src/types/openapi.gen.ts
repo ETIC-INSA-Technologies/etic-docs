@@ -1133,8 +1133,8 @@ export interface paths {
          * @description Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
          *
          *     Le jeton est **réclamé d'abord** : il fixe l'étude et le membre, et il est consommé avant
-         *     que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé, altéré ou présenté pour
-         *     une autre étude reçoit `401` (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
+         *     que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé ou altéré reçoit `401`
+         *     (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
          *
          *     Le lien est consommé même si le dépôt échoue ensuite (fichier refusé, HubSpot
          *     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
@@ -1610,7 +1610,7 @@ export interface components {
         ApercuOut: {
             /** Intervenants */
             intervenants: components["schemas"]["IntervenantApercuOut"][];
-            json_etude: components["schemas"]["EtudeJsonV2"];
+            json_etude: components["schemas"]["EtudeJsonV3"];
         };
         /**
          * BaliseIn
@@ -2252,7 +2252,7 @@ export interface components {
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV2` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV3` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
@@ -2280,7 +2280,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV2` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV3` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -2289,7 +2289,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV2"];
+            payload: components["schemas"]["EtudeJsonV3"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -2299,10 +2299,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * EtudeJsonV2
-         * @description JSON d'étude, version 2 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV3
+         * @description JSON d'étude, version 3 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV2: {
+        EtudeJsonV3: {
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
@@ -2316,10 +2316,10 @@ export interface components {
             phases?: components["schemas"]["Phase"][];
             /**
              * Schema Version
-             * @default 2
+             * @default 3
              * @constant
              */
-            schema_version: 2;
+            schema_version: 3;
             sync: components["schemas"]["SyncMeta"];
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
@@ -2419,9 +2419,12 @@ export interface components {
             /** Numero */
             numero: string;
             /** Titre */
-            titre?: string | null;
-            /** Type Contrat */
-            type_contrat?: ("CE" | "CC" | "BC") | null;
+            titre: string | null;
+            /**
+             * Type Contrat
+             * @enum {string}
+             */
+            type_contrat: "CE" | "CC" | "BC";
         };
         /**
          * EvenementAuditOut
@@ -3426,7 +3429,7 @@ export interface components {
         SimulationEditionJsonOut: {
             /** Incoherences Prevues */
             incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
-            payload: components["schemas"]["EtudeJsonV2"];
+            payload: components["schemas"]["EtudeJsonV3"];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
         };
@@ -3487,10 +3490,10 @@ export interface components {
              */
             source: "hubspot" | "admin";
             /**
-             * Updated At
+             * Synchronise Le
              * Format: date-time
              */
-            updated_at: string;
+            synchronise_le: string;
         };
         /**
          * Synthese

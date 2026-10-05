@@ -20,9 +20,13 @@ import type {
   ParamsEtudes,
   SimulationEtudeJson,
 } from "../types/api";
+import { invaliderCles } from "../lib/queryClient";
+import { clesIncoherences } from "./useIncoherences";
 import { useListePaginee } from "./useListePaginee";
 
 export const clesEtudes = {
+  tout: () => ["etudes"] as const,
+  liste: () => ["etudes", "liste"] as const,
   parNumero: (numero: string) => ["etudes", "numero", numero] as const,
   intervenants: () => ["etudes", "intervenants"] as const,
   detail: (id: string) => ["etudes", "detail", id] as const,
@@ -31,26 +35,31 @@ export const clesEtudes = {
 
 /**
  * Ce qu'une resynchronisation côté serveur rend caduc (MET-10) : le JSON de l'étude, sa
- * fiche, les listes filtrées sur ses intervenants ou ses dates, les options du filtre par
- * intervenant et les incohérences — levées ou consignées, même par une action refusée.
+ * fiche, les listes filtrées sur ses intervenants ou ses dates (filtres lus dans les JSON),
+ * les options du filtre par intervenant (le bloc Personnes des JSON) et les incohérences —
+ * levées ou consignées, même par une action refusée.
  *
  * À appeler en `onSettled` de toute action qui resynchronise : resynchronisation, actions
- * de phasage (sauf l'abandon), génération, rétribution, import. Sans `etudeId` (l'import,
- * qui la désigne par son numéro), tous les JSON et fiches sont relus.
+ * de phasage (sauf l'abandon), génération, rétribution, import. `jsonAJour` : l'appelant
+ * vient de poser dans le cache le JSON que le serveur a rendu, inutile de le relire.
  */
-export function invaliderApresSynchro(queryClient: QueryClient, etudeId?: string) {
-  const cles = [
-    etudeId ? clesEtudes.json(etudeId) : ["etudes", "json"],
-    etudeId ? clesEtudes.detail(etudeId) : ["etudes", "detail"],
-    ["etudes", "liste"],
+export function invaliderApresSynchro(
+  queryClient: QueryClient,
+  etudeId: string,
+  { jsonAJour = false }: { jsonAJour?: boolean } = {},
+) {
+  invaliderCles(
+    queryClient,
+    ...(jsonAJour ? [] : [clesEtudes.json(etudeId)]),
+    clesEtudes.detail(etudeId),
+    clesEtudes.liste(),
     clesEtudes.intervenants(),
-    ["incoherences"],
-  ];
-  for (const queryKey of cles) void queryClient.invalidateQueries({ queryKey });
+    clesIncoherences.tout(),
+  );
 }
 
 export function useEtudes(filtres: ParamsEtudes) {
-  return useListePaginee("etudes", filtres, listerEtudes);
+  return useListePaginee(clesEtudes.liste(), filtres, listerEtudes);
 }
 
 /**
@@ -126,7 +135,7 @@ export function useEnregistrerEtudeJson(id: string) {
       // Une édition confirmée malgré les incohérences annoncées les CONSIGNE :
       // sans cette relecture, le bandeau de la page resterait muet sur ce que
       // l'administrateur vient d'accepter (§5.1.1).
-      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
+      invaliderCles(queryClient, clesIncoherences.tout());
     },
   });
 }
@@ -139,8 +148,9 @@ export function useResynchroniserEtude(id: string) {
     onSuccess: (json) => {
       queryClient.setQueryData(clesEtudes.json(id), json);
     },
-    // Succès (incohérence levée) ou refus (incohérence consignée) : le bandeau change.
-    onSettled: () => invaliderApresSynchro(queryClient, id),
+    // Succès (incohérence levée) ou refus (incohérence consignée) : le bandeau change. Le
+    // JSON rendu par un succès vient d'être posé : seul un refus le fait relire.
+    onSettled: (json) => invaliderApresSynchro(queryClient, id, { jsonAJour: json !== undefined }),
   });
 }
 
@@ -152,9 +162,6 @@ export function useCreerEtude() {
   const queryClient = useQueryClient();
   return useMutation<Etude, ApiError, string>({
     mutationFn: creerEtude,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["etudes"] });
-      void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
-    },
+    onSettled: () => invaliderCles(queryClient, clesEtudes.tout(), clesIncoherences.tout()),
   });
 }

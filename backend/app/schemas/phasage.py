@@ -26,7 +26,7 @@ from app.core import libelles
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.etude_json import EtudeJsonV2
+from app.schemas.etude_json import EtudeJsonV3
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
 #: `analyses_phasage.etat` (`test_analyse_phasage.py` les confronte). Déclarés en `Literal` pour
@@ -118,7 +118,7 @@ class ApercuOut(BaseModel):
 
     model_config = SORTIE_COMPLETE
 
-    json_etude: EtudeJsonV2
+    json_etude: EtudeJsonV3
     intervenants: list[IntervenantApercuOut] = Field(default_factory=list)
 
 
@@ -277,7 +277,7 @@ def _contexte_out(brut: dict[str, Any]) -> ContexteOut:
     return ContexteOut(texte=str(brut["texte"]), ajoute_le=brut["ajoute_le"])
 
 
-def apercu_out(modele: EtudeJsonV2, intervenants: dict[str, str]) -> ApercuOut:
+def apercu_out(modele: EtudeJsonV3, intervenants: dict[str, str]) -> ApercuOut:
     """Aperçu servi à l'écran, à partir du payload projeté et des noms rapprochés (PHA-06)."""
     return ApercuOut(
         json_etude=modele,

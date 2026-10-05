@@ -27,7 +27,12 @@ from sqlalchemy.orm import Session
 from app.models import Balise, Document
 from app.services import audit
 from tests import VARIABLES
-from tests.aides import erreur, evenements_audit
+from tests.aides import (
+    erreur,
+    evenements_audit,
+    lectures_associations_contacts,
+    lectures_transaction,
+)
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import MIME_PRESENTATION, erreur_http, requete_en_panne
 
@@ -552,6 +557,18 @@ def test_met10_la_generation_resynchronise_le_json_avant_de_produire(
     _generer(client, entetes_manage, etude, type_ce)
 
     assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION)
+
+
+def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, respx_router
+):
+    """Le contexte (GEN-01) reprend la transaction et les associations de contacts que la
+    resynchronisation vient de lire."""
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert reponse.status_code == 201, reponse.text
+    assert lectures_transaction(respx_router, "DEAL-0421") == 1
+    assert lectures_associations_contacts(respx_router, "DEAL-0421") == 1
 
 
 # --- MET-16 — documents intervenants ----------------------------------------------------

@@ -8,7 +8,6 @@ cesserait de reconnaître `check_in` rendrait le contrôle vacant, et vert.
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 from types import ModuleType
 
@@ -24,18 +23,15 @@ from app.core.constants import (
     STATUTS_DOCUMENT,
 )
 from app.models import Base
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
+from tests.aides import charger_module
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "migrations_postgres.py"
 
 
 @pytest.fixture(scope="module")
 def controles() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("migrations_postgres", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return charger_module(SCRIPT)
 
 
 def test_chaque_liste_fermee_des_modeles_est_reconnue(controles: ModuleType) -> None:
@@ -82,3 +78,17 @@ def test_une_valeur_sans_migration_est_signalee(controles: ModuleType) -> None:
 
 def test_un_litteral_a_apostrophe_est_relu_entier(controles: ModuleType) -> None:
     assert controles.valeurs_litterales("x IN ('l''étude', 'b')") == {"l'étude", "b"}
+
+
+def test_le_semis_du_json_suit_la_derniere_version(controles: ModuleType) -> None:
+    """Une nouvelle version du JSON d'étude doit reporter le semis du job 5 : révision de semis,
+    version semée et payloads. Ce test le rappelle avant que le job ne sème une version que plus
+    aucune migration ne convertit."""
+    assert controles.VERSION_JSON_PRECEDENTE == SCHEMA_VERSION_COURANTE - 1
+    migrations = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    (suivante,) = [
+        chemin
+        for chemin in migrations.glob("*.py")
+        if f'down_revision: str | None = "{controles.REVISION_AVANT_JSON}"' in chemin.read_text()
+    ]
+    assert "convertir_v" in suivante.read_text(), suivante.name

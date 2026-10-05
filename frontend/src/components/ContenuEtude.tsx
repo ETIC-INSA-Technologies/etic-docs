@@ -168,6 +168,12 @@ function ListeElements({
               {element.fonctionnalites && (
                 <p className="mt-0.5 text-xs text-muted">{element.fonctionnalites}</p>
               )}
+              {element.utilisation && (
+                <p className="text-xs text-muted">Utilisation : {element.utilisation}</p>
+              )}
+              {element.ressources && (
+                <p className="text-xs text-muted">Ressources : {element.ressources}</p>
+              )}
               {element.format && <p className="text-xs text-muted">Format : {element.format}</p>}
             </li>
           ))}

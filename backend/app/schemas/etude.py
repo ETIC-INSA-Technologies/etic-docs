@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 
 from app.core import libelles
 from app.core.libelles import libelle
-from app.schemas.etude_json import EtudeJsonV2, SyncSource
+from app.schemas.etude_json import EtudeJsonV3, SyncSource
 from app.schemas.incoherence import LigneComparaison, NatureIncoherence
 
 #: Types de contrat (§5.1.1) — miroir de `core.constants.TYPES_CONTRAT`.
@@ -103,7 +103,7 @@ class FraicheurOut(BaseModel):
 class EtudeJsonOut(BaseModel):
     """JSON d'étude servi par l'API (ADM-05).
 
-    `payload` est typé `EtudeJsonV2` — pas `dict` — pour que le front reçoive la structure
+    `payload` est typé `EtudeJsonV3` — pas `dict` — pour que le front reçoive la structure
     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -111,7 +111,7 @@ class EtudeJsonOut(BaseModel):
 
     etude_id: int
     schema_version: int
-    payload: EtudeJsonV2
+    payload: EtudeJsonV3
     fraicheur: FraicheurOut
     #: Date de la dernière écriture, quelle qu'en soit la voie. C'est aussi le **jeton de
     #: version** que l'édition renvoie dans `updated_at_lu` : à recopier tel quel, sans
@@ -124,7 +124,7 @@ class EtudeJsonIn(BaseModel):
 
     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-    détails métier (MET-07). Le typer en `EtudeJsonV2` ferait rejeter la requête par
+    détails métier (MET-07). Le typer en `EtudeJsonV3` ferait rejeter la requête par
     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
     l'utilisateur du message explicite exigé par MET-07.
 
@@ -188,7 +188,7 @@ class SimulationEditionJsonOut(BaseModel):
 
     #: Le payload tel qu'il serait persisté : validé (MET-07) et recalculé (MET-06). L'admin
     #: y lit les champs calculés qu'il obtiendra, sans les recalculer côté navigateur.
-    payload: EtudeJsonV2
+    payload: EtudeJsonV3
     #: Les incohérences que l'enregistrement créerait. Vide : rien à annoncer, la confirmation
     #: reste une simple confirmation.
     incoherences_prevues: list[IncoherencePrevue] = Field(default_factory=list)

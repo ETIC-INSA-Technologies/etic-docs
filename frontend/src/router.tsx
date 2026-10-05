@@ -36,7 +36,7 @@ export const routes: RouteObject[] = [
   /* -- Page de dépôt du phasage (AUTH-09) : hors de l'arbre de session --------
    *
    * Chemin CONTRACTUEL : le backend compose le lien de dépôt
-   * (`ADMIN_BASE_URL/phasage/depot?jeton=…`) et la carte l'ouvre dans un onglet.
+   * (`ADMIN_BASE_URL/phasage/depot#jeton=…`) et la carte l'ouvre dans un onglet.
    * Le renommer casse le parcours de dépôt.
    *
    * Montée sous `RacineDepot` et NON sous `Root` : le jeton du lien fait toute

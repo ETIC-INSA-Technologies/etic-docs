@@ -458,11 +458,11 @@ async def test_transaction_et_contacts_sont_lus_en_parallele(make_etude, db: Ses
     """« Rafraîchir la synchro » n'attend pas la transaction pour demander les contacts."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
 
-    ligne, _modele = await etudes_json.resynchroniser(
+    resynchronisation = await etudes_json.resynchroniser(
         db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
     )
 
-    assert ligne.sync_source == "hubspot"
+    assert resynchronisation.ligne.sync_source == "hubspot"
 
 
 async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
@@ -506,7 +506,7 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     ligne.sync_at = vieillie
     ligne.payload = {
         **ligne.payload,
-        "sync": {"updated_at": vieillie.isoformat(), "source": "hubspot"},
+        "sync": {"synchronise_le": vieillie.isoformat(), "source": "hubspot"},
     }
     db.commit()
     avant = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()

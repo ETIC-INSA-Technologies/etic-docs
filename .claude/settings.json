@@ -8,7 +8,7 @@
       "Bash(git merge:*)",
       "Bash(git worktree list:*)",
       "Bash(git worktree remove:*)",
-      "Bash(git branch -d:*)"
+      "Bash(git branch -D:*)"
     ]
   }
 }

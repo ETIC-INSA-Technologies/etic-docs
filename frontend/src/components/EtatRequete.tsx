@@ -3,6 +3,12 @@ import { EmptyState } from "./EmptyState";
 import { ErrorState } from "./ErrorState";
 import { Skeleton } from "./Skeleton";
 
+/** L'état VIDE et son message vont ensemble : une requête qui ne peut pas revenir vide (un
+ *  objet, pas une liste) n'en déclare aucun. */
+type PropsVide =
+  | { vide: boolean; titreVide: string; descriptionVide?: ReactNode; actionVide?: ReactNode }
+  | { vide?: never; titreVide?: never; descriptionVide?: never; actionVide?: never };
+
 /**
  * Enveloppe unique des trois états d'une requête serveur : CHARGEMENT / ERREUR
  * / VIDE, puis le contenu. Toutes les pages passent par ici, ce qui rend
@@ -22,14 +28,10 @@ export function EtatRequete({
 }: {
   chargement: boolean;
   erreur: unknown;
-  vide: boolean;
   onReessayer?: () => void;
-  titreVide: string;
-  descriptionVide?: ReactNode;
-  actionVide?: ReactNode;
   lignesSquelette?: number;
   children: ReactNode;
-}) {
+} & PropsVide) {
   // L'erreur prime sur le chargement : lors d'un `refetch` après échec, mieux
   // vaut garder le message visible que de faire clignoter un squelette.
   if (erreur) return <ErrorState erreur={erreur} onReessayer={onReessayer} />;

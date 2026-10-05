@@ -36,27 +36,29 @@ from app.models import AnalysePhasage, Document, EtudeJson
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.schemas.phasage import CodeEcart, EtatAnalyse
 from app.services import audit
-from tests.aides import erreur, evenements_audit
-from tests.phasage_exemples import PDF_PHASAGE, extraction_complete, extraction_lacunaire
+from tests.aides import (
+    erreur,
+    evenements_audit,
+    lectures_associations_contacts,
+    lectures_transaction,
+)
+from tests.phasage_exemples import (
+    JEANNE,
+    PAUL,
+    PDF_PHASAGE,
+    creer_type_phasage,
+    extraction_complete,
+    extraction_lacunaire,
+    installateur_hubspot,
+)
 
 RACINE = "/api/v1/phasage"
-
-#: Contacts « Intervenant.e » de la transaction, dans la forme du CRM : nom interne
-#: d'association `intervenant` (MET-03), prénom et nom en propriétés.
-JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
-PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
-
-#: Totaux du phasage complet : 8 + 12 JEH à 320 €, soit 20 JEH et 6400 €. Ce sont eux que la
-#: transaction doit porter pour que les contrôles de PHA-04 passent.
-PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
 
 
 @pytest.fixture(autouse=True)
 def type_phasage(make_type_document):
     """Le type PT du référentiel (§5.3), posé par le seed en production."""
-    return make_type_document(
-        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
-    )
+    return creer_type_phasage(make_type_document)
 
 
 @pytest.fixture
@@ -68,18 +70,9 @@ def etude(make_etude):
 @pytest.fixture
 def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
     """Déclare la transaction et ses contacts associés — le CRM que l'analyse confronte."""
-
-    def _installer(
-        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
-        *,
-        proprietes: dict[str, str] | None = None,
-    ) -> None:
-        transaction_hubspot(proprietes={**PROPRIETES_CONCORDANTES, **(proprietes or {})})
-        contacts_hubspot(contacts)
-        entreprise_hubspot()
-        officiers_annuaire()
-
-    return _installer
+    return installateur_hubspot(
+        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
+    )
 
 
 def _deposer(client, entetes, etude, *, contenu=PDF_PHASAGE, nom="phasage.pdf", **champs):
@@ -789,6 +782,23 @@ def test_pha06_la_confirmation_ecrit_les_blocs_de_phasage_et_le_bloc_phasage(
     assert payload["phasage"]["analyse_id"] == str(_analyse(db, etude).id)
     assert payload["phasage"]["fichier"] == "phasage.pdf"
     assert payload["phasage"]["applique_le"] is not None
+
+
+@pytest.mark.parametrize("action", ["reverifier", "appliquer"])
+def test_pha04_le_controle_reprend_la_transaction_lue_par_la_resynchronisation(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, respx_router, action
+):
+    """MET-10 puis PHA-04 : une seule lecture de la transaction et de ses associations de
+    contacts, celle de la resynchronisation."""
+    _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)
+    transaction_avant = lectures_transaction(respx_router, "DEAL-0421")
+    associations_avant = lectures_associations_contacts(respx_router, "DEAL-0421")
+
+    reponse = client.post(f"{RACINE}/{etude.id}/{action}", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert lectures_transaction(respx_router, "DEAL-0421") == transaction_avant + 1
+    assert lectures_associations_contacts(respx_router, "DEAL-0421") == associations_avant + 1
 
 
 def test_pha06_une_confirmation_remplace_integralement_les_blocs_de_phasage(

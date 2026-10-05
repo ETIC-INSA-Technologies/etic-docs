@@ -296,6 +296,28 @@ def test_met17_la_simulation_n_annonce_pas_une_divergence_qui_existait_deja(
     assert [ligne["libelle"] for ligne in prevue["comparaison"]] == ["Date de signature"]
 
 
+def test_l_audit_de_l_edition_ne_cite_que_les_incoherences_qu_elle_cree(
+    client, entetes_manage, etude_synchronisee, transaction_hubspot, db: Session
+) -> None:
+    """L'entrée `json.edition` cite ce que la simulation a annoncé, pas un écart préexistant :
+    un montant changé dans HubSpot depuis la synchronisation n'est pas le fait de l'édition."""
+    etude = etude_synchronisee
+    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]
+    transaction_hubspot(proprietes={**TRANSACTION, "amount": "14000"})
+
+    livrable = {**lu, "livrables": [{"nom": "Maquettes corrigées"}]}
+    assert _editer(client, entetes_manage, etude.id, livrable).status_code == 200
+    # L'écart préexistant est bien consigné en incohérence, mais l'édition ne l'a pas créé.
+    assert [o["nature"] for o in _ouvertes(client, entetes_manage, etude.id)] == ["json_divergent"]
+    (entree,) = evenements_audit(db, action="json.edition")
+    assert entree.details["incoherences"] == []
+
+    date = {**livrable, "dates": {**lu["dates"], "signature": "2026-02-02"}}
+    assert _editer(client, entetes_manage, etude.id, date).status_code == 200
+    natures = [e.details["incoherences"] for e in evenements_audit(db, action="json.edition")]
+    assert ["json_divergent"] in natures
+
+
 def test_met17_une_incoherence_creee_est_signalee_sur_la_carte(
     client,
     entetes_manage,

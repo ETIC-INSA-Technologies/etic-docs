@@ -7,7 +7,12 @@
  * l'identifiant. Ces fonctions sont donc le seul endroit où un contact prend un nom, et
  * elles retombent toujours sur son identifiant quand HubSpot n'a pas répondu.
  */
-import type { IntervenantConnu } from "../types/api";
+import type { IntervenantConnu, IntervenantsConnus } from "../types/api";
+
+/** Vrai si HubSpot n'a pas répondu : les intervenants connus sont alors listés sans nom. */
+export function nomsIndisponibles(connus: IntervenantsConnus | undefined): boolean {
+  return (connus?.sources_indisponibles ?? []).length > 0;
+}
 
 /** Un contact dont le nom manque : dit ce qu'on sait de lui, sans faire croire à un anonyme. */
 export function libelleContactInconnu(hubspotContactId: string): string {

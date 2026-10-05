@@ -45,7 +45,7 @@ from app.schemas.contexte import (
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut, FraicheurOut
-from app.schemas.etude_json import valider_payload
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE, valider_payload
 from app.services import resolution_balises
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
@@ -65,7 +65,7 @@ class Balise:
 def _payload(**remplacements: object) -> dict[str, object]:
     """JSON d'étude complet et cohérent — les champs calculés sont recalculés à la validation."""
     base: dict[str, object] = {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION_COURANTE,
         "etude": {
             "numero": "0421",
             "hubspot_deal_id": "D-1",
@@ -108,7 +108,7 @@ def _payload(**remplacements: object) -> dict[str, object]:
             "intervenants": [{"hubspot_contact_id": INTERVENANT, "taux_retribution": 0.55}],
             "clients": [{"hubspot_contact_id": "C-1"}],
         },
-        "sync": {"updated_at": "2026-08-14T10:00:00Z", "source": "hubspot"},
+        "sync": {"synchronise_le": "2026-08-14T10:00:00Z", "source": "hubspot"},
     }
     base.update(remplacements)
     return base
@@ -141,7 +141,7 @@ def contexte(
         valide = valider_payload(payload or _payload())
         json_etude = EtudeJsonOut(
             etude_id=1,
-            schema_version=2,
+            schema_version=SCHEMA_VERSION_COURANTE,
             payload=valide,
             fraicheur=FraicheurOut(
                 sync_at=maintenant,

@@ -7,6 +7,7 @@ import {
   listerParametres,
 } from "../api/parametres";
 import { CLE_IA_CLE_API } from "../lib/parametres";
+import { invaliderCles } from "../lib/queryClient";
 import type { ModeleIA, Parametre } from "../types/api";
 
 const clesParametres = {
@@ -40,10 +41,8 @@ export function useEnregistrerParametre() {
   return useMutation<Parametre, ApiError, { cle: string; valeur: unknown }>({
     mutationFn: ({ cle, valeur }) => enregistrerParametre(cle, valeur),
     onSuccess: (_parametre, { cle }) => {
-      void queryClient.invalidateQueries({ queryKey: clesParametres.liste() });
-      if (cle === CLE_IA_CLE_API) {
-        void queryClient.invalidateQueries({ queryKey: clesParametres.modelesIa() });
-      }
+      invaliderCles(queryClient, clesParametres.liste());
+      if (cle === CLE_IA_CLE_API) invaliderCles(queryClient, clesParametres.modelesIa());
     },
   });
 }
@@ -56,7 +55,7 @@ export function useCreerParametre() {
     mutationFn: ({ cle, valeur }) => creerParametre(cle, valeur),
     onSettled: (_donnees, erreur) => {
       if (erreur === null || erreur.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: clesParametres.liste() });
+        invaliderCles(queryClient, clesParametres.liste());
       }
     },
   });

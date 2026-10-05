@@ -14,6 +14,7 @@ import type {
   GenerationSimulation,
   RetributionEcriture,
 } from "../types/api";
+import { invaliderDocuments } from "./useDocuments";
 import { invaliderApresSynchro } from "./useEtudes";
 
 /**
@@ -31,7 +32,7 @@ function useInvalidationEtude(etudeId: string) {
   const queryClient = useQueryClient();
   return (documentsAussi: boolean) => {
     invaliderApresSynchro(queryClient, etudeId);
-    if (documentsAussi) void queryClient.invalidateQueries({ queryKey: ["documents"] });
+    if (documentsAussi) invaliderDocuments(queryClient);
   };
 }
 
@@ -95,8 +96,6 @@ export function useExporterPdf() {
   const queryClient = useQueryClient();
   return useMutation<Document, ApiError, number>({
     mutationFn: exporterPdf,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["documents"] });
-    },
+    onSuccess: () => invaliderDocuments(queryClient),
   });
 }

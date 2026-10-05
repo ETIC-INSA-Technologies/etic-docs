@@ -28,8 +28,7 @@ import type {
   PhaseApercu,
 } from '../../api/types.ts';
 import { lienFicheContact } from '../../config.ts';
-import { nomIntervenant } from '../../format.ts';
-import { formaterDate, formaterMontant } from '../../phasage.ts';
+import { formaterDate, formaterMontant, nomIntervenant } from '../../format.ts';
 
 interface ProprietesApercuPhasage {
   apercu: Apercu;

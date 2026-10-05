@@ -12,10 +12,52 @@ personnes n'y ont qu'un prénom et un nom (NFR-05), jamais d'identifiant de cont
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 #: PDF minimal — il n'a qu'à être reconnaissable comme tel (`DocumentAAnalyser`).
 PDF_PHASAGE: bytes = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+
+#: Contacts « Intervenant.e » de la transaction, dans la forme du CRM : nom interne
+#: d'association `intervenant` (MET-03), prénom et nom en propriétés.
+JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
+PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+
+#: Totaux du phasage complet : 8 + 12 JEH à 320 €, soit 20 JEH et 6400 €. Ce sont eux que la
+#: transaction doit porter pour que les contrôles de PHA-04 passent.
+PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+
+
+def creer_type_phasage(make_type_document: Callable[..., Any]) -> Any:
+    """Le type PT du référentiel (§5.3), posé par le seed en production."""
+    return make_type_document(
+        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
+    )
+
+
+def installateur_hubspot(
+    transaction_hubspot: Callable[..., Any],
+    contacts_hubspot: Callable[..., Any],
+    entreprise_hubspot: Callable[..., Any],
+    officiers_annuaire: Callable[..., Any],
+) -> Callable[..., None]:
+    """Déclare la transaction et ses contacts associés — le CRM que l'analyse confronte.
+
+    Les quatre arguments sont les fixtures de `conftest.py` du même nom ; la fixture `hubspot`
+    de chaque fichier de test les lui passe.
+    """
+
+    def _installer(
+        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
+        *,
+        proprietes: dict[str, str] | None = None,
+    ) -> None:
+        transaction_hubspot(proprietes={**PROPRIETES_CONCORDANTES, **(proprietes or {})})
+        contacts_hubspot(contacts)
+        entreprise_hubspot()
+        officiers_annuaire()
+
+    return _installer
 
 
 def extraction_complete() -> dict[str, Any]:

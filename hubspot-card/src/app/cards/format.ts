@@ -3,30 +3,63 @@
  *
  * Aucun libellé ici : statuts, provenance et natures d'incohérence arrivent rédigés par le
  * serveur (`*_libelle`), qui tient la seule table de traduction des valeurs stockées en ASCII
- * (`backend/app/core/libelles.py`). Restent la date, que seule la carte sait formater dans la
- * locale de l'utilisateur, et la couleur d'une étiquette, qui est une affaire de rendu.
+ * (`backend/app/core/libelles.py`). Restent les dates et les montants, que seule la carte sait
+ * formater dans la locale de l'utilisateur, et la couleur d'une étiquette, qui est une affaire
+ * de rendu.
+ *
+ * Le bac à sable des UI Extensions n'offre aucune garantie de locale : en cas d'échec, on
+ * retombe sur la valeur brute plutôt que d'afficher « Invalid Date ».
  */
 
 import type { StatutDocument } from './api/types.ts';
 
-/**
- * Horodatage lisible (MET-08, affiché par HUB-04).
- * Le bac à sable des UI Extensions n'offre aucune garantie de locale ; en cas d'échec on
- * retombe sur la valeur brute plutôt que d'afficher « Invalid Date ».
- */
-export function formaterHorodatage(iso: string): string {
+function formaterInstant(
+  iso: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
   try {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) {
       return iso;
     }
-    return new Intl.DateTimeFormat('fr-FR', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(date);
+    return new Intl.DateTimeFormat('fr-FR', options).format(date);
   } catch {
     return iso;
   }
+}
+
+/** Horodatage lisible (MET-08, affiché par HUB-04). */
+export function formaterHorodatage(iso: string): string {
+  return formaterInstant(iso, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/**
+ * Date seule (`YYYY-MM-DD`) des phases du phasage : `formaterHorodatage` y ajouterait une heure
+ * que le document ne donne pas.
+ */
+export function formaterDate(iso: string): string {
+  return formaterInstant(iso, { dateStyle: 'short' });
+}
+
+/** Nombre à la française, décimales comprises quand il y en a (JEH entiers, montants non). */
+function formaterNombre(valeur: number): string {
+  try {
+    return new Intl.NumberFormat('fr-FR', {
+      maximumFractionDigits: 2,
+    }).format(valeur);
+  } catch {
+    return String(valeur);
+  }
+}
+
+/** Montant en euros — les prix du JSON d'étude sont tous en euros (§5.4.1). */
+export function formaterMontant(valeur: number): string {
+  return `${formaterNombre(valeur)} €`;
+}
+
+/** Pourcentage à la française : 15 → « 15 % », 2.5 → « 2,5 % ». */
+export function formaterPourcentage(valeur: number): string {
+  return `${formaterNombre(valeur)} %`;
 }
 
 /** Variante visuelle du `StatusTag` associée à un statut (DATA-03). */

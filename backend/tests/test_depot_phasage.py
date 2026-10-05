@@ -27,23 +27,24 @@ from app.models import AnalysePhasage, JetonDepot
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import audit
 from tests.aides import erreur, evenements_audit
-from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
+from tests.phasage_exemples import (
+    JEANNE,
+    PAUL,
+    PDF_PHASAGE,
+    creer_type_phasage,
+    extraction_complete,
+    installateur_hubspot,
+)
 
 CHEMIN_LIEN = "/api/v1/carte/phasage/lien-depot"
 CHEMIN_DEPOT = "/api/v1/phasage/depot"
 CHEMIN_CARTE_PHASAGE = "/api/v1/carte/phasage"
 
-JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
-PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
-PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
-
 
 @pytest.fixture(autouse=True)
 def type_phasage(make_type_document):
     """Le type PT du référentiel (§5.3)."""
-    return make_type_document(
-        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
-    )
+    return creer_type_phasage(make_type_document)
 
 
 @pytest.fixture(autouse=True)
@@ -59,17 +60,9 @@ def etude(make_etude):
 
 @pytest.fixture
 def hubspot(transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire):
-    def _installer(
-        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
-        *,
-        proprietes: dict[str, str] | None = None,
-    ) -> None:
-        transaction_hubspot(proprietes={**PROPRIETES_CONCORDANTES, **(proprietes or {})})
-        contacts_hubspot(contacts)
-        entreprise_hubspot()
-        officiers_annuaire()
-
-    return _installer
+    return installateur_hubspot(
+        transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire
+    )
 
 
 def _demander_lien(requete_carte, entetes_droits, etude) -> Any:

@@ -31,7 +31,9 @@ Trois invariants tiennent tout le module :
 - un template associé est **un Google Docs ou un Google Slides de `ETIC Docs/Templates`**
   (ADM-03, INT-03) : le serveur en propose la liste (`lister_templates`) et n'accepte que ce
   qu'il propose (`verifier_template`, avant toute écriture) — jamais un identifiant libre que
-  la génération découvrirait invalide bien après la saisie.
+  la génération découvrirait invalide bien après la saisie ;
+- un type qu'ETIC Docs ne génère jamais — facture, phasage technique (`est_generable`) — ne
+  reçoit **pas de template** : la génération le refuserait, template ou non.
 
 Les balises portent leur **source** et leur **format** (GEN-02, §5.5). Ce module les
 enregistre et les refuse ; il ne les résout pas : le catalogue des sources et la résolution
@@ -54,7 +56,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import CODE_TYPE_PHASAGE, FAMILLE_INTERVENANT
+from app.core.constants import CODE_TYPE_PHASAGE, FAMILLE_INTERVENANT, FAMILLE_TRESORERIE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES, est_template_supporte
@@ -79,6 +81,9 @@ OPERATION_BALISES: Final[str] = "balises"
 RAISON_TYPE_PHASAGE_PROTEGE: Final[str] = "type_phasage_protege"
 RAISON_FAMILLE_TYPE_UTILISE: Final[str] = "famille_type_utilise"
 RAISON_BALISES_HORS_FAMILLE: Final[str] = "balises_hors_famille"
+
+#: `details.errors[0].type` d'un template rattaché à un type jamais généré (`422`).
+RAISON_TEMPLATE_TYPE_NON_GENERABLE: Final[str] = "template_type_non_generable"
 
 #: Préfixe des sources qui n'existent que sur un document intervenant (GEN-07) — le drapeau
 #: `intervenant` de `resolution_balises.catalogue()` se calcule sur le même préfixe.
@@ -107,6 +112,32 @@ def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
     return champ_refuse(
         "template_drive_file_id", message, type_=raison, template_drive_file_id=file_id
     )
+
+
+def est_generable(*, code: str, famille: str) -> bool:
+    """Le type est-il de ceux qu'ETIC Docs peut générer, template ou non ?
+
+    Non pour une **facture** (famille trésorerie) — « ETIC Docs ne génère aucune facture »
+    (§3.3) — et pour le **phasage technique**, « référencé comme un document d'étude, jamais
+    généré » (§5.3). Règle unique : la génération la consulte pour refuser un tel type, et le
+    rattachement d'un template pour le refuser dès l'enregistrement (ADM-03).
+    """
+    return famille != FAMILLE_TRESORERIE and code != CODE_TYPE_PHASAGE
+
+
+def _refuser_template_non_generable(*, code: str, famille: str, file_id: str | None) -> None:
+    """`422` si un template est rattaché à un type qu'ETIC Docs ne génère jamais (ADM-03).
+
+    Refus **avant** la vérification dans Drive, comme les autres refus métier : le template ne
+    servirait à rien, inutile de dépendre de Drive pour le dire.
+    """
+    if file_id and not est_generable(code=code, famille=famille):
+        raise _template_refuse(
+            f"Le type « {code} » ne se génère pas : il ne reçoit pas de template. Ses "
+            "documents s'importent depuis le Drive.",
+            raison=RAISON_TEMPLATE_TYPE_NON_GENERABLE,
+            file_id=file_id,
+        )
 
 
 async def lister_templates(*, drive: DriveClient | None = None) -> list[FichierDrive]:
@@ -239,6 +270,11 @@ async def creer(
     a un → écriture en transaction → audit. Le doublon de code est refusé en `409` par
     `conflit_si_doublon`, jamais en `500`.
     """
+    _refuser_template_non_generable(
+        code=_normaliser_code(donnees.code),
+        famille=donnees.famille,
+        file_id=donnees.template_drive_file_id,
+    )
     if donnees.template_drive_file_id:
         await verifier_template(donnees.template_drive_file_id, drive=drive)
     return await run_in_threadpool(
@@ -301,7 +337,6 @@ async def modifier(
     if not champs:
         raise invalid_request("Aucune modification demandée.", type_document_id=type_document_id)
     type_document = await run_in_threadpool(_type_modifiable, db, type_document_id, champs)
-
     template = champs.get("template_drive_file_id")
     if template and template != type_document.template_drive_file_id:
         await verifier_template(template, drive=drive)
@@ -322,6 +357,9 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
       désigne par son code, et le refuserait sinon sans que l'utilisateur puisse rien choisir ;
     - la famille d'un type qui a déjà des documents ne change pas (MET-16) : un RM passé
       `contractuel` garderait son intervenant, une CE passée `intervenant` n'en aurait pas ;
+    - un type qu'ETIC Docs ne génère pas n'a pas de template, jugé sur l'état **après**
+      modification : un type passé en trésorerie avec son template est refusé comme un
+      template rattaché à une facture (`_refuser_template_non_generable`, `422`) ;
     - un type qui sort de la famille `intervenant` ne garde pas de balise dont la source est
       un intervenant : elle ne pourrait plus être remplie.
     """
@@ -338,6 +376,11 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             raison=RAISON_TYPE_PHASAGE_PROTEGE,
             type_document_id=type_document_id,
         )
+    _refuser_template_non_generable(
+        code=type_document.code,
+        famille=famille,
+        file_id=champs.get("template_drive_file_id", type_document.template_drive_file_id),
+    )
     if not change_de_famille:
         return type_document
 

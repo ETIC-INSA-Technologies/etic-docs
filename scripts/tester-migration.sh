@@ -3,8 +3,9 @@
 # Rejoue localement le job « 5 · Migrations PostgreSQL » de la CI.
 # =============================================================================
 # Même séquence que `.github/workflows/ci.yml` (job `migrations`), sur un PostgreSQL 18
-# jetable lancé par Docker : provisionnement comme ETIC Data, une seule tête, upgrade,
-# contrôles du catalogue, seed idempotent, downgrade base, schéma vide, upgrade rejoué.
+# jetable lancé par Docker : provisionnement comme ETIC Data, une seule tête, migration de
+# version du JSON d'étude jouée aller-retour sur des données semées, upgrade, contrôles du
+# catalogue, seed idempotent, downgrade base, schéma vide, upgrade rejoué.
 # Le conteneur est supprimé à la sortie, succès ou échec.
 #
 # Usage : scripts/tester-migration.sh
@@ -58,6 +59,9 @@ etape "Provisionnement (comme ETIC Data)"
 etape "Une seule tête de révision"
 tetes=$("$alembic" heads)
 [[ $(wc -l <<< "$tetes") -eq 1 ]] || { echo "✘ plusieurs têtes :" >&2; echo "$tetes" >&2; exit 1; }
+
+etape "JSON d'étude semés dans la version précédente, migrés aller-retour"
+"$python" "$controles" cycle-json
 
 etape "alembic upgrade head"
 "$alembic" upgrade head

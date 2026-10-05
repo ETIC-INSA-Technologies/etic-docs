@@ -57,7 +57,7 @@ export function ConfirmationRegeneration({
   const existant = regeneration.document;
   // L'avenant n'est suggéré que si cette section peut le générer : un type inactif ou sans
   // template n'est pas proposable, et un bouton menant à un refus ne vaut pas mieux que rien.
-  const codeAvenant = regeneration.avenant_code ?? null;
+  const codeAvenant = regeneration.avenant_code;
   const avenant =
     codeAvenant === null
       ? undefined

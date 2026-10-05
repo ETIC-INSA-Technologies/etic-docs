@@ -65,7 +65,7 @@ from app.models import Etude, EtudeJson
 from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
-    EtudeJsonV2,
+    EtudeJsonV3,
     payload_normalise,
     valider_payload,
 )
@@ -113,7 +113,7 @@ def obtenir(db: Session, etude_id: int) -> EtudeJson:
     return ligne
 
 
-def modele_valide(ligne: EtudeJson) -> EtudeJsonV2:
+def modele_valide(ligne: EtudeJson) -> EtudeJsonV3:
     """Relit le payload persisté avec le schéma de **sa** version (MET-07).
 
     Un payload en base non conforme produit `json_schema_invalid` (422) plutôt qu'une
@@ -167,7 +167,7 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     )
 
 
-def sortie(ligne: EtudeJson, modele: EtudeJsonV2 | None = None) -> EtudeJsonOut:
+def sortie(ligne: EtudeJson, modele: EtudeJsonV3 | None = None) -> EtudeJsonOut:
     """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
     fraîcheur (MET-07, MET-08).
 
@@ -216,7 +216,7 @@ class _Ecriture:
     """
 
     charge: dict[str, Any]
-    modele: EtudeJsonV2
+    modele: EtudeJsonV3
     horodatage: datetime
     source_sync: str
 
@@ -238,7 +238,7 @@ def _preparer(
         charge["sync"] = ligne.payload.get("sync")
     else:
         horodatage, source_sync = datetime.now(UTC), source
-        charge["sync"] = {"updated_at": horodatage.isoformat(), "source": source}
+        charge["sync"] = {"synchronise_le": horodatage.isoformat(), "source": source}
     charge["schema_version"] = SCHEMA_VERSION_COURANTE
 
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
@@ -280,7 +280,7 @@ def _persister(
     ligne: EtudeJson | None,
     payload: dict[str, Any],
     source: str,
-) -> tuple[EtudeJson, EtudeJsonV2, bool]:
+) -> tuple[EtudeJson, EtudeJsonV3, bool]:
     """Valide, recalcule et écrit en une fois — pour les appelants qui n'ont rien à intercaler.
 
     `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
@@ -305,7 +305,7 @@ def pourcentages_defauts(db: Session) -> dict[str, float]:
     }
 
 
-def _empreinte(modele: EtudeJsonV2) -> dict[str, Any]:
+def _empreinte(modele: EtudeJsonV3) -> dict[str, Any]:
     """Compteurs décrivant le contenu écrit, pour l'audit.
 
     Empreinte plutôt que contenu : le JSON d'étude porte des identifiants de contacts
@@ -333,7 +333,7 @@ class Simulation:
     calculés compris (MET-06), et les incohérences que la modification créerait.
     """
 
-    modele: EtudeJsonV2
+    modele: EtudeJsonV3
     constats: list[incoherences.Constat] = field(default_factory=list)
     #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas
     #: pu être établies, et la liste est vide sans que cela veuille dire « aucune ».
@@ -492,7 +492,12 @@ async def simuler_edition(
     if lecture is None:
         return Simulation(modele=ecriture.modele, sources_indisponibles=[SERVICE_HUBSPOT])
     constats = await run_in_threadpool(
-        _constats_crees, db, etude=etude, ligne=ligne, charge=ecriture.charge, lecture=lecture
+        _constats_crees,
+        db,
+        etude=etude,
+        precedent=None if ligne is None else ligne.payload,
+        charge=ecriture.charge,
+        lecture=lecture,
     )
     return Simulation(modele=ecriture.modele, constats=constats)
 
@@ -501,18 +506,24 @@ def _constats_crees(
     db: Session,
     *,
     etude: Etude,
-    ligne: EtudeJson | None,
-    charge: dict[str, Any],
+    precedent: Mapping[str, Any] | None,
+    charge: Mapping[str, Any],
     lecture: tuple[dict[str, Any], list[ContactAssocie]],
+    apres: list[incoherences.Constat] | None = None,
 ) -> list[incoherences.Constat]:
-    """Incohérences que l'édition **créerait** (MET-17) : celles du payload édité, moins celles
-    que le payload enregistré porte déjà face à la même transaction (`constats_crees`)."""
+    """Incohérences que l'édition **crée** (MET-17) : celles du payload édité, moins celles que
+    le payload `precedent` porte déjà face à la même transaction (`constats_crees`).
+
+    Commun à la simulation et à l'écriture, pour qu'elles annoncent la même chose. `apres` :
+    les constats du payload édité, quand l'appelant vient de les établir (l'écriture).
+    """
     avant = (
         []
-        if ligne is None
-        else _constats_coherence(db, etude=etude, charge=ligne.payload, lecture=lecture)
+        if precedent is None
+        else _constats_coherence(db, etude=etude, charge=precedent, lecture=lecture)
     )
-    apres = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
+    if apres is None:
+        apres = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
     return coherence_json.constats_crees(avant, apres)
 
 
@@ -525,7 +536,7 @@ async def editer(
     updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Valide, recalcule, persiste et journalise une édition **confirmée** (ADM-05, MET-17).
 
     Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur et
@@ -568,7 +579,7 @@ def _ecrire_edition(
     updated_at_lu: datetime | None,
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Écriture d'une édition confirmée : payload, incohérences créées ou levées, audit.
 
     Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
@@ -591,6 +602,9 @@ def _ecrire_edition(
         db.refresh(ligne, with_for_update=True)
         _verifier_version_lue(ligne, updated_at_lu, etude_id=etude.id)
 
+    # Payload remplacé par l'édition : l'audit ne cite que les incohérences qu'elle crée, comme
+    # la simulation (`_constats_crees`), pas celles que le JSON portait déjà.
+    precedent = None if ligne is None else ligne.payload
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     natures: list[str] = []
@@ -598,7 +612,15 @@ def _ecrire_edition(
         constats = synchroniser_coherence(
             db, etude=etude, charge=ecriture.charge, lecture=lecture, request=request
         )
-        natures = [constat.nature for constat in constats]
+        crees = _constats_crees(
+            db,
+            etude=etude,
+            precedent=precedent,
+            charge=ecriture.charge,
+            lecture=lecture,
+            apres=constats,
+        )
+        natures = [constat.nature for constat in crees]
 
     audit.enregistrer_membre(
         db,
@@ -623,6 +645,19 @@ def _ecrire_edition(
 # --- Resynchronisation HubSpot (MET-09) -------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class Resynchronisation:
+    """Issue d'une resynchronisation : la ligne écrite et son modèle validé (`sortie`).
+
+    L'appelant qui a encore besoin de la transaction — l'analyse du phasage (PHA-04), le
+    contexte d'une génération (GEN-01) — la redemande au client HubSpot passé ici, qui l'a
+    gardée en mémoire (`HubSpotClient`) : rien n'est relu.
+    """
+
+    ligne: EtudeJson
+    modele: EtudeJsonV3
+
+
 async def resynchroniser(
     db: Session,
     *,
@@ -632,7 +667,7 @@ async def resynchroniser(
     transaction: dict[str, Any] | None = None,
     natures_levees: tuple[str, ...] = (),
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> Resynchronisation:
     """Resynchronise le JSON d'étude depuis HubSpot (MET-09, HUB-04, ADM-05, INT-01).
 
     Périmètre écrit : identité de l'étude, **bloc Personnes** (§5.4.5), blocs `transaction`
@@ -656,10 +691,12 @@ async def resynchroniser(
     l'appelant fournit `transaction`, il a pu écrire avant : rien n'est alors validé, le refus
     annule tout.
 
-    `transaction` évite de relire une transaction que l'appelant vient de lire (création).
+    `transaction` : la transaction lue par un appelant qui a déjà écrit (création, alignement,
+    rattachement) — elle n'est pas relue, et suspend la validation anticipée ci-dessus.
     `natures_levees` : natures que l'appelant a vérifiées sans écart (la création : plus de
     doublon), levées avec celles de la resynchronisation, en une seule lecture des incohérences
-    ouvertes. Rend la ligne écrite et son modèle validé (`sortie`).
+    ouvertes. Rend la ligne écrite et son modèle validé (`Resynchronisation`) ; la transaction
+    lue reste dans la mémoire du client (`HubSpotClient`).
 
     Les accès base passent par `run_in_threadpool` — SQLAlchemy est synchrone, et la boucle
     d'événements ne doit attendre que HubSpot : lecture de l'étude, puis toute l'écriture en une
@@ -715,7 +752,7 @@ async def resynchroniser(
         # finit en avertissement « Task exception was never retrieved » dans les logs.
         await asyncio.gather(lecture_contacts, return_exceptions=True)
 
-    return await run_in_threadpool(
+    ligne, modele = await run_in_threadpool(
         _ecrire_resynchronisation,
         db,
         etude=etude,
@@ -725,6 +762,7 @@ async def resynchroniser(
         principal=principal,
         request=request,
     )
+    return Resynchronisation(ligne=ligne, modele=modele)
 
 
 def _consigner_introuvable(
@@ -770,7 +808,7 @@ def _ecrire_resynchronisation(
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
     JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
 
@@ -885,7 +923,7 @@ def appliquer_phasage(
     phasage: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
 
     Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
@@ -955,7 +993,7 @@ def appliquer_retribution(
     inhabituels: Sequence[str] = (),
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Écrit les taux de rétribution confirmés (GEN-08) et journalise (NFR-04).
 
     Troisième et dernière voie d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1013,7 +1051,7 @@ def appliquer_frais(
     saisies: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV2]:
+) -> tuple[EtudeJson, EtudeJsonV3]:
     """Fige les frais saisis dans la carte, en euros, et journalise la saisie (NFR-04).
 
     Écriture chirurgicale, comme la rétribution : `frais_saisis` reçoit les montants, et le

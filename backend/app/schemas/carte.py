@@ -33,7 +33,7 @@ from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
-from app.schemas.etude_json import EtudeJsonV2
+from app.schemas.etude_json import EtudeJsonV3
 from app.schemas.generation import TypeGenerableOut
 from app.schemas.incoherence import LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, IntervenantApercuOut, champs_analyse
@@ -388,7 +388,7 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def apercu_carte_out(modele: EtudeJsonV2, intervenants: Mapping[str, str]) -> ApercuCarteOut:
+def apercu_carte_out(modele: EtudeJsonV3, intervenants: Mapping[str, str]) -> ApercuCarteOut:
     """Aperçu servi à la carte, à partir du payload projeté et des noms rapprochés (PHA-06)."""
     return ApercuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),

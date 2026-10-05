@@ -54,8 +54,8 @@ async def deposer_depuis_lien(
     """Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
 
     Le jeton est **réclamé d'abord** : il fixe l'étude et le membre, et il est consommé avant
-    que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé, altéré ou présenté pour
-    une autre étude reçoit `401` (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
+    que quoi que ce soit ne soit déposé. Un lien expiré, déjà utilisé ou altéré reçoit `401`
+    (`details.raison`), sans qu'aucune donnée d'étude ne filtre.
 
     Le lien est consommé même si le dépôt échoue ensuite (fichier refusé, HubSpot
     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en

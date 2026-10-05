@@ -25,7 +25,7 @@ contraintes d'extensibilité (§3.4). État en résumé :
 | Clients d'intégration avec timeouts et retries : HubSpot, Drive, annuaire, abstraction signature | Le **compte rendu du test de restauration** (DEP-03), qui demande un dump réel |
 | Référentiel des types et balises (ADM-03), import de documents (ADM-02), contexte d'étude agrégé (GEN-01), resynchronisation HubSpot (MET-09) | La vérification des droits du journal d'audit **sur ETIC Data même** (`\dp evenements_audit`) : la CI l'exerce sur une base jetable provisionnée à l'identique, pas sur la production |
 | Création d'une étude CE / CC / BC depuis la carte ou l'admin, incohérences étude ↔ transaction (§5.1.1) ; identifiant d'étude (MET-13/14/15), rôles HubSpot (MET-03), statuts (DATA-03), audit (NFR-04) | |
-| Schéma du JSON d'étude en version 2 (MET-06/07/11), paramètres dont la clé Claude chiffrée en écriture seule (ADM-04, NFR-02), export (MET-12) | |
+| Schéma du JSON d'étude en version 3 (MET-06/07/11), paramètres dont la clé Claude chiffrée en écriture seule (ADM-04, NFR-02), export (MET-12) | |
 | Édition libre du JSON avec contrôle d'incohérence à la confirmation (MET-17), synchronisation à l'action (MET-10), anti-rejeu des requêtes signées (NFR-09) | |
 | Analyse du phasage technique par Claude : dépôt par lien à usage unique (AUTH-09), extraction déclarant ses manques (PHA-02), états persistés (PHA-03), cohérence bloquante (PHA-04), trois issues (PHA-05), aperçu et application (PHA-06) | Les **essais sur l'API Anthropic réelle** : compatibilité de la réflexion adaptative avec la sortie structurée, plafond de sortie, et la règle de rapprochement des noms sur de vrais phasages |
 | Génération : copie du template, remplacement des balises, export PDF (GEN-03/05), refus listant les données manquantes (GEN-04), régénération (GEN-06), contexte intervenant jamais persisté (GEN-07), rétribution (GEN-08) | L'**activation des API Google Docs et Slides** dans le projet Cloud : sans elle, `403 accessNotConfigured` remonté comme une panne du Drive |
@@ -37,8 +37,9 @@ grep-able `TODO(Lot <n> — <exigence>, §<section>)` — le Lot 3, non spécifi
 qu'une section (forme vérifiée par `backend/tests/test_stubs.py`) :
 
 ```bash
-grep -rn "TODO(Lot 2" backend/ frontend/ hubspot-card/   # les deux lots livrés : sans réponse
-grep -rn "TODO(Lot 3" backend/ frontend/ hubspot-card/
+# Code suivi seulement : ni node_modules, ni documentation, ni les exemples du test de forme.
+git grep -n "TODO(Lot 2 —" -- backend frontend hubspot-card ':!*.md' ':!*/test_stubs.py'  # rien
+git grep -n "TODO(Lot 3 —" -- backend frontend hubspot-card ':!*.md' ':!*/test_stubs.py'
 ```
 
 **Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18), et
@@ -728,5 +729,6 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 - **Les commentaires expliquent le *pourquoi***, surtout devant un contournement ou un compromis
   assumé. Le *quoi* se lit dans le code.
 - **Aucune information manquante n'est supposée** (`CAHIER_DES_CHARGES.md` §1.1). En cas de doute :
-  un `TODO(Lot 2|3 — <exigence>, §…)`, un `501`, ou une mention « à confirmer » dans le document concerné —
+  un `TODO(Lot 2 — <exigence>, §<section>)` (le Lot 3, non spécifié, peut ne citer que
+  `§<section>`), un `501`, ou une mention « à confirmer » dans le document concerné —
   jamais une valeur inventée.

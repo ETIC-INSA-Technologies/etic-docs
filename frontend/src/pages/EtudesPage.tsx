@@ -21,7 +21,11 @@ import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useCreerEtude, useEtudes, useIntervenants } from "../hooks/useEtudes";
 import { useParametresListe, useRecadrerPage } from "../hooks/useParametresListe";
 import { numeroConventionCadre } from "../lib/etudes";
-import { libelleContactInconnu, libelleIntervenant } from "../lib/intervenants";
+import {
+  libelleContactInconnu,
+  libelleIntervenant,
+  nomsIndisponibles,
+} from "../lib/intervenants";
 import { estActivationLigne } from "../lib/ligne";
 import { formaterDateHeure } from "../lib/format";
 import { TYPES_CONTRAT, libelleTypeContrat } from "../lib/libelles";
@@ -149,7 +153,6 @@ export function EtudesPage() {
   useRecadrerPage(liste, etudes.isPlaceholderData ? undefined : etudes.data);
   const intervenants = useIntervenants();
   const optionsIntervenants = intervenants.data?.items ?? [];
-  const nomsIndisponibles = (intervenants.data?.sources_indisponibles ?? []).length > 0;
   // Un intervenant de l'URL absent de la liste (lien ancien, liste pas encore chargée ou
   // indisponible) reste affiché : le menu ne doit pas dire « Tous » pendant qu'il filtre.
   const intervenantHorsListe =
@@ -219,7 +222,7 @@ export function EtudesPage() {
                     id={id}
                     value={saisie.intervenant}
                     title={
-                      nomsIndisponibles
+                      nomsIndisponibles(intervenants.data)
                         ? "HubSpot n'a pas répondu : les intervenants sont listés sans leur nom."
                         : undefined
                     }

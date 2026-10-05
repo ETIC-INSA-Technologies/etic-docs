@@ -707,7 +707,7 @@ async def appeler_json(client, methode, chemin, *, service: str,
 
 | Module | Rôle | Exigences |
 |---|---|---|
-| `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
+| `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. Une instance par action : transaction et associations lues une fois par instance (jamais de cache global). | INT-01, INT-02 |
 | `integrations/drive.py` | `ClientGoogle` : socle commun aux trois API Google (clé de compte de service et ses messages sans fuite, service `googleapiclient` **par thread**, timeout sur le transport, traduction des pannes en `IntegrationError(service=drive)`). `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `dossier_intervenant`, `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template), `telecharger` ; pour la génération : `copier` (template → dossier de l'étude, GEN-03 ; **jamais rejoué**, `files.copy` n'étant pas idempotent), `exporter_pdf` (GEN-05, dossier relu dans les `parents` ; refus d'un document disparu ou à la corbeille), `supprimer` (**corbeille**, pas `files.delete` : GEN-06 et compensation NFR-06). Lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05, GEN-03, GEN-05, GEN-06 |
 | `integrations/docs_slides.py` | `DocsSlidesClient.texte(file_id, mime_type) -> str` : texte d'un template (Docs `documents.get` tous onglets, en-têtes, pieds, notes et cellules de tableau ; Slides `presentations.get`, diapositives seules), **fragments d'un même paragraphe recollés** pour qu'une balise coupée par la mise en forme soit relevée — c'est ce qui permet le refus de GEN-04 **avant** la copie, donc sans fichier orphelin. `DocsSlidesClient.remplacer_balises(file_id, mime_type, remplacements) -> dict[str, int]` : les balises d'un Google Docs ou d'un Google Slides remplacées en **un seul** `batchUpdate` (atomique côté Google), et le nombre d'occurrences rendu **par texte cherché** — le client ne juge pas un `0` ; la génération en fait un **refus** quand la forme avait été relevée dans le template (balise coupée par la mise en forme, canonique ou espacée), un simple journal sinon. `remplacements` va du **texte à chercher** au texte de remplacement : la convention `{{cle}}` vit dans `services/resolution_balises.py`, pas dans la couche d'intégration, et une seule fois. **Aucun scope supplémentaire** : `auth/drive` autorise les deux `batchUpdate` (`SCOPES_DOCS_SLIDES == SCOPES_DRIVE`). Une valeur vide est remplacée telle quelle : le refus de GEN-04 se décide en amont. | GEN-02, GEN-03, INT-05 |
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
@@ -895,8 +895,9 @@ elle (journal d'audit, journaux, dumps) : `DATABASE.md` §10.
 ## 11. Tests et CI
 
 **Backend** — `pytest`, `TestClient`, **SQLite en mémoire** + `AUTH_MODE=mock` : aucun Postgres
-nécessaire, suite complète en quelques secondes. `conftest.py` configure l'environnement **avant**
-d'importer l'application (le singleton de settings est capturé à l'import), construit l'app **une
+nécessaire, suite complète en quelques secondes. `tests/__init__.py` pose l'environnement **avant**
+tout import de `app.*` (moteur et singleton de settings capturés à l'import ; un paquet s'initialise
+avant ses modules, ce que ruff ne peut pas réordonner). `conftest.py` construit l'app **une
 fois par session**, vide les tables entre chaque test et purge les états globaux (cache de
 settings, caches d'introspection et de droits, compteurs de la limitation de débit). Des
 **fabriques** en fixtures (`make_etude`, `make_document`,

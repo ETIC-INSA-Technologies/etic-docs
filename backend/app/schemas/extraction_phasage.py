@@ -2,7 +2,7 @@
 
 Ce module est le **contrat de sortie** du fournisseur d'IA (INT-08) : ce que l'analyse d'un
 phasage technique a le droit de rendre, et rien d'autre. Il n'est **pas** le JSON d'étude
-(`schemas/etude_json/v2.py`) : il en est la matière première. L'application d'une analyse
+(`schemas/etude_json/`) : il en est la matière première. L'application d'une analyse
 confirmée (PHA-06) recopie ces blocs dans le JSON, après le rapprochement des intervenants
 avec HubSpot (PHA-04).
 
@@ -39,7 +39,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.etude_json.v2 import DateISO
+from app.schemas.etude_json import DateISO
 
 #: Longueur maximale d'un texte libre extrait — alignée sur le JSON d'étude, qui devra
 #: l'accepter à l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.

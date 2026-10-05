@@ -9,6 +9,7 @@ import {
   modifierTypeDocument,
   remplacerBalises,
 } from "../api/typesDocument";
+import { invaliderCles } from "../lib/queryClient";
 import type {
   Balise,
   BaliseEcriture,
@@ -21,7 +22,9 @@ import type {
 } from "../types/api";
 
 const clesTypesDocument = {
+  toutListe: () => ["types-document", "liste"] as const,
   liste: (params: ParamsTypesDocument) => ["types-document", "liste", params] as const,
+  toutBalises: () => ["types-document", "balises"] as const,
   balises: (typeId: number) => ["types-document", "balises", typeId] as const,
   sources: () => ["types-document", "sources-balises"] as const,
   templates: () => ["types-document", "templates"] as const,
@@ -93,8 +96,7 @@ export function useTemplatesDrive() {
 function useInvalidationReferentiel() {
   const queryClient = useQueryClient();
   return () => {
-    void queryClient.invalidateQueries({ queryKey: ["types-document", "liste"] });
-    void queryClient.invalidateQueries({ queryKey: ["types-document", "balises"] });
+    invaliderCles(queryClient, clesTypesDocument.toutListe(), clesTypesDocument.toutBalises());
   };
 }
 

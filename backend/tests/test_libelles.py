@@ -27,6 +27,8 @@ from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES
 from app.services import audit
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
+pytestmark = pytest.mark.croise
+
 #: Module des options de l'admin.
 LIBELLES_FRONT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "libelles.ts"
 

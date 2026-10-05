@@ -292,8 +292,8 @@ hubspot-card/
       EticDocsCard.tsx                  # point d'entrée : états, aiguillage, 3 sections
       extension.ts                      # types d'extension : contexte et actions HubSpot
       config.ts                         # URLs et constantes — SEUL endroit à modifier par env.
-      format.ts                         # mise en forme (dates, couleur des statuts) — aucun libellé
-      phasage.ts                        # mise en forme du phasage : chemins de champs, écarts
+      format.ts                         # mise en forme (dates, montants, pourcentages, couleur des statuts) — aucun libellé
+      phasage.ts                        # couleur de l'étiquette d'état d'une analyse
       api/
         types.ts                        # contrat attendu de /api/v1/carte/* (miroir de l'OpenAPI)
         client.ts                       # SEUL appelant de hubspot.fetch()

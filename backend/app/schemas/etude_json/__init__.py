@@ -3,7 +3,7 @@
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
 symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
-`v2` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
+`v3` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
 ------------------------------------------------------------------------------------------
 Procédure de migration de version de schéma (exigée par MET-07)
@@ -26,12 +26,11 @@ unique : *tout payload déjà écrit dans la version N doit rester lisible par l
 - **Ajout optionnel avec valeur par défaut** (champ `X | None = None`, bloc
   `Field(default_factory=…)`) : reste **dans la version N**, en modifiant son module en place.
   Les payloads écrits avant l'ajout se relisent, le nouveau champ prenant son défaut ; la
-  réécriture suivante le matérialise. C'est ainsi que `etude.type_contrat`, `etude.titre` et le
-  bloc `transaction` avaient rejoint la v1.
+  réécriture suivante le matérialise. C'est ainsi que le bloc `frais_saisis` a rejoint la v2.
 - **Changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type
   ou d'une contrainte (motif, borne, `Literal` réduit), changement de sens d'un champ — :
-  **nouvelle version N+1**, selon la procédure ci-dessous. Garde-fou :
-  `test_met07_les_champs_requis_de_la_v2_publiee_sont_figes`.
+  **nouvelle version N+1**, selon la procédure ci-dessous (la v3 rend requis deux champs et en
+  renomme un). Garde-fou : `test_met07_les_champs_requis_de_la_version_publiee_sont_figes`.
 - ⚠️ **Retour arrière du code non supporté après un ajout.** `extra="forbid"` rejette toute clé
   inconnue : un code antérieur à l'ajout ne relirait plus les payloads réécrits depuis — il y
   trouverait la nouvelle clé et répondrait `json_schema_invalid`. Revenir à une version de code
@@ -69,12 +68,12 @@ from typing import Any, Final
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
-from app.schemas.etude_json.v2 import (
+from app.schemas.etude_json.v3 import (
     SCHEMA_VERSION,
     DateISO,
     Dates,
     ElementClient,
-    EtudeJsonV2,
+    EtudeJsonV3,
     EtudeRef,
     FraisSaisis,
     Intervenant,
@@ -97,10 +96,10 @@ from app.schemas.etude_json.v2 import (
 #: relisible, déclarée une fois, dans son module.
 SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
-#: Versions **relisibles** — la courante, et elle seule. Les payloads en version 1 ont été
-#: convertis une fois par la migration `0010` (§5.4.3) ; une ligne qui y serait restée est
-#: refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
-SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV2}
+#: Versions **relisibles** — la courante, et elle seule. Les payloads des versions 1 et 2 ont
+#: été convertis une fois par les migrations `0010` et `0017` (§5.4.3) ; une ligne qui y serait
+#: restée est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
+SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV3}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste
 #: n'aide plus personne et alourdit la réponse.
@@ -133,7 +132,7 @@ def _assainir_erreurs(exc: ValidationError) -> list[dict[str, str]]:
     return details
 
 
-def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV2:
+def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV3:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
@@ -173,7 +172,7 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     return valide  # type: ignore[return-value]
 
 
-def payload_normalise(modele: EtudeJsonV2) -> dict[str, Any]:
+def payload_normalise(modele: EtudeJsonV3) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
     `mode="json"` n'est pas cosmétique : c'est lui qui garantit que les dates arrivent en
@@ -189,7 +188,7 @@ __all__ = [
     "DateISO",
     "Dates",
     "ElementClient",
-    "EtudeJsonV2",
+    "EtudeJsonV3",
     "EtudeRef",
     "FraisSaisis",
     "Intervenant",

@@ -30,7 +30,7 @@ import {
   type CleFrais,
   type EtatFrais,
 } from '../../hooks/useFrais.ts';
-import { formaterMontant } from '../../phasage.ts';
+import { formaterMontant, formaterPourcentage } from '../../format.ts';
 import { AlerteErreur } from '../erreurs.tsx';
 
 const ID_FENETRE = 'etic-docs-frais';
@@ -44,11 +44,6 @@ const OPTIONS_MODE = [
   { label: '%', value: 'pourcentage' },
   { label: '€', value: 'montant' },
 ];
-
-/** Pourcentage à la française : 15 → « 15 % », 2.5 → « 2,5 % ». */
-function formaterPourcentage(valeur: number): string {
-  return `${valeur.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} %`;
-}
 
 function LigneFrais({
   cle,
