@@ -27,7 +27,6 @@ import {
   type EcartPhasage,
   type ErreurAnalyse,
 } from '../../api/types.ts';
-import { formaterValeurEcart } from '../../phasage.ts';
 
 interface ProprietesEcartsPhasage {
   ecarts: EcartPhasage[];
@@ -80,12 +79,9 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
                   {ecart.ecart_libelle}
                 </Text>
               </TableCell>
-              <TableCell>
-                {formaterValeurEcart(ecart.ecart, ecart.valeurs?.etic_docs)}
-              </TableCell>
-              <TableCell>
-                {formaterValeurEcart(ecart.ecart, ecart.valeurs?.hubspot)}
-              </TableCell>
+              {/* Valeurs rédigées par le serveur, comme celles d'une incohérence. */}
+              <TableCell>{ecart.etic_docs}</TableCell>
+              <TableCell>{ecart.hubspot}</TableCell>
             </TableRow>
           ))}
         </TableBody>

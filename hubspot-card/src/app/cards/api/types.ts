@@ -469,15 +469,6 @@ export const ETATS_ANALYSE_OUVERTS: readonly EtatAnalyse[] = [
 ];
 
 /**
- * Codes d'écart entre un résultat et la transaction (PHA-04). Comme les états, ce sont des
- * codes machine : le texte affiché est `ecart_libelle`. La carte les lit pour savoir **comment
- * mettre en forme** les deux valeurs comparées — des noms, un nombre de JEH, un montant.
- */
-export const ECART_INTERVENANT_INTROUVABLE = 'intervenant_introuvable';
-export const ECART_INTERVENANT_AMBIGU = 'intervenant_ambigu';
-export const ECART_PRIX_TOTAL = 'prix_total';
-
-/**
  * Code d'`AnalysePhasage.erreur` signalant que la confrontation à HubSpot **n'a pas pu avoir
  * lieu** : l'analyse reste `en_attente` avec une liste d'écarts vide. Ce n'est surtout pas
  * « aucun écart » — l'écran doit le dire, sinon l'utilisateur appliquerait un résultat que
@@ -493,23 +484,26 @@ export const TAILLE_MAX_CONTEXTE = 1000;
 
 /**
  * Un champ que le document ne dit pas (`ManqueOut`, PHA-02). `champ` est un **chemin pointé**
- * dans le résultat, index compris (`phases[0].intervenants[2].nb_jeh`) : il n'est jamais affiché
- * tel quel, `phasage.ts` le traduit en langage métier. `raison` est rédigée par le serveur.
+ * dans le résultat (`phases[0].intervenants[2].nb_jeh`), jamais affiché : il sert de clé.
+ * `champ_libelle` et `raison` sont rédigés par le serveur.
  */
 export interface ManquePhasage {
   champ: string;
+  champ_libelle: string;
   raison: string;
 }
 
 /**
- * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). `valeurs` porte les deux
- * côtés de la comparaison sous les clés `etic_docs` et `hubspot`, comme les incohérences ;
- * leur forme dépend de l'écart (liste de noms, nombre de JEH, montant), d'où le `Record`.
+ * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). Les deux côtés de la
+ * comparaison arrivent rédigés par le serveur, comme ceux d'une incohérence : `etic_docs` (ce
+ * que dit l'analyse) et `hubspot` (ce que dit la transaction, ou pourquoi elle n'a pas de
+ * contrepartie). `ecart` est un code machine, qui ne sert que de clé.
  */
 export interface EcartPhasage {
   ecart: string;
   ecart_libelle: string;
-  valeurs: Record<string, unknown>;
+  etic_docs: string;
+  hubspot: string;
 }
 
 /** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */

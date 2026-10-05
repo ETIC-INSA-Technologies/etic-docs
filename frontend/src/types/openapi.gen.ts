@@ -2055,9 +2055,10 @@ export interface components {
          * EcartOut
          * @description Un écart entre le résultat et la transaction HubSpot (PHA-04).
          *
-         *     `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
-         *     `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
-         *     comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+         *     Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
+         *     (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
+         *     ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
+         *     noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
          */
         EcartOut: {
             /**
@@ -2067,10 +2068,10 @@ export interface components {
             ecart: "intervenant_introuvable" | "intervenant_ambigu" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
-            /** Valeurs */
-            valeurs: {
-                [key: string]: unknown;
-            };
+            /** Etic Docs */
+            etic_docs: string;
+            /** Hubspot */
+            hubspot: string;
         };
         /**
          * ElementClient
@@ -2993,12 +2994,15 @@ export interface components {
          * ManqueOut
          * @description Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
          *
-         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
-         *     s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
+         *     `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
+         *     `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
          */
         ManqueOut: {
             /** Champ */
             champ: string;
+            /** Champ Libelle */
+            champ_libelle: string;
             /** Raison */
             raison: string;
         };

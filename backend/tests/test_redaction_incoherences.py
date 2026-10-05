@@ -8,7 +8,7 @@ import pytest
 
 from app.integrations.hubspot import ContactAssocie
 from app.services.coherence_json import controles_phasage_en_echec
-from app.services.redaction_incoherences import rediger
+from app.services.redaction_incoherences import rediger, rediger_ecart
 
 
 def _lignes(nature: str, details: dict[str, Any], **kwargs: Any) -> list[tuple[str, str, str]]:
@@ -183,3 +183,38 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
         "—",
     )
     assert "HubSpot" in rediger("phasage_incoherent", details).message
+
+
+@pytest.mark.parametrize(
+    ("ecart", "valeurs", "attendu"),
+    [
+        (
+            "intervenant_introuvable",
+            {"etic_docs": ["Camille Martin", "Alex Dupont"], "hubspot": None},
+            ("Camille Martin, Alex Dupont", "Aucun contact associé ne porte ce nom"),
+        ),
+        (
+            "intervenant_ambigu",
+            {"etic_docs": ["Camille Martin"], "hubspot": None},
+            ("Camille Martin", "Plusieurs contacts associés portent ce nom"),
+        ),
+        ("total_jeh", {"etic_docs": 12, "hubspot": 10.0}, ("12", "10")),
+        (
+            "prix_total",
+            {"etic_docs": 4000, "hubspot": None},
+            ("4\u202f000,00\xa0€", "Non renseigné"),
+        ),
+        (
+            "repartition_jeh_phase",
+            {"etic_docs": ["Phase 1 : 8 JEH répartis sur 10"], "hubspot": "—", "phases": []},
+            ("Phase 1 : 8 JEH répartis sur 10", "—"),
+        ),
+    ],
+)
+def test_un_ecart_d_analyse_arrive_redige_des_deux_cotes(
+    ecart: str, valeurs: dict[str, Any], attendu: tuple[str, str]
+) -> None:
+    """Admin et carte affichent ces deux textes tels quels : un écart de rapprochement dit
+    pourquoi HubSpot n'a pas de contrepartie, un total se lit comme dans l'incohérence."""
+    ligne = rediger_ecart(ecart, valeurs)
+    assert (ligne.etic_docs, ligne.hubspot) == attendu

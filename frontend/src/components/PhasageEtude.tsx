@@ -11,11 +11,8 @@ import {
 import {
   analyseEnAttenteDUneIssue,
   analyseFermee,
-  ecartSansContrepartie,
-  formaterValeurEcart,
   grouperManques,
   refusPhasageLocal,
-  SANS_CONTREPARTIE_HUBSPOT,
   tonEtatAnalyse,
 } from "../lib/phasage";
 import { formaterDateHeure } from "../lib/format";
@@ -44,10 +41,9 @@ import { Field, Textarea } from "./Field";
  *     (`useEtatPhasage`), à cadence rapprochée tant qu'elle travaille, plus du
  *     tout dès qu'elle attend l'utilisateur ou qu'elle est terminée. L'écran
  *     n'est jamais bloqué pendant ce temps (NFR-10) ;
- *   • **rien de brut n'est montré.** Un manque désigne son champ par un chemin
- *     (`phases[0].intervenants[2].nb_jeh`) : il est traduit en langage métier.
- *     Un écart porte deux valeurs nues : elles sont montrées côte à côte, avec
- *     ce que dit le phasage et ce que dit la transaction ;
+ *   • **rien de brut n'est montré.** Le champ d'un manque et les deux valeurs
+ *     d'un écart arrivent rédigés par le serveur ; les valeurs sont montrées
+ *     côte à côte, ce que dit le phasage et ce que dit la transaction ;
  *   • **l'attente a trois issues, et ce sont trois choix** (PHA-05), pas trois
  *     boutons alignés : chacune est présentée avec ce qu'elle suppose d'avoir
  *     fait avant et ce qu'elle coûte — seule la troisième jette le travail fait.
@@ -312,7 +308,7 @@ function Manques({ manques }: { manques: ManquePhasage[] }) {
 }
 
 /** PHA-04 — les écarts, chacun avec ses deux valeurs côte à côte : ce que le
- *  phasage dit, ce que la transaction dit. Le libellé de l'écart est rédigé par
+ *  phasage dit, ce que la transaction dit. Libellé et valeurs sont rédigés par
  *  le serveur, comme pour une incohérence. */
 function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   return (
@@ -337,14 +333,8 @@ function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
               </thead>
               <tbody>
                 <tr className="align-baseline">
-                  <td className="pr-4 text-ink">
-                    {formaterValeurEcart(ecart.ecart, ecart.valeurs?.["etic_docs"])}
-                  </td>
-                  <td className="text-ink">
-                    {ecartSansContrepartie(ecart)
-                      ? SANS_CONTREPARTIE_HUBSPOT
-                      : formaterValeurEcart(ecart.ecart, ecart.valeurs?.["hubspot"])}
-                  </td>
+                  <td className="pr-4 text-ink">{ecart.etic_docs}</td>
+                  <td className="text-ink">{ecart.hubspot}</td>
                 </tr>
               </tbody>
             </table>

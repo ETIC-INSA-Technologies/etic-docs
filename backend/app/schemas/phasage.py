@@ -48,27 +48,29 @@ CodeEcart = Literal[
 class ManqueOut(BaseModel):
     """Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
 
-    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
-    s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
+    `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
+    `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
     """
 
     champ: str
+    champ_libelle: str
     raison: str
 
 
 class EcartOut(BaseModel):
     """Un écart entre le résultat et la transaction HubSpot (PHA-04).
 
-    `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
-    `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
-    comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+    Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
+    (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
+    ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
+    noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
     """
-
-    model_config = SORTIE_COMPLETE
 
     ecart: CodeEcart
     ecart_libelle: str
-    valeurs: dict[str, Any] = Field(default_factory=dict)
+    etic_docs: str
+    hubspot: str
 
 
 class ErreurAnalyseOut(BaseModel):
@@ -214,7 +216,11 @@ def _manques_out(analyse: AnalysePhasage) -> list[ManqueOut]:
     if extraction is None:
         return []
     return [
-        ManqueOut(champ=manque.champ, raison=manque.raison)
+        ManqueOut(
+            champ=manque.champ,
+            champ_libelle=libelles.libelle_champ_phasage(manque.champ),
+            raison=manque.raison,
+        )
         for manque in phasage_resultat.manques(extraction)
     ]
 
@@ -250,12 +256,19 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
 
 
 def _ecart_out(brut: dict[str, Any]) -> EcartOut:
-    """Un écart tel que l'analyse l'écrit (`analyse_phasage.controler`) : code et valeurs."""
-    code = brut["ecart"]
+    """Un écart tel que l'analyse l'écrit (`analyse_phasage.controler`) : code et valeurs.
+
+    Import local, comme dans `_manques_out` : les schémas ne dépendent pas des services au
+    chargement du module.
+    """
+    from app.services.redaction_incoherences import rediger_ecart
+
+    ligne = rediger_ecart(brut["ecart"], brut["valeurs"])
     return EcartOut(
-        ecart=code,
-        ecart_libelle=libelles.libelle(libelles.ECARTS_PHASAGE, code),
-        valeurs=brut["valeurs"],
+        ecart=brut["ecart"],
+        ecart_libelle=ligne.libelle,
+        etic_docs=ligne.etic_docs,
+        hubspot=ligne.hubspot,
     )
 
 

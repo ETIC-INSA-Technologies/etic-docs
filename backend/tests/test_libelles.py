@@ -109,10 +109,11 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
         for nom, valeur in vars(libelles).items()
         if nom.isupper() and isinstance(valeur, Mapping)
     ]
-    # Dix-sept depuis le Lot 2 : les états d'analyse de phasage et ses écarts (§5.6), les
-    # formats de balise et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un
-    # document (GEN-03, GEN-06), le format d'un template du Drive (ADM-03).
-    assert len(tables) == 17
+    # Dix-neuf depuis le Lot 2 : les états d'analyse de phasage et ses écarts (§5.6), les
+    # champs et listes d'un résultat d'extraction (chemin d'un manque), les formats de balise
+    # et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un document (GEN-03,
+    # GEN-06), le format d'un template du Drive (ADM-03).
+    assert len(tables) == 19
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]
@@ -123,3 +124,22 @@ def test_une_indisponibilite_nomme_le_service_par_son_libelle() -> None:
     """La carte affiche `details.service_libelle`, jamais le code du service."""
     erreur = external_service_unavailable(service=integrations_base.SERVICE_DRIVE)
     assert erreur.details["service_libelle"] == "Google Drive"
+
+
+@pytest.mark.parametrize(
+    ("chemin", "attendu"),
+    [
+        ("synthese.objectifs", "Synthèse · objectifs de l'étude"),
+        ("phases", "Phases"),
+        ("livrables[2].format", "Livrable 3 · format de livraison"),
+        ("phases[1].intervenants[2].nb_jeh", "Phase 2 · intervenant 3 · nombre de JEH"),
+        ("elements_client[0].nom", "Élément client 1 · nom"),
+        # Un champ que la table ne connaît pas apparaît brut plutôt que de disparaître.
+        ("phases[0].cadence_livraison", "Phase 1 · cadence_livraison"),
+        ("", ""),
+    ],
+)
+def test_le_chemin_d_un_manque_se_lit_en_langage_metier(chemin: str, attendu: str) -> None:
+    """Les listes comptent depuis 1 ; seule la tête est capitalisée. L'admin regroupe les
+    manques en coupant sur `SEPARATEUR_CHAMP` : la forme exacte fait partie du contrat."""
+    assert libelles.libelle_champ_phasage(chemin) == attendu

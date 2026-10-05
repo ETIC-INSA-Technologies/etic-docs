@@ -373,7 +373,8 @@ def test_pha04_un_intervenant_non_associe_met_l_analyse_en_attente_avec_l_ecart_
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
     assert corps["etat"] == "en_attente"
     assert [ecart["ecart"] for ecart in corps["ecarts"]] == [ECART_INTERVENANT_INTROUVABLE]
-    assert corps["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+    assert corps["ecarts"][0]["etic_docs"] == "Paul Ferrand"
+    assert corps["ecarts"][0]["hubspot"] == "Aucun contact associé ne porte ce nom"
     assert corps["ecarts"][0]["ecart_libelle"]
     assert _json_etude(db, etude)["phases"] == []
 

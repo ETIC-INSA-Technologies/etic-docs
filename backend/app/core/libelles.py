@@ -15,6 +15,7 @@ Ce module ne dépend de rien, comme `core/constants.py` : les schémas l'importe
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
@@ -170,6 +171,77 @@ ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "prix_total": "Prix total",
     }
 )
+
+#: Champs du résultat d'extraction d'un phasage (§5.4.1), nommés comme le document les nomme,
+#: pour traduire le chemin d'un manque (`libelle_champ_phasage`). Écrits en forme de
+#: **continuation** (minuscule initiale, acronymes préservés) : seule la tête du chemin est
+#: capitalisée, et « nombre de JEH » ne devient jamais « nombre de jeh ».
+CHAMPS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "synthese": "synthèse",
+        "description": "description",
+        "objectifs": "objectifs de l'étude",
+        "limites": "limites de l'étude",
+        "phases": "phases",
+        "numero": "numéro",
+        "titre": "titre",
+        "nb_jeh": "nombre de JEH",
+        "prix_jeh": "prix du JEH",
+        "date_debut": "date de début",
+        "date_fin": "date de fin",
+        "intervenants": "répartition entre les intervenants",
+        "prenom": "prénom",
+        "nom": "nom",
+        "livrables": "livrables",
+        "elements_client": "éléments à fournir par le client",
+        "fonctionnalites": "fonctionnalités",
+        "utilisation": "utilisation prévue",
+        "ressources": "ressources nécessaires",
+        "format": "format de livraison",
+    }
+)
+
+#: Listes du même résultat, au singulier : un élément désigné par son index (`phases[0]`) se
+#: nomme « phase 1 » — le chemin compte depuis zéro, l'utilisateur depuis un.
+ELEMENTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "phases": "phase",
+        "intervenants": "intervenant",
+        "livrables": "livrable",
+        "elements_client": "élément client",
+    }
+)
+
+#: Séparateur des segments d'un chemin traduit. L'admin coupe dessus pour regrouper les manques
+#: par phase ou par livrable (`frontend/src/lib/phasage.ts::grouperManques`).
+SEPARATEUR_CHAMP: Final[str] = " · "
+
+_SEGMENT: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z_]\w*)(?:\[(\d+)\])?$")
+
+
+def libelle_champ_phasage(chemin: str) -> str:
+    """Chemin d'un manque en langage métier : `phases[1].intervenants[2].nb_jeh` devient
+    « Phase 2 · intervenant 3 · nombre de JEH ».
+
+    Un segment inconnu est rendu tel quel plutôt que tu : un champ ajouté au schéma
+    d'extraction doit apparaître imparfaitement, jamais disparaître de la liste des manques.
+    """
+    morceaux = []
+    for segment in (brut.strip() for brut in chemin.split(".")):
+        if not segment:
+            continue
+        trouve = _SEGMENT.match(segment)
+        if trouve is None:
+            morceaux.append(segment)
+        elif trouve[2] is None:
+            morceaux.append(CHAMPS_PHASAGE.get(trouve[1], trouve[1]))
+        else:
+            morceaux.append(f"{ELEMENTS_PHASAGE.get(trouve[1], trouve[1])} {int(trouve[2]) + 1}")
+    if not morceaux:
+        return chemin
+    morceaux[0] = morceaux[0][:1].upper() + morceaux[0][1:]
+    return SEPARATEUR_CHAMP.join(morceaux)
+
 
 #: Vocabulaire d'action du journal d'audit (`DATABASE.md` §4.7,
 #: `services/audit.py::ACTIONS_CONNUES`).

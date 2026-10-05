@@ -531,10 +531,10 @@ def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
     reste vide tant qu'aucune analyse n'a été appliquée (schéma v2), et une phase posée à la
     main ne dit pas encore qui fait quoi.
 
-    Les valeurs suivent la forme commune des écarts (`etic_docs`, `hubspot`), que l'admin et la
-    carte affichent telles quelles : une phrase par phase côté ETIC Docs, rien côté HubSpot, qui
-    ne porte pas la répartition. `phases` garde le détail chiffré pour la rédaction de
-    l'incohérence (`services/redaction_incoherences.py`).
+    Les valeurs suivent la forme commune des écarts (`etic_docs`, `hubspot`), rédigée pour
+    l'affichage par `redaction_incoherences.rediger_ecart` : une phrase par phase côté ETIC
+    Docs, rien côté HubSpot, qui ne porte pas la répartition. `phases` garde le détail chiffré
+    pour la rédaction de l'incohérence (`services/redaction_incoherences.py`).
     """
     fautives: list[dict[str, Any]] = []
     for index, phase in enumerate(phases):
@@ -565,8 +565,6 @@ def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
         return None
     return {
         "etic_docs": [phrase_repartition(phase) for phase in fautives],
-        # Chaîne et non `None` : l'admin et la carte liraient `None` comme « aucun contact ne
-        # correspond ».
         "hubspot": SANS_OBJET,
         "phases": fautives,
     }
