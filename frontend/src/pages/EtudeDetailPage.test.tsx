@@ -264,6 +264,21 @@ describe("contenu d'une étude", () => {
     expect(screen.queryByText("Provenance")).toBeNull();
     expect(screen.queryByText(/% de rétribution/)).toBeNull();
   });
+
+  it("dit qu'un JSON jamais synchronisé ne l'a jamais été, et le tient pour périmé", async () => {
+    const { sync: _sync, ...payload } = JSON_ETUDE.payload;
+    const json = {
+      ...JSON_ETUDE,
+      payload,
+      fraicheur: { ...JSON_ETUDE.fraicheur, sync_at: null, age_secondes: null, perimee: true },
+    };
+    simulerEtude({ lecture: () => json });
+    rendrePage(<EtudeDetailPage />, "/etudes/42", "etudes/:id");
+
+    const derniere = await screen.findByText("Dernière synchronisation");
+    expect(derniere.parentElement?.textContent).toContain("Jamais synchronisée");
+    expect(screen.getByText("Périmée")).toBeDefined();
+  });
 });
 
 describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
@@ -469,7 +484,7 @@ describe("édition libre du JSON d'étude (MET-17, ADM-05)", () => {
       ...JSON_ETUDE,
       payload: {
         ...JSON_ETUDE.payload,
-        sync: { synchronise_le: "2026-09-02T11:00:00Z", source: "admin" },
+        sync: { synchronise_le: "2026-09-02T11:00:00Z" },
       },
     });
   }

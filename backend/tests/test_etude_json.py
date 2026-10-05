@@ -158,7 +158,7 @@ def test_met06_recalcul_impossible_a_contourner_en_construisant_le_modele() -> N
     modele = valider_payload(
         {
             "etude": ETUDE,
-            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00"},
             "phases": [{"numero": 1, "titre": "P", "nb_jeh": 2, "prix_jeh": 50.0}],
             "totaux": {"prix_total": 7.0, "nb_jeh_total": 99},
         }
@@ -173,7 +173,7 @@ def _phase_en_semaines(signature: str | None, **phase: Any):
     return valider_payload(
         {
             "etude": ETUDE,
-            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00"},
             "dates": {"signature": signature},
             "phases": [{"numero": 1, "titre": "P", "nb_jeh": 2, **phase}],
         }
@@ -251,23 +251,29 @@ def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
 
 
 def test_met08_metadonnees_de_fraicheur_posees_par_le_serveur(
-    client, entetes_manage, make_etude
+    client, entetes_manage, make_etude, db
 ) -> None:
-    """MET-08 : une provenance déclarée par le client ne prouverait rien — le serveur la pose."""
+    """MET-08 : une synchronisation déclarée par le client ne prouverait rien — le serveur
+    pose la fraîcheur. Un JSON créé par l'admin n'a rien lu de HubSpot : pas de bloc `sync`,
+    pas de `sync_at`, et il est périmé."""
     etude = make_etude()
 
     reponse = _mettre(
         client,
         entetes_manage,
         etude.id,
-        {"sync": {"synchronise_le": "2000-01-01T00:00:00+00:00", "source": "hubspot"}},
+        {"sync": {"synchronise_le": "2000-01-01T00:00:00+00:00"}},
     )
 
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
-    assert charge["payload"]["sync"]["source"] == "admin"
-    assert charge["fraicheur"]["sync_source"] == "admin"
-    assert charge["fraicheur"]["perimee"] is False
+    assert charge["payload"]["sync"] is None
+    assert charge["fraicheur"]["sync_at"] is None
+    assert charge["fraicheur"]["age_secondes"] is None
+    assert charge["fraicheur"]["perimee"] is True
+    ligne = _ligne(db, etude.id)
+    assert "sync" not in ligne.payload
+    assert ligne.sync_at is None
 
 
 # --- MET-07 : rejet explicite d'un JSON invalide ------------------------------------------
@@ -320,7 +326,7 @@ def test_met07_dates_invalides_rejetees_par_le_schema(cas: str, dates: dict[str,
             {
                 "etude": ETUDE,
                 "dates": dates,
-                "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+                "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00"},
             }
         )
     assert exc.value.code == "json_schema_invalid", cas
@@ -465,7 +471,7 @@ def test_met07_dates_persistees_en_iso_lexicographique() -> None:
         {
             "etude": ETUDE,
             "dates": {"signature": "2026-09-01", "fin_etude": "2026-12-31"},
-            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "hubspot"},
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00"},
         }
     )
 
@@ -508,7 +514,7 @@ def test_met07_payload_normalise_est_json_pur() -> None:
     modele = valider_payload(
         {
             "etude": ETUDE,
-            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00"},
             "dates": {"signature": "2026-09-01"},
         }
     )
@@ -523,7 +529,8 @@ def test_met07_payload_normalise_est_json_pur() -> None:
 
 
 def test_adm05_lecture_du_json(client, entetes_manage, make_etude) -> None:
-    """ADM-05 : le JSON écrit est relu tel quel, avec sa fraîcheur (MET-08)."""
+    """ADM-05 : le JSON écrit est relu tel quel, avec sa fraîcheur (MET-08) — jamais
+    synchronisé, il n'a pas d'âge et il est périmé."""
     etude = make_etude()
     _mettre(client, entetes_manage, etude.id, {"synthese": {"description": "Refonte"}})
 
@@ -532,8 +539,9 @@ def test_adm05_lecture_du_json(client, entetes_manage, make_etude) -> None:
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["payload"]["synthese"]["description"] == "Refonte"
-    assert charge["fraicheur"]["age_secondes"] >= 0
-    assert charge["fraicheur"]["perimee"] is False
+    assert charge["fraicheur"]["sync_at"] is None
+    assert charge["fraicheur"]["age_secondes"] is None
+    assert charge["fraicheur"]["perimee"] is True
 
 
 def test_adm05_etude_sans_json_et_etude_inexistante_sont_distinctes(
@@ -721,16 +729,15 @@ def test_met07_une_version_remplacee_n_est_plus_relue(
 ) -> None:
     """MET-07 : une version remplacée est migrée une fois ; aucun code ne la lit ensuite.
 
-    Une ligne restée en v2 — migration `0017` non jouée — est refusée **explicitement** plutôt
+    Une ligne restée en v3 — migration `0020` non jouée — est refusée **explicitement** plutôt
     que relue par un schéma qui n'est plus le sien. C'est ce qui fait de la migration un
     prérequis de mise en service, et non une opération de fond différable."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     db.add(
         EtudeJson(
             etude_id=etude.id,
-            payload={"schema_version": 2, "etude": {"numero": "0421"}},
-            schema_version=2,
-            sync_source="hubspot",
+            payload={"schema_version": 3, "etude": {"numero": "0421"}},
+            schema_version=3,
             sync_at=datetime(2026, 8, 20, 10, tzinfo=UTC),
         )
     )
@@ -749,7 +756,7 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     la relecture des payloads déjà écrits — c'est un changement cassant, qui impose une
     nouvelle version. Ce test échoue si quelqu'un le fait en place."""
     from app.schemas.etude_json import (
-        EtudeJsonV3,
+        EtudeJsonV4,
         EtudeRef,
         Intervenant,
         IntervenantPhase,
@@ -762,7 +769,7 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     requis = {
         modele.__name__: {nom for nom, champ in modele.model_fields.items() if champ.is_required()}
         for modele in (
-            EtudeJsonV3,
+            EtudeJsonV4,
             EtudeRef,
             Phase,
             IntervenantPhase,
@@ -774,14 +781,14 @@ def test_met07_les_champs_requis_de_la_version_publiee_sont_figes() -> None:
     }
 
     assert requis == {
-        "EtudeJsonV3": {"etude", "sync"},
+        "EtudeJsonV4": {"etude"},
         "EtudeRef": {"numero", "hubspot_deal_id", "type_contrat", "titre"},
         "Phase": {"numero", "titre", "nb_jeh"},
         "IntervenantPhase": {"hubspot_contact_id", "nb_jeh"},
         "Personne": {"hubspot_contact_id"},
         "Intervenant": {"hubspot_contact_id"},
         "Phasage": set(),
-        "SyncMeta": {"synchronise_le", "source"},
+        "SyncMeta": {"synchronise_le"},
     }
 
 

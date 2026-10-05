@@ -106,16 +106,21 @@ def test_met09_le_bloc_personnes_vient_de_hubspot(
     assert not lecture_groupee.called
 
 
-def test_met08_la_fraicheur_est_a_jour_et_porte_sa_provenance(
+def test_met08_la_synchronisation_pose_la_fraicheur(
     client, entetes_manage, make_etude, sources_externes
 ):
-    """MET-08 / HUB-04 : `sync_at` et la provenance sont ce que la carte affiche."""
+    """MET-08 / HUB-04 : un JSON créé par l'admin n'a pas de fraîcheur ; la première
+    synchronisation pose le bloc `sync` et `sync_at`, ce que la carte affiche."""
     etude = _preparer(client, entetes_manage, make_etude, PAYLOAD_SAISI)
+    avant = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    assert avant["fraicheur"]["sync_at"] is None
+    assert avant["fraicheur"]["perimee"] is True
     sources_externes()
 
     corps = _resynchroniser(client, entetes_manage, etude.id).json()
 
-    assert corps["fraicheur"]["sync_source"] == "hubspot"
+    assert set(corps["payload"]["sync"]) == {"synchronise_le"}
+    assert corps["fraicheur"]["sync_at"] is not None
     assert corps["fraicheur"]["perimee"] is False
     assert corps["fraicheur"]["age_secondes"] < 60
 
@@ -389,7 +394,7 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     assert reponse.status_code == 200, reponse.text
     contexte = reponse.json()
     assert contexte["etude"] == {"numero": "0421"}
-    assert contexte["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert set(contexte["fraicheur"]) == {"sync_at"}
     assert contexte["intervenants"] == [
         {"hubspot_contact_id": "C-2", "nom": "Léa Martin", "nb_jeh": None, "documents": []},
         {"hubspot_contact_id": "C-3", "nom": None, "nb_jeh": None, "documents": []},
@@ -462,7 +467,7 @@ async def test_transaction_et_contacts_sont_lus_en_parallele(make_etude, db: Ses
         db, etude_id=etude.id, principal=_PRINCIPAL, hubspot=_HubSpotSynchronise()
     )
 
-    assert resynchronisation.ligne.sync_source == "hubspot"
+    assert resynchronisation.ligne.sync_at is not None
 
 
 async def test_un_refus_de_coherence_abandonne_la_lecture_des_contacts(
@@ -506,7 +511,7 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     ligne.sync_at = vieillie
     ligne.payload = {
         **ligne.payload,
-        "sync": {"synchronise_le": vieillie.isoformat(), "source": "hubspot"},
+        "sync": {"synchronise_le": vieillie.isoformat()},
     }
     db.commit()
     avant = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
@@ -521,7 +526,6 @@ def test_met08_une_edition_ne_rafraichit_pas_la_fraicheur(
     assert edition.status_code == 200, edition.text
     corps = edition.json()
     assert corps["payload"]["synthese"]["description"] == "Corrigée"
-    assert corps["fraicheur"]["sync_source"] == "hubspot"
     assert corps["fraicheur"]["sync_at"] == avant["fraicheur"]["sync_at"]
     assert corps["payload"]["sync"] == avant["payload"]["sync"]
     assert corps["fraicheur"]["perimee"] is True

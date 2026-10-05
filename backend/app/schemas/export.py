@@ -17,8 +17,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.schemas.etude_json import SyncSource
-
 
 class ExportEtudeJson(BaseModel):
     """Une étude exportée, avec son JSON et sa version de schéma."""
@@ -27,8 +25,8 @@ class ExportEtudeJson(BaseModel):
     numero: str
     hubspot_deal_id: str
     schema_version: int
-    sync_source: SyncSource
-    sync_at: datetime
+    #: Dernière synchronisation HubSpot du JSON ; `null` s'il n'a jamais été synchronisé.
+    sync_at: datetime | None
     #: Payload validé puis recalculé : ce qui sort de l'export est toujours conforme à sa
     #: version de schéma et cohérent sur ses champs calculés (MET-06).
     payload: dict[str, Any]

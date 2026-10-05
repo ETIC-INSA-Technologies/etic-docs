@@ -74,7 +74,6 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.TYPES_CONTRAT, constants.TYPES_CONTRAT),
         (libelles.FAMILLES_DOCUMENT, constants.FAMILLES_DOCUMENT),
         (libelles.ROLES_METIER, constants.ROLES_METIER),
-        (libelles.SOURCES_SYNCHRONISATION, constants.SYNC_SOURCES),
         (libelles.NATURES_INCOHERENCE, constants.NATURES_INCOHERENCE),
         (libelles.CHAMPS_JSON_ETUDE, constants.CHAMPS_JSON_HUBSPOT),
         (libelles.CONTROLES_PHASAGE, constants.CONTROLES_PHASAGE),
@@ -114,8 +113,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # Dix-neuf depuis le Lot 2 : les états d'analyse de phasage et ses écarts (§5.6), les
     # champs et listes d'un résultat d'extraction (chemin d'un manque), les formats de balise
     # et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un document (GEN-03,
-    # GEN-06), le format d'un template du Drive (ADM-03).
-    assert len(tables) == 19
+    # GEN-06), le format d'un template du Drive (ADM-03). Dix-huit depuis la v4 du JSON
+    # d'étude : la provenance d'une synchronisation n'existe plus.
+    assert len(tables) == 18
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

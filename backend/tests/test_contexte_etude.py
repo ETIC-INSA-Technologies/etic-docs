@@ -283,7 +283,7 @@ def test_gen01_le_json_d_etude_est_joint_quand_il_existe(
     corps = _contexte(client, entetes_manage, etude.id).json()
 
     assert corps["json_etude"]["payload"]["synthese"]["description"] == "Refonte"
-    assert corps["json_etude"]["fraicheur"]["sync_source"] == "admin"
+    assert corps["json_etude"]["fraicheur"]["sync_at"] is None
 
 
 def test_gen01_une_etude_sans_json_donne_un_contexte_sans_json(

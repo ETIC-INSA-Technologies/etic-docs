@@ -1666,7 +1666,7 @@ export interface components {
          *     confirmé.
          */
         ApercuOut: {
-            json_etude: components["schemas"]["EtudeJsonV3"];
+            json_etude: components["schemas"]["EtudeJsonV4"];
         };
         /**
          * BaliseIn
@@ -2308,7 +2308,7 @@ export interface components {
          *
          *     `payload` est délibérément un `dict` **non typé** ici : la validation est faite par
          *     `schemas/etude_json.valider_payload()`, qui produit `json_schema_invalid` (422) avec des
-         *     détails métier (MET-07). Le typer en `EtudeJsonV3` ferait rejeter la requête par
+         *     détails métier (MET-07). Le typer en `EtudeJsonV4` ferait rejeter la requête par
          *     FastAPI en `validation_error` générique avant d'atteindre le service, et priverait
          *     l'utilisateur du message explicite exigé par MET-07.
          *
@@ -2336,7 +2336,7 @@ export interface components {
          * EtudeJsonOut
          * @description JSON d'étude servi par l'API (ADM-05).
          *
-         *     `payload` est typé `EtudeJsonV3` — pas `dict` — pour que le front reçoive la structure
+         *     `payload` est typé `EtudeJsonV4` — pas `dict` — pour que le front reçoive la structure
          *     réelle depuis l'OpenAPI. Corollaire assumé : un payload en base non conforme au schéma
          *     courant est signalé par un `json_schema_invalid` explicite à la lecture, plutôt que
          *     d'être servi silencieusement à un front qui ne saurait pas l'afficher (MET-07).
@@ -2345,7 +2345,7 @@ export interface components {
             /** Etude Id */
             etude_id: number;
             fraicheur: components["schemas"]["FraicheurOut"];
-            payload: components["schemas"]["EtudeJsonV3"];
+            payload: components["schemas"]["EtudeJsonV4"];
             /** Schema Version */
             schema_version: number;
             /**
@@ -2355,10 +2355,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * EtudeJsonV3
-         * @description JSON d'étude, version 3 — source de vérité de suivi de l'étude (cahier §5.4).
+         * EtudeJsonV4
+         * @description JSON d'étude, version 4 — source de vérité de suivi de l'étude (cahier §5.4).
          */
-        EtudeJsonV3: {
+        EtudeJsonV4: {
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
@@ -2372,11 +2372,11 @@ export interface components {
             phases?: components["schemas"]["Phase"][];
             /**
              * Schema Version
-             * @default 3
+             * @default 4
              * @constant
              */
-            schema_version: 3;
-            sync: components["schemas"]["SyncMeta"];
+            schema_version: 4;
+            sync?: components["schemas"]["SyncMeta"] | null;
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
             transaction?: components["schemas"]["Transaction"];
@@ -2557,16 +2557,8 @@ export interface components {
             };
             /** Schema Version */
             schema_version: number;
-            /**
-             * Sync At
-             * Format: date-time
-             */
-            sync_at: string;
-            /**
-             * Sync Source
-             * @enum {string}
-             */
-            sync_source: "hubspot" | "admin";
+            /** Sync At */
+            sync_at: string | null;
         };
         /**
          * ExportEtudesJson
@@ -2640,9 +2632,10 @@ export interface components {
         };
         /**
          * FraicheurCarteOut
-         * @description Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : date **et** provenance.
+         * @description Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : la date de la dernière
+         *     synchronisation HubSpot.
          *
-         *     Lue sur les colonnes de la ligne, jamais dans le payload. Le verdict de péremption, que la
+         *     Lue sur la colonne de la ligne, jamais dans le payload. Le verdict de péremption, que la
          *     carte n'affiche pas, n'est pas calculé : il coûterait la lecture du seuil paramétré.
          */
         FraicheurCarteOut: {
@@ -2651,8 +2644,6 @@ export interface components {
              * Format: date-time
              */
             sync_at: string;
-            /** Sync Source Libelle */
-            sync_source_libelle: string;
         };
         /**
          * FraicheurOut
@@ -2660,26 +2651,13 @@ export interface components {
          */
         FraicheurOut: {
             /** Age Secondes */
-            age_secondes: number;
+            age_secondes: number | null;
             /** Perimee */
             perimee: boolean;
             /** Seuil Secondes */
             seuil_secondes: number;
-            /**
-             * Sync At
-             * Format: date-time
-             */
-            sync_at: string;
-            /**
-             * Sync Source
-             * @enum {string}
-             */
-            sync_source: "hubspot" | "admin";
-            /**
-             * Sync Source Libelle
-             * @description Provenance telle qu'elle s'affiche (`core/libelles.py`).
-             */
-            readonly sync_source_libelle: string;
+            /** Sync At */
+            sync_at: string | null;
         };
         /**
          * FraisCarteIn
@@ -3533,7 +3511,7 @@ export interface components {
         SimulationEditionJsonOut: {
             /** Incoherences Prevues */
             incoherences_prevues?: components["schemas"]["IncoherencePrevue"][];
-            payload: components["schemas"]["EtudeJsonV3"];
+            payload: components["schemas"]["EtudeJsonV4"];
             /** Sources Indisponibles */
             sources_indisponibles?: string[];
         };
@@ -3575,24 +3553,15 @@ export interface components {
         };
         /**
          * SyncMeta
-         * @description Métadonnées de fraîcheur (MET-08).
+         * @description Métadonnées de fraîcheur (MET-08) : la date de la dernière synchronisation HubSpot.
          *
-         *     Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
-         *     d'en afficher la fraîcheur (HUB-04, ADM-05, risque 14.4).
-         *     `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
-         *     `sync_source` / `sync_at` (`DATABASE.md` §4.2).
-         *
-         *     Elles datent la **dernière synchronisation HubSpot** : une resynchronisation les pose
-         *     (`source = "hubspot"`), une édition les **conserve**. Seul un JSON créé par l'admin avant
-         *     toute synchronisation porte `source = "admin"` et la date de sa création. La date de la
+         *     Le bloc n'existe qu'**après** une synchronisation : seule une lecture de HubSpot le pose
+         *     (`services/etudes_json.py`), une édition, une application de phasage ou une confirmation de
+         *     rétribution le **conservent** tel quel — ou conservent son absence. Il est dénormalisé dans
+         *     la colonne `sync_at`, nulle tant qu'il est absent (`DATABASE.md` §4.2). La date de la
          *     dernière écriture, elle, est `etudes_json.updated_at`.
          */
         SyncMeta: {
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "hubspot" | "admin";
             /**
              * Synchronise Le
              * Format: date-time

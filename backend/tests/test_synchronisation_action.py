@@ -64,7 +64,7 @@ async def test_met10_l_action_travaille_sur_un_json_resynchronise(
     assert modele.transaction.montant == 13790.0
     assert modele.dates.signature.isoformat() == "2026-01-07"
     assert [p.hubspot_contact_id for p in modele.personnes.intervenants] == ["C-2"]
-    assert ligne.sync_source == "hubspot"
+    assert ligne.sync_at is not None
     (entree,) = evenements_audit(db, action="json.resynchronisation")
     assert entree.details["numero"] == "0421"
 

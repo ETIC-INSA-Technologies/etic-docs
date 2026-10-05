@@ -95,7 +95,7 @@ from app.integrations.drive import (
 from app.integrations.hubspot import HubSpotClient
 from app.models import Balise, Document, Etude, TypeDocument
 from app.schemas.contexte import ContexteEtude, ContexteIntervenant
-from app.schemas.etude_json import EtudeJsonV3
+from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.generation import (
     ApercuGenerationOut,
     DocumentConcerneOut,
@@ -190,7 +190,7 @@ class Preparation:
 
     etude: Etude
     type_document: TypeDocument
-    modele: EtudeJsonV3
+    modele: EtudeJsonV4
     hubspot_contact_id: str | None
     contexte: ContexteEtude
     intervenant: ContexteIntervenant | None
@@ -1207,7 +1207,7 @@ def pourcentage(taux: float | None) -> int | None:
     return None if taux is None else round(taux * 100)
 
 
-def fenetre_retribution_out(etude_id: int, modele: EtudeJsonV3) -> FenetreRetributionOut:
+def fenetre_retribution_out(etude_id: int, modele: EtudeJsonV4) -> FenetreRetributionOut:
     """La fenêtre de GEN-08 : un contrôle par intervenant, pré-rempli avec les taux enregistrés.
 
     L'ordre est celui du bloc Personnes, donc celui de HubSpot : la fenêtre ne réordonne rien,
@@ -1287,7 +1287,7 @@ async def confirmer_retribution(
     confirmation: bool,
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV3:
+) -> EtudeJsonV4:
     """Écrit dans le JSON d'étude les taux confirmés (GEN-08) et les journalise.
 
     C'est l'une des **trois seules voies** d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1356,7 +1356,7 @@ def _ecrire_retribution(
     demandes: Mapping[str, int],
     principal: Principal,
     request: Any,
-) -> EtudeJsonV3:
+) -> EtudeJsonV4:
     inhabituels = sorted(
         contact for contact, pourcent in demandes.items() if taux_inhabituel(pourcent)
     )

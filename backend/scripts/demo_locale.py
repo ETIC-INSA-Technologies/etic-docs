@@ -255,10 +255,7 @@ def _payload(spec: dict[str, Any]) -> dict[str, Any]:
             ],
             "clients": [{"hubspot_contact_id": c} for c in spec.get("clients", [])],
         },
-        "sync": {
-            "synchronise_le": _il_y_a(heures=spec["fraicheur_heures"]).isoformat(),
-            "source": "hubspot",
-        },
+        "sync": {"synchronise_le": _il_y_a(heures=spec["fraicheur_heures"]).isoformat()},
     }
     return payload_normalise(valider_payload(brut, version=SCHEMA_VERSION_COURANTE))
 
@@ -336,7 +333,6 @@ def peupler(base: Path) -> dict[str, int]:
                         etude_id=etude.id,
                         payload=payload,
                         schema_version=payload["schema_version"],
-                        sync_source="hubspot",
                         sync_at=_il_y_a(heures=spec["fraicheur_heures"]),
                     )
                 )

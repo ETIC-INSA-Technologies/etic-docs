@@ -2,8 +2,8 @@
 
 Ce module est le seul chemin d'écriture du JSON d'étude (DATA-01). Toute écriture passe par
 `schemas/etude_json.valider_payload()`, qui valide **et** recalcule (MET-06, MET-07), puis
-est journalisée (NFR-04). Les colonnes dénormalisées `schema_version`, `sync_source` et
-`sync_at` sont maintenues cohérentes avec le payload à chaque écriture (`DATABASE.md` §4.2).
+est journalisée (NFR-04). Les colonnes dénormalisées `schema_version` et `sync_at` sont
+maintenues cohérentes avec le payload à chaque écriture (`DATABASE.md` §4.2).
 
 **Périmètre de la resynchronisation (MET-09).** Elle écrit ce que HubSpot détient et ne touche à
 rien d'autre : l'identité de l'étude, le bloc Personnes (§5.4.5) et les blocs `transaction`
@@ -33,13 +33,13 @@ chargé. Elle porte donc le `updated_at` qu'il a lu (`updated_at_lu`) ; si le JS
 depuis par une autre voie, elle est refusée (`409`, raison `json_modifie_entre_temps`) plutôt
 que d'effacer en silence un phasage appliqué ou une rétribution confirmée entre-temps.
 
-**Fraîcheur (MET-08).** Le bloc `sync` et les colonnes `sync_at` / `sync_source` datent
-la **dernière lecture de HubSpot**, pas la dernière écriture : une édition les conserve tels
-quels. Sans quoi une simple correction de synthèse ferait paraître « à jour » une étude dont
-les données HubSpot sont périmées. La date de la dernière écriture reste lisible dans
-`etudes_json.updated_at` et dans l'audit. Seule exception : un JSON créé par l'admin avant
-toute synchronisation porte `source = "admin"` et la date de sa création — il n'a rien lu de
-HubSpot, et sa provenance le dit.
+**Fraîcheur (MET-08).** Le bloc `sync` et la colonne `sync_at` datent la **dernière lecture de
+HubSpot**, pas la dernière écriture : seule une resynchronisation les pose, toute autre écriture
+les conserve tels quels. Sans quoi une simple correction de synthèse ferait paraître « à jour »
+une étude dont les données HubSpot sont périmées. Un JSON créé avant toute synchronisation (par
+l'admin, par une application de phasage) n'a ni bloc `sync` ni `sync_at` : il n'a rien lu de
+HubSpot, et il est tenu pour périmé. La date de la dernière écriture reste lisible dans
+`etudes_json.updated_at` et dans l'audit.
 """
 
 from __future__ import annotations
@@ -65,16 +65,13 @@ from app.models import Etude, EtudeJson
 from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
     SCHEMA_VERSION_COURANTE,
-    EtudeJsonV3,
+    EtudeJsonV4,
     payload_normalise,
     valider_payload,
 )
 from app.services import audit, coherence_json, etudes, incoherences, parametres
 
 logger = logging.getLogger(__name__)
-
-SOURCE_ADMIN: Final[str] = "admin"
-SOURCE_HUBSPOT: Final[str] = "hubspot"
 
 #: `details.raison` du `409` d'une édition faite sur une version périmée du JSON (verrou
 #: optimiste) : chaîne machine stable, sur laquelle l'admin propose de recharger.
@@ -113,7 +110,7 @@ def obtenir(db: Session, etude_id: int) -> EtudeJson:
     return ligne
 
 
-def modele_valide(ligne: EtudeJson) -> EtudeJsonV3:
+def modele_valide(ligne: EtudeJson) -> EtudeJsonV4:
     """Relit le payload persisté avec le schéma de **sa** version (MET-07).
 
     Un payload en base non conforme produit `json_schema_invalid` (422) plutôt qu'une
@@ -151,23 +148,24 @@ def fraicheur(ligne: EtudeJson, *, seuil_secondes: float | None = None) -> Fraic
     (MET-10, risque 14.4).
 
     L'âge est celui de la **dernière synchronisation HubSpot** (`sync_at`, qu'une édition ne
-    fait pas avancer). Sans `seuil_secondes` explicite, le seuil est lu dans les paramètres par
-    la session de la ligne (`seuil_fraicheur_secondes`) : les appelants n'ont pas à la passer.
+    fait pas avancer). Un JSON jamais synchronisé n'a pas d'âge et est **périmé** : rien de ce
+    qu'il porte n'a été lu dans HubSpot. Sans `seuil_secondes` explicite, le seuil est lu dans
+    les paramètres par la session de la ligne (`seuil_fraicheur_secondes`) : les appelants
+    n'ont pas à la passer.
     """
     if seuil_secondes is None:
         seuil_secondes = seuil_fraicheur_secondes(object_session(ligne))
-    sync_at = en_utc(ligne.sync_at)
-    age = (datetime.now(UTC) - sync_at).total_seconds()
+    sync_at = None if ligne.sync_at is None else en_utc(ligne.sync_at)
+    age = None if sync_at is None else (datetime.now(UTC) - sync_at).total_seconds()
     return FraicheurOut(
         sync_at=sync_at,
-        sync_source=ligne.sync_source,  # type: ignore[arg-type]
         age_secondes=age,
-        perimee=age > seuil_secondes,
+        perimee=age is None or age > seuil_secondes,
         seuil_secondes=seuil_secondes,
     )
 
 
-def sortie(ligne: EtudeJson, modele: EtudeJsonV3 | None = None) -> EtudeJsonOut:
+def sortie(ligne: EtudeJson, modele: EtudeJsonV4 | None = None) -> EtudeJsonOut:
     """JSON d'étude tel que le servent l'admin, la carte et le contexte : payload typé et
     fraîcheur (MET-07, MET-08).
 
@@ -216,38 +214,36 @@ class _Ecriture:
     """
 
     charge: dict[str, Any]
-    modele: EtudeJsonV3
-    horodatage: datetime
-    source_sync: str
+    modele: EtudeJsonV4
 
 
 def _preparer(
-    *, etude: Etude, ligne: EtudeJson | None, payload: dict[str, Any], source: str
+    *,
+    etude: Etude,
+    ligne: EtudeJson | None,
+    payload: dict[str, Any],
+    synchronisation: bool = False,
 ) -> _Ecriture:
     """Fusionne l'identité et la fraîcheur, valide et recalcule — **sans rien écrire** (MET-07).
+
+    `synchronisation` : l'écriture vient d'une lecture de HubSpot (MET-09), qui seule pose le
+    bloc `sync`. Toute autre écriture conserve celui de la ligne — ou son absence.
 
     Lève `json_schema_invalid` (422) si le payload est invalide : l'appelant n'a alors rien
     écrit, et rien n'a été demandé à HubSpot.
     """
     charge = _appliquer_identite_serveur(payload, etude)
-    # Métadonnées de fraîcheur (MET-08) posées par le serveur : une provenance déclarée par
-    # le client ne prouverait rien. Elles datent la dernière lecture de HubSpot : une édition
+    # Métadonnées de fraîcheur (MET-08) posées par le serveur : un bloc `sync` envoyé par le
+    # client ne prouverait rien. Elles datent la dernière lecture de HubSpot : une édition
     # conserve celles de la ligne (voir la docstring du module).
-    if source != SOURCE_HUBSPOT and ligne is not None:
-        horodatage, source_sync = ligne.sync_at, ligne.sync_source
-        charge["sync"] = ligne.payload.get("sync")
+    if synchronisation:
+        charge["sync"] = {"synchronise_le": datetime.now(UTC).isoformat()}
     else:
-        horodatage, source_sync = datetime.now(UTC), source
-        charge["sync"] = {"synchronise_le": horodatage.isoformat(), "source": source}
+        charge["sync"] = None if ligne is None else ligne.payload.get("sync")
     charge["schema_version"] = SCHEMA_VERSION_COURANTE
 
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
-    return _Ecriture(
-        charge=payload_normalise(modele),
-        modele=modele,
-        horodatage=horodatage,
-        source_sync=source_sync,
-    )
+    return _Ecriture(charge=payload_normalise(modele), modele=modele)
 
 
 def _ecrire(
@@ -267,8 +263,9 @@ def _ecrire(
 
     ligne.payload = ecriture.charge
     ligne.schema_version = SCHEMA_VERSION_COURANTE
-    ligne.sync_source = ecriture.source_sync
-    ligne.sync_at = ecriture.horodatage
+    # Colonne recopiée du bloc `sync` : le payload est la seule source de la fraîcheur.
+    sync = ecriture.modele.sync
+    ligne.sync_at = None if sync is None else sync.synchronise_le
     db.flush()
     return ligne, creation
 
@@ -279,15 +276,15 @@ def _persister(
     etude: Etude,
     ligne: EtudeJson | None,
     payload: dict[str, Any],
-    source: str,
-) -> tuple[EtudeJson, EtudeJsonV3, bool]:
+    synchronisation: bool,
+) -> tuple[EtudeJson, EtudeJsonV4, bool]:
     """Valide, recalcule et écrit en une fois — pour les appelants qui n'ont rien à intercaler.
 
     `ligne` est la ligne actuelle de l'étude, `None` si elle n'a pas encore de JSON : l'appelant
     l'a déjà lue. Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état
     partiel.
     """
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=payload, source=source)
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=payload, synchronisation=synchronisation)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
     return ligne, ecriture.modele, creation
 
@@ -305,7 +302,7 @@ def pourcentages_defauts(db: Session) -> dict[str, float]:
     }
 
 
-def _empreinte(modele: EtudeJsonV3) -> dict[str, Any]:
+def _empreinte(modele: EtudeJsonV4) -> dict[str, Any]:
     """Compteurs décrivant le contenu écrit, pour l'audit.
 
     Empreinte plutôt que contenu : le JSON d'étude porte des identifiants de contacts
@@ -333,7 +330,7 @@ class Simulation:
     calculés compris (MET-06), et les incohérences que la modification créerait.
     """
 
-    modele: EtudeJsonV3
+    modele: EtudeJsonV4
     constats: list[incoherences.Constat] = field(default_factory=list)
     #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas
     #: pu être établies, et la liste est vide sans que cela veuille dire « aucune ».
@@ -387,7 +384,7 @@ def _preparer_edition(
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
     _verifier_version_lue(ligne, updated_at_lu, etude_id=etude_id)
-    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=payload, source=SOURCE_ADMIN)
+    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=payload)
 
 
 async def _lire_pour_coherence(
@@ -536,7 +533,7 @@ async def editer(
     updated_at_lu: datetime | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Valide, recalcule, persiste et journalise une édition **confirmée** (ADM-05, MET-17).
 
     Séquence (`ARCHITECTURE.md` §2.1) : la permission est contrôlée par la garde du routeur et
@@ -579,7 +576,7 @@ def _ecrire_edition(
     updated_at_lu: datetime | None,
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Écriture d'une édition confirmée : payload, incohérences créées ou levées, audit.
 
     Synchrone — `editer` la passe par `run_in_threadpool`. Les incohérences rejoignent la
@@ -631,7 +628,6 @@ def _ecrire_edition(
         details={
             "numero": etude.numero,
             "creation": creation,
-            "source": SOURCE_ADMIN,
             "schema_version": SCHEMA_VERSION_COURANTE,
             "incoherences": natures,
             "coherence_verifiee": lecture is not None,
@@ -655,7 +651,7 @@ class Resynchronisation:
     """
 
     ligne: EtudeJson
-    modele: EtudeJsonV3
+    modele: EtudeJsonV4
 
 
 async def resynchroniser(
@@ -808,7 +804,7 @@ def _ecrire_resynchronisation(
     natures_levees: tuple[str, ...],
     principal: Principal,
     request: Any,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Écriture d'une resynchronisation vérifiée sans écart : incohérences levées, identité,
     JSON d'étude et audit. Synchrone — `resynchroniser` la passe par `run_in_threadpool`.
 
@@ -830,7 +826,7 @@ def _ecrire_resynchronisation(
         )
     )
 
-    ecriture = _preparer(etude=etude, ligne=ligne_actuelle, payload=payload, source=SOURCE_HUBSPOT)
+    ecriture = _preparer(etude=etude, ligne=ligne_actuelle, payload=payload, synchronisation=True)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne_actuelle, ecriture=ecriture)
     modele = ecriture.modele
 
@@ -910,9 +906,8 @@ def projeter_phasage(
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
     charge = payload_avec_phasage(ligne, blocs, phasage=phasage)
-    # `source` n'est lu que pour une ligne absente : une application conserve la fraîcheur
-    # HubSpot de la ligne (MET-08), elle n'a rien relu du CRM.
-    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+    # Une application conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
+    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=charge)
 
 
 def appliquer_phasage(
@@ -923,7 +918,7 @@ def appliquer_phasage(
     phasage: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Écrit les blocs de provenance phasage d'une analyse confirmée (PHA-06) et journalise.
 
     Synchrone : l'appelant l'a déjà fait précéder de la resynchronisation (MET-10) et du
@@ -993,7 +988,7 @@ def appliquer_retribution(
     inhabituels: Sequence[str] = (),
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Écrit les taux de rétribution confirmés (GEN-08) et journalise (NFR-04).
 
     Troisième et dernière voie d'écriture du JSON hors de l'admin (MET-17), avec la
@@ -1014,9 +1009,8 @@ def appliquer_retribution(
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
     charge = payload_avec_retribution(ligne, taux=taux)
-    # `source` n'est lu que pour une ligne absente : une confirmation conserve la fraîcheur
-    # HubSpot de la ligne (MET-08), elle n'a rien relu du CRM.
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+    # Une confirmation conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     audit.enregistrer_membre(
@@ -1051,7 +1045,7 @@ def appliquer_frais(
     saisies: Mapping[str, Any],
     principal: Principal,
     request: Any = None,
-) -> tuple[EtudeJson, EtudeJsonV3]:
+) -> tuple[EtudeJson, EtudeJsonV4]:
     """Fige les frais saisis dans la carte, en euros, et journalise la saisie (NFR-04).
 
     Écriture chirurgicale, comme la rétribution : `frais_saisis` reçoit les montants, et le
@@ -1067,8 +1061,8 @@ def appliquer_frais(
     charge = dict(ligne.payload) if ligne is not None else {}
     charge["frais_saisis"] = {**(charge.get("frais_saisis") or {}), **montants}
     charge["transaction"] = {**(charge.get("transaction") or {}), **montants}
-    # `source` n'est lu que pour une ligne absente : la saisie conserve la fraîcheur HubSpot.
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge, source=SOURCE_ADMIN)
+    # La saisie conserve la fraîcheur HubSpot de la ligne (MET-08).
+    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     audit.enregistrer_membre(

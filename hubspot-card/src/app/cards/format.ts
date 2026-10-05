@@ -1,7 +1,7 @@
 /**
  * Mise en forme des valeurs affichées par la carte.
  *
- * Aucun libellé ici : statuts, provenance et natures d'incohérence arrivent rédigés par le
+ * Aucun libellé ici : statuts et natures d'incohérence arrivent rédigés par le
  * serveur (`*_libelle`), qui tient la seule table de traduction des valeurs stockées en ASCII
  * (`backend/app/core/libelles.py`). Restent les dates et les montants, que seule la carte sait
  * formater dans la locale de l'utilisateur, et la couleur d'une étiquette, qui est une affaire

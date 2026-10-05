@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.errors import AppError, champ_refuse
-from app.schemas.etude_json import EtudeJsonV3
+from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.frais import FraisOut, LigneFraisOut, SaisieFraisIn
 from app.services import coherence_json, etudes_json, synchronisation_action
 
@@ -31,7 +31,7 @@ CHAMPS_SAISIE: Final[dict[str, str]] = {
 }
 
 
-def prix_sans_frais(modele: EtudeJsonV3) -> float | None:
+def prix_sans_frais(modele: EtudeJsonV4) -> float | None:
     """Prix de l'étude sans les frais : le total signé de la transaction, à défaut le prix des
     phases — la même base que le défaut (`coherence_json.transaction_hubspot`)."""
     if modele.transaction.total_signe_sans_frais is not None:
@@ -39,7 +39,7 @@ def prix_sans_frais(modele: EtudeJsonV3) -> float | None:
     return modele.totaux.prix_total if modele.phases else None
 
 
-def montants_saisis(modele: EtudeJsonV3, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:
+def montants_saisis(modele: EtudeJsonV4, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:
     """Montants en euros des frais saisis, par champ du bloc `transaction` — ou `422`.
 
     Refus : les pourcentages atteignent 100 % ensemble (le total n'a pas de solution), ou un
@@ -70,7 +70,7 @@ def montants_saisis(modele: EtudeJsonV3, saisies: Mapping[str, SaisieFraisIn]) -
 
 async def lire(
     db: Session, *, etude_id: int, principal: Principal, request: Any = None
-) -> EtudeJsonV3:
+) -> EtudeJsonV4:
     """Frais de l'étude après resynchronisation (MET-10) : le prix affiché est celui du CRM."""
     resynchronisation = await synchronisation_action.resynchroniser_avant(
         db,
@@ -89,7 +89,7 @@ async def fixer(
     saisies: Mapping[str, SaisieFraisIn],
     principal: Principal,
     request: Any = None,
-) -> EtudeJsonV3:
+) -> EtudeJsonV4:
     """Traduit les frais saisis en euros, les écrit dans le JSON d'étude et journalise (NFR-04).
 
     Refus : `502` / `409` de MET-10 ; `422` de `montants_saisis`. La resynchronisation qui
@@ -120,7 +120,7 @@ async def fixer(
     return ecrit
 
 
-def frais_out(db: Session, modele: EtudeJsonV3) -> FraisOut:
+def frais_out(db: Session, modele: EtudeJsonV4) -> FraisOut:
     """Frais servis à la carte : montants enregistrés, base du calcul et défauts.
 
     La part du prix total signé que représente chaque frais n'est pas servie : la carte la

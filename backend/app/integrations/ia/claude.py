@@ -116,6 +116,12 @@ _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 #: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
 
+#: Profondeur de réflexion demandée (`output_config.effort`) : `medium`, choix de Lino du
+#: 2026-10-06. Fixée plutôt que laissée au défaut du modèle, qui varie (`high` sur Opus 5) : un
+#: changement de modèle dans les paramètres ne change pas l'effort. Tout modèle proposé
+#: l'accepte : la liste ne garde que ceux à réflexion adaptative (`_modele_compatible`).
+EFFORT_ANALYSE: Final[str] = "medium"
+
 #: Délai de lecture de la liste des modèles : une réponse courte, attendue par un écran.
 _DELAI_CATALOGUE_SECONDES: Final[float] = 10.0
 
@@ -230,7 +236,8 @@ class FournisseurIAClaude:
                     # Réflexion adaptative : le modèle décide de la profondeur de son
                     # raisonnement. Un phasage mal structuré en a besoin.
                     thinking={"type": "adaptive"},
-                    output_config={"format": format_attendu},
+                    # Effort fixé, le même quel que soit le modèle (`EFFORT_ANALYSE`).
+                    output_config={"format": format_attendu, "effort": EFFORT_ANALYSE},
                 ) as flux,
             ):
                 reponse = await flux.get_final_message()

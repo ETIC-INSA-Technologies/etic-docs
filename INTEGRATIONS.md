@@ -685,6 +685,7 @@ Points repris de la documentation Anthropic et du SDK `anthropic` **1.11.0**, co
 | Document PDF | bloc `{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", …}}`, placé **avant** le texte qui l'accompagne |
 | Sortie structurée | `output_config={"format": {"type": "json_schema", "schema": …}}`, schéma dérivé du modèle Pydantic par `anthropic.transform_schema` |
 | Réflexion | `thinking={"type": "adaptive"}` — le modèle décide de la profondeur de son raisonnement |
+| Effort | `output_config.effort = "medium"`, fixé (`EFFORT_ANALYSE`) : le défaut du fournisseur varie selon le modèle (`high` sur Opus 5), un changement de modèle ne change pas l'effort |
 | Plafond de réponse | `max_tokens = 16 000`, réflexion comprise |
 | Consommation | `usage.input_tokens` / `usage.output_tokens` / `usage.cache_read_input_tokens` |
 | Erreurs | exceptions typées du SDK (`APITimeoutError`, `AuthenticationError`, `NotFoundError`, `APIStatusError`…) |

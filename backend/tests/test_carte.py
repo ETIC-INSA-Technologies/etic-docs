@@ -270,8 +270,8 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     transaction_hubspot,
     contacts_hubspot,
 ) -> None:
-    """HUB-04 : la carte affiche la fraîcheur du JSON (MET-08), date **et** provenance, et
-    les intervenants (HUB-03) — rien d'autre du payload."""
+    """HUB-04 : la carte affiche la fraîcheur du JSON (MET-08) — aucune pour un JSON jamais
+    synchronisé — et les intervenants (HUB-03) — rien d'autre du payload."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
     contacts_hubspot((("C-7", ("intervenant",), {}),))
@@ -294,9 +294,8 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     )
 
     charge = reponse.json()
-    assert set(charge["fraicheur"]) == {"sync_at", "sync_source_libelle"}
-    assert charge["fraicheur"]["sync_at"]
-    assert charge["fraicheur"]["sync_source_libelle"] == "Saisie dans l'admin"
+    # JSON écrit par l'admin, jamais synchronisé : la carte affiche « Jamais synchronisée ».
+    assert charge["fraicheur"] is None
     assert charge["intervenants"] == [
         {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": None, "documents": []}
     ]
@@ -348,7 +347,6 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
                 },
             },
             schema_version=1,
-            sync_source="hubspot",
             sync_at=datetime.now(UTC),
         )
     )
@@ -363,7 +361,7 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
     assert charge["intervenants"] == [
         {"hubspot_contact_id": "C-1", "nom": None, "nb_jeh": None, "documents": []}
     ]
-    assert charge["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert set(charge["fraicheur"]) == {"sync_at"}
     assert charge["documents"]["total"] == 1
     assert [i["nature_libelle"] for i in charge["incoherences"]] == ["Transaction renommée"]
 

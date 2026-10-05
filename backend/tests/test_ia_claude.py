@@ -309,6 +309,7 @@ async def test_pha02_le_schema_attendu_est_impose_au_fournisseur(
 
     await fournisseur.analyser(_demande())
 
+    assert claude_simule.corps["output_config"]["effort"] == "medium"
     format_demande = claude_simule.corps["output_config"]["format"]
     assert format_demande["type"] == "json_schema"
     schema = format_demande["schema"]

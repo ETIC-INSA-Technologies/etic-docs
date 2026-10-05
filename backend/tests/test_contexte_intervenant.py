@@ -104,7 +104,7 @@ def _payload() -> dict[str, Any]:
             ],
             "clients": [{"hubspot_contact_id": "C-1"}],
         },
-        "sync": {"synchronise_le": "2026-08-14T10:00:00Z", "source": "hubspot"},
+        "sync": {"synchronise_le": "2026-08-14T10:00:00Z"},
     }
 
 
@@ -117,7 +117,6 @@ def contexte(db: Session, make_etude) -> ContexteEtude:
             etude_id=etude.id,
             payload=_payload(),
             schema_version=SCHEMA_VERSION_COURANTE,
-            sync_source="hubspot",
             sync_at=datetime(2026, 8, 14, 10, 0, tzinfo=UTC),
         )
     )

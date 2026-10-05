@@ -172,13 +172,12 @@ JSON d'étude (§5.4 du cahier) : source de vérité de suivi, une ligne par ét
 | `id` | `bigint` | PK, identity | |
 | `etude_id` | `bigint` | `NOT NULL`, `UNIQUE`, FK → `etudes(id)` `ON DELETE CASCADE` | Relation 1 ↔ 1 |
 | `payload` | `jsonb` | `NOT NULL`, `CHECK (jsonb_typeof(payload) = 'object')` | JSON d'étude complet, conforme au schéma Pydantic versionné |
-| `schema_version` | `int` | `NOT NULL` | **Dénormalisé** depuis `payload.schema_version`, maintenu par l'application : chaque payload est relu avec le schéma de sa version (MET-07). Version courante : **3** (`0017`) — c'est la seule relisible, une ligne restée en `1` ou `2` est refusée explicitement. Sans index (supprimé par `0007`) : aucune requête ne filtre dessus |
-| `sync_source` | `text` | `NOT NULL`, `CHECK (sync_source IN ('hubspot','admin'))` | Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le JSON n'a été écrit que par une édition. Une édition conserve la valeur en place |
-| `sync_at` | `timestamptz` | `NOT NULL` | Horodatage de la **dernière synchronisation HubSpot** (MET-08), recopié dans `payload.sync.synchronise_le` — pas de la dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute synchronisation porte l'heure de cette création. La date de dernière écriture est `updated_at` |
+| `schema_version` | `int` | `NOT NULL` | **Dénormalisé** depuis `payload.schema_version`, maintenu par l'application : chaque payload est relu avec le schéma de sa version (MET-07). Version courante : **4** (`0020`) — c'est la seule relisible, une ligne restée en `1`, `2` ou `3` est refusée explicitement. Sans index (supprimé par `0007`) : aucune requête ne filtre dessus |
+| `sync_at` | `timestamptz` | nullable | Horodatage de la **dernière synchronisation HubSpot** (MET-08), recopié dans `payload.sync.synchronise_le` — pas de la dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données HubSpot qu'elle n'a pas relues. **Nul tant qu'aucune synchronisation n'a eu lieu** (bloc `sync` absent du payload) : un tel JSON est tenu pour périmé. La date de dernière écriture est `updated_at` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Date de la dernière écriture, quelle qu'en soit la voie. **Jeton de version** de l'édition (ADM-05) : `PUT /etudes/{id}/json` porte le `updated_at` lu (`updated_at_lu`) et répond `409 json_modifie_entre_temps` s'il diffère, contrôle refait sous `FOR UPDATE` |
 
-**Validation** : la base ne garantit que la forme minimale (`jsonb` objet, non nul). La validation normative — schéma Pydantic versionné, rejet des écritures invalides, recalcul des champs calculés — est **applicative** (DATA-01, MET-06, MET-07) ; aucune écriture ne doit contourner l'API. `schema_version`, `sync_source` et `sync_at` reflètent les métadonnées portées par le `payload` : l'application les maintient cohérentes à chaque écriture.
+**Validation** : la base ne garantit que la forme minimale (`jsonb` objet, non nul). La validation normative — schéma Pydantic versionné, rejet des écritures invalides, recalcul des champs calculés — est **applicative** (DATA-01, MET-06, MET-07) ; aucune écriture ne doit contourner l'API. `schema_version` et `sync_at` reflètent les métadonnées portées par le `payload` : l'application les maintient cohérentes à chaque écriture.
 
 ### 4.3 `types_document`
 
@@ -518,7 +517,7 @@ Le seed est porté par des **migrations de données Alembic** (rejouables en env
 - Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration.
 - Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`. Procédure normative : docstring de `backend/app/schemas/etude_json/__init__.py`. Le critère est unique — *tout payload déjà écrit dans la version N reste lisible par le module N* :
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place : les payloads antérieurs se relisent avec la valeur par défaut, sans migration de données. Ce fut le cas du bloc `transaction`, ajouté à la v1 publiée, et du bloc `frais_saisis`, ajouté à la v2 ;
-  - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`). Ce fut le cas de la v3 (`0017`) : `etude.type_contrat` et `etude.titre`, ajoutés en optionnels à la v1, rendus requis, et `sync.updated_at` renommé `sync.synchronise_le` ;
+  - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`). Ce fut le cas de la v3 (`0017`) : `etude.type_contrat` et `etude.titre`, ajoutés en optionnels à la v1, rendus requis, et `sync.updated_at` renommé `sync.synchronise_le` ; puis de la v4 (`0020`) : bloc `sync` facultatif, absent avant toute synchronisation, et `sync.source` retiré ;
   - la **dernière migration de version est jouée sur des données** par le job 5 de la CI et `scripts/tester-migration.sh` : payloads semés dans la version précédente juste avant elle, relus par le schéma courant après `upgrade head`, retrouvés à l'identique après `downgrade`. Une nouvelle version reporte ce semis (`REVISION_AVANT_JSON`, `VERSION_JSON_PRECEDENTE` et `ETUDES_SEMEES` dans `.github/scripts/migrations_postgres.py`) ; `test_le_semis_du_json_suit_la_derniere_version` le rappelle ;
   - **une seule version est relisible à la fois** : celle du paquet. Une version remplacée est convertie **une fois** par sa migration, puis plus aucun code ne la lit (règle du dépôt : pas de code de compatibilité). Conséquence de déploiement : tant que la migration n'a pas tourné, une ligne restée dans l'ancienne version est refusée à la lecture par un `json_schema_invalid` explicite (« version de schéma inconnue »). La migration est un **prérequis de mise en service**, pas une opération de fond différable ;
   - la **fonction de conversion vit dans la migration**, pas dans le paquet : elle est un instantané, comme les tables décrites dans les migrations. La placer dans le module de schéma la ferait disparaître au passage de version suivant, et `alembic upgrade head` échouerait alors à l'import sur une base neuve. Elle est pure — aucun accès base, aucun import de `app.*` — et testée à ce titre (`tests/test_etude_json_migration.py`, qui charge le module de migration par son chemin et revalide sa sortie avec le schéma courant) ;
@@ -600,7 +599,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 | Décision (sections du cahier) | Effet sur le schéma (sections de ce document) |
 |---|---|
 | §15.3 — statut choisi obligatoirement à l'import (ADM-02, §8.2) | **Faite** (`0009`) : aucune valeur ajoutée au `CHECK` de `documents.statut` ; paramètre `documents.statut_import_defaut` retiré (§4.8) |
-| §15.5 — JSON d'étude sans saisie, une provenance par bloc (§5.4) | **Faite** (`0010`) : `payload` unique inchangé, schéma JSON en **version 2** (voir ci-dessous), puis **version 3** (`0017`, retrait de la compatibilité v1) |
+| §15.5 — JSON d'étude sans saisie, une provenance par bloc (§5.4) | **Faite** (`0010`) : `payload` unique inchangé, schéma JSON en **version 2** (voir ci-dessous), puis **version 3** (`0017`, retrait de la compatibilité v1) et **version 4** (`0020`, bloc `sync` facultatif) |
 | §15.7 — pas de resynchronisation périodique (§5.4.4, MET-10) | Aucun |
 | §15.8 (amendée le 2026-09-23) — **montants** par défaut de frais de gestion et d'éco-participation dans les paramètres (ADM-04, §5.4.4) | **Faite**, sans migration : nouvelles clés validées de `parametres` (§4.8). Le JSON d'étude ne porte plus de bloc `taux` : les montants vivent dans `transaction` (v2, `0010`) |
 | §15.9 — conservation illimitée, sans archivage (§9.4) | Aucun statut d'archivage sur `etudes` |
@@ -612,7 +611,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 - ~~`types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05)~~ **fait** (`0011`, §4.3 et §7) ;
 - ~~`balises` : **source** et **format** de chaque balise (GEN-02, ADM-03)~~ **fait** (`0014`, §4.4) ;
 - ~~`parametres` : valeur **chiffrée au repos** pour un secret d'intégration — clé API Claude (NFR-02, ADM-04)~~ **faite**, sans migration : la clé `ia.cle_api` range son chiffré dans la valeur JSON existante (§4.8) ;
-- ~~JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, total signé sans frais de la transaction, bloc Phasage, retrait du bloc `taux` ; les `payload` v1 migrés une fois, selon la procédure de §8~~ **faite** (`0010`) ; la même migration élargit le `CHECK` de `incoherences.nature` (§4.9). JSON d'étude **v3** (`0017`) : identité complète requise, horodatage de synchronisation renommé.
+- ~~JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, total signé sans frais de la transaction, bloc Phasage, retrait du bloc `taux` ; les `payload` v1 migrés une fois, selon la procédure de §8~~ **faite** (`0010`) ; la même migration élargit le `CHECK` de `incoherences.nature` (§4.9). JSON d'étude **v3** (`0017`) : identité complète requise, horodatage de synchronisation renommé. JSON d'étude **v4** (`0020`) : bloc `sync` absent avant toute synchronisation, sans `source` ; colonne `sync_source` supprimée, `sync_at` nullable.
 
 **Lot 3** (hors périmètre Lot 2 — contrainte d'extensibilité, cahier §3.4 et §6.4) : suivi des demandes de signature derrière l'abstraction « fournisseur de signature » (INT-06) et automatisation des statuts (DATA-03). Ces évolutions s'ajouteront par migrations, sans remise en cause des tables existantes.
 
@@ -708,10 +707,18 @@ lignes semées (§8). Historique condensé : lignes ramenées à 100 colonnes.
 `tresorerie`, code `PT`), dont le refus d'un template devient inconditionnel (§4.3, §8).
 `downgrade` sans restauration : aucune génération ne se servait de ces templates.
 
-**2026-10-05 — `0019` (tête).** Analyse du phasage complétée hors du PDF (cahier §5.6, amendement
+**2026-10-05 — `0019`.** Analyse du phasage complétée hors du PDF (cahier §5.6, amendement
 du 2026-10-05). `analyses_phasage.rapprochement` — les noms lus dans le PDF — remplacé par
 `complement` et `repartition` (§4.14) ; résultats conservés mis au nouveau schéma d'extraction
 (intervenants retirés, semaines à `null`) ; analyses ouvertes déjà jugées passées `en_attente`,
 à revérifier. Plus aucun nom de personne en base (§10). Le JSON d'étude reste en v3 : les semaines
 d'une phase y sont un ajout optionnel (§8). `downgrade` avec perte, documentée dans la migration :
 les noms ne reviennent pas, les semaines sont retirées des résultats et des payloads.
+
+**2026-10-06 — `0020` (tête).** **JSON d'étude v4** (MET-08, cahier §5.4.1 amendé le
+2026-10-06) : le bloc `sync` est **absent tant qu'aucune synchronisation HubSpot n'a eu lieu** et
+ne porte plus que `synchronise_le` (`source` retiré : seule une lecture de HubSpot pose le bloc).
+Payloads v3 convertis une fois : `source` retiré, bloc `source = "admin"` (fausse date de
+synchronisation, celle de la création) retiré en entier avec `sync_at`. §4.2 : `CHECK
+ck_etudes_json_sync_source` et `sync_source` supprimés, `sync_at` nullable. `downgrade` : un JSON
+sans bloc reprend `source = "admin"` daté de `created_at` ; sans perte pour un JSON synchronisé.

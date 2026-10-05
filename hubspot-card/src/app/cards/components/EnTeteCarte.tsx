@@ -2,8 +2,7 @@
  * En-tête de la carte : identité de l'étude, fraîcheur et actions globales.
  *
  * - **HUB-04** « Rafraîchir la synchro » : déclenche la resynchronisation du JSON d'étude
- *   (MET-09) et affiche la fraîcheur — date **et** provenance de la dernière synchronisation
- *   (MET-08).
+ *   (MET-09) et affiche la fraîcheur — date de la dernière synchronisation HubSpot (MET-08).
  * - **HUB-05** « Ouvrir l'admin » : lien profond vers la vue de l'étude, **servi par l'API**
  *   (`lien_admin`, construit depuis `ADMIN_BASE_URL`) : la carte ne connaît pas le domaine de
  *   l'admin, qui diffère entre dev, recette et production.
@@ -22,7 +21,7 @@ import { formaterHorodatage } from '../format.ts';
 
 interface ProprietesEnTeteCarte {
   etude: EtudeCarte;
-  /** `null` : l'étude n'a pas encore de JSON d'étude. */
+  /** `null` : l'étude n'a jamais été synchronisée. */
   fraicheur: Fraicheur | null;
   /** Lien profond servi par l'API aux seuls comptes `manage` ; `null` : pas de lien. */
   lienAdmin: string | null;
@@ -43,12 +42,11 @@ export function EnTeteCarte({
     <Flex direction="column" gap="extra-small">
       <Text format={{ fontWeight: 'demibold' }}>Étude {etude.numero}</Text>
 
-      {/* Fraîcheur (MET-08) : date ET provenance, exigées par HUB-04. */}
+      {/* Fraîcheur (MET-08) : date de la dernière synchronisation HubSpot (HUB-04). */}
       <Text variant="microcopy">
-        Dernière synchronisation :{' '}
         {fraicheur
-          ? `${formaterHorodatage(fraicheur.sync_at)} — ${fraicheur.sync_source_libelle}`
-          : 'jamais synchronisé'}
+          ? `Dernière synchronisation : ${formaterHorodatage(fraicheur.sync_at)}`
+          : 'Jamais synchronisée'}
       </Text>
 
       {peutEcrire || lienAdmin ? (

@@ -77,12 +77,16 @@ function Fraicheur({ json }: { json: EtudeJson }) {
     <Card>
       <CardHeader titre="Synchronisation" />
       {/* MET-08 — le verdict « périmée » est calculé par le serveur (seuil
-          configurable) plutôt que redeviné ici. La provenance de la dernière
-          synchronisation n'est pas affichée (ADM-05, interface sobre). */}
+          configurable) plutôt que redeviné ici. */}
       <dl className="grid grid-cols-2 gap-4 px-4 py-4">
         <div className="col-span-2">
-          <Donnee libelle="Dernière synchronisation" indice={depuis(json.fraicheur.sync_at)}>
-            {formaterDateHeure(json.fraicheur.sync_at)}
+          <Donnee
+            libelle="Dernière synchronisation"
+            indice={json.fraicheur.sync_at ? depuis(json.fraicheur.sync_at) : undefined}
+          >
+            {json.fraicheur.sync_at
+              ? formaterDateHeure(json.fraicheur.sync_at)
+              : "Jamais synchronisée"}
           </Donnee>
         </div>
         <Donnee libelle="État">

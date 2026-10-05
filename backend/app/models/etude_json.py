@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.constants import SYNC_SOURCES
-from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk, check_in
+from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk
 
 if TYPE_CHECKING:
     from app.models.etude import Etude
@@ -31,7 +30,6 @@ class EtudeJson(TimestampMixin, Base):
         sa.CheckConstraint("jsonb_typeof(payload) = 'object'", name="payload_objet").ddl_if(
             dialect="postgresql"
         ),
-        sa.CheckConstraint(check_in("sync_source", SYNC_SOURCES), name="sync_source"),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -51,15 +49,11 @@ class EtudeJson(TimestampMixin, Base):
     #: requête ne filtre dessus, et il coûterait à chaque réécriture de la table (`0007`).
     schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
-    #: Provenance de la dernière synchronisation (MET-08) : `hubspot`, ou `admin` tant que le
-    #: JSON n'a été écrit que par une édition. Une édition conserve la valeur en place.
-    sync_source: Mapped[str] = mapped_column(sa.Text, nullable=False)
-
-    #: Horodatage de la dernière synchronisation HubSpot (MET-08) — **pas** de la
-    #: dernière écriture : une édition le conserve, sans quoi elle rajeunirait des données
-    #: HubSpot qu'elle n'a pas relues. Seule exception, un JSON créé par une édition avant toute
-    #: synchronisation : il porte l'heure de cette création (`sync_source = 'admin'`).
-    sync_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+    #: Horodatage de la dernière synchronisation HubSpot (MET-08), recopié de
+    #: `payload.sync.synchronise_le` — **pas** de la dernière écriture : une édition le conserve,
+    #: sans quoi elle rajeunirait des données HubSpot qu'elle n'a pas relues. Nul tant qu'aucune
+    #: synchronisation n'a eu lieu (bloc `sync` absent).
+    sync_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
     etude: Mapped[Etude] = relationship("Etude", back_populates="json_etude")
 

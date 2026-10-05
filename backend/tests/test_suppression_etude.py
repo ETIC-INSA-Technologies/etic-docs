@@ -43,7 +43,6 @@ def _avec_json_et_incoherence(db: Session, etude: Etude) -> None:
                 etude_id=etude.id,
                 payload={},
                 schema_version=1,
-                sync_source="admin",
                 sync_at=datetime(2026, 9, 1, tzinfo=UTC),
             ),
             Incoherence(

@@ -73,7 +73,7 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
     etude = _creer(client, entetes_manage, "DEAL-1").json()
     json_etude = client.get(f"{RACINE}/{etude['id']}/json", headers=entetes_manage).json()
 
-    assert json_etude["fraicheur"]["sync_source"] == "hubspot"
+    assert json_etude["fraicheur"]["sync_at"] is not None
     assert json_etude["payload"]["etude"] == {
         "numero": "3732",
         "hubspot_deal_id": "DEAL-1",
@@ -374,7 +374,7 @@ def test_creation_depuis_l_etat_vide_de_la_carte(
     assert [etude.numero for etude in _etudes(db)] == ["3732"]
     contexte = reponse.json()
     assert contexte["etude"] == {"numero": "3732"}
-    assert contexte["fraicheur"]["sync_source_libelle"] == "HubSpot"
+    assert set(contexte["fraicheur"]) == {"sync_at"}
     assert (contexte["incoherences"], contexte["correction"]) == ([], None)
     assert contexte["documents"] == {
         "commerciaux": [],

@@ -3,7 +3,7 @@
 Point d'entrée unique du schéma d'étude. Le reste du code ne doit connaître que trois
 symboles : `SCHEMA_VERSION_COURANTE`, `valider_payload()` et `payload_normalise()`.
 
-`v3` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
+`v4` est le schéma **normatif** ; l'exemple JSON du cahier §5.4.1 est illustratif.
 
 ------------------------------------------------------------------------------------------
 Procédure de migration de version de schéma (exigée par MET-07)
@@ -30,7 +30,8 @@ unique : *tout payload déjà écrit dans la version N doit rester lisible par l
 - **Changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type
   ou d'une contrainte (motif, borne, `Literal` réduit), changement de sens d'un champ — :
   **nouvelle version N+1**, selon la procédure ci-dessous (la v3 rend requis deux champs et en
-  renomme un). Garde-fou : `test_met07_les_champs_requis_de_la_version_publiee_sont_figes`.
+  renomme un ; la v4 rend facultatif le bloc `sync` et en retire `source`). Garde-fou :
+  `test_met07_les_champs_requis_de_la_version_publiee_sont_figes`.
 - ⚠️ **Retour arrière du code non supporté après un ajout.** `extra="forbid"` rejette toute clé
   inconnue : un code antérieur à l'ajout ne relirait plus les payloads réécrits depuis — il y
   trouverait la nouvelle clé et répondrait `json_schema_invalid`. Revenir à une version de code
@@ -68,12 +69,12 @@ from typing import Any, Final
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
-from app.schemas.etude_json.v3 import (
+from app.schemas.etude_json.v4 import (
     SCHEMA_VERSION,
     DateISO,
     Dates,
     ElementClient,
-    EtudeJsonV3,
+    EtudeJsonV4,
     EtudeRef,
     FraisSaisis,
     Intervenant,
@@ -85,7 +86,6 @@ from app.schemas.etude_json.v3 import (
     Phasage,
     Phase,
     SyncMeta,
-    SyncSource,
     Synthese,
     Totaux,
     Transaction,
@@ -96,10 +96,10 @@ from app.schemas.etude_json.v3 import (
 #: relisible, déclarée une fois, dans son module.
 SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
-#: Versions **relisibles** — la courante, et elle seule. Les payloads des versions 1 et 2 ont
-#: été convertis une fois par les migrations `0010` et `0017` (§5.4.3) ; une ligne qui y serait
-#: restée est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
-SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV3}
+#: Versions **relisibles** — la courante, et elle seule. Les payloads des versions 1 à 3 ont
+#: été convertis une fois par les migrations `0010`, `0017` et `0020` (§5.4.3) ; une ligne qui
+#: y serait restée est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
+SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV4}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste
 #: n'aide plus personne et alourdit la réponse.
@@ -132,7 +132,7 @@ def _assainir_erreurs(exc: ValidationError) -> list[dict[str, str]]:
     return details
 
 
-def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV3:
+def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV4:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
@@ -172,14 +172,16 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     return valide  # type: ignore[return-value]
 
 
-def payload_normalise(modele: EtudeJsonV3) -> dict[str, Any]:
+def payload_normalise(modele: EtudeJsonV4) -> dict[str, Any]:
     """Forme JSON persistable : dates en `AAAA-MM-JJ`, horodatages ISO 8601.
 
     `mode="json"` n'est pas cosmétique : c'est lui qui garantit que les dates arrivent en
     base sous la forme de chaînes ISO exploitables par les index d'expression de
     `DATABASE.md` §5.
+
+    Un bloc `sync` nul est **omis** : jamais synchronisé, le JSON n'en porte pas (MET-08).
     """
-    return modele.model_dump(mode="json")
+    return modele.model_dump(mode="json", exclude={"sync"} if modele.sync is None else None)
 
 
 __all__ = [
@@ -188,7 +190,7 @@ __all__ = [
     "DateISO",
     "Dates",
     "ElementClient",
-    "EtudeJsonV3",
+    "EtudeJsonV4",
     "EtudeRef",
     "FraisSaisis",
     "Intervenant",
@@ -200,7 +202,6 @@ __all__ = [
     "Phasage",
     "Phase",
     "SyncMeta",
-    "SyncSource",
     "Synthese",
     "Totaux",
     "Transaction",

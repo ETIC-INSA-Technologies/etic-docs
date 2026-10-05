@@ -215,11 +215,11 @@ def _intervenants_out(
     ]
 
 
-def _fraicheur_out(ligne: EtudeJson) -> FraicheurCarteOut:
-    return FraicheurCarteOut(
-        sync_at=en_utc(ligne.sync_at),
-        sync_source_libelle=libelles.libelle(libelles.SOURCES_SYNCHRONISATION, ligne.sync_source),
-    )
+def _fraicheur_out(ligne: EtudeJson | None) -> FraicheurCarteOut | None:
+    """Fraîcheur affichée par l'en-tête ; `None` sans JSON ou sans synchronisation."""
+    if ligne is None or ligne.sync_at is None:
+        return None
+    return FraicheurCarteOut(sync_at=en_utc(ligne.sync_at))
 
 
 def _document_out(document: Document) -> DocumentCarteOut:
@@ -327,7 +327,7 @@ def _contexte_out(
     if etude is not None:
         ligne = etudes_json.chercher(db, etude.id)
         payload = None if ligne is None else ligne.payload
-        fraicheur = None if ligne is None else _fraicheur_out(ligne)
+        fraicheur = _fraicheur_out(ligne)
         lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
         par_famille = _par_famille(lignes)
         intervenants = _intervenants_out(payload, par_famille[FAMILLE_INTERVENANT])

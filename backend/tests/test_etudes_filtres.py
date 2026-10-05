@@ -52,7 +52,7 @@ def _ecrire_json(
                 "clients": [{"hubspot_contact_id": "CLIENT-1"}],
             },
         },
-        source=etudes_json.SOURCE_HUBSPOT,
+        synchronisation=True,
     )
     db.commit()
 
@@ -319,7 +319,6 @@ def test_intervenants_agreges_par_la_base_une_etude_comptee_une_fois(
                 etude_id=etude.id,
                 payload={"personnes": {"intervenants": intervenants}},
                 schema_version=1,
-                sync_source="admin",
                 sync_at=datetime(2026, 9, 1, tzinfo=UTC),
             )
         )

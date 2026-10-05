@@ -10,5 +10,6 @@
       "Bash(git worktree remove:*)",
       "Bash(git branch -D:*)"
     ]
-  }
+  },
+  "deniedMcpServers": [{ "serverName": "claude.ai Canva" }, { "serverName": "claude.ai Webflow" }]
 }

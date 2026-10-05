@@ -108,7 +108,7 @@ def _payload(**remplacements: object) -> dict[str, object]:
             "intervenants": [{"hubspot_contact_id": INTERVENANT, "taux_retribution": 0.55}],
             "clients": [{"hubspot_contact_id": "C-1"}],
         },
-        "sync": {"synchronise_le": "2026-08-14T10:00:00Z", "source": "hubspot"},
+        "sync": {"synchronise_le": "2026-08-14T10:00:00Z"},
     }
     base.update(remplacements)
     return base
@@ -145,7 +145,6 @@ def contexte(
             payload=valide,
             fraicheur=FraicheurOut(
                 sync_at=maintenant,
-                sync_source="hubspot",
                 age_secondes=0.0,
                 perimee=False,
                 seuil_secondes=86400.0,

@@ -71,12 +71,11 @@ export interface EnveloppeErreur {
 }
 
 /**
- * Fraicheur du JSON d'etude (`FraicheurCarteOut`, MET-08), affichee par HUB-04 : date **et**
- * provenance, celle-ci deja redigee par le serveur (« HubSpot », « Saisie dans l'admin »).
+ * Fraicheur du JSON d'etude (`FraicheurCarteOut`, MET-08), affichee par HUB-04 : la date de la
+ * derniere synchronisation HubSpot.
  */
 export interface Fraicheur {
   sync_at: string;
-  sync_source_libelle: string;
 }
 
 /** Etude rattachee a la transaction (`EtudeCarteOut`). */
@@ -150,7 +149,7 @@ export interface ContexteCarte {
   etude: EtudeCarte | null;
   /**
    * Fraicheur du JSON d'etude (MET-08), affichee par l'en-tete (HUB-04). `null` : l'etude n'a
-   * pas encore de JSON, ou il n'y a pas d'etude — la carte affiche « jamais synchronise ».
+   * jamais ete synchronisee, ou il n'y a pas d'etude — la carte affiche « Jamais synchronisee ».
    */
   fraicheur: Fraicheur | null;
   /**

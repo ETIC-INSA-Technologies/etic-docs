@@ -247,8 +247,5 @@ ORIGINES_DONNEE: Final[tuple[str, ...]] = (
 # module de mapping unique `services/roles_hubspot.py` (DATABASE.md §2).
 ROLES_METIER: Final[tuple[str, ...]] = ("client", "intervenant", "signataire", "payeur")
 
-# Provenance de la derniere ecriture du JSON d'etude (MET-08).
-SYNC_SOURCES: Final[tuple[str, ...]] = ("hubspot", "admin")
-
 # Nature de l'acteur d'un evenement d'audit (NFR-04).
 ACTEUR_TYPES: Final[tuple[str, ...]] = ("membre", "systeme")

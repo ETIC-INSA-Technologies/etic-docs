@@ -102,14 +102,6 @@ ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Provenance de la dernière écriture du JSON d'étude.
-SOURCES_SYNCHRONISATION: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "hubspot": "HubSpot",
-        "admin": "Saisie dans l'admin",
-    }
-)
-
 #: Natures d'incohérence entre une étude et sa transaction : titre du bandeau de la carte,
 #: colonne « Nature » de l'admin.
 NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(

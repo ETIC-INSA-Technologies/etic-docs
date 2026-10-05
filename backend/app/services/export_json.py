@@ -28,9 +28,10 @@ from app.schemas.etude_json import SCHEMA_VERSION_COURANTE, payload_normalise, v
 from app.schemas.export import ExportEtudeIgnoree, ExportEtudeJson, ExportEtudesJson
 
 #: Identifiant du format d'enveloppe. Stable : un consommateur peut refuser ce qu'il ne sait
-#: pas lire au lieu de l'interpréter de travers.
+#: pas lire au lieu de l'interpréter de travers. Version 2 (JSON d'étude v4) : `sync_source`
+#: retiré de chaque étude, `sync_at` nul pour un JSON jamais synchronisé.
 FORMAT_EXPORT: Final[str] = "eticdocs.etudes_json"
-FORMAT_EXPORT_VERSION: Final[int] = 1
+FORMAT_EXPORT_VERSION: Final[int] = 2
 
 #: Borne dure du nombre d'études par appel. L'export est un endpoint HTTP synchrone : sans
 #: borne, une base de plusieurs milliers d'études produirait une réponse que ni le serveur
@@ -81,7 +82,6 @@ def exporter(db: Session, *, limit: int = LIMITE_MAX, offset: int = 0) -> Export
                 numero=etude.numero,
                 hubspot_deal_id=etude.hubspot_deal_id,
                 schema_version=ligne.schema_version,
-                sync_source=ligne.sync_source,  # type: ignore[arg-type]
                 sync_at=ligne.sync_at,
                 payload=payload_normalise(modele),
             )

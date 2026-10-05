@@ -48,6 +48,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -65,13 +66,13 @@ ROLE_PROPRIETAIRE = "eticdocs_owner"
 ROLE_APPLICATIF = "eticdocs_app"
 
 #: Contraintes posées par `0001_initial` : nom → type attendu dans `pg_constraint.contype`.
+#: `ck_etudes_json_sync_source`, supprimée par `0020`, est dans `CONTRAINTES_SUPPRIMEES`.
 CONTRAINTES_0001: dict[str, str] = {
     # CHECK
     "ck_etudes_numero_format": "c",  # élargie aux bons de commande par 0003, même nom
     "ck_types_document_famille": "c",
     "ck_types_document_role_destinataire": "c",
     "ck_etudes_json_payload_objet": "c",
-    "ck_etudes_json_sync_source": "c",
     "ck_documents_statut": "c",
     "ck_liaisons_compte_methode": "c",
     "ck_evenements_audit_acteur_type": "c",
@@ -171,25 +172,36 @@ COLONNES_NOT_NULL_0007: tuple[tuple[str, str], ...] = (
     ("sessions_admin", "jeton_rafraichissement_chiffre"),
 )
 
-#: Colonnes supprimées par `0007` : `(table, colonne)`.
-COLONNES_SUPPRIMEES_0007: tuple[tuple[str, str], ...] = (
+#: Colonnes supprimées par une migration ultérieure (`0007`, `0020`) : `(table, colonne)`.
+COLONNES_SUPPRIMEES: tuple[tuple[str, str], ...] = (
     ("liaisons_compte", "derniere_utilisation_at"),
+    ("etudes_json", "sync_source"),
 )
+
+#: Colonnes que `0020` rend nullables : `(table, colonne)`.
+COLONNES_NULLABLES_0020: tuple[tuple[str, str], ...] = (("etudes_json", "sync_at"),)
+
+#: Contraintes supprimées par une migration ultérieure : leur retour serait une régression.
+CONTRAINTES_SUPPRIMEES: tuple[str, ...] = ("ck_etudes_json_sync_source",)
 
 # --- JSON d'étude : la dernière migration de version, jouée sur des données ------------------
 #
 # À reporter à chaque nouvelle version du JSON d'étude (MET-07, `DATABASE.md` §8) : révision
 # qui précède sa migration, version qu'elle convertit, payloads semés dans cette version.
 
-#: Révision qui précède la migration de la version courante du JSON d'étude (`0017`).
-REVISION_AVANT_JSON = "0016"
+#: Révision qui précède la migration de la version courante du JSON d'étude (`0020`).
+REVISION_AVANT_JSON = "0019"
 #: Version que cette migration convertit.
-VERSION_JSON_PRECEDENTE = 2
-_SYNC_V2 = {"updated_at": "2026-09-30T08:00:00+00:00", "source": "hubspot"}
+VERSION_JSON_PRECEDENTE = 3
+#: Date de synchronisation des payloads semés, et `created_at` de leur ligne : un bloc
+#: `source = "admin"` portait la date de création, que le `downgrade` de `0020` rétablit.
+_SEMES_LE = "2026-09-30T08:00:00+00:00"
+_SYNC_V3 = {"synchronise_le": _SEMES_LE, "source": "hubspot"}
 
 #: Études semées en `REVISION_AVANT_JSON` : `(numero, type_contrat, titre, cadre, payload)`.
-#: Les formes que la production peut porter : une ligne v1 initiale passée par `0010` (ni type
-#: ni titre), une convention cadre sans titre, un bon de commande au titre périmé dans le JSON.
+#: Les formes que la production peut porter : un JSON synchronisé, une convention cadre sans
+#: titre créée par l'admin avant toute synchronisation (`source = "admin"`, bloc retiré par
+#: `0020`), un bon de commande aux frais fixés depuis la carte.
 ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]], ...] = (
     (
         "9001",
@@ -198,10 +210,15 @@ ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]],
         None,
         {
             "schema_version": VERSION_JSON_PRECEDENTE,
-            "etude": {"numero": "9001", "hubspot_deal_id": "CI-9001"},
+            "etude": {
+                "numero": "9001",
+                "hubspot_deal_id": "CI-9001",
+                "type_contrat": "CE",
+                "titre": "Refonte",
+            },
             "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 2, "prix_jeh": 400.0}],
             "phasage": {"analyse_id": None, "applique_le": None, "fichier": None},
-            "sync": _SYNC_V2,
+            "sync": _SYNC_V3,
         },
     ),
     (
@@ -211,8 +228,13 @@ ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]],
         None,
         {
             "schema_version": VERSION_JSON_PRECEDENTE,
-            "etude": {"numero": "9002", "hubspot_deal_id": "CI-9002", "type_contrat": "CC"},
-            "sync": {**_SYNC_V2, "source": "admin"},
+            "etude": {
+                "numero": "9002",
+                "hubspot_deal_id": "CI-9002",
+                "type_contrat": "CC",
+                "titre": None,
+            },
+            "sync": {**_SYNC_V3, "source": "admin"},
         },
     ),
     (
@@ -226,13 +248,17 @@ ETUDES_SEMEES: tuple[tuple[str, str, str | None, str | None, dict[str, object]],
                 "numero": "90021",
                 "hubspot_deal_id": "CI-90021",
                 "type_contrat": "BC",
-                "titre": "Ancien titre",
+                "titre": "Lot 1",
             },
             "frais_saisis": {"montant_frais_gestion": 120.0, "montant_eco_participation": None},
-            "sync": _SYNC_V2,
+            "sync": _SYNC_V3,
         },
     ),
 )
+#: Payload semé de chaque étude, par numéro : la référence des contrôles après conversion.
+_PAYLOADS_SEMES: dict[str, dict[str, object]] = {
+    numero: payload for numero, *_, payload in ETUDES_SEMEES
+}
 
 
 def _url(variable: str) -> str:
@@ -447,6 +473,9 @@ def verifier_tete() -> None:
             trouve = contraintes.get(nom)
             if trouve != attendu:
                 echecs.append(f"contrainte {nom} : attendu contype={attendu!r}, trouvé {trouve!r}")
+        for nom in CONTRAINTES_SUPPRIMEES:
+            if nom in contraintes:
+                echecs.append(f"contrainte {nom} présente alors qu'une migration la supprime")
         for nom, attendu in SUPPRESSIONS_LOT2.items():
             trouve = suppressions.get(nom)
             if trouve != attendu:
@@ -487,9 +516,15 @@ def verifier_tete() -> None:
             if colonnes.get(cle) != "NO":
                 trouve = colonnes.get(cle)
                 echecs.append(f"colonne {'.'.join(cle)} : attendue NOT NULL, trouvé {trouve!r}")
-        for cle in COLONNES_SUPPRIMEES_0007:
+        for cle in COLONNES_NULLABLES_0020:
+            if colonnes.get(cle) != "YES":
+                trouve = colonnes.get(cle)
+                echecs.append(f"colonne {'.'.join(cle)} : attendue nullable, trouvé {trouve!r}")
+        for cle in COLONNES_SUPPRIMEES:
             if cle in colonnes:
-                echecs.append(f"colonne {'.'.join(cle)} présente alors que 0007 la supprime")
+                echecs.append(
+                    f"colonne {'.'.join(cle)} présente alors qu'une migration la supprime"
+                )
 
     # NFR-04 au niveau base : c'est le rôle applicatif qui essaie, pas un contrôle du catalogue.
     # `WHERE false` suffit : le privilège est contrôlé avant toute lecture de ligne.
@@ -582,23 +617,26 @@ def semer_json() -> None:
             ).fetchone()
             identifiants[numero] = identifiant
             proprietaire.execute(
-                "INSERT INTO etudes_json (etude_id, payload, schema_version, sync_source, sync_at) "
-                "VALUES (%s, %s, %s, %s, %s)",
+                "INSERT INTO etudes_json (etude_id, payload, schema_version, sync_source, sync_at, "
+                "created_at) VALUES (%s, %s, %s, %s, %s, %s)",
                 (
                     identifiant,
                     Jsonb(payload),
                     VERSION_JSON_PRECEDENTE,
                     payload["sync"]["source"],  # type: ignore[index]
-                    payload["sync"]["updated_at"],  # type: ignore[index]
+                    _SEMES_LE,
+                    _SEMES_LE,
                 ),
             )
     _ecrire(f"{len(ETUDES_SEMEES)} JSON d'étude semés en version {VERSION_JSON_PRECEDENTE}.")
 
 
-def _json_semes(connexion: psycopg.Connection) -> list[tuple[str, str, str | None, int, object]]:
-    """`(numero, type_contrat, titre, schema_version, payload)` des études semées."""
+def _json_semes(
+    connexion: psycopg.Connection,
+) -> list[tuple[str, str, str | None, int, object, datetime | None]]:
+    """`(numero, type_contrat, titre, schema_version, payload, sync_at)` des études semées."""
     return connexion.execute(
-        "SELECT e.numero, e.type_contrat, e.titre, j.schema_version, j.payload "
+        "SELECT e.numero, e.type_contrat, e.titre, j.schema_version, j.payload, j.sync_at "
         "FROM etudes e JOIN etudes_json j ON j.etude_id = e.id "
         "WHERE e.numero = ANY(%s) ORDER BY e.numero",
         ([numero for numero, *_ in ETUDES_SEMEES],),
@@ -631,7 +669,8 @@ def verifier_json() -> None:
         lignes = _json_semes(proprietaire)
     if len(lignes) != len(ETUDES_SEMEES):
         echecs.append(f"{len(lignes)} JSON semés retrouvés sur {len(ETUDES_SEMEES)}")
-    for numero, type_contrat, titre, version, payload in lignes:
+    semes = _PAYLOADS_SEMES
+    for numero, type_contrat, titre, version, payload, sync_at in lignes:
         if version != SCHEMA_VERSION_COURANTE:
             echecs.append(f"étude {numero} : schema_version {version} ≠ {SCHEMA_VERSION_COURANTE}")
             continue
@@ -642,6 +681,12 @@ def verifier_json() -> None:
             continue
         if (modele.etude.type_contrat, modele.etude.titre) != (type_contrat, titre):
             echecs.append(f"étude {numero} : identité du JSON différente de la ligne etudes")
+        # `0020` : un bloc `source = "admin"` disparaît avec `sync_at` ; les autres restent.
+        synchronise = semes[numero]["sync"]["source"] == "hubspot"  # type: ignore[index]
+        if synchronise != (isinstance(payload, dict) and "sync" in payload):
+            echecs.append(f"étude {numero} : bloc sync {'absent' if synchronise else 'présent'}")
+        if synchronise != (sync_at is not None):
+            echecs.append(f"étude {numero} : sync_at {sync_at!r} incohérent avec le bloc sync")
     _conclure(echecs, f"JSON d'étude semés migrés en version {SCHEMA_VERSION_COURANTE}.")
 
 
@@ -649,10 +694,10 @@ def verifier_json_precedent() -> None:
     """Après `downgrade` jusqu'à `REVISION_AVANT_JSON` : chaque JSON semé est revenu tel qu'il
     a été semé, à l'identité près — détenue par le serveur, elle reste celle de `etudes`."""
     echecs: list[str] = []
-    semes = {numero: payload for numero, *_, payload in ETUDES_SEMEES}
+    semes = _PAYLOADS_SEMES
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         lignes = _json_semes(proprietaire)
-    for numero, type_contrat, titre, version, payload in lignes:
+    for numero, type_contrat, titre, version, payload, _sync_at in lignes:
         identite = {"type_contrat": type_contrat, "titre": titre}
         attendu = {**semes[numero], "schema_version": VERSION_JSON_PRECEDENTE}
         attendu["etude"] = {**attendu["etude"], **identite}  # type: ignore[dict-item]

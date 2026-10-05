@@ -2,10 +2,11 @@
 
 « Les JSON d'une version remplacée sont migrés **une fois**, par une migration de base, sans
 perte des blocs issus de HubSpot ; aucun code ne lit ensuite l'ancienne version. » Les conversions
-vivent donc dans les migrations — `0010` (v1 → v2) et `0017` (v2 → v3), des instantanés que le
-paquet `schemas/etude_json` ne connaît pas — et c'est ici qu'elles sont éprouvées : sur les formes
-réelles de payloads, en revalidant leur sortie avec le schéma courant. Une base neuve qui
-rejouerait des lignes v1 enchaîne les deux : la chaîne complète est donc testée aussi.
+vivent donc dans les migrations — `0010` (v1 → v2), `0017` (v2 → v3) et `0020` (v3 → v4), des
+instantanés que le paquet `schemas/etude_json` ne connaît pas — et c'est ici qu'elles sont
+éprouvées : sur les formes réelles de payloads, en revalidant leur sortie avec le schéma courant.
+Une base neuve qui rejouerait des lignes v1 les enchaîne : la chaîne complète est donc testée
+aussi.
 
 Les modules de migration sont chargés **par leur chemin** : leur nom commence par un chiffre et
 n'est pas importable autrement.
@@ -30,6 +31,7 @@ VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 M0010 = charger_module(VERSIONS / "0010_json_etude_v2_incoherences_edition.py")
 M0017 = charger_module(VERSIONS / "0017_json_etude_v3.py")
+M0020 = charger_module(VERSIONS / "0020_json_etude_v4_sync_facultatif.py")
 
 #: JSON d'étude v1 **tel que l'écrivait la première version publiée** (`28170fb`) : ni
 #: `etude.type_contrat`, ni `etude.titre`, ni bloc `transaction`.
@@ -113,13 +115,20 @@ def _vers_v3(payload: dict[str, Any], *, type_contrat: str = "CE", titre: str | 
     return M0017.convertir_v2_vers_v3(payload, type_contrat=type_contrat, titre=titre)
 
 
+def _vers_courant(payload: dict[str, Any], **identite: Any) -> dict[str, Any]:
+    """Payload v2 converti jusqu'à la version courante : `0017` puis `0020`."""
+    return M0020.convertir_v3_vers_v4(_vers_v3(payload, **identite))
+
+
 # --- Conversion v2 → v3 (`0017`) -----------------------------------------------------------
 
 
 @pytest.mark.parametrize("payload", PAYLOADS_V2)
-def test_met07_un_payload_v2_converti_est_valide_en_v3(payload: dict[str, Any]) -> None:
-    """La sortie de la conversion est relisible par le schéma courant — sans autre traitement."""
-    converti = _vers_v3(payload)
+def test_met07_un_payload_v2_enchaine_est_valide_en_version_courante(
+    payload: dict[str, Any],
+) -> None:
+    """La sortie des conversions est relisible par le schéma courant — sans autre traitement."""
+    converti = _vers_courant(payload)
 
     modele = valider_payload(converti)
 
@@ -132,7 +141,7 @@ def test_l_identite_vient_de_la_ligne_etudes_y_compris_un_titre_nul(titre: str |
     """`type_contrat` et `titre` sont ceux de la ligne `etudes` — ce que le serveur réécrit à
     chaque écriture —, y compris par-dessus une valeur déjà présente : la base fait foi. Un
     titre nul reste nul (nom de transaction réduit à l'identifiant)."""
-    modele = valider_payload(_vers_v3(PAYLOAD_V2_COMPLET, type_contrat="BC", titre=titre))
+    modele = valider_payload(_vers_courant(PAYLOAD_V2_COMPLET, type_contrat="BC", titre=titre))
 
     assert modele.etude.type_contrat == "BC"
     assert modele.etude.titre == titre
@@ -179,13 +188,87 @@ def test_les_conversions_ne_modifient_pas_le_payload_recu() -> None:
     assert original == PAYLOAD_V2_SANS_IDENTITE
 
 
-# --- Chaîne v1 → v2 → v3 (`0010` puis `0017`) ----------------------------------------------
+# --- Conversion v3 → v4 (`0020`) -----------------------------------------------------------
+
+#: Dernière forme de la v3 : la v2 complète convertie, bloc `sync` posé par une synchronisation.
+PAYLOAD_V3_SYNCHRONISE: dict[str, Any] = _vers_v3(PAYLOAD_V2_COMPLET)
+
+#: JSON v3 créé par l'admin avant toute synchronisation : `source = "admin"`, date de création.
+PAYLOAD_V3_ADMIN: dict[str, Any] = {
+    **_vers_v3(PAYLOAD_V2_SANS_IDENTITE),
+    "sync": {"synchronise_le": "2026-09-01T08:00:00+00:00", "source": "admin"},
+}
+
+
+def test_met08_un_bloc_synchronise_ne_perd_que_sa_provenance() -> None:
+    converti = M0020.convertir_v3_vers_v4(PAYLOAD_V3_SYNCHRONISE)
+
+    assert converti["schema_version"] == SCHEMA_VERSION_COURANTE
+    assert converti["sync"] == {"synchronise_le": PAYLOAD_V3_SYNCHRONISE["sync"]["synchronise_le"]}
+    assert valider_payload(converti).sync is not None
+
+
+def test_met08_un_json_admin_jamais_synchronise_perd_tout_son_bloc() -> None:
+    """La date d'un bloc `source = "admin"` était celle de la création, pas d'une
+    synchronisation : elle disparaît avec le bloc plutôt que de survivre comme fausse date."""
+    converti = M0020.convertir_v3_vers_v4(PAYLOAD_V3_ADMIN)
+
+    assert "sync" not in converti
+    assert valider_payload(converti).sync is None
+    assert "sync" not in payload_normalise(valider_payload(converti))
+
+
+@pytest.mark.parametrize(
+    "payload", [PAYLOAD_V3_SYNCHRONISE, PAYLOAD_V3_ADMIN], ids=["synchronise", "admin"]
+)
+def test_met07_la_conversion_v4_ne_perd_aucun_autre_bloc(payload: dict[str, Any]) -> None:
+    converti = M0020.convertir_v3_vers_v4(payload)
+
+    for bloc in set(payload) - {"schema_version", "sync"}:
+        assert converti[bloc] == payload[bloc], bloc
+
+
+def test_le_downgrade_v4_d_un_bloc_synchronise_est_sans_perte() -> None:
+    retour = M0020.convertir_v4_vers_v3(
+        M0020.convertir_v3_vers_v4(PAYLOAD_V3_SYNCHRONISE), cree_le="2026-01-01T00:00:00+00:00"
+    )
+
+    assert retour == PAYLOAD_V3_SYNCHRONISE
+
+
+@pytest.mark.parametrize("bloc", ["absent", "nul"])
+def test_le_downgrade_v4_sans_bloc_le_date_de_la_creation(bloc: str) -> None:
+    """Sans bloc, la v3 reçoit ce qu'elle posait à un JSON créé par l'admin : `source = "admin"`
+    et la date de création de la ligne. Un bloc nul est traité comme absent."""
+    v4 = M0020.convertir_v3_vers_v4(PAYLOAD_V3_ADMIN)
+    if bloc == "nul":
+        v4["sync"] = None
+
+    retour = M0020.convertir_v4_vers_v3(v4, cree_le="2026-09-01T08:00:00+00:00")
+
+    assert retour == PAYLOAD_V3_ADMIN
+
+
+def test_les_conversions_v4_ne_modifient_pas_le_payload_recu() -> None:
+    original = copy.deepcopy(PAYLOAD_V3_ADMIN)
+    v4 = M0020.convertir_v3_vers_v4(PAYLOAD_V3_ADMIN)
+    v4_original = copy.deepcopy(v4)
+
+    M0020.convertir_v4_vers_v3(v4, cree_le="2026-09-01T08:00:00+00:00")
+
+    assert original == PAYLOAD_V3_ADMIN
+    assert v4_original == v4
+
+
+# --- Chaîne v1 → v2 → v3 → v4 (`0010`, `0017` puis `0020`) ---------------------------------
 
 
 @pytest.mark.parametrize("payload", PAYLOADS_V1)
-def test_met07_un_payload_v1_enchaine_est_valide_en_v3(payload: dict[str, Any]) -> None:
+def test_met07_un_payload_v1_enchaine_est_valide_en_version_courante(
+    payload: dict[str, Any],
+) -> None:
     """Ce que fait `alembic upgrade head` d'une base qui porte encore des lignes v1."""
-    modele = valider_payload(_vers_v3(M0010.convertir_v1_vers_v2(payload)))
+    modele = valider_payload(_vers_courant(M0010.convertir_v1_vers_v2(payload)))
 
     assert modele.schema_version == SCHEMA_VERSION_COURANTE
 
@@ -195,7 +278,7 @@ def test_met07_la_chaine_ne_perd_aucun_bloc_issu_de_hubspot(payload: dict[str, A
     """« Sans perte des blocs issus de HubSpot » : montants, dates, personnes — et l'identité,
     reprise de la base."""
     normalise = payload_normalise(
-        valider_payload(_vers_v3(M0010.convertir_v1_vers_v2(payload), titre="Refonte du site"))
+        valider_payload(_vers_courant(M0010.convertir_v1_vers_v2(payload), titre="Refonte du site"))
     )
 
     for bloc in ("dates", "transaction"):
@@ -213,7 +296,9 @@ def test_met07_la_chaine_ne_perd_aucun_bloc_issu_de_hubspot(payload: dict[str, A
 def test_met07_la_v2_n_invente_ni_repartition_ni_retribution(payload: dict[str, Any]) -> None:
     """Les nouveautés de la v2 naissent **vides** : fabriquer une répartition de JEH ou un taux
     contractuel que personne n'a décidés serait pire que de les laisser à remplir."""
-    normalise = payload_normalise(valider_payload(_vers_v3(M0010.convertir_v1_vers_v2(payload))))
+    normalise = payload_normalise(
+        valider_payload(_vers_courant(M0010.convertir_v1_vers_v2(payload)))
+    )
 
     assert all(phase["intervenants"] == [] for phase in normalise["phases"])
     assert normalise["totaux"]["jeh_par_intervenant"] == []
@@ -241,7 +326,7 @@ def test_met06_les_champs_calcules_sont_recalcules_a_la_relecture() -> None:
     """MET-06 : un payload converti dont les totaux étaient faux est réparé par la relecture."""
     fausse = {**PAYLOAD_V1_COMPLET, "totaux": {"prix_total": 1.0, "nb_jeh_total": 99}}
 
-    modele = valider_payload(_vers_v3(M0010.convertir_v1_vers_v2(fausse)))
+    modele = valider_payload(_vers_courant(M0010.convertir_v1_vers_v2(fausse)))
 
     assert modele.totaux.prix_total == 1600.0
     assert modele.totaux.nb_jeh_total == 4

@@ -32,7 +32,7 @@ from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
-from app.schemas.etude_json import EtudeJsonV3
+from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.generation import TypeGenerableOut
 from app.schemas.incoherence import LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
@@ -48,14 +48,14 @@ class EtudeCarteOut(BaseModel):
 
 
 class FraicheurCarteOut(BaseModel):
-    """Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : date **et** provenance.
+    """Fraîcheur du JSON d'étude (MET-08), affichée par HUB-04 : la date de la dernière
+    synchronisation HubSpot.
 
-    Lue sur les colonnes de la ligne, jamais dans le payload. Le verdict de péremption, que la
+    Lue sur la colonne de la ligne, jamais dans le payload. Le verdict de péremption, que la
     carte n'affiche pas, n'est pas calculé : il coûterait la lecture du seuil paramétré.
     """
 
     sync_at: datetime
-    sync_source_libelle: str
 
 
 class DocumentCarteOut(BaseModel):
@@ -176,8 +176,8 @@ class CarteContexteOut(BaseModel):
     etude: EtudeCarteOut | None
 
     #: Fraîcheur du JSON d'étude (MET-08), affichée par l'en-tête (HUB-04). `null` si l'étude
-    #: n'a pas encore de JSON, ou s'il n'y a pas d'étude : la carte affiche alors « jamais
-    #: synchronisé ».
+    #: n'a jamais été synchronisée — pas de JSON, ou un JSON sans synchronisation HubSpot —, ou
+    #: s'il n'y a pas d'étude : la carte affiche alors « Jamais synchronisée ».
     fraicheur: FraicheurCarteOut | None
 
     #: Intervenants de la section « Gestion intervenants » (HUB-03), **JEH et documents
@@ -391,7 +391,7 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def apercu_carte_out(modele: EtudeJsonV3) -> ApercuCarteOut:
+def apercu_carte_out(modele: EtudeJsonV4) -> ApercuCarteOut:
     """Aperçu servi à la carte, à partir du payload projeté (PHA-06)."""
     return ApercuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),

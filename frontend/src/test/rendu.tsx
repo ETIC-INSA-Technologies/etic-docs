@@ -50,9 +50,9 @@ export const ETUDE = {
 
 export const JSON_ETUDE = {
   etude_id: 42,
-  schema_version: 3,
+  schema_version: 4,
   payload: {
-    schema_version: 3,
+    schema_version: 4,
     etude: {
       numero: "0421",
       hubspot_deal_id: "DEAL-0421",
@@ -77,12 +77,10 @@ export const JSON_ETUDE = {
     // Blocs alimentés par l'application d'une analyse de phasage (PHA-06) : vides
     // tant qu'aucune ne l'a été, ce qui est l'état normal d'une étude neuve.
     phasage: { analyse_id: null, applique_le: null, fichier: null },
-    sync: { synchronise_le: "2026-09-01T10:00:00Z", source: "admin" },
+    sync: { synchronise_le: "2026-09-01T10:00:00Z" },
   },
   fraicheur: {
     sync_at: "2026-09-01T10:00:00Z",
-    sync_source: "admin",
-    sync_source_libelle: "Saisie dans l'admin",
     age_secondes: 120,
     perimee: false,
     seuil_secondes: 86400,

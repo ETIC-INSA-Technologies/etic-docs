@@ -1,14 +1,18 @@
-"""JSON d'étude — schéma normatif, **version 3** (MET-06, MET-07, MET-11, cahier §5.4).
+"""JSON d'étude — schéma normatif, **version 4** (MET-06, MET-07, MET-11, cahier §5.4).
 
 Ce module est le schéma **normatif** du JSON d'étude. L'exemple JSON du cahier §5.4.1 est
 explicitement *illustratif, non normatif* : en cas d'écart, c'est ce fichier qui fait foi.
 
-La version 3 retire ce que la version 2 gardait pour relire les payloads de la version 1 :
-`etude.type_contrat` et `etude.titre` sont **requis** (le titre reste nullable : une transaction
-dont le nom ne porte que l'identifiant n'en a pas), et l'horodatage du bloc `sync` s'appelle
-`synchronise_le` — l'ancien nom `updated_at` laissait croire à la date de la dernière écriture.
-Les payloads en version 2 ont été convertis une fois par la migration `0017` ; plus aucun code
-ne les relit.
+La version 4 rend le bloc `sync` **facultatif** : il est absent tant qu'aucune synchronisation
+HubSpot n'a eu lieu, et ne porte plus que `synchronise_le`. La v3 le rendait obligatoire, si bien
+qu'un JSON créé par l'admin avant toute synchronisation portait `source = "admin"` et une fausse
+date de synchronisation (celle de sa création). Seule une lecture de HubSpot posant désormais le
+bloc, `source` n'avait plus qu'une valeur : il disparaît. Les payloads en version 3 ont été
+convertis une fois par la migration `0020` ; plus aucun code ne les relit.
+
+Depuis la version 3 : `etude.type_contrat` et `etude.titre` sont **requis** (le titre reste
+nullable : une transaction dont le nom ne porte que l'identifiant n'en a pas), et l'horodatage
+du bloc `sync` s'appelle `synchronise_le`.
 
 Depuis la version 2 : les **intervenants de chaque phase** avec leur nombre de JEH, les **JEH
 par intervenant** dans les totaux calculés, le **taux de rétribution** de chaque intervenant, le
@@ -23,7 +27,7 @@ Deux règles structurent l'ensemble :
   `nb_jeh_total` et `jeh_par_intervenant` sont recalculés à **chaque** validation, donc à
   chaque écriture. Toute valeur fournie par le client est ignorée et remplacée. Le recalcul
   vit dans un `model_validator(mode="after")` : aucun chemin de construction du modèle ne peut
-  le contourner, pas même `EtudeJsonV3(...)` appelé directement dans un test.
+  le contourner, pas même `EtudeJsonV4(...)` appelé directement dans un test.
 - **MET-11 — pas de personne anonyme.** `hubspot_contact_id` est obligatoire et non vide
   sur chaque intervenant et chaque client ; c'est lui qui rend possibles les requêtes
   ultérieures vers le CRM, et c'est la seule donnée personnelle conservée (NFR-05).
@@ -43,15 +47,13 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta
-from typing import Annotated, Any, Final, Literal, get_args
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from app.core.constants import SYNC_SOURCES
-
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
-SCHEMA_VERSION: Final[int] = 3
+SCHEMA_VERSION: Final[int] = 4
 
 #: Arrondi monétaire des champs calculés. Les montants sont des `float` — suffisant pour des
 #: devis en euros à deux décimales, et directement représentable en JSON (JSONB n'a pas de
@@ -125,16 +127,6 @@ def _ignorer_liste_fournie(_valeur: Any) -> list[Any]:
     ce que l'exigence demande d'écraser en silence.
     """
     return []
-
-
-#: Provenance de la dernière écriture (MET-08).
-SyncSource = Literal["hubspot", "admin"]
-
-if set(get_args(SyncSource)) != set(SYNC_SOURCES):  # pragma: no cover - garde-fou d'import
-    raise RuntimeError(
-        "MET-08 : SyncSource et core.constants.SYNC_SOURCES ont divergé — le CHECK de "
-        "etudes_json.sync_source et le schéma JSON doivent rester alignés."
-    )
 
 
 def arrondir_montant(valeur: float) -> float:
@@ -428,31 +420,26 @@ class Phasage(_Bloc):
 
 
 class SyncMeta(_Bloc):
-    """Métadonnées de fraîcheur (MET-08).
+    """Métadonnées de fraîcheur (MET-08) : la date de la dernière synchronisation HubSpot.
 
-    Obligatoires : un JSON d'étude sans provenance ni horodatage ne permettrait pas
-    d'en afficher la fraîcheur (HUB-04, ADM-05, risque 14.4).
-    `services/etudes_json.py` les pose ; elles sont dénormalisées dans les colonnes
-    `sync_source` / `sync_at` (`DATABASE.md` §4.2).
-
-    Elles datent la **dernière synchronisation HubSpot** : une resynchronisation les pose
-    (`source = "hubspot"`), une édition les **conserve**. Seul un JSON créé par l'admin avant
-    toute synchronisation porte `source = "admin"` et la date de sa création. La date de la
+    Le bloc n'existe qu'**après** une synchronisation : seule une lecture de HubSpot le pose
+    (`services/etudes_json.py`), une édition, une application de phasage ou une confirmation de
+    rétribution le **conservent** tel quel — ou conservent son absence. Il est dénormalisé dans
+    la colonne `sync_at`, nulle tant qu'il est absent (`DATABASE.md` §4.2). La date de la
     dernière écriture, elle, est `etudes_json.updated_at`.
     """
 
     #: Horodatage de la dernière synchronisation HubSpot — pas de la dernière écriture.
     synchronise_le: datetime
-    source: SyncSource
 
 
 # --- Document complet ------------------------------------------------------------------
 
 
-class EtudeJsonV3(_Bloc):
-    """JSON d'étude, version 3 — source de vérité de suivi de l'étude (cahier §5.4)."""
+class EtudeJsonV4(_Bloc):
+    """JSON d'étude, version 4 — source de vérité de suivi de l'étude (cahier §5.4)."""
 
-    schema_version: Literal[3] = SCHEMA_VERSION
+    schema_version: Literal[4] = SCHEMA_VERSION
 
     etude: EtudeRef
     synthese: Synthese = Field(default_factory=Synthese)
@@ -465,16 +452,18 @@ class EtudeJsonV3(_Bloc):
     totaux: Totaux = Field(default_factory=Totaux)
     personnes: Personnes = Field(default_factory=Personnes)
     phasage: Phasage = Field(default_factory=Phasage)
-    sync: SyncMeta
+    #: Absent tant qu'aucune synchronisation HubSpot n'a eu lieu (MET-08). `payload_normalise`
+    #: omet la clé plutôt que d'écrire `null`.
+    sync: SyncMeta | None = None
 
     @model_validator(mode="after")
-    def _appliquer_champs_calcules(self) -> EtudeJsonV3:
+    def _appliquer_champs_calcules(self) -> EtudeJsonV4:
         """MET-06 : recalcul systématique, quel que soit le chemin de construction."""
         appliquer_calculs(self)
         return self
 
 
-def appliquer_calculs(modele: EtudeJsonV3) -> None:
+def appliquer_calculs(modele: EtudeJsonV4) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` ·

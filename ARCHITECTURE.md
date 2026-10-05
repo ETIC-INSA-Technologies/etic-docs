@@ -362,13 +362,12 @@ IMPLICATIONS_PERMISSIONS = {PERMISSION_MANAGE: {PERMISSION_WRITE, PERMISSION_REA
 STATUTS_DOCUMENT  = ("brouillon", "envoye", "signe")           # DATA-03
 FAMILLES_DOCUMENT = ("contractuel", "tresorerie", "autre")
 ROLES_METIER      = ("client", "intervenant", "signataire", "payeur")
-SYNC_SOURCES      = ("hubspot", "admin")
 ACTEUR_TYPES      = ("membre", "systeme")
 ```
 
-Leurs **libellés** d'affichage (« Envoyé », « Saisie dans l'admin », « Transaction renommée »…)
+Leurs **libellés** d'affichage (« Envoyé », « Transaction renommée »…)
 vivent en un seul endroit, `core/libelles.py`, et l'API les sert à côté des codes (champs
-`*_libelle` : `statut_libelle`, `nature_libelle`, `sync_source_libelle`, `type_contrat_libelle`,
+`*_libelle` : `statut_libelle`, `nature_libelle`, `type_contrat_libelle`,
 `famille_libelle`, `role_destinataire_libelle`, `action_libelle`, `acteur_type_libelle`, et
 `details.service_libelle` d'un `502`). Ni l'admin ni la carte ne traduisent un code pour
 l'afficher ; seules les options des listes déroulantes de l'admin en gardent une copie,
