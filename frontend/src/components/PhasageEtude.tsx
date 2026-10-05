@@ -6,7 +6,7 @@ import {
 } from "../hooks/usePhasage";
 import { analyseEnAttenteDUneIssue, analyseFermee, tonEtatAnalyse } from "../lib/phasage";
 import { formaterDateHeure } from "../lib/format";
-import type { AnalysePhasage, ContextePhasage } from "../types/api";
+import type { AnalysePhasage, ContextePhasage, RepartitionPhasage } from "../types/api";
 import { ApercuPhasage } from "./ApercuPhasage";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -15,7 +15,8 @@ import { EtatRequete } from "./EtatRequete";
 import { ErrorState } from "./ErrorState";
 import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
-import { TroisIssues } from "./phasage/TroisIssues";
+import { FormulaireRepartition } from "./phasage/FormulaireRepartition";
+import { IssuesAttente } from "./phasage/IssuesAttente";
 
 /**
  * ADM-06 — dépôt et suivi du phasage depuis la vue d'une étude : un
@@ -30,9 +31,9 @@ import { TroisIssues } from "./phasage/TroisIssues";
  *   • **rien de brut n'est montré.** Le champ d'un manque et les deux valeurs
  *     d'un écart arrivent rédigés par le serveur ; les valeurs sont montrées
  *     côte à côte, ce que dit le phasage et ce que dit la transaction ;
- *   • **l'attente a trois issues, et ce sont trois choix** (PHA-05), pas trois
- *     boutons alignés : chacune est présentée avec ce qu'elle suppose d'avoir
- *     fait avant et ce qu'elle coûte — seule la troisième jette le travail fait.
+ *   • **les issues de l'attente sont des choix** (PHA-05), pas des boutons
+ *     alignés : chacune est présentée avec ce qu'elle suppose d'avoir fait
+ *     avant et ce qu'elle coûte — seule la reprise de zéro jette le travail fait.
  */
 export function PhasageEtude({ etudeId }: { etudeId: string }) {
   const etat = useEtatPhasage(etudeId);
@@ -141,7 +142,7 @@ function SuiviAnalyse({
         <CardBody className="space-y-4">
           <EtatCourant analyse={analyse} />
 
-          {/* L'abandon n'est pas une des trois issues : il ferme l'analyse sans
+          {/* L'abandon n'est pas une des issues de l'attente : il ferme l'analyse sans
               rien appliquer, et se tient donc à l'écart des actions qui la font
               avancer. Il reste possible tant qu'elle est ouverte. */}
           {!fermee && <Abandon etudeId={etudeId} enCours={enCours} />}
@@ -149,12 +150,19 @@ function SuiviAnalyse({
       </Card>
 
       {analyseEnAttenteDUneIssue(analyse.etat) && (
-        <TroisIssues etudeId={etudeId} analyse={analyse} />
+        <IssuesAttente etudeId={etudeId} analyse={analyse} />
       )}
 
       {analyse.etat === "prete" && analyse.apercu && (
         <>
           <ApercuPhasage apercu={analyse.apercu} />
+          {analyse.repartition && (
+            <ModifierRepartition
+              key={analyse.updated_at}
+              etudeId={etudeId}
+              repartition={analyse.repartition}
+            />
+          )}
           <Confirmation etudeId={etudeId} />
         </>
       )}
@@ -174,6 +182,46 @@ function SuiviAnalyse({
 }
 
 /* -- Confirmation, abandon, suivi ------------------------------------------ */
+
+/** Une analyse prête dont la transaction a plusieurs intervenants : sa répartition des JEH
+ *  reste modifiable avant la confirmation, repliée tant qu'on ne la demande pas. */
+function ModifierRepartition({
+  etudeId,
+  repartition,
+}: {
+  etudeId: string;
+  repartition: RepartitionPhasage;
+}) {
+  const [ouverte, setOuverte] = useState(false);
+  if (!ouverte) {
+    return (
+      <div>
+        <Button taille="sm" variante="discret" onClick={() => setOuverte(true)}>
+          Modifier la répartition des JEH
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <Card>
+      <CardHeader
+        titre="Répartition des JEH"
+        actions={
+          <Button taille="sm" variante="discret" onClick={() => setOuverte(false)}>
+            Fermer
+          </Button>
+        }
+      />
+      <CardBody>
+        <FormulaireRepartition
+          etudeId={etudeId}
+          repartition={repartition}
+          onEnregistree={() => setOuverte(false)}
+        />
+      </CardBody>
+    </Card>
+  );
+}
 
 /**
  * PHA-06 — la confirmation, sous l'aperçu et non au-dessus : on confirme ce

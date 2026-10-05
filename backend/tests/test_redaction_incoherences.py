@@ -189,14 +189,35 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
     ("ecart", "valeurs", "attendu"),
     [
         (
-            "intervenant_introuvable",
-            {"etic_docs": ["Camille Martin", "Alex Dupont"], "hubspot": None},
-            ("Camille Martin, Alex Dupont", "Aucun contact associé ne porte ce nom"),
+            "aucun_intervenant",
+            {"etic_docs": None, "hubspot": None},
+            (
+                "Phases sans intervenant",
+                "Aucun contact associé avec le libellé « Intervenant.e »",
+            ),
         ),
         (
-            "intervenant_ambigu",
-            {"etic_docs": ["Camille Martin"], "hubspot": None},
-            ("Camille Martin", "Plusieurs contacts associés portent ce nom"),
+            "repartition_a_saisir",
+            {"etic_docs": "a_saisir", "hubspot": 2},
+            ("À saisir", "2 intervenants"),
+        ),
+        (
+            "repartition_a_saisir",
+            {"etic_docs": "contact_desassocie", "hubspot": 3},
+            (
+                "À revoir : elle donne des JEH à un contact qui n'est plus intervenant",
+                "3 intervenants",
+            ),
+        ),
+        (
+            "repartition_a_saisir",
+            {"etic_docs": "phases_modifiees", "hubspot": 2},
+            ("À revoir : les JEH des phases ont changé depuis la saisie", "2 intervenants"),
+        ),
+        (
+            "prix_jeh_indetermine",
+            {"etic_docs": None, "hubspot": None},
+            ("Absent du phasage", "Nombre de JEH, montant ou frais non renseignés"),
         ),
         ("total_jeh", {"etic_docs": 12, "hubspot": 10.0}, ("12", "10")),
         (
@@ -214,7 +235,7 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
 def test_un_ecart_d_analyse_arrive_redige_des_deux_cotes(
     ecart: str, valeurs: dict[str, Any], attendu: tuple[str, str]
 ) -> None:
-    """Admin et carte affichent ces deux textes tels quels : un écart de rapprochement dit
-    pourquoi HubSpot n'a pas de contrepartie, un total se lit comme dans l'incohérence."""
+    """Admin et carte affichent ces deux textes tels quels : un écart du complément arrive
+    rédigé du contrôle, un total se lit comme dans l'incohérence."""
     ligne = rediger_ecart(ecart, valeurs)
     assert (ligne.etic_docs, ligne.hubspot) == attendu

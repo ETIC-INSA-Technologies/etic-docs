@@ -23,8 +23,9 @@ from app.core.constants import (
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
-    ECART_INTERVENANT_AMBIGU,
-    ECART_INTERVENANT_INTROUVABLE,
+    ECART_AUCUN_INTERVENANT,
+    ECART_PRIX_JEH_INDETERMINE,
+    ECART_REPARTITION_A_SAISIR,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
@@ -303,16 +304,37 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
     )
 
 
-#: Ce que HubSpot oppose à des noms du document qui ne désignent pas exactement un contact :
-#: la colonne n'est pas vide par oubli, c'est le cœur de l'écart (PHA-04).
-_SANS_CONTREPARTIE: Final[Mapping[str, str]] = {
-    ECART_INTERVENANT_INTROUVABLE: "Aucun contact associé ne porte ce nom",
-    ECART_INTERVENANT_AMBIGU: "Plusieurs contacts associés portent ce nom",
+def _ecart_du_complement(ecart: str, etic_docs: object, hubspot: object) -> tuple[str, str]:
+    """Les deux côtés d'un écart du complément de l'analyse (PHA-04, amendé le 2026-10-05).
+
+    Ils ne comparent pas deux valeurs : ils disent ce qui manque pour compléter le phasage, et
+    où. Valeurs brutes posées par `phasage_resultat.completer` : pour la répartition, son motif
+    et le nombre d'intervenants.
+    """
+    if ecart == ECART_AUCUN_INTERVENANT:
+        return "Phases sans intervenant", "Aucun contact associé avec le libellé « Intervenant.e »"
+    if ecart == ECART_PRIX_JEH_INDETERMINE:
+        return "Absent du phasage", "Nombre de JEH, montant ou frais non renseignés"
+    return (
+        _MOTIFS_REPARTITION.get(str(etic_docs), "À saisir"),
+        f"{hubspot} intervenants" if isinstance(hubspot, int) else SANS_OBJET,
+    )
+
+
+#: Pourquoi une répartition saisie est à revoir (`phasage_resultat.REPARTITION_*`).
+_MOTIFS_REPARTITION: Final[Mapping[str, str]] = {
+    "phases_modifiees": "À revoir : les JEH des phases ont changé depuis la saisie",
+    "contact_desassocie": "À revoir : elle donne des JEH à un contact qui n'est plus intervenant",
 }
 
 
+_ECARTS_DU_COMPLEMENT: Final[frozenset[str]] = frozenset(
+    {ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR, ECART_PRIX_JEH_INDETERMINE}
+)
+
+
 def _liste(valeur: object) -> str | None:
-    """Noms, ou phrases de répartition, joints par des virgules."""
+    """Phrases de répartition, jointes par des virgules."""
     if not isinstance(valeur, list):
         return None
     return ", ".join(str(element) for element in valeur) or None
@@ -327,8 +349,8 @@ def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> LigneComparaison:
     """
     libelle = libelles.libelle(libelles.ECARTS_PHASAGE, ecart)
     etic_docs, hubspot = valeurs.get("etic_docs"), valeurs.get("hubspot")
-    if ecart in _SANS_CONTREPARTIE:
-        return _ligne(libelle, _liste(etic_docs), _SANS_CONTREPARTIE[ecart])
+    if ecart in _ECARTS_DU_COMPLEMENT:
+        return _ligne(libelle, *_ecart_du_complement(ecart, etic_docs, hubspot))
     if ecart == CONTROLE_REPARTITION_JEH_PHASE:
         return _ligne(libelle, _liste(etic_docs), SANS_OBJET)
     return _ligne(libelle, *_totaux(ecart, etic_docs, hubspot))

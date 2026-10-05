@@ -1,13 +1,14 @@
 """Jeux de phasages de test — support des tests d'INT-08 et PHA-02.
 
 Le critère d'acceptation de PHA-02 raisonne sur « un jeu de phasages de test » : un phasage
-**complet**, qui ne doit produire aucun manque, et un phasage **lacunaire** — sans dates ni
-répartition des JEH —, qui doit produire les manques correspondants et aucune valeur inventée.
+**complet**, qui ne doit produire aucun manque, et un phasage **lacunaire** — ni semaines ni
+dates de phase —, qui doit produire les manques correspondants et aucune valeur inventée.
 Ces deux fiches sont ici, construites une fois, pour que chaque test dise ce qu'il vérifie
 plutôt que de réempiler des dictionnaires.
 
-Ce sont des **résultats d'extraction**, c'est-à-dire ce qu'une IA est censée rendre : les
-personnes n'y ont qu'un prénom et un nom (NFR-05), jamais d'identifiant de contact.
+Ce sont des **résultats d'extraction**, c'est-à-dire ce qu'une IA est censée rendre, à l'image
+d'un phasage réel (amendement du 2026-10-05) : phases situées en semaines, sans prix du JEH, et
+sans aucune personne — les intervenants sont ceux de la transaction (PHA-04).
 """
 
 from __future__ import annotations
@@ -23,9 +24,17 @@ PDF_PHASAGE: bytes = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
 PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
 
-#: Totaux du phasage complet : 8 + 12 JEH à 320 €, soit 20 JEH et 6400 €. Ce sont eux que la
-#: transaction doit porter pour que les contrôles de PHA-04 passent.
+#: Totaux du phasage complet : 8 + 12 JEH, soit 20 JEH ; la transaction les vend 6400 €, d'où
+#: un prix du JEH de 320 € (PHA-04). Ce sont eux que la transaction doit porter pour que les
+#: contrôles passent.
 PROPRIETES_CONCORDANTES = {"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}
+
+#: Répartition juste du phasage complet entre Jeanne et Paul : 5 + 3 sur la phase 1, 12 à Paul
+#: sur la phase 2 — Jeanne à zéro, ce qui revient à ne pas la citer.
+REPARTITION_JEANNE_PAUL = [
+    [{"hubspot_contact_id": "C-1", "nb_jeh": 5}, {"hubspot_contact_id": "C-2", "nb_jeh": 3}],
+    [{"hubspot_contact_id": "C-1", "nb_jeh": 0}, {"hubspot_contact_id": "C-2", "nb_jeh": 12}],
+]
 
 
 def creer_type_phasage(make_type_document: Callable[..., Any]) -> Any:
@@ -48,7 +57,7 @@ def installateur_hubspot(
     """
 
     def _installer(
-        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE, PAUL),
+        contacts: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (JEANNE,),
         *,
         proprietes: dict[str, str] | None = None,
     ) -> None:
@@ -61,7 +70,8 @@ def installateur_hubspot(
 
 
 def extraction_complete() -> dict[str, Any]:
-    """Phasage qui dit tout : deux phases datées, réparties, avec livrables et prérequis."""
+    """Phasage qui dit tout ce qu'un phasage réel dit : deux phases situées en semaines, avec
+    leurs JEH, livrables et prérequis — sans prix du JEH ni intervenant."""
     return {
         "manques": [],
         "synthese": {
@@ -75,23 +85,22 @@ def extraction_complete() -> dict[str, Any]:
                 "titre": "Cadrage et maquettes",
                 "description": "Ateliers de cadrage puis maquettes des six gabarits.",
                 "nb_jeh": 8,
-                "prix_jeh": 320.0,
-                "date_debut": "2026-10-05",
-                "date_fin": "2026-10-30",
-                "intervenants": [
-                    {"prenom": "Jeanne", "nom": "Martin", "nb_jeh": 5},
-                    {"prenom": "Paul", "nom": "Ferrand", "nb_jeh": 3},
-                ],
+                "prix_jeh": None,
+                "semaine_debut": 1,
+                "semaine_fin": 4,
+                "date_debut": None,
+                "date_fin": None,
             },
             {
                 "numero": 2,
                 "titre": "Intégration et recette",
                 "description": "Intégration des gabarits, reprise des contenus, recette.",
                 "nb_jeh": 12,
-                "prix_jeh": 320.0,
-                "date_debut": "2026-11-02",
-                "date_fin": "2026-12-18",
-                "intervenants": [{"prenom": "Paul", "nom": "Ferrand", "nb_jeh": 12}],
+                "prix_jeh": None,
+                "semaine_debut": 5,
+                "semaine_fin": 11,
+                "date_debut": None,
+                "date_fin": None,
             },
         ],
         "livrables": [
@@ -116,14 +125,13 @@ def extraction_complete() -> dict[str, Any]:
 
 
 def extraction_lacunaire() -> dict[str, Any]:
-    """Même phasage, **sans dates de phase ni répartition des JEH** (PHA-02).
+    """Même phasage, **ni semaines ni dates de phase** (PHA-02).
 
     Les manques ne sont **pas** déclarés ici : c'est précisément ce que les tests vérifient —
     le fournisseur les déclare, et le schéma complète ceux qu'il aurait oubliés.
     """
     fiche = extraction_complete()
     for phase in fiche["phases"]:
-        phase["date_debut"] = None
-        phase["date_fin"] = None
-        phase["intervenants"] = []
+        phase["semaine_debut"] = None
+        phase["semaine_fin"] = None
     return fiche

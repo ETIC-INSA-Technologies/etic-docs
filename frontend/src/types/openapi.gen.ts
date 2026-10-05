@@ -446,7 +446,7 @@ export interface paths {
          *     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
          *     à toutes les transactions, y compris celles qui n'ont pas de phasage.
          *
-         *     Rien n'est lu de HubSpot ici : l'état et le rapprochement sont en base (NFR-10).
+         *     Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
          */
         get: operations["phasage_api_v1_carte_phasage_get"];
         put?: never;
@@ -544,6 +544,29 @@ export interface paths {
          *     émettre deux liens.
          */
         post: operations["lien_depot_api_v1_carte_phasage_lien_depot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/repartir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Répartit les JEH entre les intervenants (PHA-05)
+         * @description Range la répartition des JEH de chaque phase, puis recontrôle sans appeler l'IA.
+         *
+         *     `422` sur le champ `phases` si une phase ne somme pas à ses JEH, en nommant la phase.
+         *     MET-10 s'applique comme pour une revérification.
+         */
+        post: operations["phasage_repartir_api_v1_carte_phasage_repartir_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1174,7 +1197,7 @@ export interface paths {
          * @description État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
          *
          *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
-         *     externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+         *     externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le complément
          *     conservé au dernier contrôle.
          */
         get: operations["etat_api_v1_phasage__etude_id__get"];
@@ -1249,6 +1272,29 @@ export interface paths {
          *     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
          */
         post: operations["completer_api_v1_phasage__etude_id__completer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/repartir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Répartit les JEH entre les intervenants (PHA-05)
+         * @description Range la répartition des JEH de chaque phase, puis recontrôle sans appeler l'IA.
+         *
+         *     `422` sur le champ `phases` si une phase ne somme pas à ses JEH, en nommant la phase.
+         *     La resynchronisation préalable suit MET-10, comme pour une revérification.
+         */
+        post: operations["repartir_api_v1_phasage__etude_id__repartir_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1474,6 +1520,7 @@ export interface components {
             id: number;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
+            repartition: components["schemas"]["RepartitionOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -1527,6 +1574,7 @@ export interface components {
              * @default 0
              */
             nb_appels_ia: number;
+            repartition: components["schemas"]["RepartitionOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -1547,8 +1595,6 @@ export interface components {
         ApercuCarteOut: {
             /** Elements Client */
             elements_client: components["schemas"]["LivrableCarteOut"][];
-            /** Intervenants */
-            intervenants: components["schemas"]["IntervenantApercuOut"][];
             /** Livrables */
             livrables: components["schemas"]["LivrableCarteOut"][];
             /** Phases */
@@ -1615,11 +1661,11 @@ export interface components {
          *
          *     `json_etude` est le payload complet, champs calculés compris : l'écran y lit la synthèse,
          *     les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
-         *     totaux. Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+         *     totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
+         *     partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
+         *     confirmé.
          */
         ApercuOut: {
-            /** Intervenants */
-            intervenants: components["schemas"]["IntervenantApercuOut"][];
             json_etude: components["schemas"]["EtudeJsonV3"];
         };
         /**
@@ -2097,7 +2143,7 @@ export interface components {
              * Ecart
              * @enum {string}
              */
-            ecart: "intervenant_introuvable" | "intervenant_ambigu" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
+            ecart: "aucun_intervenant" | "repartition_a_saisir" | "prix_jeh_indetermine" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
             /** Etic Docs */
@@ -2849,20 +2895,6 @@ export interface components {
             taux_retribution?: number | null;
         };
         /**
-         * IntervenantApercuOut
-         * @description Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
-         *
-         *     Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
-         *     n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
-         *     confirmer.
-         */
-        IntervenantApercuOut: {
-            /** Hubspot Contact Id */
-            hubspot_contact_id: string;
-            /** Nom Document */
-            nom_document: string;
-        };
-        /**
          * IntervenantCarteOut
          * @description Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
          *
@@ -2901,9 +2933,10 @@ export interface components {
          * IntervenantPhase
          * @description Intervenant d'une phase et **son** nombre de JEH sur cette phase (§5.4.1).
          *
-         *     Écrit par l'application d'une analyse de phasage (PHA-06), qui rapproche chaque nom cité
-         *     d'un contact associé à la transaction (PHA-04). Comme partout ailleurs, la personne n'est
-         *     désignée que par son identifiant de contact (MET-11, MET-18).
+         *     Écrit par l'application d'une analyse de phasage (PHA-06), qui prend les intervenants parmi
+         *     les contacts « Intervenant.e » de la transaction (PHA-04) — c'est aussi la forme de la
+         *     répartition saisie (PHA-05). Comme partout ailleurs, la personne n'est désignée que par son
+         *     identifiant de contact (MET-11, MET-18).
          */
         IntervenantPhase: {
             /** Hubspot Contact Id */
@@ -3324,6 +3357,10 @@ export interface components {
              * @default 0
              */
             prix_phase: number;
+            /** Semaine Debut */
+            semaine_debut?: number | null;
+            /** Semaine Fin */
+            semaine_fin?: number | null;
             /** Titre */
             titre: string;
         };
@@ -3348,6 +3385,24 @@ export interface components {
             prix_jeh: number;
             /** Prix Phase */
             prix_phase: number;
+            /** Semaine Debut */
+            semaine_debut: number | null;
+            /** Semaine Fin */
+            semaine_fin: number | null;
+            /** Titre */
+            titre: string;
+        };
+        /**
+         * PhaseRepartitionOut
+         * @description Une phase à répartir : ce que la saisie montre, et la répartition déjà connue.
+         */
+        PhaseRepartitionOut: {
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantPhase"][];
+            /** Nb Jeh */
+            nb_jeh: number;
+            /** Numero */
+            numero: number;
             /** Titre */
             titre: string;
         };
@@ -3390,6 +3445,43 @@ export interface components {
             issue: "remplacement" | "confirmation";
             /** Message */
             message: string;
+        };
+        /**
+         * RepartitionCarteIn
+         * @description Corps de « répartir » depuis la carte (PHA-05, HUB-07) : la transaction, et la
+         *     répartition des JEH de chaque phase entre ses intervenants — la forme de l'admin.
+         */
+        RepartitionCarteIn: {
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Phases */
+            phases: components["schemas"]["IntervenantPhase"][][];
+        };
+        /**
+         * RepartitionIn
+         * @description Répartition des JEH saisie (PHA-05) : pour chaque phase, dans l'ordre, ses intervenants.
+         *
+         *     Chaque entrée a la forme même d'un intervenant de phase du JSON d'étude (`IntervenantPhase`),
+         *     qui l'écrira. Les sommes par phase sont contrôlées par le service, qui nomme la phase
+         *     fautive : la forme seule est vérifiée ici.
+         */
+        RepartitionIn: {
+            /** Phases */
+            phases: components["schemas"]["IntervenantPhase"][][];
+        };
+        /**
+         * RepartitionOut
+         * @description De quoi saisir la répartition des JEH (PHA-05) quand la transaction a plusieurs
+         *     intervenants — `null` sinon : un seul intervenant réalise tous les JEH, sans saisie.
+         *
+         *     `intervenants` : les contacts « Intervenant.e » au dernier contrôle, désignés par leur
+         *     identifiant ; l'écran les nomme depuis HubSpot, comme partout ailleurs (MET-18).
+         */
+        RepartitionOut: {
+            /** Intervenants */
+            intervenants: string[];
+            /** Phases */
+            phases: components["schemas"]["PhaseRepartitionOut"][];
         };
         /**
          * RetributionCarteIn
@@ -5581,6 +5673,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LienDepotOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_repartir_api_v1_carte_phasage_repartir_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepartitionCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -8389,6 +8568,96 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ContexteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    repartir_api_v1_phasage__etude_id__repartir_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepartitionIn"];
             };
         };
         responses: {

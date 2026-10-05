@@ -19,7 +19,6 @@ Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated
 
@@ -36,7 +35,7 @@ from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV3
 from app.schemas.generation import TypeGenerableOut
 from app.schemas.incoherence import LigneComparaison
-from app.schemas.phasage import AnalyseBaseOut, IntervenantApercuOut, champs_analyse
+from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
 
 
 class EtudeCarteOut(BaseModel):
@@ -245,6 +244,11 @@ class ContexteCarteIn(TransactionHubSpotIn):
     contexte: Annotated[str, Field(min_length=1, max_length=TAILLE_MAX_CONTEXTE)]
 
 
+class RepartitionCarteIn(TransactionHubSpotIn, RepartitionIn):
+    """Corps de « répartir » depuis la carte (PHA-05, HUB-07) : la transaction, et la
+    répartition des JEH de chaque phase entre ses intervenants — la forme de l'admin."""
+
+
 # --- Aperçu de l'analyse de phasage (HUB-07, PHA-06) ----------------------------------------
 #
 # L'aperçu montre ce que la confirmation écrirait. Elle ne remplace que les blocs de provenance
@@ -288,10 +292,13 @@ class PhaseCarteOut(BaseModel):
     nb_jeh: int
     prix_jeh: float
     prix_phase: float
+    #: Semaines comptées depuis la signature ; les dates en sont calculées une fois la
+    #: signature connue, et restent vides avant (MET-06).
+    semaine_debut: int | None
+    semaine_fin: int | None
     date_debut: date | None
     date_fin: date | None
-    #: Répartition des JEH de la phase, issue du rapprochement (PHA-04). Vide si le document
-    #: ne nomme personne sur cette phase.
+    #: Répartition des JEH de la phase entre les intervenants de la transaction (PHA-04).
     intervenants: list[IntervenantPhaseCarteOut]
 
 
@@ -348,10 +355,6 @@ class ApercuCarteOut(BaseModel):
     livrables: list[LivrableCarteOut]
     elements_client: list[LivrableCarteOut]
     totaux: TotauxCarteOut
-    #: Rapprochement de l'analyse : l'identifiant de contact retenu et le nom **que le document
-    #: écrit** (PHA-04). C'est le point de contrôle de l'aperçu — le seul endroit où un nom du
-    #: document rencontre un contact HubSpot. Le nom n'est jamais persisté (MET-18, NFR-05).
-    intervenants: list[IntervenantApercuOut]
 
 
 class AnalyseCarteOut(AnalyseBaseOut):
@@ -388,8 +391,8 @@ class EtatPhasageCarteOut(BaseModel):
     depot_possible: bool = True
 
 
-def apercu_carte_out(modele: EtudeJsonV3, intervenants: Mapping[str, str]) -> ApercuCarteOut:
-    """Aperçu servi à la carte, à partir du payload projeté et des noms rapprochés (PHA-06)."""
+def apercu_carte_out(modele: EtudeJsonV3) -> ApercuCarteOut:
+    """Aperçu servi à la carte, à partir du payload projeté (PHA-06)."""
     return ApercuCarteOut(
         synthese=SyntheseCarteOut.model_validate(modele.synthese),
         phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
@@ -398,10 +401,6 @@ def apercu_carte_out(modele: EtudeJsonV3, intervenants: Mapping[str, str]) -> Ap
             LivrableCarteOut.model_validate(element) for element in modele.elements_client
         ],
         totaux=TotauxCarteOut.model_validate(modele.totaux),
-        intervenants=[
-            IntervenantApercuOut(hubspot_contact_id=contact_id, nom_document=nom)
-            for contact_id, nom in intervenants.items()
-        ],
     )
 
 

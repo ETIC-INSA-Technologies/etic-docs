@@ -89,12 +89,13 @@ ACTION_INCOHERENCE_LEVEE: Final[str] = "incoherence.levee"
 
 #: Cycle de vie d'une analyse de phasage technique (PHA-07) : dépôt du PDF, appel au
 #: fournisseur d'IA, contexte complémentaire rédigé par l'utilisateur, revérification sans
-#: appel, application confirmée et abandon. Chacune est une action qui a **eu lieu** — un
-#: dépôt refusé reste un log applicatif, comme partout ailleurs.
+#: appel, répartition des JEH saisie, application confirmée et abandon. Chacune est une action
+#: qui a **eu lieu** — un dépôt refusé reste un log applicatif, comme partout ailleurs.
 ACTION_PHASAGE_DEPOT: Final[str] = "phasage.depot"
 ACTION_PHASAGE_ANALYSE: Final[str] = "phasage.analyse"
 ACTION_PHASAGE_CONTEXTE: Final[str] = "phasage.contexte"
 ACTION_PHASAGE_REVERIFICATION: Final[str] = "phasage.reverification"
+ACTION_PHASAGE_REPARTITION: Final[str] = "phasage.repartition"
 ACTION_PHASAGE_APPLICATION: Final[str] = "phasage.application"
 ACTION_PHASAGE_ABANDON: Final[str] = "phasage.abandon"
 
@@ -125,6 +126,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_PHASAGE_ANALYSE,
     ACTION_PHASAGE_CONTEXTE,
     ACTION_PHASAGE_REVERIFICATION,
+    ACTION_PHASAGE_REPARTITION,
     ACTION_PHASAGE_APPLICATION,
     ACTION_PHASAGE_ABANDON,
 )

@@ -10,6 +10,9 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
   // Le contrôle de cohérence n'a pas pu avoir lieu : une liste d'écarts vide
   // n'y veut PAS dire « aucun écart », et le taire ferait confirmer sans filet.
   const crmInjoignable = analyse.erreur?.code === "hubspot_indisponible";
+  // Rien à corriger dans HubSpot : seule la répartition des JEH reste à saisir.
+  const seuleRepartition =
+    ecarts.length > 0 && ecarts.every((ecart) => ecart.ecart === "repartition_a_saisir");
 
   switch (analyse.etat) {
     case "en_cours":
@@ -41,6 +44,11 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
                 quand HubSpot répond de nouveau.
               </p>
             </div>
+          ) : seuleRepartition ? (
+            <p className="max-w-prose text-sm text-ink">
+              Le résultat est complet ; reste à répartir les JEH de chaque phase entre les
+              intervenants.
+            </p>
           ) : (
             <p className="max-w-prose text-sm text-ink">
               Le résultat est complet, mais il s'écarte de la transaction HubSpot. Rien n'est

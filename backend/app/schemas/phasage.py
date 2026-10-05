@@ -26,7 +26,7 @@ from app.core import libelles
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.etude_json import EtudeJsonV3
+from app.schemas.etude_json import EtudeJsonV3, IntervenantPhase
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
 #: `analyses_phasage.etat` (`test_analyse_phasage.py` les confronte). Déclarés en `Literal` pour
@@ -37,8 +37,9 @@ EtatAnalyse = Literal[
 
 #: Écarts avec la transaction (PHA-04) — miroir de `constants.ECARTS_PHASAGE`.
 CodeEcart = Literal[
-    "intervenant_introuvable",
-    "intervenant_ambigu",
+    "aucun_intervenant",
+    "repartition_a_saisir",
+    "prix_jeh_indetermine",
     "total_jeh",
     "repartition_jeh_phase",
     "prix_total",
@@ -96,30 +97,57 @@ class ContexteOut(BaseModel):
     ajoute_le: datetime
 
 
-class IntervenantApercuOut(BaseModel):
-    """Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
-
-    Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
-    n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
-    confirmer.
-    """
-
-    hubspot_contact_id: str
-    nom_document: str
-
-
 class ApercuOut(BaseModel):
     """L'aperçu d'une analyse `prete` (PHA-06) — exactement ce qui serait écrit.
 
     `json_etude` est le payload complet, champs calculés compris : l'écran y lit la synthèse,
     les phases avec leurs intervenants et leurs JEH, les livrables, les éléments client et les
-    totaux. Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
+    totaux. Les intervenants n'y sont que des identifiants de contact : l'écran les nomme comme
+    partout ailleurs, depuis HubSpot (MET-18). Rien n'est écrit tant que l'utilisateur n'a pas
+    confirmé.
     """
 
     model_config = SORTIE_COMPLETE
 
     json_etude: EtudeJsonV3
-    intervenants: list[IntervenantApercuOut] = Field(default_factory=list)
+
+
+class RepartitionIn(BaseModel):
+    """Répartition des JEH saisie (PHA-05) : pour chaque phase, dans l'ordre, ses intervenants.
+
+    Chaque entrée a la forme même d'un intervenant de phase du JSON d'étude (`IntervenantPhase`),
+    qui l'écrira. Les sommes par phase sont contrôlées par le service, qui nomme la phase
+    fautive : la forme seule est vérifiée ici.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    phases: list[list[IntervenantPhase]]
+
+
+class PhaseRepartitionOut(BaseModel):
+    """Une phase à répartir : ce que la saisie montre, et la répartition déjà connue."""
+
+    model_config = SORTIE_COMPLETE
+
+    numero: int
+    titre: str
+    nb_jeh: int
+    #: Un intervenant par colonne de `RepartitionOut.intervenants`, dans le même ordre : la
+    #: saisie précédente, à défaut la répartition établie au dernier contrôle, sinon 0.
+    intervenants: list[IntervenantPhase]
+
+
+class RepartitionOut(BaseModel):
+    """De quoi saisir la répartition des JEH (PHA-05) quand la transaction a plusieurs
+    intervenants — `null` sinon : un seul intervenant réalise tous les JEH, sans saisie.
+
+    `intervenants` : les contacts « Intervenant.e » au dernier contrôle, désignés par leur
+    identifiant ; l'écran les nomme depuis HubSpot, comme partout ailleurs (MET-18).
+    """
+
+    intervenants: list[str]
+    phases: list[PhaseRepartitionOut]
 
 
 class AnalyseBaseOut(BaseModel):
@@ -147,6 +175,8 @@ class AnalyseBaseOut(BaseModel):
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None
     contextes: list[ContexteOut] = Field(default_factory=list)
+    #: Saisie de la répartition des JEH, quand la transaction a plusieurs intervenants (PHA-05).
+    repartition: RepartitionOut | None = None
     #: Traçabilité des appels au fournisseur (PHA-07) ; `modele` est celui du dernier appel.
     modele: str | None = None
     nb_appels_ia: int = 0
@@ -207,15 +237,10 @@ class ContexteIn(BaseModel):
     contexte: Annotated[str, Field(min_length=1, max_length=TAILLE_MAX_CONTEXTE)]
 
 
-def _manques_out(analyse: AnalysePhasage) -> list[ManqueOut]:
-    """Manques d'une analyse : ceux du document, puis ceux que l'application impose.
+def _manques_out(extraction: Any) -> list[ManqueOut]:
+    """Manques d'un résultat : ceux du document, puis ceux que l'application impose."""
+    from app.services import phasage_resultat
 
-    Import local : le service d'analyse importe les schémas de l'API pour ses réponses, et
-    l'inverse au niveau du module ferait un cycle.
-    """
-    from app.services import analyse_phasage, phasage_resultat
-
-    extraction = analyse_phasage.resultat_valide(analyse)
     if extraction is None:
         return []
     return [
@@ -238,18 +263,28 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
 
     Toutes les routes passent par ici, carte comprise (`carte.analyse_carte_out`) : l'état
     affiché par la carte et celui affiché par l'admin ne peuvent pas diverger, et un champ
-    ajouté l'est pour les deux.
+    ajouté l'est pour les deux. Le résultat est relu une fois, pour les manques comme pour la
+    répartition.
+
+    Import local : le service d'analyse importe les schémas de l'API pour ses réponses, et
+    l'inverse au niveau du module ferait un cycle.
     """
+    from app.services import analyse_phasage
+
+    extraction = analyse_phasage.resultat_valide(analyse)
     return {
         "id": analyse.id,
         "etude_id": analyse.etude_id,
         "etat": analyse.etat,
         "etat_libelle": libelles.libelle(libelles.ETATS_ANALYSE, analyse.etat),
         "fichier": analyse.nom_fichier,
-        "manques": _manques_out(analyse),
+        "manques": _manques_out(extraction),
         "ecarts": [_ecart_out(ecart) for ecart in analyse.ecarts or []],
         "erreur": ErreurAnalyseOut.model_validate(analyse.erreur) if analyse.erreur else None,
         "contextes": [_contexte_out(contexte) for contexte in analyse.contextes or []],
+        "repartition": _repartition_out(
+            analyse_phasage.repartition_proposee(analyse, extraction), extraction
+        ),
         "modele": analyse.modele,
         "nb_appels_ia": analyse.nb_appels_ia,
         "applique_le": analyse.applique_le,
@@ -280,12 +315,23 @@ def _contexte_out(brut: dict[str, Any]) -> ContexteOut:
     return ContexteOut(texte=str(brut["texte"]), ajoute_le=brut["ajoute_le"])
 
 
-def apercu_out(modele: EtudeJsonV3, intervenants: dict[str, str]) -> ApercuOut:
-    """Aperçu servi à l'écran, à partir du payload projeté et des noms rapprochés (PHA-06)."""
-    return ApercuOut(
-        json_etude=modele,
-        intervenants=[
-            IntervenantApercuOut(hubspot_contact_id=contact_id, nom_document=nom)
-            for contact_id, nom in intervenants.items()
+def apercu_out(modele: EtudeJsonV3) -> ApercuOut:
+    """Aperçu servi à l'écran, à partir du payload projeté (PHA-06)."""
+    return ApercuOut(json_etude=modele)
+
+
+def _repartition_out(proposee: Any, extraction: Any) -> RepartitionOut | None:
+    """La saisie de la répartition proposée par le service (`repartition_proposee`), mise en
+    forme avec les phases du résultat — ou `None`."""
+    if proposee is None:
+        return None
+    intervenants, lignes = proposee
+    return RepartitionOut(
+        intervenants=intervenants,
+        phases=[
+            PhaseRepartitionOut(
+                numero=phase.numero, titre=phase.titre, nb_jeh=phase.nb_jeh or 0, intervenants=ligne
+            )
+            for phase, ligne in zip(extraction.phases, lignes, strict=True)
         ],
     )

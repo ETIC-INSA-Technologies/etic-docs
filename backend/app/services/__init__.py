@@ -39,7 +39,7 @@ reste explicite plutôt qu'absent.
 | `resolution_balises` | GEN-02, ADM-03 — balise → valeur, service pur |
 | `generation` | GEN-03 à GEN-08 — orchestration de la génération |
 | `analyse_phasage` | PHA-01 à PHA-07 — machine à états de l'analyse du phasage |
-| `phasage_resultat` | PHA-04, PHA-06 — rapprochement, blocs, écarts (module pur) |
+| `phasage_resultat` | PHA-04, PHA-06 — complément, blocs, écarts (module pur) |
 | `etat_phasage` | HUB-07, ADM-06 — état du phasage servi à la carte et à l'admin |
 | `frais` | §5.4.4, §15.8 — frais de gestion et éco-participation fixés depuis la carte |
 | `noms_intervenants` | HUB-03, MET-18 — noms lus dans HubSpot à l'affichage, jamais stockés |

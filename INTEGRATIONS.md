@@ -65,7 +65,7 @@ ne modifie jamais une transaction, un contact ni une entreprise, et ne génère 
 | Scope | Pourquoi il est nécessaire |
 |---|---|
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/v3/objects/deals/batch/read`, lecture elle aussi) qui vérifie que la transaction de chaque étude existe encore (§5.1.1). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
-| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et à rapprocher les intervenants du phasage (PHA-04). |
+| `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et à désigner les intervenants d'un phasage parmi les contacts « Intervenant.e » (PHA-04). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. |
 
 Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième par erreur :
@@ -237,12 +237,12 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   |---|---|---|
   | `dealname` | nom de la transaction | identifiant d'étude et `etudes.titre` (dérivés, §5.1.1), bloc `etude` du JSON |
   | `type_de_contrat` | `CE`, `CC` ou `BC` | `etudes.type_contrat`, bloc `etude` |
-  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` |
+  | `amount` | montant de la transaction (€), frais compris | `transaction.montant` ; avec les frais et `nombre_de_jeh`, le **prix du JEH** d'un phasage qui ne l'écrit pas, faute de `total_signe_sans_frais` (cahier §5.6, PHA-04, amendement du 2026-10-05 — `coherence_json.prix_jeh_transaction`) |
   | `total_signe_sans_frais` | total signé hors frais (€) = nombre de JEH × prix du JEH, soit le prix des phases | `transaction.total_signe_sans_frais` ; c'est à lui que le contrôle de cohérence du phasage compare `totaux.prix_total` (cahier §5.6) |
   | `frais_de_gestion` | montant des frais de gestion (€) | `transaction.montant_frais_gestion`, sauf montant fixé depuis la carte (`frais_saisis`, qui prime) ; propriété vide → **pourcentage par défaut** des paramètres (`pourcentage.frais_gestion_defaut`, ADM-04) appliqué au prix total signé |
   | `eco_participation` | montant de l'éco-participation (€) | `transaction.montant_eco_participation`, même règle ; propriété vide → `pourcentage.eco_participation_defaut` |
-  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6). Le total du JSON reste **calculé** depuis les phases (MET-06) |
-  | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` |
+  | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06) |
+  | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` ; c'est d'elle que se calculent les dates des phases planifiées en semaines (MET-06, amendement du 2026-10-05) |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `hs_object_id`, `dealstage`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), **jamais persistées**. `dealstage` l'était : l'empreinte d'audit de `json.resynchronisation` en gardait une copie, alors que l'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) et que le Lot 2 ne lui a trouvé aucun usage. Retirée de l'audit à la clôture (NFR-05 porte sur ce qui est **conservé**) ; la lecture reste, du même statut que les autres métadonnées |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
@@ -750,8 +750,8 @@ lecture du catalogue des modèles (§6.2) n'envoie que la clé : une requête `G
 
 Ce n'est pas une intention mais une propriété de structure, vérifiée à trois niveaux :
 la structure d'entrée (`DemandeAnalyse`) n'a pas de champ où loger une donnée du CRM ; le schéma
-d'extraction ne connaît des personnes que leur **prénom et leur nom lus dans le PDF** — le
-rapprochement avec les contacts HubSpot est fait en aval (PHA-04) — et refuse toute clé inconnue ;
+d'extraction ne connaît **aucune personne** — les intervenants sont pris en aval parmi les
+contacts de la transaction (PHA-04, amendement du 2026-10-05) — et refuse toute clé inconnue ;
 et `tests/test_ia_claude.py` relit le **corps réellement émis** pour vérifier qu'il ne contient que
 les blocs attendus.
 
@@ -815,3 +815,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-04 | §6 (audit du Lot 2) : appel **streamé** (`messages.stream`), échéance globale de 300 s, délai de lecture entre fragments, aucun rejeu d'un délai dépassé ; NFR-10 requalifié en cible mesurée, non en coupure ; `ReponseRejeteeError` porte la consommation d'un appel facturé puis rejeté ; tous les contextes complémentaires sont transmis, dans l'ordre |
 | 2026-10-05 | §6.2, §6.3, §6.4 : catalogue des modèles (`GET /v1/models`) lu avec la clé enregistrée pour proposer le modèle en liste déroulante dans l'admin, filtré sur la réflexion adaptative et la sortie structurée ; seule la clé part |
 | 2026-10-05 | §7 : point 12 ajouté — page de dépôt du phasage ouverte dans une fenêtre HubSpot (`openIframeModal`), quatre comportements à constater sur le portail |
+| 2026-10-05 | §1.2, §1.5, §6.4 : cahier §5.6 amendé — l'IA ne lit plus de noms dans le phasage ; `amount`, les frais et `nombre_de_jeh` donnent le prix du JEH qu'un phasage n'écrit pas, `date_signature` date les phases planifiées en semaines ; les intervenants sont les contacts « Intervenant.e », lus sans leurs propriétés |

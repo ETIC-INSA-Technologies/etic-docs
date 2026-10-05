@@ -106,6 +106,7 @@ export const ANALYSE = {
   ecarts: [],
   erreur: null,
   contextes: [],
+  repartition: null,
   modele: null,
   nb_appels_ia: 0,
   applique_le: null,

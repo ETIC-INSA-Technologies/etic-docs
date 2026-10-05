@@ -87,8 +87,9 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
         </TableBody>
       </Table>
       <Text variant="microcopy">
-        Rien n’est écrit dans ETIC Docs tant qu’un écart subsiste. Corrigez la
-        transaction dans HubSpot, puis revérifiez.
+        {ecarts.every((ecart) => ecart.ecart === 'repartition_a_saisir')
+          ? 'Rien n’est écrit dans ETIC Docs tant que la répartition des JEH n’est pas saisie.'
+          : 'Rien n’est écrit dans ETIC Docs tant qu’un écart subsiste. Corrigez la transaction dans HubSpot, puis revérifiez.'}
       </Text>
     </Flex>
   );

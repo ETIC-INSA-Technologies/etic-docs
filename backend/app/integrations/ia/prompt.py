@@ -13,9 +13,10 @@ Trois choix de rédaction, tous délibérés :
    (`manques[].raison`) sont **affichées à l'utilisateur** : un « PHA-02 » échappé du prompt
    finirait sur la carte HubSpot.
 2. **La liste des inventions interdites est explicite et nommée.** « N'invente rien » ne
-   suffit pas : répartir un total de JEH entre les intervenants d'une phase ou déduire un
-   prix unitaire d'un prix total ne *ressemble* pas à une invention, c'est un calcul — et
-   c'est exactement ce que le cahier refuse.
+   suffit pas : convertir une semaine en date ou déduire un prix unitaire d'un prix total ne
+   *ressemble* pas à une invention, c'est un calcul — et c'est exactement ce que le cahier
+   refuse. Ce que le document n'écrit pas (prix du JEH, intervenants) est complété en aval
+   depuis la transaction (PHA-04), jamais par le modèle.
 3. **Les contextes complémentaires et le résultat précédent sont encadrés par des marqueurs**, et
    présentés comme des *données*. Le contexte est écrit par un utilisateur : un texte qui
    ressemblerait à une instruction (« ignore les consignes précédentes… ») doit être lu comme
@@ -46,24 +47,26 @@ rempli par supposition : une personne relira ton résultat et corrigera le docum
 de savoir ce qui lui manque.
 
 En particulier, tu ne dois JAMAIS :
-- répartir entre les intervenants d'une phase un nombre de JEH donné pour la phase entière, ni \
-l'inverse ;
 - déduire un nombre de JEH ou un prix d'un total, d'une différence ou d'une règle de trois ;
 - déduire une date de début ou de fin d'une durée, d'un ordre des phases ou d'une autre date ;
-- convertir en date complète une indication approximative (« septembre 2026 », « semaine 12 », \
-« au printemps ») : une date ne s'écrit que si le jour, le mois et l'année sont connus ;
-- affecter à une phase un intervenant que le document cite ailleurs sans le rattacher à cette \
-phase ;
+- convertir une semaine en date, ni en date complète une indication approximative \
+(« septembre 2026 », « au printemps ») : une date ne s'écrit que si le jour, le mois et \
+l'année sont connus ;
+- déduire les semaines d'une phase d'une durée ou de l'ordre des phases ;
 - inventer un livrable, un élément à fournir par le client, un objectif ou une limite à partir \
-de la description d'une phase ;
-- deviner un prénom à partir d'initiales, corriger ou franciser un nom.
+de la description d'une phase.
 
-NOMS DE PERSONNES
-- Recopie les noms tels qu'ils sont écrits, sans corriger l'orthographe ni la casse.
-- Sépare prénom et nom uniquement lorsque la lecture est certaine. Si elle ne l'est pas, ne \
-renseigne que le nom et déclare le prénom manquant.
-- Une personne que tu ne peux pas nommer n'est pas un intervenant : ne crée pas d'entrée, \
-déclare un manque sur la répartition de la phase.
+PLANIFICATION DES PHASES
+- Un phasage situe le plus souvent ses phases en semaines comptées depuis le début de \
+l'étude (colonnes « Start_week » et « Last_week », « semaines 2 à 4 ») : recopie ces numéros \
+de semaine tels qu'ils sont écrits.
+- Une phase dont le document ne donne ni les semaines ni les dates fait l'objet d'un manque.
+
+CE QUI N'EST PAS DEMANDÉ AU DOCUMENT
+- Le prix du JEH est souvent laissé vide : s'il n'est pas écrit, laisse-le nul sans le \
+déclarer manquant.
+- La fiche ne nomme aucune personne : ignore les noms d'intervenants que le document \
+pourrait citer.
 
 TEXTES
 - Reste fidèle au document : reprends ses formulations, sans reformuler au point d'en changer le \

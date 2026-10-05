@@ -7,10 +7,11 @@ import {
   deposerAvecJeton,
   deposerDepuisAdmin,
   getEtatPhasage,
+  repartirPhasage,
   reverifierPhasage,
 } from "../api/phasage";
 import { invaliderCles } from "../lib/queryClient";
-import type { AnalysePhasage, EtatPhasage } from "../types/api";
+import type { AnalysePhasage, EtatPhasage, RepartitionEcriture } from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
 
 const clesPhasage = {
@@ -109,6 +110,13 @@ export function useDeposerPhasage(etudeId: string) {
 /** PHA-05 — revérification, sans nouvel appel au fournisseur d'IA. */
 export function useReverifierPhasage(etudeId: string) {
   return useActionPhasage<void>(etudeId, () => reverifierPhasage(etudeId));
+}
+
+/** PHA-05 — répartition des JEH entre les intervenants, sans nouvel appel au fournisseur d'IA. */
+export function useRepartirPhasage(etudeId: string) {
+  return useActionPhasage<RepartitionEcriture["phases"]>(etudeId, (phases) =>
+    repartirPhasage(etudeId, phases),
+  );
 }
 
 /** PHA-05 — contexte complémentaire : l'analyse repasse `en_cours` et le suivi reprend. */

@@ -123,16 +123,19 @@ ETATS_ANALYSE_OUVERTS: Final[tuple[str, ...]] = (
 )
 
 # Ecarts entre un **resultat d'analyse** et la transaction (PHA-04), avant toute application.
-# Les deux premiers sont propres au rapprochement par prenom et nom, que l'analyse est seule a
-# faire : une fois les blocs appliques, le JSON ne porte plus que des identifiants de contact,
-# et c'est `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les trois suivants
-# sont litteralement les memes controles : le total de JEH, la repartition des JEH de chaque
-# phase entre ses intervenants et le prix total.
-ECART_INTERVENANT_INTROUVABLE: Final[str] = "intervenant_introuvable"
-ECART_INTERVENANT_AMBIGU: Final[str] = "intervenant_ambigu"
+# Les trois premiers sont propres au complement que l'analyse est seule a faire (amende le
+# 2026-10-05) : prix du JEH tire de la transaction, intervenants pris parmi ses contacts
+# « Intervenant.e » et repartition de leurs JEH. Une fois les blocs appliques, c'est
+# `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les trois suivants sont
+# litteralement les memes controles : le total de JEH, la repartition des JEH de chaque phase
+# entre ses intervenants et le prix total.
+ECART_AUCUN_INTERVENANT: Final[str] = "aucun_intervenant"
+ECART_REPARTITION_A_SAISIR: Final[str] = "repartition_a_saisir"
+ECART_PRIX_JEH_INDETERMINE: Final[str] = "prix_jeh_indetermine"
 ECARTS_PHASAGE: Final[tuple[str, ...]] = (
-    ECART_INTERVENANT_INTROUVABLE,
-    ECART_INTERVENANT_AMBIGU,
+    ECART_AUCUN_INTERVENANT,
+    ECART_REPARTITION_A_SAISIR,
+    ECART_PRIX_JEH_INDETERMINE,
     CONTROLE_TOTAL_JEH,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_PRIX_TOTAL,

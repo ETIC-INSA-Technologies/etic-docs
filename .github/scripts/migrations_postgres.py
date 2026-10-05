@@ -386,27 +386,27 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
             "VALUES ('9999', 'CE', 'ci-migrations') RETURNING id"
         ).fetchone()
         (analyse_id,) = applicatif.execute(
-            "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, contextes, "
+            "INSERT INTO analyses_phasage (etude_id, etat, ecarts, contextes, "
             "nom_fichier, membre_id, nb_appels_ia, consommation_entree, consommation_sortie) "
-            "VALUES (%s, 'en_cours', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0) RETURNING id",
+            "VALUES (%s, 'en_cours', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0) RETURNING id",
             (etude_id,),
         ).fetchone()
         try:
             with applicatif.transaction():
                 applicatif.execute(
-                    "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, "
+                    "INSERT INTO analyses_phasage (etude_id, etat, ecarts, "
                     "contextes, nom_fichier, membre_id, nb_appels_ia, consommation_entree, "
                     "consommation_sortie) "
-                    "VALUES (%s, 'prete', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
+                    "VALUES (%s, 'prete', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
                     (etude_id,),
                 )
             echecs.append("uq_analyses_phasage_ouverte admet deux analyses ouvertes")
         except errors.UniqueViolation:
             pass
         applicatif.execute(
-            "INSERT INTO analyses_phasage (etude_id, etat, rapprochement, ecarts, contextes, "
+            "INSERT INTO analyses_phasage (etude_id, etat, ecarts, contextes, "
             "nom_fichier, membre_id, nb_appels_ia, consommation_entree, consommation_sortie) "
-            "VALUES (%s, 'appliquee', '[]', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
+            "VALUES (%s, 'appliquee', '[]', '[]', 'ci.pdf', 'ci', 0, 0, 0)",
             (etude_id,),
         )
         applicatif.execute(

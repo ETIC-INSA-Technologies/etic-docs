@@ -552,9 +552,9 @@ def _non_nul(valeur: Any) -> Any:
     """Un chiffre du phasage à `0` est **non renseigné**, pas une valeur à imprimer (GEN-04).
 
     Le schéma du JSON d'étude pose `0` par défaut sur les prix et les totaux : une étude sans
-    phase porte `prix_total = 0`, et une phase dont le prix du JEH n'a pas été lu porte
-    `prix_jeh = 0` (`phasage_resultat`). Les deux sont indiscernables d'un zéro voulu, et
-    « pour un montant de 0,00 € » dans une convention est un défaut contractuel. Une phase
+    phase porte `prix_total = 0`, et une phase posée sans prix du JEH porte `prix_jeh = 0`. Les
+    deux sont indiscernables d'un zéro voulu, et « pour un montant de 0,00 € » dans une
+    convention est un défaut contractuel. Une phase
     réellement gratuite n'existe pas dans une convention d'ETIC — le JEH est toujours facturé —
     et se refuserait au pire avec un message qui renvoie au phasage, où elle se corrige.
     """
@@ -831,6 +831,14 @@ COLLECTIONS: Final[dict[str, _Collection]] = {
             ),
             "prix_phase": _montant_champ(
                 "Phase — prix", ORIGINE_DONNEE_PHASAGE, _lecture_non_nulle("prix_phase")
+            ),
+            # Semaines comptées depuis la signature : l'échéancier d'une proposition
+            # commerciale, quand la signature — donc les dates — n'est pas encore connue.
+            "semaine_debut": _Champ(
+                "Phase — semaine de début", ORIGINE_DONNEE_PHASAGE, _lecture("semaine_debut")
+            ),
+            "semaine_fin": _Champ(
+                "Phase — semaine de fin", ORIGINE_DONNEE_PHASAGE, _lecture("semaine_fin")
             ),
             "date_debut": _date_champ(
                 "Phase — date de début", ORIGINE_DONNEE_PHASAGE, _lecture("date_debut")

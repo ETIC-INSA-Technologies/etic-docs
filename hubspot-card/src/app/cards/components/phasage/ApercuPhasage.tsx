@@ -2,15 +2,14 @@
  * Aperçu d'une analyse `prete` (PHA-06) : **exactement** ce que la confirmation écrirait.
  *
  * L'aperçu porte les blocs du JSON d'étude que la confirmation remplace, et rien d'autre : le
- * serveur n'en sert pas plus à la carte. Celle-ci vit dans une barre latérale étroite : elle
- * montre d'emblée ce qui se vérifie d'un coup d'œil — les totaux et le **rapprochement des
- * intervenants**, qui est le seul endroit où un nom du document rencontre un contact HubSpot —
- * et range le reste dans des blocs dépliables. Tout déplier ferait une page de deux mètres
- * dans une colonne de 300 pixels.
+ * serveur n'en sert pas plus à la carte. Le panneau montre d'emblée ce qui se vérifie d'un coup
+ * d'œil — les totaux et les **JEH de chaque intervenant** — et range le reste dans des blocs
+ * dépliables.
  *
- * `apercu.intervenants` ne sert qu'ici : le nom qu'il porte est celui que le **document** écrit,
- * il n'est jamais persisté (MET-18, NFR-05) et disparaît avec l'aperçu. Il est mis en regard du
- * nom que **HubSpot** donne au contact retenu, lu par le serveur avec le contexte de la carte.
+ * Le phasage ne nomme personne : les intervenants sont les contacts « Intervenant.e » de la
+ * transaction, désignés par leur identifiant et nommés comme partout ailleurs dans la carte, par
+ * le nom que HubSpot donne au contact (MET-18). Une phase est planifiée en semaines ; ses dates
+ * ne sont calculées qu'une fois la signature connue.
  */
 
 import {
@@ -32,7 +31,7 @@ import { formaterDate, formaterMontant, nomIntervenant } from '../../format.ts';
 
 interface ProprietesApercuPhasage {
   apercu: Apercu;
-  /** Identifiant du portail, pour ouvrir la fiche du contact rapproché (HUB-03). */
+  /** Identifiant du portail, pour ouvrir la fiche de chaque intervenant (HUB-03). */
   portalId: number;
   /** Noms lus dans HubSpot, par identifiant de contact (HUB-03). */
   nomsIntervenants: ReadonlyMap<string, string>;
@@ -75,7 +74,18 @@ function BlocLivrable({ livrable }: { livrable: LivrableApercu }) {
   );
 }
 
-/** Période d'une phase, telle que le document la donne — une date seule, jamais une heure. */
+/** Semaines d'une phase, telles que le phasage les donne. */
+function semainesDePhase(phase: PhaseApercu): string | null {
+  // Le JSON d'étude ne sert jamais une semaine sans l'autre.
+  const debut = phase.semaine_debut;
+  const fin = phase.semaine_fin;
+  if (debut === null || fin === null) {
+    return null;
+  }
+  return debut === fin ? `Semaine ${debut}` : `Semaines ${debut} à ${fin}`;
+}
+
+/** Dates d'une phase, calculées depuis la signature — une date seule, jamais une heure. */
 function periodeDePhase(phase: PhaseApercu): string | null {
   if (phase.date_debut && phase.date_fin) {
     return `${formaterDate(phase.date_debut)} → ${formaterDate(phase.date_fin)}`;
@@ -99,30 +109,15 @@ export function ApercuPhasage({
   const elementsClient = apercu.elements_client;
   const totaux = apercu.totaux;
   const synthese = apercu.synthese;
-  const rapproches = apercu.intervenants;
-
-  /** Nom écrit par le document, par identifiant de contact : repli des phases. */
-  const nomsDocument = new Map(
-    rapproches.map((intervenant) => [
-      intervenant.hubspot_contact_id,
-      intervenant.nom_document,
-    ]),
-  );
-  const jehParContact = new Map(
-    totaux.jeh_par_intervenant.map((entree) => [
-      entree.hubspot_contact_id,
-      entree.nb_jeh,
-    ]),
-  );
+  const intervenants = totaux.jeh_par_intervenant;
 
   const aSynthese = Boolean(
     synthese.description || synthese.objectifs || synthese.limites,
   );
 
-  /** Nom d'un contact : celui de HubSpot, sinon celui du document, sinon l'identifiant. */
+  /** Nom d'un contact : celui de HubSpot, sinon l'identifiant. */
   const nomContact = (hubspotContactId: string): string =>
-    nomsIntervenants.get(hubspotContactId) ??
-    nomIntervenant(nomsDocument.get(hubspotContactId), hubspotContactId);
+    nomIntervenant(nomsIntervenants.get(hubspotContactId), hubspotContactId);
 
   return (
     <Flex direction="column" gap="extra-small">
@@ -135,51 +130,39 @@ export function ApercuPhasage({
         <Tag inline>{formaterMontant(totaux.prix_total)}</Tag>
       </Flex>
 
-      {/* Le rapprochement est le point de contrôle de l'aperçu : il est ouvert d'emblée. */}
+      {/* Qui fait quoi : le point de contrôle de l'aperçu, ouvert d'emblée. */}
       <Accordion
-        title={`Intervenants rapprochés (${rapproches.length})`}
+        title={`Intervenants (${intervenants.length})`}
         size="extra-small"
         defaultOpen
       >
-        {rapproches.length === 0 ? (
-          <Text variant="microcopy">Le phasage ne cite aucun intervenant.</Text>
+        {intervenants.length === 0 ? (
+          <Text variant="microcopy">Aucun intervenant.</Text>
         ) : (
           <Flex direction="column" gap="extra-small">
-            <Text variant="microcopy">
-              Vérifiez le contact retenu pour chaque nom du document.
-            </Text>
-            {rapproches.map((intervenant) => {
-              const jeh = jehParContact.get(intervenant.hubspot_contact_id);
-              return (
-                <Flex
-                  key={intervenant.hubspot_contact_id}
-                  direction="row"
-                  justify="between"
-                  align="center"
-                  gap="small"
-                  wrap="wrap"
+            {intervenants.map((intervenant) => (
+              <Flex
+                key={intervenant.hubspot_contact_id}
+                direction="row"
+                justify="between"
+                align="center"
+                gap="small"
+                wrap="wrap"
+              >
+                <Link
+                  href={{
+                    url: lienFicheContact(
+                      portalId,
+                      intervenant.hubspot_contact_id,
+                    ),
+                    external: true,
+                  }}
                 >
-                  <Flex direction="column" gap="flush">
-                    <Text>{intervenant.nom_document}</Text>
-                    <Link
-                      href={{
-                        url: lienFicheContact(
-                          portalId,
-                          intervenant.hubspot_contact_id,
-                        ),
-                        external: true,
-                      }}
-                    >
-                      {nomIntervenant(
-                        nomsIntervenants.get(intervenant.hubspot_contact_id),
-                        intervenant.hubspot_contact_id,
-                      )}
-                    </Link>
-                  </Flex>
-                  {jeh === undefined ? null : <Tag inline>{jeh} JEH</Tag>}
-                </Flex>
-              );
-            })}
+                  {nomContact(intervenant.hubspot_contact_id)}
+                </Link>
+                <Tag inline>{intervenant.nb_jeh} JEH</Tag>
+              </Flex>
+            ))}
           </Flex>
         )}
       </Accordion>
@@ -197,7 +180,11 @@ export function ApercuPhasage({
                 {formaterMontant(phase.prix_phase)}
               </Text>
               <LigneFacultative
-                libelle="Période"
+                libelle="Calendrier"
+                valeur={semainesDePhase(phase)}
+              />
+              <LigneFacultative
+                libelle="Dates"
                 valeur={periodeDePhase(phase)}
               />
               <LigneFacultative

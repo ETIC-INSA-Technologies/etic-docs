@@ -7,20 +7,39 @@ import { Card, CardHeader } from "../Card";
 import { ErrorState } from "../ErrorState";
 import { Field, Textarea } from "../Field";
 import { FormulaireDepot } from "./FormulaireDepot";
+import { FormulaireRepartition } from "./FormulaireRepartition";
 
-/* -- Les trois issues de l'attente (PHA-05) -------------------------------- */
+/* -- Les issues de l'attente (PHA-05) -------------------------------------- */
 
 /**
- * Trois issues, présentées comme trois CHOIX : chacune porte ce qu'elle suppose
+ * Les issues, présentées comme des CHOIX : chacune porte ce qu'elle suppose
  * d'avoir fait avant, ce qu'elle coûte et ce qu'elle préserve. Alignées en
- * boutons, elles se vaudraient — or la troisième jette le travail fait et les
- * deux premières le gardent, et seule la deuxième appelle le fournisseur d'IA.
+ * boutons, elles se vaudraient — or la dernière jette le travail fait et les
+ * autres le gardent, et seul le complément appelle le fournisseur d'IA.
+ *
+ * La répartition des JEH ne s'offre que si la transaction a plusieurs
+ * intervenants (`analyse.repartition` non nul) : avec un seul, il fait tout.
  */
-export function TroisIssues({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
+export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
   return (
     <Card>
       <CardHeader titre="Sortir de l'attente" />
       <ol className="divide-y divide-line">
+        {analyse.repartition && (
+          <li className="px-4 py-4">
+            <Issue
+              titre="Répartir les JEH"
+              description="La transaction compte plusieurs intervenants : indiquez les JEH de chacun sur chaque phase."
+            >
+              <FormulaireRepartition
+                // Repart de ce que le serveur connaît après chaque évolution de l'analyse.
+                key={analyse.updated_at}
+                etudeId={etudeId}
+                repartition={analyse.repartition}
+              />
+            </Issue>
+          </li>
+        )}
         <li className="px-4 py-4">
           <Reverifier etudeId={etudeId} etat={analyse.etat} />
         </li>
@@ -55,7 +74,7 @@ function Reverifier({ etudeId, etat }: { etudeId: string; etat: EtatAnalyse }) {
       }
       description={
         ecartAvecLeCrm
-          ? "Une fois la transaction corrigée (contact associé avec le libellé « Intervenant.e », nombre de JEH, montant), le résultat conservé est recontrôlé tel quel."
+          ? "Une fois la transaction corrigée (contacts associés avec le libellé « Intervenant.e », prix du JEH, nombre de JEH, montant), le résultat conservé est recontrôlé tel quel."
           : "Ce qui manque vient du document : pour le lever, complétez par un contexte."
       }
       erreur={reverification.error}
@@ -80,7 +99,7 @@ function Completer({ etudeId }: { etudeId: string }) {
   return (
     <Issue
       titre="Compléter par un contexte"
-      description="Ce que le document ne dit pas, mais que vous savez : une date de phase, la répartition des JEH, le nom complet d'un intervenant. L'analyse est relancée avec ce contexte."
+      description="Ce que le document ne dit pas, mais que vous savez : les semaines d'une phase, ses JEH, un livrable. L'analyse est relancée avec ce contexte."
       erreur={complement.error}
     >
       <div className="space-y-2">
@@ -95,7 +114,7 @@ function Completer({ etudeId }: { etudeId: string }) {
               value={texte}
               maxLength={TAILLE_MAX_CONTEXTE}
               disabled={complement.isPending}
-              placeholder="La phase 2 se déroule du 3 au 28 mars ; les JEH y sont répartis à parts égales entre les deux intervenants."
+              placeholder="La phase 2 couvre les semaines 3 à 6 et compte 8 JEH."
               onChange={(e) => setTexte(e.target.value)}
             />
           )}

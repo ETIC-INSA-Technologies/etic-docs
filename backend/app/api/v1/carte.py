@@ -60,6 +60,7 @@ from app.schemas.carte import (
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
+    RepartitionCarteIn,
     analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
@@ -550,7 +551,7 @@ async def phasage(db: SessionDb, principal: Carte, hubspot_deal_id: DealId) -> E
     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
     à toutes les transactions, y compris celles qui n'ont pas de phasage.
 
-    Rien n'est lu de HubSpot ici : l'état et le rapprochement sont en base (NFR-10).
+    Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
     """
     _exiger(principal, PERMISSION_READ)
     etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
@@ -591,6 +592,27 @@ async def phasage_reverifier(
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
     ligne = await analyse_phasage.reverifier(
         db, etude_id=etude.id, principal=principal, request=request
+    )
+    return await etat_phasage.analyse_carte_servie(db, ligne)
+
+
+@router.post("/phasage/repartir", summary="Répartit les JEH entre les intervenants (PHA-05)")
+async def phasage_repartir(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: RepartitionCarteIn
+) -> AnalyseCarteOut:
+    """Range la répartition des JEH de chaque phase, puis recontrôle sans appeler l'IA.
+
+    `422` sur le champ `phases` si une phase ne somme pas à ses JEH, en nommant la phase.
+    MET-10 s'applique comme pour une revérification.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne = await analyse_phasage.repartir(
+        db,
+        etude_id=etude.id,
+        repartition=donnees.phases,
+        principal=principal,
+        request=request,
     )
     return await etat_phasage.analyse_carte_servie(db, ligne)
 

@@ -164,8 +164,9 @@ ETATS_ANALYSE: Final[Mapping[str, str]] = MappingProxyType(
 #: Écarts entre un résultat d'analyse et la transaction, avant toute application (PHA-04).
 ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "intervenant_introuvable": "Intervenants sans contact correspondant",
-        "intervenant_ambigu": "Intervenants correspondant à plusieurs contacts",
+        "aucun_intervenant": "Intervenants de l'étude",
+        "repartition_a_saisir": "Répartition des JEH entre les intervenants",
+        "prix_jeh_indetermine": "Prix du JEH",
         "total_jeh": "Nombre total de JEH",
         "repartition_jeh_phase": "Répartition des JEH d'une phase",
         "prix_total": "Prix total",
@@ -187,10 +188,10 @@ CHAMPS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "titre": "titre",
         "nb_jeh": "nombre de JEH",
         "prix_jeh": "prix du JEH",
+        "semaine_debut": "semaine de début",
+        "semaine_fin": "semaine de fin",
         "date_debut": "date de début",
         "date_fin": "date de fin",
-        "intervenants": "répartition entre les intervenants",
-        "prenom": "prénom",
         "nom": "nom",
         "livrables": "livrables",
         "elements_client": "éléments à fournir par le client",
@@ -206,7 +207,6 @@ CHAMPS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
 ELEMENTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "phases": "phase",
-        "intervenants": "intervenant",
         "livrables": "livrable",
         "elements_client": "élément client",
     }
@@ -220,8 +220,8 @@ _SEGMENT: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z_]\w*)(?:\[(\d+)\])?$")
 
 
 def libelle_champ_phasage(chemin: str) -> str:
-    """Chemin d'un manque en langage métier : `phases[1].intervenants[2].nb_jeh` devient
-    « Phase 2 · intervenant 3 · nombre de JEH ».
+    """Chemin d'un manque en langage métier : `phases[1].semaine_debut` devient
+    « Phase 2 · semaine de début ».
 
     Un segment inconnu est rendu tel quel plutôt que tu : un champ ajouté au schéma
     d'extraction doit apparaître imparfaitement, jamais disparaître de la liste des manques.
@@ -268,6 +268,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "phasage.analyse": "Analyse du phasage",
         "phasage.contexte": "Contexte complémentaire de phasage",
         "phasage.reverification": "Revérification d'une analyse",
+        "phasage.repartition": "Répartition des JEH d'une analyse",
         "phasage.application": "Application d'une analyse",
         "phasage.abandon": "Abandon d'une analyse",
     }

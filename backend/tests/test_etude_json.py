@@ -169,6 +169,64 @@ def test_met06_recalcul_impossible_a_contourner_en_construisant_le_modele() -> N
     assert modele.totaux.nb_jeh_total == 2
 
 
+def _phase_en_semaines(signature: str | None, **phase: Any):
+    return valider_payload(
+        {
+            "etude": ETUDE,
+            "sync": {"synchronise_le": "2026-01-01T00:00:00+00:00", "source": "admin"},
+            "dates": {"signature": signature},
+            "phases": [{"numero": 1, "titre": "P", "nb_jeh": 2, **phase}],
+        }
+    ).phases[0]
+
+
+@pytest.mark.parametrize(
+    ("signature", "attendu"),
+    [
+        pytest.param("2026-10-07", ("2026-10-19", "2026-10-30"), id="mercredi"),
+        pytest.param("2026-10-12", ("2026-10-19", "2026-10-30"), id="lundi_meme"),
+        pytest.param("2026-10-18", ("2026-10-26", "2026-11-06"), id="dimanche"),
+        pytest.param(None, (None, None), id="sans_signature"),
+    ],
+)
+def test_met06_les_dates_d_une_phase_en_semaines_se_calculent_depuis_la_signature(
+    signature, attendu
+) -> None:
+    """CA de MET-06 (amendé le 2026-10-05) : semaines 2 à 3 → du lundi de la semaine 2 au
+    vendredi de la semaine 3, la semaine 1 commençant le lundi qui suit la signature."""
+    phase = _phase_en_semaines(signature, semaine_debut=2, semaine_fin=3)
+
+    dates = tuple(None if d is None else d.isoformat() for d in (phase.date_debut, phase.date_fin))
+    assert dates == attendu
+
+
+def test_met06_des_dates_fournies_pour_une_phase_en_semaines_sont_recalculees() -> None:
+    """Les semaines font foi : une date saisie à côté est remplacée, comme tout champ calculé."""
+    phase = _phase_en_semaines(
+        "2026-10-07",
+        semaine_debut=1,
+        semaine_fin=1,
+        date_debut="2026-01-01",
+        date_fin="2025-01-01",
+    )
+
+    assert (phase.date_debut.isoformat(), phase.date_fin.isoformat()) == (
+        "2026-10-12",
+        "2026-10-16",
+    )
+
+
+@pytest.mark.parametrize(
+    "semaines",
+    [{"semaine_debut": 2}, {"semaine_debut": 3, "semaine_fin": 2}, {"semaine_debut": 0}],
+    ids=["fin_absente", "fin_avant_debut", "semaine_nulle"],
+)
+def test_met07_des_semaines_incoherentes_sont_rejetees(semaines) -> None:
+    """Une phase située en semaines porte ses deux semaines, dans l'ordre, à partir de 1."""
+    with pytest.raises(AppError):
+        _phase_en_semaines("2026-10-07", **semaines)
+
+
 def test_met13_identite_de_l_etude_reecrite_par_le_serveur(
     client, entetes_manage, make_etude, db
 ) -> None:

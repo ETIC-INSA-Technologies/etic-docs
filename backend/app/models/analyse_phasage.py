@@ -45,10 +45,9 @@ class AnalysePhasage(TimestampMixin, Base):
     que par son `document_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
     garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
 
-    **Ce qui n'est pas ici non plus : une donnée personnelle du CRM** (NFR-05). Le résultat
-    d'extraction porte les prénoms et noms **lus dans le PDF** — c'est le document lui-même,
-    pas l'annuaire — et le rapprochement avec les contacts de la transaction (PHA-04) n'ajoute
-    que des identifiants de contact.
+    **Ce qui n'est pas ici non plus : un nom de personne** (NFR-05). Le résultat d'extraction
+    ne nomme personne (amendement du 2026-10-05), et le complément tiré de la transaction
+    (PHA-04) n'ajoute que des identifiants de contact.
     """
 
     __tablename__ = "analyses_phasage"
@@ -93,14 +92,19 @@ class AnalysePhasage(TimestampMixin, Base):
     #: et que « compléter » renvoie au fournisseur (PHA-05).
     resultat: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
 
-    #: Rapprochement des intervenants au dernier contrôle (PHA-04) : liste d'objets
-    #: `{"nom": <tel que le document l'écrit>, "hubspot_contact_id": …}`, dans l'ordre de
-    #: première apparition. Conservé pour que l'aperçu (PHA-06) se construise **sans rappeler
-    #: HubSpot** : il reste lisible quand le CRM est indisponible, et une consultation d'écran
-    #: ne coûte pas une lecture du CRM (NFR-10). Il peut donc dater — l'application, elle,
-    #: relit HubSpot et refait le rapprochement avant d'écrire quoi que ce soit.
-    #: Les noms ne sont **pas** des données persistées du CRM : ils viennent du PDF (NFR-05).
-    rapprochement: Mapped[list[Any]] = mapped_column(JSONBType, nullable=False, default=list)
+    #: Complément du dernier contrôle (PHA-04) — `phasage_resultat.Complement.persiste()` :
+    #: `{"prix_jeh": …, "intervenants": [<identifiants>], "repartition": [[…]] | null}`.
+    #: Conservé pour que l'aperçu (PHA-06) et la saisie de la répartition se construisent **sans
+    #: rappeler HubSpot** : ils restent lisibles quand le CRM est indisponible, et une
+    #: consultation d'écran ne coûte pas une lecture du CRM (NFR-10). Il peut donc dater —
+    #: l'application, elle, relit HubSpot et recomplète avant d'écrire quoi que ce soit.
+    #: `NULL` tant qu'aucun contrôle n'a eu lieu.
+    complement: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
+
+    #: Répartition des JEH saisie par l'utilisateur quand la transaction a plusieurs
+    #: intervenants (PHA-05) : une liste par phase de `{"hubspot_contact_id", "nb_jeh"}`.
+    #: Saisie humaine, elle survit aux contrôles qui la jugent ; `NULL` tant qu'aucune ne l'a été.
+    repartition: Mapped[list[Any] | None] = mapped_column(JSONBType, nullable=True)
 
     #: Écarts avec la transaction constatés au dernier contrôle (PHA-04) : liste d'objets
     #: `{"ecart": …, "valeurs": {…}}`. Vide quand le résultat concorde, et dans tout autre état

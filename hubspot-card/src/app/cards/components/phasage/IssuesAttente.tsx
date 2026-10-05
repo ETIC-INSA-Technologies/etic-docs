@@ -1,12 +1,16 @@
 /**
- * Les trois issues d'une analyse bloquée (PHA-05), proposées telles quelles pour une analyse
+ * Les issues d'une analyse bloquée (PHA-05), proposées telles quelles pour une analyse
  * `incomplete` (des manques) comme pour une analyse `en_attente` (un écart avec HubSpot) :
  *
- * 1. **revérifier** — la transaction a été corrigée dans HubSpot ; la cohérence est recontrôlée
- *    sur le résultat conservé, sans le moindre appel au fournisseur d'IA ;
+ * 1. **revérifier** — la transaction a été corrigée dans HubSpot (prix du JEH, contacts
+ *    « Intervenant.e ») ; la cohérence est recontrôlée sur le résultat conservé, sans le moindre
+ *    appel au fournisseur d'IA ;
  * 2. **compléter** — l'utilisateur écrit ce que le document ne dit pas, en 1000 caractères au
  *    plus ; le fournisseur reprend le résultat et le document à la lumière de ce texte ;
- * 3. **reprendre de zéro** — un nouveau PDF ; l'analyse en cours est abandonnée.
+ * 3. **reprendre de zéro** — un nouveau PDF ; l'analyse en cours est abandonnée ;
+ * 4. **répartir** — seulement quand la transaction a plusieurs intervenants : l'utilisateur
+ *    saisit les JEH de chaque phase pour chacun (`RepartitionJeh`), puis la cohérence est
+ *    recontrôlée sans appel à l'IA. Proposée en tête : c'est la saisie qu'on attend de lui.
  *
  * Aucune n'est cachée selon l'état : c'est l'utilisateur qui sait ce qui bloque, et le serveur
  * refuse ce qui n'a pas lieu d'être. Toutes sont des écritures (AUTH-06) : un `eticdocs.read`
@@ -25,23 +29,40 @@ import {
 } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
-import { TAILLE_MAX_CONTEXTE, type ContextePhasage } from '../../api/types.ts';
+import {
+  TAILLE_MAX_CONTEXTE,
+  type ContextePhasage,
+  type JehIntervenant,
+  type RepartitionPhasage,
+} from '../../api/types.ts';
 import type { ActionPhasage } from '../../hooks/usePhasage.ts';
 import { formaterHorodatage } from '../../format.ts';
 import { BoutonReprise } from './BoutonReprise.tsx';
+import { RepartitionJeh } from './RepartitionJeh.tsx';
 
 interface ProprietesIssuesAttente {
   contextes: ContextePhasage[];
+  /** Saisie de la répartition des JEH ; `null` : un seul intervenant, rien à saisir. */
+  repartition: RepartitionPhasage | null;
+  /** Version de l'analyse servie : une nouvelle version remet la saisie à son pré-remplissage. */
+  versionAnalyse: string;
+  /** Noms lus dans HubSpot, par identifiant de contact (HUB-03). */
+  nomsIntervenants: ReadonlyMap<string, string>;
   actionEnCours: ActionPhasage | null;
   onReverifier: () => void;
+  onRepartir: (repartition: JehIntervenant[][]) => void;
   onCompleter: (texte: string) => void;
   onReprendre: () => void;
 }
 
 export function IssuesAttente({
   contextes,
+  repartition,
+  versionAnalyse,
+  nomsIntervenants,
   actionEnCours,
   onReverifier,
+  onRepartir,
   onCompleter,
   onReprendre,
 }: ProprietesIssuesAttente) {
@@ -49,7 +70,7 @@ export function IssuesAttente({
 
   const longueur = texte.length;
   const envoyable = texte.trim().length > 0 && longueur <= TAILLE_MAX_CONTEXTE;
-  // Une action en vol fige les deux autres : elles porteraient sur un état en train de changer.
+  // Une action en vol fige les autres : elles porteraient sur un état en train de changer.
   const occupe = actionEnCours !== null;
 
   return (
@@ -60,8 +81,19 @@ export function IssuesAttente({
         Comment débloquer l’analyse
       </Text>
 
+      {repartition ? (
+        <RepartitionJeh
+          key={versionAnalyse}
+          repartition={repartition}
+          nomsIntervenants={nomsIntervenants}
+          actionEnCours={actionEnCours}
+          onRepartir={onRepartir}
+        />
+      ) : null}
+
       <LoadingButton
-        variant="primary"
+        // Un seul bouton principal : la répartition, quand elle est à saisir.
+        variant={repartition ? 'secondary' : 'primary'}
         size="sm"
         disabled={occupe}
         loading={actionEnCours === 'reverification'}

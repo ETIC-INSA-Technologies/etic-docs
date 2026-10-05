@@ -134,7 +134,7 @@ def test_une_indisponibilite_nomme_le_service_par_son_libelle() -> None:
         ("synthese.objectifs", "Synthèse · objectifs de l'étude"),
         ("phases", "Phases"),
         ("livrables[2].format", "Livrable 3 · format de livraison"),
-        ("phases[1].intervenants[2].nb_jeh", "Phase 2 · intervenant 3 · nombre de JEH"),
+        ("phases[1].semaine_debut", "Phase 2 · semaine de début"),
         ("elements_client[0].nom", "Élément client 1 · nom"),
         # Un champ que la table ne connaît pas apparaît brut plutôt que de disparaître.
         ("phases[0].cadence_livraison", "Phase 1 · cadence_livraison"),

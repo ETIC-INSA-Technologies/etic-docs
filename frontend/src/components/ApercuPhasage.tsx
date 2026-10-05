@@ -4,72 +4,29 @@ import { libelleContact } from "../lib/intervenants";
 import type { ApercuPhasage as Apercu, EtudeJsonPayload } from "../types/api";
 import { Card, CardBody, CardHeader, Donnee } from "./Card";
 import { CarteElements, CarteSynthese, TableauPhases } from "./ContenuEtude";
-import { Table, Td, Th, Tr } from "./Table";
 
 /**
  * PHA-06 — l'aperçu d'une analyse prête : ce que la confirmation ÉCRIRA.
  *
  * `apercu.json_etude` n'est pas un résumé du résultat, c'est le payload complet
  * tel qu'il serait persisté, champs calculés compris. L'écran le montre donc
- * vraiment — synthèse, phases avec leurs intervenants et leurs JEH, livrables,
- * éléments à fournir par le client, totaux — avec les mêmes blocs que l'onglet
- * « Contenu de l'étude », qu'il remplacera.
- *
- * Une seule chose y est montrée qui n'ira PAS dans le JSON : le nom que le
- * document donne à chaque intervenant rapproché. Le JSON ne porte que des
- * identifiants de contacts (MET-18, NFR-05) — sans ces noms, personne ne peut
- * vérifier que le rapprochement de PHA-04 a désigné les bonnes personnes.
+ * vraiment — synthèse, phases avec leurs semaines, leurs intervenants et leurs JEH,
+ * livrables, éléments à fournir par le client, totaux — avec les mêmes blocs que
+ * l'onglet « Contenu de l'étude », qu'il remplacera. Les intervenants y sont nommés
+ * depuis HubSpot, comme partout ailleurs (MET-18).
  */
 export function ApercuPhasage({ apercu }: { apercu: Apercu }) {
   const payload = apercu.json_etude;
   const connus = useIntervenants();
-  const noms = new Map(
-    apercu.intervenants.map((intervenant) => [
-      intervenant.hubspot_contact_id,
-      intervenant.nom_document,
-    ]),
-  );
-  const nomContact = (id: string) => noms.get(id) ?? libelleContact(id, connus.data?.items);
+  const nomContact = (id: string) => libelleContact(id, connus.data?.items);
 
   return (
     <div className="space-y-4">
-      <Rapprochement apercu={apercu} />
       <CarteSynthese payload={payload} />
       <TableauPhases payload={payload} nomContact={nomContact} signalerSansIntervenant />
       <Totaux payload={payload} nomContact={nomContact} />
       <CarteElements payload={payload} />
     </div>
-  );
-}
-
-/** Le rapprochement lui-même (PHA-04) : le nom lu dans le document, et le contact
- *  retenu, nommé depuis HubSpot. C'est ce tableau qui répond à « est-ce bien de cette
- *  personne qu'il s'agit ? ». */
-function Rapprochement({ apercu }: { apercu: Apercu }) {
-  const connus = useIntervenants();
-  const intervenants = apercu.intervenants;
-  if (intervenants.length === 0) return null;
-
-  return (
-    <Card>
-      <CardHeader titre="Intervenants rapprochés" />
-      <Table>
-        <thead>
-          <tr>
-            <Th>Nom écrit dans le phasage</Th>
-            <Th>Contact HubSpot retenu</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {intervenants.map((intervenant) => (
-            <Tr key={intervenant.hubspot_contact_id}>
-              <Td className="font-medium text-ink">{intervenant.nom_document}</Td>
-              <Td>{libelleContact(intervenant.hubspot_contact_id, connus.data?.items)}</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </Card>
   );
 }
 

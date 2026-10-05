@@ -31,6 +31,7 @@ from tests.phasage_exemples import (
     JEANNE,
     PAUL,
     PDF_PHASAGE,
+    REPARTITION_JEANNE_PAUL,
     creer_type_phasage,
     extraction_complete,
     installateur_hubspot,
@@ -309,10 +310,10 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
     """CA de HUB-07 et §13.4 étapes 2 à 4 : du dépôt à l'application, sans quitter la carte."""
-    hubspot(contacts=(JEANNE,))
+    hubspot(contacts=())
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
-    # 2. dépôt depuis la page ouverte par la carte : un intervenant n'est pas associé.
+    # 2. dépôt depuis la page ouverte par la carte : la transaction n'a pas d'intervenant.
     # Le dépôt rend `en_cours` sans attendre le fournisseur ; la carte suit l'état ensuite.
     url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
     assert _deposer(client, _jeton_de(url)).json()["etat"] == "en_cours"
@@ -320,9 +321,10 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     suivi = requete_carte(
         CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
-    assert suivi["analyse"]["ecarts"][0]["etic_docs"] == "Paul Ferrand"
+    assert [ecart["ecart"] for ecart in suivi["analyse"]["ecarts"]] == ["aucun_intervenant"]
 
-    # 3. le contact est associé dans HubSpot, puis « revérifier » — sans appel à l'IA.
+    # 3. deux intervenants sont associés dans HubSpot, « revérifier » attend la répartition,
+    # que la carte saisit — le tout sans appel à l'IA.
     hubspot(contacts=(JEANNE, PAUL))
     appels_avant = len(ia_factice.appels)
     reverification = requete_carte(
@@ -331,7 +333,15 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
         entetes_droits=entetes_write,
     )
     assert reverification.status_code == 200, reverification.text
-    assert reverification.json()["etat"] == "prete"
+    assert reverification.json()["etat"] == "en_attente"
+    assert reverification.json()["repartition"]["intervenants"] == ["C-1", "C-2"]
+    repartition = requete_carte(
+        "/api/v1/carte/phasage/repartir",
+        corps={"hubspot_deal_id": etude.hubspot_deal_id, "phases": REPARTITION_JEANNE_PAUL},
+        entetes_droits=entetes_write,
+    )
+    assert repartition.status_code == 200, repartition.text
+    assert repartition.json()["etat"] == "prete"
     assert len(ia_factice.appels) == appels_avant
 
     # 4. aperçu puis confirmation.
@@ -340,15 +350,9 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     ).json()["analyse"]["apercu"]
     # L'aperçu de la carte ne porte que les blocs que la confirmation écrit (PHA-06) : le reste
     # du JSON d'étude ne change pas, et n'a donc rien à faire dans une réponse de carte.
-    assert set(apercu) == {
-        "synthese",
-        "phases",
-        "livrables",
-        "elements_client",
-        "totaux",
-        "intervenants",
-    }
+    assert set(apercu) == {"synthese", "phases", "livrables", "elements_client", "totaux"}
     assert apercu["totaux"]["nb_jeh_total"] == 20
+    assert apercu["phases"][0]["semaine_debut"] == 1
 
     application = requete_carte(
         "/api/v1/carte/phasage/appliquer",

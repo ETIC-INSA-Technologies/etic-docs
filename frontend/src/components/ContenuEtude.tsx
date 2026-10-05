@@ -30,11 +30,14 @@ export function CarteSynthese({ payload }: { payload: EtudeJsonPayload }) {
 }
 
 /**
- * Phases, avec leurs intervenants et leurs JEH.
+ * Phases, avec leurs intervenants, leurs JEH et leur planning.
  *
- * `nomContact` désigne un intervenant (nom HubSpot, ou nom lu dans le document pour un
- * aperçu). `signalerSansIntervenant` : dans un aperçu, une phase sans répartition est à
- * vérifier ; dans l'étude, c'est l'état normal tant qu'aucun phasage n'est appliqué.
+ * Une phase planifiée en semaines a ses dates calculées depuis la signature : vides tant
+ * que l'étude n'est pas signée, d'où les semaines montrées à part.
+ *
+ * `nomContact` nomme un intervenant depuis HubSpot. `signalerSansIntervenant` : dans un
+ * aperçu, une phase sans répartition est à vérifier ; dans l'étude, c'est l'état normal tant
+ * qu'aucun phasage n'est appliqué.
  */
 export function TableauPhases({
   payload,
@@ -62,6 +65,7 @@ export function TableauPhases({
               <Th className={NUMERIQUE}>Nb JEH</Th>
               <Th className={NUMERIQUE}>Prix JEH</Th>
               <Th className={NUMERIQUE}>Prix de phase</Th>
+              <Th>Semaines</Th>
               <Th>Période</Th>
             </tr>
           </thead>
@@ -81,6 +85,9 @@ export function TableauPhases({
                 <Td className={NUMERIQUE}>{formaterEuros(phase.prix_jeh)}</Td>
                 <Td className={`bg-canvas/60 font-medium ${NUMERIQUE}`}>
                   {formaterEuros(phase.prix_phase)}
+                </Td>
+                <Td className="whitespace-nowrap tabular-nums">
+                  {formaterSemaines(phase.semaine_debut, phase.semaine_fin)}
                 </Td>
                 <Td className="whitespace-nowrap text-muted">
                   {phase.date_debut || phase.date_fin
@@ -102,6 +109,7 @@ export function TableauPhases({
                   {formaterEuros(payload.totaux?.prix_total)}
                 </Td>
                 <Td />
+                <Td />
               </tr>
             </tfoot>
           )}
@@ -109,6 +117,16 @@ export function TableauPhases({
       )}
     </Card>
   );
+}
+
+/** Semaines d'une phase : « S1–S4 », « S3 » pour une seule, « — » si aucune. Le JSON d'étude
+ *  ne porte jamais une semaine sans l'autre. */
+function formaterSemaines(
+  debut: number | null | undefined,
+  fin: number | null | undefined,
+): string {
+  if (debut == null || fin == null) return "—";
+  return debut === fin ? `S${debut}` : `S${debut}–S${fin}`;
 }
 
 function IntervenantsPhase({

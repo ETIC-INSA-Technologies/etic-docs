@@ -26,6 +26,7 @@ import {
   demanderLienDepot,
   normaliserErreur,
   refusPourIncoherence,
+  repartirPhasage,
   reverifierPhasage,
 } from '../api/client.ts';
 import {
@@ -33,6 +34,7 @@ import {
   ETAT_ANALYSE_EN_COURS,
   type AnalysePhasage,
   type EtatPhasage,
+  type JehIntervenant,
 } from '../api/types.ts';
 
 /**
@@ -57,7 +59,12 @@ const INTERROGATIONS_MAX = 30;
 
 /** Action d'écriture en cours, pour n'animer que le bouton qui l'a déclenchée. */
 export type ActionPhasage =
-  'lien' | 'reverification' | 'completion' | 'application' | 'reprise';
+  | 'lien'
+  | 'reverification'
+  | 'repartition'
+  | 'completion'
+  | 'application'
+  | 'reprise';
 
 export interface EtatPhasageCarte {
   /**
@@ -88,6 +95,11 @@ export interface EtatPhasageCarte {
   completer: (texte: string) => void;
   /** Troisième issue (PHA-05) : abandonner l'analyse et demander un lien pour un nouveau PDF. */
   reprendreDeZero: () => void;
+  /**
+   * Quatrième issue (PHA-05), quand la transaction a plusieurs intervenants : enregistrer la
+   * répartition des JEH saisie, une liste par phase dans l'ordre des phases servies.
+   */
+  repartir: (repartition: JehIntervenant[][]) => void;
   /** Confirmation de PHA-06 : écrire les blocs de phasage du JSON d'étude. */
   appliquer: () => void;
 }
@@ -269,11 +281,24 @@ export function usePhasage(
     executer('lien', ouvrirPageDepotEmise);
   }, [executer, ouvrirPageDepotEmise]);
 
+  // Revérifier et répartir resynchronisent le JSON (MET-10) : les intervenants que HubSpot
+  // vient d'associer y sont entrés, et le contexte relu les nomme dans la saisie.
   const reverifier = useCallback(() => {
     executer('reverification', async () => {
       appliquerAnalyse(await reverifierPhasage(hubspotDealId));
+      rafraichirContexte();
     });
-  }, [executer, appliquerAnalyse, hubspotDealId]);
+  }, [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte]);
+
+  const repartir = useCallback(
+    (repartition: JehIntervenant[][]) => {
+      executer('repartition', async () => {
+        appliquerAnalyse(await repartirPhasage(hubspotDealId, repartition));
+        rafraichirContexte();
+      });
+    },
+    [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte],
+  );
 
   const completer = useCallback(
     (texte: string) => {
@@ -318,6 +343,7 @@ export function usePhasage(
     recharger,
     ouvrirDepot,
     reverifier,
+    repartir,
     completer,
     reprendreDeZero,
     appliquer,

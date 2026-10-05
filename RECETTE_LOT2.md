@@ -21,8 +21,8 @@ ou 2, et pas toujours avec un message qui désigne la bonne cause.
 | 0.2 | Vérifier que le compte de service est **« Gestionnaire de contenu »** du Drive partagé | Partage du Drive partagé | Copier, modifier et mettre à la corbeille lui suffisent. **Ne pas** le passer « Gestionnaire » : ce rôle n'est exigé que par `files.delete`, qu'ETIC Docs n'appelle jamais (GEN-06 met à la corbeille, donc reste récupérable) |
 | 0.3 | Déposer au moins un **template** dans `Templates` du Drive partagé | Drive partagé, sous le dossier racine | Un Google Doc ou un Google Slides : le rattachement refuse tout autre type de fichier. Pour l'étape 7, prévoir en plus un type de document dont le référentiel déclare une balise **sans source** — la faute est dans le référentiel, pas dans le fichier |
 | 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | La suite de tests tourne sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
-| 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**, avec un contact intervenant à associer en cours de route | Portail HubSpot 8632125 | L'étape 2 exige un phasage qui cite un intervenant **non encore associé** ; l'étape 3 l'associe |
-| 0.6 | Préparer un **PDF de phasage technique réel** citant plusieurs phases, leurs livrables et des intervenants nommés | — | C'est le seul moyen d'éprouver la règle de rapprochement des noms sur autre chose qu'un jeu de test |
+| 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**. La CE porte son nombre de JEH et son montant (total signé sans frais, ou montant, frais de gestion et éco-participation), **aucun contact « Intervenant.e »** au départ, et deux contacts intervenants prêts à être associés | Portail HubSpot 8632125 | L'étape 2 attend l'écart « aucun intervenant » ; l'étape 3 associe les deux contacts, ce qui exige la saisie de la répartition. Sans nombre de JEH ni montant, le prix du JEH ne se déduit pas : écart « Prix du JEH » |
+| 0.6 | Préparer un **PDF de phasage technique** rédigé sur le modèle de l'association : phases planifiées en semaines (`Start_week`, `Last_week`), JEH par phase, livrables — **sans** noms d'intervenants ni prix du JEH, comme un vrai phasage | — | C'est ce que l'analyse doit savoir lire depuis l'amendement du 2026-10-05 : ce qu'un phasage n'écrit pas est repris de la transaction |
 
 Aucun scope OAuth supplémentaire, aucune nouvelle variable d'environnement : `GOOGLE_*`,
 `HUBSPOT_*` et le reste sont ceux du Lot 1.
@@ -44,31 +44,42 @@ porte `parametre.modification` **sans la valeur de la clé**.
 ### 2. Dépôt d'un phasage et écart nommé — AUTH-09, PHA-01 à PHA-04
 
 **Faire** — Sur la transaction CE de test, ouvrir la carte en `write`, cliquer « Déposer le
-phasage », déposer dans la fenêtre le PDF de phasage (0.6) qui cite un intervenant non associé,
-puis fermer la fenêtre. Ajouter éventuellement un contexte complémentaire (1000 caractères au
-plus).
+phasage », déposer dans la fenêtre le PDF de phasage (0.6), la transaction n'ayant encore aucun
+intervenant, puis fermer la fenêtre. Ajouter éventuellement un contexte complémentaire (1000
+caractères au plus).
 
 **Attendu** — La page de dépôt (`/phasage/depot`) s'affiche **dans une fenêtre HubSpot**, **sans
 passer par l'authentification de l'admin** ; une fenêtre blanche signale un refus d'iframe
 (`frame-ancestors` de `frontend/nginx.conf`, `permittedUrls.iframe` de la carte). À la fermeture,
 la carte relit l'état sans autre clic. L'analyse passe par « Analyse en cours », puis s'arrête sur
-**« En attente de correction »** avec l'écart **nommé** : le ou les intervenants cités que la
-transaction n'associe pas. L'audit porte `phasage.depot` puis `phasage.analyse` (et
-`phasage.contexte` si un contexte a été saisi).
+**« En attente de correction »** avec l'écart **nommé** : aucun contact « Intervenant.e » sur la
+transaction. Ni le prix du JEH ni les noms absents du phasage ne sont signalés comme manques. Si
+l'analyse s'arrête d'abord sur **« Informations manquantes »** (par exemple des limites de l'étude
+qu'un phasage réel n'écrit que par livrable), ce n'est pas un échec : les manques passent avant
+le contrôle avec HubSpot ; un contexte complémentaire les lève, et l'écart « aucun intervenant »
+apparaît ensuite.
+L'audit porte `phasage.depot` puis `phasage.analyse` (et `phasage.contexte` si un contexte a été
+saisi).
 
-**À noter au passage** — la durée de l'appel (NFR-10 borne à 120 s), la consommation rendue, et si
-le résultat déclare des **manques**.
+**À noter au passage** — la durée de l'appel (NFR-10 borne à 120 s), la consommation rendue, si
+le résultat déclare des **manques**, et si les **semaines** de chaque phase ont été lues (elles
+apparaîtront dans l'aperçu, étape 4).
 
 **Constaté** —
 
-### 3. Revérification sans nouvel appel — PHA-05
+### 3. Revérification et répartition, sans nouvel appel — PHA-05
 
-**Faire** — Associer le contact manquant à la transaction dans HubSpot, puis « Revérifier » depuis
-la carte.
+**Faire** — Associer les deux contacts à la transaction dans HubSpot avec le libellé
+« Intervenant.e », puis « Revérifier » depuis la carte. Saisir ensuite la répartition des JEH :
+d'abord avec une phase dont la somme est fausse, puis juste.
 
-**Attendu** — L'analyse passe à **« Prête à appliquer »**. Aucun appel à l'IA : la durée est
-immédiate et la consommation journalisée n'augmente pas. L'audit porte
-`phasage.reverification`.
+**Attendu** — Après revérification, l'analyse reste **« En attente de correction »**, écart
+« Répartition des JEH entre les intervenants », et la carte propose la saisie : une ligne par
+phase avec ses JEH, un champ par intervenant, nommé. Une somme fausse est refusée **en nommant la
+phase** ; une répartition juste fait passer l'analyse à **« Prête à appliquer »**. Aucun appel à
+l'IA dans les deux cas : la durée est immédiate et la consommation journalisée n'augmente pas.
+L'audit porte `phasage.reverification` puis `phasage.repartition`. *Variante* : avec un seul
+intervenant associé, la revérification suffit — il reçoit tous les JEH, sans saisie.
 
 **Constaté** —
 
@@ -76,9 +87,13 @@ immédiate et la consommation journalisée n'augmente pas. L'audit porte
 
 **Faire** — Consulter l'aperçu, confirmer l'application. Puis déclencher « Rafraîchir la synchro ».
 
-**Attendu** — Le JSON de l'étude porte les phases, les livrables, les objectifs, les limites et
-les **JEH par intervenant**. La resynchronisation **ne les modifie pas** : elle n'écrit que
-l'identité de l'étude, le bloc Personnes, `transaction` et `dates`. L'audit porte
+**Attendu** — Le JSON de l'étude porte les phases avec leurs **semaines** et le **prix du JEH de
+la transaction**, les livrables, les objectifs, les limites et les **JEH par intervenant** saisis
+à l'étape 3. Les dates des phases sont **vides tant que la transaction n'a pas de date de
+signature** ; renseignée, la semaine 1 commence le lundi qui suit la signature et chaque phase
+finit le vendredi de sa dernière semaine. La resynchronisation **ne modifie pas** les blocs du
+phasage : elle n'écrit que l'identité de l'étude, le bloc Personnes, `transaction` et `dates` —
+et, si elle apporte la date de signature, les dates calculées des phases. L'audit porte
 `phasage.application` puis `json.resynchronisation`.
 
 **Constaté** —
@@ -177,11 +192,10 @@ identifiant de contact et son taux de rétribution (MET-18). Elles ne figurent q
 documents générés, sur le Drive. Le journal retrace l'ensemble du scénario avec un identifiant de
 corrélation par requête.
 
-**À vérifier aussi** — `analyses_phasage` **conserve les prénoms et noms lus dans le PDF** (pas
-ceux du CRM), sans limite de durée : c'est la contrepartie de « revérifier sans nouvel appel à
-l'IA » (étape 3). C'est la première table du projet dans ce cas. La revue en fait état et donne la
-procédure d'effacement d'une personne, étape 5 *bis* incluse (`DATABASE.md` §10) : reste à décider
-si la conservation sans limite tient.
+**À vérifier aussi** — `analyses_phasage` ne porte **aucun nom de personne** : son `resultat` ne
+cite aucun intervenant, `complement` et `repartition` ne gardent que des identifiants de contact
+(amendement du 2026-10-05, migration `0019`). Seul un contexte complémentaire rédigé par un
+membre pourrait en citer un (`DATABASE.md` §10, étape 5 *bis*).
 
 **Constaté** —
 
@@ -207,7 +221,7 @@ mais leur réponse peut changer du code.
 |---|---|---|
 | 1 | **Réflexion adaptative avec sortie structurée** dans un même appel : le SDK les accepte tous deux, rien n'a prouvé qu'ils cohabitent | Étape 2. Un refus arriverait en `400` |
 | 2 | **Plafond de jetons de sortie** face à un long phasage : `max_tokens` est à 16 000. La troncature **est** détectée (`stop_reason == "max_tokens"` → résultat marqué tronqué) — reste à savoir si elle survient | Étape 2, sur le PDF le plus fourni |
-| 3 | **Règle de rapprochement des noms** : « J. Dupont » dans le PDF face à « Jean Dupont » dans HubSpot | Étapes 2 et 3. Un rapprochement trop strict multiplie les écarts à corriger à la main ; trop lâche, il désigne le mauvais contact |
+| 3 | **Lecture de la planification** d'un vrai phasage : les colonnes `Start_week` / `Last_week` du récapitulatif deviennent-elles les semaines de chaque phase, sans conversion en dates ni manque déclaré ? | Étapes 2 et 4. Des semaines manquées laissent la phase « Informations manquantes » ; à corriger par un contexte complémentaire, puis dans le prompt si cela se répète |
 | 4 | **Balise coupée par la mise en forme** : `replaceAllText` ne remplace que ce qui est contigu, et la génération refuse plutôt que de livrer un document à trous. Reste à voir si de vrais templates déclenchent ce refus | Étape 6 |
 
 ## Limites connues, à ne pas confondre avec un échec

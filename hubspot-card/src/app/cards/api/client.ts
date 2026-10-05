@@ -29,6 +29,7 @@ import {
   type EtatPhasage,
   type FenetreRetribution,
   type FraisEtude,
+  type JehIntervenant,
   type LienDepot,
 } from './types.ts';
 
@@ -311,7 +312,7 @@ export function corriger(hubspotDealId: string): Promise<ContexteCarte> {
  * donc sans attendre cet appel (NFR-10) ; la section porte son propre indicateur.
  *
  * **Lecture** : `eticdocs.read` suffit. Un `read` voit l'état de l'analyse, ses manques et ses
- * écarts, et n'a accès à aucune des cinq actions ci-dessous (403).
+ * écarts, et n'a accès à aucune des six actions ci-dessous (403).
  *
  * `analyse: null` n'est pas une erreur : l'étude n'a simplement pas encore reçu de phasage.
  */
@@ -322,7 +323,7 @@ export function chargerPhasage(hubspotDealId: string): Promise<EtatPhasage> {
 }
 
 /**
- * Les cinq actions de phasage rendent l'**état de l'analyse après l'action** (`AnalyseCarteOut`), que
+ * Les six actions de phasage rendent l'**état de l'analyse après l'action** (`AnalyseCarteOut`), que
  * la carte applique tel quel : une action ne coûte jamais un second aller-retour pour savoir ce
  * qu'elle a produit. Elles exigent `eticdocs.write` (AUTH-06) et portent la garde d'anti-rejeu
  * du backend (NFR-09) : une requête signée rejouée est refusée en 401.
@@ -350,6 +351,22 @@ export function reverifierPhasage(
   return appeler<AnalysePhasage>('/phasage/reverifier', {
     methode: 'POST',
     corps: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Quatrième issue de l'attente (PHA-05), quand la transaction a plusieurs intervenants : la
+ * répartition des JEH saisie, une liste par phase, **dans l'ordre des phases servies** (`AnalysePhasage.repartition`). Un intervenant à
+ * 0 JEH peut y figurer, il est ignoré. Le serveur range la saisie puis recontrôle sans appeler
+ * l'IA ; une phase dont la somme ne tombe pas juste est refusée (422, le message la nomme).
+ */
+export function repartirPhasage(
+  hubspotDealId: string,
+  repartition: readonly (readonly JehIntervenant[])[],
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/repartir', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId, phases: repartition },
   });
 }
 

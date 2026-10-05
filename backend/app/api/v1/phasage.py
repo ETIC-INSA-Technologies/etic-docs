@@ -34,6 +34,7 @@ from app.schemas.phasage import (
     AnalyseOut,
     ContexteIn,
     EtatPhasageOut,
+    RepartitionIn,
     analyse_out,
 )
 from app.services import analyse_phasage, etat_phasage
@@ -144,7 +145,7 @@ async def etat(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtatPhas
     """État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
 
     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
-    externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+    externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le complément
     conservé au dernier contrôle.
     """
     return await etat_phasage.etat(db, etude_id=etude_id)
@@ -161,6 +162,29 @@ async def reverifier(
     """
     ligne = await analyse_phasage.reverifier(
         db, etude_id=etude_id, principal=principal, request=request
+    )
+    return await etat_phasage.analyse_servie(db, ligne)
+
+
+@router.post("/{etude_id}/repartir", summary="Répartit les JEH entre les intervenants (PHA-05)")
+async def repartir(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    etude_id: IdEtude,
+    corps: Annotated[RepartitionIn, Body()],
+) -> AnalyseOut:
+    """Range la répartition des JEH de chaque phase, puis recontrôle sans appeler l'IA.
+
+    `422` sur le champ `phases` si une phase ne somme pas à ses JEH, en nommant la phase.
+    La resynchronisation préalable suit MET-10, comme pour une revérification.
+    """
+    ligne = await analyse_phasage.repartir(
+        db,
+        etude_id=etude_id,
+        repartition=corps.phases,
+        principal=principal,
+        request=request,
     )
     return await etat_phasage.analyse_servie(db, ligne)
 

@@ -143,12 +143,14 @@ export type EcartPhasage = S["EcartOut"];
 export type ContextePhasage = S["ContexteOut"];
 /** Corps de « compléter » : le contexte seul, 1 à 1000 caractères (PHA-05). */
 export type ContexteEcriture = S["ContexteIn"];
-/** L'aperçu d'une analyse prête : le payload que l'application écrirait, et les noms
- *  que le document donne aux intervenants rapprochés. */
+/** L'aperçu d'une analyse prête : le payload que l'application écrirait. Les intervenants
+ *  n'y sont que des identifiants de contact, nommés depuis HubSpot à l'affichage. */
 export type ApercuPhasage = S["ApercuOut"];
-/** Intervenant rapproché : identifiant de contact retenu et nom écrit par le document,
- *  qui n'entre jamais dans le JSON (MET-18, NFR-05). */
-export type IntervenantApercu = S["IntervenantApercuOut"];
+/** De quoi saisir la répartition des JEH quand la transaction a plusieurs intervenants
+ *  (PHA-05) : leurs identifiants de contact, et chaque phase avec sa répartition connue. */
+export type RepartitionPhasage = S["RepartitionOut"];
+/** Corps de « répartir » : une liste par phase, dans l'ordre des phases. */
+export type RepartitionEcriture = S["RepartitionIn"];
 
 /* -- Référentiel ---------------------------------------------------------- */
 

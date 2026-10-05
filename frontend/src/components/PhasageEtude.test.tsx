@@ -11,8 +11,10 @@
  *     jamais un chemin de champ brut, et un écart montre ses deux valeurs ;
  *   • un contrôle de cohérence qui n'a PAS pu avoir lieu ne se confond pas avec
  *     un contrôle sans écart ;
- *   • les trois issues de l'attente sont trois actions distinctes, et seule la
- *     troisième abandonne le travail fait ;
+ *   • les issues de l'attente sont des actions distinctes, et seule la reprise
+ *     de zéro abandonne le travail fait ;
+ *   • la répartition des JEH entre plusieurs intervenants ne part que si chaque
+ *     phase tombe juste, et un refus du serveur se lit ;
  *   • l'aperçu montre ce qui sera écrit, et la confirmation dit ce qu'elle
  *     remplace.
  */
@@ -35,10 +37,14 @@ import {
   reponseJson,
   simulerApi,
 } from "../test/rendu";
-import type { AnalysePhasage, ApercuPhasage, EtatPhasage } from "../types/api";
+import type {
+  AnalysePhasage,
+  ApercuPhasage,
+  EtatPhasage,
+  RepartitionPhasage,
+} from "../types/api";
 
-/** Aperçu complet : c'est le payload que l'application écrirait, plus les noms
- *  qui ont servi au rapprochement. */
+/** Aperçu complet : c'est le payload que l'application écrirait. */
 const APERCU = {
   json_etude: {
     ...JSON_ETUDE.payload,
@@ -53,6 +59,8 @@ const APERCU = {
         prix_phase: 1800,
         date_debut: "2026-10-01",
         date_fin: "2026-10-15",
+        semaine_debut: 1,
+        semaine_fin: 2,
         intervenants: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
       },
     ],
@@ -68,8 +76,40 @@ const APERCU = {
       jeh_par_intervenant: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
     },
   },
-  intervenants: [{ hubspot_contact_id: "101", nom_document: "Camille Martin" }],
 } satisfies ApercuPhasage;
+
+/** Deux intervenants sur la transaction : la phase 1 est pré-remplie, la phase 2 est à saisir.
+ *  Le contact 102 n'a pas de nom connu dans HubSpot. */
+const REPARTITION = {
+  intervenants: ["101", "102"],
+  phases: [
+    {
+      numero: 1,
+      titre: "Cadrage",
+      nb_jeh: 4,
+      intervenants: [
+        { hubspot_contact_id: "101", nb_jeh: 2 },
+        { hubspot_contact_id: "102", nb_jeh: 2 },
+      ],
+    },
+    {
+      numero: 2,
+      titre: "Développement",
+      nb_jeh: 6,
+      intervenants: [
+        { hubspot_contact_id: "101", nb_jeh: 0 },
+        { hubspot_contact_id: "102", nb_jeh: 0 },
+      ],
+    },
+  ],
+} satisfies RepartitionPhasage;
+
+const ECART_REPARTITION = {
+  ecart: "repartition_a_saisir",
+  ecart_libelle: "Répartition des JEH entre les intervenants",
+  etic_docs: "Non saisie",
+  hubspot: "2 intervenants",
+} as const;
 
 function analyse(modifications: Partial<AnalysePhasage> = {}): AnalysePhasage {
   return { ...ANALYSE, ...modifications };
@@ -109,6 +149,7 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
   const { appels } = simulerApi(MEMBRE_MANAGE, [
     ["/api/v1/phasage/42/reverifier", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/completer", (url, init) => action(url, init)],
+    ["/api/v1/phasage/42/repartir", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/appliquer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/abandonner", (url, init) => action(url, init)],
     [
@@ -260,10 +301,10 @@ describe("phasage d'une étude", () => {
           etat_libelle: "En attente de correction",
           ecarts: [
             {
-              ecart: "intervenant_introuvable",
-              ecart_libelle: "Intervenants sans contact correspondant",
-              etic_docs: "Camille Martin",
-              hubspot: "Aucun contact associé ne porte ce nom",
+              ecart: "aucun_intervenant",
+              ecart_libelle: "Intervenants de l'étude",
+              etic_docs: "Phases à réaliser",
+              hubspot: "Aucun contact associé avec le libellé « Intervenant.e »",
             },
             {
               ecart: "total_jeh",
@@ -278,9 +319,11 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("2 écarts avec la transaction");
-    expect(screen.getByText("Intervenants sans contact correspondant")).toBeTruthy();
-    expect(screen.getByText("Camille Martin")).toBeTruthy();
-    expect(screen.getByText("Aucun contact associé ne porte ce nom")).toBeTruthy();
+    expect(screen.getByText("Intervenants de l'étude")).toBeTruthy();
+    expect(screen.getByText("Phases à réaliser")).toBeTruthy();
+    expect(
+      screen.getByText("Aucun contact associé avec le libellé « Intervenant.e »"),
+    ).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getByText("10")).toBeTruthy();
   });
@@ -306,7 +349,7 @@ describe("phasage d'une étude", () => {
     expect(screen.queryByText(/écarts avec la transaction/)).toBeNull();
   });
 
-  it("propose les trois issues de l'attente, et chacune agit distinctement", async () => {
+  it("propose les issues de l'attente, et chacune agit distinctement", async () => {
     const enAttente = etat({
       analyse: analyse({
         etat: "en_attente",
@@ -320,6 +363,8 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Sortir de l'attente");
+    // Un seul intervenant (ou aucun) : pas de répartition à saisir.
+    expect(screen.queryByText("Répartir les JEH")).toBeNull();
 
     // 1 — revérifier : aucun appel au fournisseur d'IA.
     fireEvent.click(screen.getByRole("button", { name: "Revérifier la cohérence" }));
@@ -363,9 +408,11 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Cadrage et maquettes");
-    // Le rapprochement se vérifie : le nom du document, et le contact retenu nommé par HubSpot.
-    expect(screen.getAllByText("Camille Martin").length).toBeGreaterThan(0);
-    expect(await screen.findByText("Camille Martin (HubSpot)")).toBeTruthy();
+    // Les intervenants sont nommés depuis HubSpot ; les semaines de la phase se lisent.
+    expect((await screen.findAllByText(/Camille Martin \(HubSpot\)/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("S1–S2")).toBeTruthy();
+    // Pas de répartition à saisir : un seul intervenant fait tous les JEH.
+    expect(screen.queryByRole("button", { name: "Modifier la répartition des JEH" })).toBeNull();
     expect(screen.getByText("Refonte du site vitrine")).toBeTruthy();
     expect(screen.getByText("Maquettes Figma")).toBeTruthy();
     expect(screen.getByText("Chartes graphiques")).toBeTruthy();
@@ -454,6 +501,133 @@ describe("phasage d'une étude", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Abandonner l'analyse" }));
     expect(screen.getByText(/son résultat ne sera pas retenu/)).toBeTruthy();
+  });
+
+  it("n'envoie la répartition des JEH que si chaque phase tombe juste", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "en_attente",
+          etat_libelle: "En attente de correction",
+          ecarts: [ECART_REPARTITION],
+          repartition: REPARTITION,
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Répartir les JEH");
+    // Seule la répartition reste à faire : rien à corriger dans HubSpot.
+    expect(screen.getByText(/reste à répartir les JEH/)).toBeTruthy();
+    const envoi = screen.getByRole("button", { name: "Enregistrer la répartition" });
+    // Phase 2 encore vide : 0 / 6.
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+
+    // Les intervenants sont nommés depuis HubSpot, ou par leur identifiant à défaut.
+    const camille = await screen.findByLabelText("Camille Martin (HubSpot) · Phase 2");
+    const autre = screen.getByLabelText("Contact HubSpot 102 · Phase 2");
+    // Pré-remplissage de la phase 1.
+    expect((screen.getByLabelText("Camille Martin (HubSpot) · Phase 1") as HTMLInputElement).value).toBe("2");
+
+    fireEvent.change(camille, { target: { value: "4" } });
+    fireEvent.change(autre, { target: { value: "1" } });
+    expect(screen.getByText("5 / 6")).toBeTruthy();
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+
+    fireEvent.change(autre, { target: { value: "2" } });
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/repartir");
+    expect(actions[0]?.corps).toEqual({
+      phases: [
+        [
+          { hubspot_contact_id: "101", nb_jeh: 2 },
+          { hubspot_contact_id: "102", nb_jeh: 2 },
+        ],
+        [
+          { hubspot_contact_id: "101", nb_jeh: 4 },
+          { hubspot_contact_id: "102", nb_jeh: 2 },
+        ],
+      ],
+    });
+  });
+
+  it("affiche le refus du serveur sur une répartition", async () => {
+    const message = "Phase 2 : 5 JEH répartis sur 6.";
+    const { actions } = simulerPhasage(
+      [
+        etat({
+          analyse: analyse({
+            etat: "en_attente",
+            etat_libelle: "En attente de correction",
+            ecarts: [ECART_REPARTITION],
+            repartition: {
+              ...REPARTITION,
+              phases: [
+                REPARTITION.phases[0],
+                {
+                  ...REPARTITION.phases[1],
+                  intervenants: [
+                    { hubspot_contact_id: "101", nb_jeh: 6 },
+                    { hubspot_contact_id: "102", nb_jeh: 0 },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      ],
+      {
+        url: "/phasage/42/repartir",
+        reponse: reponseJson(
+          {
+            error: {
+              code: "validation_error",
+              message,
+              details: { errors: [{ loc: ["body", "phases"], type: "value_error", msg: message }] },
+            },
+          },
+          422,
+        ),
+      },
+    );
+    rendre();
+
+    const envoi = await screen.findByRole("button", { name: "Enregistrer la répartition" });
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
+  it("laisse modifier la répartition d'une analyse prête", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: APERCU,
+          repartition: {
+            ...REPARTITION,
+            phases: [REPARTITION.phases[0]],
+          },
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    expect(screen.queryByRole("button", { name: "Enregistrer la répartition" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Modifier la répartition des JEH" }));
+
+    const envoi = screen.getByRole("button", { name: "Enregistrer la répartition" });
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/repartir");
   });
 
   it("abandonne une analyse ouverte après confirmation", async () => {

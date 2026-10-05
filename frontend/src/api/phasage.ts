@@ -11,7 +11,12 @@
  * l'étude, ni son identifiant d'étude. La page de dépôt n'a donc rien à afficher
  * de l'étude, et ce n'est pas un oubli.
  */
-import type { AnalysePhasage, ContexteEcriture, EtatPhasage } from "../types/api";
+import type {
+  AnalysePhasage,
+  ContexteEcriture,
+  EtatPhasage,
+  RepartitionEcriture,
+} from "../types/api";
 import { api } from "./client";
 
 /**
@@ -68,6 +73,16 @@ export function getEtatPhasage(etudeId: string, signal?: AbortSignal) {
  *  la correction a eu lieu dans HubSpot, le travail déjà fait n'est pas refait. */
 export function reverifierPhasage(etudeId: string) {
   return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/reverifier`);
+}
+
+/** PHA-05 — range la répartition des JEH saisie (une liste par phase, dans l'ordre), puis
+ *  recontrôle sans appel à l'IA. 422 sur `phases` si une phase ne tombe pas juste. */
+export function repartirPhasage(etudeId: string, phases: RepartitionEcriture["phases"]) {
+  const corps: RepartitionEcriture = { phases };
+  return api.post<AnalysePhasage>(
+    `/api/v1/phasage/${encodeURIComponent(etudeId)}/repartir`,
+    corps,
+  );
 }
 
 /** PHA-05 — le fournisseur reprend le résultat conservé et le document à la

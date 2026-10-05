@@ -431,7 +431,7 @@ export interface ApercuGeneration {
 }
 
 // --------------------------------------------------------------------------------------------
-// Analyse du phasage technique (HUB-07, §5.6) — `GET /carte/phasage` et ses cinq actions.
+// Analyse du phasage technique (HUB-07, §5.6) — `GET /carte/phasage` et ses six actions.
 // --------------------------------------------------------------------------------------------
 
 /**
@@ -519,13 +519,36 @@ export interface ContextePhasage {
 }
 
 /**
- * Un intervenant rapproché dans l'aperçu (`IntervenantApercuOut`) : l'identifiant retenu et le
- * nom **que le document écrit**. C'est ce couple qui permet de vérifier le rapprochement avant
- * de confirmer ; le nom n'est jamais persisté (MET-18, NFR-05).
+ * Les JEH d'un intervenant sur une phase (`IntervenantPhase`) : proposés à la saisie de la
+ * répartition, et renvoyés tels quels par `repartirPhasage`.
  */
-export interface IntervenantApercu {
+export interface JehIntervenant {
   hubspot_contact_id: string;
-  nom_document: string;
+  nb_jeh: number;
+}
+
+/** Une phase à répartir (`PhaseRepartitionOut`) : ce que la saisie montre. */
+export interface PhaseRepartition {
+  numero: number;
+  titre: string;
+  nb_jeh: number;
+  /**
+   * Pré-remplissage, une valeur par intervenant de `RepartitionPhasage.intervenants`, dans le
+   * même ordre : saisie précédente, à défaut répartition établie au contrôle, sinon 0.
+   */
+  intervenants: JehIntervenant[];
+}
+
+/**
+ * De quoi saisir la répartition des JEH entre les intervenants (`RepartitionOut`, PHA-05). Servie
+ * pour une analyse ouverte dont la transaction a **plusieurs** contacts « Intervenant.e » ; seul,
+ * un intervenant réalise tous les JEH sans saisie.
+ */
+export interface RepartitionPhasage {
+  /** Contacts « Intervenant.e » de la transaction au dernier contrôle, nommés via HubSpot. */
+  intervenants: string[];
+  /** Les phases du résultat, dans leur ordre : celui du corps de `repartirPhasage`. */
+  phases: PhaseRepartition[];
 }
 
 /** Synthèse de l'étude telle que l'aperçu l'écrirait (`SyntheseCarteOut`, §5.4.1). */
@@ -552,9 +575,13 @@ export interface PhaseApercu {
   nb_jeh: number;
   prix_jeh: number;
   prix_phase: number;
+  /** Semaines de la phase, comptées depuis la signature (MET-06). */
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  /** Calculées depuis la signature : `null` tant que l'étude n'est pas signée. */
   date_debut: string | null;
   date_fin: string | null;
-  /** Vide si le document ne nomme personne sur cette phase. */
+  /** Vide tant que les JEH de la phase ne sont pas répartis. */
   intervenants: IntervenantPhaseApercu[];
 }
 
@@ -604,8 +631,6 @@ export interface ApercuPhasage {
   livrables: LivrableApercu[];
   elements_client: LivrableApercu[];
   totaux: TotauxApercu;
-  /** Le rapprochement : un nom lu dans le document, un contact HubSpot. */
-  intervenants: IntervenantApercu[];
 }
 
 /**
@@ -627,6 +652,11 @@ export interface AnalysePhasage {
   ecarts: EcartPhasage[];
   erreur: ErreurAnalyse | null;
   contextes: ContextePhasage[];
+  /**
+   * Saisie de la répartition des JEH (PHA-05) : non nulle seulement pour une analyse ouverte
+   * dont la transaction a plusieurs intervenants.
+   */
+  repartition: RepartitionPhasage | null;
   applique_le: string | null;
   created_at: string;
   updated_at: string;

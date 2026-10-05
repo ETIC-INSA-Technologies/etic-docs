@@ -45,6 +45,7 @@ import { BoutonReprise } from './BoutonReprise.tsx';
 import { EcartsPhasage } from './EcartsPhasage.tsx';
 import { IssuesAttente } from './IssuesAttente.tsx';
 import { ManquesPhasage } from './ManquesPhasage.tsx';
+import { ModificationRepartition } from './RepartitionJeh.tsx';
 
 /** Partagé avec `AccesPhasage`, qui passe le même quatuor au panneau tel quel. */
 export interface ProprietesSuiviPhasage {
@@ -56,7 +57,7 @@ export interface ProprietesSuiviPhasage {
   ecritureOuverte: boolean;
   /** Identifiant du portail, pour les liens vers les fiches contact de l'aperçu (HUB-03). */
   portalId: number;
-  /** Noms des intervenants lus dans HubSpot, pour le rapprochement de l'aperçu (HUB-03). */
+  /** Noms des intervenants lus dans HubSpot, pour l'aperçu et la répartition des JEH (HUB-03). */
   nomsIntervenants: ReadonlyMap<string, string>;
 }
 
@@ -80,6 +81,9 @@ export function SuiviPhasage({
   const erreurDejaDite =
     analyse.etat === ETAT_ANALYSE_EN_ATTENTE &&
     erreurAnalyse?.code === ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE;
+  // Une analyse servie de nouveau après une action remet la saisie de la répartition à son
+  // pré-remplissage ; un refus, qui ne la modifie pas, laisse la saisie en place.
+  const versionAnalyse = `${analyse.id}-${analyse.updated_at}`;
 
   return (
     <Flex direction="column" gap="small">
@@ -169,8 +173,12 @@ export function SuiviPhasage({
           analyse.etat === ETAT_ANALYSE_EN_ATTENTE) ? (
           <IssuesAttente
             contextes={analyse.contextes}
+            repartition={analyse.repartition}
+            versionAnalyse={versionAnalyse}
+            nomsIntervenants={nomsIntervenants}
             actionEnCours={phasage.actionEnCours}
             onReverifier={phasage.reverifier}
+            onRepartir={phasage.repartir}
             onCompleter={phasage.completer}
             onReprendre={phasage.reprendreDeZero}
           />
@@ -192,6 +200,15 @@ export function SuiviPhasage({
             >
               Appliquer au JSON d’étude
             </LoadingButton>
+            {analyse.repartition ? (
+              <ModificationRepartition
+                key={versionAnalyse}
+                repartition={analyse.repartition}
+                nomsIntervenants={nomsIntervenants}
+                actionEnCours={phasage.actionEnCours}
+                onRepartir={phasage.repartir}
+              />
+            ) : null}
             <BoutonReprise
               actionEnCours={phasage.actionEnCours}
               onReprendre={phasage.reprendreDeZero}

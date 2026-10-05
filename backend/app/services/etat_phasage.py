@@ -7,9 +7,10 @@ de la **même** projection. Un module à part de `services/analyse_phasage` parc
 tient la machine à états et ne doit pas connaître les schémas de l'API — c'est ici que les deux
 se rencontrent, et c'est ici seulement.
 
-**Aucune lecture externe.** L'état se lit en base, et l'aperçu se construit à partir du
-rapprochement conservé au dernier contrôle : ouvrir un écran ne coûte ni HubSpot, ni Drive, ni
-fournisseur d'IA (NFR-10), et reste lisible quand l'un des trois est indisponible (NFR-06).
+**Aucune lecture externe.** L'état se lit en base, et l'aperçu comme la saisie de la répartition
+se construisent à partir du complément conservé au dernier contrôle : ouvrir un écran ne coûte
+ni HubSpot, ni Drive, ni fournisseur d'IA (NFR-10), et reste lisible quand l'un des trois est
+indisponible (NFR-06).
 
 **Une seule écriture possible** : une analyse `en_cours` dont la tâche ne peut plus aboutir est
 fermée à la lecture (`analyse_phasage.echouer_si_interrompue`), pour que l'écran propose de
@@ -43,7 +44,7 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
     def __init__(
         self,
         analyse: Callable[[AnalysePhasage, Any], AnalyseT],
-        apercu: Callable[[Any, dict[str, str]], Any],
+        apercu: Callable[[Any], Any],
         etat: Callable[..., EtatT],
     ) -> None:
         self.analyse, self.apercu, self.etat = analyse, apercu, etat
@@ -55,10 +56,8 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         une analyse `en_attente` dont on afficherait l'aperçu laisserait croire qu'elle est
         applicable.
         """
-        vue = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
-        return self.analyse(
-            ligne, None if vue is None else self.apercu(vue.modele, dict(vue.intervenants))
-        )
+        modele = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
+        return self.analyse(ligne, None if modele is None else self.apercu(modele))
 
     def etat_servi(self, db: Session, etude_id: int) -> EtatT:
         """État du phasage d'une étude — `analyse: null` si elle n'en a jamais eu (PHA-03).

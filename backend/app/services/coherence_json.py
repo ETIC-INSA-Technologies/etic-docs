@@ -144,6 +144,33 @@ def montant_hubspot(proprietes: Mapping[str, Any], nom: str) -> float | None:
     return None if valeur is None else arrondir_montant(valeur)
 
 
+def prix_jeh_transaction(proprietes: Mapping[str, Any]) -> float | None:
+    """Prix unitaire du JEH vendu, déduit de la transaction (PHA-04, amendé le 2026-10-05).
+
+    Un phasage laisse ce prix au chargé d'affaires : c'est la transaction qui le porte, sous la
+    forme du prix des phases divisé par le nombre de JEH. Le prix des phases est
+    `total_signe_sans_frais` ; à défaut, `amount` moins les frais de gestion et
+    l'éco-participation — la relation vérifiée sur le portail (§5.4.1), un frais à `0` étant un
+    montant négocié, pas une absence. `None` quand il ne se déduit pas : une propriété manque,
+    le nombre de JEH est nul, ou le prix des phases serait négatif.
+    """
+    nb_jeh = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
+    if nb_jeh is None or nb_jeh <= 0:
+        return None
+    prix_phases = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
+    if prix_phases is None:
+        montant, frais_gestion, eco_participation = (
+            montant_hubspot(proprietes, PROPRIETES_MONTANTS[champ])
+            for champ in ("montant", "montant_frais_gestion", "montant_eco_participation")
+        )
+        if montant is None or frais_gestion is None or eco_participation is None:
+            return None
+        prix_phases = montant - frais_gestion - eco_participation
+    if prix_phases < 0:
+        return None
+    return arrondir_montant(prix_phases / nb_jeh)
+
+
 def texte_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
     """Propriété HubSpot **texte**, telle quelle, ou `None` si elle n'est pas renseignée.
 
@@ -475,10 +502,10 @@ def controles_phasage_en_echec(
     fait qu'une analyse déclarée « prête » n'ouvre pas une incohérence dès qu'elle est
     appliquée.
 
-    Le rapprochement d'un intervenant **par prénom et nom**, lui, n'est pas ici : il n'a de
-    sens que sur un résultat d'extraction, qui nomme des personnes là où le JSON ne porte que
-    des identifiants de contact. Il vit dans `services/phasage_resultat.py`, et ce qu'il
-    produit alimente `intervenant_non_associe` une fois les blocs appliqués.
+    Le complément d'un résultat d'extraction — prix du JEH, intervenants et répartition —,
+    lui, n'est pas ici : il n'a de sens qu'avant application. Il vit dans
+    `services/phasage_resultat.py`, et ce qu'il produit est ensuite contrôlé ici, comme tout
+    payload.
     """
     phases = payload.get("phases")
     if not isinstance(phases, list) or not phases:

@@ -103,10 +103,8 @@ async def test_int08_le_resultat_porte_la_fiche_et_ses_manques(
     assert isinstance(analyse, ResultatAnalyse)
     assert isinstance(analyse.resultat, ExtractionPhasage)
     assert [manque.champ for manque in analyse.manques] == [
-        "phases[0].date_debut",
-        "phases[0].intervenants",
-        "phases[1].date_debut",
-        "phases[1].intervenants",
+        "phases[0].semaine_debut",
+        "phases[1].semaine_debut",
     ]
 
 

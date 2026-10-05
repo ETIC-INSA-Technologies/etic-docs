@@ -1,8 +1,9 @@
 """Analyse du phasage technique — dépôt, états, cohérence, application (cahier §5.6).
 
 Ce module tient la **machine à états** de PHA-03 et les cinq actions qui la font avancer :
-déposer un PDF (PHA-01), le faire analyser en arrière-plan (PHA-02), confronter le résultat à
-HubSpot (PHA-04), sortir de l'attente (PHA-05) et appliquer ce qui a été validé (PHA-06).
+déposer un PDF (PHA-01), le faire analyser en arrière-plan (PHA-02), le compléter depuis la
+transaction et l'y confronter (PHA-04), sortir de l'attente — revérifier, répartir les JEH,
+compléter (PHA-05) — et appliquer ce qui a été validé (PHA-06).
 
 **Ce qu'il ne fait pas lui-même.** Il n'appelle aucun fournisseur d'IA directement — il passe
 par l'abstraction `integrations/ia` (INT-08) ; il ne dépose aucun fichier — il passe par
@@ -78,6 +79,7 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Document, Etude, TypeDocument
+from app.schemas.etude_json import IntervenantPhase
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import (
     audit,
@@ -270,93 +272,80 @@ def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
 # --- Aperçu (PHA-06) ---------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class Apercu:
-    """Ce que l'application produirait, **sans rien écrire** (PHA-06).
+def apercu(db: Session, ligne: AnalysePhasage) -> Any | None:
+    """Aperçu d'une analyse `prete` — ou `None` si son résultat ne s'applique pas (PHA-06).
 
-    `modele` est le JSON d'étude tel qu'il serait persisté, champs calculés compris (MET-06) :
-    l'écran y lit la synthèse, les phases avec leurs intervenants rapprochés et leurs JEH, les
+    C'est le JSON d'étude tel qu'il serait persisté, champs calculés compris (MET-06) : l'écran
+    y lit la synthèse, les phases avec leurs semaines, leur prix et leurs intervenants, les
     livrables, les éléments client et les totaux. Ce n'est pas une seconde représentation du
     résultat — c'est le payload lui-même, passé par la même préparation que l'écriture.
 
-    `intervenants` donne, pour chaque identifiant de contact retenu, le nom tel que le
-    **document** l'écrit : de quoi vérifier d'un coup d'œil que le rapprochement est le bon.
-    Ce nom vient du PDF, non du CRM (NFR-05) : il est conservé dans
-    `analyses_phasage.rapprochement`, jamais dans le JSON d'étude (MET-18).
-    """
-
-    modele: Any
-    intervenants: Mapping[str, str]
-
-
-def _noms_retenus(
-    extraction: ExtractionPhasage, rapprochement: phasage_resultat.Rapprochement
-) -> dict[str, str]:
-    """Identifiant de contact → nom tel que le document l'écrit.
-
-    Indexé par identifiant : un contact cité par trois phases n'apparaît qu'une fois, sous le
-    premier nom que le document lui donne. Ces noms ne sont là que pour que l'utilisateur
-    vérifie le rapprochement — ils ne rejoignent jamais le JSON d'étude (MET-18).
-    """
-    noms: dict[str, str] = {}
-    for phase in extraction.phases:
-        for intervenant in phase.intervenants:
-            cle = phasage_resultat.cle_nom(intervenant.prenom, intervenant.nom)
-            contact_id = rapprochement.par_cle.get(cle)
-            if contact_id is not None:
-                noms.setdefault(contact_id, phasage_resultat.nom_affiche(intervenant))
-    return noms
-
-
-def apercu(db: Session, ligne: AnalysePhasage) -> Apercu | None:
-    """Aperçu d'une analyse `prete`, ou `None` si son résultat ne s'applique pas (PHA-06).
-
-    Construit **sans appeler HubSpot** : le rapprochement a été conservé au dernier contrôle
-    (PHA-04), et le rejouer à chaque consultation ferait payer une lecture du CRM à l'ouverture
+    Construit **sans appeler HubSpot** : le complément a été conservé au dernier contrôle
+    (PHA-04), et le refaire à chaque consultation ferait payer une lecture du CRM à l'ouverture
     d'un écran (NFR-10) et rendrait l'aperçu illisible dès que le CRM tousse (NFR-06). Il peut
     donc dater d'un contrôle ; c'est sans conséquence, puisque l'application relit HubSpot et
-    refait le rapprochement avant d'écrire.
+    recomplète avant d'écrire.
     """
     extraction = resultat_valide(ligne)
     if extraction is None or phasage_resultat.manques(extraction):
         return None
-    rapprochement = rapprochement_conserve(ligne)
-    if rapprochement is None:
+    complement = complement_conserve(ligne)
+    if complement is None or complement.repartition is None:
         return None
 
-    blocs = phasage_resultat.blocs_phasage(extraction, rapprochement)
+    blocs = phasage_resultat.blocs_phasage(extraction, complement)
     _, _, ecriture = etudes_json.projeter_phasage(
         db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
     )
-    return Apercu(modele=ecriture.modele, intervenants=_noms_retenus(extraction, rapprochement))
+    return ecriture.modele
 
 
-def rapprochement_conserve(ligne: AnalysePhasage) -> phasage_resultat.Rapprochement | None:
-    """Rapprochement rangé au dernier contrôle, relu — ou `None` s'il n'y en a pas.
+def complement_conserve(ligne: AnalysePhasage) -> phasage_resultat.Complement | None:
+    """Complément rangé au dernier contrôle, relu — ou `None` s'il n'y en a pas."""
+    return phasage_resultat.Complement.depuis_persiste(ligne.complement)
 
-    Persisté sous une forme lisible (`nom`, `hubspot_contact_id`) plutôt que sous la clé
-    normalisée : une ligne de base doit se relire sans rejouer la normalisation qui l'a
-    produite, et la clé se recalcule ici à partir du nom.
-    """
-    entrees = ligne.rapprochement or []
-    if not entrees:
+
+def repartition_saisie(ligne: AnalysePhasage) -> phasage_resultat.Repartition | None:
+    """Répartition saisie par l'utilisateur (PHA-05), relue — ou `None`."""
+    if ligne.repartition is None:
         return None
-    par_cle = {
-        phasage_resultat.cle_nom(None, entree["nom"]): str(entree["hubspot_contact_id"])
-        for entree in entrees
-        if isinstance(entree, dict) and entree.get("nom") and entree.get("hubspot_contact_id")
-    }
-    return phasage_resultat.Rapprochement(par_cle=par_cle) if par_cle else None
+    return phasage_resultat.lire_repartition(ligne.repartition)
 
 
-def _rapprochement_persiste(
-    extraction: ExtractionPhasage, rapprochement: phasage_resultat.Rapprochement
-) -> list[dict[str, str]]:
-    """Forme persistée du rapprochement : le nom du document et l'identifiant retenu."""
-    return [
-        {"nom": nom, "hubspot_contact_id": contact_id}
-        for contact_id, nom in _noms_retenus(extraction, rapprochement).items()
-    ]
+#: États où la saisie de la répartition se propose : ouverts, hors traitement en vol.
+ETATS_REPARTITION_PROPOSEE: Final[tuple[str, ...]] = (
+    ETAT_ANALYSE_INCOMPLETE,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_PRETE,
+)
+
+
+def repartition_proposee(
+    ligne: AnalysePhasage, extraction: ExtractionPhasage | None
+) -> tuple[list[str], phasage_resultat.Repartition] | None:
+    """De quoi saisir la répartition des JEH (PHA-05) : les intervenants du dernier contrôle, et
+    pour chaque phase une valeur par intervenant, dans leur ordre — la saisie précédente, à
+    défaut la répartition établie, sinon 0. Un contact qui n'est plus intervenant n'y figure pas.
+
+    `None` hors des états où la saisie a un sens, ou quand la transaction n'a pas plusieurs
+    intervenants : un seul réalise tous les JEH, sans saisie. Lu sans HubSpot (NFR-10).
+    """
+    if ligne.etat not in ETATS_REPARTITION_PROPOSEE or extraction is None:
+        return None
+    complement = complement_conserve(ligne)
+    if complement is None or len(complement.intervenants) < 2:
+        return None
+    connue = repartition_saisie(ligne) or complement.repartition or []
+    lignes: phasage_resultat.Repartition = []
+    for rang in range(len(extraction.phases)):
+        jeh = {e.hubspot_contact_id: e.nb_jeh for e in (connue[rang] if rang < len(connue) else [])}
+        lignes.append(
+            [
+                IntervenantPhase(hubspot_contact_id=contact_id, nb_jeh=jeh.get(contact_id, 0))
+                for contact_id in complement.intervenants
+            ]
+        )
+    return list(complement.intervenants), lignes
 
 
 def _bloc_phasage(ligne: AnalysePhasage) -> dict[str, Any]:
@@ -883,15 +872,13 @@ async def _lire_transaction(
     etude: Etude,
     hubspot: HubSpotClient | None,
 ) -> tuple[Mapping[str, Any], Sequence[ContactAssocie]]:
-    """Transaction et contacts associés, **avec leurs prénoms et noms** (PHA-04).
+    """Transaction et contacts associés, **sans leurs propriétés** (PHA-04).
 
-    Les propriétés de contact sont demandées ici, contrairement au contrôle d'incohérence qui
-    s'en passe : le rapprochement se fait par prénom et nom, il lui faut les deux. Elles ne
-    sont ni persistées ni journalisées (NFR-05, MET-18) — elles ne servent qu'à décider quel
-    identifiant de contact écrire.
+    Le complément ne lit des contacts que leurs identifiants et leurs libellés : les
+    intervenants sont désignés par identifiant, jamais par nom (NFR-05, MET-18).
 
     Avec le client d'une action qui vient de se resynchroniser (MET-10), transaction et
-    associations sont déjà en mémoire : seules les propriétés des contacts sont lues.
+    associations sont déjà en mémoire : rien n'est relu.
     """
     client = hubspot or HubSpotClient()
     # `return_exceptions` : si les deux lectures échouent, la seconde exception ne doit pas
@@ -899,7 +886,7 @@ async def _lire_transaction(
     # première est relevée telle quelle : l'appelant trie sur son type.
     objet, contacts = await asyncio.gather(
         etudes.lire_transaction(client, etude.hubspot_deal_id),
-        client.contacts_associes(etude.hubspot_deal_id),
+        client.contacts_associes(etude.hubspot_deal_id, proprietes=()),
         return_exceptions=True,
     )
     for resultat in (objet, contacts):
@@ -943,7 +930,7 @@ def _conclure(
         db.commit()
         return ligne
     controle = controler(db, ligne, prealable.extraction, lecture)
-    ligne.rapprochement = _rapprochement_persiste(prealable.extraction, controle.rapprochement)
+    ligne.complement = controle.complement.persiste()
     _poser(
         ligne,
         etat=ETAT_ANALYSE_EN_ATTENTE if controle.ecarts else ETAT_ANALYSE_PRETE,
@@ -958,13 +945,13 @@ def _conclure(
 class Controle:
     """Ce que le contrôle de cohérence d'un résultat complet établit (PHA-04).
 
-    `ecarts` vide vaut « applicable » ; `rapprochement` est conservé dans les deux cas, pour
-    que l'aperçu et l'écran des écarts disent la même chose que le contrôle qui vient d'avoir
-    lieu.
+    `ecarts` vide vaut « applicable » ; `complement` est conservé dans les deux cas, pour que
+    l'aperçu, la saisie de la répartition et l'écran des écarts disent la même chose que le
+    contrôle qui vient d'avoir lieu.
     """
 
     ecarts: list[dict[str, Any]]
-    rapprochement: phasage_resultat.Rapprochement
+    complement: phasage_resultat.Complement
 
 
 def controler(
@@ -973,32 +960,34 @@ def controler(
     extraction: ExtractionPhasage,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
 ) -> Controle:
-    """Confronte un résultat **complet** à la transaction (PHA-04).
+    """Complète un résultat **complet** depuis la transaction, puis l'y confronte (PHA-04).
 
-    Deux familles, et une seule règle pour la seconde : le rapprochement par prénom et nom,
-    propre à l'analyse (`services/phasage_resultat.py`), puis les comparaisons de totaux de
-    `services/coherence_json.py` — les mêmes, exactement, que celles qui ouvriront une
-    incohérence `phasage_incoherent` si le JSON s'en écarte plus tard (MET-17). Elles sont
-    appliquées au payload que l'application **produirait**, pas au payload courant : c'est ce
-    qui garantit qu'une analyse déclarée prête n'ouvre pas une incohérence en étant appliquée.
+    Deux familles, et une seule règle pour la seconde : le complément — prix du JEH,
+    intervenants et répartition —, propre à l'analyse (`services/phasage_resultat.py`), puis
+    les comparaisons de totaux de `services/coherence_json.py` — les mêmes, exactement, que
+    celles qui ouvriront une incohérence `phasage_incoherent` si le JSON s'en écarte plus tard
+    (MET-17). Elles sont appliquées au payload que l'application **produirait**, pas au payload
+    courant : c'est ce qui garantit qu'une analyse déclarée prête n'ouvre pas une incohérence
+    en étant appliquée.
 
-    Un rapprochement incomplet arrête là : sans identifiant de contact, il n'y a pas de payload
-    à projeter, et les totaux seraient comparés sur des phases amputées.
+    Un complément incomplet arrête là : sans prix ni intervenants, il n'y a pas de payload à
+    projeter, et les totaux seraient comparés sur des phases amputées.
     """
     proprietes, contacts = lecture
-    rapprochement = phasage_resultat.rapprocher(extraction, contacts)
-    ecarts = phasage_resultat.ecarts_de_rapprochement(rapprochement)
+    complement, ecarts = phasage_resultat.completer(
+        extraction, proprietes, contacts, repartition_saisie(ligne)
+    )
     if ecarts:
-        return Controle(ecarts=ecarts, rapprochement=rapprochement)
+        return Controle(ecarts=ecarts, complement=complement)
 
-    blocs = phasage_resultat.blocs_phasage(extraction, rapprochement)
+    blocs = phasage_resultat.blocs_phasage(extraction, complement)
     _, _, ecriture = etudes_json.projeter_phasage(
         db, etude_id=ligne.etude_id, blocs=blocs, phasage=_bloc_phasage(ligne)
     )
     controles = coherence_json.controles_phasage_en_echec(ecriture.charge, proprietes, contacts)
     return Controle(
         ecarts=[{"ecart": code, "valeurs": valeurs} for code, valeurs in controles.items()],
-        rapprochement=rapprochement,
+        complement=complement,
     )
 
 
@@ -1155,6 +1144,29 @@ def _exiger_reprenable(ligne: AnalysePhasage) -> None:
         raise conflict(MESSAGE_ANALYSE_EN_COURS, raison="analyse_en_cours", etat=ligne.etat)
 
 
+def _reprenable_avec_resultat(
+    db: Session, etude_id: int
+) -> tuple[AnalysePhasage, ExtractionPhasage]:
+    """L'analyse ouverte, reprenable, et son résultat — ce que « compléter » et « répartir »
+    reprennent ; `409` si elle n'a pas de résultat à reprendre."""
+    ligne = obtenir_ouverte(db, etude_id)
+    _exiger_reprenable(ligne)
+    extraction = resultat_valide(ligne)
+    if extraction is None:
+        raise conflict(MESSAGE_SANS_RESULTAT, raison="analyse_sans_resultat", etat=ligne.etat)
+    return ligne, extraction
+
+
+def _relire_reprenable(db: Session, analyse_id: int) -> AnalysePhasage:
+    """La ligne relue verrouillée, encore ouverte et reprenable, avant d'y écrire une saisie :
+    deux actions concurrentes ont pu passer le premier contrôle pendant la resynchronisation."""
+    ligne = _verrouiller(db, analyse_id)
+    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
+        raise not_found(MESSAGE_SANS_ANALYSE)
+    _exiger_reprenable(ligne)
+    return ligne
+
+
 async def reverifier(
     db: Session,
     *,
@@ -1218,10 +1230,7 @@ async def completer(
     au lieu de recommencer, sans perdre ce qu'un contexte antérieur avait apporté.
     """
     texte = verifier_contexte(contexte)
-    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
-    await run_in_threadpool(_exiger_reprenable, ligne)
-    if await run_in_threadpool(resultat_valide, ligne) is None:
-        raise conflict(MESSAGE_SANS_RESULTAT, raison="analyse_sans_resultat", etat=ligne.etat)
+    ligne, _ = await run_in_threadpool(_reprenable_avec_resultat, db, etude_id)
 
     await synchronisation_action.resynchroniser_avant(
         db,
@@ -1234,6 +1243,70 @@ async def completer(
     return await run_in_threadpool(
         _consigner_contexte, db, ligne, texte=texte, principal=principal, request=request
     )
+
+
+async def repartir(
+    db: Session,
+    *,
+    etude_id: int,
+    repartition: phasage_resultat.Repartition,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Range la répartition des JEH saisie, puis recontrôle **sans appeler l'IA** (PHA-05).
+
+    La saisie est refusée en `422` au bord si une phase ne somme pas à ses JEH, ou cite deux
+    fois un intervenant : le message nomme la phase. Qu'elle ne cite que des intervenants de la
+    transaction, c'est l'évaluation qui le juge, sur la transaction relue — un contact
+    désassocié entre-temps remet l'analyse en attente d'une répartition.
+    """
+    ligne, extraction = await run_in_threadpool(_reprenable_avec_resultat, db, etude_id)
+    erreurs = phasage_resultat.erreurs_repartition(extraction, repartition)
+    if erreurs:
+        raise champ_refuse("phases", " ".join(erreurs), type_="value_error")
+
+    client = hubspot or HubSpotClient()
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=client,
+        request=request,
+    )
+    await run_in_threadpool(
+        _consigner_repartition,
+        db,
+        ligne,
+        repartition=repartition,
+        principal=principal,
+        request=request,
+    )
+    evaluee = await evaluer(db, analyse_id=ligne.id, depuis=ETATS_REVERIFIABLES, hubspot=client)
+    return evaluee or ligne
+
+
+def _consigner_repartition(
+    db: Session,
+    ligne: AnalysePhasage,
+    *,
+    repartition: phasage_resultat.Repartition,
+    principal: Principal,
+    request: Any,
+) -> None:
+    """Range la saisie sur la ligne relue verrouillée, et journalise (PHA-05, PHA-07)."""
+    ligne = _relire_reprenable(db, ligne.id)
+    ligne.repartition = phasage_resultat.repartition_persistee(repartition)
+    _journaliser_action(
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_REPARTITION,
+        details={"nb_phases": len(repartition)},
+        request=request,
+    )
+    db.commit()
 
 
 def verifier_contexte(contexte: str) -> str:
@@ -1262,10 +1335,7 @@ def _consigner_contexte(
     passer tous deux le premier contrôle, pendant la resynchronisation. Le second reçoit `409`
     — un seul appel au fournisseur — et le contexte du premier n'est pas écrasé.
     """
-    ligne = _verrouiller(db, ligne.id)  # type: ignore[assignment]
-    if ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS:
-        raise not_found(MESSAGE_SANS_ANALYSE)
-    _exiger_reprenable(ligne)
+    ligne = _relire_reprenable(db, ligne.id)
     ligne.contextes = [
         *(ligne.contextes or []),
         {
@@ -1416,7 +1486,7 @@ def _ecrire_application(
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
 
     controle = controler(db, ligne, extraction, lecture)
-    ligne.rapprochement = _rapprochement_persiste(extraction, controle.rapprochement)
+    ligne.complement = controle.complement.persiste()
     if controle.ecarts:
         _poser(ligne, etat=ETAT_ANALYSE_EN_ATTENTE, ecarts=controle.ecarts)
         db.commit()
@@ -1427,7 +1497,7 @@ def _ecrire_application(
             ecarts=[ecart["ecart"] for ecart in controle.ecarts],
         )
 
-    blocs = phasage_resultat.blocs_phasage(extraction, controle.rapprochement)
+    blocs = phasage_resultat.blocs_phasage(extraction, controle.complement)
     ligne.applique_le = datetime.now(UTC)
     ligne_json, modele = etudes_json.appliquer_phasage(
         db,

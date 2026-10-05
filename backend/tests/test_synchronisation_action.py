@@ -379,29 +379,3 @@ def test_met10_deposer_un_phasage_reste_possible_malgre_un_phasage_incoherent(
     reponse = _deposer_phasage(client, entetes_manage, etude, ia_factice)
 
     assert reponse.status_code == 200, reponse.text
-
-
-def test_pha04_une_phase_mal_repartie_met_l_analyse_en_attente_avec_l_ecart_nomme(
-    db: Session, phasage_pret, client, entetes_manage, ia_factice
-) -> None:
-    """Même règle que l'incohérence du JSON (MET-17) : Paul passe de 3 à 2 JEH sur la phase 1,
-    qui en vend 8. Les totaux restent concordants (le total vient des phases), donc seul ce
-    contrôle échoue. Ce test irait plus naturellement dans `test_analyse_phasage.py`."""
-    etude = phasage_pret
-    extraction = extraction_complete()
-    extraction["phases"][0]["intervenants"][1]["nb_jeh"] = 2
-
-    assert (
-        _deposer_phasage(client, entetes_manage, etude, ia_factice, extraction).status_code == 200
-    )
-
-    analyse = client.get(f"/api/v1/phasage/{etude.id}", headers=entetes_manage).json()["analyse"]
-    assert analyse["etat"] == "en_attente"
-    assert analyse["ecarts"] == [
-        {
-            "ecart": "repartition_jeh_phase",
-            "ecart_libelle": "Répartition des JEH d'une phase",
-            "etic_docs": "Phase 1 : 7 JEH répartis sur 8",
-            "hubspot": "—",
-        }
-    ]

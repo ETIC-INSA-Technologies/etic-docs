@@ -42,7 +42,7 @@ filtres par plage.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
@@ -140,6 +140,24 @@ if set(get_args(SyncSource)) != set(SYNC_SOURCES):  # pragma: no cover - garde-f
 def arrondir_montant(valeur: float) -> float:
     """Arrondi monétaire commun à tous les champs calculés."""
     return round(float(valeur), DECIMALES_MONTANT)
+
+
+def dates_des_semaines(
+    signature: date | None, semaine_debut: int, semaine_fin: int
+) -> tuple[date | None, date | None]:
+    """Dates d'une phase planifiée en semaines (MET-06, amendé le 2026-10-05).
+
+    La semaine 1 commence le **lundi qui suit la signature** — le jour même si elle tombe un
+    lundi ; la phase commence le lundi de sa semaine de début et finit le **vendredi** de sa
+    semaine de fin. Sans signature, rien n'est daté : la resynchronisation qui l'apporte
+    remplira les dates.
+    """
+    if signature is None:
+        return None, None
+    lundi_semaine_1 = signature + timedelta(days=-signature.weekday() % 7)
+    debut = lundi_semaine_1 + timedelta(weeks=semaine_debut - 1)
+    fin = lundi_semaine_1 + timedelta(weeks=semaine_fin - 1, days=4)
+    return debut, fin
 
 
 class _Bloc(BaseModel):
@@ -249,9 +267,10 @@ class FraisSaisis(_Bloc):
 class IntervenantPhase(_Bloc):
     """Intervenant d'une phase et **son** nombre de JEH sur cette phase (§5.4.1).
 
-    Écrit par l'application d'une analyse de phasage (PHA-06), qui rapproche chaque nom cité
-    d'un contact associé à la transaction (PHA-04). Comme partout ailleurs, la personne n'est
-    désignée que par son identifiant de contact (MET-11, MET-18).
+    Écrit par l'application d'une analyse de phasage (PHA-06), qui prend les intervenants parmi
+    les contacts « Intervenant.e » de la transaction (PHA-04) — c'est aussi la forme de la
+    répartition saisie (PHA-05). Comme partout ailleurs, la personne n'est désignée que par son
+    identifiant de contact (MET-11, MET-18).
     """
 
     hubspot_contact_id: str = Field(min_length=1, max_length=_LONGUEUR_MAX_ID_EXTERNE)
@@ -276,6 +295,14 @@ class Phase(_Bloc):
     #: (ADM-05) plutôt que de le recalculer côté navigateur.
     prix_phase: MontantCalcule = 0.0
 
+    #: Planification en semaines comptées depuis la signature (MET-06, amendé le 2026-10-05) :
+    #: ce qu'un phasage écrit, la signature étant inconnue quand il est analysé. Ajout
+    #: optionnel de la version 3 — un payload qui ne les porte pas se relit tel quel.
+    semaine_debut: int | None = Field(default=None, ge=1)
+    semaine_fin: int | None = Field(default=None, ge=1)
+
+    #: CALCULÉES quand la phase est planifiée en semaines (`dates_des_semaines`) : vides tant
+    #: que la signature est inconnue. Saisies sinon — par le phasage ou un administrateur.
     date_debut: DateISO | None = None
     date_fin: DateISO | None = None
 
@@ -284,9 +311,18 @@ class Phase(_Bloc):
     #: qui fait quoi.
     intervenants: list[IntervenantPhase] = Field(default_factory=list)
 
+    @property
+    def planifiee_en_semaines(self) -> bool:
+        return self.semaine_debut is not None
+
     @model_validator(mode="after")
     def _coherence(self) -> Phase:
-        if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
+        if (self.semaine_debut is None) != (self.semaine_fin is None):
+            raise ValueError("une phase planifiée en semaines porte sa semaine de début et de fin")
+        if self.planifiee_en_semaines:
+            if self.semaine_fin < self.semaine_debut:  # type: ignore[operator]
+                raise ValueError("la semaine de fin de phase précède sa semaine de début")
+        elif self.date_debut and self.date_fin and self.date_fin < self.date_debut:
             raise ValueError("la date de fin de phase précède sa date de début")
         return self
 
@@ -442,7 +478,8 @@ def appliquer_calculs(modele: EtudeJsonV3) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
     `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` ·
-    `nb_jeh_total = Σ nb_jeh` · `jeh_par_intervenant = Σ des JEH de chacun sur les phases`.
+    `nb_jeh_total = Σ nb_jeh` · `jeh_par_intervenant = Σ des JEH de chacun sur les phases` ·
+    dates d'une phase planifiée en semaines, depuis `dates.signature` (`dates_des_semaines`).
 
     Les JEH par intervenant se déduisent des **intervenants des phases**, jamais du bloc
     Personnes : une personne associée à la transaction sans phase n'a pas de JEH, et l'y
@@ -459,6 +496,12 @@ def appliquer_calculs(modele: EtudeJsonV3) -> None:
     jeh_par_intervenant: dict[str, int] = {}
 
     for phase in modele.phases:
+        if phase.planifiee_en_semaines:
+            phase.date_debut, phase.date_fin = dates_des_semaines(
+                modele.dates.signature,
+                phase.semaine_debut,  # type: ignore[arg-type]
+                phase.semaine_fin,  # type: ignore[arg-type]
+            )
         phase.prix_phase = arrondir_montant(phase.nb_jeh * phase.prix_jeh)
         prix_total += phase.prix_phase
         nb_jeh_total += phase.nb_jeh
