@@ -30,6 +30,7 @@ import {
   pourcentageArrondi,
   pourcentageDepuisValeur,
   pourcentageValide,
+  secretARessaisir,
 } from "../lib/parametres";
 import type { Parametre } from "../types/api";
 
@@ -63,7 +64,7 @@ export function ParametresPage() {
     <>
       <PageHeader
         titre="Paramètres"
-        description="Valeurs de configuration modifiables par un administrateur. Une valeur enregistrée ici est relue au redémarrage de l'application."
+        description="Valeurs de configuration modifiables par un administrateur."
         actions={
           // Dans l'en-tête et non dans le tableau : c'est quand la table est
           // vide que la création sert le plus.
@@ -126,11 +127,10 @@ export function ParametresPage() {
               <CardBody>
                 <EmptyState
                   titre="Aucun autre paramètre enregistré"
-                  // Seul énoncé exact : sans clé en base, chaque traitement
-                  // applique la valeur de repli écrite dans le code du backend
-                  // (le seuil de fraîcheur retombe par exemple sur 24 h). Rien
-                  // ne vient du fichier .env.
-                  description="Tant qu'une clé n'est pas enregistrée, l'application applique la valeur de repli prévue dans son code. Créez une clé pour la remplacer."
+                  // Sans clé en base, chaque traitement applique sa valeur par défaut
+                  // (le seuil de fraîcheur retombe par exemple sur 24 h). Rien ne
+                  // vient du fichier .env.
+                  description="Tant qu'une clé n'est pas enregistrée, sa valeur par défaut s'applique."
                 />
               </CardBody>
             ) : (
@@ -292,6 +292,13 @@ function ReglageCleApi({ parametre }: { parametre: Parametre | undefined }) {
               Sans clé, l'analyse du phasage ne peut pas être lancée.
             </span>
           </>
+        ) : secretARessaisir(parametre.valeur) ? (
+          <>
+            <Badge ton="warn">Clé à ressaisir</Badge>
+            <span className="text-xs text-muted">
+              Sans clé, l'analyse du phasage ne peut pas être lancée.
+            </span>
+          </>
         ) : (
           <>
             <Badge ton="ok">Clé enregistrée</Badge>
@@ -357,7 +364,7 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
   const saisie = texte.trim();
   const erreurLocale =
     saisie !== "" && !modeleIaValide(saisie)
-      ? "Un modèle se désigne par son identifiant, sans espace (par exemple claude-opus-5)."
+      ? "Un modèle se désigne par son identifiant, sans espace."
       : null;
   const modifie =
     saisie !== "" &&
@@ -370,10 +377,10 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
 
   function indice(): string {
     if (parametre === undefined) {
-      return "Aucun modèle enregistré : l'application utilise claude-opus-5.";
+      return "Aucun modèle enregistré : l'application utilise son modèle par défaut.";
     }
     if (valeurInexploitable) {
-      return "La valeur enregistrée n'est pas un modèle : l'application utilise claude-opus-5.";
+      return "La valeur enregistrée n'est pas un modèle : l'application utilise son modèle par défaut.";
     }
     return `Modifié le ${formaterDateHeure(parametre.updated_at)}.`;
   }
@@ -388,7 +395,6 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
               value={texte}
               autoComplete="off"
               spellCheck={false}
-              placeholder="claude-opus-5"
               aria-invalid={erreurLocale !== null || undefined}
               className="min-w-0 flex-1 font-mono"
               onChange={(e) => setTexte(e.target.value)}

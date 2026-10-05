@@ -1,0 +1,84 @@
+"""Contrôle des listes fermées à la tête des migrations — `.github/scripts/migrations_postgres.py`.
+
+Le job « 5 · Migrations PostgreSQL » compare chaque `CHECK … IN (…)` et chaque prédicat d'index
+partiel des modèles à leur définition dans le catalogue. Ce contrôle ne tourne qu'avec Docker ;
+ces tests vérifient sans base qu'il **voit** bien les listes qu'il doit garder — un motif qui
+cesserait de reconnaître `check_in` rendrait le contrôle vacant, et vert.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from app.core.constants import (
+    ETATS_ANALYSE,
+    ETATS_ANALYSE_OUVERTS,
+    FAMILLES_DOCUMENT,
+    FORMATS_BALISE,
+    NATURES_INCOHERENCE,
+    ORIGINES_DOCUMENT,
+    STATUTS_DOCUMENT,
+)
+from app.models import Base
+
+SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "migrations_postgres.py"
+
+
+@pytest.fixture(scope="module")
+def controles() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("migrations_postgres", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_chaque_liste_fermee_des_modeles_est_reconnue(controles: ModuleType) -> None:
+    """Les listes du Lot 2, et celles d'avant, sont toutes comparées à la base."""
+    listes = controles.listes_check_du_modele(Base.metadata)
+
+    assert listes["ck_incoherences_nature"] == set(NATURES_INCOHERENCE)
+    assert listes["ck_types_document_famille"] == set(FAMILLES_DOCUMENT)
+    assert listes["ck_analyses_phasage_etat"] == set(ETATS_ANALYSE)
+    assert listes["ck_balises_format"] == set(FORMATS_BALISE)
+    assert listes["ck_documents_origine"] == set(ORIGINES_DOCUMENT)
+    assert listes["ck_documents_statut"] == set(STATUTS_DOCUMENT)
+
+
+def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> None:
+    """`ck_etudes_numero_format` contient un `IN`, mais combine plusieurs conditions."""
+    listes = controles.listes_check_du_modele(Base.metadata)
+
+    assert "ck_etudes_numero_format" not in listes
+    assert "ck_balises_source" not in listes
+
+
+def test_le_predicat_de_l_index_partiel_est_compare(controles: ModuleType) -> None:
+    predicats = controles.predicats_partiels_du_modele(Base.metadata)
+
+    assert predicats["uq_analyses_phasage_ouverte"] == set(ETATS_ANALYSE_OUVERTS)
+    assert predicats["uq_incoherences_ouverte"] == frozenset()
+
+
+def test_une_valeur_sans_migration_est_signalee(controles: ModuleType) -> None:
+    """Forme réelle de `pg_get_constraintdef` : littéraux typés, dans un `ANY (ARRAY[…])`."""
+    en_base = {"ck_x": "CHECK ((format = ANY (ARRAY['texte'::text, 'date'::text])))"}
+
+    assert not controles.comparer_listes(
+        {"ck_x": frozenset({"texte", "date"})}, en_base, objet="CHECK"
+    )
+    (echec,) = controles.comparer_listes(
+        {"ck_x": frozenset({"texte", "date", "liste"})}, en_base, objet="CHECK"
+    )
+    assert "['liste']" in echec
+    (absent,) = controles.comparer_listes({"ck_y": frozenset({"a"})}, en_base, objet="CHECK")
+    assert "absent" in absent
+
+
+def test_un_litteral_a_apostrophe_est_relu_entier(controles: ModuleType) -> None:
+    assert controles.valeurs_litterales("x IN ('l''étude', 'b')") == {"l'étude", "b"}

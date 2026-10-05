@@ -22,6 +22,7 @@ PROD_VALIDE: dict[str, str] = {
     "AUTH_MODE": "etic_members",
     "DATABASE_URL": "postgresql+psycopg://eticdocs:motdepasse@db:5432/eticdocs",
     "SESSION_SECRET": "s" * 48,
+    "ENCRYPTION_KEY": "e1" * 32,
     "ETIC_APP_CODE": "eticdocs",
     "ETIC_APP_SECRET": "secret-application-reel",
     "HUBSPOT_APP_SECRET": "secret-hubspot-reel",
@@ -82,6 +83,18 @@ def test_nfr02_une_configuration_de_production_complete_demarre(
             {"ADMIN_BASE_URL": "http://docs.etic-insa.com"}, "ADMIN_BASE_URL", id="admin_en_clair"
         ),
         pytest.param({"AUTH_MODE": "mock"}, "AUTH_MODE", id="contournement_auth"),
+        pytest.param({"ENCRYPTION_KEY": ""}, "ENCRYPTION_KEY", id="cle_chiffrement_absente"),
+        pytest.param(
+            {"ENCRYPTION_KEY": "CHANGEME_ENCRYPTION_KEY"},
+            "ENCRYPTION_KEY",
+            id="cle_chiffrement_placeholder",
+        ),
+        pytest.param(
+            {"ENCRYPTION_KEY": "z" * 64}, "ENCRYPTION_KEY", id="cle_chiffrement_non_hexadecimale"
+        ),
+        pytest.param(
+            {"ENCRYPTION_KEY": "ab" * 16}, "ENCRYPTION_KEY", id="cle_chiffrement_trop_courte"
+        ),
     ],
 )
 def test_nfr02_le_demarrage_est_refuse_en_nommant_la_variable(
@@ -174,3 +187,72 @@ def test_auth03_portail_hubspot_facultatif_en_developpement(
     )
 
     check_startup_configuration(get_settings())
+
+
+def test_nfr02_sans_cle_de_chiffrement_le_refus_dit_comment_la_produire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit S4 : la variable est nouvelle au déploiement — le refus dit quoi y mettre, et ce
+    que coûte une clé neuve (sessions perdues, clé Claude à ressaisir)."""
+    _appliquer(monkeypatch, ENCRYPTION_KEY="")
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    message = str(capture.value)
+    assert "ENCRYPTION_KEY" in message
+    assert "openssl rand -hex 32" in message
+    assert "SESSION_SECRET" in message
+
+
+@pytest.mark.parametrize("environnement", ["dev", "prod"])
+def test_nfr02_cle_de_chiffrement_egale_au_secret_de_session_refusee(
+    monkeypatch: pytest.MonkeyPatch, environnement: str
+) -> None:
+    """Audit S4 : signer et chiffrer avec le même secret, c'est ne pouvoir faire tourner l'un
+    sans casser l'autre — refusé partout, comme ETIC Members refuse deux secrets de jetons
+    identiques."""
+    cle = "ab" * 32
+    _appliquer(monkeypatch, APP_ENV=environnement, SESSION_SECRET=cle, ENCRYPTION_KEY=cle)
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    message = str(capture.value)
+    assert "ENCRYPTION_KEY et SESSION_SECRET sont identiques" in message
+    assert cle not in message
+
+
+def test_nfr02_cle_de_chiffrement_facultative_en_developpement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En `dev`, une clé aléatoire par processus suffit : rien ne survit au redémarrage, mais
+    rien n'est déchiffrable par quiconque lit le dépôt."""
+    _appliquer(
+        monkeypatch,
+        APP_ENV="dev",
+        AUTH_MODE="mock",
+        CORS_ORIGINS="http://localhost:5173",
+        ENCRYPTION_KEY="",
+    )
+
+    check_startup_configuration(get_settings())
+
+
+def test_nfr02_cle_de_chiffrement_d_exemple_refusee_en_developpement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vide, la clé est facultative en `dev` ; laissée à la valeur d'exemple, elle serait lue
+    comme une vraie clé et ferait échouer la première session : refusée dès le démarrage."""
+    _appliquer(
+        monkeypatch,
+        APP_ENV="dev",
+        AUTH_MODE="mock",
+        CORS_ORIGINS="http://localhost:5173",
+        ENCRYPTION_KEY="CHANGEME_ENCRYPTION_KEY",
+    )
+
+    with pytest.raises(RuntimeError) as capture:
+        check_startup_configuration(get_settings())
+
+    assert "ENCRYPTION_KEY n'est pas de l'hexadecimal" in str(capture.value)

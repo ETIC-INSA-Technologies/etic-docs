@@ -8,9 +8,9 @@ HubSpot appartient exclusivement à `services/roles_hubspot.py` (MET-03, `DATABA
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.core import libelles
 from app.core.libelles import libelle
@@ -106,6 +106,12 @@ class SourceBaliseOut(BaseModel):
     intervenant: bool
     #: Un rang peut être précisé (`phases[1].titre`) pour désigner un élément.
     indexable: bool
+    #: Formats admis par **un élément** de la source indexée (`phases[2].prix_phase` →
+    #: `montant`) : la liste entière n'admet que `liste`, un élément jamais. Vide si la source
+    #: n'est pas indexable.
+    formats_admis_element: list[FormatBalise]
+    #: Format par défaut d'un élément de la source indexée, `null` si elle n'est pas indexable.
+    format_defaut_element: FormatBalise | None
 
 
 class TemplateDriveOut(BaseModel):
@@ -195,6 +201,10 @@ class TypeDocumentMajIn(BaseModel):
     `code` est absent : le changer romprait les références des documents déjà classés.
     `actif=False` est la **désactivation logique** — jamais de suppression d'un type
     référencé (`DATABASE.md` §4.3).
+
+    Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
+    le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
+    colonne ne l'accepte pas.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -206,3 +216,11 @@ class TypeDocumentMajIn(BaseModel):
         default=None, min_length=1, max_length=128, description=_DESCRIPTION_TEMPLATE
     )
     actif: bool | None = None
+
+    @field_validator("libelle", "famille", "role_destinataire", "actif")
+    @classmethod
+    def _non_nul(cls, valeur: Any) -> Any:
+        # Ne s'exécute que sur une valeur fournie : le défaut `None` veut dire « absent ».
+        if valeur is None:
+            raise ValueError("Ce champ ne peut pas être vidé : omettez-le pour le garder.")
+        return valeur

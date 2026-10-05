@@ -813,6 +813,16 @@ export interface paths {
          *     `422 validation_error` sur le champ `confirmation` (`details.errors[0].type` vaut
          *     `confirmation_requise`), émis avant toute lecture de HubSpot et toute écriture. Ce
          *     qu'annonce la confirmation vient de `POST /etudes/{id}/json/simulation`.
+         *
+         *     `updated_at_lu` est le verrou optimiste : le `updated_at` lu par `GET /etudes/{id}/json`,
+         *     renvoyé tel quel. Le JSON écrit depuis par une autre voie (resynchronisation, phasage,
+         *     rétribution, autre édition) : `409 conflict`, `details.raison = json_modifie_entre_temps`,
+         *     rien n'est écrit. Absent alors que l'étude a un JSON : `422` sur `updated_at_lu` (type
+         *     `version_lue_requise`).
+         *
+         *     Une correction d'un bloc dont HubSpot fait foi (`transaction`, `dates`, `personnes`) est
+         *     remplacée par la resynchronisation qui précède toute génération (MET-10) : elle n'atteint
+         *     jamais un document généré.
          */
         put: operations["remplacer_json_api_v1_etudes__etude_id__json_put"];
         post?: never;
@@ -885,7 +895,8 @@ export interface paths {
          *
          *     Refus, tous **avant** la copie, donc sans qu'aucun fichier n'ait été créé : `502` HubSpot
          *     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
-         *     type désactivé ; `409` (`details.raison` : `template_absent`, `template_introuvable`,
+         *     type désactivé ; `409` (`details.raison` : `type_non_generable` pour une facture ou le
+         *     phasage technique, `template_absent`, `template_introuvable`,
          *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
          *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
          *     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
@@ -894,8 +905,10 @@ export interface paths {
          *     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
          *     demande pas, et la poser sans qu'elle soit due ne change rien.
          *
-         *     Après la copie, plus aucun refus : toute panne met la copie à la corbeille du Drive et annule
-         *     l'écriture (NFR-06).
+         *     Après la copie, deux refus seulement — `409 balise_non_remplacee` (une balise du template
+         *     coupée par la mise en forme, nommée dans `details.balises`) et `409 brouillon_modifie` (le
+         *     brouillon à remplacer a changé entre-temps) — et des pannes : chacun met la copie à la
+         *     corbeille du Drive et annule l'écriture (NFR-06).
          */
         post: operations["generer_document_api_v1_generation_post"];
         delete?: never;
@@ -1128,9 +1141,9 @@ export interface paths {
          * État de l'analyse de phasage d'une étude (PHA-03, ADM-06)
          * @description État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
          *
-         *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
-         *     une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
-         *     l'état `prete`, jamais à chaque consultation.
+         *     `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
+         *     externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+         *     conservé au dernier contrôle.
          */
         get: operations["etat_api_v1_phasage__etude_id__get"];
         put?: never;
@@ -1396,24 +1409,29 @@ export interface components {
          * AnalyseCarteOut
          * @description État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
          *
-         *     Le même état que l'admin (`AnalyseBaseOut`), au seul aperçu près.
+         *     Le même état que l'admin (`AnalyseBaseOut`), à deux différences près : l'aperçu, et la
+         *     traçabilité des appels au fournisseur d'IA (PHA-07), qui reste à l'admin et aux logs — la
+         *     carte n'affiche ni le modèle ni le nombre d'appels.
          */
         AnalyseCarteOut: {
-            apercu?: components["schemas"]["ApercuCarteOut"] | null;
+            apercu: components["schemas"]["ApercuCarteOut"] | null;
             /** Applique Le */
-            applique_le?: string | null;
+            applique_le: string | null;
             /** Contextes */
-            contextes?: components["schemas"]["ContexteOut"][];
+            contextes: components["schemas"]["ContexteOut"][];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Ecarts */
-            ecarts?: components["schemas"]["EcartOut"][];
-            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
-            /** Etat */
-            etat: string;
+            ecarts: components["schemas"]["EcartOut"][];
+            erreur: components["schemas"]["ErreurAnalyseOut"] | null;
+            /**
+             * Etat
+             * @enum {string}
+             */
+            etat: "en_cours" | "incomplete" | "en_attente" | "prete" | "appliquee" | "abandonnee" | "echouee";
             /** Etat Libelle */
             etat_libelle: string;
             /** Etude Id */
@@ -1423,14 +1441,7 @@ export interface components {
             /** Id */
             id: number;
             /** Manques */
-            manques?: components["schemas"]["ManqueOut"][];
-            /** Modele */
-            modele?: string | null;
-            /**
-             * Nb Appels Ia
-             * @default 0
-             */
-            nb_appels_ia: number;
+            manques: components["schemas"]["ManqueOut"][];
             /**
              * Updated At
              * Format: date-time
@@ -1449,21 +1460,24 @@ export interface components {
          *     puisqu'il n'y a rien à appliquer.
          */
         AnalyseOut: {
-            apercu?: components["schemas"]["ApercuOut"] | null;
+            apercu: components["schemas"]["ApercuOut"] | null;
             /** Applique Le */
-            applique_le?: string | null;
+            applique_le: string | null;
             /** Contextes */
-            contextes?: components["schemas"]["ContexteOut"][];
+            contextes: components["schemas"]["ContexteOut"][];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Ecarts */
-            ecarts?: components["schemas"]["EcartOut"][];
-            erreur?: components["schemas"]["ErreurAnalyseOut"] | null;
-            /** Etat */
-            etat: string;
+            ecarts: components["schemas"]["EcartOut"][];
+            erreur: components["schemas"]["ErreurAnalyseOut"] | null;
+            /**
+             * Etat
+             * @enum {string}
+             */
+            etat: "en_cours" | "incomplete" | "en_attente" | "prete" | "appliquee" | "abandonnee" | "echouee";
             /** Etat Libelle */
             etat_libelle: string;
             /** Etude Id */
@@ -1473,9 +1487,9 @@ export interface components {
             /** Id */
             id: number;
             /** Manques */
-            manques?: components["schemas"]["ManqueOut"][];
+            manques: components["schemas"]["ManqueOut"][];
             /** Modele */
-            modele?: string | null;
+            modele: string | null;
             /**
              * Nb Appels Ia
              * @default 0
@@ -1536,23 +1550,26 @@ export interface components {
          */
         ApercuGenerationOut: {
             /** Donnees Manquantes */
-            donnees_manquantes?: components["schemas"]["DonneeManquanteOut"][];
+            donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
             etude_id: number;
-            /** Famille */
-            famille: string;
+            /**
+             * Famille
+             * @enum {string}
+             */
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Famille Libelle */
             famille_libelle: string;
             /** Generation Possible */
             generation_possible: boolean;
             /** Hubspot Contact Id */
-            hubspot_contact_id?: string | null;
+            hubspot_contact_id: string | null;
             /** Nom Fichier */
             nom_fichier: string;
-            regeneration?: components["schemas"]["RegenerationOut"] | null;
-            retribution?: components["schemas"]["FenetreRetributionOut"] | null;
+            regeneration: components["schemas"]["RegenerationOut"] | null;
+            retribution: components["schemas"]["FenetreRetributionOut"] | null;
             /** Sources Indisponibles */
-            sources_indisponibles?: string[];
+            sources_indisponibles: string[];
             /** Type Code */
             type_code: string;
             /** Type Document Id */
@@ -1570,7 +1587,7 @@ export interface components {
          */
         ApercuOut: {
             /** Intervenants */
-            intervenants?: components["schemas"]["IntervenantApercuOut"][];
+            intervenants: components["schemas"]["IntervenantApercuOut"][];
             json_etude: components["schemas"]["EtudeJsonV2"];
         };
         /**
@@ -1839,8 +1856,11 @@ export interface components {
          *     pouvoir montrer ce qui a été demandé au fournisseur d'un appel à l'autre.
          */
         ContexteOut: {
-            /** Ajoute Le */
-            ajoute_le?: string | null;
+            /**
+             * Ajoute Le
+             * Format: date-time
+             */
+            ajoute_le: string;
             /** Texte */
             texte: string;
         };
@@ -1882,7 +1902,7 @@ export interface components {
             /** Lien Drive */
             lien_drive: string;
             /** Lien Pdf */
-            lien_pdf?: string | null;
+            lien_pdf: string | null;
             /** Nom Fichier */
             nom_fichier: string;
             /**
@@ -2029,25 +2049,29 @@ export interface components {
             /** Origine Libelle */
             origine_libelle: string;
             /** Source */
-            source?: string | null;
+            source: string | null;
         };
         /**
          * EcartOut
          * @description Un écart entre le résultat et la transaction HubSpot (PHA-04).
          *
-         *     `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
-         *     `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
-         *     comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+         *     Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
+         *     (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
+         *     ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
+         *     noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
          */
         EcartOut: {
-            /** Ecart */
-            ecart: string;
+            /**
+             * Ecart
+             * @enum {string}
+             */
+            ecart: "intervenant_introuvable" | "intervenant_ambigu" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
-            /** Valeurs */
-            valeurs?: {
-                [key: string]: unknown;
-            };
+            /** Etic Docs */
+            etic_docs: string;
+            /** Hubspot */
+            hubspot: string;
         };
         /**
          * ElementClient
@@ -2086,6 +2110,10 @@ export interface components {
         /**
          * ErreurAnalyseOut
          * @description Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06).
+         *
+         *     `code` reste une chaîne libre : il reprend aussi le code d'échec d'une intégration
+         *     (fournisseur d'IA, Drive), ensemble ouvert. Seul `hubspot_indisponible` est lu par les
+         *     écrans (`constants.ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE`).
          */
         ErreurAnalyseOut: {
             /** Code */
@@ -2131,7 +2159,7 @@ export interface components {
          *     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
          */
         EtatPhasageCarteOut: {
-            analyse?: components["schemas"]["AnalyseCarteOut"] | null;
+            analyse: components["schemas"]["AnalyseCarteOut"] | null;
             /**
              * Depot Possible
              * @default true
@@ -2152,7 +2180,7 @@ export interface components {
          *     cas de départ, et l'écran y affiche une invitation à déposer, pas un message d'échec.
          */
         EtatPhasageOut: {
-            analyse?: components["schemas"]["AnalyseOut"] | null;
+            analyse: components["schemas"]["AnalyseOut"] | null;
             /**
              * Depot Possible
              * @default true
@@ -2193,6 +2221,8 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Updated At Lu */
+            updated_at_lu?: string | null;
         };
         /**
          * EtudeJsonIn
@@ -2206,12 +2236,23 @@ export interface components {
          *
          *     Les champs calculés éventuellement présents sont ignorés et recalculés (MET-06), et
          *     l'identité de l'étude est réécrite par le serveur (MET-13).
+         *
+         *     `updated_at_lu` est le **verrou optimiste** de l'édition : le `updated_at` de
+         *     `GET /etudes/{id}/json` sur lequel la saisie a été faite, renvoyé tel quel. Si le JSON a été
+         *     écrit depuis (resynchronisation, application d'un phasage, confirmation de rétribution,
+         *     autre édition), la réponse est `409 conflict` avec `details.raison` à
+         *     `json_modifie_entre_temps`, et rien n'est écrit : l'enregistrement remplace tout le payload,
+         *     il effacerait sinon ce qui vient d'être écrit. `null` (ou absent) n'est admis que pour une
+         *     étude qui n'a pas encore de JSON ; dès qu'elle en a un, il est refusé en `422` sur le champ
+         *     `updated_at_lu` (type `version_lue_requise`).
          */
         EtudeJsonIn: {
             /** Payload */
             payload: {
                 [key: string]: unknown;
             };
+            /** Updated At Lu */
+            updated_at_lu?: string | null;
         };
         /**
          * EtudeJsonOut
@@ -2510,7 +2551,7 @@ export interface components {
              */
             seuil_usuel_min_pourcent: number;
             /** Taux */
-            taux?: components["schemas"]["TauxRetributionOut"][];
+            taux: components["schemas"]["TauxRetributionOut"][];
         };
         /**
          * FraicheurCarteOut
@@ -2772,8 +2813,9 @@ export interface components {
          * IntervenantApercuOut
          * @description Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
          *
-         *     Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
-         *     que l'utilisateur vérifie le rapprochement avant de confirmer.
+         *     Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
+         *     n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
+         *     confirmer.
          */
         IntervenantApercuOut: {
             /** Hubspot Contact Id */
@@ -2785,8 +2827,9 @@ export interface components {
          * IntervenantCarteOut
          * @description Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
          *
-         *     **Aucun nom, aucune donnée personnelle** (MET-18, NFR-05) : seul l'identifiant de contact
-         *     est servi, le nom vit dans HubSpot au bout du lien de la carte.
+         *     **Nommé, sans rien stocker** (MET-18, NFR-05) : le JSON d'étude ne porte que l'identifiant
+         *     de contact ; prénom et nom sont lus dans HubSpot au moment de servir la carte
+         *     (`services/noms_intervenants.py`), et aucune autre donnée personnelle n'est servie.
          *
          *     L'entrée vient du bloc Personnes du JSON d'étude (MET-11) ; s'y ajoute, en fin de liste, tout
          *     contact qu'un document intervenant désigne (MET-16) sans qu'il figure (ou ne figure plus)
@@ -2800,6 +2843,8 @@ export interface components {
             hubspot_contact_id: string;
             /** Nb Jeh */
             nb_jeh: number | null;
+            /** Nom */
+            nom: string | null;
         };
         /**
          * IntervenantConnu
@@ -2949,12 +2994,15 @@ export interface components {
          * ManqueOut
          * @description Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
          *
-         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
-         *     s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+         *     `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
+         *     `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
+         *     `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
          */
         ManqueOut: {
             /** Champ */
             champ: string;
+            /** Champ Libelle */
+            champ_libelle: string;
             /** Raison */
             raison: string;
         };
@@ -2991,8 +3039,10 @@ export interface components {
          * @description Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
          *
          *     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
-         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) sert les
-         *     accords de la génération (« le président » / « la présidente », Lot 2) ; `nom_affiche`
+         *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
+         *     servi tel que l'annuaire le rend ; aucune balise du catalogue ne le lit aujourd'hui
+         *     (`services/resolution_balises.CHAMPS`) — un accord « le président » / « la présidente »
+         *     s'écrit dans le template, ou via l'intitulé du poste (`president.poste`) ; `nom_affiche`
          *     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
          */
         Officier: {
@@ -3282,7 +3332,7 @@ export interface components {
          */
         RegenerationOut: {
             /** Avenant Code */
-            avenant_code?: string | null;
+            avenant_code: string | null;
             /** Confirmation Requise */
             confirmation_requise: boolean;
             document: components["schemas"]["DocumentConcerneOut"];
@@ -3365,8 +3415,12 @@ export interface components {
              * @enum {string}
              */
             format_defaut: "texte" | "montant" | "date" | "liste";
+            /** Format Defaut Element */
+            format_defaut_element: ("texte" | "montant" | "date" | "liste") | null;
             /** Formats Admis */
             formats_admis: ("texte" | "montant" | "date" | "liste")[];
+            /** Formats Admis Element */
+            formats_admis_element: ("texte" | "montant" | "date" | "liste")[];
             /** Indexable */
             indexable: boolean;
             /** Intervenant */
@@ -3462,9 +3516,9 @@ export interface components {
              */
             inhabituel: boolean;
             /** Nb Jeh */
-            nb_jeh?: number | null;
+            nb_jeh: number | null;
             /** Taux Pourcent */
-            taux_pourcent?: number | null;
+            taux_pourcent: number | null;
         };
         /**
          * TemplateDriveOut
@@ -3612,6 +3666,10 @@ export interface components {
          *     `code` est absent : le changer romprait les références des documents déjà classés.
          *     `actif=False` est la **désactivation logique** — jamais de suppression d'un type
          *     référencé (`DATABASE.md` §4.3).
+         *
+         *     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
+         *     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
+         *     colonne ne l'accepte pas.
          */
         TypeDocumentMajIn: {
             /** Actif */
@@ -3688,8 +3746,11 @@ export interface components {
         TypeGenerableOut: {
             /** Code */
             code: string;
-            /** Famille */
-            famille: string;
+            /**
+             * Famille
+             * @enum {string}
+             */
+            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
             /** Id */
             id: number;
             /** Libelle */

@@ -10,14 +10,22 @@ se rencontrent, et c'est ici seulement.
 **Aucune lecture externe.** L'état se lit en base, et l'aperçu se construit à partir du
 rapprochement conservé au dernier contrôle : ouvrir un écran ne coûte ni HubSpot, ni Drive, ni
 fournisseur d'IA (NFR-10), et reste lisible quand l'un des trois est indisponible (NFR-06).
+
+**Une seule écriture possible** : une analyse `en_cours` dont la tâche ne peut plus aboutir est
+fermée à la lecture (`analyse_phasage.echouer_si_interrompue`), pour que l'écran propose de
+relancer plutôt que d'attendre indéfiniment.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.core.constants import ETAT_ANALYSE_PRETE
+from app.core.constants import ETAT_ANALYSE_PRETE, ETATS_ANALYSE_OUVERTS
 from app.models import AnalysePhasage
 from app.schemas.carte import (
     AnalyseCarteOut,
@@ -29,83 +37,74 @@ from app.schemas.phasage import AnalyseOut, EtatPhasageOut, analyse_out, apercu_
 from app.services import analyse_phasage, etudes
 
 
-def _projection(db: Session, ligne: AnalysePhasage) -> analyse_phasage.Apercu | None:
-    """Projection d'une analyse `prete`, ou `None` : la matière des deux aperçus (PHA-06).
+class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
+    """Ce qui distingue l'admin de la carte : les constructeurs de sortie, rien d'autre."""
 
-    Construite dans ce seul état : ailleurs, il n'y a rien à appliquer, donc rien à montrer —
-    et une analyse `en_attente` dont on afficherait l'aperçu laisserait croire qu'elle est
-    applicable.
-    """
-    return None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
+    def __init__(
+        self,
+        analyse: Callable[[AnalysePhasage, Any], AnalyseT],
+        apercu: Callable[[Any, dict[str, str]], Any],
+        etat: Callable[..., EtatT],
+    ) -> None:
+        self.analyse, self.apercu, self.etat = analyse, apercu, etat
+
+    def analyse_servie(self, db: Session, ligne: AnalysePhasage) -> AnalyseT:
+        """Sortie d'une ligne, aperçu compris si elle est `prete` (PHA-06).
+
+        L'aperçu n'est construit que dans cet état : ailleurs, il n'y a rien à appliquer, et
+        une analyse `en_attente` dont on afficherait l'aperçu laisserait croire qu'elle est
+        applicable.
+        """
+        vue = None if ligne.etat != ETAT_ANALYSE_PRETE else analyse_phasage.apercu(db, ligne)
+        return self.analyse(
+            ligne, None if vue is None else self.apercu(vue.modele, dict(vue.intervenants))
+        )
+
+    def etat_servi(self, db: Session, etude_id: int) -> EtatT:
+        """État du phasage d'une étude — `analyse: null` si elle n'en a jamais eu (PHA-03).
+
+        L'étude est vérifiée d'abord : « étude inexistante » (404) et « étude sans analyse »
+        sont deux situations distinctes. `phasage_attendu` dit à l'écran qu'une convention
+        cadre n'a pas de phasage — une information, pas une erreur, et l'écran n'a pas à
+        proposer un dépôt qui sera refusé.
+        """
+        etude = etudes.obtenir(db, etude_id)
+        analyse_phasage.echouer_si_interrompue(db, etude_id)
+        ligne = analyse_phasage.derniere(db, etude_id)
+        return self.etat(
+            analyse=None if ligne is None else self.analyse_servie(db, ligne),
+            phasage_attendu=etude.type_contrat in analyse_phasage.TYPES_AVEC_PHASAGE,
+            # `derniere` rend l'analyse ouverte s'il y en a une : pas de seconde requête.
+            depot_possible=ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
+        )
 
 
-def analyse_servie_sync(db: Session, ligne: AnalysePhasage) -> AnalyseOut:
-    """`AnalyseOut` d'une ligne pour l'admin, aperçu **complet** compris si elle est `prete`."""
-    vue = _projection(db, ligne)
-    return analyse_out(
-        ligne, None if vue is None else apercu_out(vue.modele, dict(vue.intervenants))
-    )
+_ADMIN: _Surface[AnalyseOut, EtatPhasageOut] = _Surface(analyse_out, apercu_out, EtatPhasageOut)
+#: La carte : même état, aperçu restreint aux blocs de provenance phasage (HUB-07).
+_CARTE: _Surface[AnalyseCarteOut, EtatPhasageCarteOut] = _Surface(
+    analyse_carte_out, apercu_carte_out, EtatPhasageCarteOut
+)
+
+
+# Hors de la boucle d'événements : SQLAlchemy est synchrone, et la projection relit l'étude et
+# son JSON.
 
 
 async def analyse_servie(db: Session, ligne: AnalysePhasage) -> AnalyseOut:
-    """Idem, hors de la boucle d'événements : la projection relit l'étude et son JSON."""
-    return await run_in_threadpool(analyse_servie_sync, db, ligne)
-
-
-def analyse_carte_servie_sync(db: Session, ligne: AnalysePhasage) -> AnalyseCarteOut:
-    """Idem pour la carte : même état, aperçu restreint aux blocs de provenance phasage."""
-    vue = _projection(db, ligne)
-    return analyse_carte_out(
-        ligne, None if vue is None else apercu_carte_out(vue.modele, dict(vue.intervenants))
-    )
+    """`AnalyseOut` d'une ligne pour l'admin, aperçu **complet** compris si elle est `prete`."""
+    return await run_in_threadpool(_ADMIN.analyse_servie, db, ligne)
 
 
 async def analyse_carte_servie(db: Session, ligne: AnalysePhasage) -> AnalyseCarteOut:
-    """Idem, hors de la boucle d'événements : la projection relit l'étude et son JSON."""
-    return await run_in_threadpool(analyse_carte_servie_sync, db, ligne)
-
-
-def _lecture_etat(db: Session, etude_id: int) -> tuple[AnalysePhasage | None, bool, bool]:
-    """Ce que la base dit du phasage d'une étude, avant toute mise en forme (PHA-03).
-
-    L'étude est vérifiée d'abord : « étude inexistante » (404) et « étude sans analyse » sont
-    deux situations distinctes, et les confondre enverrait l'utilisateur chercher au mauvais
-    endroit. `phasage_attendu` dit à l'écran qu'une convention cadre n'a pas de phasage — c'est
-    une information, pas une erreur, et l'écran n'a pas à proposer un dépôt qui sera refusé.
-    """
-    etude = etudes.obtenir(db, etude_id)
-    return (
-        analyse_phasage.derniere(db, etude_id),
-        etude.type_contrat in analyse_phasage.TYPES_AVEC_PHASAGE,
-        analyse_phasage.ouverte(db, etude_id) is None,
-    )
-
-
-def etat_sync(db: Session, *, etude_id: int) -> EtatPhasageOut:
-    """État du phasage pour l'admin — `analyse: null` si l'étude n'en a jamais eu (PHA-03)."""
-    ligne, phasage_attendu, depot_possible = _lecture_etat(db, etude_id)
-    return EtatPhasageOut(
-        analyse=None if ligne is None else analyse_servie_sync(db, ligne),
-        phasage_attendu=phasage_attendu,
-        depot_possible=depot_possible,
-    )
+    """Idem pour la carte."""
+    return await run_in_threadpool(_CARTE.analyse_servie, db, ligne)
 
 
 async def etat(db: Session, *, etude_id: int) -> EtatPhasageOut:
-    """Idem, hors de la boucle d'événements — SQLAlchemy est synchrone."""
-    return await run_in_threadpool(etat_sync, db, etude_id=etude_id)
-
-
-def etat_carte_sync(db: Session, *, etude_id: int) -> EtatPhasageCarteOut:
-    """Le même état, pour la carte (HUB-07) : même lecture, aperçu de la carte."""
-    ligne, phasage_attendu, depot_possible = _lecture_etat(db, etude_id)
-    return EtatPhasageCarteOut(
-        analyse=None if ligne is None else analyse_carte_servie_sync(db, ligne),
-        phasage_attendu=phasage_attendu,
-        depot_possible=depot_possible,
-    )
+    """État du phasage pour l'admin (ADM-06)."""
+    return await run_in_threadpool(_ADMIN.etat_servi, db, etude_id)
 
 
 async def etat_carte(db: Session, *, etude_id: int) -> EtatPhasageCarteOut:
-    """Idem, hors de la boucle d'événements — SQLAlchemy est synchrone."""
-    return await run_in_threadpool(etat_carte_sync, db, etude_id=etude_id)
+    """Le même état, pour la carte (HUB-07)."""
+    return await run_in_threadpool(_CARTE.etat_servi, db, etude_id)

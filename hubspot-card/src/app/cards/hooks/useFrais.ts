@@ -18,6 +18,7 @@ import {
   fixerFrais,
   lireFrais,
   normaliserErreur,
+  refusPourIncoherence,
 } from '../api/client.ts';
 import type { ModeFrais } from '../api/client.ts';
 import type { FraisEtude, LigneFrais } from '../api/types.ts';
@@ -99,6 +100,8 @@ export interface EtatFrais {
   apercu: ApercuFrais | null;
   actionEnCours: ActionFraisEnCours | null;
   erreur: ErreurApi | null;
+  /** Le dernier refus tient à une incohérence de l'étude (MET-10) : relire le contexte. */
+  refusIncoherence: boolean;
   /** Saisies complètes, différentes de l'enregistré et calculables : « Enregistrer » s'active. */
   enregistrable: boolean;
   /** Ouvre la fenêtre : relit les frais (le prix a pu changer dans HubSpot). */
@@ -221,6 +224,7 @@ export function useFrais(hubspotDealId: string): EtatFrais {
     apercu,
     actionEnCours,
     erreur,
+    refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
     enregistrable,
     ouvrir,
     changerMode,

@@ -18,42 +18,68 @@ rien. L'état de l'analyse, lui, ne diverge pas — `AnalyseBaseOut` le déclare
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import libelles
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
+from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import EtudeJsonV2
+
+#: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
+#: `analyses_phasage.etat` (`test_analyse_phasage.py` les confronte). Déclarés en `Literal` pour
+#: que l'admin et la carte branchent sur une union fermée : un état renommé ici ne compile plus.
+EtatAnalyse = Literal[
+    "en_cours", "incomplete", "en_attente", "prete", "appliquee", "abandonnee", "echouee"
+]
+
+#: Écarts avec la transaction (PHA-04) — miroir de `constants.ECARTS_PHASAGE`.
+CodeEcart = Literal[
+    "intervenant_introuvable",
+    "intervenant_ambigu",
+    "total_jeh",
+    "repartition_jeh_phase",
+    "prix_total",
+]
 
 
 class ManqueOut(BaseModel):
     """Un champ que le document ne dit pas (PHA-02), tel que l'écran le pointe.
 
-    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) : l'écran
-    s'en sert pour surligner la ligne concernée plutôt que d'afficher une liste de phrases.
+    `champ` est le chemin dans le résultat, index compris (`phases[0].date_debut`) ;
+    `champ_libelle` le dit en langage métier (« Phase 1 · date de début »,
+    `libelles.libelle_champ_phasage`) : ni l'admin ni la carte ne traduisent le chemin.
     """
 
     champ: str
+    champ_libelle: str
     raison: str
 
 
 class EcartOut(BaseModel):
     """Un écart entre le résultat et la transaction HubSpot (PHA-04).
 
-    `valeurs` porte les deux côtés de la comparaison, sous la même forme que les incohérences :
-    `etic_docs` (ce que l'analyse dit) et `hubspot` (ce que la transaction dit, `null` quand la
-    comparaison n'a pas de contrepartie — des noms qui ne correspondent à aucun contact).
+    Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
+    (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
+    ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
+    noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
     """
 
-    ecart: str
+    ecart: CodeEcart
     ecart_libelle: str
-    valeurs: dict[str, Any] = Field(default_factory=dict)
+    etic_docs: str
+    hubspot: str
 
 
 class ErreurAnalyseOut(BaseModel):
-    """Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06)."""
+    """Ce qui empêche l'analyse d'avancer : message déjà rédigé pour l'utilisateur (NFR-06).
+
+    `code` reste une chaîne libre : il reprend aussi le code d'échec d'une intégration
+    (fournisseur d'IA, Drive), ensemble ouvert. Seul `hubspot_indisponible` est lu par les
+    écrans (`constants.ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE`).
+    """
 
     code: str
     message: str
@@ -67,14 +93,15 @@ class ContexteOut(BaseModel):
     """
 
     texte: str
-    ajoute_le: datetime | None = None
+    ajoute_le: datetime
 
 
 class IntervenantApercuOut(BaseModel):
     """Un intervenant rapproché : l'identifiant retenu, et le nom **que le document écrit**.
 
-    Le nom n'est jamais persisté (MET-18, NFR-05) : il ne sort que le temps de l'aperçu, pour
-    que l'utilisateur vérifie le rapprochement avant de confirmer.
+    Le nom vient du PDF, non du CRM (NFR-05) : conservé avec le rapprochement de l'analyse, il
+    n'entre jamais dans le JSON d'étude (MET-18). Il sert à vérifier le rapprochement avant de
+    confirmer.
     """
 
     hubspot_contact_id: str
@@ -89,6 +116,8 @@ class ApercuOut(BaseModel):
     totaux. Rien n'est écrit tant que l'utilisateur n'a pas confirmé.
     """
 
+    model_config = SORTIE_COMPLETE
+
     json_etude: EtudeJsonV2
     intervenants: list[IntervenantApercuOut] = Field(default_factory=list)
 
@@ -102,17 +131,18 @@ class AnalyseBaseOut(BaseModel):
     ajouté ici l'est pour les deux, et ne peut pas diverger.
     """
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
 
     id: int
     etude_id: int
-    etat: str
+    etat: EtatAnalyse
     etat_libelle: str
     #: Nom du PDF analysé, tel qu'il a été déposé.
     fichier: str
     #: Manques du document **et** ceux que l'application impose (PHA-02, MET-06).
     manques: list[ManqueOut] = Field(default_factory=list)
-    #: Écarts avec la transaction ; vide hors de l'état `en_attente`.
+    #: Écarts avec la transaction ; vide hors de l'état `en_attente`, et vide aussi en attente
+    #: d'un HubSpot indisponible (rien n'a pu être confronté, voir `erreur`).
     ecarts: list[EcartOut] = Field(default_factory=list)
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None
@@ -146,6 +176,8 @@ class EtatPhasageOut(BaseModel):
     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
     cas de départ, et l'écran y affiche une invitation à déposer, pas un message d'échec.
     """
+
+    model_config = SORTIE_COMPLETE
 
     analyse: AnalyseOut | None = None
     #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
@@ -184,7 +216,11 @@ def _manques_out(analyse: AnalysePhasage) -> list[ManqueOut]:
     if extraction is None:
         return []
     return [
-        ManqueOut(champ=manque.champ, raison=manque.raison)
+        ManqueOut(
+            champ=manque.champ,
+            champ_libelle=libelles.libelle_champ_phasage(manque.champ),
+            raison=manque.raison,
+        )
         for manque in phasage_resultat.manques(extraction)
     ]
 
@@ -219,20 +255,26 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     }
 
 
-def _ecart_out(brut: Any) -> EcartOut:
-    code = str(brut.get("ecart", "")) if isinstance(brut, dict) else str(brut)
-    valeurs = brut.get("valeurs") if isinstance(brut, dict) else None
+def _ecart_out(brut: dict[str, Any]) -> EcartOut:
+    """Un écart tel que l'analyse l'écrit (`analyse_phasage.controler`) : code et valeurs.
+
+    Import local, comme dans `_manques_out` : les schémas ne dépendent pas des services au
+    chargement du module.
+    """
+    from app.services.redaction_incoherences import rediger_ecart
+
+    ligne = rediger_ecart(brut["ecart"], brut["valeurs"])
     return EcartOut(
-        ecart=code,
-        ecart_libelle=libelles.libelle(libelles.ECARTS_PHASAGE, code),
-        valeurs=valeurs if isinstance(valeurs, dict) else {},
+        ecart=brut["ecart"],
+        ecart_libelle=ligne.libelle,
+        etic_docs=ligne.etic_docs,
+        hubspot=ligne.hubspot,
     )
 
 
-def _contexte_out(brut: Any) -> ContexteOut:
-    if not isinstance(brut, dict):  # pragma: no cover - ligne écrite hors API
-        return ContexteOut(texte=str(brut))
-    return ContexteOut(texte=str(brut.get("texte", "")), ajoute_le=brut.get("ajoute_le"))
+def _contexte_out(brut: dict[str, Any]) -> ContexteOut:
+    """Un contexte tel que `ajouter_contexte` l'écrit : texte et date, toujours."""
+    return ContexteOut(texte=str(brut["texte"]), ajoute_le=brut["ajoute_le"])
 
 
 def apercu_out(modele: EtudeJsonV2, intervenants: dict[str, str]) -> ApercuOut:

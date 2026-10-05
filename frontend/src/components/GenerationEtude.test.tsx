@@ -330,6 +330,27 @@ describe("données manquantes (GEN-04)", () => {
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Relancer la vérification" })).toBeDefined();
   });
+
+  it("relancer la vérification après un refus rend la main au nouvel aperçu", async () => {
+    // Les données ont été corrigées dans HubSpot : la revérification est favorable, le refus
+    // de la tentative précédente ne doit plus bloquer la génération.
+    rendre(
+      routes({
+        generation: () =>
+          reponseErreur("conflict", 409, {
+            raison: "donnees_manquantes",
+            donnees_manquantes: MANQUANTES.donnees_manquantes,
+          }),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Relancer la vérification" }));
+
+    await waitFor(() => expect(screen.queryByText(/La génération a été refusée/)).toBeNull());
+    const bouton = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
+    expect(bouton.disabled).toBe(false);
+  });
 });
 
 describe("régénération (GEN-06)", () => {
@@ -458,6 +479,56 @@ describe("régénération (GEN-06)", () => {
     ).toBe(String(TYPE_AVENANT.id));
     expect(screen.queryByRole("button", { name: "Générer malgré tout" })).toBeNull();
   });
+
+  it("garde l'intervenant quand l'avenant suggéré est lui aussi un document intervenant", async () => {
+    const TYPE_ARM = type({
+      ...TYPE_RM,
+      id: 6,
+      code: "ARM",
+      libelle: "Avenant de récapitulatif de mission",
+    });
+    rendre(
+      routes({
+        types: [TYPE_RM, TYPE_ARM],
+        simulation: () =>
+          reponseJson(
+            apercu({
+              type_document_id: TYPE_RM.id,
+              famille: "intervenant",
+              hubspot_contact_id: "101",
+              regeneration: {
+                document: {
+                  id: 8,
+                  nom_fichier: "0421_RM.gdoc",
+                  statut: "signe",
+                  statut_libelle: "Signé",
+                  lien_drive: "https://drive.google.com/open?id=drive-8",
+                },
+                issue: "confirmation",
+                confirmation_requise: true,
+                avenant_code: "ARM",
+                message: "Ce récapitulatif est signé : il sera conservé.",
+              },
+            }),
+          ),
+      }),
+    );
+    fireEvent.change(await screen.findByLabelText("Type de document"), {
+      target: { value: String(TYPE_RM.id) },
+    });
+    fireEvent.change(await screen.findByLabelText("Intervenant de l'étude"), {
+      target: { value: "101" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Vérifier avant de générer" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
+    expect((screen.getByLabelText("Type de document") as HTMLSelectElement).value).toBe(
+      String(TYPE_ARM.id),
+    );
+    expect((screen.getByLabelText("Intervenant de l'étude") as HTMLSelectElement).value).toBe(
+      "101",
+    );
+  });
 });
 
 describe("fenêtre de rétribution (GEN-08)", () => {
@@ -558,6 +629,36 @@ describe("fenêtre de rétribution (GEN-08)", () => {
     );
   });
 
+  it("garde la fenêtre affichée pendant la revérification et dit que les taux sont enregistrés", async () => {
+    const simulation = rendre(routesRetribution());
+    await verifier(String(TYPE_PC.id));
+
+    fireEvent.change(await screen.findByLabelText("Camille Martin"), { target: { value: "55" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les taux" }));
+
+    // La revérification a eu lieu sans démonter la fenêtre : son message reste lisible.
+    await waitFor(() =>
+      expect(simulation.appels.filter((a) => a.url.includes("/generation/simulation"))).toHaveLength(
+        2,
+      ),
+    );
+    expect(await screen.findByText("Taux enregistrés.")).toBeDefined();
+  });
+
+  it("refuse un taux saisi hors de 0 à 100 au lieu de l'ignorer", async () => {
+    const recolte: Record<string, unknown>[] = [];
+    rendre(routesRetribution(recolte));
+    await verifier(String(TYPE_PC.id));
+
+    fireEvent.change(await screen.findByLabelText("Camille Martin"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("Paul Durand"), { target: { value: "55" } });
+
+    expect(screen.getByText("Saisissez un nombre entier de 0 à 100.")).toBeDefined();
+    const bouton = screen.getByRole("button", { name: "Enregistrer les taux" }) as HTMLButtonElement;
+    expect(bouton.disabled).toBe(true);
+    expect(recolte).toHaveLength(0);
+  });
+
   it("n'est pas servie pour un type d'une autre famille", async () => {
     rendre();
     await verifier(String(TYPE_CE.id));
@@ -596,6 +697,16 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
     expect(pdf.href).toBe("https://drive.google.com/open?id=drive-pdf");
     // Un document corrigé à la main se réexporte : le bouton reste disponible.
     expect(screen.getByRole("button", { name: "Réexporter en PDF" })).toBeDefined();
+  });
+
+  it("retire l'aperçu une fois le document généré : un second clic ne le remplace pas", async () => {
+    rendre();
+    await verifier(String(TYPE_CE.id));
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    expect(await screen.findByText("Document généré")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Générer le document" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Vérifier avant de générer" })).toBeDefined();
   });
 
   it("dit ce qui s'est passé quand l'export échoue, sans perdre le document", async () => {

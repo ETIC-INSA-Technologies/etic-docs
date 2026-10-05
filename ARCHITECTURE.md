@@ -64,14 +64,16 @@ la confirmation (MET-17).
 | `services/types_document.py` — CRUD référentiel (ADM-03) | **Réel + testé** — désactivation logique, aucune suppression |
 | `services/contexte_etude.py` (GEN-01) | **Réel + testé** — sources externes indépendantes, état dégradé nommé |
 | `services/etudes_json.py` — resynchronisation HubSpot (MET-09) | **Réel + testé** — blocs de provenance HubSpot (cahier §5.4) : bloc Personnes, identité, blocs `transaction` et `dates` ; les blocs qui ne viennent pas d'elle — phases, livrables, objectifs, limites (PHA-06) et taux de rétribution (GEN-08) — sont **préservés tels quels** |
-| `services/documents.py` — import (ADM-02) | **Réel + testé** — statut **choisi obligatoirement** à l'import, sans présélection ni repli (cahier §8.2, décision §15.3) ; l'import suit MET-10 comme toute autre action : HubSpot injoignable ou étude incohérente ⇒ **refus**, rien n'est déposé (cahier §5.1.1, amendée le 2026-09-24) ; intervenant exigé pour un document intervenant (MET-16) |
+| `services/documents.py` — import (ADM-02) | **Réel + testé** — statut **choisi obligatoirement** à l'import, sans présélection ni repli (cahier §8.2, décision §15.3) ; l'import suit MET-10 comme toute autre action : HubSpot injoignable ou étude incohérente ⇒ **refus**, rien n'est déposé (cahier §5.1.1, amendée le 2026-09-24), sauf un phasage technique face à `phasage_incoherent` seule, admis comme action de phasage (MET-10, 2026-10-04) ; intervenant exigé pour un document intervenant (MET-16) |
 | `services/creation_etude.py` — création d'une étude (§5.1.1) | **Réel + testé** — CE, CC, BC ; convention cadre d'un BC retrouvée ou créée ; identifiant lu dans HubSpot, jamais fourni par le client |
-| `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation, vérification de l'existence de toutes les transactions ; aucune correction dans ETIC Docs |
+| `services/incoherences.py` — incohérences étude ↔ transaction (§5.1.1) | **Réel + testé** — détection, levée automatique, journalisation, vérification de l'existence de toutes les transactions ; aucune correction dans ETIC Docs. Une incohérence ouverte refuse toute action (MET-10, `services/synchronisation_action.py`), sauf `phasage_incoherent` seule face aux actions de phasage (`NATURES_TOLEREES`, 2026-10-04). Les contrôles du phasage, dont la répartition des JEH de chaque phase, ont une seule source : `services/coherence_json.py::controles_phasage_en_echec`, lue par l'analyse (PHA-04) comme par le contrôle du JSON (MET-17) |
 | `integrations/ia/` — abstraction fournisseur d'IA (INT-08, INT-09) | **Réelle + testée** — `claude.py` (SDK Anthropic, sortie structurée) et `factice.py`, le double sans réseau sur lequel tourne la suite |
 | `services/phasage_resultat.py` — rapprochement, blocs, écarts (PHA-04, PHA-06) | **Réel + testé** — module **pur** : ni base, ni appel sortant ; c'est lui qui décide ce qui est un écart et ce qui ne l'est pas. La **règle de rapprochement des noms** (forme normalisée : sans accent, sans casse, sans ponctuation de liaison) reste à confronter à de **vrais phasages** en recette : les tests l'exercent sur des noms écrits pour elle |
 | `services/analyse_phasage.py` — machine à états de l'analyse (§5.6) | **Réel + testé** — dépôt (PHA-01), tâche de fond (PHA-02/03), cohérence bloquante (PHA-04), sortie de l'attente (PHA-05), application (PHA-06), traçabilité (PHA-07) |
-| `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton signé, à usage unique tranché par la base, rattaché à une étude et à un membre |
-| `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template lu et ses balises relevées, refus à données manquantes (GEN-04), copie, remplissage et référencement (GEN-03), export PDF (GEN-05), régénération et corbeille (GEN-06), rétribution (GEN-08), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
+| `auth/depot_phasage.py` — lien de dépôt (AUTH-09) | **Réel + testé** — jeton à usage unique tranché par la base, rattaché à une étude et à un membre, porté par le **fragment** de l'URL (jamais journalisé) |
+| `auth/jeton_usage_unique.py` — mécanique commune des liens de liage et de dépôt | **Réel + testé** — aléa de 256 bits, seule son empreinte en base (comme les codes SSO d'ETIC Members), réclamation par `UPDATE` conditionnel, purge à chaque écriture |
+| `auth/origine.py` — anti-CSRF des écritures par cookie | **Réel + testé** — `ControleOrigineMiddleware` : une méthode non sûre qui porte le cookie de session exige `Sec-Fetch-Site: same-origin` ou un `Origin` admis, sinon `403 forbidden` (`raison: origine_non_admise`) ; carte et page de dépôt exemptées |
+| `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template lu et ses balises relevées, refus à données manquantes (GEN-04), refus des factures et du phasage technique (§3.3, §5.3), copie, remplissage et référencement (GEN-03), refus d'une balise relevée et restée en clair, export PDF (GEN-05), régénération et corbeille (GEN-06, brouillon remplacé par un `UPDATE` conditionnel sur son statut), rétribution (GEN-08), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
 | Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Seul l'**admin** a des tests d'écran (vitest) ; la **carte n'en a aucun** : elle n'est vérifiée que par lint, typage et Prettier (`scripts/verifier.sh carte`), et son contrat par `tests/test_contrat_carte.py`, qui exige qu'une route de carte servie soit appelée et qu'un champ servi soit lu |
 
 ### 1.1 Convention de marquage
@@ -204,7 +206,8 @@ Variables (toutes documentées dans `.env.example`) :
 | `LOG_LEVEL` | niveau des logs structurés (NFR-08) |
 | `DATABASE_URL` | `postgresql+psycopg://…` — base `eticdocs`, rôle **applicatif** `eticdocs_app` (`DATABASE.md` §9) |
 | `DATABASE_URL_OWNER` | idem avec le rôle **propriétaire** `eticdocs_owner` — réservé aux migrations Alembic (DDL). Absente en exécution normale : `alembic/env.py` retombe alors sur `DATABASE_URL`. Cette séparation est ce qui garantit **au niveau base** que l'application ne peut ni modifier ni supprimer une entrée d'audit (NFR-04) |
-| `SESSION_SECRET` | signature du cookie de session de l'admin |
+| `SESSION_SECRET` | signature du cookie de session de l'admin — son seul usage |
+| `ENCRYPTION_KEY` | chiffrement au repos (jetons de session, clé API du fournisseur d'IA) : 32 octets en hexadécimal (`openssl rand -hex 32`), validés comme `parse_key` d'ETIC Members, **exigés hors dev**, **distincts** de `SESSION_SECRET` (démarrage refusé sinon). Aucune lecture d'une ancienne clé : la changer ferme les sessions et impose de ressaisir la clé Claude |
 | `ADMIN_BASE_URL` | `https://docs.etic-insa.com` — base des liens profonds (HUB-05) |
 | `CORS_ORIGINS` | origines autorisées du front admin (CSV) |
 | `ETIC_MEMBERS_API` | `https://auth.etic-insa.com` |
@@ -287,7 +290,11 @@ glissante de 60 s), même lecture de l'IP (`scope["client"]`, déjà réécrit p
 toute authentification, et son 429 porte `X-Request-ID` et les en-têtes CORS. Plafonds
 (`REGLES_DEBIT`, par IP / global, par minute) : `/api/v1/auth/login` 30 / 300 (anonyme, démarre
 un SSO) ; `/api/v1/carte/*` 60 / 120, **un seul compteur** pour toutes les routes de carte ;
-`/api/v1/incoherences/verifier` 5 / 10 (relit dans HubSpot la transaction de chaque étude). La
+`/api/v1/incoherences/verifier` 5 / 10 (relit dans HubSpot la transaction de chaque étude) ;
+`/api/v1/phasage/depot` 10 / 300 — la seule route anonyme qui reçoive un fichier : le plafond par
+IP borne une source (l'IP y est celle du navigateur), le global, propre à la route et large, ne
+protège que le serveur — serré, quelques IP sans jeton suffisaient à rendre `429` à tous les
+dépôts légitimes. La
 carte est limitée par IP et non par `hubspot_user_id` : l'identifiant n'est pas vérifié à ce
 stade, et l'IP vue est celle de la sortie de `hubspot.fetch`, partagée par tous les
 utilisateurs — le plafond par IP y est de fait un plafond de trafic de la carte, aligné sur le
@@ -423,10 +430,12 @@ Session, en deux étages (`auth/session.py`) :
   horodatage, `redirect_uri`, chemin de retour, liage en cours) et une **clé opaque** de 256 bits.
 - **Session serveur**, table `sessions_admin` (`DATABASE.md` §4.10) : jeton d'accès et jeton de
   rafraîchissement ETIC Members, **chiffrés au repos** (AES-256-GCM, clé dérivée de
-  `SESSION_SECRET` par HKDF, liée à la ligne) — primitive partagée, `core/chiffrement.py`, avec
+  `ENCRYPTION_KEY` par HKDF, liée à la ligne) — primitive partagée, `core/chiffrement.py`, avec
   les secrets d'intégration des paramètres (`DATABASE.md` §4.8, NFR-02), chaque usage ayant son
   **contexte HKDF** : la même clé d'infrastructure ne chiffre jamais deux choses avec la même
-  clé dérivée. Plus l'empreinte SHA-256 de la clé du cookie et les échéances.
+  clé dérivée. `ENCRYPTION_KEY` est **dédiée** au chiffrement, comme la clé de sauvegarde
+  d'ETIC Members : `SESSION_SECRET` ne fait que signer, et chacun des deux tourne sans casser
+  l'autre. Une session devenue indéchiffrable (clé changée) est supprimée : on se reconnecte. Plus l'empreinte SHA-256 de la clé du cookie et les échéances.
   Clé neuve à chaque connexion ; sessions échues purgées à chaque ouverture ; durée absolue 12 h,
   jamais prolongée. Le secret d'application ne quitte jamais le backend.
 
@@ -610,8 +619,11 @@ n'écrit rien.
 > lecture suivie d'une écriture : la même requête présentée deux fois reçoit `401` au second
 > passage, sans effet, quel que soit le worker. Les lectures gardent `get_principal_carte` et
 > n'écrivent rien — rejouer une lecture ne produit rien de plus qu'elle-même. La rétention
-> s'arrête à l'horodatage signé plus la tolérance, au-delà de quoi l'horodatage rejette déjà la
-> requête ; la purge se fait à l'écriture suivante sur la table, sans tâche planifiée. Un contrôle
+> s'arrête à l'horodatage signé plus **deux** tolérances (`RETENTION_EMPREINTE_SECONDES`) : la
+> signature est vérifiée avant la garde (liaison, droits auprès d'ETIC Members), l'empreinte
+> consignée après — avec une seule tolérance, une requête rejouée en bord de fenêtre trouvait
+> l'empreinte d'origine déjà purgée au moment de la consigner. La purge se fait à l'écriture
+> suivante sur la table, sans tâche planifiée. Un contrôle
 > structurel vérifie qu'aucune écriture de la carte n'y échappe
 > (`tests/test_auth_carte_signature.py`).
 
@@ -620,11 +632,12 @@ n'écrit rien.
 > signée, relayée par les serveurs de HubSpot et donc **sans cookie** ; le membre ETIC Members
 > n'existe que dans la session ouverte par le SSO, dans le navigateur. Aucune requête ne porte
 > les deux, et faire dépendre le liage d'un cookie sur une requête signée donne un `401` par
-> construction. Le pont est un jeton signé, court (5 min), émis par la garde de la carte quand
+> construction. Le pont est un jeton à usage unique, court (5 min), émis par la garde de la carte quand
 > une requête signée arrive sans liaison, et joint à son refus `account_link_required`
 > (`details.url_liage`) — donc sur une requête **dont la signature a déjà fixé l'identité
 > HubSpot**. Cette identité, e-mail HubSpot compris, est enregistrée dans une ligne
-> `jetons_liage` (`DATABASE.md` §4.11) ; le jeton ne porte qu'un nonce de 128 bits. Le parcours
+> `jetons_liage` (`DATABASE.md` §4.11) ; le jeton n'est qu'un aléa de 256 bits, dont seule
+> l'empreinte est en base (`auth/jeton_usage_unique.py`, partagé avec le lien de dépôt). Le parcours
 > (`auth/liage_carte.py`, orchestré par `services/liaisons_compte.py`) :
 >
 > 1. `/auth/login?liage=…` vérifie le jeton et **réclame** sa ligne par un `UPDATE`
@@ -695,15 +708,15 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | Module | Rôle | Exigences |
 |---|---|---|
 | `integrations/hubspot.py` | `HubSpotClient` : transaction, contacts + **libellés d'association**, entreprise. Lecture seule. | INT-01, INT-02 |
-| `integrations/drive.py` | `ClientGoogle` : socle commun aux trois API Google (clé de compte de service et ses messages sans fuite, service `googleapiclient` **par thread**, timeout sur le transport, traduction des pannes en `IntegrationError(service=drive)`). `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `dossier_intervenant`, `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template), `telecharger` ; pour la génération : `copier` (template → dossier de l'étude, GEN-03), `exporter_pdf` (GEN-05, dossier relu dans les `parents` s'il n'est pas donné), `supprimer` (**corbeille**, pas `files.delete` : GEN-06 et compensation NFR-06). Lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05, GEN-03, GEN-05, GEN-06 |
-| `integrations/docs_slides.py` | `DocsSlidesClient.texte(file_id, mime_type) -> str` : texte d'un template (Docs `documents.get` tous onglets, en-têtes, pieds, notes et cellules de tableau ; Slides `presentations.get`, diapositives seules), **fragments d'un même paragraphe recollés** pour qu'une balise coupée par la mise en forme soit relevée — c'est ce qui permet le refus de GEN-04 **avant** la copie, donc sans fichier orphelin. `DocsSlidesClient.remplacer_balises(file_id, mime_type, remplacements) -> dict[str, int]` : les balises d'un Google Docs ou d'un Google Slides remplacées en **un seul** `batchUpdate` (atomique côté Google), et le nombre d'occurrences rendu **par texte cherché** — `0` = balise déclarée au référentiel mais absente du template, ce qui n'est pas une erreur. `remplacements` va du **texte à chercher** au texte de remplacement : la convention `{{cle}}` vit dans `services/resolution_balises.py`, pas dans la couche d'intégration, et une seule fois. **Aucun scope supplémentaire** : `auth/drive` autorise les deux `batchUpdate` (`SCOPES_DOCS_SLIDES == SCOPES_DRIVE`). Une valeur vide est remplacée telle quelle : le refus de GEN-04 se décide en amont. | GEN-02, GEN-03, INT-05 |
+| `integrations/drive.py` | `ClientGoogle` : socle commun aux trois API Google (clé de compte de service et ses messages sans fuite, service `googleapiclient` **par thread**, timeout sur le transport, traduction des pannes en `IntegrationError(service=drive)`). `DriveClient` : `dossier_etude(numero, type_contrat)` (crée `ETIC Docs/Etudes/<identifiant> - <type>` si absent — `0421 - CE`, `41171 - BC1`, cahier §5.1.1), `dossier_intervenant`, `televerser`, `televerser_dans_etude`, `renommer_dossier_etude`, `fichier` (vérification d'un template), `telecharger` ; pour la génération : `copier` (template → dossier de l'étude, GEN-03 ; **jamais rejoué**, `files.copy` n'étant pas idempotent), `exporter_pdf` (GEN-05, dossier relu dans les `parents` ; refus d'un document disparu ou à la corbeille), `supprimer` (**corbeille**, pas `files.delete` : GEN-06 et compensation NFR-06). Lien d'ouverture calculé par la fonction de module `lien_fichier`. Compte de service, Drive partagé uniquement. | INT-03, INT-04, INT-05, GEN-03, GEN-05, GEN-06 |
+| `integrations/docs_slides.py` | `DocsSlidesClient.texte(file_id, mime_type) -> str` : texte d'un template (Docs `documents.get` tous onglets, en-têtes, pieds, notes et cellules de tableau ; Slides `presentations.get`, diapositives seules), **fragments d'un même paragraphe recollés** pour qu'une balise coupée par la mise en forme soit relevée — c'est ce qui permet le refus de GEN-04 **avant** la copie, donc sans fichier orphelin. `DocsSlidesClient.remplacer_balises(file_id, mime_type, remplacements) -> dict[str, int]` : les balises d'un Google Docs ou d'un Google Slides remplacées en **un seul** `batchUpdate` (atomique côté Google), et le nombre d'occurrences rendu **par texte cherché** — le client ne juge pas un `0` ; la génération en fait un **refus** quand la forme avait été relevée dans le template (balise coupée par la mise en forme, canonique ou espacée), un simple journal sinon. `remplacements` va du **texte à chercher** au texte de remplacement : la convention `{{cle}}` vit dans `services/resolution_balises.py`, pas dans la couche d'intégration, et une seule fois. **Aucun scope supplémentaire** : `auth/drive` autorise les deux `batchUpdate` (`SCOPES_DOCS_SLIDES == SCOPES_DRIVE`). Une valeur vide est remplacée telle quelle : le refus de GEN-04 se décide en amont. | GEN-02, GEN-03, INT-05 |
 | `integrations/annuaire.py` | `AnnuaireClient` : `officiers()` → président / secrétaire général / trésorier ; cache court. `chercher_par_hubspot_id()` pour le rapprochement de compte (AUTH-04, `hubspot_id` seul critère). Champs demandés au minimum via `fields=` ; pool HTTP partagé avec le SSO et budget de rejeu interactif. | AUTH-07, AUTH-04 |
 | `integrations/signature/base.py` | `FournisseurSignature` (Protocol neutre) + `StatutSignature`. **Aucun code LiveConsent dans les Lots 1 et 2** (Lot 3). | INT-06 |
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
-| `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, contexte complémentaire, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
+| `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, **tous** les contextes complémentaires dans l'ordre, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques), `ReponseRejeteeError` (réponse facturée mais rejetée, porte la consommation), `TAILLE_MAX_PDF_OCTETS` (borne du dépôt et de l'envoi). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
 | `integrations/ia/prompt.py` | Consignes données au modèle — le seul endroit où se joue l'anti-invention (PHA-02). Relu comme du code. | PHA-02 |
-| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, timeout de 120 s propre à l'analyse, retries du SDK (`EXTERNAL_MAX_RETRIES`), journal du modèle et de la consommation de jetons. | INT-08, INT-09, PHA-07 |
-| `integrations/ia/factice.py` | Implémentation factice à réponses programmées, sans réseau — la suite de tests tourne dessus. | INT-08 |
+| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, appel **streamé** sous une échéance globale de 300 s (`ia/base.py::ECHEANCE_ANALYSE_SECONDES` ; les 120 s de NFR-10 sont une cible mesurée, pas une coupure), retries du SDK (`EXTERNAL_MAX_RETRIES`) sauf sur délai dépassé, journal du modèle et de la consommation de jetons, échecs compris. | INT-08, INT-09, PHA-07 |
+| `integrations/ia/factice.py` | Implémentation factice à réponses programmées (résultats, pannes, réponses rejetées, effet exécuté pendant l'appel), sans réseau — la suite de tests tourne dessus. | INT-08 |
 
 Les scopes HubSpot demandés sont **de lecture seule** et listés dans `INTEGRATIONS.md` (INT-02) ;
 le compte de service Google n'a accès qu'au Drive partagé « ETIC Docs » (INT-05, NFR-03).
@@ -742,7 +755,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/incoherences` | `manage` | §5.1.1 — lecture seule, **aucune** route de correction |
 | `POST /api/v1/incoherences/verifier` | `manage` | §5.1.1 — relit la transaction de chaque étude : ouvre ou lève `transaction_introuvable` |
 | `GET /api/v1/etudes/{id}/json` · `PUT /api/v1/etudes/{id}/json` (corps `{payload, confirmation}` — `confirmation: true` exigé, sinon `422` sur le champ, type `confirmation_requise`, sans rien écrire) | `manage` | ADM-05, MET-06/07, MET-17 |
-| `POST /api/v1/etudes/{id}/json/simulation` | `manage` | MET-17 — simule l'édition **sans écrire** et annonce les incohérences qu'elle créerait |
+| `POST /api/v1/etudes/{id}/json/simulation` | `manage` | MET-17 — simule l'édition **sans écrire** et annonce les incohérences qu'elle créerait, pas celles que le JSON enregistré porte déjà face à la même transaction |
 | `POST /api/v1/etudes/{id}/resynchroniser` | `manage` | MET-09, MET-08, MET-15 |
 | `GET /api/v1/etudes/{id}/contexte` | `manage` | GEN-01, AUTH-07 |
 | `GET /api/v1/etudes/export` | `manage` | MET-12 |
@@ -769,12 +782,15 @@ Un routeur par feature, avec son `prefix`/`tags`.
 Une transaction sans étude renvoie un **état vide explicite** (`etude: null`), pas une erreur (HUB-06).
 
 Middlewares (`main.py`, du plus interne au plus externe) : limite de taille du corps (413 ;
-1 Mo, 25 Mo sur les seuls `POST /api/v1/documents`, `POST /api/v1/phasage` et
-`POST /api/v1/phasage/depot` — un phasage technique dépasse couramment le mégaoctet, ce qui
-est précisément pourquoi il ne passe pas par `hubspot.fetch()`, §4.5 ; les deux routes de dépôt
-ont donc un chemin **statique**, l'étude voyageant dans le formulaire, ces plafonds étant
-indexés par `(méthode, chemin)` exact), limitation de débit (429, §3.3),
-`CorrelationIdMiddleware`,
+1 Mo, et sur les seules routes de fichier `ROUTES_IMPORT` la taille du fichier admis plus 1 Mo
+d'enveloppe multipart : 25 Mo pour `POST /api/v1/documents`, les 20 Mo de PHA-01 pour
+`POST /api/v1/phasage` et `POST /api/v1/phasage/depot` — un phasage technique dépasse couramment
+le mégaoctet, ce qui est précisément pourquoi il ne passe pas par `hubspot.fetch()`, §4.5 ; les
+deux routes de dépôt ont donc un chemin **statique**, l'étude voyageant dans le formulaire ou le
+jeton, ces plafonds étant indexés par `(méthode, chemin)` exact), limitation de débit (429,
+§3.3), contrôle d'origine des écritures par cookie (403, `auth/origine.py` — `SameSite=Lax`
+laisse partir le cookie depuis tout sous-domaine d'`etic-insa.com`, et un multipart n'a pas de
+preflight), `CorrelationIdMiddleware`,
 `SessionMiddleware`, CORS **restreint** aux origines du front, en-têtes de sécurité
 (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, CSP). HSTS est posé par l'application : le Traefik de Dokploy
@@ -960,7 +976,13 @@ vivent en mémoire du processus et ne sont justes que s'il est unique :
   (`auth/etic_members.py`), et le cache des officiers (`integrations/annuaire.py`) — dupliqués, ils
   multiplient les appels amont sans rien casser ;
 - les compteurs de la limitation de débit — répartis sur N workers, chaque plafond est multiplié
-  par N.
+  par N ;
+- les analyses de phasage `en_cours` (`services/analyse_phasage.py`) : leur tâche de fond vit dans
+  le processus, et le `lifespan` ferme au démarrage **toutes** les lignes `en_cours`, tenues pour
+  orphelines. Un second worker, ou un déploiement qui démarre le nouveau conteneur avant d'arrêter
+  l'ancien, ferait échouer les analyses en vol de l'autre processus. Une ligne `en_cours` restée
+  sans tâche hors redémarrage est fermée à la lecture de l'état au-delà de `DUREE_MAX_EN_COURS`
+  (échéance de l'appel au fournisseur d'IA plus une marge pour le Drive et HubSpot : 15 min).
 
 Passer à plusieurs workers ou réplicas exige d'abord de déplacer ces états dans un stockage partagé
 (PostgreSQL, ou un Redis à ajouter) — à défaut, une affinité de session ne couvre que les verrous,

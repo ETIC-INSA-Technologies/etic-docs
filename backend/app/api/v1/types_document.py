@@ -67,6 +67,8 @@ def lister_sources_balises(principal: Gestion) -> list[SourceBaliseOut]:
             liste=source.liste,
             intervenant=source.intervenant,
             indexable=source.indexable,
+            formats_admis_element=list(source.formats_admis_element),  # type: ignore[arg-type]
+            format_defaut_element=source.format_defaut_element,  # type: ignore[arg-type]
         )
         for source in resolution_balises.catalogue()
     ]

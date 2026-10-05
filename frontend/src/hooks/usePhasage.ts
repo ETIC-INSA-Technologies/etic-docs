@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
 import type { ApiError } from "../api/client";
 import {
   abandonnerPhasage,
@@ -11,6 +10,7 @@ import {
   reverifierPhasage,
 } from "../api/phasage";
 import type { AnalysePhasage, EtatPhasage } from "../types/api";
+import { invaliderApresSynchro } from "./useEtudes";
 
 const clesPhasage = {
   etat: (etudeId: string) => ["phasage", "etat", etudeId] as const,
@@ -27,23 +27,26 @@ export const INTERVALLE_RAPIDE_MS = 3_000;
 /** Cadence de veille, au-delà : l'analyse a débordé, l'écran continue de suivre
  *  sans marteler le serveur pendant qu'on regarde autre chose. */
 export const INTERVALLE_LENT_MS = 15_000;
-/** Nombre d'interrogations rapprochées avant de passer en veille (≈ 2 min). */
-export const NB_INTERROGATIONS_RAPIDES = 40;
+/** Durée de la cadence rapprochée, comptée depuis la mise `en_cours` de l'analyse. */
+export const DUREE_RAPIDE_MS = 120_000;
 
 /**
  * Délai avant la prochaine interrogation, ou `false` pour ne plus interroger.
  *
  * Fonction pure, exportée pour être testée : la cadence est une décision, pas un
- * détail de câblage. `consecutives` est le nombre d'interrogations déjà faites
- * SANS quitter `en_cours` ; il est remis à zéro dès que l'état change, si bien
- * qu'un « compléter » qui rouvre une analyse repart à la cadence rapprochée.
+ * détail de câblage. Elle se fonde sur le temps écoulé depuis la dernière évolution
+ * de l'analyse (`updated_at`, posé à sa mise `en_cours`) : un « compléter » qui la
+ * rouvre repart donc à la cadence rapprochée. Un compteur ne conviendrait pas —
+ * react-query réévalue `refetchInterval` à chaque rendu, pas à chaque interrogation.
  */
 export function intervalleInterrogation(
   analyse: AnalysePhasage | null | undefined,
-  consecutives: number,
+  maintenant: number = Date.now(),
 ): number | false {
-  if (!analyseEnCours(analyse)) return false;
-  return consecutives < NB_INTERROGATIONS_RAPIDES ? INTERVALLE_RAPIDE_MS : INTERVALLE_LENT_MS;
+  if (!analyse || !analyseEnCours(analyse)) return false;
+  return maintenant - Date.parse(analyse.updated_at) < DUREE_RAPIDE_MS
+    ? INTERVALLE_RAPIDE_MS
+    : INTERVALLE_LENT_MS;
 }
 
 /**
@@ -60,12 +63,6 @@ export function intervalleInterrogation(
  *     précédent affiché et ne clignote pas (`isPending`, jamais `isFetching`).
  */
 export function useEtatPhasage(etudeId: string) {
-  // Compteur d'interrogations consécutives en `en_cours`. Une `ref` plutôt qu'un
-  // état : le faire varier ne doit pas déclencher de rendu, et le compteur de
-  // react-query (`dataUpdateCount`) ne se remet jamais à zéro — une analyse
-  // relancée après un complément cesserait d'être suivie.
-  const consecutives = useRef(0);
-
   return useQuery<EtatPhasage, ApiError>({
     queryKey: clesPhasage.etat(etudeId),
     queryFn: ({ signal }) => getEtatPhasage(etudeId, signal),
@@ -73,15 +70,7 @@ export function useEtatPhasage(etudeId: string) {
     // Une analyse peut changer d'état à tout instant : la garder « fraîche »
     // ferait afficher un état périmé au retour sur la page.
     staleTime: 0,
-    refetchInterval: (requete) => {
-      const analyse = requete.state.data?.analyse ?? null;
-      if (!analyseEnCours(analyse)) {
-        consecutives.current = 0;
-        return false;
-      }
-      consecutives.current += 1;
-      return intervalleInterrogation(analyse, consecutives.current);
-    },
+    refetchInterval: (requete) => intervalleInterrogation(requete.state.data?.analyse),
   });
 }
 
@@ -92,18 +81,20 @@ export function useEtatPhasage(etudeId: string) {
  * était — une application refusée l'a remise `en_attente`, une revérification
  * que HubSpot a fait échouer lui a posé son erreur. Ne relire qu'en cas de
  * succès afficherait un état que le serveur ne porte plus.
+ *
+ * Toutes resynchronisent l'étude avant d'agir (MET-10), sauf l'abandon : `resynchronise`.
  */
 function useActionPhasage<T>(
   etudeId: string,
   action: (variables: T) => Promise<AnalysePhasage>,
-  apresSucces?: (queryClient: ReturnType<typeof useQueryClient>) => void,
+  resynchronise = true,
 ) {
   const queryClient = useQueryClient();
   return useMutation<AnalysePhasage, ApiError, T>({
     mutationFn: action,
-    onSuccess: () => apresSucces?.(queryClient),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: clesPhasage.etat(etudeId) });
+      if (resynchronise) invaliderApresSynchro(queryClient, etudeId);
     },
   });
 }
@@ -124,21 +115,14 @@ export function useCompleterPhasage(etudeId: string) {
   return useActionPhasage<string>(etudeId, (contexte) => completerPhasage(etudeId, contexte));
 }
 
-/**
- * PHA-06 — la confirmation. Elle REMPLACE les blocs de provenance phasage du
- * JSON d'étude : le JSON affiché par l'onglet voisin est donc à relire, et les
- * incohérences de l'étude avec sa transaction ont pu changer avec lui.
- */
+/** PHA-06 — la confirmation. Elle REMPLACE les blocs de provenance phasage du JSON d'étude. */
 export function useAppliquerPhasage(etudeId: string) {
-  return useActionPhasage<void>(etudeId, () => appliquerPhasage(etudeId), (queryClient) => {
-    void queryClient.invalidateQueries({ queryKey: ["etudes", "json", etudeId] });
-    void queryClient.invalidateQueries({ queryKey: ["incoherences"] });
-  });
+  return useActionPhasage<void>(etudeId, () => appliquerPhasage(etudeId));
 }
 
-/** Ferme l'analyse ouverte sans rien écrire. */
+/** Ferme l'analyse ouverte sans rien écrire, ni rien resynchroniser. */
 export function useAbandonnerPhasage(etudeId: string) {
-  return useActionPhasage<void>(etudeId, () => abandonnerPhasage(etudeId));
+  return useActionPhasage<void>(etudeId, () => abandonnerPhasage(etudeId), false);
 }
 
 /**

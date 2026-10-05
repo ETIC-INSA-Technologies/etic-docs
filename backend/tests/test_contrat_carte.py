@@ -34,6 +34,8 @@ un domaine en dur.
 **Limite assumée.** « Lu nulle part » se vérifie par nom (`.champ` hors de `types.ts`) : un
 champ homonyme lu sur un autre objet suffit à le satisfaire. C'est le prix d'une vérification
 sans compilateur TypeScript ; elle attrape le cas réel, un champ que plus aucun code ne touche.
+Les champs de schémas partagés avec l'admin que la carte ne lit pas sont nommés dans
+`CHAMPS_SERVIS_NON_LUS`, plutôt que couverts par un homonyme.
 
 Règle d'entretien : toute modification de `types.ts`, `client.ts` ou `erreurs.tsx` se vérifie ici,
 dans le même commit.
@@ -53,6 +55,8 @@ from fastapi import FastAPI
 
 from app.core import constants, errors
 from app.integrations import base as integrations_base
+from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
+from app.services import synchronisation_action
 
 #: Racine de la carte. Variable de module, pour pouvoir rejouer ce test sur une autre version de
 #: la carte (extraite par `git archive`) et vérifier qu'il en aurait vu les défauts.
@@ -60,6 +64,21 @@ RACINE_CARTE = Path(__file__).resolve().parents[2] / "hubspot-card" / "src" / "a
 
 #: Codes produits par la carte elle-même, jamais par le backend.
 CODES_LOCAUX_CARTE = frozenset({"reponse_illisible"})
+
+#: Champs **servis à la carte et qu'elle ne lit pas**, dits ici plutôt que masqués par un
+#: homonyme lu ailleurs. Tous viennent de schémas partagés avec l'admin (`schemas/generation.py`),
+#: qui les affiche : « servi ⇒ déclaré » oblige la carte à les déclarer.
+CHAMPS_SERVIS_NON_LUS = frozenset(
+    {
+        # Chemin de configuration d'une balise : un détail que la carte n'affiche pas.
+        ("DonneeManquante", "source"),
+        # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.origine`,
+        # `document.id`.
+        ("ApercuGeneration", "famille"),
+        ("DonneeManquante", "origine"),
+        ("DocumentConcerne", "id"),
+    }
+)
 
 
 # --------------------------------------------------------------------------------------------
@@ -123,6 +142,15 @@ class TypesCarte:
     constantes: dict[str, str] = field(default_factory=dict)
     #: Codes de famille du référentiel, recopiés par la carte (`FAMILLE_*`).
     familles: dict[str, str] = field(default_factory=dict)
+    #: Raisons de refus (`details.raison`) sur lesquelles la carte branche (`RAISON_*`).
+    raisons: dict[str, str] = field(default_factory=dict)
+    #: Codes de l'analyse du phasage recopiés par la carte : états, écarts, erreurs
+    #: (`ETAT_ANALYSE_*`, `ECART_*`, `ERREUR_ANALYSE_*`).
+    analyse: dict[str, str] = field(default_factory=dict)
+    #: Liste `ETATS_ANALYSE_OUVERTS`, résolue en codes.
+    etats_ouverts: list[str] = field(default_factory=list)
+    #: `TAILLE_MAX_CONTEXTE`, ou `None` si la carte ne la déclare pas.
+    taille_max_contexte: int | None = None
 
 
 def _champs(corps: str) -> list[ChampTs]:
@@ -147,6 +175,17 @@ def lire_types() -> TypesCarte:
     # où une famille n'a rien à faire.
     for trouve in re.finditer(r"export const (FAMILLE_\w+)\s*=\s*'([^']+)'", source):
         types.familles[trouve[1]] = trouve[2]
+    for trouve in re.finditer(r"export const (RAISON_\w+)\s*=\s*'([^']+)'", source):
+        types.raisons[trouve[1]] = trouve[2]
+    motif_analyse = r"export const ((?:ETAT_ANALYSE|ECART|ERREUR_ANALYSE)_\w+)\s*=\s*'([^']+)'"
+    for trouve in re.finditer(motif_analyse, source):
+        types.analyse[trouve[1]] = trouve[2]
+    ouverts = re.search(r"export const ETATS_ANALYSE_OUVERTS\b[^=]*=\s*\[", source)
+    if ouverts:
+        noms = _decouper(_bloc(source, ouverts.end() - 1), ",")
+        types.etats_ouverts = [types.analyse.get(nom, nom) for nom in noms]
+    taille = re.search(r"export const TAILLE_MAX_CONTEXTE\s*=\s*(\d+)", source)
+    types.taille_max_contexte = int(taille[1]) if taille else None
     return types
 
 
@@ -489,9 +528,19 @@ def test_chaque_champ_declare_est_lu_par_la_carte(types_carte) -> None:
         f"{interface}.{champ.nom}"
         for interface, champs in types_carte.interfaces.items()
         for champ in champs
-        if not re.search(rf"\.{champ.nom}\b", lecteurs)
+        if (interface, champ.nom) not in CHAMPS_SERVIS_NON_LUS
+        and not re.search(rf"\.{champ.nom}\b", lecteurs)
     )
     assert not morts, f"champs déclarés dans types.ts et lus nulle part : {morts}"
+    declares = {
+        (interface, champ.nom)
+        for interface, champs in types_carte.interfaces.items()
+        for champ in champs
+    }
+    assert declares >= CHAMPS_SERVIS_NON_LUS, (
+        f"CHAMPS_SERVIS_NON_LUS cite des champs que types.ts ne déclare plus : "
+        f"{sorted(CHAMPS_SERVIS_NON_LUS - declares)}"
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -556,6 +605,38 @@ def test_les_familles_de_la_carte_sont_celles_du_referentiel(types_carte) -> Non
         )
         attendu = getattr(constants, nom, None)
         assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+
+
+def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) -> None:
+    """`details.raison` est une chaîne libre : une raison renommée d'un seul côté ferait
+    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10).
+
+    Confrontées aux seules raisons de `services/synchronisation_action.py` : une raison prise
+    ailleurs par la carte fera échouer ce test, qui devra alors l'aller chercher où elle vit."""
+    assert types_carte.raisons, "aucune constante RAISON_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.raisons.items()):
+        attendu = getattr(synchronisation_action, nom, None)
+        assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+
+
+def test_les_codes_d_analyse_de_la_carte_sont_ceux_du_backend(types_carte) -> None:
+    """Le suivi d'une analyse tient à `'en_cours'` (la carte interroge tant que l'analyse
+    travaille), le dépôt à `ETATS_ANALYSE_OUVERTS`, l'avertissement « cohérence non vérifiée »
+    à `hubspot_indisponible`. Un code renommé d'un seul côté arrêterait le suivi ou tairait
+    l'avertissement sans erreur : chaque constante doit valoir celle du même nom côté backend,
+    et la liste des états ouverts être exactement celle du domaine.
+    """
+    assert types_carte.analyse, "aucune constante ETAT_ANALYSE_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.analyse.items()):
+        attendu = getattr(constants, nom, None)
+        assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+    assert types_carte.etats_ouverts == list(constants.ETATS_ANALYSE_OUVERTS)
+
+
+def test_la_taille_maximale_du_contexte_est_celle_du_backend(types_carte) -> None:
+    """La carte refuse localement un contexte trop long (PHA-05) : avec une borne plus haute
+    que celle du serveur, elle laisserait partir une saisie refusée en 422."""
+    assert types_carte.taille_max_contexte == TAILLE_MAX_CONTEXTE
 
 
 def test_les_codes_d_erreur_de_la_carte_existent_cote_backend(types_carte) -> None:

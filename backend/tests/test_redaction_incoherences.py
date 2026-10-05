@@ -6,7 +6,9 @@ from typing import Any
 
 import pytest
 
-from app.services.redaction_incoherences import rediger
+from app.integrations.hubspot import ContactAssocie
+from app.services.coherence_json import controles_phasage_en_echec
+from app.services.redaction_incoherences import rediger, rediger_ecart
 
 
 def _lignes(nature: str, details: dict[str, Any], **kwargs: Any) -> list[tuple[str, str, str]]:
@@ -114,3 +116,105 @@ def test_un_episode_consigne_sans_valeurs_ne_les_invente_pas() -> None:
     assert _lignes("json_divergent", {"champs": ["transaction.montant"]}) == [
         ("Montant de la transaction", "—", "—")
     ]
+
+
+# --- Répartition des JEH d'une phase (§5.6, 2026-10-04) -----------------------------------
+
+#: Transaction sans propriété à comparer, un seul intervenant associé : seule la répartition
+#: peut échouer.
+INTERVENANT = [ContactAssocie(contact_id="C-2", libelles=("intervenant",))]
+
+
+def _phase(numero: int, nb_jeh: int, *repartition: tuple[str, int]) -> dict[str, Any]:
+    return {
+        "numero": numero,
+        "nb_jeh": nb_jeh,
+        "intervenants": [{"hubspot_contact_id": c, "nb_jeh": jeh} for c, jeh in repartition],
+    }
+
+
+def test_la_repartition_est_un_controle_de_phasage_que_l_analyse_lit_tel_quel() -> None:
+    """La même règle sert à l'analyse (PHA-04 : l'écart la met en attente) et au JSON persisté
+    (MET-17) : `controles_phasage_en_echec` est leur source commune. Les valeurs ont la forme
+    des écarts que l'admin et la carte affichent : une phrase par phase côté ETIC Docs, et une
+    chaîne côté HubSpot — `None` s'y lirait « aucun contact ne correspond »."""
+    payload = {
+        "phases": [
+            _phase(1, 8, ("C-2", 8)),
+            _phase(2, 10, ("C-2", 4)),
+            _phase(3, 6, ("C-2", 3), ("C-2", 3)),
+            _phase(4, 5),
+        ]
+    }
+
+    echecs = controles_phasage_en_echec(payload, {}, INTERVENANT)
+
+    assert list(echecs) == ["repartition_jeh_phase"]
+    assert echecs["repartition_jeh_phase"]["etic_docs"] == [
+        "Phase 2 : 4 JEH répartis sur 10",
+        "Phase 3 : intervenant cité plusieurs fois",
+    ]
+    assert echecs["repartition_jeh_phase"]["hubspot"] == "—"
+
+
+def test_la_repartition_se_redige_une_ligne_par_phase_sans_renvoyer_a_hubspot() -> None:
+    payload = {"phases": [_phase(1, 10, ("C-2", 4)), _phase(2, 6, ("C-2", 3), ("C-2", 3))]}
+    details = {
+        "controles": ["repartition_jeh_phase"],
+        "valeurs": controles_phasage_en_echec(payload, {}, INTERVENANT),
+    }
+
+    assert _lignes("phasage_incoherent", details) == [
+        ("Répartition des JEH d'une phase", "Phase 1 : 4 JEH répartis sur 10", "—"),
+        ("Répartition des JEH d'une phase", "Phase 2 : intervenant cité plusieurs fois", "—"),
+    ]
+    assert rediger("phasage_incoherent", details).message == "Reprenez le phasage de l'étude."
+
+
+def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
+    details = {
+        "controles": ["total_jeh", "repartition_jeh_phase"],
+        "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
+    }
+
+    assert _lignes("phasage_incoherent", details)[1] == (
+        "Répartition des JEH d'une phase",
+        "—",
+        "—",
+    )
+    assert "HubSpot" in rediger("phasage_incoherent", details).message
+
+
+@pytest.mark.parametrize(
+    ("ecart", "valeurs", "attendu"),
+    [
+        (
+            "intervenant_introuvable",
+            {"etic_docs": ["Camille Martin", "Alex Dupont"], "hubspot": None},
+            ("Camille Martin, Alex Dupont", "Aucun contact associé ne porte ce nom"),
+        ),
+        (
+            "intervenant_ambigu",
+            {"etic_docs": ["Camille Martin"], "hubspot": None},
+            ("Camille Martin", "Plusieurs contacts associés portent ce nom"),
+        ),
+        ("total_jeh", {"etic_docs": 12, "hubspot": 10.0}, ("12", "10")),
+        (
+            "prix_total",
+            {"etic_docs": 4000, "hubspot": None},
+            ("4\u202f000,00\xa0€", "Non renseigné"),
+        ),
+        (
+            "repartition_jeh_phase",
+            {"etic_docs": ["Phase 1 : 8 JEH répartis sur 10"], "hubspot": "—", "phases": []},
+            ("Phase 1 : 8 JEH répartis sur 10", "—"),
+        ),
+    ],
+)
+def test_un_ecart_d_analyse_arrive_redige_des_deux_cotes(
+    ecart: str, valeurs: dict[str, Any], attendu: tuple[str, str]
+) -> None:
+    """Admin et carte affichent ces deux textes tels quels : un écart de rapprochement dit
+    pourquoi HubSpot n'a pas de contrepartie, un total se lit comme dans l'incohérence."""
+    ligne = rediger_ecart(ecart, valeurs)
+    assert (ligne.etic_docs, ligne.hubspot) == attendu

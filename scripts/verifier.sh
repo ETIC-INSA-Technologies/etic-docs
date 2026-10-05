@@ -32,6 +32,11 @@
 #            carte    eslint, tsc, prettier --check                           (job 3 bis)
 #            migrations  cycle PostgreSQL complet (Docker)                    (job 5)
 #            tout     toutes les cibles ci-dessus (défaut)
+#   `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
+#   (contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1, mais c'est une
+#   modification du front ou de la carte qui les fait échouer.
+#   Sans Docker, `migrations` est sautée et le bilan le dit ; demandée explicitement, elle fait
+#   alors sortir en code 3.
 #   --force     ignore les résultats en cache
 #   --corriger  applique d'abord `ruff check --fix`, `ruff format` et `prettier --write` ;
 #               refusé sur le checkout principal (worktrees seulement)
@@ -286,10 +291,11 @@ if veut backend; then
   etape backend-lint "backend : ruff" 'All checks passed|files? (would be|already|left)|error' \
     "ruff check $python_lu && ruff format --check $python_lu" \
     -- backend .github/scripts 'scripts/*.py' scripts/ruff.toml @venv
-  # Les tests lisent aussi le front et la carte (libellés, contrat de la carte, marqueurs).
+  # Les tests lisent aussi le front et la carte (libellés, contrat de la carte, marqueurs) et
+  # le contrôle des listes du job 5 (`test_migrations_postgres.py`).
   etape --lourd backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
     "cd backend && python -m pytest -n $workers --disable-warnings" \
-    -- backend frontend/src hubspot-card/src @venv
+    -- backend .github/scripts frontend/src hubspot-card/src @venv
 fi
 
 if veut contrat; then

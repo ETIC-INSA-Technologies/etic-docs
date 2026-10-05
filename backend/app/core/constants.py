@@ -75,14 +75,17 @@ CHAMPS_JSON_HUBSPOT: Final[tuple[str, ...]] = (
     "personnes.clients",
 )
 
-# Controles de coherence du phasage avec la transaction (§5.6), cites par une incoherence
-# `phasage_incoherent`.
+# Controles de coherence du phasage (§5.6), cites par une incoherence `phasage_incoherent`.
+# `repartition_jeh_phase` est interne au JSON (2026-10-04) : dans chaque phase, la somme des JEH
+# des intervenants egale les JEH de la phase, et un intervenant n'y figure qu'une fois.
 CONTROLE_INTERVENANT_NON_ASSOCIE: Final[str] = "intervenant_non_associe"
 CONTROLE_TOTAL_JEH: Final[str] = "total_jeh"
+CONTROLE_REPARTITION_JEH_PHASE: Final[str] = "repartition_jeh_phase"
 CONTROLE_PRIX_TOTAL: Final[str] = "prix_total"
 CONTROLES_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_TOTAL_JEH,
+    CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_PRIX_TOTAL,
 )
 
@@ -122,16 +125,23 @@ ETATS_ANALYSE_OUVERTS: Final[tuple[str, ...]] = (
 # Ecarts entre un **resultat d'analyse** et la transaction (PHA-04), avant toute application.
 # Les deux premiers sont propres au rapprochement par prenom et nom, que l'analyse est seule a
 # faire : une fois les blocs appliques, le JSON ne porte plus que des identifiants de contact,
-# et c'est `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les deux suivants
-# sont litteralement les memes comparaisons : le total de JEH et le prix total.
+# et c'est `CONTROLE_INTERVENANT_NON_ASSOCIE` qui prend le relais (MET-17). Les trois suivants
+# sont litteralement les memes controles : le total de JEH, la repartition des JEH de chaque
+# phase entre ses intervenants et le prix total.
 ECART_INTERVENANT_INTROUVABLE: Final[str] = "intervenant_introuvable"
 ECART_INTERVENANT_AMBIGU: Final[str] = "intervenant_ambigu"
 ECARTS_PHASAGE: Final[tuple[str, ...]] = (
     ECART_INTERVENANT_INTROUVABLE,
     ECART_INTERVENANT_AMBIGU,
     CONTROLE_TOTAL_JEH,
+    CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_PRIX_TOTAL,
 )
+
+# Code d'erreur d'une analyse restee `en_attente` sans confrontation : HubSpot n'a pas repondu,
+# la liste d'ecarts est vide sans que rien ait ete controle (PHA-04). L'admin et la carte le
+# lisent pour ne pas presenter ce vide comme « aucun ecart ».
+ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE: Final[str] = "hubspot_indisponible"
 
 # Code du type de document du phasage technique dans le referentiel (§5.3, seed de `0011`) :
 # le PDF depose est range dans le dossier Drive de l'etude et reference sous ce type (PHA-01).

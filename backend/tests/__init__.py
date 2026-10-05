@@ -64,6 +64,7 @@ VARIABLES: Final[dict[str, str]] = {
     "LOG_LEVEL": "CRITICAL",
     "DATABASE_URL": "sqlite+pysqlite:///:memory:",
     "SESSION_SECRET": "cle-de-session-de-la-suite-de-tests-0421",
+    "ENCRYPTION_KEY": "0421" * 16,
     "ADMIN_BASE_URL": "https://docs.test",
     "CORS_ORIGINS": "http://localhost:5173",
     "ETIC_MEMBERS_API": BASE_ETIC_MEMBERS,

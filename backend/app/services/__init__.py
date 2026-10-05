@@ -25,7 +25,7 @@ reste explicite plutôt qu'absent.
 | `parametres` | ADM-04 — clés lues par le code validées à l'écriture |
 | `export_json` | MET-12 |
 | `tri` | tri des listes paginées, un mécanisme pour toutes |
-| `documents` | ADM-01, ADM-02, DATA-03 — statut choisi obligatoirement à l'import (§8.2) |
+| `documents` | ADM-01, ADM-02, DATA-03, MET-16 — statut choisi obligatoirement à l'import (§8.2) |
 | `types_document` | ADM-03, MET-04, MET-05 — référentiel, template Drive vérifié, balises |
 | `etudes` | lecture, filtres, intervenants, cohérence avec HubSpot (§5.1.1) |
 | `creation_etude` | §5.1.1, §15.6 — création à l'unité, convention cadre d'un BC |

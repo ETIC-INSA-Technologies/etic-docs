@@ -9,7 +9,8 @@ ici, et nulle part ailleurs :
 
 1. le PDF du phasage, encodé en base64 dans un bloc `document` ;
 2. la consigne d'analyse et le prompt système (`prompt.py`), deux textes constants ;
-3. le contexte complémentaire, quand l'utilisateur en a rédigé un (PHA-05) ;
+3. les contextes complémentaires, quand des utilisateurs en ont rédigé (PHA-05) — tous, dans
+   l'ordre ;
 4. le résultat précédent, quand il y en a un — un objet du schéma d'extraction, qui ne peut
    porter ni identifiant de contact ni donnée d'annuaire (`extra="forbid"`) ;
 5. le schéma attendu, dérivé du modèle Pydantic.
@@ -24,42 +25,63 @@ contraint la *forme* de la réponse. Elle ne contraint pas les bornes : le SDK d
 adressée au modèle. C'est la validation Pydantic **faite ici** qui les fait respecter — et
 elle est écrite explicitement, plutôt que déléguée à `messages.parse`, pour deux raisons :
 elle est visible dans le code qu'elle protège, et la ligne de journal de PHA-07 est écrite
-*avant* elle, donc un appel dont la réponse est rejetée laisse quand même sa trace de coût.
+*avant* elle, donc un appel dont la réponse est rejetée laisse quand même sa trace de coût — et
+l'erreur levée (`ReponseRejeteeError`) porte la consommation, pour que l'analyse la compte.
 
-**Timeout et retries (NFR-07).** Le SDK rejoue lui-même les délais dépassés, les erreurs
-réseau, les `429` et les `5xx` avec backoff exponentiel et respect de `Retry-After` :
-`max_retries` lui est passé depuis `EXTERNAL_MAX_RETRIES`, et aucun second étage de `tenacity`
-n'est ajouté — même raison que pour Drive (`integrations/drive.py::_appeler`), où deux étages
-de rejeu multiplieraient les tentatives sans rien garantir de plus. Le timeout, lui, **n'est
-pas** `EXTERNAL_TIMEOUT_SECONDS` : dix secondes sont le bon ordre de grandeur pour une lecture
-CRM, pas pour l'analyse d'un document de plusieurs pages, qui doit aboutir en moins de deux
-minutes. D'où `TIMEOUT_ANALYSE_SECONDES`, propre à ce module. Durée maximale d'un appel :
-timeout × (1 + retries) — l'analyse tourne en arrière-plan (PHA-03), jamais dans une requête
-utilisateur.
+**Flux, échéance et retries (NFR-07, NFR-10).** L'appel est **streamé**
+(`messages.stream(...)`, puis `get_final_message()`) : en mode non streamé, l'API n'envoie
+rien avant la fin de la génération, et le délai de lecture borne alors la durée totale — une
+analyse simplement lente échouait à 120 s, était rejouée, et pouvait être facturée trois fois
+sans que rien ne le dise. En flux, trois bornes distinctes :
+
+- le délai de lecture (`_DELAI_ENTRE_FRAGMENTS_SECONDES`) sépare deux fragments — l'API en
+  émet tant qu'elle travaille, pings compris : il détecte un flux bloqué, pas une analyse
+  longue ;
+- l'**échéance** (`base.ECHEANCE_ANALYSE_SECONDES`) borne l'appel entier, rejeux compris ;
+- `CIBLE_ANALYSE_SECONDES` (120 s) est l'objectif de NFR-10, **mesuré en recette** : ce n'est
+  pas un seuil de coupure, et le prendre pour tel transformerait un dépassement en échec payé.
+
+Le SDK rejoue lui-même les erreurs réseau, les `429` et les `5xx` avec backoff exponentiel et
+respect de `Retry-After` (`max_retries` = `EXTERNAL_MAX_RETRIES`) — aucun second étage de
+`tenacity`, même raison que pour Drive (`integrations/drive.py::_appeler`). Un **délai
+dépassé, lui, n'est jamais rejoué** : la demande a pu être traitée, donc facturée, et la
+rejouer referait payer la même analyse. Avant les en-têtes, le middleware
+`_sans_rejeu_des_delais` sort l'erreur du circuit de rejeu du SDK ; une fois le flux ouvert, le
+SDK ne rejoue plus rien.
 
 **Journalisation (PHA-07, NFR-08).** Chaque appel écrit une ligne portant le modèle servi et
 la consommation de jetons — **jamais** le contenu du document, le contexte, le résultat ni la
 clé. La clé n'est ni journalisée ni mise en `repr` : elle ne sort de la base que par
 `services/parametres.py::cle_api_ia`, le temps d'un appel.
 
-Sources — SDK `anthropic` 1.8.0, consulté le 2026-09-24 (`INTEGRATIONS.md` §6) : blocs
+Sources — SDK `anthropic` 1.11.0, consulté le 2026-10-04 (`INTEGRATIONS.md` §6) : blocs
 `document` base64 pour les PDF, sortie structurée `output_config.format` de type
 `json_schema`, schéma dérivé d'un modèle Pydantic par `anthropic.transform_schema`, réflexion
-adaptative `thinking={"type": "adaptive"}`.
+adaptative `thinking={"type": "adaptive"}`, flux `messages.stream` + `get_final_message`,
+middleware de client (`middleware=`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from typing import Any, Final
 
 import anthropic
+import httpx2
 from pydantic import ValidationError
 
 from app.core.logging import get_correlation_id
 from app.integrations.base import IntegrationError, max_retries_externe
-from app.integrations.ia.base import MIME_PDF, DemandeAnalyse, ResultatAnalyse
+from app.integrations.ia.base import (
+    ECHEANCE_ANALYSE_SECONDES,
+    MIME_PDF,
+    TAILLE_MAX_PDF_OCTETS,
+    DemandeAnalyse,
+    ReponseRejeteeError,
+    ResultatAnalyse,
+)
 from app.integrations.ia.prompt import (
     CONSIGNE_ANALYSE,
     PROMPT_SYSTEME,
@@ -73,24 +95,40 @@ logger = logging.getLogger(__name__)
 #: Nom du fournisseur : `IntegrationError.service` et clé `service=` des logs (NFR-08).
 NOM_FOURNISSEUR: Final[str] = "claude"
 
-#: Délai accordé à **une** tentative d'analyse. Le cahier vise une analyse courante en moins
-#: de 120 s ; le défaut commun des intégrations (10 s) couperait toutes les analyses.
-TIMEOUT_ANALYSE_SECONDES: Final[float] = 120.0
+#: Objectif de NFR-10 : une analyse courante aboutit en moins de 120 s. **Cible mesurée en
+#: recette, pas seuil de coupure** — aucune requête n'est interrompue à cette durée. La coupure
+#: est l'échéance du contrat (`base.ECHEANCE_ANALYSE_SECONDES`), large devant la cible pour
+#: qu'une analyse lente aboutisse plutôt que d'être payée pour rien.
+CIBLE_ANALYSE_SECONDES: Final[float] = 120.0
+
+#: Délai de lecture du flux : l'écart maximal entre deux fragments. L'API en émet tant qu'elle
+#: travaille (pings compris) ; un silence aussi long est un flux bloqué. Le défaut commun des
+#: intégrations (10 s) serait trop court pour l'attente du premier fragment d'un gros PDF.
+_DELAI_ENTRE_FRAGMENTS_SECONDES: Final[float] = 120.0
 
 #: Délai d'établissement de connexion : là, le défaut commun est le bon repère — un tiers
 #: injoignable doit se voir tout de suite, pas au bout de deux minutes.
 _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 
-#: Taille maximale du PDF transmis. L'encodage base64 multiplie le volume par ~4/3 et la
-#: requête entière est plafonnée à 32 Mo par l'API : 20 Mio de PDF laissent la marge du
-#: schéma et des consignes. Un fichier plus gros est refusé **avant** l'appel, pour ne pas
-#: payer un aller-retour et récolter un `413` illisible.
-TAILLE_MAX_PDF_OCTETS: Final[int] = 20 * 1024 * 1024
-
-#: Plafond de la réponse. Une fiche d'extraction complète tient très en deçà ; ce plafond
-#: n'est là que pour borner une réponse aberrante. Il reste sous le seuil au-delà duquel le
-#: SDK impose le mode flux.
+#: Plafond de la réponse, réflexion comprise. Une fiche d'extraction complète tient très en
+#: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
+
+
+class _DelaiAvantReponseError(Exception):
+    """Délai dépassé avant les en-têtes de la réponse — hors du circuit de rejeu du SDK.
+
+    Le SDK rejoue toute `APIConnectionError`, délais compris, en remontant la chaîne des
+    `__cause__` : cette exception, levée `from None`, n'y figure pas.
+    """
+
+
+async def _sans_rejeu_des_delais(requete: Any, suite: Any) -> Any:
+    """Middleware du SDK : un délai dépassé n'est pas rejoué (NFR-07, coût)."""
+    try:
+        return await suite(requete)
+    except anthropic.APITimeoutError:
+        raise _DelaiAvantReponseError from None
 
 
 class FournisseurIAClaude:
@@ -119,8 +157,8 @@ class FournisseurIAClaude:
         *,
         cle_api: str,
         modele: str,
-        timeout: float | None = None,
         max_retries: int | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not cle_api or not cle_api.strip():
             raise ValueError("Le fournisseur Claude exige une clé API non vide.")
@@ -128,8 +166,10 @@ class FournisseurIAClaude:
             raise ValueError("Le fournisseur Claude exige un nom de modèle non vide.")
         self._cle_api = cle_api.strip()
         self.modele = modele.strip()
-        self._timeout = TIMEOUT_ANALYSE_SECONDES if timeout is None else float(timeout)
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
+        # Transport HTTP du SDK : `None` en production (celui du SDK) ; la suite de tests y
+        # place un transport simulé, sans rien remplacer d'autre de la construction du client.
+        self._transport = transport
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         """Sans la clé : un `repr` par défaut l'aurait affichée dans chaque trace."""
@@ -141,9 +181,28 @@ class FournisseurIAClaude:
         """Soumet le document et rend le résultat **validé** contre `demande.schema`.
 
         Lève `IntegrationError(service="claude", …)` sur toute défaillance : délai dépassé,
-        erreur réseau, clé refusée, modèle inconnu, réponse tronquée, refus du fournisseur ou
-        réponse non conforme au schéma (`reponse_invalide`).
+        erreur réseau, flux interrompu, clé refusée, modèle inconnu ; `ReponseRejeteeError` pour une
+        réponse tronquée, un refus du fournisseur ou une réponse non conforme au schéma.
+        Chaque échec est journalisé (`ia.analyse.echec`) : modèle et code, de quoi
+        reconstituer ce qui a pu être facturé (PHA-07).
         """
+        try:
+            return await self._analyser(demande)
+        except IntegrationError as exc:
+            logger.warning(
+                "ia.analyse.echec",
+                extra={
+                    "service": NOM_FOURNISSEUR,
+                    "correlation_id": get_correlation_id(),
+                    "modele_demande": self.modele,
+                    "code": exc.code,
+                },
+            )
+            raise
+
+    async def _analyser[ResultatT: ResultatExtraction](
+        self, demande: DemandeAnalyse[ResultatT]
+    ) -> ResultatAnalyse[ResultatT]:
         self._verifier_taille(demande)
         contenu = self._contenu_requete(demande)
         format_attendu = {
@@ -152,8 +211,10 @@ class FournisseurIAClaude:
         }
 
         try:
-            async with self._client() as client:
-                reponse = await client.messages.create(
+            async with (
+                asyncio.timeout(ECHEANCE_ANALYSE_SECONDES),
+                self._client() as client,
+                client.messages.stream(
                     model=self.modele,
                     max_tokens=MAX_JETONS_REPONSE,
                     system=PROMPT_SYSTEME,
@@ -162,10 +223,18 @@ class FournisseurIAClaude:
                     # raisonnement. Un phasage mal structuré en a besoin.
                     thinking={"type": "adaptive"},
                     output_config={"format": format_attendu},
-                )
-        except anthropic.APITimeoutError as exc:
+                ) as flux,
+            ):
+                reponse = await flux.get_final_message()
+        except (
+            TimeoutError,
+            _DelaiAvantReponseError,
+            anthropic.APITimeoutError,
+            httpx2.TimeoutException,
+        ) as exc:
+            # Échéance globale, délai avant les en-têtes, ou silence du flux une fois ouvert.
             raise self._panne("timeout", "Délai dépassé pendant l'analyse du document.") from exc
-        except anthropic.APIConnectionError as exc:
+        except (anthropic.APIConnectionError, httpx2.TransportError) as exc:
             raise self._panne(
                 "network_error", f"Erreur réseau vers le fournisseur : {type(exc).__name__}."
             ) from exc
@@ -180,6 +249,12 @@ class FournisseurIAClaude:
                 "modele_inconnu", f"Le modèle « {self.modele} » est inconnu du fournisseur.", 404
             ) from exc
         except anthropic.APIStatusError as exc:
+            if exc.status_code < 400:
+                # Événement `error` reçu dans un flux déjà ouvert (surcharge en cours de
+                # génération) : la réponse HTTP était un succès, son statut ne dit rien.
+                raise self._panne(
+                    "flux_interrompu", "Le fournisseur a interrompu sa réponse en cours de flux."
+                ) from exc
             raise self._panne(
                 f"http_{exc.status_code}",
                 f"Réponse {exc.status_code} du fournisseur.",
@@ -195,15 +270,20 @@ class FournisseurIAClaude:
     def _client(self) -> anthropic.AsyncAnthropic:
         """Construit le client du SDK — un par analyse, fermé aussitôt après.
 
-        Isolé dans sa propre méthode pour la même raison que `DriveClient._construire_service` :
-        c'est le point que la suite de tests remplace pour exercer **tout** le code de ce
-        module — schéma transmis, corps de la requête, traduction des erreurs — sans qu'aucun
-        octet ne sorte (`ARCHITECTURE.md` §11).
+        La suite de tests n'y substitue que le **transport** (`transport=`) : délais, rejeux et
+        middleware sont ceux de la production, et tout le code de ce module est exercé sans
+        qu'aucun octet ne sorte (`ARCHITECTURE.md` §11).
         """
         return anthropic.AsyncAnthropic(
             api_key=self._cle_api,
-            timeout=anthropic.Timeout(self._timeout, connect=_TIMEOUT_CONNEXION_SECONDES),
+            timeout=anthropic.Timeout(
+                _DELAI_ENTRE_FRAGMENTS_SECONDES, connect=_TIMEOUT_CONNEXION_SECONDES
+            ),
             max_retries=self._max_retries,
+            middleware=[_sans_rejeu_des_delais],
+            http_client=(
+                None if self._transport is None else httpx2.AsyncClient(transport=self._transport)
+            ),
         )
 
     def _verifier_taille(self, demande: DemandeAnalyse[Any]) -> None:
@@ -217,7 +297,7 @@ class FournisseurIAClaude:
 
     @staticmethod
     def _contenu_requete(demande: DemandeAnalyse[Any]) -> list[dict[str, Any]]:
-        """Les blocs de la requête, dans l'ordre : document, consigne, contexte, brouillon.
+        """Les blocs de la requête, dans l'ordre : document, consigne, contextes, brouillon.
 
         Le document vient **en premier** : c'est la source d'autorité, et la documentation
         Anthropic recommande de placer le bloc `document` avant le texte qui l'accompagne.
@@ -233,10 +313,8 @@ class FournisseurIAClaude:
             },
             {"type": "text", "text": CONSIGNE_ANALYSE},
         ]
-        if demande.contexte_complementaire:
-            contenu.append(
-                {"type": "text", "text": consigne_contexte(demande.contexte_complementaire)}
-            )
+        if demande.contextes:
+            contenu.append({"type": "text", "text": consigne_contexte(demande.contextes)})
         if demande.resultat_precedent is not None:
             contenu.append(
                 {
@@ -253,35 +331,47 @@ class FournisseurIAClaude:
     def _resultat[ResultatT: ResultatExtraction](
         self, demande: DemandeAnalyse[ResultatT], reponse: Any
     ) -> ResultatAnalyse[ResultatT]:
-        """Fin de réponse, puis conformité au schéma — la seconde vérification de PHA-02."""
-        if reponse.stop_reason == "max_tokens":
-            raise self._panne(
-                "reponse_tronquee", "La réponse du fournisseur a été coupée avant la fin."
-            )
-        if reponse.stop_reason == "refusal":
-            raise self._panne("refus_fournisseur", "Le fournisseur a refusé de traiter la demande.")
+        """Fin de réponse, puis conformité au schéma — la seconde vérification de PHA-02.
 
+        Tout rejet ici porte la consommation (`ReponseRejeteeError`) : la réponse a été servie.
+        """
+        usage = reponse.usage
+        modele = str(reponse.model or self.modele)
+
+        def rejet(code: str, message: str) -> ReponseRejeteeError:
+            return ReponseRejeteeError(
+                NOM_FOURNISSEUR,
+                code,
+                message,
+                modele=modele,
+                consommation_entree=_nombre(usage, "input_tokens"),
+                consommation_sortie=_nombre(usage, "output_tokens"),
+            )
+
+        if reponse.stop_reason == "max_tokens":
+            raise rejet("reponse_tronquee", "La réponse du fournisseur a été coupée avant la fin.")
+        if reponse.stop_reason == "refusal":
+            raise rejet("refus_fournisseur", "Le fournisseur a refusé de traiter la demande.")
+
+        # Le bloc `text` suit les blocs `thinking` de la réflexion adaptative.
         texte = next(
             (bloc.text for bloc in reponse.content if getattr(bloc, "type", None) == "text"), None
         )
         if not texte:
-            raise self._panne(
-                "reponse_invalide", "Le fournisseur n'a rendu aucun résultat exploitable."
-            )
+            raise rejet("reponse_invalide", "Le fournisseur n'a rendu aucun résultat exploitable.")
         try:
             resultat = demande.schema.model_validate_json(texte)
         except ValidationError as exc:
             # Le détail des écarts reste hors du message : il cite les valeurs reçues, donc
             # potentiellement le contenu du document (NFR-05, NFR-08).
-            raise self._panne(
+            raise rejet(
                 "reponse_invalide",
                 f"Réponse non conforme au schéma attendu ({exc.error_count()} écart(s)).",
             ) from exc
 
-        usage = reponse.usage
         return ResultatAnalyse(
             resultat=resultat,
-            modele=str(reponse.model or self.modele),
+            modele=modele,
             consommation_entree=_nombre(usage, "input_tokens"),
             consommation_sortie=_nombre(usage, "output_tokens"),
         )

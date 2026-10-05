@@ -143,9 +143,9 @@ async def _deposer(
 async def etat(db: SessionDb, principal: Gestion, etude_id: IdEtude) -> EtatPhasageOut:
     """État courant, manques, écarts et — si l'analyse est `prete` — l'aperçu (PHA-06).
 
-    `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. L'aperçu coûte
-    une lecture HubSpot (le rapprochement des intervenants) : il n'est construit que dans
-    l'état `prete`, jamais à chaque consultation.
+    `analyse: null` quand l'étude n'en a jamais eu : ce n'est pas une erreur. Aucune lecture
+    externe : l'aperçu, construit dans l'état `prete` seulement, repose sur le rapprochement
+    conservé au dernier contrôle.
     """
     return await etat_phasage.etat(db, etude_id=etude_id)
 
@@ -184,7 +184,7 @@ async def completer(
     )
     await run_in_threadpool(db.commit)
     await run_in_threadpool(db.refresh, ligne)
-    taches.add_task(analyse_phasage.traiter, ligne.id, contexte=corps.contexte)
+    taches.add_task(analyse_phasage.traiter, ligne.id)
     return await run_in_threadpool(analyse_out, ligne)
 
 

@@ -123,7 +123,14 @@ function LigneFrais({
   );
 }
 
-export function ActionFrais({ hubspotDealId }: { hubspotDealId: string }) {
+export function ActionFrais({
+  hubspotDealId,
+  onRafraichirContexte,
+}: {
+  hubspotDealId: string;
+  /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
+  onRafraichirContexte: () => void;
+}) {
   const etat = useFrais(hubspotDealId);
   const { frais, apercu, actionEnCours } = etat;
   const occupe = actionEnCours !== null;
@@ -139,6 +146,13 @@ export function ActionFrais({ hubspotDealId }: { hubspotDealId: string }) {
           width="md"
           // Relu à chaque ouverture : le prix de l'étude a pu changer dans HubSpot.
           onOpen={etat.ouvrir}
+          // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
+          // avec lui la fenêtre encore ouverte qui affiche le refus.
+          onClose={() => {
+            if (etat.refusIncoherence) {
+              onRafraichirContexte();
+            }
+          }}
         >
           <ModalBody>
             <Flex direction="column" gap="small">

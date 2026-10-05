@@ -19,7 +19,7 @@ import { DepotPhasagePage } from "./DepotPhasagePage";
 import { ANALYSE, rendrePageNue, reponseErreur, reponseJson, simulerApi } from "../test/rendu";
 
 const JETON = "jeton-de-depot-signe";
-const CHEMIN = `/phasage/depot?jeton=${JETON}`;
+const CHEMIN = `/phasage/depot#jeton=${JETON}`;
 
 function pdf(nom = "phasage.pdf") {
   return new File(["%PDF-1.7 contenu"], nom, { type: "application/pdf" });
@@ -175,6 +175,31 @@ describe("page de dépôt du phasage", () => {
 
     await screen.findByText("Serveur injoignable");
     expect(screen.queryByText(/consommé par cette tentative/)).toBeNull();
+  });
+
+  it("retire le jeton de l'adresse dès qu'il est lu, et s'en sert encore au dépôt", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE));
+    const { router } = rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    await screen.findByText("Dépôt du phasage technique");
+    await waitFor(() => {
+      expect(router.state.location.hash).toBe("");
+    });
+    // Remplacement, pas navigation : aucune entrée d'historique ne garde le jeton.
+    expect(router.state.historyAction).toBe("REPLACE");
+
+    choisirFichier(pdf());
+    deposer();
+    await screen.findByText("Phasage déposé, analyse lancée");
+    expect((corps[0] as FormData).get("jeton")).toBe(JETON);
+  });
+
+  it("ignore un jeton passé en query string : il ne voyage que dans le fragment", async () => {
+    const { appels } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(<DepotPhasagePage />, `/phasage/depot?jeton=${JETON}`, "/phasage/depot");
+
+    await screen.findByText("Lien de dépôt incomplet");
+    expect(appels).toHaveLength(0);
   });
 
   it("ne tente rien quand l'adresse ne porte pas de jeton", async () => {

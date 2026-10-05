@@ -8,15 +8,14 @@
  *
  * **Les seuils viennent du serveur** (`seuil_usuel_min_pourcent`, `seuil_usuel_max_pourcent`) et
  * l'avertissement aussi (`message_inhabituel`) : aucun n'est écrit ici. Un taux hors seuils
- * **avertit sans bloquer** — il est inhabituel, pas invalide. Si le serveur ne sert pas ses
- * seuils, la carte n'avertit pas plutôt que d'en inventer.
+ * **avertit sans bloquer** — il est inhabituel, pas invalide.
  *
  * Les taux sont **enregistrés** avant la génération : ils vivent dans le JSON d'étude, et un
  * récapitulatif de mission ne peut pas être généré tant qu'ils n'y sont pas (GEN-04). Tant qu'une
  * saisie n'est pas enregistrée, « Générer » attend.
  *
- * **Aucun nom** (MET-18, NFR-05) : l'identifiant de contact et le lien vers la fiche HubSpot, comme
- * dans la section « Gestion intervenants ».
+ * **Chaque taux est nommé** (HUB-03) : le nom lu dans HubSpot par le serveur avec le contexte de
+ * la carte, jamais stocké (MET-18), et le lien vers la fiche ; l'identifiant de contact à défaut.
  */
 
 import {
@@ -30,16 +29,11 @@ import {
 
 import type { FenetreRetribution } from '../../api/types.ts';
 import { lienFicheContact } from '../../config.ts';
+import { nomIntervenant } from '../../format.ts';
 import type {
   ActionGenerationEnCours,
   LigneRetribution,
 } from '../../hooks/useGeneration.ts';
-
-/**
- * Pas du contrôle, si le serveur ne le sert pas : 1 point de pourcentage, comme l'exige GEN-08.
- * Le serveur sert la même valeur ; ce repli évite un pas nul qui figerait le contrôle.
- */
-const PAS_DEFAUT = 1;
 
 interface ProprietesFenetreRetribution {
   fenetre: FenetreRetribution;
@@ -48,6 +42,8 @@ interface ProprietesFenetreRetribution {
   tauxNonEnregistres: boolean;
   actionEnCours: ActionGenerationEnCours | null;
   portalId: number;
+  /** Noms lus dans HubSpot, par identifiant de contact ; un contact absent garde son identifiant. */
+  nomsIntervenants: ReadonlyMap<string, string>;
   onReglerTaux: (hubspotContactId: string, tauxPourcent: number) => void;
   onEnregistrer: () => void;
 }
@@ -58,6 +54,7 @@ export function FenetreRetributionCarte({
   tauxNonEnregistres,
   actionEnCours,
   portalId,
+  nomsIntervenants,
   onReglerTaux,
   onEnregistrer,
 }: ProprietesFenetreRetribution) {
@@ -71,32 +68,33 @@ export function FenetreRetributionCarte({
         </Text>
         <Text variant="microcopy">
           Pourcentage du prix du JEH facturé au client, réglé par pas de{' '}
-          {fenetre.pas_pourcent ?? PAS_DEFAUT} %. Les taux sont enregistrés dans
-          le suivi de l’étude : les récapitulatifs de mission s’en servent.
+          {fenetre.pas_pourcent} %.
         </Text>
       </Flex>
 
       {lignes.length === 0 ? (
         <Text variant="microcopy">
-          Aucun intervenant dans le suivi de l’étude : rafraîchissez la synchro
-          pour récupérer les contacts associés à la transaction, puis rouvrez
-          cette fenêtre.
+          Aucun intervenant sur cette étude : rafraîchissez la synchro, puis
+          rouvrez cette fenêtre.
         </Text>
       ) : (
         lignes.map((ligne) => (
           <Flex key={ligne.hubspot_contact_id} direction="column" gap="flush">
             <StepperInput
-              label={`Contact ${ligne.hubspot_contact_id}`}
+              label={nomIntervenant(
+                nomsIntervenants.get(ligne.hubspot_contact_id),
+                ligne.hubspot_contact_id,
+              )}
               name={`taux-${ligne.hubspot_contact_id}`}
               value={ligne.valeur ?? undefined}
               min={0}
               max={100}
               precision={0}
-              stepSize={fenetre.pas_pourcent ?? PAS_DEFAUT}
+              stepSize={fenetre.pas_pourcent}
               readOnly={occupe}
               description={
                 ligne.nb_jeh === null
-                  ? 'Taux en % · JEH inconnus tant qu’aucun phasage n’est appliqué'
+                  ? 'Taux en %'
                   : `Taux en % · ${ligne.nb_jeh} JEH`
               }
               onChange={(valeur) => {
@@ -123,8 +121,7 @@ export function FenetreRetributionCarte({
       )}
 
       {/* Phrase rédigée par le serveur, affichée une fois : la barre latérale est étroite. */}
-      {lignes.some((ligne) => ligne.inhabituel) &&
-      fenetre.message_inhabituel ? (
+      {lignes.some((ligne) => ligne.inhabituel) ? (
         <Alert title="Taux inhabituel" variant="warning">
           {fenetre.message_inhabituel}
         </Alert>
@@ -141,11 +138,11 @@ export function FenetreRetributionCarte({
           >
             Enregistrer les taux
           </LoadingButton>
-          <Text variant="microcopy">
-            {tauxNonEnregistres
-              ? 'Enregistrez les taux avant de générer : ils sont écrits dans le suivi de l’étude.'
-              : 'Les taux affichés sont ceux enregistrés dans le suivi de l’étude.'}
-          </Text>
+          {tauxNonEnregistres ? (
+            <Text variant="microcopy">
+              Enregistrez les taux avant de générer.
+            </Text>
+          ) : null}
         </Flex>
       ) : null}
     </Flex>

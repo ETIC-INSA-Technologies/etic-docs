@@ -70,3 +70,19 @@ def test_plafond_par_ip_puis_plafond_global(monkeypatch: pytest.MonkeyPatch) -> 
     # Fenêtre glissante : une minute plus tard, tout repart.
     horloge[0] += 61
     assert limitation_debit._verifier("/test", "10.0.0.1") is None
+
+
+def test_depot_de_phasage_quelques_ip_ne_bloquent_pas_les_depots_legitimes() -> None:
+    """Audit S5 : le global du dépôt est propre à la route et large.
+
+    Dix IP, chacune à son plafond, sans le moindre jeton : avec l'ancien global (60/min),
+    elles rendaient `429` à tout dépôt légitime. Le plafond par IP, lui, tient.
+    """
+    chemin = "/api/v1/phasage/depot"
+    _, regle = regle_du_chemin(chemin)
+    for numero in range(10):
+        for _ in range(regle.par_ip):
+            assert limitation_debit._verifier(chemin, f"10.0.0.{numero}") is None
+
+    assert limitation_debit._verifier(chemin, "192.0.2.1") is None
+    assert limitation_debit._verifier(chemin, "10.0.0.0") is not None

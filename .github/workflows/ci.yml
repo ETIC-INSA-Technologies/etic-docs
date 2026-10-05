@@ -41,7 +41,7 @@ name: CI
 
 # `push` seul, sur toutes les branches : toute PR du dépôt a sa branche poussée,
 # donc déjà un run sur son commit de tête — c'est ce run que GitHub rattache aux
-# contrôles obligatoires de `main`. Ajouter `pull_request` relancerait les six
+# contrôles obligatoires de `main`. Ajouter `pull_request` relancerait les sept
 # jobs une seconde fois sur le même commit.
 on:
   push:

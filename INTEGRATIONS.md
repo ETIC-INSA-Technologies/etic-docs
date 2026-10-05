@@ -246,6 +246,7 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
   | `hs_object_id`, `dealstage`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), **jamais persistées**. `dealstage` l'était : l'empreinte d'audit de `json.resynchronisation` en gardait une copie, alors que l'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) et que le Lot 2 ne lui a trouvé aucun usage. Retirée de l'audit à la clôture (NFR-05 porte sur ce qui est **conservé**) ; la lecture reste, du même statut que les autres métadonnées |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
+  | `firstname`, `lastname` — propriétés de **contact**, des intervenants affichés par la carte | prénom et nom | nulle part : lus en direct (lecture groupée) à chaque contexte servi à la carte — `/carte/contexte` et les écritures qui rendent le contexte — pour nommer les intervenants de « Gestion intervenants », de la fenêtre de rétribution et de l'aperçu du phasage (HUB-03, `services/noms_intervenants.py`). Ni stockés, ni journalisés ; HubSpot indisponible ou lent (2,5 s), la carte désigne chaque intervenant par son identifiant |
   | `civilite`, `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant | identité de l'intervenant dans un document intervenant | **Livré** (GEN-07, `services/contexte_etude.py`) : lues au moment de la génération et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
 
   Une propriété vide **vide** le champ correspondant à la resynchronisation suivante ; une valeur
@@ -654,7 +655,7 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 
 ## 6. Anthropic (Claude) — Lot 2
 
-**Livré** (2026-09-24) : `backend/app/integrations/ia/`. Dépendance `anthropic>=1.8,<2`
+**Livré** (2026-09-24) : `backend/app/integrations/ia/`. Dépendance `anthropic>=1.11,<2` et `httpx2`
 (`backend/pyproject.toml`). Le SDK embarque son propre client HTTP, **`httpx2`**, distinct du
 `httpx` 0.28 des autres intégrations ; les deux paquets coexistent, aucun code n'est partagé — et
 le filet `respx` de la suite de tests, qui intercepte `httpx`, **ne voit pas** le trafic du SDK
@@ -673,16 +674,16 @@ troisième classe, sans toucher à l'appelant.
 
 ### 6.2 Contrat d'API exercé
 
-Points repris de la documentation Anthropic et du SDK `anthropic` **1.8.0**, consultés le
-**2026-09-24** :
+Points repris de la documentation Anthropic et du SDK `anthropic` **1.11.0**, consultés le
+**2026-10-04** :
 
 | Point | Ce qui est utilisé |
 |---|---|
-| Endpoint | `POST /v1/messages` via `AsyncAnthropic().messages.create` |
+| Endpoint | `POST /v1/messages` en flux, via `AsyncAnthropic().messages.stream(...)` puis `get_final_message()` |
 | Document PDF | bloc `{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", …}}`, placé **avant** le texte qui l'accompagne |
 | Sortie structurée | `output_config={"format": {"type": "json_schema", "schema": …}}`, schéma dérivé du modèle Pydantic par `anthropic.transform_schema` |
 | Réflexion | `thinking={"type": "adaptive"}` — le modèle décide de la profondeur de son raisonnement |
-| Plafond de réponse | `max_tokens = 16 000`, sous le seuil à partir duquel le SDK impose le mode flux |
+| Plafond de réponse | `max_tokens = 16 000`, réflexion comprise |
 | Consommation | `usage.input_tokens` / `usage.output_tokens` / `usage.cache_read_input_tokens` |
 | Erreurs | exceptions typées du SDK (`APITimeoutError`, `AuthenticationError`, `NotFoundError`, `APIStatusError`…) |
 
@@ -746,16 +747,21 @@ les blocs attendus.
 
 ### 6.5 Timeout et retries (NFR-07)
 
-- **Timeout : 120 s** par tentative (`TIMEOUT_ANALYSE_SECONDES`), 5 s pour l'établissement de la
-  connexion. Le défaut commun de §0 (10 s) couperait toute analyse ; le cahier vise une analyse
-  courante en moins de 120 s.
+- **Appel streamé** : sans flux, l'API n'envoie rien avant la fin de la génération et le délai de
+  lecture borne la durée totale — une analyse simplement lente échouait, était rejouée et facturée
+  plusieurs fois. En flux, le délai de lecture (120 s) sépare deux fragments, l'**échéance**
+  `ECHEANCE_ANALYSE_SECONDES` (300 s) borne l'appel entier, rejeux compris, et 5 s bornent
+  l'établissement de la connexion. Les 120 s de NFR-10 (`CIBLE_ANALYSE_SECONDES`) sont une cible
+  mesurée en recette, pas un seuil de coupure.
 - **Retries : ceux du SDK**, avec `EXTERNAL_MAX_RETRIES` tentatives supplémentaires — backoff
   exponentiel, respect de `Retry-After`, rejeu sur 408/409/429/5xx et erreurs réseau, jamais sur un
-  4xx métier. Aucun second étage de `tenacity` : même raison que pour Drive (§3.3), où deux étages
-  multiplieraient les tentatives sans rien garantir de plus.
+  4xx métier. **Un délai dépassé n'est jamais rejoué** (middleware `_sans_rejeu_des_delais`) : la
+  demande a pu être traitée, donc facturée. Aucun second étage de `tenacity` : même raison que pour
+  Drive (§3.3).
 - **Indisponibilité** → `IntegrationError(service="claude", …)` → analyse à l'état `echouee`,
-  relançable (NFR-06, PHA-03). L'analyse tourne en arrière-plan : la durée maximale d'un appel,
-  timeout × (1 + retries), ne bloque aucune requête utilisateur.
+  relançable (NFR-06, PHA-03). Une réponse reçue mais rejetée (tronquée, refusée, hors schéma) sort
+  en `ReponseRejeteeError`, qui porte modèle et consommation : l'appel est compté sur l'analyse et
+  journalisé (PHA-07). Chaque échec écrit une ligne `ia.analyse.echec` (modèle, code).
 
 **À CONFIRMER — avant la mise en service du Lot 2** : les conditions de traitement des données du
 fournisseur (conservation, usage des contenus transmis), à vérifier et consigner ici (risque 14.11).
@@ -794,3 +800,5 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-09-26 | **Clôture documentaire du Lot 2** : les renvois qui l'annonçaient à venir décrivent ce qui est livré. §1.2 : lecture des propriétés de contact de l'intervenant et rapprochement du phasage au présent ; ligne des scopes sensibles requalifiée en **constat de recette** (le code les lit, les tests simulent HubSpot). §1.5 : propriétés de contact de l'intervenant **livrées** (GEN-07) ; `dealstage` rejoint la ligne des métadonnées — la copie qu'en gardait l'empreinte d'audit est retirée (NFR-05), la lecture reste. §6.2 : ce que le contrat d'API n'a pas prouvé — réflexion adaptative **avec** sortie structurée, `max_tokens = 16 000` sur un long phasage, consommation et durée réelles. §7 : point 9 requalifié (recette, cahier §13.4) ; points 2, 5 et 11 inchangés et ouverts |
 | 2026-09-26 | §3 renommée « Google Drive, Docs et Slides » : fondations de la génération livrées. §3.1 : `files.copy` (copie du template, GEN-03), `files.export` (PDF « à la demande », GEN-05, plafond de 10 Mio imposé par l'API), `files.update trashed` **et pas `files.delete`** (GEN-06 et compensation NFR-06), `documents.batchUpdate` / `presentations.batchUpdate` et ce que `replaceAllText` garantit réellement (validation préalable, atomicité, portée, `occurrencesChanged`)  ; `documents.get` / `presentations.get` pour **lire le texte d'un template** et relever ses balises avant la copie (GEN-04), fragments d'un paragraphe recollés ; la convention `{{cle}}` reste dans `services/resolution_balises.py`, le client d'intégration reçoit « texte cherché → remplacement » ; sous-dossier `Intervenants/` livré, et pourquoi le dossier d'un document intervenant se relit dans le Drive. §3.2 : **point 10 de §7 tranché** — aucun scope supplémentaire, `auth/drive` autorise les deux `batchUpdate` ; il reste à **activer les API Docs et Slides** dans le projet Google Cloud |
 | 2026-10-04 | §1.5 : décision §15.8 du cahier amendée — frais saisis depuis la carte (HUB-11) en % du prix total signé ou en euros, figés en euros dans `frais_saisis` et prioritaires sur la transaction ; défaut en **pourcentage** (`pourcentage.*_defaut`, 15 % et 3 %) au lieu d'un montant |
+| 2026-10-05 | §1.5 : HUB-03 amendée le 2026-10-04 — la carte **nomme** les intervenants : `firstname` / `lastname` lus à chaque contexte servi à la carte, sans stockage ni journalisation |
+| 2026-10-04 | §6 (audit du Lot 2) : appel **streamé** (`messages.stream`), échéance globale de 300 s, délai de lecture entre fragments, aucun rejeu d'un délai dépassé ; NFR-10 requalifié en cible mesurée, non en coupure ; `ReponseRejeteeError` porte la consommation d'un appel facturé puis rejeté ; tous les contextes complémentaires sont transmis, dans l'ordre |

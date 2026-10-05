@@ -30,10 +30,10 @@ pas de ligne supprimée, pas d'échec sur une base qui porte déjà des balises.
 passe, sans `UPDATE` de reprise —, et le modèle le déclare à l'identique
 (`models/balise.py`) : un défaut serveur que le modèle ignore ferait dériver `alembic check`.
 
-`batch_alter_table` pour les deux colonnes et les deux `CHECK`, comme `0011` : SQLite ne sait
-pas ajouter une contrainte en place, et le lot y recrée la table une seule fois pour les
-quatre opérations. Pas de `GRANT` : `ALTER DEFAULT PRIVILEGES` owner→app couvre les colonnes
-d'une table existante (DATABASE.md §9).
+`batch_alter_table` pour les deux colonnes et les deux `CHECK`, comme `0011` : sans effet propre
+sur PostgreSQL, seule base où les migrations sont jouées, le lot s'y réduit à des `ALTER TABLE`
+successifs. Pas de `GRANT` : `ALTER DEFAULT PRIVILEGES` owner→app couvre les colonnes d'une
+table existante (DATABASE.md §9).
 
 `downgrade` : les deux colonnes sont supprimées, **avec perte** — les sources et les formats
 configurés dans l'admin ne sont portés par rien d'autre, et un retour à `0013` ramène une base

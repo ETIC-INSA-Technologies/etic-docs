@@ -509,6 +509,23 @@ curl -s http://127.0.0.1:8001/health  # port de diagnostic, boucle locale
 > cycle de vie propre. Seules les migrations Alembic modifient la base, avec le rôle
 > `eticdocs_owner`.
 
+#### Mise en place de `ENCRYPTION_KEY` (clé de chiffrement au repos)
+
+Les jetons de session et la clé API du fournisseur d'IA sont chiffrés en base avec
+`ENCRYPTION_KEY`, et non plus avec une clé dérivée de `SESSION_SECRET`, qui ne sert plus qu'à
+signer le cookie. L'API **refuse de démarrer** hors dev sans cette variable, ou si elle est égale
+à `SESSION_SECRET`. Il n'y a **aucune lecture de l'ancienne clé** : au premier déploiement qui
+l'introduit (et à chaque changement de la clé), dans cet ordre :
+
+1. générer la clé, `openssl rand -hex 32`, et la ranger dans le gestionnaire de secrets ;
+2. l'ajouter dans Dokploy → variables d'environnement de `api` (`ENCRYPTION_KEY=…`), **avant** de
+   déployer — sinon le conteneur `api` boucle sur le refus de démarrage, qui nomme la variable ;
+3. déployer ;
+4. se reconnecter à l'admin : les sessions ouvertes sont devenues illisibles et ont été fermées ;
+5. ressaisir la clé API Claude dans **Paramètres**, où elle apparaît « Clé à ressaisir » :
+   l'ancienne est illisible, et l'analyse du phasage refuse de partir (« clé illisible… à
+   enregistrer de nouveau ») tant qu'elle ne l'est pas.
+
 ---
 
 ## Sauvegarde et restauration (DEP-03)
@@ -695,6 +712,7 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 14 | Déclarer les **sept jobs de la CI** comme *required status checks* sur `main`, sous leur nom exact (tableau de la section « Tests ») : `1 · Backend (ruff + pytest)`, `2 · Contrat d'API (openapi.gen.ts + tsc)`, `3 · Vulnérabilités (pip-audit + npm audit)`, `3 bis · Carte HubSpot (eslint + tsc)`, `4 · Frontend (oxlint + vitest + build)`, `5 · Migrations PostgreSQL (upgrade + downgrade)`, `6 · Images Docker (build)` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
 | 15 | Mettre à jour **`ETIC_MEMBERS_AUTHORIZE_URL`** dans l'environnement déployé : `https://auth.etic-insa.com/api/v1/auth/sso/authorize`, **avant** le déploiement d'ETIC Members 2.0 (contrat `AUTHENTICATION.md` 2.0.0 : l'ancienne page `https://admin.etic-insa.com/authorize` est supprimée, la connexion est cassée sans cette mise à jour) | Dokploy → variables d'environnement de `api` | SSO fonctionnel avec ETIC Members 2.0 |
 | 16 | Après toute **rotation du secret** de `eticdocs` dans ETIC Members : reporter le nouveau `ETIC_APP_SECRET` et redéployer **sous 24 h** (l'ancien secret cesse d'être accepté ensuite) — **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » | Dokploy → variables d'environnement de `api` | Aucune coupure à la rotation |
+| 17 | Ajouter **`ENCRYPTION_KEY`** (`openssl rand -hex 32`, distincte de `SESSION_SECRET`) **avant** le déploiement qui l'introduit, puis ressaisir la clé API Claude dans Paramètres — ordre détaillé dans « Déployer et mettre à jour » | Dokploy → variables d'environnement de `api` ; admin → Paramètres | Démarrage de l'API, analyse du phasage |
 
 ---
 

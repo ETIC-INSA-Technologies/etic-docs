@@ -34,6 +34,8 @@ manque, dis-le dans ton rapport au lieu de le recréer.
    lis le journal indiqué plutôt que de relancer. Un échec dans un fichier qui n'est pas à toi : ne
    le corrige pas, signale-le. Si la consigne dit que `openapi.gen.ts` revient à l'orchestrateur,
    omets la cible `contrat` et ne commite pas ce fichier.
+   Un bilan « ⚠ Vert, mais : Docker indisponible » n'est pas un vert : écris dans le rapport que
+   le cycle PostgreSQL reste à jouer.
 2. Documents à tenir à jour dans le même commit si tu as touché leur sujet : `ARCHITECTURE.md`
    (symboles), `DATABASE.md` (schéma), `INTEGRATIONS.md` (contrat externe), `README.md`.
 3. Commit sur **ta** branche : `git add <tes fichiers>` puis `git commit` avec un message en

@@ -54,6 +54,13 @@ export const CODE_INTERNAL_ERROR = 'internal_error';
 /** Code local : la reponse n'a pas pu etre lue (reseau, JSON invalide, proxy HubSpot). */
 export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';
 
+/**
+ * `details.raison` d'un refus `conflict` : l'action est refusee parce que l'etude est
+ * incoherente avec sa transaction (MET-10). La carte relit alors son contexte pour afficher le
+ * bandeau d'incoherence. Confronte au backend par `tests/test_contrat_carte.py`.
+ */
+export const RAISON_ETUDE_INCOHERENTE = 'etude_incoherente';
+
 /** Enveloppe d'erreur unique du backend (ARCHITECTURE.md §3.3). */
 export interface EnveloppeErreur {
   error?: {
@@ -88,11 +95,13 @@ export interface EtudeCarte {
  * non-conformite se corrige dans l'admin, qui la signale.
  */
 export interface IntervenantCarte {
-  /**
-   * **Seule donnee d'identite servie**, et c'est voulu : ETIC Docs ne replique pas les fiches
-   * CRM (MET-18, DATABASE.md §10). Le nom vit dans HubSpot, ou mene le lien de la section.
-   */
   hubspot_contact_id: string;
+  /**
+   * « Prenom Nom », lu dans HubSpot par le serveur au moment de servir la carte, jamais stocke
+   * par ETIC Docs (MET-18). `null` si HubSpot n'a pas repondu a temps ou si le contact n'a ni
+   * prenom ni nom : la carte designe alors l'intervenant par son identifiant (`nomIntervenant`).
+   */
+  nom: string | null;
   /**
    * JEH de l'intervenant, toutes phases confondues (MET-06). `null` tant qu'aucun phasage n'est
    * analyse, ou pour un intervenant qu'aucune phase ne cite : la carte n'affiche alors rien —
@@ -346,7 +355,7 @@ export interface TauxRetribution {
   /** Total de ses JEH sur l'etude (MET-06) : ce que le taux retribue. `null` si aucune phase ne le cite. */
   nb_jeh: number | null;
   /** Vrai si le taux **enregistre** sort de l'intervalle usuel : la carte avertit, sans bloquer. */
-  inhabituel?: boolean;
+  inhabituel: boolean;
 }
 
 /**
@@ -354,18 +363,17 @@ export interface TauxRetribution {
  * intervenant, ouvert par la generation d'une proposition commerciale.
  *
  * **Les seuils et le message viennent du serveur** : la carte n'en ecrit aucun en dur, et le jour
- * ou ils changent, ils changent en un seul endroit. Un seuil absent de la reponse signifie que la
- * carte n'a pas de quoi juger un taux : elle n'avertit alors pas.
+ * ou ils changent, ils changent en un seul endroit.
  */
 export interface FenetreRetribution {
   etude_id: number;
-  taux?: TauxRetribution[];
+  taux: TauxRetribution[];
   /** Pas de reglage du controle, en points de pourcentage. */
-  pas_pourcent?: number;
-  seuil_usuel_min_pourcent?: number;
-  seuil_usuel_max_pourcent?: number;
+  pas_pourcent: number;
+  seuil_usuel_min_pourcent: number;
+  seuil_usuel_max_pourcent: number;
   /** Phrase de l'avertissement de GEN-08, a afficher pour chaque taux inhabituel. */
-  message_inhabituel?: string;
+  message_inhabituel: string;
 }
 
 // --------------------------------------------------------------------------------------------
@@ -410,7 +418,7 @@ export interface ApercuGeneration {
   nom_fichier: string;
   /** Vrai si rien ne manque : la generation aboutirait (une confirmation pouvant rester due). */
   generation_possible: boolean;
-  donnees_manquantes?: DonneeManquante[];
+  donnees_manquantes: DonneeManquante[];
   /** `null` si l'etude n'a pas encore de document de ce type (et de cet intervenant). */
   regeneration: Regeneration | null;
   /** Servie pour les seuls types de la famille commerciale (GEN-08) ; `null` ailleurs. */
@@ -419,7 +427,7 @@ export interface ApercuGeneration {
    * Sources externes qui n'ont pas repondu, hors HubSpot — son indisponibilite refuse l'action
    * (MET-10). **Codes machine** : ils vont au `logger`, jamais a l'ecran.
    */
-  sources_indisponibles?: string[];
+  sources_indisponibles: string[];
 }
 
 // --------------------------------------------------------------------------------------------
@@ -427,14 +435,20 @@ export interface ApercuGeneration {
 // --------------------------------------------------------------------------------------------
 
 /**
- * États d'une analyse (PHA-03). Ce sont des **codes machine** : le texte affiché est toujours
- * `etat_libelle`, rédigé par le serveur. Ces constantes ne servent qu'à brancher l'écran —
- * quelle issue proposer, quand interroger de nouveau, quand un aperçu existe.
- *
- * `etat` est servi en `string` sans énumération dans l'OpenAPI : le déclarer en union de
- * littéraux ici mentirait sur le contrat, et un état ajouté côté backend ne compilerait plus
- * alors qu'il s'afficherait très bien avec son libellé.
+ * États d'une analyse (PHA-03), servis en énumération fermée (`EtatAnalyse` du backend). Ce sont
+ * des **codes machine** : le texte affiché est toujours `etat_libelle`, rédigé par le serveur.
+ * Les constantes ne servent qu'à brancher l'écran — quelle issue proposer, quand interroger de
+ * nouveau, quand un aperçu existe.
  */
+export type EtatAnalyse =
+  | 'en_cours'
+  | 'incomplete'
+  | 'en_attente'
+  | 'prete'
+  | 'appliquee'
+  | 'abandonnee'
+  | 'echouee';
+
 export const ETAT_ANALYSE_EN_COURS = 'en_cours';
 export const ETAT_ANALYSE_INCOMPLETE = 'incomplete';
 export const ETAT_ANALYSE_EN_ATTENTE = 'en_attente';
@@ -447,21 +461,12 @@ export const ETAT_ANALYSE_ECHOUEE = 'echouee';
  * États dans lesquels l'analyse est **ouverte** : l'étude n'en accepte pas d'autre tant que
  * celle-ci n'est pas fermée (PHA-03). Les trois autres sont terminaux.
  */
-export const ETATS_ANALYSE_OUVERTS: readonly string[] = [
+export const ETATS_ANALYSE_OUVERTS: readonly EtatAnalyse[] = [
   ETAT_ANALYSE_EN_COURS,
   ETAT_ANALYSE_INCOMPLETE,
   ETAT_ANALYSE_EN_ATTENTE,
   ETAT_ANALYSE_PRETE,
 ];
-
-/**
- * Codes d'écart entre un résultat et la transaction (PHA-04). Comme les états, ce sont des
- * codes machine : le texte affiché est `ecart_libelle`. La carte les lit pour savoir **comment
- * mettre en forme** les deux valeurs comparées — des noms, un nombre de JEH, un montant.
- */
-export const ECART_INTERVENANT_INTROUVABLE = 'intervenant_introuvable';
-export const ECART_INTERVENANT_AMBIGU = 'intervenant_ambigu';
-export const ECART_PRIX_TOTAL = 'prix_total';
 
 /**
  * Code d'`AnalysePhasage.erreur` signalant que la confrontation à HubSpot **n'a pas pu avoir
@@ -479,23 +484,26 @@ export const TAILLE_MAX_CONTEXTE = 1000;
 
 /**
  * Un champ que le document ne dit pas (`ManqueOut`, PHA-02). `champ` est un **chemin pointé**
- * dans le résultat, index compris (`phases[0].intervenants[2].nb_jeh`) : il n'est jamais affiché
- * tel quel, `phasage.ts` le traduit en langage métier. `raison` est rédigée par le serveur.
+ * dans le résultat (`phases[0].intervenants[2].nb_jeh`), jamais affiché : il sert de clé.
+ * `champ_libelle` et `raison` sont rédigés par le serveur.
  */
 export interface ManquePhasage {
   champ: string;
+  champ_libelle: string;
   raison: string;
 }
 
 /**
- * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). `valeurs` porte les deux
- * côtés de la comparaison sous les clés `etic_docs` et `hubspot`, comme les incohérences ;
- * leur forme dépend de l'écart (liste de noms, nombre de JEH, montant), d'où le `Record`.
+ * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). Les deux côtés de la
+ * comparaison arrivent rédigés par le serveur, comme ceux d'une incohérence : `etic_docs` (ce
+ * que dit l'analyse) et `hubspot` (ce que dit la transaction, ou pourquoi elle n'a pas de
+ * contrepartie). `ecart` est un code machine, qui ne sert que de clé.
  */
 export interface EcartPhasage {
   ecart: string;
   ecart_libelle: string;
-  valeurs?: Record<string, unknown>;
+  etic_docs: string;
+  hubspot: string;
 }
 
 /** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */
@@ -507,8 +515,7 @@ export interface ErreurAnalyse {
 /** Un contexte complémentaire déjà pris en compte (`ContexteOut`, PHA-05) : relu, pas ressaisi. */
 export interface ContextePhasage {
   texte: string;
-  /** `null` pour un contexte écrit avant que la date ne soit consignée. */
-  ajoute_le?: string | null;
+  ajoute_le: string;
 }
 
 /**
@@ -611,23 +618,20 @@ export interface AnalysePhasage {
   /** Étude ETIC Docs concernée : jamais affiché, journalisé pour recouper avec les logs serveur. */
   etude_id: number;
   /** Code de l'état (voir les constantes `ETAT_ANALYSE_…`) ; le texte affiché est `etat_libelle`. */
-  etat: string;
+  etat: EtatAnalyse;
   etat_libelle: string;
   /** Nom du PDF analysé, tel qu'il a été déposé. */
   fichier: string;
-  manques?: ManquePhasage[];
+  manques: ManquePhasage[];
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
-  ecarts?: EcartPhasage[];
-  erreur?: ErreurAnalyse | null;
-  contextes?: ContextePhasage[];
-  /** Modèle du dernier appel au fournisseur d'IA (PHA-07) ; `null` avant tout appel. */
-  modele?: string | null;
-  nb_appels_ia?: number;
-  applique_le?: string | null;
+  ecarts: EcartPhasage[];
+  erreur: ErreurAnalyse | null;
+  contextes: ContextePhasage[];
+  applique_le: string | null;
   created_at: string;
   updated_at: string;
   /** Renseigné **uniquement** dans l'état `prete` : ailleurs, il n'y a rien à appliquer. */
-  apercu?: ApercuPhasage | null;
+  apercu: ApercuPhasage | null;
 }
 
 /**
@@ -635,11 +639,11 @@ export interface AnalysePhasage {
  * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage.
  */
 export interface EtatPhasage {
-  analyse?: AnalysePhasage | null;
+  analyse: AnalysePhasage | null;
   /** Faux pour une convention cadre : elle n'a pas de phases, donc pas de phasage (§5.6). */
-  phasage_attendu?: boolean;
+  phasage_attendu: boolean;
   /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
-  depot_possible?: boolean;
+  depot_possible: boolean;
 }
 
 /**

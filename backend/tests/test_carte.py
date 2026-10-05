@@ -7,8 +7,10 @@ qui n'a simplement pas encore d'étude.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
+import httpx
 import pytest
 from sqlalchemy.orm import Session
 
@@ -296,7 +298,7 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     assert charge["fraicheur"]["sync_at"]
     assert charge["fraicheur"]["sync_source_libelle"] == "Saisie dans l'admin"
     assert charge["intervenants"] == [
-        {"hubspot_contact_id": "C-7", "nb_jeh": None, "documents": []}
+        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": None, "documents": []}
     ]
     assert "Refonte" not in reponse.text
 
@@ -308,6 +310,7 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
     make_etude,
     make_document,
     transaction_hubspot,
+    contacts_hubspot,
     db: Session,
 ) -> None:
     """Un payload stocké non conforme au schéma n'éteint pas la carte entière.
@@ -320,6 +323,7 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     # Transaction renommée : une incohérence est ouverte à l'ouverture de la carte.
     transaction_hubspot("0999 - Autre")
+    contacts_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     make_document(etude=etude)
     db.add(
@@ -357,7 +361,7 @@ def test_hub03_un_json_non_conforme_ne_fait_pas_echouer_la_carte(
     assert reponse.status_code == 200, reponse.text
     charge = reponse.json()
     assert charge["intervenants"] == [
-        {"hubspot_contact_id": "C-1", "nb_jeh": None, "documents": []}
+        {"hubspot_contact_id": "C-1", "nom": None, "nb_jeh": None, "documents": []}
     ]
     assert charge["fraicheur"]["sync_source_libelle"] == "HubSpot"
     assert charge["documents"]["total"] == 1
@@ -431,7 +435,12 @@ def test_met16_un_rm_apparait_sous_son_intervenant(
     assert premier["documents"][0]["statut_libelle"] == "Brouillon"
     assert premier["documents"][0]["lien_drive"]
     # Un intervenant sans document n'est pas un intervenant absent (HUB-03).
-    assert second == {"hubspot_contact_id": "C-8", "nb_jeh": None, "documents": []}
+    assert second == {
+        "hubspot_contact_id": "C-8",
+        "nom": None,
+        "nb_jeh": None,
+        "documents": [],
+    }
 
     documents_etude = charge["documents"]
     assert [d["type_code"] for d in documents_etude["contractuels"]] == ["CE"]
@@ -494,8 +503,8 @@ def test_hub03_les_jeh_par_intervenant_viennent_du_phasage(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["intervenants"] == [
-        {"hubspot_contact_id": "C-7", "nb_jeh": 7, "documents": []},
-        {"hubspot_contact_id": "C-8", "nb_jeh": None, "documents": []},
+        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": 7, "documents": []},
+        {"hubspot_contact_id": "C-8", "nom": None, "nb_jeh": None, "documents": []},
     ]
 
 
@@ -553,6 +562,114 @@ def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
     assert [document["nom_fichier"] for document in parti["documents"]] == ["RM C-9.docx"]
     assert charge["documents"]["total"] == 1
     assert charge["documents"]["tronque"] is False
+
+
+def test_hub03_les_intervenants_sont_nommes_depuis_hubspot(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    db: Session,
+    caplog,
+) -> None:
+    """HUB-03 (amendée le 2026-10-04) : chaque intervenant est servi **nommé**, nom lu dans
+    HubSpot à l'instant — deux propriétés demandées, rien d'écrit en base ni au journal (MET-18).
+
+    Un contact sans prénom ni nom reste désigné par son identifiant : `nom` vaut `null`.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    lecture_noms = contacts_hubspot(
+        (
+            ("C-7", ("intervenant",), {"firstname": "Léa", "lastname": " Martin "}),
+            ("C-8", ("intervenant",), {"firstname": "", "lastname": None}),
+        )
+    )
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    _ecrire_json(
+        client,
+        entetes_manage,
+        etude,
+        {
+            "personnes": {
+                "intervenants": [{"hubspot_contact_id": "C-7"}, {"hubspot_contact_id": "C-8"}]
+            }
+        },
+    )
+
+    with caplog.at_level("DEBUG"):
+        reponse = requete_carte(
+            CHEMIN_CARTE_CONTEXTE,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            entetes_droits=entetes_read,
+        )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [(i["hubspot_contact_id"], i["nom"]) for i in reponse.json()["intervenants"]] == [
+        ("C-7", "Léa Martin"),
+        ("C-8", None),
+    ]
+    assert lecture_noms is not None
+    corps = json.loads(lecture_noms.calls.last.request.content)
+    assert corps["properties"] == ["firstname", "lastname"]
+    assert sorted(entree["id"] for entree in corps["inputs"]) == ["C-7", "C-8"]
+    assert "noms;" in reponse.headers["Server-Timing"]
+    # Ni stocké ni journalisé.
+    db.expire_all()
+    assert "Martin" not in json.dumps(db.get(EtudeJson, etude.id).payload)
+    assert not [r for r in caplog.records if "Martin" in r.getMessage() + str(r.__dict__)]
+
+
+def test_hub03_hubspot_muet_la_carte_sert_les_intervenants_sans_nom(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+) -> None:
+    """NFR-06 : un nom est un confort de lecture — HubSpot en panne, la carte s'ouvre quand
+    même, chaque intervenant désigné par son identifiant."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(proprietes={"amount": ""})
+    lecture_noms = contacts_hubspot((("C-7", ("intervenant",), {"firstname": "Léa"}),))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    payload = {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}}
+    _ecrire_json(client, entetes_manage, etude, payload)
+    assert lecture_noms is not None
+    lecture_noms.mock(return_value=httpx.Response(503))
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["intervenants"] == [
+        {"hubspot_contact_id": "C-7", "nom": None, "nb_jeh": None, "documents": []}
+    ]
+
+
+def test_hub03_sans_intervenant_aucun_nom_n_est_demande(
+    requete_carte, entetes_read, make_liaison, make_etude, transaction_hubspot
+) -> None:
+    """Rien à nommer, rien à demander : sans intervenant, HubSpot n'est pas interrogé pour des
+    noms (un appel non déclaré ferait échouer ce test, `respx_router`)."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot()
+    etude = make_etude(hubspot_deal_id="DEAL-0421")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["intervenants"] == []
 
 
 # --- AUTH-06 : les droits sont ceux du compte lié ---------------------------------------------

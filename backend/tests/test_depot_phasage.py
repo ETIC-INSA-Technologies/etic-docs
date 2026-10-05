@@ -16,13 +16,13 @@ que ceux de l'admin, mais gardés par la signature v3 et l'anti-rejeu (NFR-09).
 
 from __future__ import annotations
 
-import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
 
-from app.auth import depot_phasage
+from app.auth import depot_phasage, jeton_usage_unique
 from app.models import AnalysePhasage, JetonDepot
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import audit
@@ -81,7 +81,8 @@ def _demander_lien(requete_carte, entetes_droits, etude) -> Any:
 
 
 def _jeton_de(url: str) -> str:
-    return url.rsplit("jeton=", 1)[-1]
+    """Jeton du lien : il voyage dans le fragment (`#jeton=…`), jamais en query string."""
+    return url.rsplit("#jeton=", 1)[-1]
 
 
 def _deposer(client, jeton: str, *, contenu: bytes = PDF_PHASAGE, nom: str = "phasage.pdf"):
@@ -198,10 +199,10 @@ def test_auth09_un_lien_deja_utilise_est_refuse(
     assert db.query(AnalysePhasage).count() == 1
 
 
-def test_auth09_un_lien_altere_est_refuse_sans_interroger_la_base(
+def test_auth09_un_lien_altere_est_refuse(
     client, requete_carte, entetes_write, etude, drive_simule, db: Session
 ):
-    """CA d'AUTH-09 : une valeur forgée est rejetée par la signature, avant toute lecture."""
+    """CA d'AUTH-09 : un jeton altéré ne désigne aucune ligne — et ne consomme pas la vraie."""
     jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
 
     reponse = _deposer(client, jeton[:-3] + "AAA")
@@ -216,8 +217,10 @@ def test_auth09_un_lien_expire_est_refuse(
 ):
     """CA d'AUTH-09 : au-delà de sa courte durée de vie, le lien ne vaut plus rien."""
     jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
-    plus_tard = time.time() + depot_phasage.DUREE_JETON_SECONDES + 1
-    monkeypatch.setattr(depot_phasage.time, "time", lambda: plus_tard)
+    plus_tard = jeton_usage_unique.instant() + timedelta(
+        seconds=depot_phasage.DUREE_JETON_SECONDES + 1
+    )
+    monkeypatch.setattr(jeton_usage_unique, "instant", lambda: plus_tard)
 
     reponse = _deposer(client, jeton)
 
@@ -226,24 +229,55 @@ def test_auth09_un_lien_expire_est_refuse(
     assert db.query(AnalysePhasage).count() == 0
 
 
-def test_auth09_un_lien_ne_vaut_que_pour_son_etude(
-    client, requete_carte, entetes_write, etude, make_etude, hubspot, drive_simule, db: Session
-):
+def test_auth09_le_jeton_fixe_l_etude_la_route_n_en_recoit_aucune(application) -> None:
     """CA d'AUTH-09 : le lien est rattaché à **une** étude — il n'en ouvre aucune autre.
 
-    Vérifié sur le service, là où le contrôle vit : la route en tire l'étude du jeton, donc
-    aucun appel HTTP ne peut présenter un jeton pour une autre étude.
+    Tenu par construction : la route de dépôt ne reçoit que le jeton et le fichier, aucun
+    champ d'étude. Il n'existe donc pas de jeton « présenté pour une autre étude ».
     """
-    autre = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
-    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    schema = application.openapi()["paths"][CHEMIN_DEPOT]["post"]
+    assert not schema.get("parameters")
+    reference = schema["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
+    corps = application.openapi()["components"]["schemas"][reference.rsplit("/", 1)[-1]]
+    assert set(corps["properties"]) == {"jeton", "fichier"}
 
-    from app.core.errors import AppError
 
-    with pytest.raises(AppError) as refus:
-        depot_phasage.consommer_jeton(jeton, etude_id=autre.id)
+def test_auth09_un_jeton_de_forme_inattendue_est_refuse(client, drive_simule) -> None:
+    """Un lien tronqué en le recopiant est refusé sans consulter la base."""
+    reponse = _deposer(client, "trop-court")
 
-    assert refus.value.http_status == 401
-    assert db.query(JetonDepot).one().consomme_at is None
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_illisible"
+
+
+def test_auth09_le_lien_porte_le_jeton_dans_le_fragment(
+    requete_carte, entetes_write, etude
+) -> None:
+    """Audit S2 : un fragment n'est jamais envoyé au serveur — le jeton n'entre dans aucun
+    journal d'accès (nginx, Traefik)."""
+    url = _demander_lien(requete_carte, entetes_write, etude).json()["url"]
+
+    assert "?" not in url
+    assert url.startswith(f"https://docs.test{depot_phasage.CHEMIN_PAGE_DEPOT}#jeton=")
+
+
+def test_pha01_le_corps_du_depot_est_plafonne_a_la_mesure_du_phasage(client) -> None:
+    """Audit S5 : 20 Mo de fichier et la marge du multipart, pas les 25 Mo de l'import."""
+    from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
+    from app.main import MARGE_MULTIPART_OCTETS
+
+    reponse = client.post(
+        CHEMIN_DEPOT,
+        content=b"",
+        headers={
+            "Content-Length": str(TAILLE_MAX_PDF_OCTETS + MARGE_MULTIPART_OCTETS + 1),
+            "Content-Type": "multipart/form-data; boundary=x",
+        },
+    )
+
+    assert reponse.status_code == 413
+    assert erreur(reponse)["details"]["taille_max_octets"] == TAILLE_MAX_PDF_OCTETS
+    assert "20 Mo" in erreur(reponse)["message"]
 
 
 def test_auth09_la_page_de_depot_n_ouvre_aucune_autre_donnee(
@@ -293,7 +327,7 @@ def test_hub07_le_parcours_complet_se_deroule_depuis_la_carte(
     suivi = requete_carte(
         CHEMIN_CARTE_PHASAGE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
-    assert suivi["analyse"]["ecarts"][0]["valeurs"]["etic_docs"] == ["Paul Ferrand"]
+    assert suivi["analyse"]["ecarts"][0]["etic_docs"] == "Paul Ferrand"
 
     # 3. le contact est associé dans HubSpot, puis « revérifier » — sans appel à l'IA.
     hubspot(contacts=(JEANNE, PAUL))

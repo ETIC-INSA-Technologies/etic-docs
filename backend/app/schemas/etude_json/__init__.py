@@ -70,6 +70,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
 from app.schemas.etude_json.v2 import (
+    SCHEMA_VERSION,
     DateISO,
     Dates,
     ElementClient,
@@ -92,8 +93,9 @@ from app.schemas.etude_json.v2 import (
     arrondir_montant,
 )
 
-#: Version utilisée pour **écrire** tout nouveau document (MET-07).
-SCHEMA_VERSION_COURANTE: Final[int] = 2
+#: Version utilisée pour **écrire** tout nouveau document (MET-07) : celle du seul schéma
+#: relisible, déclarée une fois, dans son module.
+SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
 #: Versions **relisibles** — la courante, et elle seule. Les payloads en version 1 ont été
 #: convertis une fois par la migration `0010` (§5.4.3) ; une ligne qui y serait restée est
@@ -131,29 +133,15 @@ def _assainir_erreurs(exc: ValidationError) -> list[dict[str, str]]:
     return details
 
 
-def version_du_payload(payload: Any) -> int:
-    """Version déclarée par le payload, ou la version courante à défaut.
-
-    Un payload sans `schema_version` est traité comme courant : l'éditeur JSON de l'admin
-    peut ainsi soumettre un document neuf sans avoir à connaître le numéro de version, que
-    le serveur réécrit de toute façon.
-    """
-    if isinstance(payload, dict):
-        declaree = payload.get("schema_version")
-        if isinstance(declaree, int) and not isinstance(declaree, bool):
-            return declaree
-    return SCHEMA_VERSION_COURANTE
-
-
-def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV2:
+def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> EtudeJsonV2:
     """Valide un JSON d'étude et retourne le modèle **avec ses champs recalculés**.
 
     C'est LE point de passage obligé de toute écriture (DATA-01 : aucune écriture ne peut
     contourner la validation via l'API) et de toute relecture typée.
 
-    - `version` force le schéma de lecture (relecture d'une ligne dont la colonne
-      `schema_version` fait foi) ; à défaut, la version déclarée par le payload, sinon
-      `SCHEMA_VERSION_COURANTE`.
+    - `version` est le schéma de lecture : la colonne `schema_version` pour relire une ligne,
+      qui fait foi ; `SCHEMA_VERSION_COURANTE` pour écrire, le serveur posant lui-même la
+      version du payload. Le `schema_version` que déclare le payload ne choisit rien.
     - Rejet explicite → `AppError("json_schema_invalid", 422)` (MET-07), détails assainis.
     - Le recalcul des champs calculés (MET-06) est appliqué par le modèle lui-même : ce
       qui sort d'ici est cohérent, quoi qu'ait envoyé l'appelant.
@@ -164,7 +152,7 @@ def valider_payload(payload: Any, *, version: int | None = None) -> EtudeJsonV2:
             type_recu=type(payload).__name__,
         )
 
-    version_cible = version if version is not None else version_du_payload(payload)
+    version_cible = version
     modele = SCHEMAS_PAR_VERSION.get(version_cible)
     if modele is None:
         raise _erreur_schema(
@@ -220,5 +208,4 @@ __all__ = [
     "arrondir_montant",
     "payload_normalise",
     "valider_payload",
-    "version_du_payload",
 ]

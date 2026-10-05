@@ -23,9 +23,9 @@ de la version 1 n'existe plus, et celui de la version 2 disparaîtra au passage 
 migration qui en dépendrait casserait `alembic upgrade head` sur une base neuve. Elle est pure,
 sans accès base, et testée à ce titre (`tests/test_etude_json_migration.py`).
 
-`batch_alter_table` pour le `CHECK` : SQLite, sur lequel tournent les vérifications locales, ne
-sait pas supprimer une contrainte en place ; sur PostgreSQL, le lot se réduit à un
-`DROP CONSTRAINT` puis un `ADD CONSTRAINT`.
+`batch_alter_table` pour le `CHECK` : sans effet propre sur PostgreSQL, seule base où les
+migrations sont jouées (la suite de tests crée son schéma SQLite par `create_all`), le lot s'y
+réduit à un `DROP CONSTRAINT` puis un `ADD CONSTRAINT`.
 """
 
 from __future__ import annotations

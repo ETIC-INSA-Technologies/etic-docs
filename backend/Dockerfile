@@ -77,6 +77,11 @@ ENTRYPOINT ["python", "/srv/eticdocs/docker-entrypoint.py"]
 # d'uvicorn est le seul qui dise quelle route a repondu quoi. `create_app()` le fait passer par le
 # formatter JSON de `app/core/logging.py`, qui en masque les valeurs de query string (`code` et
 # `state` du retour SSO, `userEmail` des appels de la carte) — en local comme dans cette image.
+# Pas de `--workers` : UN SEUL processus, contrainte et non oubli (ARCHITECTURE.md, « un seul
+# worker uvicorn »). Verrous de session, caches, limitation de debit et taches de fond de
+# l'analyse du phasage vivent en memoire ; au demarrage, le lifespan ferme toute analyse
+# `en_cours`, tenue pour orpheline. Un second worker -- ou un deploiement qui demarre le nouveau
+# conteneur avant d'arreter l'ancien (« start-first ») -- ferait echouer les analyses en vol.
 CMD ["uvicorn", "app.main:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--forwarded-allow-ips", "*"]

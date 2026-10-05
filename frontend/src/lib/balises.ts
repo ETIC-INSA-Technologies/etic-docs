@@ -88,20 +88,25 @@ export function decomposerSource(
  * Sans source, aucun choix n'a de sens : les quatre formats sont proposés, le serveur
  * n'ayant rien à vérifier tant que la balise n'est pas configurée.
  *
- * Avec un RANG, le catalogue ne suffit plus : il décrit `phases[].prix_phase` comme une
- * liste, alors que `phases[2].prix_phase` est un montant — et il ne dit pas lequel. Les
- * quatre formats sont donc proposés, et c'est l'enregistrement qui tranche, en nommant la
- * balise fautive. Sans rang, les formats servis font foi.
+ * Avec un RANG, ce sont les formats d'un ÉLÉMENT qui font foi : `phases[].prix_phase` est
+ * une liste, `phases[2].prix_phase` un montant. Le catalogue sert les deux.
  */
 export function formatsAdmis(
   saisie: SaisieBalise,
   catalogue: readonly SourceBalise[] | undefined,
 ): FormatBalise[] {
   const tous = FORMATS_BALISE;
-  if (saisie.chemin.trim() === "" || saisie.rang.trim() !== "") return tous;
+  if (saisie.chemin.trim() === "") return tous;
   const source = sourceDuCatalogue(saisie.chemin, catalogue);
-  if (!source || source.formats_admis.length === 0) return tous;
-  return tous.filter((format) => source.formats_admis.includes(format));
+  if (!source) return tous;
+  const admis = avecRang(saisie, source) ? source.formats_admis_element : source.formats_admis;
+  if (admis.length === 0) return tous;
+  return tous.filter((format) => admis.includes(format));
+}
+
+/** Un rang n'a d'effet que sur une source indexable. */
+function avecRang(saisie: SaisieBalise, source: SourceBalise): boolean {
+  return source.indexable && saisie.rang.trim() !== "";
 }
 
 /** Format à retenir quand la source change : celui de la source, sauf si l'actuel convient
@@ -113,7 +118,9 @@ export function formatApresChangementDeSource(
   const admis = formatsAdmis(saisie, catalogue);
   if (admis.includes(saisie.format)) return saisie.format;
   const source = sourceDuCatalogue(saisie.chemin, catalogue);
-  return source?.format_defaut ?? admis[0] ?? "texte";
+  const parDefaut =
+    source && avecRang(saisie, source) ? source.format_defaut_element : source?.format_defaut;
+  return parDefaut ?? admis[0] ?? "texte";
 }
 
 /**

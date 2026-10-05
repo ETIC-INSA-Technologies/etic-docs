@@ -134,10 +134,10 @@ export type AnalysePhasage = S["AnalyseOut"];
  *  côté (`etat_libelle`), rédigé par le serveur. */
 export type EtatAnalyse = AnalysePhasage["etat"];
 /** Champ que le document ne dit pas : `champ` est un chemin pointé dans le résultat
- *  (`phases[0].date_debut`), traduit en langage métier par `lib/phasage.ts`. */
+ *  (`phases[0].date_debut`), `champ_libelle` sa traduction rédigée par le serveur. */
 export type ManquePhasage = S["ManqueOut"];
-/** Écart avec la transaction : code, libellé rédigé par le serveur, et les deux
- *  valeurs comparées (`valeurs.etic_docs`, `valeurs.hubspot`). */
+/** Écart avec la transaction : code, libellé et les deux valeurs comparées
+ *  (`etic_docs`, `hubspot`), rédigés par le serveur. */
 export type EcartPhasage = S["EcartOut"];
 /** Contexte complémentaire déjà pris en compte, tel qu'il a été écrit. */
 export type ContextePhasage = S["ContexteOut"];

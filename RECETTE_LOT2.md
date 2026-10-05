@@ -20,7 +20,7 @@ ou 2, et pas toujours avec un message qui désigne la bonne cause.
 | 0.1 | Activer l'**API Google Docs** et l'**API Google Slides** | Console Google Cloud, projet du compte de service, « API et services activés » | Ce n'est **pas** une affaire de scope : sans activation, l'appel répond `403 accessNotConfigured` alors que les droits sont corrects. ETIC Docs le remonte en « Google Drive indisponible » — un message qui envoie chercher au mauvais endroit. L'API Drive, déjà active pour le Lot 1, ne suffit pas |
 | 0.2 | Vérifier que le compte de service est **« Gestionnaire de contenu »** du Drive partagé | Partage du Drive partagé | Copier, modifier et mettre à la corbeille lui suffisent. **Ne pas** le passer « Gestionnaire » : ce rôle n'est exigé que par `files.delete`, qu'ETIC Docs n'appelle jamais (GEN-06 met à la corbeille, donc reste récupérable) |
 | 0.3 | Déposer au moins un **template** dans `Templates` du Drive partagé | Drive partagé, sous le dossier racine | Un Google Doc ou un Google Slides : le rattachement refuse tout autre type de fichier. Pour l'étape 7, prévoir en plus un type de document dont le référentiel déclare une balise **sans source** — la faute est dans le référentiel, pas dans le fichier |
-| 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | Les 1338 tests tournent sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
+| 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | La suite de tests tourne sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
 | 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**, avec un contact intervenant à associer en cours de route | Portail HubSpot 8632125 | L'étape 2 exige un phasage qui cite un intervenant **non encore associé** ; l'étape 3 l'associe |
 | 0.6 | Préparer un **PDF de phasage technique réel** citant plusieurs phases, leurs livrables et des intervenants nommés | — | C'est le seul moyen d'éprouver la règle de rapprochement des noms sur autre chose qu'un jeu de test |
 
@@ -112,9 +112,11 @@ alors qu'**aucune de ces données n'entre en base** (vérifié à l'étape 10).
 **À noter au passage** — deux façons d'écrire une balise de travers, toutes deux traitées :
 une balise **espacée** (`{{ numero_etude }}`) est remplacée comme la forme serrée ; une balise
 **coupée en deux** par un changement de mise en forme (une moitié en gras) ne peut pas être
-remplacée, et la génération est alors **refusée** en la nommant, la copie partant à la corbeille.
-Aucun document ne sort avec un `{{…}}` en clair. Si ce refus tombe, la correction est dans le
-template : réécrire la balise d'un seul trait.
+remplacée, et la génération est alors **refusée** en la nommant, la copie partant à la corbeille
+— que la balise soit écrite serrée (`{{numero_etude}}`) ou espacée. Si ce refus tombe, la
+correction est dans le template : réécrire la balise d'un seul trait. Seule limite : une balise
+coupée à un endroit **et** intacte à un autre du même document n'est pas détectée (Google
+remplace l'occurrence intacte) — relire le document produit si le template répète ses balises.
 
 **Constaté** —
 
@@ -130,14 +132,16 @@ moitié du parcours — un échec **après** la copie (remplissage, référencem
 à la corbeille et annule la transaction.
 
 Deux fautes symétriques, à ne pas confondre : une balise **sans source** refuse le document (ici) ;
-une balise **avec source mais absente du template** ne refuse rien et se journalise (étape 6).
+une balise **avec source mais absente du template** ne refuse rien **si sa donnée est
+présente**, et se journalise (étape 6) — une balise déclarée est résolue même absente du
+template, donc refuse le document si sa donnée manque.
 
 **Constaté** —
 
 ### 8. Régénération d'un document signé — DATA-03, GEN-06
 
-**Faire** — Dans l'admin, passer la CE au statut `signé`. Depuis la carte, demander sa
-régénération, lire la confirmation, confirmer.
+**Faire** — Dans l'admin, passer la CE au statut `envoyé`, puis `signé` (le passage direct est
+refusé). Depuis la carte, demander sa régénération, lire la confirmation, confirmer.
 
 **Attendu** — La confirmation **suggère un avenant** plutôt qu'une régénération. Après
 confirmation, la CE signée est **conservée** (elle n'est ni écrasée ni mise à la corbeille) et une

@@ -193,7 +193,8 @@ DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
     ("2603", "CC", "signe", "importe", None, False),
     ("26031", "BC", "signe", "genere", None, True),
     ("26031", "RM", "signe", "genere", "C-DEMO-15", True),
-    ("26031", "FA", "envoye", "genere", None, True),
+    # Une facture n'est jamais générée (§3.3) : elle est déposée par la trésorerie.
+    ("26031", "FA", "envoye", "importe", None, False),
     ("2519", "CE", "signe", "importe", None, False),
     ("2519", "RM", "signe", "importe", "C-DEMO-17", False),
     ("2519", "FA", "signe", "importe", None, False),
@@ -281,7 +282,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
     )
     from app.models.base import Base
-    from app.services import audit
+    from app.services import audit, generation
     from seeds.seed import executer_seed
 
     Base.metadata.drop_all(engine)
@@ -341,13 +342,19 @@ def peupler(base: Path) -> dict[str, int]:
                 )
 
         for rang, (numero, code, statut, origine, contact, pdf) in enumerate(DOCUMENTS, 1):
-            suffixe = f"-{contact.lower()}" if contact else ""
-            extension = "docx" if origine == "genere" else "pdf"
+            # Un document généré porte le nom que lui donne la génération — sans extension, un
+            # Google Docs n'en a pas, ni donnée personnelle (`generation.nom_fichier_genere`) ;
+            # un document importé garde celui du fichier déposé.
+            if origine == "genere":
+                nom_fichier = generation.nom_fichier_genere(etudes[numero], types[code])
+            else:
+                suffixe = f"-{contact.lower()}" if contact else ""
+                nom_fichier = f"{numero} - {code}{suffixe}.pdf"
             document = Document(
                 etude_id=etudes[numero].id,
                 type_document_id=types[code].id,
                 drive_file_id=f"demo-drive-{rang:03d}",
-                nom_fichier=f"{numero} - {code}{suffixe}.{extension}",
+                nom_fichier=nom_fichier,
                 statut=statut,
                 origine=origine,
                 hubspot_contact_id=contact,

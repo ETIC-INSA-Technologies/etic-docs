@@ -16,7 +16,8 @@ Deux natures d'incohérence en sortent (§5.1.1) :
   que la donnée cesse de diverger — typiquement à la resynchronisation suivante, qui réécrit
   ces blocs ;
 - `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
-  (§5.6) : intervenant non associé à la transaction, total de JEH, prix total.
+  (§5.6) : intervenant non associé à la transaction, total de JEH, répartition des JEH d'une
+  phase entre ses intervenants, prix total.
 
 Le module est **pur** : aucun accès base, aucune écriture. Les pourcentages de frais par
 défaut des Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
@@ -35,6 +36,7 @@ from app.core.constants import (
     CHAMPS_JSON_HUBSPOT,
     CONTROLE_INTERVENANT_NON_ASSOCIE,
     CONTROLE_PRIX_TOTAL,
+    CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
@@ -44,6 +46,7 @@ from app.models import Etude
 from app.schemas.etude_json import DateISO, arrondir_montant
 from app.services import roles_hubspot
 from app.services.incoherences import Constat
+from app.services.redaction_incoherences import SANS_OBJET, phrase_repartition
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +455,12 @@ def controles_phasage_en_echec(
     """Contrôles de cohérence du phasage en échec (§5.6), sur les blocs **appliqués ou à
     appliquer** au JSON, avec la valeur de chaque côté (`etic_docs`, `hubspot`).
 
+    La **répartition des JEH d'une phase** (2026-10-04) ne compare rien à HubSpot : elle oppose
+    le JSON à lui-même, pour que la CE (JEH des phases) et les RM (JEH par intervenant) ne se
+    contredisent pas. Elle vit pourtant ici, et non dans le schéma : une analyse qui la viole
+    doit passer `en_attente` avec l'écart nommé (PHA-04), et une édition qui la viole doit rester
+    enregistrable, avec son incohérence (MET-17) — un refus du schéma ferait l'inverse.
+
     **Sans phase, aucun contrôle** : une étude qui n'a pas encore reçu d'analyse de phasage n'a
     ni intervenant de phase, ni total de JEH, ni prix — la confronter à la transaction
     signalerait une incohérence à chaque étude neuve. De même, chaque contrôle est sauté quand
@@ -490,6 +499,10 @@ def controles_phasage_en_echec(
             "hubspot": None,
         }
 
+    repartition = _repartitions_en_echec(phases)
+    if repartition:
+        echecs[CONTROLE_REPARTITION_JEH_PHASE] = repartition
+
     totaux = payload.get("totaux") or {}
     nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
     if nb_jeh_vendus is not None and totaux.get("nb_jeh_total") != nb_jeh_vendus:
@@ -509,6 +522,54 @@ def controles_phasage_en_echec(
     return echecs
 
 
+def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
+    """Phases dont les intervenants ne se répartissent pas exactement les JEH (§5.6).
+
+    Deux fautes, un seul contrôle : une somme des JEH des intervenants différente des JEH de la
+    phase, ou un même intervenant cité deux fois — la CE vendrait alors un nombre de JEH et les
+    RM en annonceraient un autre. Une phase **sans intervenant** n'est pas contrôlée : la liste
+    reste vide tant qu'aucune analyse n'a été appliquée (schéma v2), et une phase posée à la
+    main ne dit pas encore qui fait quoi.
+
+    Les valeurs suivent la forme commune des écarts (`etic_docs`, `hubspot`), rédigée pour
+    l'affichage par `redaction_incoherences.rediger_ecart` : une phrase par phase côté ETIC
+    Docs, rien côté HubSpot, qui ne porte pas la répartition. `phases` garde le détail chiffré
+    pour la rédaction de l'incohérence (`services/redaction_incoherences.py`).
+    """
+    fautives: list[dict[str, Any]] = []
+    for index, phase in enumerate(phases):
+        if not isinstance(phase, dict):
+            continue
+        intervenants = [i for i in phase.get("intervenants") or [] if isinstance(i, dict)]
+        if not intervenants:
+            continue
+        identifiants = [str(i.get("hubspot_contact_id")) for i in intervenants]
+        doublons = sorted({ident for ident in identifiants if identifiants.count(ident) > 1})
+        repartis = sum(
+            i["nb_jeh"]
+            for i in intervenants
+            if isinstance(i.get("nb_jeh"), (int, float)) and not isinstance(i["nb_jeh"], bool)
+        )
+        nb_jeh = phase.get("nb_jeh")
+        if repartis == nb_jeh and not doublons:
+            continue
+        fautives.append(
+            {
+                "numero": phase.get("numero") or index + 1,
+                "nb_jeh": nb_jeh,
+                "nb_jeh_repartis": repartis,
+                "doublons": doublons,
+            }
+        )
+    if not fautives:
+        return None
+    return {
+        "etic_docs": [phrase_repartition(phase) for phase in fautives],
+        "hubspot": SANS_OBJET,
+        "phases": fautives,
+    }
+
+
 def constats(
     payload: Mapping[str, Any],
     *,
@@ -519,10 +580,10 @@ def constats(
 ) -> list[Constat]:
     """Incohérences que porte (ou que porterait) ce JSON d'étude — MET-17.
 
-    Sert deux appelants au mot près : la **simulation**, qui les annonce avant confirmation, et
-    l'**écriture**, qui les consigne. Même entrée, même sortie : ce qui est annoncé est ce qui
-    est ouvert, et une resynchronisation qui rétablit les blocs HubSpot rend la liste vide, donc
-    lève les épisodes ouverts.
+    Sert deux appelants au mot près : la **simulation**, qui n'en annonce que ce que la
+    modification ajoute (`constats_crees`), et l'**écriture**, qui les consigne tous. Même
+    entrée, même sortie : une resynchronisation qui rétablit les blocs HubSpot rend la liste
+    vide, donc lève les épisodes ouverts.
     """
     reference = blocs_hubspot(
         proprietes, contacts, payload=payload, pourcentages_defauts=pourcentages_defauts
@@ -560,6 +621,51 @@ NATURES_JSON: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
 )
+
+#: Clé des détails d'un constat qui énumère ses écarts : champs divergents, contrôles en échec.
+_CLES_ECARTS: Final[dict[str, str]] = {
+    INCOHERENCE_JSON_DIVERGENT: "champs",
+    INCOHERENCE_PHASAGE_INCOHERENT: "controles",
+}
+
+
+def constats_crees(avant: Sequence[Constat], apres: Sequence[Constat]) -> list[Constat]:
+    """Ce que `apres` constate de plus qu'`avant` : les incohérences qu'une édition **créerait**
+    (MET-17), et non celles que le JSON portait déjà.
+
+    La simulation confronte à la même transaction le payload enregistré et le payload édité.
+    Un écart déjà présent — un montant changé dans HubSpot depuis la dernière synchronisation,
+    un pourcentage de frais par défaut modifié dans les Paramètres — n'est pas le fait de la
+    modification : l'annoncer comme tel en ferait porter la responsabilité à l'administrateur.
+
+    Le rapprochement se fait **par champ ou par contrôle**, pas par valeur : une valeur
+    divergente remplacée par une autre valeur divergente ne crée rien. Un constat dont il ne
+    reste aucun écart disparaît ; les autres ne gardent que les écarts nouveaux, et leurs
+    valeurs.
+    """
+    deja = {
+        constat.nature: set(constat.details.get(_CLES_ECARTS[constat.nature]) or ())
+        for constat in avant
+    }
+    crees: list[Constat] = []
+    for constat in apres:
+        cle = _CLES_ECARTS[constat.nature]
+        nouveaux = [
+            ecart
+            for ecart in constat.details.get(cle) or ()
+            if ecart not in deja.get(constat.nature, set())
+        ]
+        if not nouveaux:
+            continue
+        valeurs = constat.details.get("valeurs") or {}
+        details = {
+            **constat.details,
+            cle: nouveaux,
+            "valeurs": {ecart: valeurs[ecart] for ecart in nouveaux if ecart in valeurs},
+        }
+        crees.append(Constat(nature=constat.nature, etude_id=constat.etude_id, details=details))
+    return crees
+
 
 #: Garde-fou : les chemins comparés sont exactement ceux déclarés au domaine (`core/constants`),
 #: qui portent leurs libellés (`core/libelles.py`). Un champ ajouté au bloc `transaction` sans

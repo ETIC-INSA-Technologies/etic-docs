@@ -1,10 +1,11 @@
 """Synchronisation à l'action — MET-10 (cahier §5.4.4).
 
 **Avant toute action ETIC Docs qui lit ou écrit le JSON d'étude** — génération d'un document
-(GEN-03), lancement, revérification ou application d'une analyse de phasage (§5.6), confirmation
-de la rétribution (GEN-08) —, le JSON est resynchronisé avec HubSpot. Si HubSpot est
-indisponible, ou si l'étude est incohérente avec sa transaction (§5.1.1), **l'action est
-refusée** : rien n'est écrit, et l'erreur dit quoi corriger.
+(GEN-03), dépôt, revérification, complément ou application d'une analyse de phasage (§5.6),
+confirmation de la rétribution (GEN-08), import d'un document —, le JSON est resynchronisé avec
+HubSpot. Si HubSpot est indisponible, ou si l'étude est incohérente avec sa transaction
+(§5.1.1), **l'action est refusée** : rien n'est écrit, et l'erreur dit quoi corriger — sauf
+l'exception du phasage, plus bas.
 
 *Justification* : ces actions produisent des documents contractuels. Un devis imprimé depuis un
 JSON périmé, ou depuis une étude dont la transaction dit autre chose, est une erreur qui sort du
@@ -17,6 +18,20 @@ Deux refus, deux natures :
   (`etudes_json.resynchroniser`) ; un CRM indisponible sort en `502` (NFR-06) ;
 - une incohérence qui **survit** à la resynchronisation — en pratique un phasage incohérent avec
   la transaction (§5.6), que la resynchronisation ne réécrit pas — fait refuser l'action ici.
+
+**Exception : le phasage face à sa propre incohérence** (MET-10, 2026-10-04). Une incohérence
+`phasage_incoherent` **seule** ne refuse pas les actions de phasage (`ACTION_PHASAGE` : dépôt,
+revérification, complément, application). Elle s'ouvre dès que HubSpot change sous un phasage
+appliqué — un avenant qui modifie le nombre de JEH, un intervenant remplacé —, et c'est en
+reprenant le phasage qu'on la corrige. La refuser enfermerait l'étude : plus de dépôt, plus
+d'application, et seule une réécriture des phases à la main dans l'éditeur JSON en sortirait.
+Le risque que couvre la règle générale n'existe pas ici : une analyse est recontrôlée contre
+HubSpot avant toute écriture (PHA-04), et l'application d'une analyse cohérente lève
+l'incohérence. Le dépôt d'un phasage passe par l'import d'un document (`documents.importer`),
+qui se resynchronise au nom du phasage pour le seul type phasage technique. La génération, la
+rétribution et l'import de tout autre document restent refusés : ils produiraient ou
+classeraient un document sur un phasage faux. Toute autre nature ouverte refuse tout, phasage
+compris — elle dit que l'étude elle-même ne désigne plus la bonne transaction.
 
 **L'import d'un document passe ici comme les autres** (§5.1.1, 2026-09-24). Il en était
 dispensé — l'import était maintenu, la resynchronisation sautée — au motif que le dossier Drive
@@ -36,6 +51,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles
+from app.core.constants import INCOHERENCE_PHASAGE_INCOHERENT
 from app.core.errors import AppError, conflict
 from app.integrations.hubspot import HubSpotClient
 from app.models import EtudeJson
@@ -57,6 +73,13 @@ ACTION_PHASAGE: Final[str] = "analyse_phasage"
 ACTION_RETRIBUTION: Final[str] = "confirmation_retribution"
 ACTION_IMPORT: Final[str] = "import_document"
 ACTION_FRAIS: Final[str] = "frais_etude"
+
+#: Exception de MET-10 (2026-10-04) : natures d'incohérence qui, **ouvertes seules**, ne refusent
+#: pas l'action. Le phasage tolère sa propre incohérence, puisque c'est en le reprenant qu'on la
+#: corrige ; une nature hors de cet ensemble, ouverte en même temps, refuse l'action quand même.
+NATURES_TOLEREES: Final[dict[str, frozenset[str]]] = {
+    ACTION_PHASAGE: frozenset({INCOHERENCE_PHASAGE_INCOHERENT}),
+}
 
 
 def _refus_incoherent(numero: str, natures: list[str]) -> AppError:
@@ -92,6 +115,15 @@ def _refuser_si_incoherente(
     natures = _natures_ouvertes(db, hubspot_deal_id)
     if not natures:
         return
+    tolerees = NATURES_TOLEREES.get(action, frozenset())
+    if set(natures) <= tolerees:
+        # Exception de MET-10 : l'action est celle qui corrige l'incohérence (docstring du
+        # module). Rien à valider en avance : l'action continue dans la même transaction.
+        logger.info(
+            "action admise malgré une incohérence qu'elle peut corriger",
+            extra={"etude_id": etude_id, "action": action, "natures": natures},
+        )
+        return
     db.commit()
     logger.warning(
         "action refusée : étude incohérente avec sa transaction",
@@ -118,7 +150,7 @@ async def resynchroniser_avant(
     - `409 study_number_mismatch` / `409 contract_type_mismatch` / `404 not_found` — la
       transaction a été renommée, son type contredit l'étude, ou elle a disparu (§5.1.1) ;
     - `409 conflict` (`details.raison = "etude_incoherente"`) — une incohérence survit à la
-      resynchronisation.
+      resynchronisation, hors de celles que l'action tolère (`NATURES_TOLEREES`).
 
     `action` nomme l'action refusée dans les journaux (`ACTION_*`).
     """

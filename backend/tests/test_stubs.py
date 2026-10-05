@@ -66,7 +66,7 @@ def test_chaque_stub_porte_son_marqueur_et_son_exigence() -> None:
 
 def test_le_marqueur_exige_un_identifiant_d_exigence() -> None:
     """La règle est vérifiée même sans stub : un renvoi à une section seule ne suffit pas."""
-    assert MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 2 — ADM-02, §8.2) : statut obligatoire.")
+    assert MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 3 — INT-06, §7.4) : envoi en signature.")
     assert not MARQUEUR_AVEC_EXIGENCE.search("# TODO(Lot 3 — §7.4) : formulaire trésorerie.")
 
 

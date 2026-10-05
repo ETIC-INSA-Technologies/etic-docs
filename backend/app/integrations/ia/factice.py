@@ -20,19 +20,22 @@ Ce qu'il reproduit fidèlement du fournisseur réel, parce que la machine à ét
 
 - les mêmes refus de demande mal formée (`DemandeAnalyse`, `DocumentAAnalyser`) ;
 - la **revalidation du résultat contre le schéma demandé** — un résultat programmé hors
-  schéma sort en `IntegrationError(code="reponse_invalide")`, comme chez Claude ;
+  schéma sort en `ReponseRejeteeError(code="reponse_invalide")`, consommation comprise, comme
+  chez Claude ;
 - une consommation de jetons et un nom de modèle à journaliser (PHA-07).
 """
 
 from __future__ import annotations
 
+import inspect
 from collections import deque
+from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from pydantic import ValidationError
 
 from app.integrations.base import IntegrationError
-from app.integrations.ia.base import DemandeAnalyse, ResultatAnalyse
+from app.integrations.ia.base import DemandeAnalyse, ReponseRejeteeError, ResultatAnalyse
 from app.schemas.extraction_phasage import ResultatExtraction
 
 NOM_FOURNISSEUR: Final[str] = "factice"
@@ -57,6 +60,7 @@ class FournisseurIAFactice:
     def __init__(self) -> None:
         self._reponses: deque[ResultatExtraction | IntegrationError] = deque()
         self._appels: list[DemandeAnalyse[Any]] = []
+        self._pendant: deque[Callable[[], Awaitable[None] | None]] = deque()
 
     # ------------------------------------------------------------------ contrat
 
@@ -64,6 +68,10 @@ class FournisseurIAFactice:
         self, demande: DemandeAnalyse[ResultatT]
     ) -> ResultatAnalyse[ResultatT]:
         self._appels.append(demande)
+        if self._pendant:
+            effet = self._pendant.popleft()()
+            if inspect.isawaitable(effet):
+                await effet
         if not self._reponses:
             raise IntegrationError(
                 NOM_FOURNISSEUR,
@@ -80,10 +88,12 @@ class FournisseurIAFactice:
             # l'objet programmé : c'est ce que fait le fournisseur réel de la réponse reçue.
             resultat = demande.schema.model_validate(reponse.model_dump())
         except ValidationError as exc:
-            raise IntegrationError(
+            raise ReponseRejeteeError(
                 NOM_FOURNISSEUR,
                 "reponse_invalide",
                 f"Réponse non conforme au schéma attendu ({exc.error_count()} écart(s)).",
+                modele=MODELE_FACTICE,
+                consommation_entree=_consommation_entree(demande),
             ) from exc
 
         return ResultatAnalyse(
@@ -105,12 +115,37 @@ class FournisseurIAFactice:
         """Programme une défaillance — ce qui mène l'analyse à `echouee`, relançable (PHA-03)."""
         self._reponses.append(IntegrationError(NOM_FOURNISSEUR, code, message))
 
+    def programmer_rejet(
+        self, *, code: str = "reponse_tronquee", consommation_entree: int, consommation_sortie: int
+    ) -> None:
+        """Programme une réponse **facturée** puis rejetée — tronquée, refusée (PHA-07)."""
+        self._reponses.append(
+            ReponseRejeteeError(
+                NOM_FOURNISSEUR,
+                code,
+                f"Réponse rejetée ({code}).",
+                modele=MODELE_FACTICE,
+                consommation_entree=consommation_entree,
+                consommation_sortie=consommation_sortie,
+            )
+        )
+
+    def pendant_l_appel(self, effet: Callable[[], Awaitable[None] | None]) -> None:
+        """Programme un effet exécuté **pendant** le prochain appel, avant sa réponse.
+
+        C'est ce qui rend observable une action concurrente d'un appel en vol — un abandon,
+        une reprise de zéro (PHA-03, PHA-05) : sous le client de test, la tâche de fond
+        s'exécute d'une traite, et rien ne peut sinon s'intercaler entre l'envoi de la demande
+        et le retour du résultat.
+        """
+        self._pendant.append(effet)
+
     @property
     def appels(self) -> tuple[DemandeAnalyse[Any], ...]:
         """Les demandes reçues, dans l'ordre.
 
         C'est par là qu'un test vérifie **ce qui serait parti chez un fournisseur** : le
-        document, le contexte et le résultat précédent, et rien d'autre (NFR-05).
+        document, les contextes et le résultat précédent, et rien d'autre (NFR-05).
         """
         return tuple(self._appels)
 
@@ -118,6 +153,7 @@ class FournisseurIAFactice:
         """Vide la file et l'historique entre deux tests (`ARCHITECTURE.md` §11)."""
         self._reponses.clear()
         self._appels.clear()
+        self._pendant.clear()
 
 
 def _consommation_entree(demande: DemandeAnalyse[Any]) -> int:
@@ -126,9 +162,9 @@ def _consommation_entree(demande: DemandeAnalyse[Any]) -> int:
     Un nombre plausible et reproductible, pour que la ligne de journal de PHA-07 soit
     exerçable sans réseau — jamais une estimation de coût réel.
     """
-    contexte = demande.contexte_complementaire or ""
+    contextes = sum(len(contexte) for contexte in demande.contextes)
     precedent = demande.resultat_precedent.model_dump_json() if demande.resultat_precedent else ""
-    soumis = len(demande.document.contenu) + len(contexte) + len(precedent)
+    soumis = len(demande.document.contenu) + contextes + len(precedent)
     # Toujours strictement positif : un appel qui n'aurait rien consommé n'existe pas, et la
     # ligne de journal de PHA-07 doit rester exerçable même sur un PDF minuscule.
     return 1 + soumis // 4

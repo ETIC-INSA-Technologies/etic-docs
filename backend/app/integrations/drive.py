@@ -534,6 +534,12 @@ class DriveClient(ClientGoogle):
         (INT-04). Un échec après cette copie laisserait un fichier orphelin dans le dossier de
         l'étude : c'est à l'appelant de le mettre à la corbeille (`supprimer`) — NFR-06 l'exige,
         et cette compensation est précisément ce pour quoi `supprimer` existe.
+
+        **Aucun rejeu** (`num_retries=0`), contrairement aux autres appels : `files.copy` n'est
+        pas idempotent. Un `503` rendu après une copie réussie côté Google ferait produire une
+        seconde copie au rejeu, et la première resterait orpheline dans le dossier de l'étude,
+        hors de portée de la compensation, qui ne connaît que la dernière. Une copie en échec
+        fait échouer la génération (`502`), que l'utilisateur relance.
         """
         _, http_error = _charger_google()
         corps: dict[str, Any] = {"name": nom, "parents": [dossier_id]}
@@ -548,7 +554,7 @@ class DriveClient(ClientGoogle):
                     fields=_CHAMPS_FICHIER,
                     supportsAllDrives=True,
                 )
-                .execute(num_retries=self._max_retries)
+                .execute(num_retries=0)
             )
 
         brut = await self._appeler(_copier, http_error, "copier un fichier")
@@ -570,11 +576,12 @@ class DriveClient(ClientGoogle):
         seul endroit qui s'en souvienne est le Drive lui-même.
 
         `nom` est rendu tel quel : c'est l'appelant qui décide du nom du PDF, extension comprise
-        (§5.3). `ValueError` si le document n'est plus dans le Drive partagé — l'appelant traduit
-        ce refus en erreur métier.
+        (§5.3). `ValueError` si le document n'est plus dans le Drive partagé **ou s'il est à la
+        corbeille** — un membre l'a jeté à la main, et y déposer un PDF à côté le ferait vivre
+        dans un dossier que personne ne regarde. L'appelant traduit ce refus en erreur métier.
         """
         source = await self.fichier(file_id)
-        if source is None or not source.parents:
+        if source is None or source.corbeille or not source.parents:
             raise ValueError(f"Document introuvable dans le Drive partagé : {file_id!r}")
         dossier_id = source.parents[0]
 

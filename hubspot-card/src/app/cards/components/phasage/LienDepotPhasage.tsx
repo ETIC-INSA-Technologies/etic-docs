@@ -31,17 +31,14 @@ export function LienDepotPhasage({
     <Alert title="Déposer le phasage technique" variant="info">
       <Flex direction="column" gap="extra-small">
         <Text>
-          Le dépôt se fait sur une page d’ETIC Docs, qui s’ouvre dans un nouvel
-          onglet : un phasage est trop volumineux pour passer par la carte.
-          Revenez ensuite ici.
+          Le dépôt se fait dans un nouvel onglet. Revenez ici ensuite.
         </Text>
         <Link href={{ url: lien.url, external: true }}>
           Ouvrir la page de dépôt
         </Link>
         <Text variant="microcopy">
-          Lien personnel, valable une seule fois et jusqu’à{' '}
-          {formaterHorodatage(lien.expire_le)}. Passé ce délai, ou une fois
-          utilisé, redemandez-en un depuis cette carte.
+          Lien personnel, valable une seule fois jusqu’à{' '}
+          {formaterHorodatage(lien.expire_le)}.
         </Text>
         <Button variant="primary" size="sm" onClick={onRetour}>
           J’ai déposé le phasage

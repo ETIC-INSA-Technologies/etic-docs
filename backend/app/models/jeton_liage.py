@@ -25,14 +25,14 @@ class JetonLiage(CreatedAtMixin, Base):
 
     **Minimisation (NFR-05)** : l'e-mail HubSpot n'est gardé que pour l'afficher sur la page de
     confirmation, et disparaît avec la ligne — quelques minutes au plus. Il ne voyage ni dans
-    le lien, ni dans le cookie : le lien ne porte que le nonce, le cookie que `id`.
+    le lien, ni dans le cookie : le lien ne porte que le jeton, le cookie que `id`.
     """
 
     __tablename__ = "jetons_liage"
 
     id: Mapped[int] = bigint_pk()
 
-    #: SHA-256 (hex) du nonce scellé dans le lien — jamais le nonce lui-même : une lecture de
+    #: SHA-256 (hex) du jeton porté par le lien — jamais le jeton lui-même : une lecture de
     #: la table ne donne aucun lien utilisable.
     nonce_hash: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
 
@@ -53,5 +53,5 @@ class JetonLiage(CreatedAtMixin, Base):
     consomme_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
-        # Ni nonce, ni e-mail : un `repr` finit toujours dans une trace.
+        # Ni jeton, ni e-mail : un `repr` finit toujours dans une trace.
         return f"<JetonLiage id={self.id!r} expire_at={self.expire_at!r}>"

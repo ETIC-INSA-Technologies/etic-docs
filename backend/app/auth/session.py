@@ -42,7 +42,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from app.core.chiffrement import Chiffreur, secret_chiffrement
+from app.core.chiffrement import Chiffreur
+from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError, unauthenticated
@@ -97,24 +98,30 @@ DUREE_SESSION_SECONDES: Final = 12 * 60 * 60
 #: évite qu'un jeton expire entre l'introspection et la fin de la requête.
 MARGE_RAFRAICHISSEMENT: Final = timedelta(minutes=5)
 
-#: Contexte HKDF de la clé de chiffrement des jetons : dérivée de `SESSION_SECRET` mais
-#: distincte de la clé de signature du cookie. Changer `SESSION_SECRET` invalide les deux.
+#: Contexte HKDF de la clé de chiffrement des jetons, dérivée de `ENCRYPTION_KEY`
+#: (`core/chiffrement.py`) — jamais de `SESSION_SECRET`, qui ne fait que signer le cookie.
 #: **Figés** avec le préfixe : les sessions déjà en base se relisent à ces deux valeurs près.
 _CONTEXTE_CHIFFREMENT: Final = b"eticdocs/sessions_admin/jetons/v1"
 _PREFIXE_CHIFFRE: Final = "v1."
 
-#: Chiffrement des jetons (`core/chiffrement.py`) — la primitive est partagée avec les
-#: secrets d'intégration des paramètres (NFR-02), le contexte HKDF ne l'est pas.
+#: Chiffrement des jetons (AES-256-GCM, `core/chiffrement.py`) — la primitive est partagée
+#: avec les secrets d'intégration des paramètres (NFR-02), le contexte HKDF ne l'est pas.
+#: `lie_a` est l'empreinte de la clé de session : un chiffré recopié dans la ligne d'une autre
+#: session ne se déchiffre pas.
 _CHIFFREUR: Final = Chiffreur(contexte=_CONTEXTE_CHIFFREMENT, prefixe=_PREFIXE_CHIFFRE)
+
+#: Repli **par processus** quand `SESSION_SECRET` est vide — `AUTH_MODE=mock` en dev et export
+#: OpenAPI seulement : `check_startup_configuration` interdit de servir du trafic réel sans lui.
+_SECRET_DE_REPLI: Final[str] = secrets.token_urlsafe(32)
 
 
 def secret_session() -> str:
-    """Secret de signature du cookie, celui-là même dont dérivent les clés de chiffrement.
+    """Secret de signature du cookie de session — son seul usage.
 
     Vide, il est remplacé par un secret **aléatoire par processus** plutôt que par une chaîne
     vide : les sessions ne survivent pas à un redémarrage, mais elles ne sont pas forgeables.
     """
-    return secret_chiffrement()
+    return get_settings().SESSION_SECRET or _SECRET_DE_REPLI
 
 
 # --------------------------------------------------------------------------------------
@@ -219,8 +226,8 @@ def ouvrir_session(request: Request, jeton: JetonSSO) -> None:
     ligne = SessionAdmin(
         cle_hash=cle_hash,
         membre_id=jeton.member.id,
-        jeton_acces_chiffre=_chiffrer(jeton.access_token, lie_a=cle_hash),
-        jeton_rafraichissement_chiffre=_chiffrer(jeton.refresh_token, lie_a=cle_hash),
+        jeton_acces_chiffre=_CHIFFREUR.chiffrer(jeton.access_token, lie_a=cle_hash),
+        jeton_rafraichissement_chiffre=_CHIFFREUR.chiffrer(jeton.refresh_token, lie_a=cle_hash),
         acces_expire_at=instant + timedelta(seconds=jeton.expires_in),
         expire_at=instant
         + timedelta(seconds=min(DUREE_SESSION_SECONDES, jeton.refresh_expires_in)),
@@ -407,10 +414,12 @@ def _session_de(db: Session, cle_hash: str) -> SessionOuverte | None:
     ligne = db.scalar(select(SessionAdmin).where(SessionAdmin.cle_hash == cle_hash))
     if ligne is None:
         return None
-    jeton_acces = _dechiffrer(ligne.jeton_acces_chiffre, lie_a=cle_hash)
-    jeton_rafraichissement = _dechiffrer(ligne.jeton_rafraichissement_chiffre, lie_a=cle_hash)
+    jeton_acces = _CHIFFREUR.dechiffrer(ligne.jeton_acces_chiffre, lie_a=cle_hash)
+    jeton_rafraichissement = _CHIFFREUR.dechiffrer(
+        ligne.jeton_rafraichissement_chiffre, lie_a=cle_hash
+    )
     if jeton_acces is None or jeton_rafraichissement is None:
-        # Illisible : `SESSION_SECRET` a changé, ou la ligne a été altérée. Rien à en tirer.
+        # Illisible : `ENCRYPTION_KEY` a changé, ou la ligne a été altérée. Rien à en tirer.
         logger.warning("session serveur indéchiffrable, supprimée")
         supprimer_session(cle_hash)
         return None
@@ -437,8 +446,8 @@ def enregistrer_rafraichissement(session: SessionOuverte, jeton: JetonSSO) -> Se
                 raison="session_absente",
                 action="relancer_authorize",
             )
-        ligne.jeton_acces_chiffre = _chiffrer(jeton.access_token, lie_a=session.cle_hash)
-        ligne.jeton_rafraichissement_chiffre = _chiffrer(
+        ligne.jeton_acces_chiffre = _CHIFFREUR.chiffrer(jeton.access_token, lie_a=session.cle_hash)
+        ligne.jeton_rafraichissement_chiffre = _CHIFFREUR.chiffrer(
             jeton.refresh_token, lie_a=session.cle_hash
         )
         ligne.acces_expire_at = acces_expire_at
@@ -485,18 +494,3 @@ async def fermer_session(
 def purger_session(request: Request) -> None:
     """Vide intégralement le cookie de session (déconnexion, session fermée ou échue)."""
     request.session.clear()
-
-
-# --------------------------------------------------------------------------------------
-# Primitives
-# --------------------------------------------------------------------------------------
-
-
-def _chiffrer(clair: str, *, lie_a: str) -> str:
-    """AES-256-GCM, nonce aléatoire. `lie_a` (l'empreinte de la clé de session) est authentifié :
-    un chiffré recopié dans la ligne d'une autre session ne se déchiffre pas."""
-    return _CHIFFREUR.chiffrer(clair, lie_a=lie_a)
-
-
-def _dechiffrer(valeur: str, *, lie_a: str) -> str | None:
-    return _CHIFFREUR.dechiffrer(valeur, lie_a=lie_a)

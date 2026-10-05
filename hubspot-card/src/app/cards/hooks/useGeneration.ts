@@ -24,6 +24,7 @@ import {
   confirmerRetribution,
   genererDocument,
   normaliserErreur,
+  refusPourIncoherence,
   simulerGeneration,
   type TauxAConfirmer,
 } from '../api/client.ts';
@@ -66,6 +67,11 @@ export interface EtatGeneration {
   actionEnCours: ActionGenerationEnCours | null;
   /** Refus de la dernière action, affiché dans la fenêtre sans rien effacer (NFR-06). */
   erreur: ErreurApi | null;
+  /**
+   * Le dernier refus tient à une incohérence de l'étude avec sa transaction (MET-10) : à la
+   * fermeture de la fenêtre, la carte relit son contexte pour afficher le bandeau.
+   */
+  refusIncoherence: boolean;
   /** Les contrôles de la fenêtre de rétribution (GEN-08) ; vide hors famille commerciale. */
   lignesRetribution: LigneRetribution[];
   /** Seuils et message servis par le serveur, jamais écrits par la carte ; `null` hors PC. */
@@ -113,6 +119,20 @@ function valeurAffichee(
 ): number | null {
   const saisie = saisies[ligne.hubspot_contact_id];
   return saisie === undefined ? ligne.taux_pourcent : saisie;
+}
+
+/**
+ * GEN-08 — un taux est inhabituel hors de l'intervalle **servi** : la carte ne recopie aucun seuil.
+ */
+function estInhabituel(
+  valeur: number | null,
+  fenetre: FenetreRetribution,
+): boolean {
+  return (
+    valeur !== null &&
+    (valeur < fenetre.seuil_usuel_min_pourcent ||
+      valeur > fenetre.seuil_usuel_max_pourcent)
+  );
 }
 
 export function useGeneration(
@@ -184,7 +204,7 @@ export function useGeneration(
         setApercu(servi);
         setSaisies({});
         setOutrepasserConfirmation(false);
-        const indisponibles = servi.sources_indisponibles ?? [];
+        const indisponibles = servi.sources_indisponibles;
         if (indisponibles.length > 0) {
           // Codes machine : ils vont au journal, l'écran n'affiche qu'une phrase (NFR-06).
           logger.warn(
@@ -219,21 +239,6 @@ export function useGeneration(
   }, []);
 
   const fenetreRetribution = apercu?.retribution ?? null;
-  const seuilMin = fenetreRetribution?.seuil_usuel_min_pourcent;
-  const seuilMax = fenetreRetribution?.seuil_usuel_max_pourcent;
-
-  /**
-   * GEN-08 — un taux est inhabituel hors de l'intervalle **servi**. Si le serveur ne sert pas ses
-   * seuils, la carte n'a pas de quoi juger : elle n'avertit pas plutôt que d'en inventer.
-   */
-  const estInhabituel = useCallback(
-    (valeur: number | null): boolean =>
-      valeur !== null &&
-      seuilMin !== undefined &&
-      seuilMax !== undefined &&
-      (valeur < seuilMin || valeur > seuilMax),
-    [seuilMin, seuilMax],
-  );
 
   const lignesRetribution = useMemo<LigneRetribution[]>(
     () =>
@@ -249,12 +254,13 @@ export function useGeneration(
           nb_jeh: ligne.nb_jeh,
           // Le verdict du serveur porte sur le taux enregistré : dès qu'une saisie l'a remplacé
           // à l'écran, c'est elle qu'il faut juger, avec les mêmes seuils.
-          inhabituel: modifie
-            ? estInhabituel(valeur)
-            : (ligne.inhabituel ?? false),
+          inhabituel:
+            modifie && fenetreRetribution !== null
+              ? estInhabituel(valeur, fenetreRetribution)
+              : ligne.inhabituel,
         };
       }),
-    [fenetreRetribution, saisies, estInhabituel],
+    [fenetreRetribution, saisies],
   );
 
   const lignesAEnregistrer = useMemo<TauxAConfirmer[]>(() => {
@@ -351,6 +357,7 @@ export function useGeneration(
     apercu,
     actionEnCours,
     erreur,
+    refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
     lignesRetribution,
     fenetreRetribution,
     tauxNonEnregistres,

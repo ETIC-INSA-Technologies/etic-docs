@@ -7,8 +7,8 @@
  *     rien du tout ;
  *   • rien ne pousse : une analyse `en_cours` est INTERROGÉE, et l'interrogation
  *     s'arrête dès que l'état n'attend plus le serveur ;
- *   • ce qui manque et ce qui s'écarte se lit en langage métier — jamais un
- *     chemin de champ brut, et un écart montre toujours ses deux valeurs ;
+ *   • ce qui manque et ce qui s'écarte se lit tel que le serveur le rédige —
+ *     jamais un chemin de champ brut, et un écart montre ses deux valeurs ;
  *   • un contrôle de cohérence qui n'a PAS pu avoir lieu ne se confond pas avec
  *     un contrôle sans écart ;
  *   • les trois issues de l'attente sont trois actions distinctes, et seule la
@@ -23,7 +23,7 @@ import {
   intervalleInterrogation,
   INTERVALLE_LENT_MS,
   INTERVALLE_RAPIDE_MS,
-  NB_INTERROGATIONS_RAPIDES,
+  DUREE_RAPIDE_MS,
 } from "../hooks/usePhasage";
 import {
   ANALYSE,
@@ -112,6 +112,14 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
     ["/api/v1/phasage/42/appliquer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/abandonner", (url, init) => action(url, init)],
     [
+      "/api/v1/etudes/intervenants",
+      () =>
+        reponseJson({
+          items: [{ hubspot_contact_id: "101", nom: "Camille Martin (HubSpot)" }],
+          sources_indisponibles: [],
+        }),
+    ],
+    [
       "/api/v1/phasage",
       (url, init) => {
         if (init?.method === "POST") return action(url, init);
@@ -164,9 +172,11 @@ describe("phasage d'une étude", () => {
   it("interroge l'état tant que l'analyse travaille, et s'arrête ensuite", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      // Mise `en_cours` à l'instant : la cadence rapprochée s'applique.
+      const juste = new Date().toISOString();
       const { lectures } = simulerPhasage([
-        etat({ analyse: analyse({ etat: "en_cours" }) }),
-        etat({ analyse: analyse({ etat: "en_cours" }) }),
+        etat({ analyse: analyse({ etat: "en_cours", updated_at: juste }) }),
+        etat({ analyse: analyse({ etat: "en_cours", updated_at: juste }) }),
         etat({ analyse: analyse({ etat: "incomplete", etat_libelle: "Informations manquantes" }) }),
       ]);
       rendre();
@@ -189,13 +199,19 @@ describe("phasage d'une étude", () => {
   });
 
   it("choisit une cadence qui se détend sans jamais lâcher l'analyse", () => {
-    const enCours = analyse({ etat: "en_cours" });
-    expect(intervalleInterrogation(enCours, 1)).toBe(INTERVALLE_RAPIDE_MS);
-    expect(intervalleInterrogation(enCours, NB_INTERROGATIONS_RAPIDES)).toBe(INTERVALLE_LENT_MS);
+    const enCours = analyse({ etat: "en_cours", updated_at: "2026-09-20T09:00:00Z" });
+    const debut = Date.parse("2026-09-20T09:00:00Z");
+    // Deux minutes de cadence rapprochée depuis la mise `en_cours`, quel que soit le nombre de
+    // rendus ou d'interrogations entre-temps.
+    expect(intervalleInterrogation(enCours, debut + 30_000)).toBe(INTERVALLE_RAPIDE_MS);
+    expect(intervalleInterrogation(enCours, debut + DUREE_RAPIDE_MS - 1)).toBe(
+      INTERVALLE_RAPIDE_MS,
+    );
+    expect(intervalleInterrogation(enCours, debut + DUREE_RAPIDE_MS)).toBe(INTERVALLE_LENT_MS);
     // Un état qui attend l'utilisateur, ou terminal, n'est plus interrogé.
-    expect(intervalleInterrogation(analyse({ etat: "en_attente" }), 1)).toBe(false);
-    expect(intervalleInterrogation(analyse({ etat: "appliquee" }), 1)).toBe(false);
-    expect(intervalleInterrogation(null, 1)).toBe(false);
+    expect(intervalleInterrogation(analyse({ etat: "en_attente" }), debut)).toBe(false);
+    expect(intervalleInterrogation(analyse({ etat: "appliquee" }), debut)).toBe(false);
+    expect(intervalleInterrogation(null, debut)).toBe(false);
   });
 
   it("dit ce qui manque en langage métier, jamais par son chemin de champ", async () => {
@@ -205,12 +221,21 @@ describe("phasage d'une étude", () => {
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
           manques: [
-            { champ: "phases[0].date_debut", raison: "Aucune date n'est indiquée pour cette phase." },
+            {
+              champ: "phases[0].date_debut",
+              champ_libelle: "Phase 1 · date de début",
+              raison: "Aucune date n'est indiquée pour cette phase.",
+            },
             {
               champ: "phases[0].intervenants[1].nb_jeh",
+              champ_libelle: "Phase 1 · intervenant 2 · nombre de JEH",
               raison: "Le document n'indique pas le nombre de JEH de cet intervenant.",
             },
-            { champ: "synthese.objectifs", raison: "Le document n'énonce pas d'objectifs." },
+            {
+              champ: "synthese.objectifs",
+              champ_libelle: "Synthèse · objectifs de l'étude",
+              raison: "Le document n'énonce pas d'objectifs.",
+            },
           ],
         }),
       }),
@@ -237,12 +262,14 @@ describe("phasage d'une étude", () => {
             {
               ecart: "intervenant_introuvable",
               ecart_libelle: "Intervenants sans contact correspondant",
-              valeurs: { etic_docs: ["Camille Martin"], hubspot: null },
+              etic_docs: "Camille Martin",
+              hubspot: "Aucun contact associé ne porte ce nom",
             },
             {
               ecart: "total_jeh",
               ecart_libelle: "Nombre total de JEH",
-              valeurs: { etic_docs: 12, hubspot: 10 },
+              etic_docs: "12",
+              hubspot: "10",
             },
           ],
         }),
@@ -253,8 +280,7 @@ describe("phasage d'une étude", () => {
     await screen.findByText("2 écarts avec la transaction");
     expect(screen.getByText("Intervenants sans contact correspondant")).toBeTruthy();
     expect(screen.getByText("Camille Martin")).toBeTruthy();
-    // Une colonne HubSpot nulle n'est pas « zéro » : c'est l'absence de contrepartie.
-    expect(screen.getByText(/Aucun contact « Intervenant.e » de la transaction/)).toBeTruthy();
+    expect(screen.getByText("Aucun contact associé ne porte ce nom")).toBeTruthy();
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getByText("10")).toBeTruthy();
   });
@@ -286,7 +312,7 @@ describe("phasage d'une étude", () => {
         etat: "en_attente",
         etat_libelle: "En attente de correction",
         ecarts: [
-          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", valeurs: { etic_docs: 12, hubspot: 10 } },
+          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", etic_docs: "12", hubspot: "10" },
         ],
       }),
     });
@@ -337,9 +363,9 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Cadrage et maquettes");
-    // Le rapprochement se vérifie : le nom du document, et le contact retenu.
+    // Le rapprochement se vérifie : le nom du document, et le contact retenu nommé par HubSpot.
     expect(screen.getAllByText("Camille Martin").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("101").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Camille Martin (HubSpot)")).toBeTruthy();
     expect(screen.getByText("Refonte du site vitrine")).toBeTruthy();
     expect(screen.getByText("Maquettes Figma")).toBeTruthy();
     expect(screen.getByText("Chartes graphiques")).toBeTruthy();
@@ -401,7 +427,13 @@ describe("phasage d'une étude", () => {
         analyse: analyse({
           etat: "incomplete",
           etat_libelle: "Informations manquantes",
-          manques: [{ champ: "phases[0].nb_jeh", raison: "Pas de JEH indiqué." }],
+          manques: [
+            {
+              champ: "phases[0].nb_jeh",
+              champ_libelle: "Phase 1 · nombre de JEH",
+              raison: "Pas de JEH indiqué.",
+            },
+          ],
         }),
       }),
     ]);

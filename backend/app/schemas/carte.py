@@ -9,6 +9,10 @@ pas — un JSON d'étude non conforme au schéma — ne la fait plus échouer en
 Les valeurs contrôlées arrivent avec leur libellé (`core/libelles.py`) : la carte n'a aucune table
 de traduction à tenir.
 
+Un champ à valeur par défaut est toujours sérialisé : `SORTIE_COMPLETE` (`schemas/common.py`) le
+déclare **requis** dans l'OpenAPI, pour que la carte n'ait pas à prévoir l'absence d'un champ qui
+ne manque jamais.
+
 Règle structurante : **une transaction sans étude n'est pas une erreur** (HUB-06) — `etude` vaut
 `null` et la carte affiche une invitation, pas une erreur rouge.
 """
@@ -20,11 +24,13 @@ from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.core import libelles
 from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
+from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV2
@@ -57,6 +63,8 @@ class DocumentCarteOut(BaseModel):
     """Document référencé, tel que la carte l'affiche (HUB-01, HUB-02 ; le fichier vit sur le
     Drive, INT-04)."""
 
+    model_config = SORTIE_COMPLETE
+
     id: int
     nom_fichier: str
     #: Code du type : `CE`, `FA`… La famille a déjà servi à répartir le document par section.
@@ -85,8 +93,9 @@ class DocumentCarteOut(BaseModel):
 class IntervenantCarteOut(BaseModel):
     """Intervenant tel que la section « Gestion intervenants » l'affiche (HUB-03).
 
-    **Aucun nom, aucune donnée personnelle** (MET-18, NFR-05) : seul l'identifiant de contact
-    est servi, le nom vit dans HubSpot au bout du lien de la carte.
+    **Nommé, sans rien stocker** (MET-18, NFR-05) : le JSON d'étude ne porte que l'identifiant
+    de contact ; prénom et nom sont lus dans HubSpot au moment de servir la carte
+    (`services/noms_intervenants.py`), et aucune autre donnée personnelle n'est servie.
 
     L'entrée vient du bloc Personnes du JSON d'étude (MET-11) ; s'y ajoute, en fin de liste, tout
     contact qu'un document intervenant désigne (MET-16) sans qu'il figure (ou ne figure plus)
@@ -94,7 +103,12 @@ class IntervenantCarteOut(BaseModel):
     rapprocher deux listes pour l'afficher.
     """
 
+    model_config = SORTIE_COMPLETE
+
     hubspot_contact_id: str
+    #: « Prénom Nom » lu dans HubSpot à l'instant. `null` si HubSpot n'a pas répondu à temps,
+    #: ou si le contact n'y a ni prénom ni nom : la carte le désigne alors par son identifiant.
+    nom: str | None = None
     #: JEH de l'intervenant, tous phases confondues (`totaux.jeh_par_intervenant`, MET-06).
     #: `null` tant qu'aucun phasage n'est analysé, ou pour un intervenant qu'aucune phase ne
     #: cite : la carte n'affiche alors **rien**, plutôt qu'un zéro qui se lirait comme une
@@ -343,8 +357,15 @@ class ApercuCarteOut(BaseModel):
 class AnalyseCarteOut(AnalyseBaseOut):
     """État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
 
-    Le même état que l'admin (`AnalyseBaseOut`), au seul aperçu près.
+    Le même état que l'admin (`AnalyseBaseOut`), à deux différences près : l'aperçu, et la
+    traçabilité des appels au fournisseur d'IA (PHA-07), qui reste à l'admin et aux logs — la
+    carte n'affiche ni le modèle ni le nombre d'appels.
     """
+
+    model_config = SORTIE_COMPLETE
+
+    modele: SkipJsonSchema[str | None] = Field(default=None, exclude=True)
+    nb_appels_ia: SkipJsonSchema[int] = Field(default=0, exclude=True)
 
     #: Renseigné dans le seul état `prete` : ailleurs, il n'y a rien à appliquer, donc rien à
     #: montrer.
@@ -357,6 +378,8 @@ class EtatPhasageCarteOut(BaseModel):
     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
     """
+
+    model_config = SORTIE_COMPLETE
 
     analyse: AnalyseCarteOut | None = None
     #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).

@@ -28,7 +28,11 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import FAMILLE_INTERVENANT, ORIGINE_DOCUMENT_IMPORTE
+from app.core.constants import (
+    CODE_TYPE_PHASAGE,
+    FAMILLE_INTERVENANT,
+    ORIGINE_DOCUMENT_IMPORTE,
+)
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, invalid_request, not_found
 from app.integrations.drive import (
@@ -442,6 +446,10 @@ async def importer(
     il n'y a pas de dossier où déposer. Plutôt qu'une règle par famille de document, une seule,
     celle de `services/synchronisation_action.py`.
 
+    Un **phasage technique** se resynchronise, lui, comme une action de phasage
+    (`_action_import`) : son dépôt est ce qui reprend un phasage devenu incohérent avec la
+    transaction, et l'exception de MET-10 doit l'admettre.
+
     Un document intervenant relit HubSpot une seconde fois, **après** la resynchronisation, le
     temps de nommer son dossier : un CRM qui tombe entre les deux fait répondre `502
     service=hubspot` plutôt qu'inventer un nom ou déposer à la racine de l'étude.
@@ -469,7 +477,7 @@ async def importer(
     await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude.id,
-        action=synchronisation_action.ACTION_IMPORT,
+        action=_action_import(type_document),
         principal=principal,
         hubspot=hubspot,
         request=request,
@@ -601,6 +609,17 @@ def _intervenants_de_l_etude(db: Session, *, etude_id: int) -> frozenset[str]:
     )
 
 
+def message_intervenant_sans_nom(geste: str) -> str:
+    """Refus d'un intervenant sans prénom ni nom (INT-03) — partagé par l'import et la génération.
+
+    `geste` complète la phrase : `"d'importer"` ou `"de générer"`.
+    """
+    return (
+        "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant "
+        f"{geste} son document."
+    )
+
+
 async def _nom_dossier_intervenant(
     hubspot_contact_id: str, *, hubspot: HubSpotClient | None
 ) -> str:
@@ -622,11 +641,23 @@ async def _nom_dossier_intervenant(
     except ValueError as exc:
         raise champ_refuse(
             "hubspot_contact_id",
-            "Ce contact n'a ni prénom ni nom dans HubSpot : complétez sa fiche avant "
-            "d'importer son document.",
+            message_intervenant_sans_nom("d'importer"),
             type_="intervenant_sans_nom",
             hubspot_contact_id=hubspot_contact_id,
         ) from exc
+
+
+def _action_import(type_document: TypeDocument) -> str:
+    """Action au nom de laquelle l'import se resynchronise (MET-10, exception du 2026-10-04).
+
+    Déposer un phasage technique, c'est reprendre le phasage — par l'analyse qui suit le dépôt,
+    ou par un import de l'admin qui ne classe que la source du phasage, sans rien produire du
+    phasage en place : `phasage_incoherent` seule ne le refuse pas. Tout autre document classé
+    sur un phasage faux reste refusé, comme la génération.
+    """
+    if type_document.code == CODE_TYPE_PHASAGE:
+        return synchronisation_action.ACTION_PHASAGE
+    return synchronisation_action.ACTION_IMPORT
 
 
 def _verifier_import(
