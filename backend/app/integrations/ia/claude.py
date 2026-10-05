@@ -37,7 +37,7 @@ sans que rien ne le dise. En flux, trois bornes distinctes :
 - le délai de lecture (`_DELAI_ENTRE_FRAGMENTS_SECONDES`) sépare deux fragments — l'API en
   émet tant qu'elle travaille, pings compris : il détecte un flux bloqué, pas une analyse
   longue ;
-- l'**échéance** (`ECHEANCE_ANALYSE_SECONDES`) borne l'appel entier, rejeux compris ;
+- l'**échéance** (`base.ECHEANCE_ANALYSE_SECONDES`) borne l'appel entier, rejeux compris ;
 - `CIBLE_ANALYSE_SECONDES` (120 s) est l'objectif de NFR-10, **mesuré en recette** : ce n'est
   pas un seuil de coupure, et le prendre pour tel transformerait un dépassement en échec payé.
 
@@ -75,6 +75,7 @@ from pydantic import ValidationError
 from app.core.logging import get_correlation_id
 from app.integrations.base import IntegrationError, max_retries_externe
 from app.integrations.ia.base import (
+    ECHEANCE_ANALYSE_SECONDES,
     MIME_PDF,
     TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
@@ -95,13 +96,10 @@ logger = logging.getLogger(__name__)
 NOM_FOURNISSEUR: Final[str] = "claude"
 
 #: Objectif de NFR-10 : une analyse courante aboutit en moins de 120 s. **Cible mesurée en
-#: recette, pas seuil de coupure** — aucune requête n'est interrompue à cette durée.
+#: recette, pas seuil de coupure** — aucune requête n'est interrompue à cette durée. La coupure
+#: est l'échéance du contrat (`base.ECHEANCE_ANALYSE_SECONDES`), large devant la cible pour
+#: qu'une analyse lente aboutisse plutôt que d'être payée pour rien.
 CIBLE_ANALYSE_SECONDES: Final[float] = 120.0
-
-#: Échéance d'un appel entier, rejeux compris : au-delà, l'analyse échoue (`timeout`). Large
-#: devant la cible, pour qu'une analyse lente aboutisse plutôt que d'être payée pour rien ;
-#: bornée quand même, pour qu'une analyse ne reste pas `en_cours` indéfiniment.
-ECHEANCE_ANALYSE_SECONDES: Final[float] = 300.0
 
 #: Délai de lecture du flux : l'écart maximal entre deux fragments. L'API en émet tant qu'elle
 #: travaille (pings compris) ; un silence aussi long est un flux bloqué. Le défaut commun des

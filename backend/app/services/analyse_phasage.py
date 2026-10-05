@@ -68,6 +68,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
 from app.integrations.ia.base import (
+    ECHEANCE_ANALYSE_SECONDES,
     TAILLE_MAX_CONTEXTE,
     TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
@@ -1082,10 +1083,18 @@ def echouer_les_analyses_interrompues() -> int:
     return int(ferme or 0)
 
 
-#: Durée au-delà de laquelle une analyse `en_cours` n'a plus de tâche pour l'achever. Large
-#: devant ce qu'une tâche peut durer : téléchargement Drive, appel au fournisseur borné à
-#: 5 min rejeux compris (`integrations/ia/claude.py`), puis lecture de HubSpot.
-DUREE_MAX_EN_COURS: Final[timedelta] = timedelta(minutes=15)
+#: Ce qu'une tâche fait en dehors de l'appel au fournisseur : télécharger le PDF depuis le
+#: Drive, lire HubSpot, écrire l'état. Chacun de ces appels est borné par les délais et rejeux
+#: communs des intégrations ; la marge les couvre largement.
+MARGE_HORS_APPEL_IA: Final[timedelta] = timedelta(minutes=10)
+
+#: Durée au-delà de laquelle une analyse `en_cours` n'a plus de tâche pour l'achever : la plus
+#: longue tâche possible, soit l'échéance de l'appel au fournisseur (rejeux compris,
+#: `integrations/ia/base.py`) plus la marge. Dérivée, pour qu'allonger l'échéance ne fasse pas
+#: fermer des analyses encore en vol.
+DUREE_MAX_EN_COURS: Final[timedelta] = (
+    timedelta(seconds=ECHEANCE_ANALYSE_SECONDES) + MARGE_HORS_APPEL_IA
+)
 
 
 def echouer_si_interrompue(db: Session, etude_id: int) -> None:

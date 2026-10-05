@@ -28,6 +28,7 @@ import pytest
 from app.integrations.base import IntegrationError
 from app.integrations.ia import claude
 from app.integrations.ia.base import (
+    ECHEANCE_ANALYSE_SECONDES,
     TAILLE_MAX_PDF_OCTETS,
     DemandeAnalyse,
     DocumentAAnalyser,
@@ -35,7 +36,6 @@ from app.integrations.ia.base import (
 )
 from app.integrations.ia.claude import (
     CIBLE_ANALYSE_SECONDES,
-    ECHEANCE_ANALYSE_SECONDES,
     MAX_JETONS_REPONSE,
     FournisseurIAClaude,
 )

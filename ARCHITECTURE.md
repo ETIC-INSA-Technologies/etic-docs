@@ -704,7 +704,7 @@ async def appeler_json(client, methode, chemin, *, service: str,
 | `integrations/signature/factice.py` | Implémentation factice, testée — prouve que l'abstraction tient. | INT-06 |
 | `integrations/ia/base.py` | `FournisseurIA` (Protocol neutre), `DemandeAnalyse` (PDF, schéma attendu, **tous** les contextes complémentaires dans l'ordre, résultat précédent), `ResultatAnalyse` (résultat conforme au schéma + manques), `ReponseRejeteeError` (réponse facturée mais rejetée, porte la consommation), `TAILLE_MAX_PDF_OCTETS` (borne du dépôt et de l'envoi). Ni « prompt » ni « jeton » dans l'interface : OpenAI (Lot 3) s'y branche sans toucher à l'appelant. | INT-08 |
 | `integrations/ia/prompt.py` | Consignes données au modèle — le seul endroit où se joue l'anti-invention (PHA-02). Relu comme du code. | PHA-02 |
-| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, appel **streamé** sous une échéance globale de 300 s (`ECHEANCE_ANALYSE_SECONDES` ; les 120 s de NFR-10 sont une cible mesurée, pas une coupure), retries du SDK (`EXTERNAL_MAX_RETRIES`) sauf sur délai dépassé, journal du modèle et de la consommation de jetons, échecs compris. | INT-08, INT-09, PHA-07 |
+| `integrations/ia/claude.py` | `FournisseurIAClaude` : clé et modèle lus dans les paramètres (ADM-04), sortie structurée dérivée du schéma Pydantic, réponse **revalidée** côté backend, appel **streamé** sous une échéance globale de 300 s (`ia/base.py::ECHEANCE_ANALYSE_SECONDES` ; les 120 s de NFR-10 sont une cible mesurée, pas une coupure), retries du SDK (`EXTERNAL_MAX_RETRIES`) sauf sur délai dépassé, journal du modèle et de la consommation de jetons, échecs compris. | INT-08, INT-09, PHA-07 |
 | `integrations/ia/factice.py` | Implémentation factice à réponses programmées (résultats, pannes, réponses rejetées, effet exécuté pendant l'appel), sans réseau — la suite de tests tourne dessus. | INT-08 |
 
 Les scopes HubSpot demandés sont **de lecture seule** et listés dans `INTEGRATIONS.md` (INT-02) ;
@@ -970,7 +970,8 @@ vivent en mémoire du processus et ne sont justes que s'il est unique :
   le processus, et le `lifespan` ferme au démarrage **toutes** les lignes `en_cours`, tenues pour
   orphelines. Un second worker, ou un déploiement qui démarre le nouveau conteneur avant d'arrêter
   l'ancien, ferait échouer les analyses en vol de l'autre processus. Une ligne `en_cours` restée
-  sans tâche hors redémarrage est fermée à la lecture de l'état au-delà de 15 min.
+  sans tâche hors redémarrage est fermée à la lecture de l'état au-delà de `DUREE_MAX_EN_COURS`
+  (échéance de l'appel au fournisseur d'IA plus une marge pour le Drive et HubSpot : 15 min).
 
 Passer à plusieurs workers ou réplicas exige d'abord de déplacer ces états dans un stockage partagé
 (PostgreSQL, ou un Redis à ajouter) — à défaut, une affinité de session ne couvre que les verrous,
