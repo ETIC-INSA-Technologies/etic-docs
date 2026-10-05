@@ -429,8 +429,8 @@ def _constats_coherence(
     db: Session,
     *,
     etude: Etude,
-    charge: dict[str, Any],
-    lecture: tuple[dict[str, Any], list[ContactAssocie]],
+    charge: Mapping[str, Any],
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
 ) -> list[incoherences.Constat]:
     """Incohérences que porte ce payload, par le module qui tient aussi la référence HubSpot."""
     proprietes, contacts = lecture
@@ -441,6 +441,33 @@ def _constats_coherence(
         contacts=contacts,
         pourcentages_defauts=pourcentages_defauts(db),
     )
+
+
+def synchroniser_coherence(
+    db: Session,
+    *,
+    etude: Etude,
+    charge: Mapping[str, Any],
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    request: Any,
+) -> list[incoherences.Constat]:
+    """Ouvre ou lève les incohérences du JSON d'après le payload **écrit** (MET-17).
+
+    Les deux natures du JSON sont **entièrement** vérifiées ici : celles qui ne sont plus
+    constatées sont levées, ce qui suffit à faire disparaître une correction corrigée. Sert à
+    l'édition et à l'application d'une analyse de phasage, sur la lecture de HubSpot qui a
+    servi à leur contrôle ; la resynchronisation, qui vérifie aussi d'autres natures, a la
+    sienne. Rend les constats établis.
+    """
+    constats = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=coherence_json.NATURES_JSON,
+        constats=constats,
+        request=request,
+    )
+    return constats
 
 
 async def simuler_edition(
@@ -568,15 +595,8 @@ def _ecrire_edition(
 
     natures: list[str] = []
     if lecture is not None:
-        constats = _constats_coherence(db, etude=etude, charge=ecriture.charge, lecture=lecture)
-        # Les deux natures sont **entièrement** vérifiées ici : celles qui ne sont plus
-        # constatées sont levées, ce qui suffit à faire disparaître une correction corrigée.
-        incoherences.synchroniser(
-            db,
-            hubspot_deal_id=etude.hubspot_deal_id,
-            natures_verifiees=coherence_json.NATURES_JSON,
-            constats=constats,
-            request=request,
+        constats = synchroniser_coherence(
+            db, etude=etude, charge=ecriture.charge, lecture=lecture, request=request
         )
         natures = [constat.nature for constat in constats]
 
