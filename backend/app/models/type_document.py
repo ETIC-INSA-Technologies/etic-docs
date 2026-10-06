@@ -50,12 +50,21 @@ class TypeDocument(TimestampMixin, Base):
     #: pas : il s'archive.
     archive: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.false())
 
+    #: Le type **peut recevoir des avenants** (§15.15) : seuls ces types sont proposés comme
+    #: document d'origine à un type d'avenant. Faux pour un type d'avenant lui-même — un avenant
+    #: complète le document d'origine, jamais un autre avenant (`services/avenants.py`).
+    accepte_avenants: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+
+    #: Balises que les documents de ce type remplissent (`types_document_balises`, §15.15) :
+    #: définies une fois dans le référentiel des balises, triées par clé.
     balises: Mapped[list[Balise]] = relationship(
         "Balise",
-        back_populates="type_document",
-        cascade="all, delete-orphan",
+        secondary="types_document_balises",
+        back_populates="types_document",
+        order_by="Balise.cle",
         passive_deletes=True,
-        order_by="Balise.ordre",
     )
 
     documents: Mapped[list[Document]] = relationship(
@@ -91,6 +100,16 @@ class TypeDocument(TimestampMixin, Base):
     def types_parents_ids(self) -> list[int]:
         """Identifiants des types que ce type complète (lus par `TypeDocumentOut`)."""
         return [parent.id for parent in self.types_parents]
+
+    @property
+    def types_avenant_ids(self) -> list[int]:
+        """Identifiants des types d'avenant qui complètent ce type (lus par `TypeDocumentOut`)."""
+        return [avenant.id for avenant in self.types_avenant]
+
+    @property
+    def balises_ids(self) -> list[int]:
+        """Identifiants des balises que ce type emploie (lus par `TypeDocumentOut`)."""
+        return [balise.id for balise in self.balises]
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         return f"<TypeDocument id={self.id!r} code={self.code!r}>"

@@ -4,7 +4,8 @@ Trois règles, et ce module les tient toutes :
 
 - un **type d'avenant** est un type lié, dans `types_document_avenants`, aux types qu'il complète
   (AV → CE, CC, BC ; ARM → RM). C'est le lien qui le fait avenant, pas sa famille ; les liens se
-  configurent dans l'admin (`remplacer_parents`) ;
+  configurent dans l'admin (`configurer_avenants`), depuis l'avenant comme depuis le type qu'il
+  complète, qui doit **recevoir des avenants** (`types_document.accepte_avenants`) ;
 - un **document** d'un type d'avenant désigne son document d'origine (`document_parent_id`) :
   même étude, d'un type lié, **signé**, et qui n'est pas lui-même un avenant — un avenant se
   rattache toujours au document d'origine, jamais à un autre avenant. Contrôlé à l'écriture, par
@@ -27,7 +28,7 @@ from collections.abc import Sequence
 from typing import Any, Final
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, aliased, selectinload
+from sqlalchemy.orm import Session, aliased
 
 from app.auth.deps import Principal
 from app.core.constants import FAMILLE_INTERVENANT
@@ -50,17 +51,12 @@ RAISON_INTERVENANT_DIFFERENT: Final[str] = "intervenant_different_du_parent"
 #: `details.raison` d'un avenant demandé sur un document qui n'est pas signé (`409`).
 RAISON_PARENT_NON_SIGNE: Final[str] = "document_parent_non_signe"
 
-#: Refus d'une configuration de liens (`PUT /types-document/{id}/parents`).
+#: Refus d'une configuration de liens (`PUT /types-document/{id}/avenants`).
 RAISON_LIEN_SOI_MEME: Final[str] = "lien_vers_soi_meme"
 RAISON_LIEN_PARENT_AVENANT: Final[str] = "lien_parent_avenant"
 RAISON_LIEN_TYPE_PARENT: Final[str] = "lien_type_deja_parent"
 RAISON_LIEN_FAMILLES: Final[str] = "lien_familles_incompatibles"
 RAISON_LIEN_UTILISE: Final[str] = "lien_utilise"
-
-
-def est_type_avenant(type_document: TypeDocument) -> bool:
-    """Le type complète-t-il un autre type ? C'est le lien qui le dit, pas la famille."""
-    return bool(type_document.types_parents)
 
 
 def types_acceptes(document: Document) -> list[TypeDocument]:
@@ -151,7 +147,7 @@ def verifier_parent(
     - `409 document_parent_non_signe` : seul un document signé reçoit un avenant ;
     - `422` sur `hubspot_contact_id` : intervenant fourni différent de celui du parent.
     """
-    if not est_type_avenant(type_document):
+    if not types_document.est_type_avenant(type_document):
         if document_parent_id is None:
             return None, hubspot_contact_id
         raise champ_refuse(
@@ -222,117 +218,176 @@ def verifier_parent(
 # --------------------------------------------------------------------------------------
 
 
-def remplacer_parents(
+def _types_demandes(db: Session, champ: str, ids: Sequence[int]) -> list[TypeDocument]:
+    """Les types demandés, dans l'ordre et sans doublon — `422` sur `champ` si l'un manque."""
+    demandes = list(dict.fromkeys(ids))
+    trouves = {
+        type_document.id: type_document
+        for type_document in db.execute(
+            select(TypeDocument).where(TypeDocument.id.in_(demandes))
+        ).scalars()
+    }
+    inconnu = next((type_id for type_id in demandes if type_id not in trouves), None)
+    if inconnu is not None:
+        raise champ_refuse(
+            champ, "Un type demandé n'existe pas.", type_="type_inconnu", type_document_id=inconnu
+        )
+    return [trouves[type_id] for type_id in demandes]
+
+
+def _liens_utilises(db: Session, retires: set[tuple[int, int]]) -> list[str]:
+    """Liens retirés (`(avenant, parent)`) qu'un document rattaché emploie, en `AV → CE`."""
+    if not retires:
+        return []
+    avenant_doc, parent_doc = aliased(Document), aliased(Document)
+    type_avenant, type_parent = aliased(TypeDocument), aliased(TypeDocument)
+    paires = db.execute(
+        select(type_avenant.id, type_avenant.code, type_parent.id, type_parent.code)
+        .join(avenant_doc, avenant_doc.type_document_id == type_avenant.id)
+        .join(parent_doc, avenant_doc.document_parent_id == parent_doc.id)
+        .join(type_parent, parent_doc.type_document_id == type_parent.id)
+        .where(type_avenant.id.in_({a for a, _ in retires}))
+        .distinct()
+    ).all()
+    return sorted(
+        f"{code_avenant} → {code_parent}"
+        for id_avenant, code_avenant, id_parent, code_parent in paires
+        if (id_avenant, id_parent) in retires
+    )
+
+
+def configurer_avenants(
     db: Session,
     *,
     type_document_id: int,
-    type_parent_ids: Sequence[int],
+    accepte_avenants: bool,
+    types_parents_ids: Sequence[int],
+    types_avenant_ids: Sequence[int],
     principal: Principal,
     request: Any = None,
 ) -> TypeDocument:
-    """Remplace la liste des types que ce type complète — vide : il n'est plus un avenant.
+    """Règle, en une fois, la place d'un type parmi les avenants (§5.3, §15.14, §15.15).
+
+    Un type est l'un des trois, jamais deux à la fois :
+
+    - un type qui **reçoit des avenants** (`accepte_avenants`) — `types_avenant_ids` dit alors
+      lesquels le complètent ; il n'est l'avenant de personne ;
+    - un **type d'avenant** — `types_parents_ids` non vide, les types qu'il complète, qui tous
+      reçoivent des avenants ;
+    - ni l'un ni l'autre.
+
+    Les deux côtés d'un même lien se règlent ainsi depuis n'importe lequel des deux types : la
+    convention dit quels avenants elle reçoit, l'avenant dit ce qu'il complète.
 
     Refus, tous avant écriture :
 
-    - `404` sur le type ; `422` sur `type_parent_ids` pour un type inconnu, le type lui-même,
-      un type qui est lui-même un avenant (un avenant complète le document d'origine), ou une
-      famille incompatible (un avenant de la famille `intervenant` complète un document de la
-      même famille, et seulement lui — il en reprend l'intervenant) ;
-    - `409 lien_type_deja_parent` : ce type est déjà complété par des avenants ;
+    - `404` sur le type ; `422` sur `types_parents_ids` ou `types_avenant_ids` : type inconnu, le
+      type lui-même, les deux listes à la fois, un parent qui ne reçoit pas d'avenant, un avenant
+      qui en reçoit lui-même (un avenant complète le document d'origine), une famille
+      incompatible (un avenant de la famille `intervenant` complète un document de la même
+      famille, et seulement lui — il en reprend l'intervenant) ;
+    - `409 balises_hors_avenant` : le type, ou un avenant qu'il cesse de recevoir et qui n'a
+      pas d'autre type d'origine, cesse d'être un avenant alors qu'il emploie des balises qui
+      lisent le document d'origine — il ne les remplirait plus ;
     - `409 lien_utilise` : un lien retiré est employé par un document rattaché.
 
     Journalisé en `type.modification`, `details.operation = "avenants"` (NFR-04).
     """
-    type_avenant = types_document.obtenir(db, type_document_id)
-    demandes = list(dict.fromkeys(type_parent_ids))
-    # Une requête pour tous les parents, leurs propres liens avec : un parent qui est lui-même un
-    # avenant est refusé plus bas.
-    trouves = {
-        parent.id: parent
-        for parent in db.execute(
-            select(TypeDocument)
-            .where(TypeDocument.id.in_(demandes))
-            .options(selectinload(TypeDocument.types_parents))
-        ).scalars()
-    }
-    inconnu = next((parent_id for parent_id in demandes if parent_id not in trouves), None)
-    if inconnu is not None:
-        raise champ_refuse(
-            "type_parent_ids",
-            "Un type demandé n'existe pas.",
-            type_="type_inconnu",
-            type_document_id=inconnu,
-        )
-    parents = [trouves[parent_id] for parent_id in demandes]
+    type_document = types_document.obtenir(db, type_document_id)
+    parents = _types_demandes(db, "types_parents_ids", types_parents_ids)
+    avenants = _types_demandes(db, "types_avenant_ids", types_avenant_ids)
 
-    if type_avenant.id in demandes:
+    if accepte_avenants and parents:
         raise champ_refuse(
-            "type_parent_ids",
-            "Un type ne peut pas être un avenant de lui-même.",
-            type_=RAISON_LIEN_SOI_MEME,
+            "types_parents_ids",
+            "Un type qui reçoit des avenants n'est l'avenant d'aucun autre.",
+            type_=RAISON_LIEN_TYPE_PARENT,
         )
-    if avenants_parents := sorted(parent.code for parent in parents if parent.types_parents):
+    if avenants and not accepte_avenants:
         raise champ_refuse(
-            "type_parent_ids",
-            "Un avenant complète le document d'origine, jamais un autre avenant : retirez "
-            "ces types.",
+            "types_avenant_ids",
+            "Indiquez que ce type reçoit des avenants avant de choisir lesquels.",
+            type_="avenants_non_acceptes",
+        )
+    for champ, lies in (("types_parents_ids", parents), ("types_avenant_ids", avenants)):
+        if type_document in lies:
+            raise champ_refuse(
+                champ, "Un type ne peut pas être lié à lui-même.", type_=RAISON_LIEN_SOI_MEME
+            )
+        intervenant = type_document.famille == FAMILLE_INTERVENANT
+        if incompatibles := sorted(
+            lie.code for lie in lies if (lie.famille == FAMILLE_INTERVENANT) != intervenant
+        ):
+            raise champ_refuse(
+                champ,
+                "Un avenant de la famille « intervenant » complète un document de la même "
+                "famille, et seulement lui.",
+                type_=RAISON_LIEN_FAMILLES,
+                codes=incompatibles,
+            )
+    if refuses := sorted(parent.code for parent in parents if not parent.accepte_avenants):
+        raise champ_refuse(
+            "types_parents_ids",
+            "Ces types ne reçoivent pas d'avenants : indiquez-le d'abord sur chacun d'eux.",
             type_=RAISON_LIEN_PARENT_AVENANT,
-            codes=avenants_parents,
+            codes=refuses,
         )
-    intervenant = type_avenant.famille == FAMILLE_INTERVENANT
-    if incompatibles := sorted(
-        parent.code for parent in parents if (parent.famille == FAMILLE_INTERVENANT) != intervenant
-    ):
+    if refuses := sorted(avenant.code for avenant in avenants if avenant.accepte_avenants):
         raise champ_refuse(
-            "type_parent_ids",
-            "Un avenant de la famille « intervenant » complète un document de la même famille, "
-            "et seulement lui.",
-            type_=RAISON_LIEN_FAMILLES,
-            codes=incompatibles,
+            "types_avenant_ids",
+            "Ces types reçoivent eux-mêmes des avenants : un avenant complète le document "
+            "d'origine, jamais un autre avenant.",
+            type_=RAISON_LIEN_PARENT_AVENANT,
+            codes=refuses,
         )
-    if parents and type_avenant.types_avenant:
+
+    if (
+        types_document.est_type_avenant(type_document)
+        and not parents
+        and (balises := types_document.cles_hors_avenant(False, type_document.balises))
+    ):
         raise conflict(
-            "Ce type reçoit déjà des avenants : il ne peut pas en être un lui-même.",
-            raison=RAISON_LIEN_TYPE_PARENT,
-            type_document_id=type_avenant.id,
-            avenants=[avenant.code for avenant in type_avenant.types_avenant],
+            "Des balises de ce type lisent le document d'origine d'un avenant : retirez-les avant "
+            "qu'il cesse d'en être un.",
+            raison=types_document.RAISON_BALISES_HORS_AVENANT,
+            type_document_id=type_document.id,
+            avenants={type_document.code: balises},
+        )
+    types_document.refuser_avenants_perdus(type_document, gardes=avenants)
+
+    liens_avant = {(type_document.id, parent.id) for parent in type_document.types_parents} | {
+        (avenant.id, type_document.id) for avenant in type_document.types_avenant
+    }
+    liens_apres = {(type_document.id, parent.id) for parent in parents} | {
+        (avenant.id, type_document.id) for avenant in avenants
+    }
+    if utilises := _liens_utilises(db, liens_avant - liens_apres):
+        raise conflict(
+            "Des avenants sont déjà rattachés à des documents par ces liens : ils ne peuvent "
+            "plus être retirés.",
+            raison=RAISON_LIEN_UTILISE,
+            type_document_id=type_document.id,
+            liens=utilises,
         )
 
-    retires = {parent.id for parent in type_avenant.types_parents} - set(demandes)
-    if retires:
-        avenant_doc, parent_doc = aliased(Document), aliased(Document)
-        utilises = sorted(
-            set(
-                db.execute(
-                    select(TypeDocument.code)
-                    .join(parent_doc, parent_doc.type_document_id == TypeDocument.id)
-                    .join(avenant_doc, avenant_doc.document_parent_id == parent_doc.id)
-                    .where(
-                        avenant_doc.type_document_id == type_avenant.id,
-                        TypeDocument.id.in_(retires),
-                    )
-                ).scalars()
-            )
-        )
-        if utilises:
-            raise conflict(
-                "Des avenants de ce type sont rattachés à des documents de ces types : le lien "
-                "ne peut plus être retiré.",
-                raison=RAISON_LIEN_UTILISE,
-                type_document_id=type_avenant.id,
-                codes=utilises,
-            )
-
-    avant = [parent.code for parent in type_avenant.types_parents]
-    type_avenant.types_parents = sorted(parents, key=lambda parent: parent.code)
+    avant = {
+        "accepte_avenants": type_document.accepte_avenants,
+        "types_parents": [parent.code for parent in type_document.types_parents],
+        "types_avenant": [avenant.code for avenant in type_document.types_avenant],
+    }
+    type_document.accepte_avenants = accepte_avenants
+    type_document.types_parents = sorted(parents, key=lambda parent: parent.code)
+    type_document.types_avenant = sorted(avenants, key=lambda avenant: avenant.code)
     db.flush()
     types_document.journaliser(
         db,
         principal,
-        type_document=type_avenant,
+        type_document=type_document,
         operation=OPERATION_AVENANTS,
         request=request,
-        types_parents_avant=avant,
-        types_parents=[parent.code for parent in type_avenant.types_parents],
+        avant=avant,
+        accepte_avenants=accepte_avenants,
+        types_parents=[parent.code for parent in type_document.types_parents],
+        types_avenant=[avenant.code for avenant in type_document.types_avenant],
     )
-    return type_avenant
+    return type_document

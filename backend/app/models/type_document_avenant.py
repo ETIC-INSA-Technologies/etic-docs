@@ -19,7 +19,7 @@ class TypeDocumentAvenant(Base):
 
     Les règles qui portent sur plusieurs lignes — un type n'est pas à la fois avenant et parent,
     un lien ne se retire pas tant qu'un document l'emploie — sont applicatives
-    (`services/avenants.py::remplacer_parents`) : un `CHECK` ne franchit pas la ligne.
+    (`services/avenants.py::configurer_avenants`) : un `CHECK` ne franchit pas la ligne.
     """
 
     __tablename__ = "types_document_avenants"

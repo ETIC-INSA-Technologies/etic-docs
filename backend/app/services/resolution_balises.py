@@ -17,15 +17,19 @@ La grammaire des chemins
 ------------------------------------------------------------------------------------------
 
 Une source n'est pas un chemin d'attributs Python : c'est un chemin d'un **catalogue**
-explicite, rédigé pour un membre de l'association qui configure un type de document, et
-chaque entrée y porte son libellé, ses formats admis et sa provenance. Quatre formes, et
-elles seules :
+explicite, rédigé pour un membre de l'association qui configure une balise, et chaque entrée
+y porte son libellé, ses formats admis et sa provenance. Cinq formes, et elles seules :
 
 - **un champ simple** — `dates.signature`, `client.nom`, `intervenant.code_postal` ;
 - **une liste entière** — `phases`, `livrables`, `elements_client` ;
 - **un élément de liste** — `phases[1].titre` : l'index est **positionnel et commence à 1**
   (`phases[1]` est la première phase du document, quel que soit son numéro) ;
-- **un champ de tous les éléments** — `phases[].titre` : la liste des titres de phases.
+- **un champ de tous les éléments** — `phases[].titre` : la liste des titres de phases ;
+- **une propriété du portail HubSpot** — `hubspot.<provenance>.<nom interne>` (§15.15) : la
+  transaction, son entreprise, le client, le signataire, le payeur ou l'intervenant du document.
+  Celle-là n'est pas au catalogue : le portail de chaque Junior-Entreprise a les siennes, et
+  l'admin les choisit dans la liste que le portail sert. Ses valeurs sont lues à la génération,
+  sous leur nom du portail (`ProprietesPortail`).
 
 Un catalogue plutôt qu'une réflexion sur les modèles Pydantic, pour trois raisons : l'écran
 de configuration peut en faire une liste déroulante avec des libellés lisibles ; une source
@@ -80,10 +84,11 @@ premier enverrait une convention au mauvais destinataire.
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 
 from app.core import libelles
@@ -92,11 +97,23 @@ from app.core.constants import (
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
     FORMAT_BALISE_TEXTE,
+    MOTIF_NOM_PROPRIETE_HUBSPOT,
+    OBJETS_HUBSPOT_PAR_PROVENANCE,
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
+    PROVENANCE_ANNUAIRE,
+    PROVENANCE_AVENANT,
+    PROVENANCE_CLIENT,
+    PROVENANCE_ENTREPRISE,
+    PROVENANCE_ETUDE,
+    PROVENANCE_INTERVENANT,
+    PROVENANCE_PAYEUR,
+    PROVENANCE_PHASAGE,
+    PROVENANCE_SIGNATAIRE,
+    PROVENANCE_TRANSACTION,
 )
 from app.core.libelles import libelle
 from app.core.typographie import INSECABLE, montant_francais, nombre_francais
@@ -256,7 +273,8 @@ _MESSAGE_PAR_ORIGINE: Final[dict[str, str]] = {
         "génération."
     ),
     ORIGINE_DONNEE_CONFIGURATION: (
-        "Complétez la configuration de ce type de document, puis relancez la génération."
+        "Complétez la configuration des balises de ce type de document, puis relancez la "
+        "génération."
     ),
 }
 
@@ -285,6 +303,9 @@ _MOIS: Final[tuple[str, ...]] = (
 #: est une sur ce portail) : l'ISO du JSON d'étude et la forme française saisie à la main.
 _FORMATS_DATE_LUS: Final[tuple[str, ...]] = ("%Y-%m-%d", "%d/%m/%Y")
 
+#: Nombre minimal de chiffres d'un horodatage HubSpot en millisecondes (10¹⁰ ms : avril 1970).
+_CHIFFRES_MIN_MILLISECONDES: Final[int] = 11
+
 
 def _rendre_texte(valeur: Any) -> str | None:
     """Rend une valeur en texte brut, sans jamais laisser passer une forme technique.
@@ -311,11 +332,17 @@ def _rendre_montant(valeur: Any) -> str | None:
 
     La forme vient de `core/typographie.py`, partagée avec les écrans d'incohérence : le prix
     d'une phase s'écrit pareil dans la convention qui l'engage et dans l'écran qui la compare
-    à HubSpot.
+    à HubSpot. Une propriété numérique du portail arrive en **chaîne** (`"1800.5"`) : elle est
+    lue comme un nombre, et toute autre chaîne reste manquante.
     """
     if isinstance(valeur, bool):  # pragma: no cover - aucun montant n'est booléen
         return None
-    if isinstance(valeur, (int, float)):
+    if isinstance(valeur, str):
+        try:
+            valeur = float(valeur.strip())
+        except ValueError:
+            return None
+    if isinstance(valeur, (int, float)) and math.isfinite(valeur):
         return montant_francais(valeur)
     return None
 
@@ -335,6 +362,16 @@ def _rendre_date(valeur: Any) -> str | None:
 
 
 def _convertir_en_date(valeur: Any) -> date | None:
+    """Date d'une valeur du contexte ou d'une propriété du portail, ou `None` si illisible.
+
+    HubSpot sert une propriété **date** en `AAAA-MM-JJ`, une **date et heure** en ISO 8601
+    (`2026-12-15T09:30:00.000Z`) ou, selon l'API, en millisecondes depuis l'époque : les trois
+    sont lues, en UTC — la date d'un document est celle que HubSpot affiche à minuit UTC.
+
+    Des millisecondes s'écrivent en 11 chiffres au moins (toute date depuis 1973) : une chaîne
+    plus courte n'en est pas une. « 15121990 », date saisie sans séparateur dans une propriété
+    texte, reste illisible — donc manquante — plutôt que d'imprimer le 1er janvier 1970.
+    """
     if isinstance(valeur, datetime):
         return valeur.date()
     if isinstance(valeur, date):
@@ -347,7 +384,18 @@ def _convertir_en_date(valeur: Any) -> date | None:
             return datetime.strptime(texte, format_).date()
         except ValueError:
             continue
-    return None
+    if texte.isdigit() and len(texte) >= _CHIFFRES_MIN_MILLISECONDES:
+        try:
+            return datetime.fromtimestamp(int(texte) / 1000, tz=UTC).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+    try:
+        horodatage = datetime.fromisoformat(texte.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if horodatage.tzinfo is not None:
+        horodatage = horodatage.astimezone(UTC)
+    return horodatage.date()
 
 
 def _rendre_liste(valeurs: Any) -> str | None:
@@ -402,13 +450,37 @@ class ContexteAvenant:
 
 
 @dataclass(frozen=True, slots=True)
+class ProprietesPortail:
+    """Propriétés du portail HubSpot que les balises désignent (`hubspot.<provenance>.<nom>`),
+    lues **sous leur nom du portail**, à la génération seulement (§15.15).
+
+    Hors de `ContexteEtude`, qu'une route de l'admin sert : ces valeurs sont celles que l'admin a
+    choisi d'imprimer — l'adresse d'un intervenant, une propriété sensible — et n'ont rien à faire
+    dans une réponse de consultation (NFR-05, MET-18). Construites par
+    `contexte_etude.proprietes_portail`, vivent le temps de la génération.
+
+    `options` : pour une propriété à **liste de choix**, valeur interne → libellé, par objet
+    HubSpot (`deals`, `companies`, `contacts`) puis par propriété. Le document imprime le libellé
+    (« Madame »), jamais la valeur interne (« mme »).
+    """
+
+    transaction: Mapping[str, Any] = field(default_factory=dict)
+    entreprise: Mapping[str, Any] = field(default_factory=dict)
+    #: Par identifiant de contact : le client, le signataire et le payeur, désignés par leur rôle
+    #: sur la transaction (`_contact`), et l'intervenant du document (GEN-07).
+    contacts: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    options: Mapping[str, Mapping[str, Mapping[str, str]]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class _Vue:
-    """Ce dans quoi un chemin est résolu : le contexte d'étude et, s'il y a lieu, l'intervenant
-    et le document d'origine d'un avenant."""
+    """Ce dans quoi un chemin est résolu : le contexte d'étude et, s'il y a lieu, l'intervenant,
+    le document d'origine d'un avenant et les propriétés du portail lues pour les balises."""
 
     contexte: ContexteEtude
     intervenant: ContexteIntervenant | None = None
     avenant: ContexteAvenant | None = None
+    portail: ProprietesPortail = field(default_factory=ProprietesPortail)
 
     @property
     def payload(self) -> Any:
@@ -584,30 +656,46 @@ def _bloc_non_nul(nom_bloc: str, champ: str) -> Callable[[_Vue], Any]:
     return lambda vue: _non_nul(lire(vue))
 
 
+def _absence_entreprise(vue: _Vue) -> _Absence | None:
+    """Pourquoi l'entreprise de la transaction manque, ou `None` si elle est là.
+
+    Même défense que `_contact` pour HubSpot indisponible : inatteignable depuis la génération,
+    gardée parce que ce module est pur et qu'une entreprise non lue n'est pas une entreprise
+    absente.
+    """
+    if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
+        return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
+    if vue.contexte.entreprise is None:
+        return _Absence(
+            ORIGINE_DONNEE_HUBSPOT,
+            "Aucune entreprise n'est associée à la transaction : associez-la dans HubSpot.",
+        )
+    return None
+
+
 def _entreprise(propriete: str) -> Callable[[_Vue], Any]:
     def extraire(vue: _Vue) -> Any:
-        # Même défense que `_contact` : inatteignable depuis la génération, gardée parce que
-        # ce module est pur et qu'une entreprise non lue n'est pas une entreprise absente.
-        if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
-            return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
-        if vue.contexte.entreprise is None:
-            return _Absence(
-                ORIGINE_DONNEE_HUBSPOT,
-                "Aucune entreprise n'est associée à la transaction : associez-la dans HubSpot.",
-            )
+        absence = _absence_entreprise(vue)
+        if absence is not None or vue.contexte.entreprise is None:
+            return absence
         return vue.contexte.entreprise.proprietes.get(propriete)
 
     return extraire
 
 
+#: Une balise d'intervenant hors d'un document intervenant (GEN-07) : refusée à l'enregistrement
+#: (`services/types_document.py`), gardée ici pour un contexte construit à la main.
+_HORS_DOCUMENT_INTERVENANT: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_CONFIGURATION,
+    "Cette balise ne peut être remplie que sur un document intervenant : retirez-la de ce type "
+    "de document.",
+)
+
+
 def _intervenant(lecture: Callable[[ContexteIntervenant], Any]) -> Callable[[_Vue], Any]:
     def extraire(vue: _Vue) -> Any:
         if vue.intervenant is None:
-            return _Absence(
-                ORIGINE_DONNEE_CONFIGURATION,
-                "Cette balise ne peut être remplie que sur un document intervenant : "
-                "corrigez sa source sur ce type de document.",
-            )
+            return _HORS_DOCUMENT_INTERVENANT
         return lecture(vue.intervenant)
 
     return extraire
@@ -618,8 +706,8 @@ def _avenant(lecture: Callable[[ContexteAvenant], Any]) -> Callable[[_Vue], Any]
         if vue.avenant is None:
             return _Absence(
                 ORIGINE_DONNEE_CONFIGURATION,
-                "Cette balise ne peut être remplie que sur un avenant : corrigez sa source sur "
-                "ce type de document.",
+                "Cette balise ne peut être remplie que sur un avenant : retirez-la de ce type "
+                "de document.",
             )
         return lecture(vue.avenant)
 
@@ -959,6 +1047,176 @@ _verifier_le_catalogue()
 
 
 # --------------------------------------------------------------------------------------
+# Propriétés du portail HubSpot (§15.15)
+# --------------------------------------------------------------------------------------
+
+#: Préfixe d'une source qui désigne une propriété du portail : `hubspot.<provenance>.<nom>`,
+#: `<nom>` étant le **nom interne** de la propriété sur le portail, tel que l'admin l'a choisi
+#: dans la liste servie par `GET /balises/proprietes-hubspot/{provenance}`. Aucune racine du
+#: catalogue ne commence ainsi.
+PREFIXE_HUBSPOT: Final[str] = "hubspot."
+
+#: Rôle métier du contact que désigne une provenance de contact — le client, le signataire, le
+#: payeur de la transaction. L'intervenant n'y est pas : c'est celui du document (GEN-07).
+ROLE_PAR_PROVENANCE: Final[dict[str, str]] = {
+    PROVENANCE_CLIENT: roles_hubspot.ROLE_CLIENT,
+    PROVENANCE_SIGNATAIRE: roles_hubspot.ROLE_SIGNATAIRE,
+    PROVENANCE_PAYEUR: roles_hubspot.ROLE_PAYEUR,
+}
+
+#: Formats admis par une propriété du portail : sa valeur est un texte, un nombre ou une date ;
+#: jamais une liste (une propriété à choix multiples s'imprime en une ligne, valeurs séparées
+#: par des virgules).
+FORMATS_PROPRIETE: Final[tuple[str, ...]] = (
+    FORMAT_BALISE_TEXTE,
+    FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_DATE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProprieteDesignee:
+    """Une source `hubspot.<provenance>.<nom>` décomposée."""
+
+    provenance: str
+    nom: str
+
+    @property
+    def objet(self) -> str:
+        """Objet HubSpot qui porte la propriété (`deals`, `companies`, `contacts`)."""
+        return OBJETS_HUBSPOT_PAR_PROVENANCE[self.provenance]
+
+
+def propriete_designee(source: str) -> ProprieteDesignee | None:
+    """La propriété du portail que désigne `source`, ou `None` si elle n'en désigne pas."""
+    if not source.startswith(PREFIXE_HUBSPOT):
+        return None
+    provenance, _, nom = source[len(PREFIXE_HUBSPOT) :].partition(".")
+    if provenance not in OBJETS_HUBSPOT_PAR_PROVENANCE or not nom_propriete_valide(nom):
+        return None
+    return ProprieteDesignee(provenance=provenance, nom=nom)
+
+
+def nom_propriete_valide(nom: str) -> bool:
+    """`nom` a-t-il la forme d'un nom interne de propriété HubSpot ?"""
+    return MOTIF_NOM_PROPRIETE_HUBSPOT.match(nom) is not None
+
+
+def _libelle_option(valeur: Any, options: Mapping[str, str]) -> Any:
+    """Valeur d'une propriété à liste de choix → son libellé ; choix multiples (`a;b`) → `A, B`.
+
+    Une valeur que les options ne connaissent pas (option supprimée depuis) est rendue telle
+    quelle : c'est ce que HubSpot affiche lui aussi.
+    """
+    if not options or not isinstance(valeur, str) or not valeur.strip():
+        return valeur
+    return ", ".join(options.get(morceau, morceau) for morceau in valeur.split(";") if morceau)
+
+
+def _lire_propriete(designee: ProprieteDesignee) -> Callable[[_Vue], Any]:
+    """Lecture d'une propriété du portail, par sa provenance — ou pourquoi elle manque."""
+
+    def proprietes(vue: _Vue) -> Any:
+        portail = vue.portail
+        if designee.provenance == PROVENANCE_TRANSACTION:
+            if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
+                return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
+            return portail.transaction
+        if designee.provenance == PROVENANCE_ENTREPRISE:
+            return _absence_entreprise(vue) or portail.entreprise
+        if designee.provenance == PROVENANCE_INTERVENANT:
+            if vue.intervenant is None:
+                return _HORS_DOCUMENT_INTERVENANT
+            return portail.contacts.get(vue.intervenant.hubspot_contact_id, {})
+        contact = _contact(vue, ROLE_PAR_PROVENANCE[designee.provenance])
+        if isinstance(contact, _Absence):
+            return contact
+        return portail.contacts.get(contact.hubspot_contact_id, {})
+
+    def extraire(vue: _Vue) -> Any:
+        trouvees = proprietes(vue)
+        if isinstance(trouvees, _Absence):
+            return trouvees
+        options = vue.portail.options.get(designee.objet, {}).get(designee.nom, {})
+        return _libelle_option(trouvees.get(designee.nom), options)
+
+    return extraire
+
+
+def _analyser_propriete(source: str) -> _CheminAnalyse | None:
+    designee = propriete_designee(source)
+    if designee is None:
+        return None
+    return _CheminAnalyse(
+        libelle=(
+            f"{libelle(libelles.PROVENANCES_BALISE, designee.provenance)} — propriété HubSpot "
+            f"« {designee.nom} »"
+        ),
+        origine=ORIGINE_DONNEE_HUBSPOT,
+        formats_admis=FORMATS_PROPRIETE,
+        format_defaut=FORMAT_BALISE_TEXTE,
+        lire=_lire_propriete(designee),
+    )
+
+
+def proprietes_requises(balises: Iterable[DefinitionBalise]) -> dict[str, set[str]]:
+    """Propriétés du portail que ces balises lisent, par provenance — ce que la génération doit
+    demander à HubSpot, et rien de plus (NFR-05)."""
+    requises: dict[str, set[str]] = {}
+    for balise in balises:
+        designee = propriete_designee((balise.source or "").strip())
+        if designee is not None:
+            requises.setdefault(designee.provenance, set()).add(designee.nom)
+    return requises
+
+
+#: Provenance de chaque racine du catalogue (`etude.numero` → `etude`) : l'écran range les
+#: sources par provenance, comme l'admin pense une balise — « d'où vient l'information ? ».
+_PROVENANCE_PAR_RACINE: Final[dict[str, str]] = {
+    "etude": PROVENANCE_ETUDE,
+    "transaction": PROVENANCE_TRANSACTION,
+    "dates": PROVENANCE_TRANSACTION,
+    "synthese": PROVENANCE_PHASAGE,
+    "totaux": PROVENANCE_PHASAGE,
+    "phases": PROVENANCE_PHASAGE,
+    "livrables": PROVENANCE_PHASAGE,
+    "elements_client": PROVENANCE_PHASAGE,
+    "entreprise": PROVENANCE_ENTREPRISE,
+    "intervenant": PROVENANCE_INTERVENANT,
+    "avenant": PROVENANCE_AVENANT,
+    roles_hubspot.ROLE_CLIENT: PROVENANCE_CLIENT,
+    roles_hubspot.ROLE_SIGNATAIRE: PROVENANCE_SIGNATAIRE,
+    roles_hubspot.ROLE_PAYEUR: PROVENANCE_PAYEUR,
+    "president": PROVENANCE_ANNUAIRE,
+    "secretaire_general": PROVENANCE_ANNUAIRE,
+    "tresorier": PROVENANCE_ANNUAIRE,
+}
+
+
+def provenance(source: str) -> str | None:
+    """Provenance d'une source — catalogue ou propriété du portail —, `None` si elle n'en a pas."""
+    designee = propriete_designee(source)
+    if designee is not None:
+        return designee.provenance
+    racine = re.split(r"[.\[]", source.strip(), maxsplit=1)[0]
+    return _PROVENANCE_PAR_RACINE.get(racine)
+
+
+def _verifier_les_provenances() -> None:
+    """Garde-fou d'import : chaque racine du catalogue a une provenance, aucune ne commence par
+    le préfixe des propriétés du portail."""
+    racines = {re.split(r"[.\[]", chemin, maxsplit=1)[0] for chemin in [*CHAMPS, *COLLECTIONS]}
+    sans = sorted(racines - set(_PROVENANCE_PAR_RACINE))
+    if sans or any(chemin.startswith(PREFIXE_HUBSPOT) for chemin in [*CHAMPS, *COLLECTIONS]):
+        raise RuntimeError(  # pragma: no cover - garde-fou d'import
+            f"Catalogue des balises : racines sans provenance ou réservées : {sans}."
+        )
+
+
+_verifier_les_provenances()
+
+
+# --------------------------------------------------------------------------------------
 # Analyse d'un chemin
 # --------------------------------------------------------------------------------------
 
@@ -981,6 +1239,8 @@ class _CheminAnalyse:
 
 def _analyser(chemin: str) -> _CheminAnalyse | None:
     """Traduit une source en accès typé, ou `None` si elle ne désigne rien du catalogue."""
+    if chemin.strip().startswith(PREFIXE_HUBSPOT):
+        return _analyser_propriete(chemin.strip())
     trouve = _MOTIF_CHEMIN.match(chemin.strip())
     if trouve is None:
         return None
@@ -1096,11 +1356,16 @@ def _analyser_collection(
 
 @dataclass(frozen=True, slots=True)
 class SourceCatalogue:
-    """Une source proposée par l'écran de configuration d'un type de document (ADM-03)."""
+    """Une donnée préparée par ETIC Docs, proposée à la configuration d'une balise (ADM-03).
+
+    Les propriétés du portail n'y figurent pas : elles se lisent sur le portail lui-même
+    (`GET /balises/proprietes-hubspot/{provenance}`)."""
 
     chemin: str
     libelle: str
     origine: str
+    #: D'où vient l'information (`core/constants.PROVENANCES_BALISE`) : l'écran range par là.
+    provenance: str
     format_defaut: str
     formats_admis: tuple[str, ...]
     #: La source désigne une **liste** : son rendu occupe autant de lignes qu'il y a d'éléments.
@@ -1121,6 +1386,13 @@ class SourceCatalogue:
         return libelle(libelles.ORIGINES_DONNEE, self.origine)
 
 
+def _provenance_catalogue(chemin: str) -> str:
+    """Provenance d'un chemin du catalogue — toujours connue (`_verifier_les_provenances`)."""
+    trouvee = provenance(chemin)
+    assert trouvee is not None
+    return trouvee
+
+
 def catalogue() -> list[SourceCatalogue]:
     """Sources proposables dans l'écran de configuration, dans l'ordre du catalogue.
 
@@ -1134,10 +1406,11 @@ def catalogue() -> list[SourceCatalogue]:
                 chemin=chemin,
                 libelle=entree.libelle,
                 origine=entree.origine,
+                provenance=_provenance_catalogue(chemin),
                 format_defaut=entree.format_defaut,
                 formats_admis=entree.formats_admis,
                 liste=False,
-                intervenant=chemin.startswith("intervenant."),
+                intervenant=source_intervenant(chemin),
                 indexable=False,
             )
         )
@@ -1147,10 +1420,11 @@ def catalogue() -> list[SourceCatalogue]:
                 chemin=racine,
                 libelle=collection.libelle,
                 origine=collection.origine,
+                provenance=_provenance_catalogue(racine),
                 format_defaut=FORMAT_BALISE_LISTE,
                 formats_admis=(FORMAT_BALISE_LISTE,),
                 liste=True,
-                intervenant=racine.startswith("intervenant."),
+                intervenant=source_intervenant(racine),
                 indexable=True,
                 # `phases[2]` : la ligne composée de l'élément, rendue en texte.
                 formats_admis_element=(FORMAT_BALISE_TEXTE,),
@@ -1163,10 +1437,11 @@ def catalogue() -> list[SourceCatalogue]:
                     chemin=f"{racine}[].{nom}",
                     libelle=f"{entree.libelle} (toutes les lignes)",
                     origine=entree.origine,
+                    provenance=_provenance_catalogue(racine),
                     format_defaut=FORMAT_BALISE_LISTE,
                     formats_admis=(FORMAT_BALISE_LISTE,),
                     liste=True,
-                    intervenant=racine.startswith("intervenant."),
+                    intervenant=source_intervenant(racine),
                     indexable=True,
                     formats_admis_element=entree.formats_admis,
                     format_defaut_element=entree.format_defaut,
@@ -1178,6 +1453,22 @@ def catalogue() -> list[SourceCatalogue]:
 def source_connue(source: str) -> bool:
     """La source désigne-t-elle un chemin du contexte ? (ADM-03)"""
     return _analyser(source) is not None
+
+
+def source_intervenant(source: str) -> bool:
+    """La source ne se remplit que sur un **document intervenant** (GEN-07)."""
+    return provenance(source) == PROVENANCE_INTERVENANT
+
+
+def source_avenant(source: str) -> bool:
+    """La source ne se remplit que sur un **avenant** : elle lit son document d'origine."""
+    return provenance(source) == PROVENANCE_AVENANT
+
+
+def libelle_source(source: str) -> str | None:
+    """Libellé lisible de la donnée que désigne la source, `None` si elle ne désigne rien."""
+    analyse = _analyser(source)
+    return None if analyse is None else analyse.libelle
 
 
 def formats_admis(source: str) -> tuple[str, ...]:
@@ -1213,8 +1504,8 @@ def _resoudre_une(vue: _Vue, definition: DefinitionBalise) -> str | DonneeManqua
             None,
             f"Balise « {cle} »",
             ORIGINE_DONNEE_CONFIGURATION,
-            "Cette balise n'a pas de source : indiquez la donnée qu'elle doit afficher sur "
-            "ce type de document.",
+            "Cette balise n'a pas de source : indiquez, dans les balises, la donnée qu'elle "
+            "doit afficher.",
         )
 
     analyse = _analyser(source)
@@ -1224,8 +1515,8 @@ def _resoudre_une(vue: _Vue, definition: DefinitionBalise) -> str | DonneeManqua
             source,
             f"Balise « {cle} »",
             ORIGINE_DONNEE_CONFIGURATION,
-            f"La source « {source} » ne désigne aucune donnée connue : corrigez-la sur ce "
-            "type de document.",
+            f"La source « {source} » ne désigne aucune donnée connue : corrigez-la dans les "
+            "balises.",
         )
 
     format_ = definition.format if definition.format in analyse.formats_admis else None
@@ -1235,8 +1526,8 @@ def _resoudre_une(vue: _Vue, definition: DefinitionBalise) -> str | DonneeManqua
             source,
             analyse.libelle,
             ORIGINE_DONNEE_CONFIGURATION,
-            f"Le format choisi ne convient pas à « {analyse.libelle} » : corrigez-le sur ce "
-            "type de document.",
+            f"Le format choisi ne convient pas à « {analyse.libelle} » : corrigez-le dans les "
+            "balises.",
         )
 
     valeur = analyse.lire(vue)
@@ -1260,13 +1551,15 @@ def resoudre(
     *,
     intervenant: ContexteIntervenant | None = None,
     avenant: ContexteAvenant | None = None,
+    portail: ProprietesPortail | None = None,
     cles_template: Sequence[str] | None = None,
 ) -> Resolution:
     """Résout toutes les balises d'un type de document (GEN-02).
 
     **Pure** : pas de session, pas d'appel réseau, pas d'horloge. Le contexte d'étude
-    (GEN-01) et, pour un document intervenant, le contexte intervenant (GEN-07) sont agrégés
-    avant l'appel ; ce qui sort ne dépend que d'eux.
+    (GEN-01), pour un document intervenant le contexte intervenant (GEN-07), et les propriétés
+    du portail que les balises désignent (`proprietes_requises`) sont lus avant l'appel ; ce qui
+    sort ne dépend que d'eux.
 
     `cles_template` — les clés relevées dans le template copié (`cles_du_texte`) : une clé
     que le référentiel ne définit pas est une **donnée manquante** de plus, et non un
@@ -1282,7 +1575,12 @@ def resoudre(
     Le résultat ne porte **aucune valeur de repli** : une balise est résolue ou manquante.
     C'est ce qui rend GEN-04 exécutable — `complete` est le feu vert de la génération.
     """
-    vue = _Vue(contexte=contexte, intervenant=intervenant, avenant=avenant)
+    vue = _Vue(
+        contexte=contexte,
+        intervenant=intervenant,
+        avenant=avenant,
+        portail=portail or ProprietesPortail(),
+    )
     valeurs: dict[str, str] = {}
     manquantes: list[DonneeManquante] = []
     definies: set[str] = set()
@@ -1305,8 +1603,8 @@ def resoudre(
                 None,
                 f"Balise « {cle} »",
                 ORIGINE_DONNEE_CONFIGURATION,
-                f"Le template porte la balise « {cle} », que ce type de document ne définit "
-                "pas : ajoutez-la, ou retirez-la du template.",
+                f"Le template porte la balise « {cle} », que ce type de document n'emploie "
+                "pas : ajoutez-la à ses balises, ou retirez-la du template.",
             )
         )
 

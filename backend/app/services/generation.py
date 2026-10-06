@@ -84,7 +84,6 @@ from app.integrations.base import SERVICE_HUBSPOT
 from app.integrations.docs_slides import (
     DocsSlidesClient,
     client_docs_slides_partage,
-    est_template_supporte,
 )
 from app.integrations.drive import (
     DriveClient,
@@ -118,7 +117,12 @@ from app.services import (
     synchronisation_action,
     types_document,
 )
-from app.services.resolution_balises import ContexteAvenant, DonneeManquante, Resolution
+from app.services.resolution_balises import (
+    ContexteAvenant,
+    DonneeManquante,
+    ProprietesPortail,
+    Resolution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -138,10 +142,6 @@ RAISON_BROUILLON_MODIFIE: Final[str] = "brouillon_modifie"
 #: `details.raison` d'un avenant dont le rang a été pris par une génération concurrente.
 RAISON_AVENANT_CONCURRENT: Final[str] = "avenant_concurrent"
 
-#: `details.raison` d'une génération refusée faute de template exploitable (ADM-03).
-RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
-RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
-RAISON_TEMPLATE_NON_REMPLISSABLE: Final[str] = "template_non_remplissable"
 
 #: Une balise relevée dans le template n'a pas été remplacée par Google : le document
 #: porterait son `{{…}}` en clair. Refusé après la copie, donc compensé (NFR-06).
@@ -234,7 +234,7 @@ def types_generables(db: Session) -> list[TypeGenerableOut]:
         TypeGenerableOut.model_validate(type_document)
         for type_document in types_document.lister(db, archive=False)
         if types_document.est_proposable(type_document)
-        and not avenants.est_type_avenant(type_document)
+        and not types_document.est_type_avenant(type_document)
     ]
 
 
@@ -306,53 +306,8 @@ def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
             type_document_id=type_document_id,
             code=type_document.code,
         )
-    if not (type_document.template_drive_file_id or "").strip():
-        raise conflict(
-            f"Le type « {type_document.code} » n'a pas de template : associez-en un dans la "
-            "configuration des types de documents avant de générer.",
-            raison=RAISON_TEMPLATE_ABSENT,
-            type_document_id=type_document_id,
-            code=type_document.code,
-        )
+    types_document.refuser_sans_template(type_document)
     return type_document
-
-
-async def _template(type_document: TypeDocument, *, drive: DriveClient) -> FichierDrive:
-    """Le template du type, son type MIME et les balises qu'il porte réellement.
-
-    Trois refus, tous **avant** la copie :
-
-    - le template a disparu du Drive partagé — un membre l'a supprimé ou déplacé hors du Drive
-      (`404` traduit ici en `409` : c'est la configuration du type qui est en cause, pas l'URL
-      demandée) — **ou il est à la corbeille**, où il reste lisible par son identifiant mais
-      n'est plus utilisable : le rattachement le refuse déjà (`types_document.verifier_template`)
-      et l'écran des types le donne pour disparu, la génération doit dire la même chose ;
-    - il n'est ni un Google Docs ni un Google Slides, donc non remplissable ;
-    - il porte un `{{…}}` que le référentiel ne déclare pas — décidé plus loin, par la
-      résolution, à qui les clés relevées ici sont passées (GEN-04).
-
-    Le texte est lu sur le **template**, pas sur sa copie : c'est ce qui permet de refuser sans
-    avoir rien créé.
-    """
-    file_id = str(type_document.template_drive_file_id)
-    fichier = await drive.fichier(file_id)
-    if fichier is None or fichier.corbeille:
-        raise conflict(
-            f"Le template du type « {type_document.code} » n'est plus dans le Drive partagé : "
-            "réassociez-en un dans la configuration des types de documents.",
-            raison=RAISON_TEMPLATE_INTROUVABLE,
-            type_document_id=type_document.id,
-            code=type_document.code,
-        )
-    if not est_template_supporte(fichier.mime_type or ""):
-        raise conflict(
-            f"Le template du type « {type_document.code} » n'est ni un Google Docs ni un "
-            "Google Slides : seuls ces deux formats se remplissent.",
-            raison=RAISON_TEMPLATE_NON_REMPLISSABLE,
-            type_document_id=type_document.id,
-            code=type_document.code,
-        )
-    return fichier
 
 
 async def _balises_du_template(
@@ -605,7 +560,9 @@ async def preparer(
     client_docs = docs_slides or client_docs_slides_partage()
 
     async def _lire_template() -> tuple[FichierDrive, dict[str, tuple[str, ...]]]:
-        fichier = await _template(type_document, drive=client_drive)
+        # Lu sur le template, pas sur sa copie : un refus ici ne laisse rien à nettoyer. Un
+        # `{{…}}` que le type n'emploie pas est décidé plus loin, par la résolution (GEN-04).
+        fichier = await types_document.template_remplissable(type_document, drive=client_drive)
         return fichier, await _balises_du_template(fichier, docs_slides=client_docs)
 
     # Template et contexte sont indépendants : lus **ensemble**. `return_exceptions` : un échec
@@ -627,17 +584,38 @@ async def preparer(
         # pas au même endroit (NFR-06).
         raise external_service_unavailable(service=SERVICE_HUBSPOT)
 
-    intervenant: ContexteIntervenant | None = None
-    if intervenant_id is not None:
-        intervenant = await contexte_etude.agreger_intervenant(
+    async def _lire_intervenant() -> ContexteIntervenant | None:
+        if intervenant_id is None:
+            return None
+        return await contexte_etude.agreger_intervenant(
             contexte, hubspot_contact_id=intervenant_id, hubspot=hubspot
         )
+
+    # L'intervenant et les propriétés du portail que les balises désignent (§15.15) — lues
+    # seulement si l'une en désigne, sous leur nom du portail, jamais conservées (NFR-05,
+    # MET-18) — sont indépendants : lus ensemble.
+    lu_intervenant, lu_portail = await asyncio.gather(
+        _lire_intervenant(),
+        contexte_etude.proprietes_portail(
+            contexte,
+            resolution_balises.proprietes_requises(base.balises),
+            hubspot_contact_id=intervenant_id,
+            hubspot=hubspot,
+        ),
+        return_exceptions=True,
+    )
+    for resultat in (lu_intervenant, lu_portail):
+        if isinstance(resultat, BaseException):
+            raise resultat
+    intervenant: ContexteIntervenant | None = lu_intervenant  # type: ignore[assignment]
+    portail: ProprietesPortail = lu_portail  # type: ignore[assignment]
 
     resolution = resolution_balises.resoudre(
         contexte,
         base.balises,
         intervenant=intervenant,
         avenant=base.avenant,
+        portail=portail,
         cles_template=list(formes_template),
     )
     nom_dossier: str | None = None

@@ -267,7 +267,7 @@ def _valeur_canonique(brut: str, table: Mapping[str, str]) -> str | None:
 
 _LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
 _LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
-_TAILLE_LOT_CONTACTS: Final[int] = 100  # maximum accepté par le batch read v3
+_TAILLE_LOT_OBJETS: Final[int] = 100  # maximum accepté par le batch read v3, tout objet
 _TAILLE_LOT_TRANSACTIONS: Final[int] = 100  # idem
 
 
@@ -588,14 +588,16 @@ class HubSpotClient:
     # ------------------------------------------------------------------ définitions du portail
 
     async def definitions_proprietes(self, objet: str) -> dict[str, dict[str, Any]]:
-        """Définitions des propriétés du portail pour `objet` (`deals` ou `contacts`), par nom
-        interne : `name`, `options`…
+        """Définitions des propriétés du portail pour `objet` (`deals`, `companies` ou
+        `contacts`), par nom interne : `name`, `label`, `type`, `options`…
 
-        Sert à vérifier la correspondance HubSpot avant de l'enregistrer : **un** appel par objet,
-        options comprises, quel que soit le nombre de noms à vérifier. Une propriété inconnue est
+        Sert à vérifier la correspondance HubSpot avant de l'enregistrer, à proposer les
+        propriétés d'une balise et à imprimer le libellé d'une option (§15.15) : **un** appel par
+        objet, options comprises, quel que soit le nombre de noms. Une propriété inconnue est
         simplement absente ; un scope manquant lève `IntegrationError` de statut `403`. Couverte
         par les scopes de lecture des objets (`crm.objects.deals.read`,
-        `crm.objects.contacts.read`), que l'API properties accepte (INT-02).
+        `crm.objects.companies.read`, `crm.objects.contacts.read`), que l'API properties accepte
+        (INT-02).
         """
         reponse = await self._appeler(
             "GET", f"/crm/v3/properties/{objet}", params={"archived": "false"}
@@ -605,6 +607,36 @@ class HubSpotClient:
             for definition in (reponse or {}).get("results") or []
             if isinstance(definition, dict) and definition.get("name")
         }
+
+    async def proprietes_portail(
+        self, objet: str, ids: list[str], noms: tuple[str, ...]
+    ) -> dict[str, dict[str, Any]]:
+        """Propriétés `noms` des objets `ids` (`deals`, `companies` ou `contacts`), **sous leur
+        nom du portail**, par identifiant — lecture groupée, un appel par lot de 100.
+
+        Sert les balises qui désignent une propriété du portail (§15.15) : l'admin l'a choisie
+        dans la liste du portail, sous son nom du portail. La correspondance HubSpot ne s'y
+        applique donc **pas** — traduire `date_de_signature` vers un nom canonique la rendrait
+        sous une autre clé que celle que la balise attend. Lecture seule malgré le `POST`
+        (corps porteur des identifiants), couverte par les scopes de lecture des objets (INT-02).
+        Rien n'est mémorisé : la génération lit ces valeurs une fois, et ne les persiste pas.
+        """
+        if not ids or not noms:
+            return {}
+        par_id: dict[str, dict[str, Any]] = {}
+        for debut in range(0, len(ids), _TAILLE_LOT_OBJETS):
+            lot = ids[debut : debut + _TAILLE_LOT_OBJETS]
+            reponse = await self._appeler(
+                "POST",
+                f"/crm/v3/objects/{objet}/batch/read",
+                json={
+                    "properties": list(noms),
+                    "inputs": [{"id": identifiant} for identifiant in lot],
+                },
+            )
+            for element in (reponse or {}).get("results") or []:
+                par_id[str(element.get("id"))] = dict(element.get("properties") or {})
+        return par_id
 
     async def libelles_association_contacts(self) -> list[str]:
         """Libellés d'association transaction → contact définis sur le portail.
@@ -656,20 +688,11 @@ class HubSpotClient:
         corps porte la liste d'identifiants) : elle est couverte par `crm.objects.contacts.read`
         et ne modifie rien — la contrainte « lecture seule » d'INT-02 est respectée.
 
-        Propriétés demandées sous leur nom sur le portail, rendues sous leur nom canonique.
+        Propriétés demandées sous leur nom sur le portail (`proprietes_portail`), rendues sous
+        leur nom canonique.
         """
         noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_contact)
-        par_id: dict[str, dict[str, Any]] = {}
-        for debut in range(0, len(ids), _TAILLE_LOT_CONTACTS):
-            lot = ids[debut : debut + _TAILLE_LOT_CONTACTS]
-            reponse = await self._appeler(
-                "POST",
-                "/crm/v3/objects/contacts/batch/read",
-                json={
-                    "properties": noms,
-                    "inputs": [{"id": identifiant} for identifiant in lot],
-                },
-            )
-            for objet in reponse.get("results") or []:
-                par_id[str(objet.get("id"))] = _canoniques(objet.get("properties"), inverse)
-        return par_id
+        bruts = await self.proprietes_portail("contacts", ids, tuple(noms))
+        return {
+            identifiant: _canoniques(valeurs, inverse) for identifiant, valeurs in bruts.items()
+        }

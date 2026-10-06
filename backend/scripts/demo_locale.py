@@ -216,17 +216,29 @@ DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
     ("2519", "FS", "signe", "importe", None, False),
 )
 
-#: Balises d'exemple : (code du type, clé, source, format).
-BALISES: tuple[tuple[str, str, str | None, str], ...] = (
-    ("CE", "numero_etude", "etude.numero", "texte"),
-    ("CE", "titre_etude", "etude.titre", "texte"),
-    ("CE", "montant_ht", "transaction.montant", "montant"),
-    ("CE", "date_signature", "dates.signature", "date"),
-    ("CE", "prix_total", "totaux.prix_total", "montant"),
-    ("RM", "intervenant", "intervenant.nom_complet", "texte"),
-    ("RM", "jeh_intervenant", "intervenant.nb_jeh", "texte"),
-    ("RM", "phases_intervenant", "intervenant.phases", "liste"),
-    ("RM", "signataire", None, "texte"),
+#: Types qui reçoivent des avenants (§15.15), et les avenants qui les complètent (§15.14).
+ACCEPTENT_AVENANTS: frozenset[str] = frozenset({"CE", "CC", "BC", "RM"})
+AVENANTS: dict[str, tuple[str, ...]] = {"AV": ("CE", "CC", "BC"), "ARM": ("RM",)}
+
+#: Référentiel des balises (§15.15) : (clé, source, format, codes des types qui l'emploient).
+#: Une balise se définit une fois ; `date_signature` sert la convention et son avenant. Les
+#: sources `hubspot.*` désignent une propriété du portail : la démo ne joint pas HubSpot, elles
+#: s'affichent à l'écran mais ne se rempliraient pas.
+BALISES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "AV", "PC")),
+    ("titre_etude", "etude.titre", "texte", ("CE", "PC")),
+    ("montant_ht", "transaction.montant", "montant", ("CE", "BC")),
+    ("date_signature", "dates.signature", "date", ("CE", "AV")),
+    ("prix_total", "totaux.prix_total", "montant", ("CE",)),
+    ("phases", "phases", "liste", ("CE", "PC")),
+    ("rang_avenant", "avenant.numero", "texte", ("AV", "ARM")),
+    ("raison_sociale", "hubspot.entreprise.name", "texte", ("CE", "CC", "PC")),
+    ("poste_signataire", "hubspot.signataire.jobtitle", "texte", ("CE",)),
+    ("date_cloture", "hubspot.transaction.closedate", "date", ()),
+    ("intervenant", "intervenant.nom_complet", "texte", ("RM", "ARM")),
+    ("jeh_intervenant", "intervenant.nb_jeh", "texte", ("RM",)),
+    ("phases_intervenant", "intervenant.phases", "liste", ("RM",)),
+    ("ecole_intervenant", "hubspot.intervenant.ecole", "texte", ("RM",)),
 )
 
 
@@ -276,7 +288,13 @@ def _payload(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def peupler(base: Path) -> dict[str, int]:
-    """Recrée le schéma et insère le jeu de démo ; rend le nombre de lignes par table."""
+    """Recrée le schéma et insère le jeu de démo ; rend le nombre de lignes par table.
+
+    La base est **effacée**, pas vidée : `drop_all` ne connaît que les tables du modèle courant,
+    et échouait sur une base laissée par un schéma antérieur (clés étrangères de tables qu'il
+    ne sait plus nommer). Rien d'autre que la démo ne lit ce fichier.
+    """
+    base.unlink(missing_ok=True)
     from sqlalchemy import func, select
 
     from app.core.constants import (
@@ -297,7 +315,6 @@ def peupler(base: Path) -> dict[str, int]:
     from app.services import audit, generation
     from seeds.seed import executer_seed
 
-    Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with engine.begin() as connexion:
         executer_seed(connexion)
@@ -310,6 +327,7 @@ def peupler(base: Path) -> dict[str, int]:
                 famille=famille,
                 role_destinataire=role,
                 archive=archive,
+                accepte_avenants=code in ACCEPTENT_AVENANTS,
             )
             for code, libelle, famille, role, archive in TYPES
         }
@@ -317,15 +335,15 @@ def peupler(base: Path) -> dict[str, int]:
         db.flush()
         types["CE"].template_drive_file_id = "demo-template-ce"
         types["RM"].template_drive_file_id = "demo-template-rm"
-        for ordre, (code, cle, source, format_) in enumerate(BALISES):
+        for code_avenant, codes_parents in AVENANTS.items():
+            types[code_avenant].types_parents = [types[code] for code in codes_parents]
+        for cle, source, format_, codes in BALISES:
             db.add(
                 Balise(
-                    type_document_id=types[code].id,
                     cle=cle,
                     source=source,
                     format=format_,
-                    ordre=ordre,
-                    description=None,
+                    types_document=[types[code] for code in codes],
                 )
             )
 

@@ -1,8 +1,11 @@
-"""Contrat public du référentiel des types de documents et de leurs balises (ADM-03).
+"""Contrat public du référentiel des types de documents (ADM-03).
 
 `role_destinataire` est une **clé de rôle métier** (`client`, `intervenant`, `signataire`,
 `payeur`) — jamais un nom interne HubSpot. La traduction vers les libellés d'association
 HubSpot appartient exclusivement à `services/roles_hubspot.py` (MET-03, `DATABASE.md` §2).
+
+Les balises ont leur propre contrat (`schemas/balise.py`) : elles se définissent une fois et se
+rattachent aux types qui les emploient (§15.15).
 """
 
 from __future__ import annotations
@@ -22,18 +25,6 @@ from app.core.libelles import libelle
 FamilleDocument = Literal["commercial", "contractuel", "intervenant", "tresorerie", "autre"]
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
 
-#: Formats de rendu d'une balise (GEN-02, cahier §8.3). Miroir de
-#: `core/constants.FORMATS_BALISE`, lui-même miroir du `CHECK` de `balises.format`.
-FormatBalise = Literal["texte", "montant", "date", "liste"]
-
-_DESCRIPTION_SOURCE = (
-    "Chemin de la donnée dans le contexte de l'étude ou de l'intervenant "
-    "(« dates.signature », « phases[1].titre », « intervenant.nom »), choisi dans la liste "
-    "servie par « GET /types-document/sources-balises ». Une source qui ne désigne aucune "
-    "donnée, ou un format qu'elle n'admet pas, est refusé à l'enregistrement. Nulle tant que "
-    "la balise n'est pas configurée : la génération refuse alors le document en la nommant."
-)
-
 _DESCRIPTION_TEMPLATE = (
     "Identifiant Drive d'un template, choisi dans la liste servie par "
     "« GET /types-document/templates » — un Google Docs ou un Google Slides du dossier "
@@ -43,75 +34,6 @@ _DESCRIPTION_TEMPLATE = (
     "**vide** est refusée — elle contournerait la vérification Drive et laisserait un type "
     "que l'écran dit doté d'un template et que la génération refuse."
 )
-
-
-class BaliseOut(BaseModel):
-    """Définition d'une balise de template : sa clé, sa source et son format (§8.3, GEN-02)."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    type_document_id: int
-    cle: str
-    description: str | None = None
-    source: str | None = Field(default=None, description=_DESCRIPTION_SOURCE)
-    format: FormatBalise
-    ordre: int
-    created_at: datetime
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def format_libelle(self) -> str:
-        """Format tel qu'il s'affiche (`core/libelles.py`)."""
-        return libelle(libelles.FORMATS_BALISE, self.format)
-
-
-class BaliseIn(BaseModel):
-    """Balise soumise par l'admin (ADM-03).
-
-    `source` reste optionnelle : une balise peut être déclarée avant qu'on sache quelle donnée
-    elle porte, et c'est l'état de toutes celles créées avant le Lot 2. Une balise sans source
-    n'est pas pour autant remplie au hasard — la génération refuse le document en la nommant
-    (GEN-04). Une source **présente** est en revanche vérifiée à l'enregistrement, avec son
-    format : c'est trop tard à la génération, le template est déjà copié sur le Drive.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    cle: str = Field(min_length=1, max_length=100)
-    description: str | None = Field(default=None, max_length=1000)
-    source: str | None = Field(default=None, max_length=200, description=_DESCRIPTION_SOURCE)
-    format: FormatBalise = "texte"
-    ordre: int = Field(default=0, ge=0)
-
-
-class SourceBaliseOut(BaseModel):
-    """Une source proposable dans l'éditeur des balises d'un type (ADM-03, GEN-02).
-
-    C'est ce que l'écran affiche en liste déroulante : le chemin à enregistrer, le libellé
-    lisible de la donnée, sa provenance et les formats qu'elle admet. Les chemins indexés
-    (`phases[1].titre`) ne sont pas énumérés — la collection y figure une fois, `indexable`,
-    et l'écran demande le rang.
-    """
-
-    chemin: str
-    libelle: str
-    origine: str
-    origine_libelle: str
-    format_defaut: FormatBalise
-    formats_admis: list[FormatBalise]
-    #: La donnée est une liste : son rendu occupe autant de lignes qu'il y a d'éléments.
-    liste: bool
-    #: La donnée n'existe que sur un document intervenant (GEN-07).
-    intervenant: bool
-    #: Un rang peut être précisé (`phases[1].titre`) pour désigner un élément.
-    indexable: bool
-    #: Formats admis par **un élément** de la source indexée (`phases[2].prix_phase` →
-    #: `montant`) : la liste entière n'admet que `liste`, un élément jamais. Vide si la source
-    #: n'est pas indexable.
-    formats_admis_element: list[FormatBalise]
-    #: Format par défaut d'un élément de la source indexée, `null` si elle n'est pas indexable.
-    format_defaut_element: FormatBalise | None
 
 
 class TemplateDriveOut(BaseModel):
@@ -137,23 +59,11 @@ class TemplateDriveOut(BaseModel):
         return libelle(libelles.TYPES_TEMPLATE, self.mime_type)
 
 
-class BalisesRemplacementIn(BaseModel):
-    """Remplacement intégral de la liste des balises d'un type (ADM-03).
-
-    Remplacement plutôt que CRUD unitaire : l'admin édite une liste, et un remplacement
-    atomique évite les états intermédiaires incohérents entre deux appels.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    balises: list[BaliseIn] = Field(default_factory=list)
-
-
 class TypeDocumentOut(BaseModel):
     """Type de document du référentiel configurable (MET-04, MET-05).
 
-    Sans ses balises : l'éditeur les lit à part (`GET /types-document/{id}/balises`), et les
-    embarquer ici les faisait charger à chaque liste des types pour n'être jamais lues.
+    Ses balises y sont désignées par leurs identifiants (`balises_ids`) : leur définition se lit
+    dans le référentiel des balises (`GET /balises`), une fois pour tous les types.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -165,11 +75,17 @@ class TypeDocumentOut(BaseModel):
     role_destinataire: RoleMetier
     template_drive_file_id: str | None = None
     archive: bool
+    #: Le type peut recevoir des avenants (§15.15) — modifiable par `PUT …/{id}/avenants`.
+    accepte_avenants: bool
     created_at: datetime
     updated_at: datetime
     #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — AV
-    #: complète CE, CC et BC ; ARM complète RM. Modifiable par `PUT …/{id}/parents`.
-    types_parents_ids: list[int] = Field(default_factory=list)
+    #: complète CE, CC et BC ; ARM complète RM. Modifiable par `PUT …/{id}/avenants`.
+    types_parents_ids: list[int]
+    #: Types d'avenant qui complètent ce type — l'inverse de `types_parents_ids`.
+    types_avenant_ids: list[int]
+    #: Balises que ce type emploie (§15.15) — modifiables par `PUT …/{id}/balises`.
+    balises_ids: list[int]
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -194,17 +110,21 @@ class TypeDocumentOut(BaseModel):
         return est_proposable(self)
 
 
-class TypesParentsIn(BaseModel):
-    """Types qu'un type d'avenant complète, en remplacement intégral (§5.3, §15.14).
+class AvenantsTypeIn(BaseModel):
+    """Place d'un type parmi les avenants, réglée en une fois (§5.3, §15.14, §15.15).
 
-    Liste vide : le type n'est plus un avenant. Un avenant complète un document d'origine, jamais
-    un autre avenant ; un avenant de la famille `intervenant` complète un document de la même
+    Trois cas, exclusifs : le type **reçoit des avenants** (`accepte_avenants`, et
+    `types_avenant_ids` dit lesquels le complètent) ; il **est un avenant**
+    (`types_parents_ids` non vide : les types qu'il complète, qui tous reçoivent des avenants) ;
+    ou ni l'un ni l'autre. Un avenant de la famille `intervenant` complète un document de la même
     famille, et seulement lui.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    type_parent_ids: list[int] = Field(default_factory=list, max_length=50)
+    accepte_avenants: bool = False
+    types_parents_ids: list[int] = Field(default_factory=list, max_length=200)
+    types_avenant_ids: list[int] = Field(default_factory=list, max_length=200)
 
 
 class TypeDocumentCreationIn(BaseModel):
@@ -219,6 +139,12 @@ class TypeDocumentCreationIn(BaseModel):
     template_drive_file_id: str | None = Field(
         default=None, min_length=1, max_length=128, description=_DESCRIPTION_TEMPLATE
     )
+    #: Le type pourra recevoir des avenants (§15.15) ; ceux qui le complèteront se règlent
+    #: ensuite, par `PUT …/{id}/avenants`.
+    accepte_avenants: bool = False
+    #: Non vide : le type est un avenant de ces types, qui reçoivent des avenants — lié dès sa
+    #: création, dans la même transaction (mêmes refus que `PUT …/{id}/avenants`).
+    types_parents_ids: list[int] = Field(default_factory=list, max_length=200)
 
 
 class TypeDocumentMajIn(BaseModel):
@@ -226,7 +152,8 @@ class TypeDocumentMajIn(BaseModel):
 
     `code` est absent : le changer romprait les références des documents déjà classés.
     `archive=True` retire le type de la génération et de l'import sans l'effacer : c'est ce
-    qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3).
+    qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3). La place du
+    type parmi les avenants se règle à part (`AvenantsTypeIn`), avec ses liens.
 
     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la

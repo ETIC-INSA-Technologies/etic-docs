@@ -16,8 +16,10 @@ qui comble ce trou, en trois sous-commandes de contrôle du schéma, plus celles
   `evenements_audit` avec le rôle applicatif — c'est la vérification de recette de `DATABASE.md`
   §9, automatisée — et vérifie que ce rôle écrit dans les tables créées après coup, sans `GRANT`
   explicite (`jetons_liage`, `analyses_phasage`, `jetons_depot`, `empreintes_requetes_carte`) ;
-  éprouve enfin `documents.document_parent_id` (`0023`, `NO ACTION`) : un parent ne se supprime
-  pas seul, mais un `DELETE` qui emporte aussi ses avenants passe ;
+  éprouve `documents.document_parent_id` (`0023`, `NO ACTION`) : un parent ne se supprime
+  pas seul, mais un `DELETE` qui emporte aussi ses avenants passe ; éprouve enfin le référentiel
+  des balises (`0024`) : clé unique, et rattachements retirés en cascade avec la balise ou le
+  type ;
 - `verifier-vide` : après `alembic downgrade base`, exige qu'il ne reste que `alembic_version`,
   vide ;
 - `cycle-json` : la dernière migration de version du JSON d'étude (MET-07) est jouée **sur des
@@ -68,7 +70,8 @@ ROLE_PROPRIETAIRE = "eticdocs_owner"
 ROLE_APPLICATIF = "eticdocs_app"
 
 #: Contraintes posées par `0001_initial` : nom → type attendu dans `pg_constraint.contype`.
-#: `ck_etudes_json_sync_source`, supprimée par `0020`, est dans `CONTRAINTES_SUPPRIMEES`.
+#: `ck_etudes_json_sync_source`, supprimée par `0020`, et `uq_balises_type_cle`, supprimée par
+#: `0024`, sont dans `CONTRAINTES_SUPPRIMEES`.
 CONTRAINTES_0001: dict[str, str] = {
     # CHECK
     "ck_etudes_numero_format": "c",  # élargie aux bons de commande par 0003, même nom
@@ -83,7 +86,6 @@ CONTRAINTES_0001: dict[str, str] = {
     "uq_etudes_hubspot_deal_id": "u",
     "uq_types_document_code": "u",
     "uq_etudes_json_etude_id": "u",
-    "uq_balises_type_cle": "u",
     "uq_documents_drive_file_id": "u",
     "uq_liaisons_compte_hubspot_user_id": "u",
     "uq_liaisons_compte_membre_id": "u",
@@ -134,7 +136,7 @@ CONTRAINTES_LOT2: dict[str, str] = {
     "pk_jetons_depot": "p",
     "uq_jetons_depot_nonce_hash": "u",
     "fk_jetons_depot_etude_id_etudes": "f",
-    # 0014 — source et format des balises
+    # 0014 — source et format des balises (recréées sous le même nom par 0024)
     "ck_balises_format": "c",
     "ck_balises_source": "c",
     # 0015 — PDF exporté et origine des documents
@@ -143,14 +145,28 @@ CONTRAINTES_LOT2: dict[str, str] = {
     "uq_documents_pdf_drive_file_id": "u",
 }
 
-#: Comportement `ON DELETE` des clés étrangères du Lot 2 (`pg_constraint.confdeltype`) :
-#: `c` = `CASCADE`, `n` = `SET NULL`, `a` = `NO ACTION`.
+#: Contraintes de `0024` : le référentiel des balises, à clé unique, et ses rattachements aux
+#: types (§15.15).
+CONTRAINTES_0024: dict[str, str] = {
+    "pk_balises": "p",
+    "uq_balises_cle": "u",
+    "pk_types_document_balises": "p",
+    "fk_types_document_balises_type_document_id": "f",
+    "fk_types_document_balises_balise_id": "f",
+}
+
+#: Comportement `ON DELETE` des clés étrangères du Lot 2 et de `0024`
+#: (`pg_constraint.confdeltype`) : `c` = `CASCADE`, `n` = `SET NULL`, `a` = `NO ACTION`.
 SUPPRESSIONS_LOT2: dict[str, str] = {
     "fk_analyses_phasage_etude_id_etudes": "c",
     "fk_jetons_depot_etude_id_etudes": "c",
     # 0023 — avenant rattaché à son document d'origine : vérifié en fin d'instruction, pour
     # qu'un seul `DELETE` emporte une étude et tous ses documents (`_supprimer_des_avenants`).
     "fk_documents_document_parent_id": "a",
+    # 0024 — un type supprimé emporte ses rattachements ; une balise supprimée est retirée des
+    # types qui l'employaient (`_retirer_une_balise`).
+    "fk_types_document_balises_type_document_id": "c",
+    "fk_types_document_balises_balise_id": "c",
 }
 
 #: Index du Lot 2 : nom → fragments attendus dans `pg_indexes.indexdef`. Le prédicat de
@@ -167,6 +183,11 @@ INDEX_LOT2: dict[str, tuple[str, ...]] = {
     "ix_jetons_depot_expire_at": ("jetons_depot", "expire_at"),
 }
 
+#: Index de `0024` : « quels types emploient cette balise ? » se lit par la balise.
+INDEX_0024: dict[str, tuple[str, ...]] = {
+    "ix_types_document_balises_balise_id": ("types_document_balises", "balise_id"),
+}
+
 #: Index supprimés par une migration ultérieure : leur retour à la tête serait une régression.
 INDEX_SUPPRIMES: tuple[str, ...] = ("ix_etudes_json_schema_version",)
 
@@ -175,19 +196,26 @@ COLONNES_NOT_NULL_0007: tuple[tuple[str, str], ...] = (
     ("sessions_admin", "jeton_rafraichissement_chiffre"),
 )
 
-#: Colonnes supprimées par une migration ultérieure (`0007`, `0020`, `0021`) : `(table, colonne)`.
+#: Colonnes supprimées par une migration ultérieure (`0007`, `0020`, `0021`, `0024`) :
+#: `(table, colonne)`.
 COLONNES_SUPPRIMEES: tuple[tuple[str, str], ...] = (
     ("liaisons_compte", "derniere_utilisation_at"),
     ("etudes_json", "sync_source"),
     # Le phasage technique n'est plus un document : l'analyse désigne son PDF elle-même.
     ("analyses_phasage", "document_id"),
+    # Une balise n'appartient plus à un type : elle s'y rattache (`types_document_balises`).
+    ("balises", "type_document_id"),
+    ("balises", "ordre"),
 )
+
+#: Colonnes que `0024` rend obligatoires : une balise se crée avec la donnée qu'elle affiche.
+COLONNES_NOT_NULL_0024: tuple[tuple[str, str], ...] = (("balises", "source"),)
 
 #: Colonnes que `0020` rend nullables : `(table, colonne)`.
 COLONNES_NULLABLES_0020: tuple[tuple[str, str], ...] = (("etudes_json", "sync_at"),)
 
 #: Contraintes supprimées par une migration ultérieure : leur retour serait une régression.
-CONTRAINTES_SUPPRIMEES: tuple[str, ...] = ("ck_etudes_json_sync_source",)
+CONTRAINTES_SUPPRIMEES: tuple[str, ...] = ("ck_etudes_json_sync_source", "uq_balises_type_cle")
 
 # --- JSON d'étude : la dernière migration de version, jouée sur des données ------------------
 #
@@ -502,6 +530,52 @@ def _supprimer_des_avenants(applicatif: psycopg.Connection, echecs: list[str]) -
             echecs.append(f"un DELETE qui emporte parent et avenants est refusé : {erreur}")
 
 
+def _retirer_une_balise(applicatif: psycopg.Connection, echecs: list[str]) -> None:
+    """`types_document_balises` (0024) : le rôle applicatif y écrit sans `GRANT` explicite, une
+    clé de balise ne se répète pas, et les deux `CASCADE` retirent le rattachement — balise
+    supprimée (`services/balises.py::supprimer`) comme type supprimé.
+
+    Transaction annulée, comme `_ecrire_dans_les_tables_du_lot2`.
+    """
+    with applicatif.transaction(force_rollback=True):
+        (type_id,) = applicatif.execute(
+            "INSERT INTO types_document (code, libelle, famille, role_destinataire) "
+            "VALUES ('CIB', 'CIB', 'contractuel', 'signataire') RETURNING id"
+        ).fetchone()
+        balises = [
+            applicatif.execute(
+                "INSERT INTO balises (cle, source) VALUES (%s, 'etude.numero') RETURNING id",
+                (cle,),
+            ).fetchone()[0]
+            for cle in ("ci_retiree", "ci_gardee")
+        ]
+        for balise_id in balises:
+            applicatif.execute(
+                "INSERT INTO types_document_balises (type_document_id, balise_id) VALUES (%s, %s)",
+                (type_id, balise_id),
+            )
+        try:
+            with applicatif.transaction():
+                applicatif.execute(
+                    "INSERT INTO balises (cle, source) VALUES ('ci_retiree', 'etude.titre')"
+                )
+            echecs.append("uq_balises_cle admet deux balises de même clé")
+        except errors.UniqueViolation:
+            pass
+        applicatif.execute("DELETE FROM balises WHERE id = %s", (balises[0],))
+        (restants,) = applicatif.execute(
+            "SELECT count(*) FROM types_document_balises WHERE type_document_id = %s", (type_id,)
+        ).fetchone()
+        if restants != 1:
+            echecs.append(f"une balise supprimée laisse {restants - 1} rattachement(s) orphelin(s)")
+        applicatif.execute("DELETE FROM types_document WHERE id = %s", (type_id,))
+        (restants,) = applicatif.execute(
+            "SELECT count(*) FROM types_document_balises WHERE type_document_id = %s", (type_id,)
+        ).fetchone()
+        if restants:
+            echecs.append("un type supprimé laisse ses rattachements de balises")
+
+
 def verifier_tete() -> None:
     echecs: list[str] = []
 
@@ -514,7 +588,13 @@ def verifier_tete() -> None:
         contraintes = {nom: type_ for nom, type_, _, _ in lignes}
         suppressions = {nom: suppression for nom, _, suppression, _ in lignes}
         definitions = {nom: definition for nom, _, _, definition in lignes}
-        for nom, attendu in {**CONTRAINTES_0001, **CONTRAINTES_0006, **CONTRAINTES_LOT2}.items():
+        attendues = {
+            **CONTRAINTES_0001,
+            **CONTRAINTES_0006,
+            **CONTRAINTES_LOT2,
+            **CONTRAINTES_0024,
+        }
+        for nom, attendu in attendues.items():
             trouve = contraintes.get(nom)
             if trouve != attendu:
                 echecs.append(f"contrainte {nom} : attendu contype={attendu!r}, trouvé {trouve!r}")
@@ -538,7 +618,7 @@ def verifier_tete() -> None:
             if " WHERE " in definition
         }
         echecs += comparer_listes(predicats_partiels_du_modele(), predicats, objet="index partiel")
-        for nom, fragments in {**INDEX_0001, **INDEX_0006, **INDEX_LOT2}.items():
+        for nom, fragments in {**INDEX_0001, **INDEX_0006, **INDEX_LOT2, **INDEX_0024}.items():
             definition = index.get(nom)
             if definition is None:
                 echecs.append(f"index {nom} absent")
@@ -557,7 +637,7 @@ def verifier_tete() -> None:
                 "WHERE table_schema = 'public'"
             ).fetchall()
         }
-        for cle in COLONNES_NOT_NULL_0007:
+        for cle in (*COLONNES_NOT_NULL_0007, *COLONNES_NOT_NULL_0024):
             if colonnes.get(cle) != "NO":
                 trouve = colonnes.get(cle)
                 echecs.append(f"colonne {'.'.join(cle)} : attendue NOT NULL, trouvé {trouve!r}")
@@ -600,6 +680,7 @@ def verifier_tete() -> None:
             applicatif.execute("DELETE FROM jetons_liage WHERE expire_at <= now()")
         _ecrire_dans_les_tables_du_lot2(applicatif, echecs)
         _supprimer_des_avenants(applicatif, echecs)
+        _retirer_une_balise(applicatif, echecs)
 
     _conclure(
         echecs,

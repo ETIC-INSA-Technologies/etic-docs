@@ -36,6 +36,10 @@ MOTIF_NUMERO_BC: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}[1-9][0-9]*\Z")
 #: Forme d'un identifiant d'etude, tous types confondus — miroir du `CHECK` de `etudes.numero`.
 MOTIF_NUMERO_ETUDE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{4}(?:[1-9][0-9]*)?\Z")
 
+# Forme d'un nom interne de propriete HubSpot : minuscules, chiffres et `_`, lettre en tete —
+# celle que le portail impose. Partagee par la correspondance HubSpot et les balises.
+MOTIF_NOM_PROPRIETE_HUBSPOT: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]{0,99}\Z")
+
 # --- Incoherences entre une etude et sa transaction (cahier §5.1.1) ---------------------
 # `identifiant_en_double` : une transaction designe un identifiant deja pris par l'etude d'une
 # autre transaction. `numero_divergent` : la transaction d'une etude a ete renommee (MET-15).
@@ -237,6 +241,49 @@ ORIGINES_DONNEE: Final[tuple[str, ...]] = (
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
 )
+
+# Provenance d'une balise (ADM-03, §15.15) : **d'ou** vient l'information qu'elle affiche, telle
+# que l'admin la choisit. Ce n'est pas `ORIGINES_DONNEE` (ou corriger une donnee manquante) : le
+# client et le payeur ont la meme origine, HubSpot, mais ne sont pas la meme personne. Quatre
+# provenances designent un contact par son role, deux un objet HubSpot ; les autres sont des
+# donnees qu'ETIC Docs prepare (JSON d'etude, annuaire, document d'origine d'un avenant).
+PROVENANCE_ETUDE: Final[str] = "etude"
+PROVENANCE_TRANSACTION: Final[str] = "transaction"
+PROVENANCE_ENTREPRISE: Final[str] = "entreprise"
+PROVENANCE_CLIENT: Final[str] = "client"
+PROVENANCE_SIGNATAIRE: Final[str] = "signataire"
+PROVENANCE_PAYEUR: Final[str] = "payeur"
+PROVENANCE_INTERVENANT: Final[str] = "intervenant"
+PROVENANCE_PHASAGE: Final[str] = "phasage"
+PROVENANCE_ANNUAIRE: Final[str] = "annuaire"
+PROVENANCE_AVENANT: Final[str] = "avenant"
+PROVENANCES_BALISE: Final[tuple[str, ...]] = (
+    PROVENANCE_TRANSACTION,
+    PROVENANCE_ENTREPRISE,
+    PROVENANCE_CLIENT,
+    PROVENANCE_SIGNATAIRE,
+    PROVENANCE_PAYEUR,
+    PROVENANCE_INTERVENANT,
+    PROVENANCE_ETUDE,
+    PROVENANCE_PHASAGE,
+    PROVENANCE_ANNUAIRE,
+    PROVENANCE_AVENANT,
+)
+
+# Objets HubSpot dont une balise peut lire **n'importe quelle propriete** du portail, par
+# provenance : la transaction, son entreprise, et un contact designe par son role (le contact du
+# document pour l'intervenant). Valeurs : segment d'objet de l'API CRM v3.
+OBJET_HUBSPOT_TRANSACTION: Final[str] = "deals"
+OBJET_HUBSPOT_ENTREPRISE: Final[str] = "companies"
+OBJET_HUBSPOT_CONTACT: Final[str] = "contacts"
+OBJETS_HUBSPOT_PAR_PROVENANCE: Final[dict[str, str]] = {
+    PROVENANCE_TRANSACTION: OBJET_HUBSPOT_TRANSACTION,
+    PROVENANCE_ENTREPRISE: OBJET_HUBSPOT_ENTREPRISE,
+    PROVENANCE_CLIENT: OBJET_HUBSPOT_CONTACT,
+    PROVENANCE_SIGNATAIRE: OBJET_HUBSPOT_CONTACT,
+    PROVENANCE_PAYEUR: OBJET_HUBSPOT_CONTACT,
+    PROVENANCE_INTERVENANT: OBJET_HUBSPOT_CONTACT,
+}
 
 # Cles de role **metier** (MET-03). La base ne stocke jamais les noms internes des libelles
 # d'association HubSpot (`signataire_decideur`, ...) : la traduction passe exclusivement par le

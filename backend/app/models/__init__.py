@@ -30,6 +30,7 @@ from app.models.parametre import Parametre
 from app.models.session_admin import SessionAdmin
 from app.models.type_document import TypeDocument
 from app.models.type_document_avenant import TypeDocumentAvenant
+from app.models.type_document_balise import TypeDocumentBalise
 
 __all__ = [
     "INDEX_ANALYSE_OUVERTE",
@@ -54,6 +55,7 @@ __all__ = [
     "TimestampMixin",
     "TypeDocument",
     "TypeDocumentAvenant",
+    "TypeDocumentBalise",
     "bigint_pk",
     "check_in",
 ]

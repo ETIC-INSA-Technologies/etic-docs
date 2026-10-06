@@ -19,10 +19,11 @@ ou 2, et pas toujours avec un message qui désigne la bonne cause.
 |---|---|---|---|
 | 0.1 | Activer l'**API Google Docs** et l'**API Google Slides** | Console Google Cloud, projet du compte de service, « API et services activés » | Ce n'est **pas** une affaire de scope : sans activation, l'appel répond `403 accessNotConfigured` alors que les droits sont corrects. ETIC Docs le remonte en « Google Drive indisponible » — un message qui envoie chercher au mauvais endroit. L'API Drive, déjà active pour le Lot 1, ne suffit pas |
 | 0.2 | Vérifier que le compte de service est **« Gestionnaire de contenu »** du Drive partagé | Partage du Drive partagé | Copier, modifier et mettre à la corbeille lui suffisent. **Ne pas** le passer « Gestionnaire » : ce rôle n'est exigé que par `files.delete`, qu'ETIC Docs n'appelle jamais (GEN-06 met à la corbeille, donc reste récupérable) |
-| 0.3 | Déposer au moins un **template** dans `Templates` du Drive partagé | Drive partagé, sous le dossier racine | Un Google Doc ou un Google Slides : le rattachement refuse tout autre type de fichier. Pour l'étape 7, prévoir en plus un type de document dont le référentiel déclare une balise **sans source** — la faute est dans le référentiel, pas dans le fichier |
+| 0.3 | Déposer au moins un **template** dans `Templates` du Drive partagé | Drive partagé, sous le dossier racine | Un Google Doc ou un Google Slides : le rattachement refuse tout autre type de fichier. Pour l'étape 7, prévoir en plus un template qui porte une balise `{{…}}` que son type n'emploie **pas** (une clé absente du référentiel, ou présente mais non choisie dans l'onglet Balises du type) |
 | 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | La suite de tests tourne sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
 | 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**. La CE porte son nombre de JEH et son montant (total signé sans frais, ou montant, frais de gestion et éco-participation), **aucun contact « Intervenant.e »** au départ, et deux contacts intervenants prêts à être associés | Portail HubSpot 8632125 | L'étape 2 attend l'écart « aucun intervenant » ; l'étape 3 associe les deux contacts, ce qui exige la saisie de la répartition. Sans nombre de JEH ni montant, le prix du JEH ne se déduit pas : écart « Prix du JEH » |
 | 0.6 | Préparer un **PDF de phasage technique** rédigé sur le modèle de l'association : phases planifiées en semaines (`Start_week`, `Last_week`), JEH par phase, livrables — **sans** noms d'intervenants ni prix du JEH, comme un vrai phasage | — | C'est ce que l'analyse doit savoir lire depuis l'amendement du 2026-10-05 : ce qu'un phasage n'écrit pas est repris de la transaction |
+| 0.7 | Créer les **types de documents** (PC, CE, RM et AV au moins) ; sur la page de la CE, onglet Avenants, indiquer qu'elle **reçoit des avenants** et choisir AV (ou, depuis AV, choisir la CE) — sans ce lien, l'étape 8 ne suggère aucun avenant. Puis les **balises** de leurs templates : Admin → Balises pour les définir, puis, sur la page de chaque type, onglet Balises, « Comparer au template » et ajouter celles qui manquent. Parmi elles, une balise de la CE sur une **propriété du portail HubSpot** hors catalogue — de préférence une **liste de choix** de la transaction ou de l'entreprise, renseignée sur la transaction de test, et **pas** `type_de_contrat` ni une propriété que la resynchronisation lit (l'étape 6 la vide) —, choisie dans la liste que l'écran propose | Admin → Types de documents, Admin → Balises | Aucune balise n'est créée d'office (cahier §15.15) : sans elles, la génération des étapes 5 et 6 est refusée, chaque clé du template étant une balise que le type n'emploie pas. Si la liste des propriétés d'**entreprise** ne s'affiche pas alors que celles de la transaction s'affichent, c'est le point 14 de `INTEGRATIONS.md` §7 |
 
 Aucun scope OAuth supplémentaire, aucune nouvelle variable d'environnement : `GOOGLE_*`,
 `HUBSPOT_*` et le reste sont ceux du Lot 1.
@@ -119,7 +120,7 @@ sans bloquer. À 55 %, aucun avertissement. L'audit porte `retribution.confirmat
 
 **Constaté** —
 
-### 6. CE, récapitulatif de mission et export PDF — GEN-03, GEN-05, GEN-07, INT-03, HUB-08 à HUB-10
+### 6. CE, récapitulatif de mission et export PDF — GEN-02, GEN-03, GEN-05, GEN-07, INT-03, HUB-08 à HUB-10
 
 **Faire** — Générer la CE, puis le RM de l'intervenant. Exporter le RM en PDF.
 
@@ -139,12 +140,19 @@ correction est dans le template : réécrire la balise d'un seul trait. Seule li
 coupée à un endroit **et** intacte à un autre du même document n'est pas détectée (Google
 remplace l'occurrence intacte) — relire le document produit si le template répète ses balises.
 
+**À faire aussi — balise sur une propriété du portail** (GEN-02, cahier §15.15) — Dans la CE,
+retrouver la balise créée en 0.7 sur une propriété HubSpot. **Attendu** : elle porte la valeur de
+la transaction de test telle que HubSpot l'affiche — pour une liste de choix, le **libellé** de
+l'option (« Madame »), jamais sa valeur interne (« mme ») ; une date en français, un montant en
+euros si c'est le format choisi. Puis vider la propriété dans HubSpot et régénérer : la génération
+est **refusée**, la propriété nommée parmi les données manquantes. La remettre avant l'étape 8.
+
 **Constaté** —
 
 ### 7. Refus sur données manquantes — GEN-04
 
-**Faire** — Sur le type de document préparé en 0.3 (une balise déclarée **sans source**), tenter
-la génération.
+**Faire** — Sur le type de document préparé en 0.3 (un template qui porte une balise que le type
+n'emploie pas), tenter la génération.
 
 **Attendu** — Génération **refusée**, avec la **liste des données manquantes** : pour chacune, ce
 qui manque et où le corriger. **Rien n'a été créé sur le Drive** : le refus précède la copie du
@@ -152,10 +160,15 @@ template, il n'y a donc rien à chercher dans la corbeille. La compensation NFR-
 moitié du parcours — un échec **après** la copie (remplissage, référencement, export) met la copie
 à la corbeille et annule la transaction.
 
-Deux fautes symétriques, à ne pas confondre : une balise **sans source** refuse le document (ici) ;
-une balise **avec source mais absente du template** ne refuse rien **si sa donnée est
-présente**, et se journalise (étape 6) — une balise déclarée est résolue même absente du
-template, donc refuse le document si sa donnée manque.
+La donnée manquante nomme la balise et dit de l'**ajouter aux balises du type**, ou de la retirer
+du template. Une balise a toujours une source depuis le 2026-10-06 (cahier §15.15) : la faute
+« balise sans source » n'existe plus.
+
+Deux fautes symétriques, à ne pas confondre : une clé du template **que le type n'emploie pas**
+refuse le document (ici) ; une balise **employée par le type mais absente du template** ne refuse
+rien **si sa donnée est présente**, et se journalise (étape 6) — une balise employée est résolue
+même absente du template, donc refuse le document si sa donnée manque. L'onglet Balises du type
+montre les deux à l'avance (« Comparer au template »).
 
 **Constaté** —
 
@@ -200,6 +213,9 @@ cite aucun intervenant, `complement` et `repartition` ne gardent que des identif
 (amendement du 2026-10-05, migration `0019`). Seul un contexte complémentaire rédigé par un
 membre pourrait en citer un (`DATABASE.md` §10, étape 5 *bis*).
 
+Et la valeur de la propriété HubSpot que porte la balise de l'étape 6 n'est **nulle part** en base
+ni dans le journal : seul son nom figure, dans `balises.source` (cahier §15.15, `DATABASE.md` §10).
+
 **Constaté** —
 
 ### 11. Indisponibilités — NFR-06, MET-10
@@ -217,7 +233,7 @@ consultation, elle, reste possible. Aucune donnée corrompue, aucun document à 
 
 ## Ce que la recette doit constater, sans que ce soit un verdict
 
-Quatre points que seuls les services réels peuvent dire. Ils n'entrent pas dans l'acceptation,
+Cinq points que seuls les services réels peuvent dire. Ils n'entrent pas dans l'acceptation,
 mais leur réponse peut changer du code.
 
 | # | Point | Où on le voit |
@@ -226,6 +242,7 @@ mais leur réponse peut changer du code.
 | 2 | **Plafond de jetons de sortie** face à un long phasage : `max_tokens` est à 16 000. La troncature **est** détectée (`stop_reason == "max_tokens"` → résultat marqué tronqué) — reste à savoir si elle survient | Étape 2, sur le PDF le plus fourni |
 | 3 | **Lecture de la planification** d'un vrai phasage : les colonnes `Start_week` / `Last_week` du récapitulatif deviennent-elles les semaines de chaque phase, sans conversion en dates ni manque déclaré ? | Étapes 2 et 4. Des semaines manquées laissent la phase « Informations manquantes » ; à corriger par un contexte complémentaire, puis dans le prompt si cela se répète |
 | 4 | **Balise coupée par la mise en forme** : `replaceAllText` ne remplace que ce qui est contigu, et la génération refuse plutôt que de livrer un document à trous. Reste à voir si de vrais templates déclenchent ce refus | Étape 6 |
+| 5 | **Propriétés du portail sous les scopes accordés** : définitions et lecture groupée des **entreprises** sous le seul `crm.objects.companies.read`, et comportement d'une propriété **sensible** choisie pour une balise (absente de la liste, ou vide à la lecture) — `INTEGRATIONS.md` §7, point 14 | Préparation 0.7 et étape 6 |
 
 ## Limites connues, à ne pas confondre avec un échec
 

@@ -12,6 +12,7 @@ schéma ne garantit dans le temps.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -318,6 +319,40 @@ def test_met18_aucune_donnee_personnelle_n_est_persistee_ni_journalisee(
     assert intervenant.numero_securite_sociale == TEMOINS["n__de_securite_social"]
     # Seul l'identifiant de contact est en base (MET-11).
     assert INTERVENANT in contenu_base
+
+
+def test_met18_les_proprietes_du_portail_ne_sont_ni_persistees_ni_journalisees(
+    db: Session, contexte, contact_hubspot, definitions_hubspot, caplog
+):
+    """§15.15 : une balise peut désigner n'importe quelle propriété du portail — une adresse,
+    une date de naissance. Leurs valeurs suivent la règle de l'intervenant (NFR-05) : lues à
+    la génération, elles ne vivent que dans le document produit. Même balayage, même niveau
+    de journal ; une option de liste est lue avec son libellé, témoin lui aussi."""
+    contact_hubspot()
+    definitions_hubspot(
+        "contacts",
+        {"name": "civilite", "options": [{"value": "Madame", "label": "Madame Temoinette"}]},
+    )
+    requises = {"intervenant": {"adresse", "date_of_birth", "civilite"}}
+
+    with caplog.at_level(logging.DEBUG):
+        portail = asyncio.run(
+            contexte_etude.proprietes_portail(
+                contexte, requises, hubspot_contact_id=INTERVENANT, hubspot=HubSpotClient()
+            )
+        )
+
+    db.expire_all()
+    contenu_base = _valeurs_en_base(db)
+    journaux = caplog.text
+    temoins = [TEMOINS["adresse"], TEMOINS["date_of_birth"], "Madame Temoinette"]
+    for temoin in temoins:
+        assert temoin not in contenu_base, f"{temoin} persistée en base"
+        assert temoin not in journaux, f"{temoin} journalisée"
+
+    # La donnée a bien été lue : le test ne passe pas parce que rien ne s'est produit.
+    assert portail.contacts[INTERVENANT]["adresse"] == TEMOINS["adresse"]
+    assert portail.options["contacts"]["civilite"] == {"Madame": "Madame Temoinette"}
 
 
 def test_met18_le_contexte_intervenant_n_est_expose_par_aucune_route(client, entetes_manage):

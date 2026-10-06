@@ -39,7 +39,7 @@ export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: stri
       <div role="tablist" aria-label={libelle} className="mb-4 flex gap-6 border-b border-line">
         {onglets.map((onglet, index) => (
           <button
-            key={onglet.libelle}
+            key={index}
             type="button"
             role="tab"
             id={idOnglet(index)}
@@ -60,7 +60,7 @@ export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: stri
       </div>
       {onglets.map((onglet, index) => (
         <div
-          key={onglet.libelle}
+          key={index}
           role="tabpanel"
           id={idPanneau(index)}
           aria-labelledby={idOnglet(index)}

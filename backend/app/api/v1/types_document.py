@@ -1,15 +1,15 @@
-"""Référentiel des types de documents et de leurs balises — ADM-03.
+"""Référentiel des types de documents — ADM-03.
 
 Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). Un type
 s'archive (`PATCH … {"archive": true}`) ou se supprime (`DELETE`) ; la suppression est refusée
 tant qu'un document l'utilise — ses documents continuent de désigner leur type
-(`DATABASE.md` §4.3).
+(`DATABASE.md` §4.3). Ses balises se définissent dans leur propre référentiel (`/balises`) ; le
+type choisit seulement celles qu'il emploie (§15.15).
 
-Trois routes attendent Drive, qui fait autorité sur les templates (ADM-03) : la liste des
-templates proposables, la création et la modification (vérification du template associé). Elles
-restent `async`, et la réponse des deux écritures — dont les horodatages posés par la base se
-relisent — est construite hors de la boucle d'événements, comme le reste de leurs accès base.
-Les autres routes sont `def`.
+Quatre routes attendent Google, qui fait autorité sur les templates (ADM-03) : la liste des
+templates proposables, la création et la modification (vérification du template associé), et
+la lecture des balises écrites dans le template. Elles restent `async`, et leurs accès base sont
+faits hors de la boucle d'événements. Les autres routes sont `def`.
 """
 
 from __future__ import annotations
@@ -21,17 +21,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
+from app.schemas.balise import BaliseOut, BalisesTemplateOut, BalisesTypeIn, CleTemplateOut
 from app.schemas.type_document import (
-    BaliseOut,
-    BalisesRemplacementIn,
-    SourceBaliseOut,
+    AvenantsTypeIn,
     TemplateDriveOut,
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
     TypeDocumentOut,
-    TypesParentsIn,
 )
-from app.services import avenants, resolution_balises, types_document
+from app.services import avenants, balises, types_document
 
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
@@ -52,40 +50,14 @@ def lister_types(
     return [TypeDocumentOut.model_validate(ligne) for ligne in lignes]
 
 
-@router.get("/sources-balises", summary="Sources proposables pour une balise")
-def lister_sources_balises(principal: Gestion) -> list[SourceBaliseOut]:
-    """Catalogue des données qu'une balise peut afficher (ADM-03, GEN-02).
-
-    Déclarée **avant** `/{type_document_id}` : ce segment n'est pas un identifiant, et la
-    route paramétrée le refuserait en 422. Aucun accès base — le catalogue vit dans le code.
-    """
-    return [
-        SourceBaliseOut(
-            chemin=source.chemin,
-            libelle=source.libelle,
-            origine=source.origine,
-            origine_libelle=source.origine_libelle,
-            format_defaut=source.format_defaut,  # type: ignore[arg-type]
-            formats_admis=list(source.formats_admis),  # type: ignore[arg-type]
-            liste=source.liste,
-            intervenant=source.intervenant,
-            indexable=source.indexable,
-            formats_admis_element=list(source.formats_admis_element),  # type: ignore[arg-type]
-            format_defaut_element=source.format_defaut_element,  # type: ignore[arg-type]
-        )
-        for source in resolution_balises.catalogue()
-    ]
-
-
 @router.get("/templates", summary="Templates du Drive proposables pour un type")
 async def lister_templates(principal: Gestion) -> list[TemplateDriveOut]:
     """Templates de `ETIC Docs/Templates` parmi lesquels associer celui d'un type (ADM-03).
 
-    Déclarée **avant** `/{type_document_id}`, comme `/sources-balises` : ce segment n'est pas
-    un identifiant. Aucun accès base : c'est le **Drive** qui fait autorité sur cette liste, et
-    lui seul sait ce que les membres y ont déposé. Drive indisponible → `502 service=drive`
-    (NFR-06) : l'écran le signale sans perdre le reste du formulaire, un libellé se modifiant
-    sans Drive.
+    Déclarée **avant** `/{type_document_id}` : ce segment n'est pas un identifiant. Aucun accès
+    base : c'est le **Drive** qui fait autorité sur cette liste, et lui seul sait ce que les
+    membres y ont déposé. Drive indisponible → `502 service=drive` (NFR-06) : l'écran le signale
+    sans perdre le reste du formulaire, un libellé se modifiant sans Drive.
     """
     return [
         TemplateDriveOut(drive_file_id=fichier.id, nom=fichier.nom, mime_type=fichier.mime_type)
@@ -95,7 +67,7 @@ async def lister_templates(principal: Gestion) -> list[TemplateDriveOut]:
 
 @router.get("/{type_document_id}", summary="Détail d'un type de document")
 def obtenir_type(db: SessionDb, principal: Gestion, type_document_id: IdType) -> TypeDocumentOut:
-    """Type de document, ou 404 ; ses balises se lisent par `GET …/balises`."""
+    """Type de document, ou 404."""
     return TypeDocumentOut.model_validate(types_document.obtenir(db, type_document_id))
 
 
@@ -106,9 +78,24 @@ async def creer_type(
     """Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
 
     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
-    Drive indisponible → 502."""
+    Drive indisponible → 502. Des `types_parents_ids` en font un avenant de ces types, dans la
+    même transaction : un lien refusé (mêmes refus que `PUT …/avenants`) ne crée rien."""
     ligne = await types_document.creer(db, donnees=donnees, principal=principal, request=request)
-    return await run_in_threadpool(TypeDocumentOut.model_validate, ligne)
+
+    def lier_et_servir() -> TypeDocumentOut:
+        if donnees.types_parents_ids:
+            avenants.configurer_avenants(
+                db,
+                type_document_id=ligne.id,
+                accepte_avenants=donnees.accepte_avenants,
+                types_parents_ids=donnees.types_parents_ids,
+                types_avenant_ids=[],
+                principal=principal,
+                request=request,
+            )
+        return TypeDocumentOut.model_validate(ligne)
+
+    return await run_in_threadpool(lier_et_servir)
 
 
 @router.patch("/{type_document_id}", summary="Modifie un type de document")
@@ -139,61 +126,90 @@ async def modifier_type(
 def supprimer_type(
     db: SessionDb, principal: Gestion, request: Request, type_document_id: IdType
 ) -> None:
-    """Supprime le type et ses balises, journalisé (`type.suppression`). Un type qu'un document
-    utilise encore : `409` (`details.raison = "type_utilise"`), à archiver plutôt. Le template
+    """Supprime le type, journalisé (`type.suppression`) ; ses balises restent au référentiel.
+    Un type qu'un document utilise encore : `409` (`details.raison = "type_utilise"`), à
+    archiver plutôt ; un de ses avenants, sans autre type d'origine, qui cesserait d'en être un
+    avec des balises d'avenant : `409 balises_hors_avenant` (`details.avenants`). Le template
     reste sur le Drive."""
     types_document.supprimer(
         db, type_document_id=type_document_id, principal=principal, request=request
     )
 
 
-@router.put("/{type_document_id}/parents", summary="Types qu'un type d'avenant complète")
-def remplacer_parents(
+@router.put("/{type_document_id}/avenants", summary="Place d'un type parmi les avenants")
+def configurer_avenants(
     db: SessionDb,
     principal: Gestion,
     request: Request,
     type_document_id: IdType,
-    donnees: TypesParentsIn,
+    donnees: AvenantsTypeIn,
 ) -> TypeDocumentOut:
-    """Remplace la liste des types que ce type complète (§5.3, §15.14) — vide : il n'est plus
-    un avenant. Rend le type, `types_parents_ids` à jour.
+    """Règle en une fois si le type reçoit des avenants, lesquels le complètent, ou ce qu'il
+    complète s'il en est un (§5.3, §15.14, §15.15). Rend le type à jour.
 
-    Refus : `404` type inconnu ; `422` sur `type_parent_ids` (type inconnu, lui-même, un type
-    qui est lui-même un avenant, famille incompatible) ; `409` (`details.raison`) si ce type
-    reçoit déjà des avenants (`lien_type_deja_parent`) ou si un lien retiré est employé par un
-    document rattaché (`lien_utilise`). Journalisé en `type.modification`."""
-    ligne = avenants.remplacer_parents(
+    Refus : `404` type inconnu ; `422` sur `types_parents_ids` ou `types_avenant_ids` (type
+    inconnu, lui-même, les deux listes à la fois, parent qui ne reçoit pas d'avenant, avenant
+    qui en reçoit, famille incompatible) ; `409 lien_utilise` si un lien retiré est employé par
+    un document rattaché ; `409 balises_hors_avenant` (`details.avenants`) si le type, ou un
+    avenant qu'il cesse de recevoir sans autre type d'origine, cesse d'être un avenant avec des
+    balises d'avenant. Journalisé en `type.modification`."""
+    ligne = avenants.configurer_avenants(
         db,
         type_document_id=type_document_id,
-        type_parent_ids=donnees.type_parent_ids,
+        accepte_avenants=donnees.accepte_avenants,
+        types_parents_ids=donnees.types_parents_ids,
+        types_avenant_ids=donnees.types_avenant_ids,
         principal=principal,
         request=request,
     )
     return TypeDocumentOut.model_validate(ligne)
 
 
-@router.get("/{type_document_id}/balises", summary="Balises d'un type")
+@router.get("/{type_document_id}/balises", summary="Balises qu'un type emploie")
 def lister_balises(db: SessionDb, principal: Gestion, type_document_id: IdType) -> list[BaliseOut]:
-    """Balises définies pour ce type, dans leur ordre d'affichage (§8.3)."""
+    """Balises que les documents de ce type remplissent, triées par clé (§15.15)."""
     lignes = types_document.lister_balises(db, type_document_id=type_document_id)
     return [BaliseOut.model_validate(ligne) for ligne in lignes]
 
 
-@router.put("/{type_document_id}/balises", summary="Remplace les balises d'un type")
+@router.put("/{type_document_id}/balises", summary="Choisit les balises qu'un type emploie")
 def remplacer_balises(
     db: SessionDb,
     principal: Gestion,
     request: Request,
     type_document_id: IdType,
-    donnees: BalisesRemplacementIn,
+    donnees: BalisesTypeIn,
 ) -> list[BaliseOut]:
-    """Remplacement intégral de la liste : ce référentiel porte la **définition** des balises,
-    et `services/resolution_balises.py` leur résolution contre le contexte GEN-01 (GEN-02, §5.5)."""
+    """Remplacement intégral de la sélection, journalisé (`type.modification`,
+    `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
+    d'intervenant sur un type hors de la famille `intervenant`, ou balise d'avenant
+    (`avenant.*`) sur un type qui n'est pas un avenant."""
     lignes = types_document.remplacer_balises(
         db,
         type_document_id=type_document_id,
-        balises=donnees.balises,
+        balise_ids=donnees.balise_ids,
         principal=principal,
         request=request,
     )
     return [BaliseOut.model_validate(ligne) for ligne in lignes]
+
+
+@router.get(
+    "/{type_document_id}/balises-template", summary="Balises écrites dans le template du type"
+)
+async def lire_balises_template(
+    db: SessionDb, principal: Gestion, type_document_id: IdType
+) -> BalisesTemplateOut:
+    """Clés `{{…}}` du texte du template, chacune avec la balise du référentiel qui la porte :
+    ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore.
+
+    Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
+    (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
+    Les notes du présentateur d'un Slides ne sont pas lues : une balise qui n'y figure que là
+    n'est pas relevée."""
+    type_document = await run_in_threadpool(types_document.obtenir, db, type_document_id)
+    cles = await types_document.cles_du_template(type_document)
+    par_cle = await run_in_threadpool(balises.identifiants_par_cle, db, cles)
+    return BalisesTemplateOut(
+        cles=[CleTemplateOut(cle=cle, balise_id=par_cle.get(cle)) for cle in cles]
+    )

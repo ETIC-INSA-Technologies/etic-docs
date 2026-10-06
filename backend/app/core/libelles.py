@@ -90,6 +90,22 @@ TYPES_TEMPLATE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Provenance d'une balise (`core/constants.PROVENANCES_BALISE`) : d'où vient ce qu'elle affiche.
+PROVENANCES_BALISE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "transaction": "Transaction",
+        "entreprise": "Entreprise",
+        "client": "Client",
+        "signataire": "Signataire",
+        "payeur": "Payeur",
+        "intervenant": "Intervenant",
+        "etude": "Étude",
+        "phasage": "Phasage technique",
+        "annuaire": "Bureau",
+        "avenant": "Avenant",
+    }
+)
+
 #: Provenance d'une donnée du contexte de génération : ce que le refus de génération affiche
 #: en tête de chaque donnée manquante, avant la phrase qui dit où la corriger.
 ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
@@ -249,6 +265,9 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "json.resynchronisation": "Resynchronisation du JSON",
         "type.modification": "Modification du référentiel",
         "type.suppression": "Suppression d'un type de document",
+        "balise.creation": "Création d'une balise",
+        "balise.modification": "Modification d'une balise",
+        "balise.suppression": "Suppression d'une balise",
         "compte.liage": "Liage de compte",
         "parametre.modification": "Modification de paramètre",
         "etude.creation": "Création d'étude",

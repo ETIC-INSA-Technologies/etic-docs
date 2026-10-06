@@ -1,18 +1,21 @@
-"""Avenants rattachés au document qu'ils complètent — cahier §5.3, décision §15.14.
+"""Avenants rattachés au document qu'ils complètent — cahier §5.3, décisions §15.14 et §15.15.
 
-Configuration des liens entre types (`PUT /types-document/{id}/parents`), import d'un avenant
-rattaché, suppression d'une étude qui en porte. La génération d'un avenant est éprouvée avec
-les autres générations, dans `tests/test_generation.py`.
+Configuration de la place d'un type parmi les avenants (`PUT /types-document/{id}/avenants`),
+depuis l'avenant comme depuis le type qu'il complète ; import d'un avenant rattaché, suppression
+d'une étude qui en porte. La génération d'un avenant est éprouvée avec les autres générations,
+dans `tests/test_generation.py`.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Document, Etude
+from app.models import Document, Etude, TypeDocument
 from app.services import audit
 from tests.aides import erreur, evenements_audit, requetes_sql
 
@@ -20,25 +23,43 @@ TYPES = "/api/v1/types-document"
 DOCUMENTS = "/api/v1/documents"
 
 
-def _parents(client, entetes, type_document, *parents):
+def _avenants(
+    client,
+    entetes,
+    type_document,
+    *,
+    accepte: bool = False,
+    parents: Sequence[TypeDocument] = (),
+    avenants: Sequence[TypeDocument] = (),
+):
     return client.put(
-        f"{TYPES}/{type_document.id}/parents",
+        f"{TYPES}/{type_document.id}/avenants",
         headers=entetes,
-        json={"type_parent_ids": [parent.id for parent in parents]},
+        json={
+            "accepte_avenants": accepte,
+            "types_parents_ids": [parent.id for parent in parents],
+            "types_avenant_ids": [avenant.id for avenant in avenants],
+        },
     )
+
+
+def _parents(client, entetes, type_document, *parents):
+    """Le geste depuis l'avenant : les types qu'il complète."""
+    return _avenants(client, entetes, type_document, parents=parents)
 
 
 @pytest.fixture
 def types(make_type_document):
-    """CE et RM, et leurs avenants AV et ARM — encore sans lien."""
+    """CE et RM, qui reçoivent des avenants, et leurs avenants AV et ARM — encore sans lien."""
     return {
-        "CE": make_type_document(code="CE", libelle="Convention d'étude"),
+        "CE": make_type_document(code="CE", libelle="Convention d'étude", accepte_avenants=True),
         "AV": make_type_document(code="AV", libelle="Avenant"),
         "RM": make_type_document(
             code="RM",
             libelle="Récapitulatif",
             famille="intervenant",
             role_destinataire="intervenant",
+            accepte_avenants=True,
         ),
         "ARM": make_type_document(
             code="ARM",
@@ -59,26 +80,165 @@ def test_un_lien_fait_d_un_type_un_avenant_et_se_journalise(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["types_parents_ids"] == [types["CE"].id]
-    liste = client.get(TYPES, headers=entetes_manage).json()
-    assert {t["code"]: t["types_parents_ids"] for t in liste}["AV"] == [types["CE"].id]
+    assert reponse.json()["accepte_avenants"] is False
+    liste = {t["code"]: t for t in client.get(TYPES, headers=entetes_manage).json()}
+    assert liste["AV"]["types_parents_ids"] == [types["CE"].id]
+    # L'autre côté du même lien : la convention sait quels avenants la complètent.
+    assert liste["CE"]["types_avenant_ids"] == [types["AV"].id]
     details = evenements_audit(db, action=audit.ACTION_TYPE_MODIFICATION)[-1].details
     assert details["operation"] == "avenants"
     assert details["types_parents"] == ["CE"]
+    assert details["avant"] == {"accepte_avenants": False, "types_parents": [], "types_avenant": []}
+
+
+def test_un_type_regle_ses_avenants_depuis_le_document_qu_ils_completent(
+    client, entetes_manage, types, make_type_document, db: Session
+):
+    """Le même lien se règle depuis la convention : elle reçoit des avenants, et dit lesquels.
+    Un type qui n'en recevait pas devient d'un même geste un type d'origine."""
+    cc = make_type_document(code="CC", libelle="Convention cadre")
+
+    reponse = _avenants(client, entetes_manage, cc, accepte=True, avenants=[types["AV"]])
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["accepte_avenants"] is True
+    assert reponse.json()["types_avenant_ids"] == [types["AV"].id]
+    db.expire_all()
+    assert [parent.code for parent in db.get(TypeDocument, types["AV"].id).types_parents] == ["CC"]
+    details = evenements_audit(db, action=audit.ACTION_TYPE_MODIFICATION)[-1].details
+    assert (details["accepte_avenants"], details["types_avenant"]) == (True, ["AV"])
+    assert details["avant"]["accepte_avenants"] is False
+
+
+def test_un_type_qui_ne_recoit_plus_d_avenant_perd_ses_liens(
+    client, entetes_manage, types, db: Session
+):
+    """Sans document rattaché, retirer « reçoit des avenants » retire les liens qui y menaient."""
+    _parents(client, entetes_manage, types["AV"], types["CE"])
+
+    reponse = _avenants(client, entetes_manage, types["CE"])
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["accepte_avenants"] is False
+    assert reponse.json()["types_avenant_ids"] == []
+    db.expire_all()
+    assert db.get(TypeDocument, types["AV"].id).types_parents == []
 
 
 @pytest.mark.parametrize(
-    ("avenant", "parent", "raison"),
+    ("modifie", "accepte", "parents", "avenants", "champ", "raison"),
     [
-        ("AV", "AV", "lien_vers_soi_meme"),
-        ("AV", "RM", "lien_familles_incompatibles"),
-        ("ARM", "CE", "lien_familles_incompatibles"),
+        pytest.param("AV", False, ["AV"], [], "types_parents_ids", "lien_vers_soi_meme", id="soi"),
+        pytest.param(
+            "CE", True, [], ["CE"], "types_avenant_ids", "lien_vers_soi_meme", id="soi_origine"
+        ),
+        pytest.param(
+            "AV", False, ["RM"], [], "types_parents_ids", "lien_familles_incompatibles", id="AV_RM"
+        ),
+        pytest.param(
+            "ARM",
+            False,
+            ["CE"],
+            [],
+            "types_parents_ids",
+            "lien_familles_incompatibles",
+            id="ARM_CE",
+        ),
+        pytest.param(
+            "CE",
+            True,
+            [],
+            ["ARM"],
+            "types_avenant_ids",
+            "lien_familles_incompatibles",
+            id="CE_ARM",
+        ),
+        # Les deux listes à la fois : un type qui reçoit des avenants n'est l'avenant de personne.
+        pytest.param(
+            "AV", True, ["CE"], [], "types_parents_ids", "lien_type_deja_parent", id="deux_roles"
+        ),
+        pytest.param(
+            "CE",
+            False,
+            [],
+            ["AV"],
+            "types_avenant_ids",
+            "avenants_non_acceptes",
+            id="avenants_sans_accepter",
+        ),
+        # Le parent désigné ne reçoit pas d'avenant : il faut le dire d'abord sur lui.
+        pytest.param(
+            "AV",
+            False,
+            ["NDA"],
+            [],
+            "types_parents_ids",
+            "lien_parent_avenant",
+            id="parent_qui_n_accepte_pas",
+        ),
+        # L'avenant désigné reçoit lui-même des avenants : un avenant complète l'origine.
+        pytest.param(
+            "CE",
+            True,
+            [],
+            ["CC"],
+            "types_avenant_ids",
+            "lien_parent_avenant",
+            id="avenant_qui_accepte",
+        ),
     ],
 )
-def test_un_lien_incoherent_est_refuse(client, entetes_manage, types, avenant, parent, raison):
-    reponse = _parents(client, entetes_manage, types[avenant], types[parent])
+def test_une_configuration_incoherente_est_refusee_sans_rien_ecrire(
+    client,
+    entetes_manage,
+    types,
+    make_type_document,
+    db: Session,
+    modifie: str,
+    accepte: bool,
+    parents: list[str],
+    avenants: list[str],
+    champ: str,
+    raison: str,
+):
+    tous = {
+        **types,
+        "NDA": make_type_document(code="NDA", libelle="Accord de confidentialité"),
+        "CC": make_type_document(code="CC", libelle="Convention cadre", accepte_avenants=True),
+    }
+
+    reponse = _avenants(
+        client,
+        entetes_manage,
+        tous[modifie],
+        accepte=accepte,
+        parents=[tous[code] for code in parents],
+        avenants=[tous[code] for code in avenants],
+    )
 
     assert reponse.status_code == 422, reponse.text
-    assert erreur(reponse)["details"]["errors"][0]["type"] == raison
+    corps = erreur(reponse)
+    assert corps["details"]["errors"][0]["loc"] == ["body", champ]
+    assert corps["details"]["errors"][0]["type"] == raison
+    db.expire_all()
+    relu = db.get(TypeDocument, tous[modifie].id)
+    # Seule la CE recevait des avenants avant l'appel ; aucun lien n'existait.
+    assert relu.accepte_avenants is (modifie == "CE")
+    assert (relu.types_parents, relu.types_avenant) == ([], [])
+    assert evenements_audit(db, action=audit.ACTION_TYPE_MODIFICATION) == []
+
+
+def test_un_type_inconnu_dans_les_liens_est_refuse(client, entetes_manage, types):
+    reponse = client.put(
+        f"{TYPES}/{types['AV'].id}/avenants",
+        headers=entetes_manage,
+        json={"types_parents_ids": [999999]},
+    )
+    inconnu = client.put(f"{TYPES}/999999/avenants", headers=entetes_manage, json={})
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "type_inconnu"
+    assert inconnu.status_code == 404
 
 
 @pytest.mark.parametrize(("modifie", "famille"), [("ARM", "contractuel"), ("RM", "contractuel")])
@@ -117,27 +277,53 @@ def test_un_avenant_ne_complete_pas_un_avenant_ni_n_en_recoit(
     nda = make_type_document(code="NDA", libelle="Accord de confidentialité")
 
     vers_avenant = _parents(client, entetes_manage, types["CE"], types["AV"])
-    parent_devient_avenant = _parents(client, entetes_manage, types["CE"], nda)
+    parent_devient_avenant = _avenants(
+        client, entetes_manage, types["CE"], accepte=True, parents=[nda]
+    )
+    avenant_recoit = _avenants(client, entetes_manage, types["CE"], accepte=True, avenants=[nda])
+    nda_recoit_av = _avenants(client, entetes_manage, nda, accepte=True, avenants=[types["CE"]])
 
+    # AV ne reçoit pas d'avenant : la CE ne peut pas le compléter.
     assert erreur(vers_avenant)["details"]["errors"][0]["type"] == "lien_parent_avenant"
-    assert parent_devient_avenant.status_code == 409
-    assert erreur(parent_devient_avenant)["details"]["raison"] == "lien_type_deja_parent"
+    assert erreur(parent_devient_avenant)["details"]["errors"][0]["type"] == (
+        "lien_type_deja_parent"
+    )
+    # Le NDA n'est pas un avenant, mais rien ne l'empêche d'en devenir un : accepté.
+    assert avenant_recoit.status_code == 200, avenant_recoit.text
+    # La CE reçoit des avenants : elle ne peut pas en être un.
+    assert erreur(nda_recoit_av)["details"]["errors"][0]["loc"] == ["body", "types_avenant_ids"]
 
 
+@pytest.mark.parametrize(
+    "geste",
+    [
+        pytest.param(lambda types: (types["AV"], {}), id="depuis_l_avenant"),
+        pytest.param(lambda types: (types["CE"], {"accepte": True}), id="depuis_l_origine"),
+        pytest.param(lambda types: (types["CE"], {}), id="origine_qui_n_accepte_plus"),
+    ],
+)
 def test_un_lien_employe_par_un_document_ne_se_retire_pas(
-    client, entetes_manage, types, make_document, make_etude, db: Session
+    client, entetes_manage, types, make_document, make_etude, db: Session, geste
 ):
+    """`lien_utilise` se lève quel que soit le côté d'où le lien est retiré : un avenant déjà
+    rattaché perdrait sinon le type qui le rendait valide."""
     _parents(client, entetes_manage, types["AV"], types["CE"])
     etude = make_etude()
     ce = make_document(etude=etude, type_document=types["CE"], statut="signe")
     avenant = make_document(etude=etude, type_document=types["AV"])
     avenant.document_parent_id = ce.id
     db.commit()
+    modifie, options = geste(types)
 
-    reponse = _parents(client, entetes_manage, types["AV"])
+    reponse = _avenants(client, entetes_manage, modifie, **options)
 
-    assert reponse.status_code == 409
-    assert erreur(reponse)["details"]["raison"] == "lien_utilise"
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "lien_utilise"
+    assert corps["details"]["liens"] == ["AV → CE"]
+    db.expire_all()
+    assert [parent.code for parent in db.get(TypeDocument, types["AV"].id).types_parents] == ["CE"]
+    assert db.get(TypeDocument, types["CE"].id).accepte_avenants is True
 
 
 def test_la_suppression_d_un_type_emporte_ses_liens(client, entetes_manage, types, db: Session):

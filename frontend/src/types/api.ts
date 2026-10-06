@@ -163,16 +163,29 @@ export type FamilleDocument = TypeDocument["famille"];
 export type RoleDestinataire = TypeDocument["role_destinataire"];
 export type TypeDocumentCreation = S["TypeDocumentCreationIn"];
 export type TypeDocumentMaj = S["TypeDocumentMajIn"];
+/** Place d'un type parmi les avenants, réglée en une fois : il en reçoit (et lesquels), il en
+ *  est un (et de quoi), ou ni l'un ni l'autre. */
+export type AvenantsTypeEcriture = S["AvenantsTypeIn"];
+
+/* -- Balises (référentiel partagé par les types) --------------------------- */
+
 export type Balise = S["BaliseOut"];
 export type BaliseEcriture = S["BaliseIn"];
-export type BalisesRemplacement = S["BalisesRemplacementIn"];
-/** Types qu'un type d'avenant complète, en remplacement intégral ; vide : plus un avenant. */
-export type TypesParentsEcriture = S["TypesParentsIn"];
-/** Format de rendu d'une balise (GEN-02) : texte, montant, date ou liste. */
+/** Balises qu'un type emploie, en remplacement intégral. */
+export type BalisesTypeEcriture = S["BalisesTypeIn"];
+/** Format de rendu d'une balise : texte, montant, date ou liste. */
 export type FormatBalise = Balise["format"];
-/** Une source proposable pour une balise : le chemin à enregistrer, son libellé lisible,
- *  sa provenance et les formats qu'elle admet. Le catalogue fait foi (ADM-03). */
+/** D'où vient l'information qu'une balise affiche (transaction, client, phasage…). */
+export type ProvenanceBalise = S["ProvenanceOut"]["cle"];
+/** Provenances, données préparées par ETIC Docs et formats d'une propriété HubSpot. */
+export type SourcesBalises = S["SourcesBalisesOut"];
+/** Une donnée préparée par ETIC Docs : le chemin à enregistrer, son libellé lisible, sa
+ *  provenance et les formats qu'elle admet. Le catalogue fait foi. */
 export type SourceBalise = S["SourceBaliseOut"];
+/** Une propriété du portail HubSpot, proposable comme source d'une balise. */
+export type ProprieteHubSpot = S["ProprieteHubSpotOut"];
+/** Balises écrites dans le template d'un type, confrontées au référentiel. */
+export type BalisesTemplate = S["BalisesTemplateOut"];
 /** Un template proposable pour un type : ce qu'il faut pour l'afficher (nom, format) et
  *  l'enregistrer (identifiant Drive). Le Drive fait autorité sur la liste (ADM-03). */
 export type TemplateDrive = S["TemplateDriveOut"];

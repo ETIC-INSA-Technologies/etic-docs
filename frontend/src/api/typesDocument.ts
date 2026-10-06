@@ -1,93 +1,73 @@
-/** Référentiel des types de documents et de leurs balises (ADM-03, §8.3). */
+/** Référentiel des types de documents (ADM-03, §8.3). */
 import type {
+  AvenantsTypeEcriture,
   Balise,
-  BaliseEcriture,
-  BalisesRemplacement,
+  BalisesTemplate,
+  BalisesTypeEcriture,
   ParamsTypesDocument,
-  SourceBalise,
   TemplateDrive,
   TypeDocument,
   TypeDocumentCreation,
   TypeDocumentMaj,
-  TypesParentsEcriture,
 } from "../types/api";
 import { api, queryString } from "./client";
 
 /**
- * ⚠️ Ces deux listes ne sont PAS paginées au contrat : le référentiel renvoie
- * un tableau nu (`list[TypeDocumentOut]`, `list[BaliseOut]`), sans enveloppe
- * `{ items, total, limit, offset }` et sans `limit`/`offset`. Le seul
+ * ⚠️ Liste NON paginée au contrat : le référentiel renvoie un tableau nu
+ * (`list[TypeDocumentOut]`), sans enveloppe `{ items, total, limit, offset }`. Le seul
  * paramètre accepté est `archive` (filtre).
  */
 export function listerTypesDocument(params: ParamsTypesDocument = {}, signal?: AbortSignal) {
   return api.get<TypeDocument[]>(`/api/v1/types-document${queryString(params)}`, { signal });
 }
 
-export function listerBalises(typeDocumentId: number, signal?: AbortSignal) {
-  return api.get<Balise[]>(`/api/v1/types-document/${typeDocumentId}/balises`, { signal });
-}
-
 /**
- * ADM-03, GEN-02 — catalogue des données qu'une balise peut afficher.
- *
- * C'est ce qui rend le choix d'une source GUIDÉ : chaque entrée porte le chemin à
- * enregistrer, son libellé lisible, sa provenance et les formats qu'elle admet. Une source
- * hors catalogue est refusée à l'enregistrement — l'écran n'a donc pas à la laisser saisir.
- * Le catalogue vit dans le code du serveur : il ne change qu'avec un déploiement.
- */
-export function listerSourcesBalises(signal?: AbortSignal) {
-  return api.get<SourceBalise[]>("/api/v1/types-document/sources-balises", { signal });
-}
-
-/**
- * ADM-03 — templates du Drive parmi lesquels choisir celui d'un type (§8.3).
- *
- * Même geste que le catalogue des sources — le serveur propose, l'écran choisit — mais une
- * différence qui change tout : cette liste-ci vient du DRIVE, pas du code. Elle bouge dès
- * qu'un membre dépose ou retire un fichier dans « ETIC Docs/Templates », et elle échoue en
- * 502 quand Google ne répond pas. L'écran doit donc la relire, et rester utilisable sans elle.
+ * Templates du Drive parmi lesquels choisir celui d'un type. La liste vient du DRIVE, pas du
+ * code : elle bouge dès qu'un membre dépose ou retire un fichier dans « ETIC Docs/Templates »,
+ * et elle échoue en 502 quand Google ne répond pas.
  */
 export function listerTemplatesDrive(signal?: AbortSignal) {
   return api.get<TemplateDrive[]>("/api/v1/types-document/templates", { signal });
 }
 
-/** ADM-03 — création d'un type ; un code déjà pris revient en 409 `conflict`. */
+/** Création d'un type ; un code déjà pris revient en 409 `conflict`. */
 export function creerTypeDocument(corps: TypeDocumentCreation) {
   return api.post<TypeDocument>("/api/v1/types-document", corps);
 }
 
-/** ADM-03 — modification partielle, archivage compris (`archive: true`) ; `code` n'est pas
- *  modifiable au contrat. */
+/** Modification partielle, archivage compris (`archive: true`) ; `code` n'est pas modifiable. */
 export function modifierTypeDocument(id: number, corps: TypeDocumentMaj) {
   return api.patch<TypeDocument>(`/api/v1/types-document/${id}`, corps);
 }
 
-/** ADM-03 — suppression du type et de ses balises ; le template reste sur le Drive. Un type
- *  qu'un document utilise encore est refusé en 409 (`details.raison = "type_utilise"`). */
+/** Suppression du type ; ses balises restent au référentiel, son template sur le Drive. Un type
+ *  qu'un document utilise encore est refusé en 409 (`details.raison = "type_utilise"`), comme
+ *  celui dont un avenant perdrait sa qualité avec des balises d'avenant (`balises_hors_avenant`). */
 export function supprimerTypeDocument(id: number) {
   return api.delete<null>(`/api/v1/types-document/${id}`);
 }
 
 /**
- * ADM-03 — remplacement INTÉGRAL de la liste des balises d'un type (§8.3).
- *
- * `PUT`, pas un CRUD unitaire : l'administrateur édite une liste, et un
- * remplacement atomique évite les états intermédiaires incohérents entre deux
- * appels. Ce référentiel porte la définition des balises ; leur résolution en
- * valeurs appartient à la génération (GEN-02, §5.5), leur source et leur format
- * à ADM-03.
+ * Place d'un type parmi les avenants, réglée en une fois : il en reçoit (et lesquels le
+ * complètent), il en est un (et ce qu'il complète), ou ni l'un ni l'autre. Refus en 422 sur
+ * `types_parents_ids` / `types_avenant_ids`, ou en 409 (`lien_utilise`, `balises_hors_avenant`),
+ * message du serveur.
  */
-export function remplacerBalises(typeDocumentId: number, balises: BaliseEcriture[]) {
-  const corps: BalisesRemplacement = { balises };
-  return api.put<Balise[]>(`/api/v1/types-document/${typeDocumentId}/balises`, corps);
+export function configurerAvenants(id: number, corps: AvenantsTypeEcriture) {
+  return api.put<TypeDocument>(`/api/v1/types-document/${id}/avenants`, corps);
 }
 
-/**
- * Types qu'un type d'avenant complète, en remplacement intégral (§5.3) ; vide : il n'est plus
- * un avenant. Refus en 422 sur `type_parent_ids` (lui-même, un avenant, famille incompatible)
- * ou en 409 (`lien_type_deja_parent`, `lien_utilise`), message rédigé par le serveur.
- */
-export function remplacerParents(typeDocumentId: number, typeParentIds: number[]) {
-  const corps: TypesParentsEcriture = { type_parent_ids: typeParentIds };
-  return api.put<TypeDocument>(`/api/v1/types-document/${typeDocumentId}/parents`, corps);
+/** Remplacement intégral des balises qu'un type emploie ; 422 sur `balise_ids` (balise
+ *  inconnue, balise d'intervenant hors de la famille « intervenant », balise d'avenant sur un
+ *  type qui n'en est pas un). L'écran lit ensuite la
+ *  sélection sur `TypeDocument.balises_ids`, les définitions dans le référentiel. */
+export function remplacerBalisesType(id: number, baliseIds: number[]) {
+  const corps: BalisesTypeEcriture = { balise_ids: baliseIds };
+  return api.put<Balise[]>(`/api/v1/types-document/${id}/balises`, corps);
+}
+
+/** Clés `{{…}}` écrites dans le template du type, chacune avec la balise du référentiel qui la
+ *  porte ; 409 sans template ou template disparu, 502 quand Google ne répond pas. */
+export function lireBalisesTemplate(id: number, signal?: AbortSignal) {
+  return api.get<BalisesTemplate>(`/api/v1/types-document/${id}/balises-template`, { signal });
 }

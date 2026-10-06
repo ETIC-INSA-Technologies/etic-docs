@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,6 +39,13 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.constants import (
+    OBJET_HUBSPOT_CONTACT,
+    OBJET_HUBSPOT_ENTREPRISE,
+    OBJET_HUBSPOT_TRANSACTION,
+    OBJETS_HUBSPOT_PAR_PROVENANCE,
+    PROVENANCE_INTERVENANT,
+)
 from app.core.errors import champ_refuse
 from app.integrations.annuaire import AnnuaireClient, Officiers
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT, IntegrationError
@@ -60,7 +68,8 @@ from app.schemas.contexte import (
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.services import coherence_json, etudes, etudes_json, roles_hubspot
+from app.services import coherence_json, etudes, etudes_json, resolution_balises, roles_hubspot
+from app.services.resolution_balises import ProprietesPortail
 
 logger = logging.getLogger(__name__)
 
@@ -248,6 +257,106 @@ async def agreger(
         officiers=officiers,
         genere_le=datetime.now(UTC),
         sources_indisponibles=sources_indisponibles,
+    )
+
+
+# --- Propriétés du portail désignées par les balises (§15.15) ---------------------------
+
+
+def _options(definitions: dict[str, dict[str, Any]], noms: set[str]) -> dict[str, dict[str, str]]:
+    """Valeur interne → libellé, pour celles des propriétés `noms` qui ont des options."""
+    options: dict[str, dict[str, str]] = {}
+    for nom in noms:
+        brutes = (definitions.get(nom) or {}).get("options") or []
+        table = {
+            str(option["value"]): str(option.get("label") or option["value"])
+            for option in brutes
+            if isinstance(option, dict) and option.get("value") is not None
+        }
+        if table:
+            options[nom] = table
+    return options
+
+
+async def proprietes_portail(
+    contexte: ContexteEtude,
+    requises: Mapping[str, set[str]],
+    *,
+    hubspot_contact_id: str | None = None,
+    hubspot: HubSpotClient | None = None,
+) -> ProprietesPortail:
+    """Lit sur le portail les propriétés que les balises d'un type désignent (§15.15).
+
+    `requises` vient de `resolution_balises.proprietes_requises` : par provenance, les noms du
+    portail à lire, et rien de plus (NFR-05). Une lecture groupée par objet — la transaction, son
+    entreprise, les contacts (client, signataire, payeur et intervenant du document ensemble) —
+    plus les définitions des objets concernés, pour imprimer le libellé d'une option plutôt que
+    sa valeur interne. Tout est lancé **ensemble**.
+
+    Les contacts lus sont ceux qui tiennent un rôle demandé : la résolution choisit ensuite le
+    contact **unique** du rôle, ou dit pourquoi il n'y en a pas (`resolution_balises._contact`).
+
+    ⚠️ Comme le contexte intervenant, rien de ce qui sort d'ici n'est persisté ni journalisé
+    (MET-18, NFR-05) : la structure vit le temps de la génération. HubSpot indisponible :
+    `IntegrationError` (`502`), sauf pour les **définitions** — un accès refusé à leur lecture
+    (`403`) imprime la valeur interne d'une option plutôt que de bloquer la génération.
+    """
+    if not requises:
+        return ProprietesPortail()
+    client = hubspot or HubSpotClient()
+
+    noms_par_objet: dict[str, set[str]] = {}
+    for provenance, demandes in requises.items():
+        noms_par_objet.setdefault(OBJETS_HUBSPOT_PAR_PROVENANCE[provenance], set()).update(demandes)
+    objets = sorted(noms_par_objet)
+
+    def noms(objet: str) -> tuple[str, ...]:
+        return tuple(sorted(noms_par_objet.get(objet, ())))
+
+    # Un identifiant n'est lu que si l'objet est demandé : sans nom, la lecture n'a pas lieu.
+    deal_id = None if contexte.transaction is None else contexte.transaction.hubspot_deal_id
+    entreprise_id = None if contexte.entreprise is None else contexte.entreprise.hubspot_company_id
+    roles = {role for p in requises if (role := resolution_balises.ROLE_PAR_PROVENANCE.get(p))}
+    contact_ids = [
+        contact.hubspot_contact_id for contact in contexte.contacts if contact.role_metier in roles
+    ]
+    if hubspot_contact_id is not None and PROVENANCE_INTERVENANT in requises:
+        contact_ids.append(hubspot_contact_id)
+
+    async def definitions(objet: str) -> dict[str, dict[str, Any]]:
+        try:
+            return await client.definitions_proprietes(objet)
+        except IntegrationError as erreur:
+            if erreur.status != 403:
+                raise
+            logger.warning(
+                "définitions de propriétés refusées : options imprimées sous leur valeur interne",
+                extra={"service": erreur.service, "objet": objet},
+            )
+            return {}
+
+    lu_transaction, lu_entreprise, lu_contacts, *lues = await asyncio.gather(
+        client.proprietes_portail(
+            OBJET_HUBSPOT_TRANSACTION, [deal_id] if deal_id else [], noms(OBJET_HUBSPOT_TRANSACTION)
+        ),
+        client.proprietes_portail(
+            OBJET_HUBSPOT_ENTREPRISE,
+            [entreprise_id] if entreprise_id else [],
+            noms(OBJET_HUBSPOT_ENTREPRISE),
+        ),
+        client.proprietes_portail(
+            OBJET_HUBSPOT_CONTACT, list(dict.fromkeys(contact_ids)), noms(OBJET_HUBSPOT_CONTACT)
+        ),
+        *(definitions(objet) for objet in objets),
+    )
+    return ProprietesPortail(
+        transaction=lu_transaction.get(deal_id or "", {}),
+        entreprise=lu_entreprise.get(entreprise_id or "", {}),
+        contacts=lu_contacts,
+        options={
+            objet: _options(definitions_objet, noms_par_objet[objet])
+            for objet, definitions_objet in zip(objets, lues, strict=True)
+        },
     )
 
 

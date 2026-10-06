@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 import app as paquet_application
 from app.core.db import engine
-from app.models import Base, EvenementAudit
+from app.models import Balise, Base, EvenementAudit
 
 #: Racine du code applicatif — cible des vérifications « par recherche dans le code ».
 RACINE_APP: Path = Path(paquet_application.__file__).resolve().parent
@@ -115,6 +115,38 @@ def lectures_transaction(routeur: Any, hubspot_deal_id: str) -> int:
 def lectures_associations_contacts(routeur: Any, hubspot_deal_id: str) -> int:
     """Lectures des associations de contacts d'une transaction reçues par le HubSpot simulé."""
     return _lectures(routeur, f"/crm/v4/objects/deals/{hubspot_deal_id}/associations/contacts")
+
+
+def appels(routeur: Any, methode: str, prefixe: str) -> int:
+    """Appels `methode` reçus par le service simulé sur un chemin qui commence par `prefixe`."""
+    return sum(
+        1
+        for appel in routeur.calls
+        if appel.request.method == methode and appel.request.url.path.startswith(prefixe)
+    )
+
+
+# --- Référentiel des balises (§15.15) ---------------------------------------------------
+
+
+def rattacher_balise(
+    db: Session, type_document: Any, cle: str, source: str, format_: str = "texte"
+) -> Balise:
+    """Rattache au type la balise `cle` du référentiel, créée au besoin.
+
+    Une clé est unique dans tout le référentiel : deux types qui emploient `{{numero}}` partagent
+    la même balise. La redemander avec une autre source ou un autre format est une erreur du test,
+    pas une seconde définition.
+    """
+    balise = db.scalar(select(Balise).where(Balise.cle == cle))
+    if balise is None:
+        balise = Balise(cle=cle, source=source, format=format_)
+        db.add(balise)
+    assert (balise.source, balise.format) == (source, format_), f"« {cle} » déjà définie"
+    if balise not in type_document.balises:
+        type_document.balises.append(balise)
+    db.commit()
+    return balise
 
 
 def evenements_audit(db: Session, *, action: str | None = None) -> Sequence[EvenementAudit]:

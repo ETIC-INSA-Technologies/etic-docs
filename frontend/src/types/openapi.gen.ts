@@ -178,6 +178,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/balises": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Liste les balises
+         * @description Toutes les balises, triées par clé, avec les types qui les emploient.
+         */
+        get: operations["lister_balises_api_v1_balises_get"];
+        put?: never;
+        /**
+         * Crée une balise
+         * @description Crée une balise, journalisée (`balise.creation`).
+         *
+         *     Refus `422` sur le champ fautif : clé mal formée ou déjà prise, source inconnue, propriété
+         *     absente du portail, format que la source n'admet pas.
+         */
+        post: operations["creer_balise_api_v1_balises_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/balises/proprietes-hubspot/{provenance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Propriétés du portail pour une provenance
+         * @description Propriétés du portail HubSpot qu'une balise de cette provenance peut afficher (§15.15).
+         *
+         *     Lues sur le portail à chaque appel, triées par libellé. HubSpot indisponible : `502
+         *     service=hubspot` (NFR-06) — l'écran le dit et garde le reste du formulaire.
+         */
+        get: operations["lister_proprietes_hubspot_api_v1_balises_proprietes_hubspot__provenance__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/balises/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Provenances et données proposables pour une balise
+         * @description Provenances, données préparées par ETIC Docs, formats d'une propriété du portail.
+         *
+         *     Déclarée **avant** `/{balise_id}` : ce segment n'est pas un identifiant. Aucun accès base —
+         *     le catalogue vit dans le code (`services/resolution_balises.py`).
+         */
+        get: operations["lister_sources_api_v1_balises_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/balises/{balise_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Modifie une balise
+         * @description Remplace la définition d'une balise, journalisée (`balise.modification`) ; les types
+         *     qui l'emploient suivent. Mêmes refus qu'à la création, plus `409`
+         *     (`balise_employee_hors_famille`) si elle passe à l'intervenant alors qu'un type hors de la
+         *     famille `intervenant` l'emploie, `409` (`balise_employee_hors_avenant`) si elle passe au
+         *     document d'origine d'un avenant (`avenant.*`) alors qu'un type qui n'en est pas un l'emploie.
+         */
+        put: operations["modifier_balise_api_v1_balises__balise_id__put"];
+        post?: never;
+        /**
+         * Supprime une balise
+         * @description Supprime la balise et la retire des types qui l'employaient (`balise.suppression`, qui
+         *     les nomme).
+         */
+        delete: operations["supprimer_balise_api_v1_balises__balise_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/contexte": {
         parameters: {
             query?: never;
@@ -1384,32 +1486,10 @@ export interface paths {
          * @description Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
          *
          *     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
-         *     Drive indisponible → 502.
+         *     Drive indisponible → 502. Des `types_parents_ids` en font un avenant de ces types, dans la
+         *     même transaction : un lien refusé (mêmes refus que `PUT …/avenants`) ne crée rien.
          */
         post: operations["creer_type_api_v1_types_document_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/types-document/sources-balises": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Sources proposables pour une balise
-         * @description Catalogue des données qu'une balise peut afficher (ADM-03, GEN-02).
-         *
-         *     Déclarée **avant** `/{type_document_id}` : ce segment n'est pas un identifiant, et la
-         *     route paramétrée le refuserait en 422. Aucun accès base — le catalogue vit dans le code.
-         */
-        get: operations["lister_sources_balises_api_v1_types_document_sources_balises_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1427,11 +1507,10 @@ export interface paths {
          * Templates du Drive proposables pour un type
          * @description Templates de `ETIC Docs/Templates` parmi lesquels associer celui d'un type (ADM-03).
          *
-         *     Déclarée **avant** `/{type_document_id}`, comme `/sources-balises` : ce segment n'est pas
-         *     un identifiant. Aucun accès base : c'est le **Drive** qui fait autorité sur cette liste, et
-         *     lui seul sait ce que les membres y ont déposé. Drive indisponible → `502 service=drive`
-         *     (NFR-06) : l'écran le signale sans perdre le reste du formulaire, un libellé se modifiant
-         *     sans Drive.
+         *     Déclarée **avant** `/{type_document_id}` : ce segment n'est pas un identifiant. Aucun accès
+         *     base : c'est le **Drive** qui fait autorité sur cette liste, et lui seul sait ce que les
+         *     membres y ont déposé. Drive indisponible → `502 service=drive` (NFR-06) : l'écran le signale
+         *     sans perdre le reste du formulaire, un libellé se modifiant sans Drive.
          */
         get: operations["lister_templates_api_v1_types_document_templates_get"];
         put?: never;
@@ -1451,15 +1530,17 @@ export interface paths {
         };
         /**
          * Détail d'un type de document
-         * @description Type de document, ou 404 ; ses balises se lisent par `GET …/balises`.
+         * @description Type de document, ou 404.
          */
         get: operations["obtenir_type_api_v1_types_document__type_document_id__get"];
         put?: never;
         post?: never;
         /**
          * Supprime un type de document
-         * @description Supprime le type et ses balises, journalisé (`type.suppression`). Un type qu'un document
-         *     utilise encore : `409` (`details.raison = "type_utilise"`), à archiver plutôt. Le template
+         * @description Supprime le type, journalisé (`type.suppression`) ; ses balises restent au référentiel.
+         *     Un type qu'un document utilise encore : `409` (`details.raison = "type_utilise"`), à
+         *     archiver plutôt ; un de ses avenants, sans autre type d'origine, qui cesserait d'en être un
+         *     avec des balises d'avenant : `409 balises_hors_avenant` (`details.avenants`). Le template
          *     reste sur le Drive.
          */
         delete: operations["supprimer_type_api_v1_types_document__type_document_id__delete"];
@@ -1473,6 +1554,34 @@ export interface paths {
         patch: operations["modifier_type_api_v1_types_document__type_document_id__patch"];
         trace?: never;
     };
+    "/api/v1/types-document/{type_document_id}/avenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Place d'un type parmi les avenants
+         * @description Règle en une fois si le type reçoit des avenants, lesquels le complètent, ou ce qu'il
+         *     complète s'il en est un (§5.3, §15.14, §15.15). Rend le type à jour.
+         *
+         *     Refus : `404` type inconnu ; `422` sur `types_parents_ids` ou `types_avenant_ids` (type
+         *     inconnu, lui-même, les deux listes à la fois, parent qui ne reçoit pas d'avenant, avenant
+         *     qui en reçoit, famille incompatible) ; `409 lien_utilise` si un lien retiré est employé par
+         *     un document rattaché ; `409 balises_hors_avenant` (`details.avenants`) si le type, ou un
+         *     avenant qu'il cesse de recevoir sans autre type d'origine, cesse d'être un avenant avec des
+         *     balises d'avenant. Journalisé en `type.modification`.
+         */
+        put: operations["configurer_avenants_api_v1_types_document__type_document_id__avenants_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/types-document/{type_document_id}/balises": {
         parameters: {
             query?: never;
@@ -1481,14 +1590,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Balises d'un type
-         * @description Balises définies pour ce type, dans leur ordre d'affichage (§8.3).
+         * Balises qu'un type emploie
+         * @description Balises que les documents de ce type remplissent, triées par clé (§15.15).
          */
         get: operations["lister_balises_api_v1_types_document__type_document_id__balises_get"];
         /**
-         * Remplace les balises d'un type
-         * @description Remplacement intégral de la liste : ce référentiel porte la **définition** des balises,
-         *     et `services/resolution_balises.py` leur résolution contre le contexte GEN-01 (GEN-02, §5.5).
+         * Choisit les balises qu'un type emploie
+         * @description Remplacement intégral de la sélection, journalisé (`type.modification`,
+         *     `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
+         *     d'intervenant sur un type hors de la famille `intervenant`, ou balise d'avenant
+         *     (`avenant.*`) sur un type qui n'est pas un avenant.
          */
         put: operations["remplacer_balises_api_v1_types_document__type_document_id__balises_put"];
         post?: never;
@@ -1498,25 +1609,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/types-document/{type_document_id}/parents": {
+    "/api/v1/types-document/{type_document_id}/balises-template": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
         /**
-         * Types qu'un type d'avenant complète
-         * @description Remplace la liste des types que ce type complète (§5.3, §15.14) — vide : il n'est plus
-         *     un avenant. Rend le type, `types_parents_ids` à jour.
+         * Balises écrites dans le template du type
+         * @description Clés `{{…}}` du texte du template, chacune avec la balise du référentiel qui la porte :
+         *     ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore.
          *
-         *     Refus : `404` type inconnu ; `422` sur `type_parent_ids` (type inconnu, lui-même, un type
-         *     qui est lui-même un avenant, famille incompatible) ; `409` (`details.raison`) si ce type
-         *     reçoit déjà des avenants (`lien_type_deja_parent`) ou si un lien retiré est employé par un
-         *     document rattaché (`lien_utilise`). Journalisé en `type.modification`.
+         *     Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
+         *     (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
+         *     Les notes du présentateur d'un Slides ne sont pas lues : une balise qui n'y figure que là
+         *     n'est pas relevée.
          */
-        put: operations["remplacer_parents_api_v1_types_document__type_document_id__parents_put"];
+        get: operations["lire_balises_template_api_v1_types_document__type_document_id__balises_template_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1751,17 +1862,35 @@ export interface components {
             json_etude: components["schemas"]["EtudeJsonV4"];
         };
         /**
-         * BaliseIn
-         * @description Balise soumise par l'admin (ADM-03).
+         * AvenantsTypeIn
+         * @description Place d'un type parmi les avenants, réglée en une fois (§5.3, §15.14, §15.15).
          *
-         *     `source` reste optionnelle : une balise peut être déclarée avant qu'on sache quelle donnée
-         *     elle porte, et c'est l'état de toutes celles créées avant le Lot 2. Une balise sans source
-         *     n'est pas pour autant remplie au hasard — la génération refuse le document en la nommant
-         *     (GEN-04). Une source **présente** est en revanche vérifiée à l'enregistrement, avec son
-         *     format : c'est trop tard à la génération, le template est déjà copié sur le Drive.
+         *     Trois cas, exclusifs : le type **reçoit des avenants** (`accepte_avenants`, et
+         *     `types_avenant_ids` dit lesquels le complètent) ; il **est un avenant**
+         *     (`types_parents_ids` non vide : les types qu'il complète, qui tous reçoivent des avenants) ;
+         *     ou ni l'un ni l'autre. Un avenant de la famille `intervenant` complète un document de la même
+         *     famille, et seulement lui.
+         */
+        AvenantsTypeIn: {
+            /**
+             * Accepte Avenants
+             * @default false
+             */
+            accepte_avenants: boolean;
+            /** Types Avenant Ids */
+            types_avenant_ids?: number[];
+            /** Types Parents Ids */
+            types_parents_ids?: number[];
+        };
+        /**
+         * BaliseIn
+         * @description Création ou modification d'une balise (remplacement intégral de sa définition).
          */
         BaliseIn: {
-            /** Cle */
+            /**
+             * Cle
+             * @description Clé telle qu'écrite dans le template, sans accolades : « date_signature » pour « {{date_signature}} ». Unique dans tout le référentiel.
+             */
             cle: string;
             /** Description */
             description?: string | null;
@@ -1772,21 +1901,21 @@ export interface components {
              */
             format: "texte" | "montant" | "date" | "liste";
             /**
-             * Ordre
-             * @default 0
-             */
-            ordre: number;
-            /**
              * Source
-             * @description Chemin de la donnée dans le contexte de l'étude ou de l'intervenant (« dates.signature », « phases[1].titre », « intervenant.nom »), choisi dans la liste servie par « GET /types-document/sources-balises ». Une source qui ne désigne aucune donnée, ou un format qu'elle n'admet pas, est refusé à l'enregistrement. Nulle tant que la balise n'est pas configurée : la génération refuse alors le document en la nommant.
+             * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
              */
-            source?: string | null;
+            source: string;
         };
         /**
          * BaliseOut
-         * @description Définition d'une balise de template : sa clé, sa source et son format (§8.3, GEN-02).
+         * @description Une balise du référentiel, prête à afficher.
          */
         BaliseOut: {
+            /**
+             * Avenant
+             * @description Ne se remplit que sur un avenant : la donnée lit son document d'origine (§15.14).
+             */
+            readonly avenant: boolean;
             /** Cle */
             cle: string;
             /**
@@ -1801,33 +1930,59 @@ export interface components {
              * @enum {string}
              */
             format: "texte" | "montant" | "date" | "liste";
-            /**
-             * Format Libelle
-             * @description Format tel qu'il s'affiche (`core/libelles.py`).
-             */
+            /** Format Libelle */
             readonly format_libelle: string;
             /** Id */
             id: number;
-            /** Ordre */
-            ordre: number;
+            /**
+             * Intervenant
+             * @description Ne se remplit que sur un document intervenant (GEN-07).
+             */
+            readonly intervenant: boolean;
+            /**
+             * Propriete Hubspot
+             * @description Nom interne de la propriété du portail, si la source en désigne une.
+             */
+            readonly propriete_hubspot: string | null;
+            /**
+             * Provenance
+             * @description D'où vient l'information ; `null` pour une source que le code ne connaît plus.
+             */
+            readonly provenance: ("transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant") | null;
             /**
              * Source
-             * @description Chemin de la donnée dans le contexte de l'étude ou de l'intervenant (« dates.signature », « phases[1].titre », « intervenant.nom »), choisi dans la liste servie par « GET /types-document/sources-balises ». Une source qui ne désigne aucune donnée, ou un format qu'elle n'admet pas, est refusé à l'enregistrement. Nulle tant que la balise n'est pas configurée : la génération refuse alors le document en la nommant.
+             * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
              */
-            source?: string | null;
-            /** Type Document Id */
-            type_document_id: number;
+            source: string;
+            /**
+             * Source Libelle
+             * @description Libellé lisible de la donnée ; `null` pour une source que le code ne connaît plus.
+             */
+            readonly source_libelle: string | null;
+            /** Types Document Ids */
+            types_document_ids: number[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
-         * BalisesRemplacementIn
-         * @description Remplacement intégral de la liste des balises d'un type (ADM-03).
-         *
-         *     Remplacement plutôt que CRUD unitaire : l'admin édite une liste, et un remplacement
-         *     atomique évite les états intermédiaires incohérents entre deux appels.
+         * BalisesTemplateOut
+         * @description Balises écrites dans le template d'un type, dans l'ordre du texte. Ce que le type en
+         *     emploie se lit sur `TypeDocumentOut.balises_ids` : l'écran confronte les deux.
          */
-        BalisesRemplacementIn: {
-            /** Balises */
-            balises?: components["schemas"]["BaliseIn"][];
+        BalisesTemplateOut: {
+            /** Cles */
+            cles: components["schemas"]["CleTemplateOut"][];
+        };
+        /**
+         * BalisesTypeIn
+         * @description Balises qu'un type emploie, en remplacement intégral (§15.15).
+         */
+        BalisesTypeIn: {
+            /** Balise Ids */
+            balise_ids?: number[];
         };
         /** Body_confirmer_liage_api_v1_auth_liage_confirmer_post */
         Body_confirmer_liage_api_v1_auth_liage_confirmer_post: {
@@ -1946,6 +2101,16 @@ export interface components {
             tresorerie: components["schemas"]["DocumentCarteOut"][];
             /** Tronque */
             tronque: boolean;
+        };
+        /**
+         * CleTemplateOut
+         * @description Une balise écrite dans le template d'un type, confrontée au référentiel.
+         */
+        CleTemplateOut: {
+            /** Balise Id */
+            balise_id: number | null;
+            /** Cle */
+            cle: string;
         };
         /**
          * ContactHubSpot
@@ -3567,6 +3732,42 @@ export interface components {
             membre_du_ca: boolean;
         };
         /**
+         * ProprieteHubSpotOut
+         * @description Une propriété du portail HubSpot, proposable comme source d'une balise (§15.15).
+         */
+        ProprieteHubSpotOut: {
+            /**
+             * Format Conseille
+             * @enum {string}
+             */
+            format_conseille: "texte" | "montant" | "date" | "liste";
+            /** Groupe */
+            groupe?: string | null;
+            /** Libelle */
+            libelle: string;
+            /** Liste De Choix */
+            liste_de_choix: boolean;
+            /** Nom */
+            nom: string;
+            /** Type */
+            type: string;
+        };
+        /**
+         * ProvenanceOut
+         * @description Une provenance proposée à la création d'une balise.
+         */
+        ProvenanceOut: {
+            /**
+             * Cle
+             * @enum {string}
+             */
+            cle: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant";
+            /** Hubspot */
+            hubspot: boolean;
+            /** Libelle */
+            libelle: string;
+        };
+        /**
          * RegenerationOut
          * @description Ce que la génération ferait d'un document de même type déjà présent (GEN-06).
          *
@@ -3679,12 +3880,10 @@ export interface components {
         };
         /**
          * SourceBaliseOut
-         * @description Une source proposable dans l'éditeur des balises d'un type (ADM-03, GEN-02).
+         * @description Une donnée préparée par ETIC Docs, proposable comme source d'une balise (ADM-03).
          *
-         *     C'est ce que l'écran affiche en liste déroulante : le chemin à enregistrer, le libellé
-         *     lisible de la donnée, sa provenance et les formats qu'elle admet. Les chemins indexés
-         *     (`phases[1].titre`) ne sont pas énumérés — la collection y figure une fois, `indexable`,
-         *     et l'écran demande le rang.
+         *     Les chemins indexés (`phases[1].titre`) ne sont pas énumérés — la collection y figure une
+         *     fois, `indexable`, et l'écran demande le rang.
          */
         SourceBaliseOut: {
             /** Chemin */
@@ -3712,6 +3911,26 @@ export interface components {
             origine: string;
             /** Origine Libelle */
             origine_libelle: string;
+            /**
+             * Provenance
+             * @enum {string}
+             */
+            provenance: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant";
+        };
+        /**
+         * SourcesBalisesOut
+         * @description Ce qu'il faut pour configurer la source d'une balise : provenances et données préparées.
+         *
+         *     Les formats admis par une propriété du portail sont `formats_propriete` ; celui qui
+         *     convient à son type HubSpot est `ProprieteHubSpotOut.format_conseille`.
+         */
+        SourcesBalisesOut: {
+            /** Formats Propriete */
+            formats_propriete: ("texte" | "montant" | "date" | "liste")[];
+            /** Provenances */
+            provenances: components["schemas"]["ProvenanceOut"][];
+            /** Sources */
+            sources: components["schemas"]["SourceBaliseOut"][];
         };
         /**
          * SyncMeta
@@ -3925,6 +4144,11 @@ export interface components {
          * @description Création d'un type de document (ADM-03).
          */
         TypeDocumentCreationIn: {
+            /**
+             * Accepte Avenants
+             * @default false
+             */
+            accepte_avenants: boolean;
             /** Code */
             code: string;
             /**
@@ -3944,6 +4168,8 @@ export interface components {
              * @description Identifiant Drive d'un template, choisi dans la liste servie par « GET /types-document/templates » — un Google Docs ou un Google Slides du dossier « Templates » du Drive partagé « ETIC Docs ». Vérifié à l'écriture (422 s'il est introuvable, à la corbeille, rangé ailleurs ou d'un format non remplissable). Nul pour n'associer aucun template : le type existe alors, mais rien ne s'en génère. La chaîne **vide** est refusée — elle contournerait la vérification Drive et laisserait un type que l'écran dit doté d'un template et que la génération refuse.
              */
             template_drive_file_id?: string | null;
+            /** Types Parents Ids */
+            types_parents_ids?: number[];
         };
         /**
          * TypeDocumentMajIn
@@ -3951,7 +4177,8 @@ export interface components {
          *
          *     `code` est absent : le changer romprait les références des documents déjà classés.
          *     `archive=True` retire le type de la génération et de l'import sans l'effacer : c'est ce
-         *     qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3).
+         *     qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3). La place du
+         *     type parmi les avenants se règle à part (`AvenantsTypeIn`), avec ses liens.
          *
          *     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
          *     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
@@ -3976,12 +4203,16 @@ export interface components {
          * TypeDocumentOut
          * @description Type de document du référentiel configurable (MET-04, MET-05).
          *
-         *     Sans ses balises : l'éditeur les lit à part (`GET /types-document/{id}/balises`), et les
-         *     embarquer ici les faisait charger à chaque liste des types pour n'être jamais lues.
+         *     Ses balises y sont désignées par leurs identifiants (`balises_ids`) : leur définition se lit
+         *     dans le référentiel des balises (`GET /balises`), une fois pour tous les types.
          */
         TypeDocumentOut: {
+            /** Accepte Avenants */
+            accepte_avenants: boolean;
             /** Archive */
             archive: boolean;
+            /** Balises Ids */
+            balises_ids: number[];
             /** Code */
             code: string;
             /**
@@ -4021,8 +4252,10 @@ export interface components {
             readonly role_destinataire_libelle: string;
             /** Template Drive File Id */
             template_drive_file_id?: string | null;
+            /** Types Avenant Ids */
+            types_avenant_ids: number[];
             /** Types Parents Ids */
-            types_parents_ids?: number[];
+            types_parents_ids: number[];
             /**
              * Updated At
              * Format: date-time
@@ -4049,18 +4282,6 @@ export interface components {
             id: number;
             /** Libelle */
             libelle: string;
-        };
-        /**
-         * TypesParentsIn
-         * @description Types qu'un type d'avenant complète, en remplacement intégral (§5.3, §15.14).
-         *
-         *     Liste vide : le type n'est plus un avenant. Un avenant complète un document d'origine, jamais
-         *     un autre avenant ; un avenant de la famille `intervenant` complète un document de la même
-         *     famille, et seulement lui.
-         */
-        TypesParentsIn: {
-            /** Type Parent Ids */
-            type_parent_ids?: number[];
         };
         /**
          * VerificationTransactionsOut
@@ -4625,6 +4846,518 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MeOut"];
                 };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_balises_api_v1_balises_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaliseOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    creer_balise_api_v1_balises_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BaliseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaliseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_proprietes_hubspot_api_v1_balises_proprietes_hubspot__provenance__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provenance: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProprieteHubSpotOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lister_sources_api_v1_balises_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcesBalisesOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    modifier_balise_api_v1_balises__balise_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la balise. */
+                balise_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BaliseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaliseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    supprimer_balise_api_v1_balises__balise_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de la balise. */
+                balise_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
             401: {
@@ -9331,89 +10064,6 @@ export interface operations {
             };
         };
     };
-    lister_sources_balises_api_v1_types_document_sources_balises_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SourceBaliseOut"][];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     lister_templates_api_v1_types_document_templates_get: {
         parameters: {
             query?: never;
@@ -9757,6 +10407,96 @@ export interface operations {
             };
         };
     };
+    configurer_avenants_api_v1_types_document__type_document_id__avenants_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du type de document. */
+                type_document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvenantsTypeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeDocumentOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     lister_balises_api_v1_types_document__type_document_id__balises_get: {
         parameters: {
             query?: never;
@@ -9855,7 +10595,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BalisesRemplacementIn"];
+                "application/json": components["schemas"]["BalisesTypeIn"];
             };
         };
         responses: {
@@ -9933,7 +10673,7 @@ export interface operations {
             };
         };
     };
-    remplacer_parents_api_v1_types_document__type_document_id__parents_put: {
+    lire_balises_template_api_v1_types_document__type_document_id__balises_template_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9943,11 +10683,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TypesParentsIn"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -9955,7 +10691,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeDocumentOut"];
+                    "application/json": components["schemas"]["BalisesTemplateOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

@@ -10,8 +10,12 @@ Deux axes s'y ajoutent :
 - **GEN-04** — une balise non résoluble produit de quoi dire *quelle* donnée manque et *où*
   la corriger, jamais un booléen ni une valeur de repli ;
 - **ADM-03** — une source qui ne désigne aucun chemin du contexte, ou un format que la source
-  n'admet pas, est refusée à l'enregistrement (`tests/test_types_document.py` en couvre la
-  route ; ici, le catalogue qui la tranche).
+  n'admet pas, est refusée à l'enregistrement (`tests/test_balises.py` en couvre la route ;
+  ici, le catalogue qui la tranche).
+
+Depuis §15.15, une source peut aussi désigner une propriété du portail HubSpot
+(`hubspot.<provenance>.<nom interne>`) : sa grammaire, sa lecture dans `ProprietesPortail` et ses
+absences ont leur section, en fin de fichier.
 """
 
 from __future__ import annotations
@@ -31,7 +35,9 @@ from app.core.constants import (
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
+    PROVENANCES_BALISE,
 )
+from app.core.typographie import montant_francais
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
 from app.schemas.contexte import (
     ContactHubSpot,
@@ -734,3 +740,294 @@ def test_une_accolade_restee_en_fin_de_paragraphe_n_est_pas_une_balise():
     assert resolution_balises.formes_du_texte(texte) == {}
     assert resolution_balises.cles_du_texte(texte) == []
     assert resolution_balises.cles_du_texte("{{ numero\n}}") == []
+
+
+# --------------------------------------------------------------------------------------
+# Propriétés du portail HubSpot (§15.15)
+# --------------------------------------------------------------------------------------
+
+Portail = resolution_balises.ProprietesPortail
+
+
+def _du_portail(source: str, format_: str, portail: Portail, **kw: object) -> str:
+    return valeur(source, format_, portail=portail, **kw)
+
+
+@pytest.mark.parametrize(
+    ("source", "provenance", "nom", "objet"),
+    [
+        ("hubspot.transaction.date_de_signature", "transaction", "date_de_signature", "deals"),
+        ("hubspot.entreprise.name", "entreprise", "name", "companies"),
+        ("hubspot.client.email", "client", "email", "contacts"),
+        ("hubspot.signataire.jobtitle", "signataire", "jobtitle", "contacts"),
+        ("hubspot.payeur.n__de_tva", "payeur", "n__de_tva", "contacts"),
+        ("hubspot.intervenant.firstname", "intervenant", "firstname", "contacts"),
+    ],
+)
+def test_adm03_une_propriete_du_portail_se_designe_par_sa_provenance_et_son_nom(
+    source: str, provenance: str, nom: str, objet: str
+) -> None:
+    designee = resolution_balises.propriete_designee(source)
+
+    assert designee == resolution_balises.ProprieteDesignee(provenance=provenance, nom=nom)
+    assert designee.objet == objet
+    assert resolution_balises.source_connue(source)
+    assert resolution_balises.provenance(source) == provenance
+    assert resolution_balises.formats_admis(source) == resolution_balises.FORMATS_PROPRIETE
+    assert resolution_balises.source_intervenant(source) is (provenance == "intervenant")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "hubspot.etude.numero",
+        "hubspot.annuaire.president",
+        "hubspot.entreprise.Name",
+        "hubspot.entreprise.1nom",
+        "hubspot.entreprise.",
+        "hubspot.entreprise",
+        "hubspot.client.adresse.ville",
+        "hubspot.",
+    ],
+)
+def test_adm03_une_source_hubspot_mal_formee_ne_designe_rien(source: str) -> None:
+    """Une provenance sans objet HubSpot ou un nom que le portail n'admet pas : refusé à
+    l'enregistrement, manquant à la génération — jamais lu au hasard."""
+    assert resolution_balises.propriete_designee(source) is None
+    assert not resolution_balises.source_connue(source)
+    assert resolution_balises.formats_admis(source) == ()
+    assert manque(source, FORMAT_BALISE_TEXTE).origine == ORIGINE_DONNEE_CONFIGURATION
+
+
+@pytest.mark.parametrize(
+    ("source", "attendue"),
+    [
+        ("etude.numero", "etude"),
+        ("dates.signature", "transaction"),
+        ("transaction.montant", "transaction"),
+        ("entreprise.nom", "entreprise"),
+        ("client.nom", "client"),
+        ("signataire.nom_complet", "signataire"),
+        ("payeur.email", "payeur"),
+        ("intervenant.nom", "intervenant"),
+        ("phases[1].titre", "phasage"),
+        ("phases[].prix_phase", "phasage"),
+        ("totaux.prix_total", "phasage"),
+        ("president.nom_complet", "annuaire"),
+        ("avenant.numero", "avenant"),
+        (" hubspot.payeur.email ", None),
+        ("inconnu.champ", None),
+        ("", None),
+    ],
+)
+def test_adm03_chaque_source_dit_d_ou_vient_son_information(
+    source: str, attendue: str | None
+) -> None:
+    assert resolution_balises.provenance(source) == attendue
+
+
+def test_adm03_chaque_source_du_catalogue_a_une_provenance_connue() -> None:
+    provenances = {source.provenance for source in resolution_balises.catalogue()}
+    assert provenances <= set(PROVENANCES_BALISE)
+    assert all(
+        source.intervenant is (source.provenance == "intervenant")
+        for source in resolution_balises.catalogue()
+    )
+
+
+def test_nfr05_seules_les_proprietes_designees_par_les_balises_sont_demandees() -> None:
+    """Ce que la génération demande à HubSpot, par provenance, et rien de plus."""
+    requises = resolution_balises.proprietes_requises(
+        [
+            Balise("a", "hubspot.entreprise.name"),
+            Balise("b", " hubspot.entreprise.secteur "),
+            Balise("c", "hubspot.entreprise.name", FORMAT_BALISE_TEXTE),
+            Balise("d", "hubspot.signataire.jobtitle"),
+            Balise("e", "entreprise.nom"),
+            Balise("f", None),
+            Balise("g", "hubspot.etude.numero"),
+        ]
+    )
+
+    assert requises == {"entreprise": {"name", "secteur"}, "signataire": {"jobtitle"}}
+    assert resolution_balises.proprietes_requises([Balise("n", "etude.numero")]) == {}
+
+
+def test_gen02_une_propriete_du_portail_se_lit_sur_l_objet_de_sa_provenance() -> None:
+    """Le client, le signataire et le payeur sont désignés par leur rôle sur la transaction,
+    puis lus parmi les contacts ; l'intervenant est le contact du document."""
+    portail = Portail(
+        transaction={"code_projet": "P-12"},
+        entreprise={"siret": "12345678900011"},
+        contacts={
+            "C-1": {"jobtitle": "DSI"},
+            "C-3": {"jobtitle": "Directeur"},
+            INTERVENANT: {"ecole": "INSA Lyon"},
+        },
+    )
+
+    assert _du_portail("hubspot.transaction.code_projet", FORMAT_BALISE_TEXTE, portail) == "P-12"
+    assert _du_portail("hubspot.entreprise.siret", FORMAT_BALISE_TEXTE, portail) == (
+        "12345678900011"
+    )
+    assert _du_portail("hubspot.client.jobtitle", FORMAT_BALISE_TEXTE, portail) == "DSI"
+    assert _du_portail("hubspot.signataire.jobtitle", FORMAT_BALISE_TEXTE, portail) == "Directeur"
+    assert (
+        _du_portail(
+            "hubspot.intervenant.ecole", FORMAT_BALISE_TEXTE, portail, intervenant=intervenant()
+        )
+        == "INSA Lyon"
+    )
+
+
+def test_gen02_une_option_de_liste_de_choix_s_imprime_par_son_libelle() -> None:
+    """Le document imprime « Bâtiment », jamais `btp` ; un choix multiple (`a;b`) en une ligne.
+    Une option supprimée depuis s'imprime telle quelle, comme HubSpot l'affiche."""
+    options = {"companies": {"secteur": {"btp": "Bâtiment", "it": "Numérique"}}}
+
+    def secteur(brut: str) -> str:
+        portail = Portail(entreprise={"secteur": brut}, options=options)
+        return _du_portail("hubspot.entreprise.secteur", FORMAT_BALISE_TEXTE, portail)
+
+    assert secteur("btp") == "Bâtiment"
+    assert secteur("btp;it") == "Bâtiment, Numérique"
+    assert secteur("it;ancienne") == "Numérique, ancienne"
+    # Sans options lues (définitions refusées), la valeur interne plutôt qu'un refus.
+    assert (
+        _du_portail(
+            "hubspot.entreprise.secteur",
+            FORMAT_BALISE_TEXTE,
+            Portail(entreprise={"secteur": "btp"}),
+        )
+        == "btp"
+    )
+
+
+def test_gen02_un_montant_du_portail_arrive_en_chaine_et_s_imprime_en_euros() -> None:
+    def montant(brut: str) -> str:
+        portail = Portail(transaction={"budget": brut})
+        return _du_portail("hubspot.transaction.budget", FORMAT_BALISE_MONTANT, portail)
+
+    # Même typographie que tout montant du document (espaces insécables).
+    assert montant("1800.5") == montant_francais(1800.5)
+    assert montant("1800.5").replace(" ", " ").replace("\xa0", " ") == "1 800,50 €"
+    assert montant(" 42 ") == montant_francais(42)
+
+
+@pytest.mark.parametrize("brut", ["environ 2000", "inf", "nan", ""])
+def test_gen04_un_montant_illisible_du_portail_est_manquant(brut: str) -> None:
+    manquante = manque(
+        "hubspot.transaction.budget",
+        FORMAT_BALISE_MONTANT,
+        portail=Portail(transaction={"budget": brut}),
+    )
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+
+
+@pytest.mark.parametrize(
+    ("brut", "attendue"),
+    [
+        ("2026-12-15", "15 décembre 2026"),
+        ("2026-12-15T09:30:00.000Z", "15 décembre 2026"),
+        # Une date et heure se lit en UTC : 23 h 30 à Rio est déjà le lendemain à Londres.
+        ("2026-12-15T23:30:00-02:00", "16 décembre 2026"),
+        (datetime(2026, 12, 15, 9, 30, tzinfo=UTC), "15 décembre 2026"),
+        (str(int(datetime(2026, 12, 15, tzinfo=UTC).timestamp() * 1000)), "15 décembre 2026"),
+    ],
+    ids=["date", "iso_z", "iso_decale", "datetime", "epoch_ms"],
+)
+def test_gen02_une_date_du_portail_se_lit_sous_toutes_les_formes_de_hubspot(
+    brut: object, attendue: str
+) -> None:
+    portail = Portail(transaction={"date_de_signature": brut})
+    rendu = _du_portail("hubspot.transaction.date_de_signature", FORMAT_BALISE_DATE, portail)
+    assert rendu == attendue
+
+
+@pytest.mark.parametrize(
+    "brut", ["bientôt", "15121990", "0"], ids=["texte", "sans_separateur", "zero"]
+)
+def test_gen04_une_date_illisible_du_portail_est_manquante(brut: str) -> None:
+    """Une date saisie sans séparateur n'est pas un horodatage : imprimer le 1er janvier 1970
+    dans une convention serait pire que de refuser le document."""
+    manquante = manque(
+        "hubspot.transaction.date_de_signature",
+        FORMAT_BALISE_DATE,
+        portail=Portail(transaction={"date_de_signature": brut}),
+    )
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+
+
+def test_gen04_une_propriete_du_portail_vide_ou_non_lue_est_manquante() -> None:
+    """HubSpot rend une propriété non renseignée en chaîne vide ; une propriété que le portail
+    n'a pas rendue n'est pas plus remplie à blanc."""
+    vide = manque(
+        "hubspot.entreprise.siret", FORMAT_BALISE_TEXTE, portail=Portail(entreprise={"siret": ""})
+    )
+    absente = manque("hubspot.entreprise.siret", FORMAT_BALISE_TEXTE, portail=Portail())
+
+    for manquante in (vide, absente):
+        assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+        assert manquante.source == "hubspot.entreprise.siret"
+        assert manquante.libelle == "Entreprise — propriété HubSpot « siret »"
+
+
+def test_gen04_une_propriete_d_entreprise_sans_entreprise_associee_dit_quoi_faire() -> None:
+    sans_entreprise = contexte().model_copy(update={"entreprise": None})
+
+    manquante = manque(
+        "hubspot.entreprise.siret",
+        FORMAT_BALISE_TEXTE,
+        contexte=sans_entreprise,
+        portail=Portail(entreprise={"siret": "123"}),
+    )
+
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+    assert "Aucune entreprise" in manquante.message
+
+
+def test_gen04_une_propriete_de_contact_suit_les_refus_du_role() -> None:
+    """Rôle que personne ne tient, ou que plusieurs tiennent : jamais arbitré (§5.2)."""
+    deux = [
+        ContactHubSpot(hubspot_contact_id="C-3", role_metier="signataire", proprietes={}),
+        ContactHubSpot(hubspot_contact_id="C-9", role_metier="signataire", proprietes={}),
+    ]
+    portail = Portail(contacts={"C-3": {"jobtitle": "Un"}, "C-9": {"jobtitle": "Deux"}})
+
+    personne = manque("hubspot.payeur.jobtitle", FORMAT_BALISE_TEXTE, portail=portail)
+    plusieurs = manque(
+        "hubspot.signataire.jobtitle",
+        FORMAT_BALISE_TEXTE,
+        contexte=contexte(contacts=deux),
+        portail=portail,
+    )
+
+    assert "Payeur" in personne.message
+    assert "Plusieurs contacts" in plusieurs.message
+
+
+def test_gen04_une_propriete_d_intervenant_hors_document_intervenant_est_a_retirer() -> None:
+    manquante = manque(
+        "hubspot.intervenant.ecole",
+        FORMAT_BALISE_TEXTE,
+        portail=Portail(contacts={INTERVENANT: {"ecole": "INSA Lyon"}}),
+    )
+
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+    assert "document intervenant" in manquante.message
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["hubspot.transaction.code_projet", "hubspot.entreprise.siret", "hubspot.client.jobtitle"],
+)
+def test_gen04_hubspot_muet_n_est_pas_une_propriete_a_renseigner(source: str) -> None:
+    """Le service est pur et ne ment pas : une propriété non lue n'est pas « à renseigner »."""
+    manquante = manque(
+        source,
+        FORMAT_BALISE_TEXTE,
+        contexte=contexte(sources_indisponibles=[SERVICE_HUBSPOT]),
+        portail=Portail(),
+    )
+
+    assert "n'a pas répondu" in manquante.message

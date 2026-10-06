@@ -1,36 +1,37 @@
 /**
- * Configuration d'une balise : source choisie dans le catalogue, format qu'elle admet
- * (ADM-03, §8.3).
+ * Source et format d'une balise du référentiel (ADM-03, §15.15).
  *
- * Les propriétés vérifiées ici sont celles qui décident d'un document généré ou refusé :
- *   • une source se compose du chemin du catalogue et, pour une liste, d'un rang compté
- *     à partir de 1 — et se décompose à l'identique pour être réaffichée ;
- *   • les formats proposés sont ceux que la source admet, jamais les quatre au hasard ;
- *   • une balise sans source est « à configurer », et rien ne le cache ;
- *   • « Enregistrer » ne reste pas actif sur une liste que le serveur vient d'enregistrer.
+ * Les propriétés vérifiées ici sont celles qui décident d'une balise acceptée ou refusée :
+ *   • une source se compose de la provenance et de la donnée choisies — propriété du portail
+ *     ou entrée du catalogue avec son rang compté à partir de 1 — et se décompose à
+ *     l'identique pour rouvrir la balise ;
+ *   • les formats proposés sont ceux que la donnée admet, ceux d'un élément s'il y a un rang ;
+ *   • le format suit la donnée tant que le membre ne l'a pas choisi ;
+ *   • la recherche ignore accents et casse, et trouve une propriété par son nom interne.
  */
 import { describe, expect, it } from "vitest";
 import {
-  clesAConfigurer,
   composerSource,
-  corpsBalises,
   decomposerSource,
+  filtrerBalises,
+  filtrerProprietes,
   formatApresChangementDeSource,
+  formatParDefaut,
   formatsAdmis,
-  grouperSources,
-  memesBalises,
-  saisieDepuisBalise,
-  saisieVide,
-  sourcesProposables,
+  nettoyerCle,
+  rangValide,
+  sansProvenance,
+  sourcesDeProvenance,
+  type SaisieSource,
 } from "./balises";
-import type { SaisieBalise } from "./balises";
-import type { Balise, FormatBalise, SourceBalise } from "../types/api";
+import type { Balise, FormatBalise, ProprieteHubSpot, SourceBalise } from "../types/api";
 
 function source(modifications: Partial<SourceBalise> & { chemin: string }): SourceBalise {
   return {
     libelle: "Donnée",
-    origine: "hubspot",
-    origine_libelle: "HubSpot",
+    provenance: "transaction",
+    origine: "json",
+    origine_libelle: "JSON d'étude",
     format_defaut: "texte",
     formats_admis: ["texte"],
     liste: false,
@@ -42,269 +43,215 @@ function source(modifications: Partial<SourceBalise> & { chemin: string }): Sour
   };
 }
 
-/** Catalogue réduit, aux quatre formes que le serveur sert : champ simple, champ à deux
- *  formats, liste entière et projection d'un champ de liste. */
 const CATALOGUE: SourceBalise[] = [
-  source({ chemin: "client.nom", libelle: "Nom du client" }),
-  source({
-    chemin: "dates.signature",
-    libelle: "Date de signature",
-    format_defaut: "date",
-    formats_admis: ["texte", "date"],
-  }),
+  source({ chemin: "dates.signature", format_defaut: "date", formats_admis: ["date", "texte"] }),
   source({
     chemin: "phases",
-    libelle: "Phases de l'étude",
-    origine: "phasage",
-    origine_libelle: "Phasage technique",
-    format_defaut: "liste",
-    formats_admis: ["liste"],
+    provenance: "phasage",
     liste: true,
     indexable: true,
-    formats_admis_element: ["texte"],
-    format_defaut_element: "texte",
-  }),
-  source({
-    chemin: "phases[].titre",
-    libelle: "Titre de la phase (toutes les lignes)",
-    origine: "phasage",
-    origine_libelle: "Phasage technique",
     format_defaut: "liste",
     formats_admis: ["liste"],
-    liste: true,
-    indexable: true,
     formats_admis_element: ["texte"],
     format_defaut_element: "texte",
   }),
   source({
     chemin: "phases[].prix_phase",
-    libelle: "Prix de la phase (toutes les lignes)",
-    origine: "phasage",
-    origine_libelle: "Phasage technique",
-    format_defaut: "liste",
-    formats_admis: ["liste"],
+    provenance: "phasage",
     liste: true,
     indexable: true,
-    formats_admis_element: ["montant"],
+    format_defaut: "liste",
+    formats_admis: ["liste"],
+    formats_admis_element: ["montant", "texte"],
     format_defaut_element: "montant",
   }),
   source({
-    chemin: "intervenant.nom",
-    libelle: "Nom de l'intervenant",
-    intervenant: true,
+    chemin: "intervenant.phases",
+    provenance: "intervenant",
+    liste: true,
+    indexable: true,
+    format_defaut: "liste",
+    formats_admis: ["liste"],
+    formats_admis_element: ["texte"],
+    format_defaut_element: "texte",
   }),
 ];
 
-function saisie(modifications: Partial<SaisieBalise> = {}): SaisieBalise {
-  return { ...saisieVide(), ...modifications };
+const FORMATS_PROPRIETE: FormatBalise[] = ["texte", "montant", "date"];
+
+function saisie(modifications: Partial<SaisieSource>): SaisieSource {
+  return { provenance: null, propriete: null, chemin: null, rang: "", ...modifications };
 }
 
-function enregistree(modifications: Partial<Balise> & { cle: string; ordre: number }): Balise {
-  const format: FormatBalise = modifications.format ?? "texte";
-  return {
-    id: modifications.ordre + 1,
-    type_document_id: 1,
-    description: null,
-    source: null,
-    created_at: "2026-08-15T00:00:00Z",
-    format_libelle: format === "texte" ? "Texte" : format,
-    ...modifications,
-    format,
-  };
-}
-
-describe("composition d'une source", () => {
-  it("rend le chemin du catalogue tel quel quand aucun rang n'est demandé", () => {
-    expect(composerSource(saisie({ chemin: "client.nom" }))).toBe("client.nom");
-    expect(composerSource(saisie({ chemin: "phases" }))).toBe("phases");
+describe("composer et décomposer une source", () => {
+  it("compose une propriété du portail sous sa provenance", () => {
+    const choix = saisie({ provenance: "client", propriete: "firstname" });
+    expect(composerSource(choix)).toBe("hubspot.client.firstname");
   });
 
-  it("insère le rang dans la projection, et l'ajoute à une liste entière", () => {
-    // L'index est positionnel et compte à partir de 1 : `phases[1]` est la première phase.
-    expect(composerSource(saisie({ chemin: "phases[].titre", rang: "2" }))).toBe(
-      "phases[2].titre",
+  it("ne compose pas un nom interne que le portail n'admettrait pas", () => {
+    expect(composerSource(saisie({ provenance: "client", propriete: "First Name" }))).toBeNull();
+    expect(composerSource(saisie({ provenance: null, propriete: "firstname" }))).toBeNull();
+  });
+
+  it("insère le rang à la place des crochets vides, ou l'ajoute à une liste entière", () => {
+    expect(composerSource(saisie({ chemin: "phases[].prix_phase", rang: "2" }))).toBe(
+      "phases[2].prix_phase",
     );
-    expect(composerSource(saisie({ chemin: "phases", rang: "1" }))).toBe("phases[1]");
+    expect(composerSource(saisie({ chemin: "phases", rang: " 3 " }))).toBe("phases[3]");
+    expect(composerSource(saisie({ chemin: "intervenant.phases", rang: "1" }))).toBe(
+      "intervenant.phases[1]",
+    );
   });
 
-  it("rend `null` sans source : la balise reste à configurer", () => {
-    expect(composerSource(saisie())).toBeNull();
+  it("laisse la liste entière sans rang, et refuse un rang qui n'est pas un entier ≥ 1", () => {
+    expect(composerSource(saisie({ chemin: "phases[].prix_phase" }))).toBe("phases[].prix_phase");
+    expect(composerSource(saisie({ chemin: "phases", rang: "0" }))).toBeNull();
+    expect(composerSource(saisie({ chemin: "phases", rang: "deux" }))).toBeNull();
+    expect(composerSource(saisie({}))).toBeNull();
   });
 
-  it("se décompose à l'identique pour être réaffichée", () => {
-    expect(decomposerSource("phases[2].titre", CATALOGUE)).toEqual({
-      chemin: "phases[].titre",
-      rang: "2",
-    });
-    expect(decomposerSource("phases[1]", CATALOGUE)).toEqual({ chemin: "phases", rang: "1" });
-    expect(decomposerSource("client.nom", CATALOGUE)).toEqual({ chemin: "client.nom", rang: "" });
-    expect(decomposerSource(null, CATALOGUE)).toEqual({ chemin: "", rang: "" });
+  it("décompose à l'identique ce qu'elle a composé", () => {
+    for (const choix of [
+      saisie({ provenance: "transaction", chemin: "dates.signature" }),
+      saisie({ provenance: "phasage", chemin: "phases[].prix_phase", rang: "2" }),
+      saisie({ provenance: "phasage", chemin: "phases", rang: "3" }),
+      saisie({ provenance: "intervenant", chemin: "intervenant.phases", rang: "1" }),
+    ]) {
+      const source = composerSource(choix);
+      expect(source).not.toBeNull();
+      expect(
+        decomposerSource({ source: source!, provenance: null, propriete_hubspot: null }, CATALOGUE),
+      ).toEqual(choix);
+    }
   });
 
-  it("garde un chemin inconnu du catalogue plutôt que de le faire disparaître", () => {
-    // Écrit par un autre client, ou par un catalogue plus récent : il doit rester visible
-    // pour être corrigé.
-    expect(decomposerSource("inventaire.stock", CATALOGUE)).toEqual({
-      chemin: "inventaire.stock",
-      rang: "",
-    });
+  it("reprend la propriété du portail telle que le serveur la décompose", () => {
+    const choix = saisie({ provenance: "client", propriete: "firstname" });
+    expect(composerSource(choix)).toBe("hubspot.client.firstname");
+    expect(
+      decomposerSource(
+        { source: "hubspot.client.firstname", provenance: "client", propriete_hubspot: "firstname" },
+        CATALOGUE,
+      ),
+    ).toEqual(choix);
+  });
+
+  it("garde telle quelle une source que le catalogue ne connaît plus", () => {
+    expect(
+      decomposerSource(
+        { source: "ancien.chemin", provenance: null, propriete_hubspot: null },
+        CATALOGUE,
+      ),
+    ).toEqual(saisie({ chemin: "ancien.chemin" }));
+  });
+
+  it("valide un rang vide ou entier positif", () => {
+    expect(rangValide("")).toBe(true);
+    expect(rangValide("12")).toBe(true);
+    expect(rangValide("0")).toBe(false);
+    expect(rangValide("-1")).toBe(false);
   });
 });
 
-describe("formats proposés", () => {
-  it("se limitent à ceux que la source admet", () => {
-    expect(formatsAdmis(saisie({ chemin: "client.nom" }), CATALOGUE)).toEqual(["texte"]);
-    expect(formatsAdmis(saisie({ chemin: "dates.signature" }), CATALOGUE)).toEqual([
+describe("formats", () => {
+  it("propose les formats d'une propriété du portail", () => {
+    const choix = saisie({ provenance: "client", propriete: "firstname" });
+    expect(formatsAdmis(choix, CATALOGUE, FORMATS_PROPRIETE)).toEqual(["texte", "montant", "date"]);
+  });
+
+  it("propose ceux de la donnée, dans l'ordre des libellés", () => {
+    const choix = saisie({ chemin: "dates.signature" });
+    expect(formatsAdmis(choix, CATALOGUE, FORMATS_PROPRIETE)).toEqual(["texte", "date"]);
+  });
+
+  it("propose ceux d'un élément quand un rang est donné", () => {
+    const liste = saisie({ chemin: "phases[].prix_phase" });
+    expect(formatsAdmis(liste, CATALOGUE, FORMATS_PROPRIETE)).toEqual(["liste"]);
+    expect(formatsAdmis({ ...liste, rang: "2" }, CATALOGUE, FORMATS_PROPRIETE)).toEqual([
       "texte",
+      "montant",
+    ]);
+  });
+
+  it("ne propose rien tant qu'aucune donnée n'est choisie", () => {
+    expect(formatsAdmis(saisie({ provenance: "phasage" }), CATALOGUE, FORMATS_PROPRIETE)).toEqual(
+      [],
+    );
+  });
+
+  it("prend le format conseillé par le portail, ou le défaut du catalogue", () => {
+    const date = { format_conseille: "date" } as ProprieteHubSpot;
+    expect(formatParDefaut(saisie({ propriete: "closedate" }), CATALOGUE, date)).toBe("date");
+    expect(formatParDefaut(saisie({ propriete: "libre" }), CATALOGUE)).toBe("texte");
+    expect(formatParDefaut(saisie({ chemin: "dates.signature" }), CATALOGUE)).toBe("date");
+    expect(formatParDefaut(saisie({ chemin: "phases[].prix_phase" }), CATALOGUE)).toBe("liste");
+    expect(formatParDefaut(saisie({ chemin: "phases[].prix_phase", rang: "1" }), CATALOGUE)).toBe(
+      "montant",
+    );
+  });
+
+  it("suit la donnée tant que le format n'a pas été choisi", () => {
+    expect(formatApresChangementDeSource("texte", false, ["texte", "montant", "date"], "date")).toBe(
       "date",
-    ]);
-    expect(formatsAdmis(saisie({ chemin: "phases" }), CATALOGUE)).toEqual(["liste"]);
-  });
-
-  it("s'ouvrent aux quatre formats sans source", () => {
-    expect(formatsAdmis(saisie(), CATALOGUE)).toHaveLength(4);
-  });
-
-  it("sont ceux d'un élément quand un rang le désigne", () => {
-    // `phases[].prix_phase` est une liste, mais `phases[2].prix_phase` est un montant.
-    expect(formatsAdmis(saisie({ chemin: "phases[].prix_phase", rang: "2" }), CATALOGUE)).toEqual(
-      ["montant"],
     );
-    expect(formatsAdmis(saisie({ chemin: "phases", rang: "1" }), CATALOGUE)).toEqual(["texte"]);
   });
 
-  it("passent au format d'un élément dès que le rang est saisi", () => {
-    expect(
-      formatApresChangementDeSource(
-        saisie({ chemin: "phases[].prix_phase", rang: "2", format: "liste" }),
-        CATALOGUE,
-      ),
-    ).toBe("montant");
-    // Le rang effacé, la liste entière revient.
-    expect(
-      formatApresChangementDeSource(
-        saisie({ chemin: "phases[].prix_phase", format: "montant" }),
-        CATALOGUE,
-      ),
-    ).toBe("liste");
-  });
-
-  it("retient le format de la source quand celui en place ne convient plus", () => {
-    expect(
-      formatApresChangementDeSource(saisie({ chemin: "phases", format: "texte" }), CATALOGUE),
-    ).toBe("liste");
-  });
-
-  it("ne change pas un format déjà choisi que la nouvelle source admet", () => {
-    expect(
-      formatApresChangementDeSource(
-        saisie({ chemin: "dates.signature", format: "texte" }),
-        CATALOGUE,
-      ),
-    ).toBe("texte");
-  });
-});
-
-describe("sources proposables", () => {
-  it("écartent les données d'intervenant pour un type qui n'en désigne aucun", () => {
-    const chemins = sourcesProposables(CATALOGUE, { documentIntervenant: false }).map(
-      (entree) => entree.chemin,
+  it("garde un format choisi s'il reste admis, prend le défaut sinon", () => {
+    expect(formatApresChangementDeSource("texte", true, ["texte", "date"], "date")).toBe("texte");
+    expect(formatApresChangementDeSource("liste", true, ["texte", "montant"], "montant")).toBe(
+      "montant",
     );
-    expect(chemins).not.toContain("intervenant.nom");
-    expect(chemins).toContain("client.nom");
+  });
+});
+
+describe("listes et recherche", () => {
+  it("retire les accolades d'une clé collée depuis le template", () => {
+    expect(nettoyerCle("{{date_signature}}")).toBe("date_signature");
+    expect(nettoyerCle("date_signature")).toBe("date_signature");
+    expect(nettoyerCle("{{date")).toBe("{{date");
   });
 
-  it("les proposent pour un document intervenant", () => {
-    expect(
-      sourcesProposables(CATALOGUE, { documentIntervenant: true }).map((entree) => entree.chemin),
-    ).toContain("intervenant.nom");
-  });
-
-  it("regroupe par provenance, dans l'ordre du catalogue", () => {
-    const groupes = grouperSources(CATALOGUE);
-    expect(groupes.map((groupe) => groupe.libelle)).toEqual(["HubSpot", "Phasage technique"]);
-    expect(groupes[0]?.elements.map((entree) => entree.chemin)).toEqual([
-      "client.nom",
-      "dates.signature",
-      "intervenant.nom",
+  it("range les données préparées par provenance", () => {
+    expect(sourcesDeProvenance(CATALOGUE, "phasage").map((entree) => entree.chemin)).toEqual([
+      "phases",
+      "phases[].prix_phase",
     ]);
+    expect(sourcesDeProvenance(CATALOGUE, null)).toEqual([]);
+  });
+
+  it("trouve une propriété par son libellé ou son nom interne", () => {
+    const proprietes = [
+      { nom: "firstname", libelle: "Prénom" },
+      { nom: "lastname", libelle: "Nom" },
+    ] as ProprieteHubSpot[];
+    expect(filtrerProprietes(proprietes, "prenom").map((p) => p.nom)).toEqual(["firstname"]);
+    expect(filtrerProprietes(proprietes, "lastn").map((p) => p.nom)).toEqual(["lastname"]);
+  });
+
+  it("filtre les balises par provenance, clé, libellé affiché et nom interne", () => {
+    const balises = [
+      { cle: "date_signature", provenance: "transaction", propriete_hubspot: null },
+      { cle: "prenom_client", provenance: "client", propriete_hubspot: "firstname" },
+    ] as Balise[];
+    const libelle = (balise: Balise) => (balise.cle === "date_signature" ? "Date de signature" : "Prénom");
+    const cles = (filtres: Parameters<typeof filtrerBalises>[1]) =>
+      filtrerBalises(balises, filtres, libelle).map((balise) => balise.cle);
+
+    expect(cles({ recherche: "", provenance: "client" })).toEqual(["prenom_client"]);
+    expect(cles({ recherche: "signature", provenance: null })).toEqual(["date_signature"]);
+    expect(cles({ recherche: "prénom", provenance: null })).toEqual(["prenom_client"]);
+    expect(cles({ recherche: "firstname", provenance: null })).toEqual(["prenom_client"]);
   });
 });
 
-describe("corps du remplacement", () => {
-  it("rogne, numérote dans l'ordre d'affichage et porte source et format", () => {
-    expect(
-      corpsBalises([
-        saisie({ cle: " client_nom ", description: " Nom du client ", chemin: "client.nom" }),
-        saisie({ cle: "phase_1", chemin: "phases[].titre", rang: "1", format: "texte" }),
-      ]),
-    ).toEqual([
-      {
-        cle: "client_nom",
-        description: "Nom du client",
-        source: "client.nom",
-        format: "texte",
-        ordre: 0,
-      },
-      { cle: "phase_1", description: null, source: "phases[1].titre", format: "texte", ordre: 1 },
-    ]);
-  });
-
-  it("ignore une ligne sans clé plutôt que de la refuser", () => {
-    expect(corpsBalises([saisie(), saisie({ cle: "a" })])).toHaveLength(1);
-  });
-
-  it("ne dédoublonne pas : c'est le serveur qui nomme la clé fautive", () => {
-    // Dédoublonner ici ferait disparaître une balise sans que personne le voie.
-    expect(corpsBalises([saisie({ cle: "a" }), saisie({ cle: "a" })])).toHaveLength(2);
-  });
-});
-
-describe("balises à configurer", () => {
-  it("nomme les balises sans source, les seules qui empêchent la génération", () => {
-    expect(
-      clesAConfigurer([
-        saisie({ cle: "client_nom", chemin: "client.nom" }),
-        saisie({ cle: "signature" }),
-      ]),
-    ).toEqual(["signature"]);
-  });
-});
-
-describe("comparaison d'une saisie aux balises enregistrées", () => {
-  const serveur = [
-    enregistree({ cle: "client_nom", description: "Nom du client", source: "client.nom", ordre: 0 }),
-    enregistree({ cle: "signature", source: "dates.signature", format: "date", ordre: 1 }),
-  ];
-
-  it("reconnaît la liste que le serveur vient d'enregistrer, espaces compris", () => {
-    const saisies = serveur.map((balise) => saisieDepuisBalise(balise, CATALOGUE));
-    expect(memesBalises(saisies, serveur)).toBe(true);
-    expect(
-      memesBalises(
-        [{ ...saisies[0]!, description: " Nom du client " }, saisies[1]!],
-        serveur,
-      ),
-    ).toBe(true);
-  });
-
-  it("voit une source, un format, une clé ou un ordre différents", () => {
-    const saisies = serveur.map((balise) => saisieDepuisBalise(balise, CATALOGUE));
-    expect(memesBalises([{ ...saisies[0]!, chemin: "" }, saisies[1]!], serveur)).toBe(false);
-    expect(memesBalises([saisies[0]!, { ...saisies[1]!, format: "texte" }], serveur)).toBe(false);
-    expect(memesBalises([saisies[0]!, { ...saisies[1]!, cle: "autre" }], serveur)).toBe(false);
-    expect(memesBalises([saisies[1]!, saisies[0]!], serveur)).toBe(false);
-    expect(memesBalises([saisies[0]!], serveur)).toBe(false);
-  });
-
-  it("ne compte que l'ordre relatif, pas les valeurs d'`ordre`", () => {
-    // Une liste écrite par un autre client peut présenter des trous.
-    const desordre = [
-      enregistree({ cle: "b", ordre: 7 }),
-      enregistree({ cle: "a", ordre: 3 }),
-    ];
-    expect(
-      memesBalises([saisie({ cle: "a" }), saisie({ cle: "b" })], desordre),
-    ).toBe(true);
+describe("libellé d'une donnée sous sa provenance", () => {
+  it("retire la provenance que l'écran montre déjà, et seulement elle", () => {
+    expect(sansProvenance("Intervenant — prénom et nom", "Intervenant")).toBe("Prénom et nom");
+    expect(sansProvenance("Phase de l'intervenant — titre", "Intervenant")).toBe(
+      "Phase de l'intervenant — titre",
+    );
+    expect(sansProvenance("Président — nom", "Bureau")).toBe("Président — nom");
+    expect(sansProvenance("Intervenant — nom", "")).toBe("Intervenant — nom");
   });
 });

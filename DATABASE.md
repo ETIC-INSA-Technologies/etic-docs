@@ -42,7 +42,8 @@ erDiagram
     ETUDES ||--o{ ANALYSES_PHASAGE : "analysée par"
     ETUDES ||--o{ JETONS_DEPOT : "lien de dépôt de"
     TYPES_DOCUMENT ||--o{ DOCUMENTS : "type de"
-    TYPES_DOCUMENT ||--o{ BALISES : "définit"
+    TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_BALISES : "emploie"
+    BALISES ||--o{ TYPES_DOCUMENT_BALISES : "employée par"
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_AVENANTS : "avenant de / complété par"
     DOCUMENTS ||--o{ DOCUMENTS : "complété par (avenant)"
 
@@ -85,12 +86,16 @@ erDiagram
         text famille "commercial, contractuel, intervenant, tresorerie, autre"
         text role_destinataire
         text template_drive_file_id
+        boolean accepte_avenants
+    }
+    TYPES_DOCUMENT_BALISES {
+        bigint type_document_id PK, FK
+        bigint balise_id PK, FK
     }
     BALISES {
         bigint id PK
-        bigint type_document_id FK
-        text cle
-        text source "chemin du contexte, NULL = a configurer"
+        text cle UK
+        text source "chemin du catalogue ou hubspot.provenance.nom"
         text format "texte, montant, date, liste"
     }
     LIAISONS_COMPTE {
@@ -198,23 +203,27 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 | `role_destinataire` | `text` | `NOT NULL`, `CHECK (role_destinataire IN ('client','intervenant','signataire','payeur'))` | **Clé de rôle métier** (§2) — jamais le nom interne HubSpot (MET-03, MET-05) |
 | `template_drive_file_id` | `text` | `NULL` | Fichier template dans `ETIC Docs/Templates` (ADM-03) ; nul tant qu'aucun template n'est associé, et toujours nul pour un type non générable — une facture (refus à l'enregistrement ; détaché par `0018` là où il existait) |
 | `archive` | `boolean` | `NOT NULL DEFAULT false` | Archivage (ADM-03) : un type archivé n'est plus proposé à la génération ni à l'import, mais reste lisible et filtrable. Remplace `actif` (sens inverse) depuis `0022` |
+| `accepte_avenants` | `boolean` | `NOT NULL DEFAULT false` | Le type **reçoit des avenants** (cahier §5.3, décision §15.15, `0024`) : seuls ces types peuvent être complétés par un type d'avenant (§4.17). Toujours faux pour un type d'avenant — un avenant complète le document d'origine, jamais un autre avenant. Posé à vrai par `0024` pour les types qui étaient déjà parents d'un lien |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
+Les balises qu'un type emploie sont dans `types_document_balises` (§4.18) ; supprimer un type retire ces rattachements, jamais les balises elles-mêmes.
+
 ### 4.4 `balises`
 
-Définition des balises d'un type de document (§8.3 du cahier). Une balise s'écrit `{{cle}}` dans le template et porte, depuis `0014`, sa **source** et son **format** (GEN-02, ADM-03).
+Référentiel **unique** des balises de template (§8.3 du cahier, décision §15.15, `0024`). Une balise s'écrit `{{cle}}` dans un template ; elle se définit **une fois** — clé, **source** et **format** (GEN-02, ADM-03) — puis chaque type choisit celles que ses documents remplissent (`types_document_balises`, §4.18). Une balise modifiée l'est pour tous les types qui l'emploient. **Aucune balise n'est semée** (§7) : chaque Junior-Entreprise paramètre les siennes.
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
-| `type_document_id` | `bigint` | `NOT NULL`, FK → `types_document(id)` `ON DELETE CASCADE` | |
-| `cle` | `text` | `NOT NULL` ; `UNIQUE (type_document_id, cle)` | Nom de la balise tel qu'il figure dans le template |
+| `cle` | `text` | `NOT NULL`, `UNIQUE` (`uq_balises_cle`) | Nom de la balise tel qu'il figure dans le template, sans accolades. Unique dans tout le référentiel : `{{date_signature}}` veut dire la même chose dans une convention et dans son avenant. Forme vérifiée à l'enregistrement (ni accolade, ni saut de ligne, ni espace en bord : `services/balises.py`) |
 | `description` | `text` | `NULL` | Aide à la saisie / documentation de la balise |
-| `source` | `text` | `NULL`, `CHECK (source IS NULL OR source <> '')` | **Chemin de la donnée** dans le contexte d'étude (GEN-01) ou le contexte intervenant (GEN-07) : `dates.signature`, `phases[1].titre`, `intervenant.nom`. La base n'en vérifie que la non-vacuité : la grammaire des chemins vit dans le code (`services/resolution_balises.py`), seul endroit qui connaisse le catalogue, et un `CHECK` ne pourrait que diverger. **Nulle = balise à configurer** : la génération refuse alors le document en la nommant (GEN-04), plutôt que d'y laisser un `{{…}}` |
-| `format` | `text` | `NOT NULL DEFAULT 'texte'`, `CHECK (format IN ('texte','montant','date','liste'))` | Format de rendu (§2). `texte` rend la valeur telle quelle, `montant` en euros (`1 800,00 €`), `date` en français (`15 décembre 2026`), `liste` une ligne par élément. Le couple source + format est vérifié **à l'enregistrement** (ADM-03) : une date sur une liste de phases est refusée là, pas à la génération, où le template serait déjà copié sur le Drive |
-| `ordre` | `int` | `NOT NULL DEFAULT 0` | Ordre d'affichage dans l'admin |
+| `source` | `text` | `NOT NULL`, `CHECK (source <> '')` (`ck_balises_source`) | **Donnée affichée**, toujours renseignée — une balise se crée avec sa donnée. Deux formes : un **chemin du catalogue** des données préparées par ETIC Docs (contexte d'étude GEN-01, contexte intervenant GEN-07, document d'origine d'un avenant, annuaire) — `dates.signature`, `phases[1].titre`, `intervenant.nom` — ou une **propriété du portail HubSpot**, `hubspot.<provenance>.<nom interne>` (`hubspot.entreprise.name`), pour les provenances `transaction`, `entreprise`, `client`, `signataire`, `payeur`, `intervenant`. La base n'en vérifie que la non-vacuité : la grammaire des chemins vit dans le code (`services/resolution_balises.py`), seul endroit qui connaisse le catalogue, et le portail fait autorité sur ses propriétés (vérifiées à l'enregistrement, `services/balises.py`) — un `CHECK` ne pourrait que diverger. Le nom d'une propriété n'est pas une donnée personnelle ; sa **valeur**, lue à la génération, n'est jamais écrite en base (§10) |
+| `format` | `text` | `NOT NULL DEFAULT 'texte'`, `CHECK (format IN ('texte','montant','date','liste'))` | Format de rendu (§2). `texte` rend la valeur telle quelle, `montant` en euros (`1 800,00 €`), `date` en français (`15 décembre 2026`), `liste` une ligne par élément. Le couple source + format est vérifié **à l'enregistrement** (ADM-03) : une date sur une liste de phases est refusée là, pas à la génération, où le template serait déjà copié sur le Drive. Une propriété du portail admet `texte`, `montant` et `date`, jamais `liste` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Ajoutée par `0024` : une balise se modifie |
+
+Plus de `type_document_id` ni d'`ordre` depuis `0024` : une balise n'appartient plus à un type, et l'admin les liste par clé. Deux règles applicatives franchissent la table, refusées dès le rattachement plutôt qu'à la génération : une balise dont la source désigne l'intervenant ne s'emploie que sur un type de la famille `intervenant` (`422 balises_hors_famille` au rattachement, `409 balise_employee_hors_famille` si une balise déjà employée hors de cette famille passe à une telle source) ; une balise qui lit le document d'origine d'un avenant (`avenant.*`) ne s'emploie que sur un type d'avenant (`422 balises_hors_avenant` au rattachement, `409 balise_employee_hors_avenant` au changement de source, `409 balises_hors_avenant` si le type cesse d'être un avenant — en retirant ses types d'origine, ou parce que son seul type d'origine le retire de ses avenants ou est supprimé).
 
 ### 4.5 `documents`
 
@@ -269,13 +278,15 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `type.suppression`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.application`, `phasage.abandon` |
-| `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `type.suppression`, `balise.creation`, `balise.modification`, `balise.suppression`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.application`, `phasage.abandon` |
+| `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `balise`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
 | `correlation_id` | `text` | `NULL` | Identifiant de corrélation de la requête (NFR-08) |
 
 Pas de FK vers les tables métier : les entrées d'audit **survivent** à la suppression de leur cible.
+
+Balises (§15.15) : `balise.*` vise la balise (`cible_type = 'balise'`) et porte sa clé ; `balise.suppression` nomme les types dont elle est retirée (`details.types_retires`). Le choix des balises d'un type reste une `type.modification` (`details.operation = "balises"`, `ajoutees` / `retirees`), comme la place d'un type parmi les avenants (`details.operation = "avenants"`, §4.17).
 
 ### 4.8 `parametres`
 
@@ -438,16 +449,27 @@ Table technique gérée par Alembic (révision courante). Jamais modifiée manue
 
 ### 4.17 `types_document_avenants`
 
-Quel type d'avenant complète quel type (cahier §5.3, décision §15.14, `0023`). C'est le **lien**, et non la famille, qui fait d'un type un type d'avenant : AV reste `contractuel`, ARM `intervenant`. Configurable par l'admin (`PUT /api/v1/types-document/{id}/parents`), journalisé en `type.modification` (`details.operation = "avenants"`).
+Quel type d'avenant complète quel type (cahier §5.3, décision §15.14, `0023`). C'est le **lien**, et non la famille, qui fait d'un type un type d'avenant : AV reste `contractuel`, ARM `intervenant`. Configurable par l'admin depuis l'un ou l'autre type du lien, avec `types_document.accepte_avenants` (§4.3) : `PUT /api/v1/types-document/{id}/avenants` règle en une fois si le type reçoit des avenants, lesquels, ou ce qu'il complète s'il en est un ; journalisé en `type.modification` (`details.operation = "avenants"`).
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `type_avenant_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type d'avenant (AV, ARM) |
 | `type_parent_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE`, indexé ; `CHECK (type_avenant_id <> type_parent_id)` | Le type qu'il complète (CE, CC, BC ; RM) |
 
-Clé primaire composite `(type_avenant_id, type_parent_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses liens. Règles applicatives (`services/avenants.py::remplacer_parents`), qui portent sur plusieurs lignes : un type n'est pas à la fois avenant et parent (un avenant complète le document d'origine) ; un avenant de la famille `intervenant` ne complète qu'un type de la même famille, dont il reprend l'intervenant, et inversement ; un lien employé par un document rattaché ne se retire pas.
+Clé primaire composite `(type_avenant_id, type_parent_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses liens. Règles applicatives (`services/avenants.py::configurer_avenants`), qui portent sur plusieurs lignes : un type n'est pas à la fois avenant et parent (un avenant complète le document d'origine) ; un parent **reçoit des avenants** (`accepte_avenants`), un type d'avenant n'en reçoit pas ; un avenant de la famille `intervenant` ne complète qu'un type de la même famille, dont il reprend l'intervenant, et inversement ; un lien employé par un document rattaché ne se retire pas.
 
 **Liens de départ** posés par `0023` — AV → CE, CC, BC ; ARM → RM — **seulement si les deux types existent** (`INSERT … SELECT` sur les codes) : une base sans type seedé n'en reçoit aucun.
+
+### 4.18 `types_document_balises`
+
+Quelles balises un type de document emploie (cahier §8.3, décision §15.15, `0024`) : les balises que ses documents remplissent, choisies dans le référentiel (§4.4). Configurable par l'admin (`PUT /api/v1/types-document/{id}/balises`, remplacement intégral de la sélection), journalisé en `type.modification` (`details.operation = "balises"`).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `type_document_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type qui emploie la balise |
+| `balise_id` | `bigint` | PK, FK → `balises(id)` `ON DELETE CASCADE`, indexé | La balise employée |
+
+Clé primaire composite `(type_document_id, balise_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses rattachements, et une balise supprimée est retirée des types qui l'employaient — l'admin les nomme avant de confirmer, et l'entrée `balise.suppression` les garde (§4.7). L'index sur `balise_id` sert « quels types emploient cette balise ? », lu à chaque liste du référentiel ; la clé primaire, qui commence par le type, ne le couvre pas. Règle applicative (`services/types_document.py::remplacer_balises`) : une balise qui désigne l'intervenant ne se rattache qu'à un type de la famille `intervenant` (`422`, type `balises_hors_famille`).
 
 ---
 
@@ -476,7 +498,9 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `documents` | `uq_documents_drive_file_id` | unique B-tree | Unicité de la référence Drive |
 | `documents` | `uq_documents_pdf_drive_file_id` | unique B-tree | Unicité du PDF exporté (GEN-05) : un fichier n'est le PDF que d'un seul document. `NULL` n'est pas contraint — autant de documents sans PDF que nécessaire |
 | `documents` | `ix_documents_document_parent_id` | B-tree | Avenants d'un document (rang, liste servie avec chaque document — §15.14) |
-| `balises` | `uq_balises_type_cle` | unique B-tree composite | Unicité de la clé par type |
+| `balises` | `uq_balises_cle` | unique B-tree | Unicité de la clé dans tout le référentiel (§15.15) — c'est cette contrainte qui tranche entre deux créations simultanées de la même clé |
+| `types_document_balises` | `pk_types_document_balises` | unique B-tree composite (`type_document_id`, `balise_id`) | Balises qu'un type emploie (génération, onglet Balises du type) |
+| `types_document_balises` | `ix_types_document_balises_balise_id` | B-tree | Types qui emploient une balise (liste du référentiel, suppression) |
 | `types_document_avenants` | `pk_types_document_avenants` | unique B-tree composite (`type_avenant_id`, `type_parent_id`) | Types qu'un type d'avenant complète |
 | `types_document_avenants` | `ix_types_document_avenants_type_parent_id` | B-tree | Types d'avenant qu'un document peut recevoir, lus par son type |
 | `liaisons_compte` | `uq_liaisons_compte_hubspot_user_id` | unique B-tree | Résolution de l'identité de la carte à chaque requête |
@@ -518,6 +542,8 @@ brouillon ──► envoye ──► signe
 
 **Aucun type de document n'est créé d'office** (décision du 2026-10-05, cahier §15.13) : le référentiel est entièrement administré (ADM-03), et aucun code n'attend l'existence d'un type particulier — le type de contrat d'une étude (CE, CC, BC, `etudes.type_contrat`) n'est pas un type de document. Une base neuve démarre avec un référentiel vide ; une base où `0002` et `0011` ont semé leurs types, avant leur réécriture, les garde, archivables et supprimables comme les autres.
 
+**Aucune balise non plus** (décision du 2026-10-06, cahier §15.15) : chaque Junior-Entreprise paramètre les siennes, contre son propre portail HubSpot ; `0024` recrée la table `balises` vide.
+
 Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne pose que les **paramètres** dont le code porte le repli (§4.8).
 
 ## 8. Migrations Alembic
@@ -529,7 +555,7 @@ Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne po
 - Les **index exigés par DATA-02** figurent explicitement dans les migrations (critère d'acceptation).
 - Convention de nommage des contraintes déclarée dans les métadonnées SQLAlchemy (§2) — les noms sont stables et prévisibles.
 - Toute migration modifiant le schéma met à jour **ce document dans le même commit** (tables, ERD, index).
-- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration. Puis de `0021` : le phasage technique sort des documents (§15.11 du cahier) — identifiant Drive recopié sur `analyses_phasage`, documents et type `PT` supprimés, sans rien exiger de leur présence ; `downgrade` qui recrée un document par fichier encore analysé, orphelins perdus. Exception assumée, `0023` (§15.14) : la règle « un avenant a un document d'origine » n'est **pas** appliquée aux AV et ARM déjà référencés — aucune donnée ne dit quel document ils complétaient, et en inventer un serait pire que l'absence ; elle vaut à l'écriture seulement.
+- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration. Puis de `0021` : le phasage technique sort des documents (§15.11 du cahier) — identifiant Drive recopié sur `analyses_phasage`, documents et type `PT` supprimés, sans rien exiger de leur présence ; `downgrade` qui recrée un document par fichier encore analysé, orphelins perdus. Exception assumée, `0023` (§15.14) : la règle « un avenant a un document d'origine » n'est **pas** appliquée aux AV et ARM déjà référencés — aucune donnée ne dit quel document ils complétaient, et en inventer un serait pire que l'absence ; elle vaut à l'écriture seulement. Autre exception assumée, `0024` (§15.15) : **perte de données décidée**, sans mise en conformité — la table `balises` est recréée **vide**, balises et rattachements perdus, parce qu'aucune règle ne permet de fusionner deux balises de même clé et de sources différentes, et que la production n'était pas encore en service (choix de Lino du 2026-10-06). Seul `accepte_avenants` est déduit des données (vrai pour les types déjà parents d'un lien).
 - Une migration de données qui pose des **lignes de référentiel** (`0023` : liens d'avenant de départ) les conditionne à l'existence des types qu'elles désignent, par code : elle fonctionne sur une base neuve comme sur une base peuplée.
 - Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`. Procédure normative : docstring de `backend/app/schemas/etude_json/__init__.py`. Le critère est unique — *tout payload déjà écrit dans la version N reste lisible par le module N* :
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place : les payloads antérieurs se relisent avec la valeur par défaut, sans migration de données. Ce fut le cas du bloc `transaction`, ajouté à la v1 publiée, et du bloc `frais_saisis`, ajouté à la v2 ;
@@ -573,6 +599,7 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | Noms de fichiers | `documents.nom_fichier` **et ses copies** dans `evenements_audit.details` des entrées `document.import`, `document.generation` et `document.export_pdf` | Identification des documents ; preuve de ce qui a été importé ou généré | Peut contenir des noms de personnes selon les conventions de nommage — **pour un import seulement** : un document **généré** est nommé `<identifiant> - <code> - <libellé du type>` par le serveur (`services/generation.py::nom_fichier_genere`), sans aucune donnée de personne, **y compris pour un document intervenant** — c'est le dossier `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure |
 | Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
 | **Aucune** — civilité, prénom, nom, e-mail, adresse, code postal, date de naissance, nationalité, numéro de sécurité sociale d'un **intervenant** | *(nulle part)* | Remplir un récapitulatif de mission ou son avenant (GEN-07) | **Lues dans HubSpot au moment de la génération, jamais persistées** (MET-18, NFR-05). Elles vivent dans un objet en mémoire (`schemas/contexte.py::ContexteIntervenant`), le temps d'une requête, et n'existent ensuite que dans le **document produit sur le Drive**. Trois garde-fous exécutables plutôt qu'une intention : elles sont demandées par un tuple de propriétés **distinct** de celui de la synchronisation (`integrations/hubspot.py::PROPRIETES_CONTACT_GENERATION`), la fonction qui les lit ne reçoit **pas** de session de base et ne journalise rien, et aucun schéma de sortie de l'API ne porte ce modèle. `tests/test_contexte_intervenant.py` sème des valeurs témoins, agrège le contexte, puis balaie **toutes les colonnes de toutes les tables** et les journaux en `DEBUG` |
+| **Aucune** — valeur de toute **propriété du portail HubSpot** qu'une balise désigne (`hubspot.<provenance>.<nom>`, §4.4) : transaction, entreprise, client, signataire, payeur, intervenant — l'admin peut y choisir une adresse, une date de naissance ou toute autre propriété du portail | *(nulle part)* ; seul le **nom** de la propriété est en base, dans `balises.source` | Remplir les balises qui la désignent (GEN-02, décision §15.15) | **Lue à la génération, jamais persistée ni journalisée** (MET-18, NFR-05) : `services/contexte_etude.py::proprietes_portail` ne demande que les propriétés que les balises du type désignent (`resolution_balises.proprietes_requises`), ne reçoit **pas** de session de base et ne journalise que l'objet HubSpot d'une définition refusée. Les valeurs vivent dans `ProprietesPortail` (`services/resolution_balises.py`), structure tenue **hors** de `ContexteEtude` : `GET /api/v1/etudes/{id}/contexte` ne la sert pas, aucun schéma de sortie ne la porte, et l'audit de `document.generation` n'en garde rien. Elles n'existent ensuite que dans le **document produit**. `tests/test_contexte_intervenant.py` (`test_met18_les_proprietes_du_portail_ne_sont_ni_persistees_ni_journalisees`) sème des valeurs témoins — libellé d'option compris —, les lit, puis balaie toutes les tables et les journaux en `DEBUG`, comme pour GEN-07 |
 | `hubspot_user_id` (copie) | `evenements_audit.details` des entrées `compte.liage` | Prouver *quel* utilisateur HubSpot a été lié à quel membre, et quand | Identifiant technique seul, jamais l'e-mail de rapprochement. Cette copie est **volontairement conservée** : une entrée d'audit amputée de son sujet ne prouve plus rien (NFR-04) — voir la procédure d'effacement ci-dessous |
 
 **Hors base, mais à recenser aussi** :
@@ -625,7 +652,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 - ~~une table des **analyses de phasage** : étude, document PT source, état (PHA-03), résultat, manques, écarts, contextes complémentaires, auteur — conservée après application ou abandon (PHA-07, §9.4)~~ **faite** (`0013`, §4.14), avec la table `jetons_depot` du lien de dépôt (AUTH-09, §4.15) ;
 - ~~`documents` : identifiant Drive du **PDF exporté** (GEN-05) et **origine** (importé ou généré), à ajouter avec la génération qui les lira~~ **fait** (`0015`, §4.5) ; ~~**intervenant** pour un document intervenant (MET-16, indexé — DATA-02)~~ **fait** (`0011`, §4.5) ;
 - ~~`types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05)~~ **fait** (`0011`, §4.3 et §7) ;
-- ~~`balises` : **source** et **format** de chaque balise (GEN-02, ADM-03)~~ **fait** (`0014`, §4.4) ;
+- ~~`balises` : **source** et **format** de chaque balise (GEN-02, ADM-03)~~ **fait** (`0014`, §4.4) ; puis, décision §15.15, **référentiel unique** à clé unique et source obligatoire, rattaché aux types par `types_document_balises`, et `types_document.accepte_avenants` (`0024`, §4.3, §4.4, §4.18) ;
 - ~~`parametres` : valeur **chiffrée au repos** pour un secret d'intégration — clé API Claude (NFR-02, ADM-04)~~ **faite**, sans migration : la clé `ia.cle_api` range son chiffré dans la valeur JSON existante (§4.8) ;
 - ~~JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, total signé sans frais de la transaction, bloc Phasage, retrait du bloc `taux` ; les `payload` v1 migrés une fois, selon la procédure de §8~~ **faite** (`0010`) ; la même migration élargit le `CHECK` de `incoherences.nature` (§4.9). JSON d'étude **v3** (`0017`) : identité complète requise, horodatage de synchronisation renommé. JSON d'étude **v4** (`0020`) : bloc `sync` absent avant toute synchronisation, sans `source` ; colonne `sync_source` supprimée, `sync_at` nullable.
 
@@ -751,7 +778,16 @@ dans un sens comme dans l'autre (§4.3). `0002` et `0011` ne sèment plus aucun 
 sur une base où elles ont déjà été jouées) ; `0011` garde ses familles et
 `documents.hubspot_contact_id`. Le seed ne pose plus que les paramètres (§7).
 
-**2026-10-06 — `0023` (tête).** Décision §15.14 du cahier : table `types_document_avenants`
+**2026-10-06 — `0023`.** Décision §15.14 du cahier : table `types_document_avenants`
 (§4.17) et `documents.document_parent_id` (self-FK `NO ACTION`, indexée). Liens de départ
 AV → CE, CC, BC et ARM → RM posés seulement si les types existent. AV et ARM déjà référencés
 laissés sans parent. `downgrade` : colonne et table supprimées, rattachements et liens perdus.
+
+**2026-10-06 — `0024` (tête).** Décision §15.15 du cahier : `balises` devient un référentiel
+unique (§4.4) — recréée **vide**, clé unique (`uq_balises_cle`), `source` obligatoire, `updated_at`
+ajoutée, `type_document_id` et `ordre` retirés ; table de liens `types_document_balises` (§4.18,
+PK composite, FK `CASCADE` des deux côtés, index sur la balise) ; `types_document.accepte_avenants`
+(§4.3), vrai pour les types déjà parents d'un lien d'avenant. Perte assumée des balises existantes
+(§8). §4.7 : actions `balise.*`, cible `balise` ; §7 : aucune balise semée ; §10 : propriétés du
+portail lues à la génération, jamais persistées. `downgrade` : colonne et table de liens
+supprimées, `balises` recréée dans sa forme de `0014`, vide.

@@ -20,6 +20,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     audit,
     auth,
+    balises,
     carte,
     correspondance_hubspot,
     documents,
@@ -43,6 +44,7 @@ api_v1.include_router(documents.router)
 api_v1.include_router(phasage.router)
 api_v1.include_router(generation.router)
 api_v1.include_router(types_document.router)
+api_v1.include_router(balises.router)
 api_v1.include_router(parametres.router)
 api_v1.include_router(correspondance_hubspot.router)
 api_v1.include_router(audit.router)

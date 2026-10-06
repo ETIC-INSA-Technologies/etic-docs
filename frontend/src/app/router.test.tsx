@@ -25,7 +25,7 @@ import type { Me } from "../types/api";
  * et l'audit une enveloppe `Paginated`. Un simulacre uniforme masquerait
  * précisément l'écart que le contrat sert à révéler.
  */
-const ROUTES_TABLEAU = ["/types-document", "/parametres"];
+const ROUTES_TABLEAU = ["/types-document", "/parametres", "/balises"];
 
 function simulerApi(me: Me | null) {
   const appels: string[] = [];
@@ -48,6 +48,10 @@ function simulerApi(me: Me | null) {
       // analyse, ce qui n'est PAS une erreur (ADM-06).
       if (url.includes("/api/v1/phasage")) return Promise.resolve(reponseJson(ETAT_PHASAGE_VIDE));
       if (url.endsWith("/etudes/42")) return Promise.resolve(reponseJson(ETUDE));
+      // Catalogue des sources de balises : un objet, servi sous le préfixe d'une liste.
+      if (url.includes("/balises/sources")) {
+        return Promise.resolve(reponseJson({ provenances: [], sources: [], formats_propriete: [] }));
+      }
       if (ROUTES_TABLEAU.some((chemin) => url.includes(chemin))) {
         return Promise.resolve(reponseJson([]));
       }
@@ -164,6 +168,19 @@ describe("arborescence de routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Se déconnecter" }));
 
     await waitFor(() => expect(appels.some((url) => url.includes("/auth/logout"))).toBe(true));
+  });
+
+  it("sert le référentiel des balises, entre les types de documents et les paramètres", async () => {
+    simulerApi(MEMBRE_MANAGE);
+    rendreA("/balises");
+
+    expect(await screen.findByText("Aucune balise")).toBeDefined();
+    const entrees = screen
+      .getAllByRole("link")
+      .map((lien) => lien.textContent)
+      .filter((texte) => ["Types de documents", "Balises", "Paramètres"].includes(texte ?? ""));
+    expect(entrees).toEqual(["Types de documents", "Balises", "Paramètres"]);
+    expect(screen.getByRole("link", { name: "Balises" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("garde la navigation visible sur une page consultée (la frontière n'a pas sauté)", async () => {

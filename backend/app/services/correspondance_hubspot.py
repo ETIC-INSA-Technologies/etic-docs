@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -49,7 +48,12 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
 from app.core import libelles
-from app.core.constants import TYPES_CONTRAT
+from app.core.constants import (
+    MOTIF_NOM_PROPRIETE_HUBSPOT,
+    OBJET_HUBSPOT_CONTACT,
+    OBJET_HUBSPOT_TRANSACTION,
+    TYPES_CONTRAT,
+)
 from app.core.db import SessionLocal
 from app.core.errors import AppError, ErreurChamp, champs_refuses
 from app.integrations.base import IntegrationError
@@ -100,8 +104,8 @@ _LIBELLES_PROPRIETES: Final[Mapping[str, str]] = {
 
 #: Objet HubSpot de chaque catégorie de propriété, pour l'API properties.
 _OBJET_HUBSPOT: Final[Mapping[str, str]] = {
-    CATEGORIE_PROPRIETE_TRANSACTION: "deals",
-    CATEGORIE_PROPRIETE_CONTACT: "contacts",
+    CATEGORIE_PROPRIETE_TRANSACTION: OBJET_HUBSPOT_TRANSACTION,
+    CATEGORIE_PROPRIETE_CONTACT: OBJET_HUBSPOT_CONTACT,
 }
 
 #: Propriétés **standard** lues sous leur propre nom (plus celles que HubSpot rend toujours) :
@@ -112,8 +116,6 @@ _NOMS_STANDARD: Final[Mapping[str, frozenset[str]]] = {
     CATEGORIE_PROPRIETE_CONTACT: frozenset(PROPRIETES_CONTACT) | {"createdate", "lastmodifieddate"},
 }
 
-#: Forme d'un nom interne de propriété HubSpot : minuscules, chiffres et « _ », lettre en tête.
-_MOTIF_NOM_PROPRIETE: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]{0,99}\Z")
 #: Longueur maximale d'une valeur d'option ou d'un libellé d'association.
 _LONGUEUR_MAX_LIBELLE: Final[int] = 100
 
@@ -194,7 +196,7 @@ _PAR_CLE: Final[Mapping[str, Entree]] = {entree.cle: entree for entree in ENTREE
 def _forme_refusee(entree: Entree, valeur: Any) -> str | None:
     """Motif du refus de la **forme** d'une valeur, ou `None` si elle est admise."""
     if entree.categorie in _OBJET_HUBSPOT:
-        if not isinstance(valeur, str) or not _MOTIF_NOM_PROPRIETE.match(valeur):
+        if not isinstance(valeur, str) or not MOTIF_NOM_PROPRIETE_HUBSPOT.match(valeur):
             return (
                 "Un nom interne de propriété HubSpot s'écrit en minuscules, chiffres et « _ », "
                 "et commence par une lettre."

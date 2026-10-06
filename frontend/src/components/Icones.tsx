@@ -79,3 +79,31 @@ export function IconeAlerte({ taille = 14, className }: IconeProps) {
     </Trait>
   );
 }
+
+/** Trois points horizontaux : menu d'actions secondaires. */
+export function IconePoints({ taille = 18, className }: IconeProps) {
+  return (
+    <svg
+      className={className}
+      width={taille}
+      height={taille}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="19" cy="12" r="1.8" />
+    </svg>
+  );
+}
+
+/** Croix : retirer un élément d'une liste. */
+export function IconeCroix({ taille = 16, className }: IconeProps) {
+  return (
+    <Trait taille={taille} className={className}>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </Trait>
+  );
+}

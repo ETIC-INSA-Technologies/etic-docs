@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import sqlalchemy as sa
 
 from app.core.constants import (
     ETATS_ANALYSE,
@@ -52,6 +53,25 @@ def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> N
 
     assert "ck_etudes_numero_format" not in listes
     assert "ck_balises_source" not in listes
+
+
+def test_les_contraintes_du_referentiel_des_balises_sont_controlees(controles: ModuleType) -> None:
+    """`0024` recrée `balises` et crée `types_document_balises` : chaque clé primaire, unique et
+    étrangère que les modèles leur donnent est cherchée à la tête, et l'ancienne unicité par type
+    (`uq_balises_type_cle`) ne doit pas revenir."""
+    noms = {
+        str(contrainte.name)
+        for table in ("balises", "types_document_balises")
+        for contrainte in Base.metadata.tables[table].constraints
+        if not isinstance(contrainte, sa.CheckConstraint)
+    }
+    attendues = {**controles.CONTRAINTES_0001, **controles.CONTRAINTES_0024}
+
+    assert noms <= set(attendues)
+    assert "uq_balises_type_cle" in controles.CONTRAINTES_SUPPRIMEES
+    assert "uq_balises_type_cle" not in attendues
+    fk = {nom for nom in noms if nom.startswith("fk_")}
+    assert {controles.SUPPRESSIONS_LOT2[nom] for nom in fk} == {"c"}
 
 
 def test_le_predicat_de_l_index_partiel_est_compare(controles: ModuleType) -> None:

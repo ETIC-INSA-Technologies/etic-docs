@@ -105,7 +105,7 @@ def check_in(colonne: str, valeurs: Sequence[str]) -> str:
 
 
 class CreatedAtMixin:
-    """`created_at` seul — tables en écriture unique (`balises`, `liaisons_compte`)."""
+    """`created_at` seul — tables en écriture unique (`liaisons_compte`)."""
 
     #: `sort_order` place les colonnes d'horodatage **après** celles du modèle, dans
     #: l'ordre de `DATABASE.md` §4 (les colonnes de mixin passeraient en tête sinon).

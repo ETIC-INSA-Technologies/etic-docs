@@ -84,6 +84,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         # `integrations/docs_slides.py`, comme celui des services externes dans `base.py`.
         (libelles.TYPES_TEMPLATE, tuple(sorted(MIMES_TEMPLATE_SUPPORTES))),
         (libelles.ORIGINES_DONNEE, constants.ORIGINES_DONNEE),
+        (libelles.PROVENANCES_BALISE, constants.PROVENANCES_BALISE),
         (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
         (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
         (
@@ -114,8 +115,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # champs et listes d'un résultat d'extraction (chemin d'un manque), les formats de balise
     # et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un document (GEN-03,
     # GEN-06), le format d'un template du Drive (ADM-03). Dix-huit depuis la v4 du JSON
-    # d'étude : la provenance d'une synchronisation n'existe plus.
-    assert len(tables) == 18
+    # d'étude : la provenance d'une synchronisation n'existe plus. Dix-neuf depuis le référentiel
+    # des balises (§15.15) : la provenance d'une balise.
+    assert len(tables) == 19
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

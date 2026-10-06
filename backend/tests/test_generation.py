@@ -24,14 +24,16 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import Balise, Document
+from app.models import Document
 from app.services import audit
 from tests import VARIABLES
 from tests.aides import (
+    appels,
     erreur,
     evenements_audit,
     lectures_associations_contacts,
     lectures_transaction,
+    rattacher_balise,
 )
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import MIME_PRESENTATION, erreur_http, requete_en_panne
@@ -124,21 +126,6 @@ def _statut(reponse, statut: int) -> bool:
     return True
 
 
-def _balise(
-    db: Session, type_document, cle: str, source: str | None, format_: str = "texte"
-) -> None:
-    db.add(
-        Balise(
-            type_document_id=type_document.id,
-            cle=cle,
-            source=source,
-            format=format_,
-            ordre=0,
-        )
-    )
-    db.commit()
-
-
 @pytest.fixture
 def type_ce(db: Session, make_type_document, drive_simule):
     """Une convention d'étude, template Google Docs à une balise résoluble."""
@@ -147,7 +134,7 @@ def type_ce(db: Session, make_type_document, drive_simule):
         "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
     )
     db.commit()
-    _balise(db, type_document, "numero", "etude.numero")
+    rattacher_balise(db, type_document, "numero", "etude.numero")
     return type_document
 
 
@@ -167,7 +154,7 @@ def type_pc(db: Session, make_type_document, drive_simule):
         mime_type=MIME_PRESENTATION,
     )
     db.commit()
-    _balise(db, type_document, "numero", "etude.numero")
+    rattacher_balise(db, type_document, "numero", "etude.numero")
     return type_document
 
 
@@ -186,13 +173,15 @@ def type_rm(db: Session, make_type_document, drive_simule):
         texte="Mission de {{qui}} — rétribution {{taux}}.",
     )
     db.commit()
-    _balise(db, type_document, "qui", "intervenant.nom_complet")
-    _balise(db, type_document, "taux", "intervenant.taux_retribution")
+    rattacher_balise(db, type_document, "qui", "intervenant.nom_complet")
+    rattacher_balise(db, type_document, "taux", "intervenant.taux_retribution")
     return type_document
 
 
 def _type_avenant(db: Session, make_type_document, drive_simule, *, code, famille, parent):
-    """Un type d'avenant doté d'un template, lié au type qu'il complète (§15.14)."""
+    """Un type d'avenant doté d'un template, lié au type qu'il complète, qui en reçoit
+    (§15.14, §15.15)."""
+    parent.accepte_avenants = True
     type_document = make_type_document(
         code=code,
         libelle=f"Avenant {code}",
@@ -204,7 +193,7 @@ def _type_avenant(db: Session, make_type_document, drive_simule, *, code, famill
     )
     type_document.types_parents = [parent]
     db.commit()
-    _balise(db, type_document, "rang", "avenant.numero")
+    rattacher_balise(db, type_document, "rang", "avenant.numero")
     return type_document
 
 
@@ -413,7 +402,7 @@ def test_gen03_une_balise_ecrite_avec_des_espaces_est_remplacee(
         "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
     )
     db.commit()
-    _balise(db, type_document, "numero", "etude.numero")
+    rattacher_balise(db, type_document, "numero", "etude.numero")
 
     reponse = _generer(client, entetes_manage, etude, type_document)
 
@@ -437,7 +426,7 @@ def test_gen03_une_balise_que_le_remplacement_ne_trouve_pas_refuse_et_ne_laisse_
         "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
     )
     db.commit()
-    _balise(db, type_document, "numero", "etude.numero")
+    rattacher_balise(db, type_document, "numero", "etude.numero")
     docs_slides_simule.insaisissables.add("{{ numero }}")
 
     reponse = _generer(client, entetes_manage, etude, type_document)
@@ -481,7 +470,7 @@ def test_gen03_une_balise_declaree_et_absente_du_template_se_journalise_par_cle(
     import logging
 
     drive_simule.textes[type_ce.template_drive_file_id] = "Convention {{ numero }}."
-    _balise(db, type_ce, "contrat", "etude.type_contrat")
+    rattacher_balise(db, type_ce, "contrat", "etude.type_contrat")
     caplog.set_level(logging.INFO, logger="app.services.generation")
 
     reponse = _generer(client, entetes_manage, etude, type_ce)
@@ -668,7 +657,7 @@ def test_met16_un_intervenant_sans_nom_est_annonce_par_l_apercu(
         "Modèle RM", racine=RACINE_DRIVE, texte="Mission sur l'étude {{numero}}."
     )
     db.commit()
-    _balise(db, type_document, "numero", "etude.numero")
+    rattacher_balise(db, type_document, "numero", "etude.numero")
 
     apercu = _simuler(client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT)
 
@@ -776,7 +765,7 @@ def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
     )
     db.commit()
     for cle, source in sources.items():
-        _balise(db, type_document, cle, source)
+        rattacher_balise(db, type_document, cle, source)
 
     caplog.set_level(logging.DEBUG)
     corps = _generer(
@@ -801,12 +790,13 @@ def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
 # --- GEN-04 — données manquantes --------------------------------------------------------
 
 
-def test_gen04_une_balise_sans_source_refuse_la_generation_et_dit_ou_corriger(
+def test_gen04_une_balise_a_la_source_perimee_refuse_la_generation_et_dit_ou_corriger(
     client, entetes_manage, etude, type_ce, drive_simule, db: Session
 ):
-    """Étape 7 du scénario §13.4 : « une balise sans source renseignée → génération refusée avec
-    la liste des données manquantes », et aucun fichier créé."""
-    _balise(db, type_ce, "a_configurer", None)
+    """Étape 7 du scénario §13.4, depuis que toute balise a une source (§15.15) : une source
+    que le code ne connaît plus — catalogue retouché depuis l'enregistrement — refuse la
+    génération en la nommant, et aucun fichier n'est créé."""
+    rattacher_balise(db, type_ce, "a_configurer", "ancien.chemin")
 
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
@@ -814,8 +804,8 @@ def test_gen04_une_balise_sans_source_refuse_la_generation_et_dit_ou_corriger(
     assert details["raison"] == "donnees_manquantes"
     manquante = next(d for d in details["donnees_manquantes"] if d["cle"] == "a_configurer")
     assert manquante["origine"] == "configuration"
-    assert manquante["source"] is None
-    assert manquante["message"]
+    assert manquante["source"] == "ancien.chemin"
+    assert "dans les balises" in manquante["message"]
     assert drive_simule.parametres("copy") == []
 
 
@@ -825,7 +815,7 @@ def test_gen04_une_propriete_hubspot_vide_est_une_donnee_manquante_d_origine_hub
     """« template contenant une balise dont la source est vide → refus listant cette donnée et
     sa provenance » — ici la date de signature, qui se corrige dans HubSpot."""
     transaction_hubspot(proprietes={"date_de_signature": ""})
-    _balise(db, type_ce, "signature", "dates.signature", "date")
+    rattacher_balise(db, type_ce, "signature", "dates.signature", "date")
 
     details = _erreur(_generer(client, entetes_manage, etude, type_ce), 409)["details"]
 
@@ -855,7 +845,7 @@ def test_gen04_l_apercu_annonce_exactement_ce_que_la_generation_refuserait(
     client, entetes_manage, etude, type_ce, drive_simule, db: Session
 ):
     """HUB-08 : « aperçu des données manquantes avant génération ». Rien n'est créé."""
-    _balise(db, type_ce, "a_configurer", None)
+    rattacher_balise(db, type_ce, "a_configurer", "ancien.chemin")
 
     apercu = _simuler(client, entetes_manage, etude, type_ce).json()
 
@@ -875,6 +865,184 @@ def test_gen04_un_apercu_sans_manque_annonce_la_generation_possible(
     assert apercu["generation_possible"] is True
     assert apercu["donnees_manquantes"] == []
     assert drive_simule.parametres("copy") == []
+
+
+# --- Propriétés du portail HubSpot désignées par les balises (§15.15) -------------------
+
+#: Une propriété à liste de choix de la transaction, telle que le portail la définit.
+MODE_DE_PAIEMENT: dict[str, Any] = {
+    "name": "mode_de_paiement",
+    "label": "Mode de paiement",
+    "type": "enumeration",
+    "options": [
+        {"value": "virement", "label": "Virement bancaire"},
+        {"value": "cheque", "label": "Chèque"},
+    ],
+}
+
+
+@pytest.fixture
+def ce_du_portail(db: Session, type_ce, drive_simule, lecture_groupee_hubspot):
+    """La CE imprime une propriété de son entreprise et une liste de choix de sa transaction,
+    lues sur le portail sous leur nom du portail."""
+    drive_simule.textes[type_ce.template_drive_file_id] = (
+        "Étude {{numero}} pour {{secteur}}, réglée par {{paiement}}."
+    )
+    rattacher_balise(db, type_ce, "secteur", "hubspot.entreprise.secteur_libre")
+    rattacher_balise(db, type_ce, "paiement", "hubspot.transaction.mode_de_paiement")
+    lecture_groupee_hubspot(
+        "companies", {"E-1": {"secteur_libre": "Agroalimentaire", "capital": "10000"}}
+    )
+    lecture_groupee_hubspot("deals", {"DEAL-0421": {"mode_de_paiement": "virement;cheque"}})
+    return type_ce
+
+
+def _lectures_groupees(respx_router, objet: str) -> list[dict[str, Any]]:
+    """Corps des lectures groupées d'un objet reçues par le HubSpot simulé, dans l'ordre."""
+    import json
+
+    return [
+        json.loads(appel.request.content)
+        for appel in respx_router.calls
+        if appel.request.method == "POST"
+        and appel.request.url.path == f"/crm/v3/objects/{objet}/batch/read"
+    ]
+
+
+def test_gen02_une_propriete_du_portail_se_remplit_de_bout_en_bout(
+    client,
+    entetes_manage,
+    etude,
+    ce_du_portail,
+    docs_slides_simule,
+    definitions_hubspot,
+    respx_router,
+    db: Session,
+):
+    """Le document imprime la valeur lue sur le portail — le **libellé** d'une option, jamais
+    sa valeur interne — et HubSpot n'est interrogé que sur les propriétés que les balises
+    désignent, de la seule transaction et de la seule entreprise de l'étude (NFR-05)."""
+    definitions_hubspot("companies", {"name": "secteur_libre"})
+    definitions_hubspot("deals", MODE_DE_PAIEMENT)
+
+    reponse = _generer(client, entetes_manage, etude, ce_du_portail)
+
+    assert reponse.status_code == 201, reponse.text
+    assert docs_slides_simule.texte(reponse.json()["drive_file_id"]) == (
+        "Étude 0421 pour Agroalimentaire, réglée par Virement bancaire, Chèque."
+    )
+    assert _lectures_groupees(respx_router, "companies") == [
+        {"properties": ["secteur_libre"], "inputs": [{"id": "E-1"}]}
+    ]
+    assert _lectures_groupees(respx_router, "deals") == [
+        {"properties": ["mode_de_paiement"], "inputs": [{"id": "DEAL-0421"}]}
+    ]
+    # Les contacts ne sont lus qu'une fois, par GEN-01 : aucune balise n'en désigne un.
+    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
+    # Rien de ce qui a été lu pour les balises n'est conservé (NFR-05).
+    conserve = [str(entree.details) for entree in evenements_audit(db)]
+    conserve.append(str(db.get(Document, reponse.json()["id"]).__dict__))
+    assert not [texte for texte in conserve if "Agroalimentaire" in texte]
+
+
+def test_gen02_des_options_illisibles_impriment_la_valeur_interne_sans_bloquer(
+    client, entetes_manage, etude, ce_du_portail, docs_slides_simule, definitions_hubspot
+):
+    """Un accès refusé aux définitions (`403`) n'empêche pas de générer : la valeur interne
+    s'imprime, comme HubSpot l'afficherait sans ses options."""
+    definitions_hubspot("companies", statut_http=403)
+    definitions_hubspot("deals", statut_http=403)
+
+    reponse = _generer(client, entetes_manage, etude, ce_du_portail)
+
+    assert reponse.status_code == 201, reponse.text
+    assert docs_slides_simule.texte(reponse.json()["drive_file_id"]).endswith(
+        "réglée par virement;cheque."
+    )
+
+
+def test_nfr06_le_portail_muet_a_la_lecture_des_balises_refuse_sans_rien_copier(
+    client, entetes_manage, etude, ce_du_portail, drive_simule, definitions_hubspot
+):
+    """Une panne de HubSpot n'est pas une donnée à renseigner : `502`, et aucune copie."""
+    definitions_hubspot("companies", statut_http=503)
+    definitions_hubspot("deals", MODE_DE_PAIEMENT)
+
+    reponse = _generer(client, entetes_manage, etude, ce_du_portail)
+
+    assert _erreur(reponse, 502)["details"]["service"] == "hubspot"
+    assert drive_simule.parametres("copy") == []
+
+
+def test_gen04_une_propriete_du_portail_vide_refuse_la_generation_en_la_nommant(
+    client,
+    entetes_manage,
+    etude,
+    ce_du_portail,
+    drive_simule,
+    definitions_hubspot,
+    lecture_groupee_hubspot,
+):
+    """Une propriété que l'entreprise n'a pas renseignée se signale comme toute donnée manquante,
+    dès l'aperçu."""
+    definitions_hubspot("companies", {"name": "secteur_libre"})
+    definitions_hubspot("deals", MODE_DE_PAIEMENT)
+    # Même route que celle de la fixture : `respx` remplace sa réponse.
+    lecture_groupee_hubspot("companies", {"E-1": {"secteur_libre": ""}})
+
+    apercu = _simuler(client, entetes_manage, etude, ce_du_portail).json()
+
+    (manquante,) = apercu["donnees_manquantes"]
+    assert manquante["cle"] == "secteur"
+    assert manquante["origine"] == "hubspot"
+    assert manquante["source"] == "hubspot.entreprise.secteur_libre"
+    assert drive_simule.parametres("copy") == []
+
+
+def test_met18_une_propriete_de_l_intervenant_se_lit_sur_son_contact_sans_etre_conservee(
+    client,
+    entetes_manage,
+    etude,
+    type_rm,
+    drive_simule,
+    docs_slides_simule,
+    definitions_hubspot,
+    respx_router,
+    db: Session,
+):
+    """Le contact du document, et lui seul : sa nationalité s'imprime, puis disparaît."""
+    definitions_hubspot("contacts", {"name": "nationalite"})
+    drive_simule.textes[type_rm.template_drive_file_id] += " Nationalité : {{nationalite}}."
+    rattacher_balise(db, type_rm, "nationalite", "hubspot.intervenant.nationalite")
+    _fixer_retribution(client, entetes_manage, etude, 55)
+
+    reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
+
+    assert reponse.status_code == 201, reponse.text
+    assert docs_slides_simule.texte(reponse.json()["drive_file_id"]).endswith(
+        "Nationalité : française."
+    )
+    (lecture,) = [
+        corps
+        for corps in _lectures_groupees(respx_router, "contacts")
+        if corps["properties"] == ["nationalite"]
+    ]
+    assert lecture["inputs"] == [{"id": INTERVENANT}]
+    assert not [entree for entree in evenements_audit(db) if "française" in str(entree.details)]
+
+
+def test_nfr05_sans_balise_du_portail_la_generation_n_interroge_pas_hubspot_de_plus(
+    client, entetes_manage, etude, type_ce, docs_slides_simule, respx_router
+):
+    """Les balises ordinaires ne coûtent aucun appel : ni définitions, ni lecture groupée de
+    la transaction ou de l'entreprise, et les contacts ne sont lus qu'une fois (GEN-01)."""
+    reponse = _generer(client, entetes_manage, etude, type_ce)
+
+    assert reponse.status_code == 201, reponse.text
+    assert appels(respx_router, "GET", "/crm/v3/properties/") == 0
+    assert appels(respx_router, "POST", "/crm/v3/objects/deals/batch/read") == 0
+    assert appels(respx_router, "POST", "/crm/v3/objects/companies/batch/read") == 0
+    assert appels(respx_router, "POST", "/crm/v3/objects/contacts/batch/read") == 1
 
 
 # --- GEN-05 — export PDF ----------------------------------------------------------------

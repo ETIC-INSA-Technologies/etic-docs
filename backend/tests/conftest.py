@@ -545,6 +545,71 @@ def entreprise_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
     return _installer
 
 
+@pytest.fixture
+def definitions_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare les propriétés du portail pour un objet (`GET /crm/v3/properties/{objet}`).
+
+    Chaque définition est un dictionnaire comme HubSpot en sert (`name`, `label`, `type`,
+    `options`, `hidden`…) ; `name` suffit, le reste est complété au plus simple. Lues par la
+    configuration d'une balise (`services/balises.py`) et par la génération, qui imprime le
+    libellé d'une option (§15.15).
+    """
+
+    def _installer(
+        objet: str, *definitions: dict[str, Any], statut_http: int | None = None
+    ) -> respx.Route:
+        route = respx_router.route(
+            method="GET", host=HOTE_HUBSPOT, path=f"/crm/v3/properties/{objet}"
+        )
+        if statut_http is not None:
+            return route.mock(return_value=httpx.Response(statut_http, json={"message": "x"}))
+        resultats = [
+            {"label": d["name"], "type": "string", "groupName": "", "options": [], **d}
+            for d in definitions
+        ]
+        return route.mock(return_value=httpx.Response(200, json={"results": resultats}))
+
+    return _installer
+
+
+@pytest.fixture
+def lecture_groupee_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+    """Déclare `POST /crm/v3/objects/{objet}/batch/read` : propriétés par identifiant.
+
+    C'est la lecture des propriétés du portail que les balises désignent (§15.15). Les contacts
+    ont déjà la leur (`contacts_hubspot`) : cette fixture sert la transaction et l'entreprise.
+    Comme HubSpot, seules les propriétés demandées sont rendues.
+    """
+
+    def _installer(objet: str, valeurs: dict[str, dict[str, Any]]) -> respx.Route:
+        def _repondre(requete: httpx.Request) -> httpx.Response:
+            corps = json.loads(requete.content)
+            demandees = set(corps["properties"])
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": entree["id"],
+                            "properties": {
+                                nom: valeur
+                                for nom, valeur in valeurs.get(entree["id"], {}).items()
+                                if nom in demandees
+                            },
+                        }
+                        for entree in corps["inputs"]
+                        if entree["id"] in valeurs
+                    ]
+                },
+            )
+
+        return respx_router.route(
+            method="POST", host=HOTE_HUBSPOT, path=f"/crm/v3/objects/{objet}/batch/read"
+        ).mock(side_effect=_repondre)
+
+    return _installer
+
+
 #: Dirigeants de l'annuaire ETIC Members (AUTH-07), lus par le contexte d'étude (GEN-01).
 CHEMIN_OFFICIERS = "/api/ext/v1/directory/officers"
 
@@ -813,6 +878,7 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
         famille: str = "contractuel",
         role_destinataire: str = "signataire",
         archive: bool = False,
+        accepte_avenants: bool = False,
     ) -> TypeDocument:
         code_effectif = code if code is not None else f"T{next(compteur):02d}"
         type_document = TypeDocument(
@@ -821,6 +887,7 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
             famille=famille,
             role_destinataire=role_destinataire,
             archive=archive,
+            accepte_avenants=accepte_avenants,
         )
         db.add(type_document)
         db.commit()

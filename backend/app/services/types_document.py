@@ -3,7 +3,7 @@
 Le référentiel est **entièrement administré** : aucun type n'est créé au démarrage, et aucun
 code n'attend l'existence d'un type particulier (décision du 2026-10-05, cahier §15.13). Ce
 module en livre l'administration : lecture, création, modification, archivage, suppression,
-association d'un template Drive et édition des balises.
+association d'un template Drive et choix des balises employées.
 
 Trois invariants tiennent tout le module :
 
@@ -35,11 +35,10 @@ Trois invariants tiennent tout le module :
 - un type qu'ETIC Docs ne génère jamais — une facture (`est_generable`) — ne reçoit **pas de
   template** : la génération le refuserait, template ou non.
 
-Les balises portent leur **source** et leur **format** (GEN-02, §5.5). Ce module les
-enregistre et les refuse ; il ne les résout pas : le catalogue des sources et la résolution
-balise → valeur appartiennent à `services/resolution_balises.py`, qui est pur et sans accès
-base. La vérification d'une source à l'enregistrement est ce qui évite de la découvrir
-fautive à la génération, template déjà copié sur le Drive.
+Les balises se définissent **une fois**, dans leur référentiel (`services/balises.py`, §15.15) :
+un type choisit seulement celles que ses documents remplissent (`remplacer_balises`), et ce
+module refuse celles qui ne pourraient pas l'être (une balise d'intervenant hors de la famille
+`intervenant`). Il ne les résout pas : c'est le rôle de `services/resolution_balises.py`.
 
 Création et modification attendent Drive : leur écriture en base, synchrone, passe par
 `run_in_threadpool` pour ne pas bloquer la boucle d'événements.
@@ -47,11 +46,10 @@ Création et modification attendent Drive : leur écriture en base, synchrone, p
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
@@ -59,16 +57,20 @@ from app.auth.deps import Principal
 from app.core.constants import FAMILLE_INTERVENANT, FAMILLE_TRESORERIE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
-from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES, est_template_supporte
+from app.integrations.docs_slides import (
+    MIMES_TEMPLATE_SUPPORTES,
+    DocsSlidesClient,
+    client_docs_slides_partage,
+    est_template_supporte,
+)
 from app.integrations.drive import (
     MIME_DOSSIER,
     DriveClient,
     FichierDrive,
     client_drive_partage,
 )
-from app.models import Balise, Document, TypeDocument
+from app.models import Balise, Document, TypeDocument, TypeDocumentBalise
 from app.schemas.type_document import (
-    BaliseIn,
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
     TypeDocumentOut,
@@ -85,6 +87,9 @@ OPERATION_BALISES: Final[str] = "balises"
 #: `details.raison` des refus d'une modification de type (`409`) : chaînes machine stables.
 RAISON_FAMILLE_TYPE_UTILISE: Final[str] = "famille_type_utilise"
 RAISON_BALISES_HORS_FAMILLE: Final[str] = "balises_hors_famille"
+#: Des balises lisent le document d'origine d'un avenant sur un type qui n'en est pas un (`422`
+#: au rattachement, `409` quand le type cesse d'être un avenant).
+RAISON_BALISES_HORS_AVENANT: Final[str] = "balises_hors_avenant"
 RAISON_FAMILLE_TYPE_LIE: Final[str] = "famille_type_lie"
 #: `details.raison` du refus de supprimer un type que des documents utilisent (`409`).
 RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
@@ -92,13 +97,10 @@ RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
 #: `details.errors[0].type` d'un template rattaché à un type jamais généré (`422`).
 RAISON_TEMPLATE_TYPE_NON_GENERABLE: Final[str] = "template_type_non_generable"
 
-#: Préfixe des sources qui n'existent que sur un document intervenant (GEN-07) — le drapeau
-#: `intervenant` de `resolution_balises.catalogue()` se calcule sur le même préfixe.
-_PREFIXE_SOURCE_INTERVENANT: Final[str] = "intervenant."
-
-
-def _source_intervenant(source: str | None) -> bool:
-    return bool(source) and str(source).strip().startswith(_PREFIXE_SOURCE_INTERVENANT)
+#: `details.raison` d'un template inexploitable à l'usage (`409`, `template_remplissable`).
+RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
+RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
+RAISON_TEMPLATE_NON_REMPLISSABLE: Final[str] = "template_non_remplissable"
 
 
 def _normaliser_code(code: str) -> str:
@@ -244,7 +246,7 @@ def journaliser(
     **details: Any,
 ) -> None:
     """Une modification du type au journal (`type.modification`, NFR-04) — `operation`
-    distingue les cas ; partagé avec les liens d'avenant (`avenants.remplacer_parents`)."""
+    distingue les cas ; partagé avec les liens d'avenant (`avenants.configurer_avenants`)."""
     audit.enregistrer_membre(
         db,
         principal,
@@ -260,16 +262,19 @@ def lister(db: Session, *, archive: bool | None = None) -> Sequence[TypeDocument
     """Liste le référentiel des types de documents (ADM-03, MET-04).
 
     Tri par `code` : c'est l'ordre sous lequel les membres connaissent le référentiel, et il
-    rend la liste stable d'un appel à l'autre. Les balises n'y sont pas : l'écran les lit type
-    par type (`lister_balises`), à l'ouverture de l'éditeur.
+    rend la liste stable d'un appel à l'autre.
 
     `archive` filtre : `False` sert les écrans de **saisie** (import, génération), `True` les
     seuls types archivés ; `None` liste tout — l'écran d'administration, sans quoi un
     archivage serait irréversible depuis l'interface.
     """
-    # Les liens d'avenant sont servis avec chaque type (`TypeDocumentOut.types_parents_ids`) :
-    # chargés avec la liste, en une requête.
-    requete = select(TypeDocument).options(selectinload(TypeDocument.types_parents))
+    # Liens d'avenant et balises sont servis avec chaque type (`TypeDocumentOut`) : chargés avec
+    # la liste, une requête par relation.
+    requete = select(TypeDocument).options(
+        selectinload(TypeDocument.types_parents),
+        selectinload(TypeDocument.types_avenant),
+        selectinload(TypeDocument.balises),
+    )
     if archive is not None:
         requete = requete.where(TypeDocument.archive.is_(archive))
     return db.execute(requete.order_by(TypeDocument.code)).scalars().all()
@@ -319,6 +324,7 @@ def _inserer(
         role_destinataire=donnees.role_destinataire,
         template_drive_file_id=donnees.template_drive_file_id,
         archive=False,
+        accepte_avenants=donnees.accepte_avenants,
     )
     db.add(type_document)
     with conflit_si_doublon("Un type de document porte déjà ce code.", code=type_document.code):
@@ -332,6 +338,7 @@ def _inserer(
         request=request,
         famille=type_document.famille,
         role_destinataire=type_document.role_destinataire,
+        accepte_avenants=type_document.accepte_avenants,
     )
     return type_document
 
@@ -419,7 +426,8 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             nb_documents=nb_documents,
         )
     # Un lien d'avenant n'unit que des types tous deux de la famille `intervenant`, ou tous deux
-    # hors d'elle (§15.14, `avenants.remplacer_parents`) : y entrer ou en sortir romprait la règle.
+    # hors d'elle (§15.14, `avenants.configurer_avenants`) : y entrer ou en sortir romprait
+    # la règle.
     lies = sorted(t.code for t in [*type_document.types_parents, *type_document.types_avenant])
     if lies and (famille == FAMILLE_INTERVENANT) != (type_document.famille == FAMILLE_INTERVENANT):
         raise conflict(
@@ -429,19 +437,76 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             type_document_id=type_document_id,
             types_lies=lies,
         )
-    if famille != FAMILLE_INTERVENANT:
-        balises = sorted(
-            balise.cle for balise in type_document.balises if _source_intervenant(balise.source)
+    if balises := cles_hors_famille(famille, type_document.balises):
+        raise conflict(
+            "Des balises de ce type désignent l'intervenant : retirez-les avant de le sortir de "
+            "la famille « intervenant ».",
+            raison=RAISON_BALISES_HORS_FAMILLE,
+            type_document_id=type_document_id,
+            balises=balises,
         )
-        if balises:
-            raise conflict(
-                "Des balises de ce type désignent l'intervenant : retirez-les avant de le "
-                "sortir de la famille « intervenant ».",
-                raison=RAISON_BALISES_HORS_FAMILLE,
-                type_document_id=type_document_id,
-                balises=balises,
-            )
     return type_document
+
+
+# --- Ce qu'un type peut remplir --------------------------------------------------------
+#
+# Deux règles, lues partout où un type et une balise se rencontrent — rattachement, changement
+# de famille ou de place parmi les avenants d'un type, changement de source d'une balise :
+# une donnée de l'intervenant n'existe que sur un document intervenant (GEN-07), une donnée du
+# document d'origine que sur un avenant (§15.14). Refusées dès là, plutôt qu'à la génération.
+
+
+def est_type_avenant(type_document: TypeDocument) -> bool:
+    """Le type complète-t-il un autre type ? C'est le lien qui le dit, pas la famille."""
+    return bool(type_document.types_parents)
+
+
+def remplit_intervenant(famille: str, source: str) -> bool:
+    """Un type de cette famille remplit-il une balise de cette source, côté intervenant ?"""
+    return famille == FAMILLE_INTERVENANT or not resolution_balises.source_intervenant(source)
+
+
+def remplit_avenant(est_avenant: bool, source: str) -> bool:
+    """Un type (avenant ou non) remplit-il une balise de cette source, côté avenant ?"""
+    return est_avenant or not resolution_balises.source_avenant(source)
+
+
+def cles_hors_famille(famille: str, balises: Iterable[Balise]) -> list[str]:
+    """Clés, triées, des balises d'intervenant qu'un type de cette famille ne remplirait pas."""
+    return sorted(
+        balise.cle for balise in balises if not remplit_intervenant(famille, balise.source)
+    )
+
+
+def cles_hors_avenant(est_avenant: bool, balises: Iterable[Balise]) -> list[str]:
+    """Clés, triées, des balises d'avenant qu'un type qui n'en est pas un ne remplirait pas."""
+    return sorted(
+        balise.cle for balise in balises if not remplit_avenant(est_avenant, balise.source)
+    )
+
+
+def refuser_avenants_perdus(
+    type_document: TypeDocument, gardes: Iterable[TypeDocument] = ()
+) -> None:
+    """`409 balises_hors_avenant` si un avenant que ce type cesse de recevoir (hors `gardes`),
+    sans autre type d'origine, ne serait plus un avenant alors que des balises y lisent le
+    document d'origine — `details.avenants` : par code, les clés de ces balises.
+    """
+    gardes = set(gardes)
+    if perdus := {
+        avenant.code: cles
+        for avenant in type_document.types_avenant
+        if avenant not in gardes
+        and all(parent.id == type_document.id for parent in avenant.types_parents)
+        and (cles := cles_hors_avenant(False, avenant.balises))
+    }:
+        raise conflict(
+            "Ces avenants ne compléteraient plus aucun type alors que des balises y lisent le "
+            "document d'origine : retirez-les d'abord de ces avenants.",
+            raison=RAISON_BALISES_HORS_AVENANT,
+            type_document_id=type_document.id,
+            avenants=perdus,
+        )
 
 
 def _appliquer_modification(
@@ -473,11 +538,14 @@ def _appliquer_modification(
 def supprimer(
     db: Session, *, type_document_id: int, principal: Principal, request: Any = None
 ) -> None:
-    """Supprime un type de document et ses balises (ADM-03), puis journalise (NFR-04).
+    """Supprime un type de document (ADM-03), puis journalise (NFR-04).
 
     Refus `409` tant qu'au moins un document l'utilise : ses documents perdraient leur type.
     Le contrôle précède la FK `ON DELETE RESTRICT`, qui ne dirait ni pourquoi ni quoi faire.
-    Le template reste sur le Drive : ETIC Docs ne fait que cesser de l'associer.
+    Refus `409 balises_hors_avenant` si un de ses avenants, sans autre type d'origine, cesserait
+    d'en être un alors que des balises y lisent le document d'origine.
+    Ses balises restent au référentiel, seuls leurs liens partent ; le template reste sur le
+    Drive : ETIC Docs ne fait que cesser de l'associer.
     """
     type_document = obtenir(db, type_document_id)
     nb_documents = _nb_documents(db, type_document_id)
@@ -489,6 +557,7 @@ def supprimer(
             type_document_id=type_document_id,
             nb_documents=nb_documents,
         )
+    refuser_avenants_perdus(type_document)
 
     # Journalisé avant la suppression : code et libellé ne se relisent plus ensuite.
     audit.enregistrer_membre(
@@ -510,138 +579,156 @@ def supprimer(
 
 
 def lister_balises(db: Session, *, type_document_id: int) -> Sequence[Balise]:
-    """Balises définies pour un type de document, dans leur ordre d'affichage (ADM-03, §8.3).
+    """Balises qu'un type de document emploie, triées par clé (ADM-03, §15.15).
 
     Passe par `obtenir` : un type inexistant donne 404, et non une liste vide qui laisserait
-    croire à un type sans balise.
+    croire à un type sans balise. Les types de chaque balise, servis avec elle
+    (`BaliseOut.types_document_ids`), sont chargés en une requête.
     """
     obtenir(db, type_document_id)
-    return (
-        db.execute(
-            select(Balise)
-            .where(Balise.type_document_id == type_document_id)
-            .order_by(Balise.ordre, Balise.cle)
-        )
-        .scalars()
-        .all()
+    return _avec_types(
+        db,
+        select(Balise)
+        .join(TypeDocumentBalise, TypeDocumentBalise.balise_id == Balise.id)
+        .where(TypeDocumentBalise.type_document_id == type_document_id),
     )
 
 
-def _verifier_sources(balises: Sequence[BaliseIn], *, type_document: TypeDocument) -> None:
-    """Refuse une source qui ne désigne rien, un format que la source n'admet pas, et une
-    source d'intervenant sur un type qui n'est pas de la famille `intervenant` (ADM-03).
-
-    Refus **à l'enregistrement**, jamais à la génération : là, le template est déjà copié
-    dans le Drive de l'étude, et une source fautive découverte à ce moment-là laisserait un
-    fichier à nettoyer pour une faute de saisie. Le catalogue des sources vit dans
-    `services/resolution_balises.py`, seul module à connaître les chemins du contexte.
-
-    Une balise **sans** source passe : elle est simplement à configurer (`BaliseIn.source`).
-    """
-    type_document_id = type_document.id
-    inconnues = sorted(
-        {
-            balise.source
-            for balise in balises
-            if balise.source and not resolution_balises.source_connue(balise.source)
-        }
-    )
-    if inconnues:
-        raise invalid_request(
-            "Une source de balise ne désigne aucune donnée connue : choisissez-la dans la "
-            "liste proposée.",
-            type_document_id=type_document_id,
-            sources_inconnues=inconnues,
-        )
-
-    incompatibles = sorted(
-        f"{balise.cle} ({balise.source})"
-        for balise in balises
-        if balise.source and balise.format not in resolution_balises.formats_admis(balise.source)
-    )
-    if incompatibles:
-        raise invalid_request(
-            "Le format choisi ne convient pas à la donnée que la balise désigne.",
-            type_document_id=type_document_id,
-            balises_au_format_incompatible=incompatibles,
-        )
-
-    if type_document.famille != FAMILLE_INTERVENANT:
-        hors_famille = sorted(
-            f"{balise.cle} ({balise.source})"
-            for balise in balises
-            if _source_intervenant(balise.source)
-        )
-        if hors_famille:
-            raise invalid_request(
-                "Ces balises désignent l'intervenant : elles ne se remplissent que sur un "
-                "document de la famille « intervenant ».",
-                type_document_id=type_document_id,
-                raison=RAISON_BALISES_HORS_FAMILLE,
-                balises_hors_famille=hors_famille,
-            )
+def _avec_types(db: Session, requete: Select[tuple[Balise]]) -> list[Balise]:
+    """Les balises de la requête, triées par clé, leurs types chargés d'avance."""
+    requete = requete.options(selectinload(Balise.types_document)).order_by(Balise.cle)
+    return list(db.execute(requete).scalars())
 
 
 def remplacer_balises(
     db: Session,
     *,
     type_document_id: int,
-    balises: Sequence[BaliseIn],
+    balise_ids: Sequence[int],
     principal: Principal,
     request: Any = None,
 ) -> Sequence[Balise]:
-    """Remplace intégralement la liste des balises d'un type (ADM-03).
+    """Remplace intégralement les balises qu'un type emploie (ADM-03, §15.15).
 
-    Remplacement plutôt que CRUD unitaire : l'admin édite une liste, et un remplacement
-    atomique évite les états intermédiaires incohérents entre deux appels. Le doublon de clé
-    est refusé **avant** toute écriture — `uq_balises_type_cle` le refuserait aussi, mais
-    trop tard pour dire *quelle* clé est en double.
+    Les balises se **définissent** dans leur référentiel (`services/balises.py`) ; un type ne
+    fait que choisir celles que ses documents remplissent. Remplacement plutôt qu'ajout et
+    retrait unitaires : l'écran édite une sélection, et un remplacement atomique évite les états
+    intermédiaires.
 
-    Chaque balise porte sa **source** et son **format** (GEN-02) : une source qui ne désigne
-    aucune donnée du contexte, ou un format que la source n'admet pas, est refusée ici — pas à
-    la génération, où le template serait déjà copié sur le Drive.
+    Refus `422` sur `balise_ids`, avant toute écriture : une balise inconnue, une balise qui
+    désigne l'intervenant sur un type qui n'est pas de la famille `intervenant` (GEN-07), ou une
+    balise qui lit le document d'origine d'un avenant sur un type qui n'est pas un avenant —
+    elles n'y seraient jamais remplies.
     """
     type_document = obtenir(db, type_document_id)
-    _verifier_sources(balises, type_document=type_document)
-
-    cles = [balise.cle.strip() for balise in balises]
-    if "" in cles:
-        raise invalid_request("Une balise doit porter une clé.", type_document_id=type_document_id)
-    doublons = sorted(cle for cle, nombre in Counter(cles).items() if nombre > 1)
-    if doublons:
-        raise invalid_request(
-            "Deux balises ne peuvent pas porter la même clé.",
-            type_document_id=type_document_id,
-            cles_en_double=doublons,
+    demandees = list(dict.fromkeys(balise_ids))
+    # Types chargés d'avance : la réponse les sert avec chaque balise.
+    trouvees = {
+        balise.id: balise
+        for balise in _avec_types(db, select(Balise).where(Balise.id.in_(demandees)))
+    }
+    inconnues = [balise_id for balise_id in demandees if balise_id not in trouvees]
+    if inconnues:
+        raise champ_refuse(
+            "balise_ids",
+            "Une balise demandée n'existe pas (ou plus) : rechargez la liste.",
+            type_="balise_inconnue",
+            balises_inconnues=inconnues,
+        )
+    balises = list(trouvees.values())
+    if hors_famille := cles_hors_famille(type_document.famille, balises):
+        raise champ_refuse(
+            "balise_ids",
+            "Ces balises désignent l'intervenant : elles ne se remplissent que sur un document "
+            f"de la famille « intervenant » ({', '.join(hors_famille)}).",
+            type_=RAISON_BALISES_HORS_FAMILLE,
+            balises_hors_famille=hors_famille,
+        )
+    if hors_avenant := cles_hors_avenant(est_type_avenant(type_document), balises):
+        raise champ_refuse(
+            "balise_ids",
+            "Ces balises lisent le document d'origine d'un avenant : elles ne se remplissent que "
+            f"sur un type d'avenant ({', '.join(hors_avenant)}).",
+            type_=RAISON_BALISES_HORS_AVENANT,
+            balises_hors_avenant=hors_avenant,
         )
 
-    # `delete-orphan` sur la relation : vider la collection supprime les lignes retirées,
-    # sans `DELETE` manuel ni risque d'orpheline.
-    type_document.balises.clear()
+    avant = {balise.cle for balise in type_document.balises}
+    apres = {balise.cle for balise in balises}
+    type_document.balises = balises
     db.flush()
-    for rang, balise in enumerate(balises):
-        type_document.balises.append(
-            Balise(
-                cle=cles[rang],
-                description=balise.description,
-                source=balise.source.strip() if balise.source else None,
-                format=balise.format,
-                ordre=balise.ordre,
-            )
-        )
-    with conflit_si_doublon(
-        "Les balises de ce type n'ont pas pu être enregistrées : clé en double.",
-        type_document_id=type_document_id,
-    ):
-        db.flush()
-
     journaliser(
         db,
         principal,
         type_document=type_document,
         operation=OPERATION_BALISES,
         request=request,
-        balises=cles,
+        ajoutees=sorted(apres - avant),
+        retirees=sorted(avant - apres),
     )
-    # Déjà en session, identifiants et dates compris : les relire en base ne dirait rien de plus.
-    return sorted(type_document.balises, key=lambda balise: (balise.ordre, balise.cle))
+    return balises
+
+
+def refuser_sans_template(type_document: TypeDocument) -> None:
+    """`409 template_absent` si le type n'a pas de template associé."""
+    if not (type_document.template_drive_file_id or "").strip():
+        raise conflict(
+            f"Le type « {type_document.code} » n'a pas de template : associez-en un dans la "
+            "configuration des types de documents.",
+            raison=RAISON_TEMPLATE_ABSENT,
+            type_document_id=type_document.id,
+            code=type_document.code,
+        )
+
+
+async def template_remplissable(
+    type_document: TypeDocument, *, drive: DriveClient | None = None
+) -> FichierDrive:
+    """Le template du type, s'il existe encore et se remplit — `409` explicite sinon.
+
+    **La** lecture d'un template avant usage, partagée par la génération (avant toute copie) et
+    la comparaison du template aux balises du type : les deux disent la même chose d'un même
+    fichier. Trois refus : pas de template ; template disparu du Drive partagé — supprimé,
+    déplacé, **ou à la corbeille**, où il reste lisible par son identifiant mais n'est plus
+    utilisable (`verifier_template` le refuse déjà au rattachement) ; ni Google Docs ni Google
+    Slides. Drive indisponible : `IntegrationError`, donc `502 service=drive` (NFR-06).
+    """
+    refuser_sans_template(type_document)
+    fichier = await (drive or client_drive_partage()).fichier(
+        str(type_document.template_drive_file_id)
+    )
+    if fichier is None or fichier.corbeille:
+        raise conflict(
+            f"Le template du type « {type_document.code} » n'est plus dans le Drive partagé : "
+            "réassociez-en un dans la configuration des types de documents.",
+            raison=RAISON_TEMPLATE_INTROUVABLE,
+            type_document_id=type_document.id,
+            code=type_document.code,
+        )
+    if not est_template_supporte(fichier.mime_type or ""):
+        raise conflict(
+            f"Le template du type « {type_document.code} » n'est ni un Google Docs ni un "
+            "Google Slides : seuls ces deux formats se remplissent.",
+            raison=RAISON_TEMPLATE_NON_REMPLISSABLE,
+            type_document_id=type_document.id,
+            code=type_document.code,
+        )
+    return fichier
+
+
+async def cles_du_template(
+    type_document: TypeDocument,
+    *,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> list[str]:
+    """Clés des balises `{{…}}` écrites dans le template du type, dans l'ordre du texte.
+
+    Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent :
+    la lecture de la génération (`template_remplissable`, `resolution_balises.cles_du_texte`),
+    sans rien créer.
+    """
+    fichier = await template_remplissable(type_document, drive=drive)
+    client_docs = docs_slides or client_docs_slides_partage()
+    texte = await client_docs.texte(file_id=fichier.id, mime_type=str(fichier.mime_type))
+    return resolution_balises.cles_du_texte(texte)

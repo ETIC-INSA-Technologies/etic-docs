@@ -76,6 +76,11 @@ ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 #: Suppression d'un type de document que plus aucun document n'utilise (ADM-03).
 ACTION_TYPE_SUPPRESSION: Final[str] = "type.suppression"
+#: Référentiel des balises, partagé par les types de documents (ADM-03, §15.15). Le rattachement
+#: d'une balise à un type est une `type.modification` (`details.operation = "balises"`).
+ACTION_BALISE_CREATION: Final[str] = "balise.creation"
+ACTION_BALISE_MODIFICATION: Final[str] = "balise.modification"
+ACTION_BALISE_SUPPRESSION: Final[str] = "balise.suppression"
 ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
 #: Création d'une étude (cahier §5.1.1), y compris la CC créée automatiquement avec un BC.
 ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
@@ -117,6 +122,9 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_TYPE_MODIFICATION,
     ACTION_TYPE_SUPPRESSION,
+    ACTION_BALISE_CREATION,
+    ACTION_BALISE_MODIFICATION,
+    ACTION_BALISE_SUPPRESSION,
     ACTION_COMPTE_LIAGE,
     ACTION_PARAMETRE_MODIFICATION,
     ACTION_ETUDE_CREATION,
@@ -138,6 +146,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
 CIBLE_ETUDE: Final[str] = "etude"
 CIBLE_DOCUMENT: Final[str] = "document"
 CIBLE_TYPE_DOCUMENT: Final[str] = "type_document"
+CIBLE_BALISE: Final[str] = "balise"
 CIBLE_LIAISON_COMPTE: Final[str] = "liaison_compte"
 CIBLE_PARAMETRE: Final[str] = "parametre"
 CIBLE_INCOHERENCE: Final[str] = "incoherence"
