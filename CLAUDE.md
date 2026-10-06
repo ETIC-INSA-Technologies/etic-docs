@@ -103,6 +103,13 @@ de schéma exposé (`verifier.sh contrat` le fait).
   supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
   comme ci-dessus.
+- **Modèle d'un sous-agent, à la mesure de sa tâche** (paramètre `model` de l'outil Agent, même
+  critère que la relecture) : tâche bornée et mécanique **sans changement de contrat** — UI,
+  textes, styles, documentation, tests seuls, petit diff — → `model: "sonnet"` ; route, schéma
+  exposé ou contrat d'API, migration, action destructrice ou irréversible, intégration externe,
+  auth et droits, ou tâche qui demande du jugement → pas de `model`, l'agent garde celui de la
+  session. Dans le doute, le modèle de la session. Le rapport de la session dit le modèle retenu
+  pour chaque agent.
 - **Sur `main`, arbre partagé** : jamais de `git stash`, `reset`, `checkout -- .`, `add -A` ni
   `verifier.sh --corriger` (il refuse) ; ne lister que ses propres fichiers.
 
