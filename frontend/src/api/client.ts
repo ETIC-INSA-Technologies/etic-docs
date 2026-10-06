@@ -145,7 +145,7 @@ export function urlApi(chemin: string): string {
 }
 
 /** Valeurs scalaires acceptées dans une chaîne de requête. `boolean` y figure
- *  parce que le contrat en expose (`GET /api/v1/types-document?actifs_seulement`). */
+ *  parce que le contrat en expose (`GET /api/v1/types-document?archive`). */
 type ValeurQuery =
   | string
   | number

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { estIdentifiantEtude } from "../api/etudes";
-import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ChampRecherche } from "../components/ChampRecherche";
 import { EnTetesColonnes } from "../components/Colonnes";
 import { CelluleIntervenant } from "../components/documents/CelluleIntervenant";
+import { COLONNE_STATUT, COLONNE_TYPE } from "../components/documents/colonnesDocument";
 import { FormulaireImport } from "../components/documents/ImportDocument";
 import { LigneDocument } from "../components/documents/LigneDocument";
 import { ModaleStatut, type DemandeStatut } from "../components/documents/ModaleStatut";
@@ -30,7 +30,7 @@ import {
   nomsIndisponibles,
 } from "../lib/intervenants";
 import { formaterDateHeure } from "../lib/format";
-import { STATUTS_DOCUMENT, libelleStatut, tonStatut } from "../lib/libelles";
+import { STATUTS_DOCUMENT, libelleStatut } from "../lib/libelles";
 import type {
   Document,
   ParamsDocuments,
@@ -64,20 +64,8 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
       </Link>
     ),
   },
-  {
-    cle: "type",
-    libelle: "Type",
-    tri: "type_code",
-    rendu: (document) => document.type_code ?? `#${document.type_document_id}`,
-  },
-  {
-    cle: "statut",
-    libelle: "Statut",
-    tri: "statut",
-    rendu: (document) => (
-      <Badge ton={tonStatut(document.statut)}>{document.statut_libelle}</Badge>
-    ),
-  },
+  { ...COLONNE_TYPE, tri: "type_code" },
+  { ...COLONNE_STATUT, tri: "statut" },
   {
     cle: "created_at",
     libelle: "Référencé le",
@@ -120,11 +108,11 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
 // demande.
 const VISIBLES_PAR_DEFAUT = ["etude", "type", "statut", "created_at"];
 
-/** Types proposés au FILTRE : les actifs d'abord, puis les désactivés — signalés comme
+/** Types proposés au FILTRE : les non archivés d'abord, puis les archivés — signalés comme
  *  tels —, chacun par code. */
 function ordonnerTypesFiltre(types: TypeDocument[]): TypeDocument[] {
   return [...types].sort(
-    (a, b) => Number(b.actif) - Number(a.actif) || a.code.localeCompare(b.code),
+    (a, b) => Number(a.archive) - Number(b.archive) || a.code.localeCompare(b.code),
   );
 }
 
@@ -196,7 +184,7 @@ export function DocumentsPage() {
     !optionsIntervenants.some((i) => i.hubspot_contact_id === saisie.intervenant);
 
   // Le référentiel COMPLET alimente le sélecteur de type : les documents d'un type
-  // désactivé restent à retrouver (seul l'import se limite aux types actifs). S'il est
+  // archivé restent à retrouver (seul l'import se limite aux types non archivés). S'il est
   // indisponible, le filtre retombe sur une saisie libre du code — le `select` vide
   // laisserait croire à un filtre réinitialisé alors que `?type=CE` reste actif.
   const types = useTypesDocument();
@@ -206,9 +194,9 @@ export function DocumentsPage() {
   // affiché tel quel : le menu ne doit pas montrer « Tous les types » pendant qu'il filtre.
   const typeHorsReferentiel =
     saisie.type !== "" && types.isSuccess && !optionsTypes.some((t) => t.code === saisie.type);
-  // `actif` : un type désactivé ne doit plus recevoir de nouveaux documents — le backend
+  // Un type archivé ne doit plus recevoir de nouveaux documents — le backend
   // le refuse, l'import ne le propose donc pas. Tiré du référentiel déjà chargé.
-  const typesImport = (types.data ?? []).filter((type) => type.actif);
+  const typesImport = (types.data ?? []).filter((type) => !type.archive);
 
   const { colonnesActives, selecteur } = useColonnes("documents", COLONNES, VISIBLES_PAR_DEFAUT);
 
@@ -300,7 +288,7 @@ export function DocumentsPage() {
                       {optionsTypes.map((type) => (
                         <option key={type.id} value={type.code}>
                           {type.code} — {type.libelle}
-                          {type.actif ? "" : " (désactivé)"}
+                          {type.archive ? " (archivé)" : ""}
                         </option>
                       ))}
                       {typeHorsReferentiel && (

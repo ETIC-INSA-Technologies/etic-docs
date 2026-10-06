@@ -29,7 +29,7 @@ contraintes d'extensibilité (§3.4). État en résumé :
 | Édition libre du JSON avec contrôle d'incohérence à la confirmation (MET-17), synchronisation à l'action (MET-10), anti-rejeu des requêtes signées (NFR-09) | |
 | Analyse du phasage technique par Claude : dépôt par lien à usage unique (AUTH-09), extraction déclarant ses manques (PHA-02), états persistés (PHA-03), complément depuis la transaction — prix du JEH, intervenants, répartition saisie — et cohérence bloquante (PHA-04), issues de l'attente (PHA-05), aperçu et application (PHA-06) | Les **essais sur l'API Anthropic réelle** : compatibilité de la réflexion adaptative avec la sortie structurée, plafond de sortie, lecture des semaines d'un vrai phasage |
 | Génération : copie du template, remplacement des balises, export PDF (GEN-03/05), refus listant les données manquantes (GEN-04), régénération (GEN-06), contexte intervenant jamais persisté (GEN-07), rétribution (GEN-08) | L'**activation des API Google Docs et Slides** dans le projet Cloud : sans elle, `403 accessNotConfigured` remonté comme une panne du Drive |
-| Documents intervenants (MET-16, MET-18), douze types et leurs rôles destinataires (MET-04/05), templates choisis dans le Drive (ADM-03) | Deux générations **simultanées** du même document créeraient deux brouillons : course non fermée, limite connue |
+| Documents intervenants (MET-16, MET-18), référentiel des types entièrement administré — rôles destinataires (MET-05), archivage, suppression d'un type inutilisé, templates choisis dans le Drive (ADM-03) | Deux générations **simultanées** du même document créeraient deux brouillons : course non fermée, limite connue |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
 donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
@@ -188,7 +188,7 @@ pip install -e ".[dev]"
 docker compose --profile dev up -d postgres    # depuis la racine du dépôt
 
 alembic upgrade head                  # migrations — rôle eticdocs_owner
-python -m seeds.seed                  # seed idempotent (create-only)
+python -m seeds.seed                  # seed idempotent (create-only) : paramètres seuls
 uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
@@ -281,7 +281,8 @@ PostgreSQL** (`pg_advisory_lock` — plusieurs répliques ne migrent jamais en c
 `alembic upgrade head` puis `python -m seeds.seed`, et n'`exec` le serveur qu'en cas de succès :
 l'API ne sert jamais sur un schéma en retard, et un échec de migration empêche le démarrage au lieu
 de le dégrader. Le seed est *create-only* : **un redéploiement n'écrase jamais ce qu'un
-administrateur a modifié**.
+administrateur a modifié**. Il ne pose que les paramètres applicatifs : aucun type de document
+n'est créé d'office, le référentiel se construit dans l'admin (`DATABASE.md` §7).
 
 Pour ouvrir un shell de maintenance **sans** migrer, court-circuiter l'entrypoint :
 

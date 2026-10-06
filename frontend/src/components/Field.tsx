@@ -18,14 +18,23 @@ const HAUTEUR_CONTROLE = "h-9";
 // Étiquette d'un Field.
 const ETIQUETTE = "mb-1 block text-xs font-medium text-muted";
 
+/** `id` du message d'erreur d'un `Field` dont le contrôle porte `id` : pour son
+ *  `aria-describedby`. */
+export function idErreur(id: string): string {
+  return `${id}-erreur`;
+}
+
 export function Field({
   libelle,
   indice,
+  erreur,
   invisible = false,
   children,
 }: {
   libelle: ReactNode;
   indice?: ReactNode;
+  /** Refus du serveur qui porte sur CE champ : affiché sous lui, à la place de l'indice. */
+  erreur?: ReactNode;
   /** Étiquette réservée aux technologies d'assistance : pour un filtre en ligne dont le
    *  `placeholder` dit déjà tout à l'écran. */
   invisible?: boolean;
@@ -38,7 +47,13 @@ export function Field({
         {libelle}
       </label>
       {children(id)}
-      {indice && <p className="mt-1 text-xs text-muted">{indice}</p>}
+      {erreur ? (
+        <p id={idErreur(id)} role="alert" className="mt-1 text-xs text-danger">
+          {erreur}
+        </p>
+      ) : (
+        indice && <p className="mt-1 text-xs text-muted">{indice}</p>
+      )}
     </div>
   );
 }

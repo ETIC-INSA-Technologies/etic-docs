@@ -146,10 +146,6 @@ ECARTS_PHASAGE: Final[tuple[str, ...]] = (
 # lisent pour ne pas presenter ce vide comme « aucun ecart ».
 ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE: Final[str] = "hubspot_indisponible"
 
-# Code du type de document du phasage technique dans le referentiel (§5.3, seed de `0011`) :
-# le PDF depose est range dans le dossier Drive de l'etude et reference sous ce type (PHA-01).
-CODE_TYPE_PHASAGE: Final[str] = "PT"
-
 # --- Permissions applicatives (AUTH-02) -------------------------------------------------
 # Declarees et attribuees dans ETIC Members, jamais stockees dans la base d'ETIC Docs.
 # Le prefixe `eticdocs.` est impose par le referentiel central des permissions.

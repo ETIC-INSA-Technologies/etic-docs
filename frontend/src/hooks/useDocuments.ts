@@ -1,8 +1,8 @@
-import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
 import { changerStatutDocument, importerDocument, listerDocuments } from "../api/documents";
 import { invaliderCles } from "../lib/queryClient";
-import type { Document, ParamsDocuments, StatutDocument } from "../types/api";
+import type { Document, Paginated, ParamsDocuments, StatutDocument } from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
 import { useListePaginee } from "./useListePaginee";
 
@@ -18,6 +18,34 @@ export function invaliderDocuments(queryClient: QueryClient) {
 
 export function useDocuments(filtres: ParamsDocuments) {
   return useListePaginee(clesDocuments.liste(), filtres, listerDocuments);
+}
+
+/** Plafond du contrat (`limit ≤ 200`) : une étude compte quelques documents, une seule page
+ *  les porte tous. */
+const LIMITE_DOCUMENTS_ETUDE = 200;
+
+/**
+ * Documents d'UNE étude, en une page, dans l'ordre de leur référencement. Rien n'est lu tant
+ * que `etudeId` est `null` : étude pas encore connue (import en cours de saisie), ou liste
+ * pas encore affichée (onglet masqué).
+ * Clé sous `clesDocuments.liste()` : toute écriture de document la relit.
+ */
+export function useDocumentsEtude(
+  etudeId: number | null,
+  filtres: Pick<ParamsDocuments, "statut"> = {},
+) {
+  const parametres: ParamsDocuments = {
+    etude: etudeId ?? undefined,
+    ...filtres,
+    tri: "created_at",
+    sens: "asc",
+    limit: LIMITE_DOCUMENTS_ETUDE,
+  };
+  return useQuery<Paginated<Document>, ApiError>({
+    queryKey: [...clesDocuments.liste(), parametres],
+    queryFn: ({ signal }) => listerDocuments(parametres, signal),
+    enabled: etudeId !== null,
+  });
 }
 
 /** DATA-03 — la transition est validée par le backend ; un refus revient en

@@ -1,8 +1,9 @@
 """Référentiel des types de documents et de leurs balises — ADM-03.
 
-Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). **Aucune
-route de suppression** : un type se désactive (`PATCH … {"actif": false}`), il ne s'efface
-pas — les documents déjà classés continuent de désigner leur type (`DATABASE.md` §4.3).
+Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). Un type
+s'archive (`PATCH … {"archive": true}`) ou se supprime (`DELETE`) ; la suppression est refusée
+tant qu'un document l'utilise — ses documents continuent de désigner leur type
+(`DATABASE.md` §4.3).
 
 Trois routes attendent Drive, qui fait autorité sur les templates (ADM-03) : la liste des
 templates proposables, la création et la modification (vérification du template associé). Elles
@@ -28,8 +29,9 @@ from app.schemas.type_document import (
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
     TypeDocumentOut,
+    TypesParentsIn,
 )
-from app.services import resolution_balises, types_document
+from app.services import avenants, resolution_balises, types_document
 
 router = APIRouter(prefix="/types-document", tags=["types-document"])
 
@@ -40,12 +42,13 @@ IdType = Annotated[int, Path(ge=1, description="Identifiant du type de document.
 def lister_types(
     db: SessionDb,
     principal: Gestion,
-    actifs_seulement: Annotated[
-        bool, Query(description="N'inclure que les types actifs (écrans de saisie).")
-    ] = False,
+    archive: Annotated[
+        bool | None,
+        Query(description="Filtre sur l'archivage ; `false` pour les écrans de saisie."),
+    ] = None,
 ) -> list[TypeDocumentOut]:
-    """Référentiel complet (MET-04), trié par code ; `actifs_seulement` sert la saisie."""
-    lignes = types_document.lister(db, actifs_seulement=actifs_seulement)
+    """Référentiel complet (MET-04), trié par code ; `archive=false` sert la saisie."""
+    lignes = types_document.lister(db, archive=archive)
     return [TypeDocumentOut.model_validate(ligne) for ligne in lignes]
 
 
@@ -116,9 +119,8 @@ async def modifier_type(
     type_document_id: IdType,
     donnees: TypeDocumentMajIn,
 ) -> TypeDocumentOut:
-    """Modification partielle (MET-05). La désactivation est logique (`actif=false`),
-    jamais une suppression — voir DATABASE.md §4.3. Un nouveau template est vérifié comme à
-    la création."""
+    """Modification partielle (MET-05), archivage compris (`archive=true`). Un nouveau template
+    est vérifié comme à la création."""
     ligne = await types_document.modifier(
         db,
         type_document_id=type_document_id,
@@ -127,6 +129,47 @@ async def modifier_type(
         request=request,
     )
     return await run_in_threadpool(TypeDocumentOut.model_validate, ligne)
+
+
+@router.delete(
+    "/{type_document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Supprime un type de document",
+)
+def supprimer_type(
+    db: SessionDb, principal: Gestion, request: Request, type_document_id: IdType
+) -> None:
+    """Supprime le type et ses balises, journalisé (`type.suppression`). Un type qu'un document
+    utilise encore : `409` (`details.raison = "type_utilise"`), à archiver plutôt. Le template
+    reste sur le Drive."""
+    types_document.supprimer(
+        db, type_document_id=type_document_id, principal=principal, request=request
+    )
+
+
+@router.put("/{type_document_id}/parents", summary="Types qu'un type d'avenant complète")
+def remplacer_parents(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    type_document_id: IdType,
+    donnees: TypesParentsIn,
+) -> TypeDocumentOut:
+    """Remplace la liste des types que ce type complète (§5.3, §15.14) — vide : il n'est plus
+    un avenant. Rend le type, `types_parents_ids` à jour.
+
+    Refus : `404` type inconnu ; `422` sur `type_parent_ids` (type inconnu, lui-même, un type
+    qui est lui-même un avenant, famille incompatible) ; `409` (`details.raison`) si ce type
+    reçoit déjà des avenants (`lien_type_deja_parent`) ou si un lien retiré est employé par un
+    document rattaché (`lien_utilise`). Journalisé en `type.modification`."""
+    ligne = avenants.remplacer_parents(
+        db,
+        type_document_id=type_document_id,
+        type_parent_ids=donnees.type_parent_ids,
+        principal=principal,
+        request=request,
+    )
+    return TypeDocumentOut.model_validate(ligne)
 
 
 @router.get("/{type_document_id}/balises", summary="Balises d'un type")

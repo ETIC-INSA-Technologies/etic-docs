@@ -31,7 +31,7 @@ from app.core.constants import (
 )
 from app.core.errors import CODE_NOT_FOUND, AppError, not_found
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
-from app.integrations.hubspot import HubSpotClient
+from app.integrations.hubspot import CLE_TYPE_CONTRAT_PORTAIL, HubSpotClient, TypeContratPortail
 from app.models import Etude, EtudeJson, Incoherence
 from app.schemas.etude import EtudeOut, IntervenantConnu, IntervenantsConnus
 from app.services import incoherences
@@ -395,7 +395,16 @@ def identifiant_transaction(objet: dict[str, Any]) -> IdentifiantEtude:
     et type de contrat sont toujours lus aux mêmes propriétés, par tous les appelants.
     """
     proprietes = proprietes_transaction(objet)
-    return deriver_identifiant(proprietes.get("dealname"), proprietes.get(PROPRIETE_TYPE_CONTRAT))
+    return deriver_identifiant(
+        proprietes.get("dealname"),
+        proprietes.get(PROPRIETE_TYPE_CONTRAT),
+        portail=type_contrat_portail(objet),
+    )
+
+
+def type_contrat_portail(objet: dict[str, Any]) -> TypeContratPortail | None:
+    """Type de contrat tel que sur le portail, quand le client HubSpot n'a pas pu le traduire."""
+    return objet.get(CLE_TYPE_CONTRAT_PORTAIL) if isinstance(objet, dict) else None
 
 
 def ecarts_etude(etude: Etude, objet: dict[str, Any]) -> list[Ecart]:
@@ -406,6 +415,7 @@ def ecarts_etude(etude: Etude, objet: dict[str, Any]) -> list[Ecart]:
         type_en_base=etude.type_contrat,
         dealname=proprietes.get("dealname"),
         type_contrat=proprietes.get(PROPRIETE_TYPE_CONTRAT),
+        portail=type_contrat_portail(objet),
     )
 
 

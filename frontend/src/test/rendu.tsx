@@ -100,6 +100,7 @@ export const ANALYSE = {
   etat: "en_cours",
   etat_libelle: "Analyse en cours",
   fichier: "phasage-technique.pdf",
+  lien_drive: "https://drive.google.com/open?id=drive-phasage",
   manques: [],
   ecarts: [],
   erreur: null,

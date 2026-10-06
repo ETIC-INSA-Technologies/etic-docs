@@ -164,9 +164,12 @@ class TypeDocumentOut(BaseModel):
     famille: FamilleDocument
     role_destinataire: RoleMetier
     template_drive_file_id: str | None = None
-    actif: bool
+    archive: bool
     created_at: datetime
     updated_at: datetime
+    #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — AV
+    #: complète CE, CC et BC ; ARM complète RM. Modifiable par `PUT …/{id}/parents`.
+    types_parents_ids: list[int] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -179,6 +182,29 @@ class TypeDocumentOut(BaseModel):
     def role_destinataire_libelle(self) -> str:
         """Rôle métier tel qu'il s'affiche (`core/libelles.py`)."""
         return libelle(libelles.ROLES_METIER, self.role_destinataire)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def generable(self) -> bool:
+        """La génération accepte ce type : non archivé, générable (pas une facture) et doté d'un
+        template (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle."""
+        # Import local : le service importe ce module (schémas d'entrée).
+        from app.services.types_document import est_proposable
+
+        return est_proposable(self)
+
+
+class TypesParentsIn(BaseModel):
+    """Types qu'un type d'avenant complète, en remplacement intégral (§5.3, §15.14).
+
+    Liste vide : le type n'est plus un avenant. Un avenant complète un document d'origine, jamais
+    un autre avenant ; un avenant de la famille `intervenant` complète un document de la même
+    famille, et seulement lui.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type_parent_ids: list[int] = Field(default_factory=list, max_length=50)
 
 
 class TypeDocumentCreationIn(BaseModel):
@@ -199,8 +225,8 @@ class TypeDocumentMajIn(BaseModel):
     """Modification partielle d'un type de document (ADM-03).
 
     `code` est absent : le changer romprait les références des documents déjà classés.
-    `actif=False` est la **désactivation logique** — jamais de suppression d'un type
-    référencé (`DATABASE.md` §4.3).
+    `archive=True` retire le type de la génération et de l'import sans l'effacer : c'est ce
+    qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3).
 
     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
@@ -215,9 +241,9 @@ class TypeDocumentMajIn(BaseModel):
     template_drive_file_id: str | None = Field(
         default=None, min_length=1, max_length=128, description=_DESCRIPTION_TEMPLATE
     )
-    actif: bool | None = None
+    archive: bool | None = None
 
-    @field_validator("libelle", "famille", "role_destinataire", "actif")
+    @field_validator("libelle", "famille", "role_destinataire", "archive")
     @classmethod
     def _non_nul(cls, valeur: Any) -> Any:
         # Ne s'exécute que sur une valeur fournie : le défaut `None` veut dire « absent ».

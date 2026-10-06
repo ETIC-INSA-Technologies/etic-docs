@@ -1,4 +1,4 @@
-import { estTypeIntervenant } from "../lib/typesDocument";
+import { estTypeAvenant, estTypeIntervenant } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 import { Field, Select } from "./Field";
 
@@ -22,7 +22,8 @@ export function ChampTypeDocument({
     <Field
       libelle="Type de document"
       indice={
-        typeChoisi && estTypeIntervenant(typeChoisi)
+        // Un avenant reprend l'intervenant de son document d'origine : rien à choisir.
+        typeChoisi && estTypeIntervenant(typeChoisi) && !estTypeAvenant(typeChoisi)
           ? `Famille « ${typeChoisi.famille_libelle} » : ce document est celui d'un intervenant de l'étude, à choisir ci-dessous.`
           : undefined
       }

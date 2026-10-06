@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 class TypeDocument(TimestampMixin, Base):
     """Type de document (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`,
-    `PT`, …) — MET-04, MET-05, §8.3.
+    …) — MET-04, MET-05, §8.3. Le phasage technique n'en est pas un (§15.11).
 
     La `famille` classe le type et **décide de son comportement** : seuls les types de la
     famille `intervenant` (RM, ARM) portent un intervenant sur leurs documents (MET-16).
@@ -45,8 +45,10 @@ class TypeDocument(TimestampMixin, Base):
     #: n'est associé.
     template_drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
-    #: Désactivation logique (ADM-03) — jamais de suppression d'un type référencé.
-    actif: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.true())
+    #: Archivage (ADM-03) : un type archivé n'est plus proposé à la génération ni à l'import,
+    #: mais reste lisible et filtrable. Un type que des documents utilisent ne se supprime
+    #: pas : il s'archive.
+    archive: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.false())
 
     balises: Mapped[list[Balise]] = relationship(
         "Balise",
@@ -61,6 +63,34 @@ class TypeDocument(TimestampMixin, Base):
         back_populates="type_document",
         passive_deletes="all",
     )
+
+    #: Types que ce type **complète** (`types_document_avenants`, §5.3) : non vide, c'est un
+    #: type d'avenant — AV → CE, CC, BC ; ARM → RM. Triés par code.
+    types_parents: Mapped[list[TypeDocument]] = relationship(
+        "TypeDocument",
+        secondary="types_document_avenants",
+        primaryjoin="TypeDocument.id == TypeDocumentAvenant.type_avenant_id",
+        secondaryjoin="TypeDocument.id == TypeDocumentAvenant.type_parent_id",
+        order_by="TypeDocument.code",
+        back_populates="types_avenant",
+        passive_deletes=True,
+    )
+
+    #: Types d'avenant qui complètent ce type — l'inverse de `types_parents`.
+    types_avenant: Mapped[list[TypeDocument]] = relationship(
+        "TypeDocument",
+        secondary="types_document_avenants",
+        primaryjoin="TypeDocument.id == TypeDocumentAvenant.type_parent_id",
+        secondaryjoin="TypeDocument.id == TypeDocumentAvenant.type_avenant_id",
+        order_by="TypeDocument.code",
+        back_populates="types_parents",
+        passive_deletes=True,
+    )
+
+    @property
+    def types_parents_ids(self) -> list[int]:
+        """Identifiants des types que ce type complète (lus par `TypeDocumentOut`)."""
+        return [parent.id for parent in self.types_parents]
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         return f"<TypeDocument id={self.id!r} code={self.code!r}>"

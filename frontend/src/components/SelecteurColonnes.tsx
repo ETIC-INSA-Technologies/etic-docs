@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { CoteDepot } from "../hooks/useColonnes";
+import { useFermetureDehors } from "../hooks/useFermetureDehors";
 import { IconePoignee } from "./Icones";
 
 /** Moitié de la ligne survolée où se trouve le pointeur : le dépôt se fait de ce côté. */
@@ -37,16 +38,7 @@ export function SelecteurColonnes({
   const [glissee, setGlissee] = useState<string | null>(null);
   const [survol, setSurvol] = useState<{ cle: string; cote: CoteDepot } | null>(null);
 
-  // Un `<details>` natif ne se referme pas seul : un clic ailleurs sur la page le ferme,
-  // comme n'importe quel menu déroulant.
-  useEffect(() => {
-    function fermerSiDehors(evenement: PointerEvent) {
-      const element = details.current;
-      if (element?.open && !element.contains(evenement.target as Node)) element.open = false;
-    }
-    document.addEventListener("pointerdown", fermerSiDehors);
-    return () => document.removeEventListener("pointerdown", fermerSiDehors);
-  }, []);
+  useFermetureDehors(details);
 
   /** Trait d'insertion à dessiner pour `cle`, ou `null`. Masqué quand le dépôt serait sans
    *  effet — les deux bords qui encadrent la ligne glissée la remettraient à sa place. */

@@ -13,7 +13,8 @@
  * génération pourraient porter sur deux types différents.
  *
  * Une instance par fenêtre : la section « Documents d'étude » en ouvre une (HUB-08), et chaque
- * intervenant la sienne (HUB-09, `hubspotContactId` renseigné).
+ * intervenant la sienne (HUB-09, `hubspotContactId` renseigné), et chaque document signé qui
+ * peut recevoir un avenant la sienne (§15.14, `documentParentId` renseigné).
  */
 
 import { logger } from '@hubspot/ui-extensions';
@@ -87,8 +88,12 @@ export interface EtatGeneration {
   generable: boolean;
   /** Remet la fenêtre dans son état initial : à l'ouverture comme à la fermeture. */
   reinitialiser: () => void;
-  /** Choisit le type et **simule aussitôt** : l'aperçu précède toujours la génération. */
-  choisirType: (typeDocumentId: number) => void;
+  /**
+   * Choisit le type et **simule aussitôt** : l'aperçu précède toujours la génération. Le document
+   * d'origine est celui de l'instance, sauf s'il est donné : la fenêtre bascule alors sur un
+   * avenant de ce document (GEN-06).
+   */
+  choisirType: (typeDocumentId: number, documentParentId?: number) => void;
   /** Relance la simulation sur le type déjà choisi (après une correction dans HubSpot). */
   resimuler: () => void;
   reglerTaux: (hubspotContactId: string, tauxPourcent: number) => void;
@@ -105,6 +110,11 @@ export interface EtatGeneration {
 interface OptionsGeneration {
   /** Intervenant du document (HUB-09, MET-16) ; `null` pour un document d'étude (HUB-08). */
   hubspotContactId: string | null;
+  /**
+   * Document signé que l'avenant complète (§15.14) ; `null` hors avenant. Fixé par la ligne d'où
+   * part l'action, comme l'intervenant : il n'est pas redemandé.
+   */
+  documentParentId: number | null;
   /**
    * Appelée avec le **contexte complet** rendu par la génération : la carte l'applique tel quel,
    * la nouvelle entrée apparaît dans sa section ou sous son intervenant.
@@ -140,8 +150,16 @@ export function useGeneration(
   options: OptionsGeneration,
 ): EtatGeneration {
   const { hubspotContactId, onContexte } = options;
+  const parentDeLInstance = options.documentParentId;
 
   const [typeChoisiId, setTypeChoisiId] = useState<number | null>(null);
+  /**
+   * Document d'origine de l'avenant en préparation (§15.14) ; `null` hors avenant. Celui de
+   * l'instance, sauf après « Créer plutôt un avenant » sur un document signé (GEN-06).
+   */
+  const [documentParentId, setDocumentParentId] = useState<number | null>(
+    parentDeLInstance,
+  );
   const [apercu, setApercu] = useState<ApercuGeneration | null>(null);
   const [actionEnCours, setActionEnCours] =
     useState<ActionGenerationEnCours | null>(null);
@@ -152,11 +170,12 @@ export function useGeneration(
 
   const reinitialiser = useCallback(() => {
     setTypeChoisiId(null);
+    setDocumentParentId(parentDeLInstance);
     setApercu(null);
     setErreur(null);
     setSaisies({});
     setOutrepasserConfirmation(false);
-  }, []);
+  }, [parentDeLInstance]);
 
   /**
    * Exécute une écriture en n'animant que son bouton, et journalise un refus avec l'étude et le
@@ -178,7 +197,11 @@ export function useGeneration(
         logger.warn(
           `[ETIC Docs] génération : action « ${action} » refusée (${refus.code}) sur l'étude ${
             apercu?.etude_id ?? 'inconnue'
-          }, type ${apercu?.type_code ?? 'non choisi'}`,
+          }, type ${apercu?.type_code ?? 'non choisi'}${
+            documentParentId === null
+              ? ''
+              : `, document d'origine ${documentParentId}`
+          }`,
         );
         setErreur(refus);
         return refus;
@@ -186,7 +209,7 @@ export function useGeneration(
         setActionEnCours(null);
       }
     },
-    [apercu],
+    [apercu, documentParentId],
   );
 
   /**
@@ -194,12 +217,13 @@ export function useGeneration(
    * lui — le serveur vient de dire ce qu'il a réellement retenu (GEN-08).
    */
   const simuler = useCallback(
-    async (typeDocumentId: number): Promise<void> => {
+    async (typeDocumentId: number, parentId: number | null): Promise<void> => {
       await executer('simulation', async () => {
         const servi = await simulerGeneration(
           hubspotDealId,
           typeDocumentId,
           hubspotContactId,
+          parentId,
         );
         setApercu(servi);
         setSaisies({});
@@ -217,19 +241,21 @@ export function useGeneration(
   );
 
   const choisirType = useCallback(
-    (typeDocumentId: number) => {
+    (typeDocumentId: number, parentId?: number) => {
+      const parent = parentId ?? parentDeLInstance;
       setTypeChoisiId(typeDocumentId);
+      setDocumentParentId(parent);
       setApercu(null);
-      void simuler(typeDocumentId);
+      void simuler(typeDocumentId, parent);
     },
-    [simuler],
+    [parentDeLInstance, simuler],
   );
 
   const resimuler = useCallback(() => {
     if (typeChoisiId !== null) {
-      void simuler(typeChoisiId);
+      void simuler(typeChoisiId, documentParentId);
     }
-  }, [simuler, typeChoisiId]);
+  }, [documentParentId, simuler, typeChoisiId]);
 
   const reglerTaux = useCallback((contactId: string, tauxPourcent: number) => {
     setSaisies((precedentes) => ({
@@ -296,10 +322,17 @@ export function useGeneration(
         );
       });
       if (refus === null && typeChoisiId !== null) {
-        await simuler(typeChoisiId);
+        await simuler(typeChoisiId, documentParentId);
       }
     })();
-  }, [executer, hubspotDealId, lignesAEnregistrer, simuler, typeChoisiId]);
+  }, [
+    documentParentId,
+    executer,
+    hubspotDealId,
+    lignesAEnregistrer,
+    simuler,
+    typeChoisiId,
+  ]);
 
   const accepterRegeneration = useCallback((accepte: boolean) => {
     setOutrepasserConfirmation(accepte);
@@ -311,7 +344,8 @@ export function useGeneration(
   /**
    * GEN-03 — génère, et rend `true` si le document a été créé.
    *
-   * Le corps envoyé est **celui de l'aperçu** — son type, son intervenant : la génération porte
+   * Le corps envoyé est **celui de l'aperçu** — son type, son intervenant, son document d'origine
+   * (`documentParentId` ne change qu'avec le type, qui efface l'aperçu) : la génération porte
    * sur ce qui a été montré. `confirmation` ne part que si la régénération l'exige et que
    * l'utilisateur l'a explicitement acceptée (GEN-06).
    *
@@ -330,6 +364,7 @@ export function useGeneration(
           hubspotDealId,
           aGenerer.type_document_id,
           aGenerer.hubspot_contact_id,
+          documentParentId,
           confirmationDue && outrepasserConfirmation,
         ),
       );
@@ -337,7 +372,7 @@ export function useGeneration(
     if (refus !== null) {
       // L'aperçu est rafraîchi, puis le refus est remis au premier plan : la simulation, qui
       // efface l'erreur courante, ne doit pas emporter le message que l'utilisateur doit lire.
-      await simuler(aGenerer.type_document_id);
+      await simuler(aGenerer.type_document_id, documentParentId);
       setErreur(refus);
       return false;
     }
@@ -345,6 +380,7 @@ export function useGeneration(
   }, [
     apercu,
     confirmationDue,
+    documentParentId,
     executer,
     hubspotDealId,
     onContexte,

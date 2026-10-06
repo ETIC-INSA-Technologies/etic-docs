@@ -2,20 +2,27 @@ import { useState } from "react";
 import {
   useCreerTypeDocument,
   useModifierTypeDocument,
+  useRemplacerParents,
   useTemplatesDrive,
+  useTypesDocument,
 } from "../../hooks/useTypesDocument";
+import { refusChamp } from "../../lib/erreurs";
 import {
   FAMILLES_DOCUMENT,
   ROLES_DESTINATAIRE,
   libelleFamille,
   libelleRole,
 } from "../../lib/libelles";
-import { grouperTemplates } from "../../lib/typesDocument";
+import { estTypeAvenant, grouperTemplates } from "../../lib/typesDocument";
 import type { FamilleDocument, RoleDestinataire, TypeDocument } from "../../types/api";
 import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
 import { Field, Input, Select } from "../Field";
 import { Modal } from "../Modal";
+
+/** `details.raison` des conflits (409) qui tiennent aux liens d'avenant : le type reçoit déjà
+ *  des avenants, ou un lien retiré est employé par un document rattaché. */
+const RAISONS_LIENS = ["lien_type_deja_parent", "lien_utilise"] as const;
 
 /** Formulaire de type, partagé par la création et la modification. */
 interface SaisieType {
@@ -60,11 +67,24 @@ export function ModaleType({
 }) {
   const creation = useCreerTypeDocument();
   const modification = useModifierTypeDocument();
+  const liens = useRemplacerParents();
   const mutation = type === null ? creation : modification;
 
   const [saisie, setSaisie] = useState(() => saisieInitiale(type));
+  const [parents, setParents] = useState<number[]>(() => type?.types_parents_ids ?? []);
 
   const complet = saisie.libelle.trim() !== "" && (type !== null || saisie.code.trim() !== "");
+  const enCours = mutation.isPending || liens.isPending;
+  const refusLiens = refusChamp(liens.error, "type_parent_ids", RAISONS_LIENS);
+
+  /** Les liens ne partent que s'ils ont changé : renvoyer les mêmes ferait revérifier au
+   *  serveur des documents déjà rattachés, pour rien. */
+  function enregistrerLiens(id: number, initiaux: readonly number[]) {
+    const inchanges =
+      parents.length === initiaux.length && parents.every((parent) => initiaux.includes(parent));
+    if (inchanges) onFermer();
+    else liens.mutate({ id, typeParentIds: parents }, { onSuccess: onFermer });
+  }
 
   function enregistrer() {
     // Le template est facultatif : une chaîne vide vaut « aucun template », donc
@@ -99,7 +119,7 @@ export function ModaleType({
               : { template_drive_file_id: template }),
           },
         },
-        { onSuccess: onFermer },
+        { onSuccess: () => enregistrerLiens(type.id, type.types_parents_ids ?? []) },
       );
     }
   }
@@ -114,12 +134,8 @@ export function ModaleType({
           <Button variante="secondaire" onClick={onFermer}>
             Annuler
           </Button>
-          <Button
-            variante="primaire"
-            disabled={!complet || mutation.isPending}
-            onClick={enregistrer}
-          >
-            {mutation.isPending ? "Enregistrement…" : "Enregistrer"}
+          <Button variante="primaire" disabled={!complet || enCours} onClick={enregistrer}>
+            {enCours ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </>
       }
@@ -190,6 +206,18 @@ export function ModaleType({
             onChanger={(valeur) => setSaisie({ ...saisie, template_drive_file_id: valeur })}
           />
         </div>
+
+        {/* Les liens se règlent sur un type existant : leur route désigne le type. */}
+        {type !== null && (
+          <div className="sm:col-span-2">
+            <ChampParents
+              type={type}
+              valeur={parents}
+              onChanger={setParents}
+              refus={refusLiens}
+            />
+          </div>
+        )}
       </div>
 
       {mutation.error && (
@@ -197,7 +225,64 @@ export function ModaleType({
           <ErrorState erreur={mutation.error} compact />
         </div>
       )}
+      {liens.error && refusLiens === null && (
+        <div className="mt-3">
+          <ErrorState erreur={liens.error} compact />
+        </div>
+      )}
     </Modal>
+  );
+}
+
+/**
+ * Types que ce type complète : cochés, il devient un avenant, proposé sur leurs documents
+ * signés (§5.3). Un type qui est lui-même un avenant n'est pas proposé — un avenant complète
+ * le document d'origine —, sauf s'il est déjà coché, pour pouvoir le décocher. Les autres
+ * incompatibilités (famille, liens employés) sont tranchées par le serveur, dont le refus
+ * s'affiche sous le champ.
+ */
+function ChampParents({
+  type,
+  valeur,
+  onChanger,
+  refus,
+}: {
+  type: TypeDocument;
+  valeur: number[];
+  onChanger: (valeur: number[]) => void;
+  refus: string | null;
+}) {
+  const types = useTypesDocument();
+  const options = (types.data ?? []).filter(
+    (autre) => autre.id !== type.id && (!estTypeAvenant(autre) || valeur.includes(autre.id)),
+  );
+
+  function basculer(id: number) {
+    onChanger(valeur.includes(id) ? valeur.filter((parent) => parent !== id) : [...valeur, id]);
+  }
+
+  return (
+    <fieldset aria-describedby={refus ? `refus-parents-${type.id}` : undefined}>
+      <legend className="mb-1 block text-xs font-medium text-muted">Avenant de</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {options.map((option) => (
+          <label key={option.id} className="inline-flex items-center gap-1.5 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={valeur.includes(option.id)}
+              onChange={() => basculer(option.id)}
+            />
+            <span className="font-mono">{option.code}</span>
+            <span className="text-muted">{option.libelle}</span>
+          </label>
+        ))}
+      </div>
+      {refus && (
+        <p id={`refus-parents-${type.id}`} role="alert" className="mt-1 text-xs text-danger">
+          {refus}
+        </p>
+      )}
+    </fieldset>
   );
 }
 

@@ -248,6 +248,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
         "type.modification": "Modification du référentiel",
+        "type.suppression": "Suppression d'un type de document",
         "compte.liage": "Liage de compte",
         "parametre.modification": "Modification de paramètre",
         "etude.creation": "Création d'étude",

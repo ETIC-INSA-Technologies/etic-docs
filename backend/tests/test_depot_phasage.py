@@ -32,7 +32,6 @@ from tests.phasage_exemples import (
     PAUL,
     PDF_PHASAGE,
     REPARTITION_JEANNE_PAUL,
-    creer_type_phasage,
     extraction_complete,
     installateur_hubspot,
 )
@@ -40,12 +39,6 @@ from tests.phasage_exemples import (
 CHEMIN_LIEN = "/api/v1/carte/phasage/lien-depot"
 CHEMIN_DEPOT = "/api/v1/phasage/depot"
 CHEMIN_CARTE_PHASAGE = "/api/v1/carte/phasage"
-
-
-@pytest.fixture(autouse=True)
-def type_phasage(make_type_document):
-    """Le type PT du référentiel (§5.3)."""
-    return creer_type_phasage(make_type_document)
 
 
 @pytest.fixture(autouse=True)

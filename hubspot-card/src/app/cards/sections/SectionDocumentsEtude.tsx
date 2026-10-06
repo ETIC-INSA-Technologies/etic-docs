@@ -4,15 +4,17 @@
  *
  * Liste les documents commerciaux (PC), contractuels (NDA, CE, CC, BC, AV) **et les autres
  * fichiers** référencés dans ETIC Docs pour l'étude, avec type, statut et lien d'ouverture Drive.
+ * Un avenant (AV) s'y range sous son document d'origine, et ne se crée que depuis celui-ci, une
+ * fois signé (§15.14) : le menu « Créer un document » ne le propose pas.
  * Deux familles en sont exclues, chacune ayant sa section : la trésorerie (HUB-02) et les
  * documents intervenants, affichés sous leur intervenant (HUB-03, MET-16).
  *
  * Sous cette liste vit le **parcours du phasage technique** (HUB-07, §5.6) : dépôt du PDF sur
  * la page dédiée (AUTH-09), suivi de l'analyse (PHA-03), manques et écarts (PHA-02, PHA-04),
- * issues de l'attente (PHA-05), aperçu et confirmation (PHA-06). Il est ici parce que le
- * phasage est un document d'étude — c'est d'ailleurs sous le type PT que le PDF déposé apparaît
- * dans la liste ci-dessus. La barre latérale n'en garde que l'état et l'accès ; le détail
- * s'ouvre dans un panneau (`components/phasage/AccesPhasage.tsx`).
+ * issues de l'attente (PHA-05), aperçu et confirmation (PHA-06). Le phasage n'est pas un
+ * document d'étude (§15.11) — il n'apparaît pas dans la liste ci-dessus — mais il complète
+ * l'étude, d'où sa place ici. La barre latérale en garde l'état, le lien vers le PDF déposé et
+ * l'accès ; le détail s'ouvre dans un panneau (`components/phasage/AccesPhasage.tsx`).
  */
 
 import { LoadingButton } from '@hubspot/ui-extensions';
@@ -20,6 +22,7 @@ import { LoadingButton } from '@hubspot/ui-extensions';
 import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ListeDocuments } from '../components/ListeDocuments.tsx';
 import { ActionFrais } from '../components/frais/ActionFrais.tsx';
+import { useContexteAvenant } from '../components/generation/ActionAvenant.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
 import { AccesPhasage } from '../components/phasage/AccesPhasage.tsx';
 import {
@@ -86,6 +89,14 @@ export function SectionDocumentsEtude({
    * TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
    * (`signataire_decideur`, INT-06, après synchronisation MET-10).
    */
+  const avenant = useContexteAvenant(peutEcrire, {
+    hubspotDealId,
+    portalId,
+    nomsIntervenants,
+    onContexte,
+    onRafraichirContexte,
+  });
+
   const depotPhasage =
     phasage.affichable && peutEcrire && phasage.depotPossible ? (
       <LoadingButton
@@ -102,7 +113,7 @@ export function SectionDocumentsEtude({
   /*
    * HUB-08 — la section ne propose que les familles commerciale et contractuelle : les factures
    * viennent de Pennylane (§6.5), les documents intervenants s'affichent sous leur intervenant
-   * (HUB-09) et un fichier « autre » — dont le phasage PT — ne se génère pas.
+   * (HUB-09) et un fichier « autre » ne se génère pas.
    */
   const typesProposables = typesGenerables.filter((type) =>
     FAMILLES_DOCUMENT_ETUDE.includes(type.famille),
@@ -155,6 +166,7 @@ export function SectionDocumentsEtude({
         messageVide="Aucun document d’étude pour le moment."
         onExporterPdf={peutEcrire ? onExporterPdf : undefined}
         exportPdfEnCours={exportPdfEnCours}
+        avenant={avenant}
       />
       <AccesPhasage
         phasage={phasage}

@@ -143,6 +143,12 @@ def test_hub01_hub02_documents_repartis_par_famille(
         # de l'action « Exporter en PDF » — seul un document généré s'exporte.
         "lien_pdf",
         "origine",
+        # Avenants (§15.14), prêts à afficher : le document complété, le rang de l'avenant, les
+        # types que le document accepte à l'import et ceux qu'on peut y générer.
+        "document_parent_id",
+        "rang_avenant",
+        "types_avenant_acceptes",
+        "types_avenant_possibles",
     }
     assert ligne["nom_fichier"]
     assert ligne["statut"] == "brouillon"

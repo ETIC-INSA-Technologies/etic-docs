@@ -386,11 +386,29 @@ def _pourcentage(fraction: float | None) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
+class ContexteAvenant:
+    """Ce qu'un **avenant** lit de son document d'origine (§5.3, §15.14) : son rang et ce qui
+    désigne le document complété. Construit par la génération, depuis la base.
+
+    Pas de date de signature : un document n'en porte aucune en base (`DATABASE.md` §4.5) —
+    celle de l'étude (`dates.signature`, HubSpot) reste disponible.
+    """
+
+    #: Rang de l'avenant parmi ceux du même document d'origine : 1 pour AV1.
+    numero: int
+    code_origine: str
+    type_origine: str
+    fichier_origine: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Vue:
-    """Ce dans quoi un chemin est résolu : le contexte d'étude et, s'il y a lieu, l'intervenant."""
+    """Ce dans quoi un chemin est résolu : le contexte d'étude et, s'il y a lieu, l'intervenant
+    et le document d'origine d'un avenant."""
 
     contexte: ContexteEtude
     intervenant: ContexteIntervenant | None = None
+    avenant: ContexteAvenant | None = None
 
     @property
     def payload(self) -> Any:
@@ -595,6 +613,19 @@ def _intervenant(lecture: Callable[[ContexteIntervenant], Any]) -> Callable[[_Vu
     return extraire
 
 
+def _avenant(lecture: Callable[[ContexteAvenant], Any]) -> Callable[[_Vue], Any]:
+    def extraire(vue: _Vue) -> Any:
+        if vue.avenant is None:
+            return _Absence(
+                ORIGINE_DONNEE_CONFIGURATION,
+                "Cette balise ne peut être remplie que sur un avenant : corrigez sa source sur "
+                "ce type de document.",
+            )
+        return lecture(vue.avenant)
+
+    return extraire
+
+
 def _montant_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any]) -> _Champ:
     return _Champ(
         libelle=libelle_champ,
@@ -739,6 +770,25 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Intervenant — taux de rétribution",
         ORIGINE_DONNEE_RETRIBUTION,
         _intervenant(lambda personne: _pourcentage(personne.taux_retribution)),
+    ),
+    # Avenant (§15.14) : son rang et le document qu'il complète, lus en base à la génération.
+    "avenant.numero": _Champ(
+        "Avenant — numéro", ORIGINE_DONNEE_CONFIGURATION, _avenant(lambda av: av.numero)
+    ),
+    "avenant.code_origine": _Champ(
+        "Avenant — code du document complété",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.code_origine),
+    ),
+    "avenant.type_origine": _Champ(
+        "Avenant — type du document complété",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.type_origine),
+    ),
+    "avenant.fichier_origine": _Champ(
+        "Avenant — nom du document complété",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.fichier_origine),
     ),
     **_champs_contact(roles_hubspot.ROLE_CLIENT),
     **_champs_contact(roles_hubspot.ROLE_SIGNATAIRE),
@@ -1209,6 +1259,7 @@ def resoudre(
     balises: Iterable[DefinitionBalise],
     *,
     intervenant: ContexteIntervenant | None = None,
+    avenant: ContexteAvenant | None = None,
     cles_template: Sequence[str] | None = None,
 ) -> Resolution:
     """Résout toutes les balises d'un type de document (GEN-02).
@@ -1231,7 +1282,7 @@ def resoudre(
     Le résultat ne porte **aucune valeur de repli** : une balise est résolue ou manquante.
     C'est ce qui rend GEN-04 exécutable — `complete` est le feu vert de la génération.
     """
-    vue = _Vue(contexte=contexte, intervenant=intervenant)
+    vue = _Vue(contexte=contexte, intervenant=intervenant, avenant=avenant)
     valeurs: dict[str, str] = {}
     manquantes: list[DonneeManquante] = []
     definies: set[str] = set()

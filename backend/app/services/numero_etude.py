@@ -57,9 +57,7 @@ from app.core.errors import (
     CODE_STUDY_NUMBER_MISMATCH,
     AppError,
 )
-
-#: Nom interne de la propriété HubSpot qui porte le type de contrat (§5.1.1).
-PROPRIETE_TYPE_CONTRAT: Final[str] = "type_de_contrat"
+from app.integrations.hubspot import PROPRIETE_TYPE_CONTRAT, TypeContratPortail
 
 #: Forme **stricte** du nom d'un bon de commande : `NNNN - BC n`, éventuellement suivi de
 #: ` - <libellé>`. Les espaces de tête et de fin sont retirés avant comparaison, comme pour
@@ -166,26 +164,41 @@ def _erreur_type_contradictoire(dealname: object, type_contrat: str, raison: str
     )
 
 
-def lire_type_contrat(valeur: object) -> str:
-    """Valeur de `type_de_contrat` validée, ou `invalid_contract_type` (400).
+def _brut(valeur: object, portail: TypeContratPortail | None) -> str:
+    """Type de contrat tel que la transaction le porte : la valeur du portail quand le client
+    HubSpot n'a pas pu la traduire, la valeur reçue sinon."""
+    if portail is not None:
+        return portail.valeur or ""
+    return valeur.strip() if isinstance(valeur, str) else ""
 
-    La propriété est obligatoire dans HubSpot : son absence est une erreur explicite, jamais
-    un repli sur « CE » — un repli ferait d'une convention cadre une étude à part entière.
+
+def lire_type_contrat(valeur: object, *, portail: TypeContratPortail | None = None) -> str:
+    """Code du type de contrat (`CE`, `CC`, `BC`) validé, ou `invalid_contract_type` (400).
+
+    Le client HubSpot rend la propriété déjà traduite en code ; quand il n'a pas pu, `portail`
+    porte ce que le portail en dit (`hubspot.TypeContratPortail`), et le refus le cite tel quel :
+    nom de la propriété, valeur, valeurs attendues. La propriété est obligatoire dans HubSpot :
+    son absence est une erreur explicite, jamais un repli sur « CE » — un repli ferait d'une
+    convention cadre une étude à part entière.
     """
-    brut = valeur.strip() if isinstance(valeur, str) else ""
-    if brut in TYPES_CONTRAT:
+    brut = _brut(valeur, portail)
+    if portail is None and brut in TYPES_CONTRAT:
         return brut
+    nom = PROPRIETE_TYPE_CONTRAT if portail is None else portail.propriete
+    valeurs = {code: code for code in TYPES_CONTRAT} if portail is None else portail.valeurs
+    attendu = ", ".join(
+        f"« {valeurs[code]} » ({libelles.TYPES_CONTRAT[code].lower()})" for code in TYPES_CONTRAT
+    )
     raise AppError(
         CODE_INVALID_CONTRACT_TYPE,
-        "La propriété « Type de contrat » de la transaction HubSpot est "
+        f"La propriété « {nom} » (type de contrat) de la transaction HubSpot est "
         + ("vide" if not brut else f"inconnue (« {_citer(brut)} »)")
-        + " : elle doit valoir « Convention d'étude », « Convention cadre » ou « Bon de "
-        "commande ». Renseignez-la dans HubSpot, puis réessayez.",
+        + f" : elle doit valoir {attendu}. Renseignez-la dans HubSpot, puis réessayez.",
         400,
         details={
-            "propriete": PROPRIETE_TYPE_CONTRAT,
+            "propriete": nom,
             "valeur": _citer(brut) or None,
-            "attendu": list(TYPES_CONTRAT),
+            "attendu": [valeurs[code] for code in TYPES_CONTRAT],
         },
     )
 
@@ -196,18 +209,20 @@ def _titre(reste: str | None) -> str | None:
     return titre or None
 
 
-def deriver_identifiant(dealname: object, type_contrat: object) -> IdentifiantEtude:
+def deriver_identifiant(
+    dealname: object, type_contrat: object, *, portail: TypeContratPortail | None = None
+) -> IdentifiantEtude:
     """Dérive l'identifiant d'étude du nom et du type de contrat de la transaction (§5.1.1).
 
     **Fonction unique** d'attribution (MET-13) : la création, la resynchronisation et le
-    contrôle de cohérence passent tous par elle.
+    contrôle de cohérence passent tous par elle. `portail` : voir `lire_type_contrat`.
 
     Seule normalisation appliquée : les **espaces de tête et de fin sont retirés**. Ils sont
     invisibles à l'écran, non sémantiques, et introduits par simple copier-coller dans
     HubSpot. Rien d'autre n'est normalisé : ni les caractères Unicode ressemblant à des
     chiffres, ni un séparateur manquant, ni la casse.
     """
-    type_valide = lire_type_contrat(type_contrat)
+    type_valide = lire_type_contrat(type_contrat, portail=portail)
 
     if not isinstance(dealname, str):
         raise _erreur_nom_transaction(dealname, "le nom de la transaction est absent.")
@@ -270,15 +285,16 @@ def constater_ecarts(
     type_en_base: str,
     dealname: object,
     type_contrat: object,
+    portail: TypeContratPortail | None = None,
 ) -> list[Ecart]:
     """Écarts entre une étude existante et l'état actuel de sa transaction — **non levant**.
 
     Liste vide : l'étude et sa transaction concordent. Sinon, chaque écart porte l'erreur
     qu'une écriture doit lever. Rien n'est jamais renuméroté (MET-15) : cette fonction
-    constate, elle ne corrige pas.
+    constate, elle ne corrige pas. `portail` : voir `lire_type_contrat`.
     """
     try:
-        identifiant = deriver_identifiant(dealname, type_contrat)
+        identifiant = deriver_identifiant(dealname, type_contrat, portail=portail)
     except AppError as erreur:
         nature = (
             INCOHERENCE_NUMERO_DIVERGENT
@@ -293,7 +309,7 @@ def constater_ecarts(
                     "numero_en_base": numero_en_base,
                     "type_en_base": type_en_base,
                     "dealname": _citer(dealname),
-                    "type_hubspot": _citer(type_contrat) or None,
+                    "type_hubspot": _citer(_brut(type_contrat, portail)) or None,
                     "raison": erreur.code,
                 },
             )

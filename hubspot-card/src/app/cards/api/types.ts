@@ -184,7 +184,7 @@ export interface ContexteCarte {
    */
   documents: DocumentsCarte;
   /**
-   * Types de documents que la carte peut proposer de generer : **actifs et dotes d'un template**
+   * Types de documents que la carte peut proposer de generer : **non archives et dotes d'un template**
    * (GEN-03, HUB-08, HUB-09). Servis avec le contexte parce qu'un utilisateur `eticdocs.write`
    * n'a pas acces au referentiel des types (reserve a `eticdocs.manage`, ADM-03) — et pour que le
    * menu s'ouvre sans second aller-retour relaye par HubSpot. Vide sans etude.
@@ -220,6 +220,35 @@ export interface DocumentCarte {
   lien_pdf: string | null;
   /** `genere` : ETIC Docs a produit le fichier, il peut donc etre exporte en PDF (HUB-10). */
   origine: OrigineDocument;
+  /**
+   * Document d'origine que ce document complete s'il est un avenant (§5.3, §15.14) ; `null`
+   * sinon. Le parent est un document de la meme etude.
+   */
+  document_parent_id: number | null;
+  /**
+   * Rang de l'avenant parmi ceux de son document d'origine (1 pour AV1, 2 pour AV2), celui de son
+   * nom de fichier ; `null` hors avenant, ou pour un avenant sans document d'origine.
+   */
+  rang_avenant: number | null;
+  /**
+   * Types d'avenant que ce document peut recevoir par import (signe, pas un avenant, type lie non
+   * archive). Servi avec le schema commun a l'admin ; la carte n'importe pas.
+   */
+  types_avenant_acceptes: TypeAvenant[];
+  /**
+   * Types d'avenant generables sur ce document — « + → Faire un avenant » : vide s'il n'est pas
+   * signe, s'il est lui-meme un avenant, ou si aucun type d'avenant ne complete son type. La
+   * generation se demande avec `type_document_id` = `id` et `document_parent_id` = ce document.
+   */
+  types_avenant_possibles: TypeAvenant[];
+}
+
+/** Un type d'avenant qu'un document signe peut recevoir (`TypeAvenantOut`, §15.14). */
+export interface TypeAvenant {
+  id: number;
+  /** Code du type : `AV`, `ARM`… */
+  code: string;
+  libelle: string;
 }
 
 /**
@@ -267,7 +296,7 @@ export const FAMILLE_INTERVENANT = 'intervenant';
 
 /**
  * Familles proposees par « Documents d'etude » (HUB-08) : une **liste blanche**. Les familles
- * `tresorerie` (factures Pennylane, §6.5) et `autre` (fichiers importes, dont le phasage PT) n'y
+ * `tresorerie` (factures Pennylane, §6.5) et `autre` (fichiers importes) n'y
  * figurent pas — un type de ces familles ne se genere depuis aucune section, meme s'il porte un
  * template.
  */
@@ -277,7 +306,7 @@ export const FAMILLES_DOCUMENT_ETUDE: readonly string[] = [
 ];
 
 /**
- * Un type de document generable (`TypeGenerableOut`, GEN-03) : actif et dote d'un template. Servi
+ * Un type de document generable (`TypeGenerableOut`, GEN-03) : non archive et dote d'un template. Servi
  * avec le contexte de la carte ; sa `famille` dit quelle section le propose.
  */
 export interface TypeGenerable {
@@ -335,10 +364,10 @@ export interface Regeneration {
   /** Vrai pour un document `envoye` ou `signe` : la generation exige `confirmation`. */
   confirmation_requise: boolean;
   /**
-   * Code du type d'avenant suggere — `AV` pour une CE ou un BC, `ARM` pour un RM (GEN-06).
-   * `null` quand aucun avenant ne correspond au type regenere.
+   * Type d'avenant suggere (GEN-06) : le premier des `types_avenant_possibles` du document — `AV`
+   * pour une CE, `ARM` pour un RM. `null` si le document n'est pas signe ou n'en recoit aucun.
    */
-  avenant_code: string | null;
+  avenant: TypeAvenant | null;
   /** Phrase deja redigee : ce qui va arriver, et la suggestion d'avenant s'il y en a une. */
   message: string;
 }
@@ -646,6 +675,11 @@ export interface AnalysePhasage {
   etat_libelle: string;
   /** Nom du PDF analysé, tel qu'il a été déposé. */
   fichier: string;
+  /**
+   * Lien d'ouverture Drive du PDF (INT-04). Le phasage n'est pas un document d'étude : c'est le
+   * seul accès au fichier depuis la carte. `null` si le fichier n'est plus connu.
+   */
+  lien_drive: string | null;
   manques: ManquePhasage[];
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
   ecarts: EcartPhasage[];

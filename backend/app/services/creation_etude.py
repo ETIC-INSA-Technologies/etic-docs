@@ -97,9 +97,14 @@ def _convention_introuvable(identifiant: IdentifiantEtude, raison: str, **detail
 
 
 def _journaliser_refus(
-    principal: Principal, hubspot_deal_id: str, erreur: AppError, proprietes: dict[str, Any]
+    principal: Principal, hubspot_deal_id: str, erreur: AppError, objet: dict[str, Any]
 ) -> None:
-    """MET-14 : un refus de création est tracé — hors du journal d'audit, par décision §15.6."""
+    """MET-14 : un refus de création est tracé — hors du journal d'audit, par décision §15.6.
+
+    Un type de contrat que le client HubSpot n'a pas traduit est tracé tel que sur le portail.
+    """
+    proprietes = etudes.proprietes_transaction(objet)
+    portail = etudes.type_contrat_portail(objet)
     logger.warning(
         "création d'étude refusée",
         extra={
@@ -107,7 +112,9 @@ def _journaliser_refus(
             "hubspot_deal_id": hubspot_deal_id,
             "code": erreur.code,
             "dealname": str(proprietes.get("dealname") or "")[:120],
-            "type_contrat": proprietes.get(PROPRIETE_TYPE_CONTRAT),
+            "type_contrat": proprietes.get(PROPRIETE_TYPE_CONTRAT)
+            if portail is None
+            else portail.valeur,
         },
     )
 
@@ -295,7 +302,7 @@ async def creer(
     try:
         identifiant = etudes.identifiant_transaction(objet)
     except AppError as erreur:
-        _journaliser_refus(principal, hubspot_deal_id, erreur, etudes.proprietes_transaction(objet))
+        _journaliser_refus(principal, hubspot_deal_id, erreur, objet)
         raise
 
     doublon = await run_in_threadpool(
@@ -318,7 +325,7 @@ async def creer(
                 "etude_id": doublon.etude_id,
             },
         )
-        _journaliser_refus(principal, hubspot_deal_id, erreur, etudes.proprietes_transaction(objet))
+        _journaliser_refus(principal, hubspot_deal_id, erreur, objet)
         raise erreur
     convention = (
         await convention_cadre(

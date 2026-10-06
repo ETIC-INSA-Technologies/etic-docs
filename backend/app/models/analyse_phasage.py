@@ -12,7 +12,6 @@ from app.core.constants import ETATS_ANALYSE, ETATS_ANALYSE_OUVERTS
 from app.models.base import Base, JSONBType, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
-    from app.models.document import Document
     from app.models.etude import Etude
 
 #: Nom de l'index unique partiel qui tient « une seule analyse ouverte par étude » (PHA-03).
@@ -42,8 +41,9 @@ class AnalysePhasage(TimestampMixin, Base):
     pour la traçabilité (§9.4, PHA-07).
 
     **Ce qui n'est pas ici : le PDF.** Le fichier vit sur le Drive (INT-04) et n'est désigné
-    que par son `document_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
-    garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
+    que par son `drive_file_id`. « Compléter » (PHA-05) le relit à ce moment-là plutôt que de
+    garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu. Ce
+    n'est pas un document d'étude (§15.11) : il n'a pas de ligne dans `documents`.
 
     **Ce qui n'est pas ici non plus : un nom de personne** (NFR-05). Le résultat d'extraction
     ne nomme personne (amendement du 2026-10-05), et le complément tiré de la transaction
@@ -74,14 +74,10 @@ class AnalysePhasage(TimestampMixin, Base):
         index=True,
     )
 
-    #: Document de type PT déposé sur le Drive (PHA-01) — la source analysée. `NULL` seulement
-    #: si ce document a été supprimé du référentiel : l'analyse reste alors lisible, mais son
-    #: résultat ne se recalcule plus.
-    document_id: Mapped[int | None] = mapped_column(
-        sa.BigInteger().with_variant(sa.Integer, "sqlite"),
-        sa.ForeignKey("documents.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    #: PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée. `NULL`
+    #: seulement pour une analyse antérieure à `0021` dont le document avait disparu :
+    #: l'analyse reste alors lisible, mais son résultat ne se recalcule plus.
+    drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
     #: État courant (PHA-03) — voir `core/constants.ETATS_ANALYSE`.
     etat: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -122,8 +118,8 @@ class AnalysePhasage(TimestampMixin, Base):
     erreur: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, nullable=True)
 
     #: Nom du fichier analysé, tel qu'il a été déposé — recopié dans le bloc Phasage du JSON
-    #: d'étude à l'application (§5.4.1). Gardé ici pour que l'aperçu dise ce qu'il analyse même
-    #: si le document est supprimé.
+    #: d'étude à l'application (§5.4.1), et texte du lien vers le PDF dans l'admin et la carte.
+    #: Gardé ici : le Drive n'est jamais lu pour afficher une analyse (NFR-10).
     nom_fichier: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
     #: Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05).
@@ -141,7 +137,6 @@ class AnalysePhasage(TimestampMixin, Base):
     applique_le: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
     etude: Mapped[Etude] = relationship("Etude")
-    document: Mapped[Document | None] = relationship("Document")
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         return f"<AnalysePhasage id={self.id!r} etude_id={self.etude_id!r} etat={self.etat!r}>"

@@ -78,6 +78,7 @@ from app.schemas.phasage import LienDepotOut
 from app.services import (
     alignement_hubspot,
     analyse_phasage,
+    avenants,
     creation_etude,
     documents,
     etat_phasage,
@@ -231,6 +232,7 @@ def _document_out(document: Document) -> DocumentCarteOut:
         lien_drive=documents.lien_drive(document.drive_file_id),
         lien_pdf=documents.lien_pdf(document),
         origine=document.origine,  # type: ignore[arg-type]
+        **avenants.champs_sortie(document),
     )
 
 
@@ -699,6 +701,7 @@ async def generation_simulation(
         etude_id=etude.id,
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
+        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -718,6 +721,10 @@ async def generation_document(
     `hubspot_contact_id` désigne l'intervenant pour un document de la famille `intervenant`
     (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
 
+    « + → Faire un avenant » (§15.14) : `document_parent_id` désigne le document signé de cette
+    étude que l'avenant complète, `type_document_id` l'un de ses `types_avenant_possibles`. Un
+    document d'une autre étude reçoit `404`, comme un identifiant inconnu.
+
     Rend le **contexte complet**, comme les autres écritures de ce routeur : la nouvelle entrée
     apparaît dans sa section — ou sous son intervenant — sans second aller-retour.
 
@@ -734,6 +741,7 @@ async def generation_document(
             type_document_id=donnees.type_document_id,
             hubspot_contact_id=donnees.hubspot_contact_id,
             confirmation=donnees.confirmation,
+            document_parent_id=donnees.document_parent_id,
             principal=principal,
             request=request,
         )

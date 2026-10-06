@@ -37,13 +37,6 @@ REPARTITION_JEANNE_PAUL = [
 ]
 
 
-def creer_type_phasage(make_type_document: Callable[..., Any]) -> Any:
-    """Le type PT du référentiel (§5.3), posé par le seed en production."""
-    return make_type_document(
-        code="PT", libelle="Phasage technique", famille="autre", role_destinataire="intervenant"
-    )
-
-
 def installateur_hubspot(
     transaction_hubspot: Callable[..., Any],
     contacts_hubspot: Callable[..., Any],

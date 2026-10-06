@@ -61,7 +61,8 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
             }
         },
     ),
-    ("PATCH", "/api/v1/types-document/1", {"json": {"actif": False}}),
+    ("PATCH", "/api/v1/types-document/1", {"json": {"archive": True}}),
+    ("DELETE", "/api/v1/types-document/1", {}),
     ("PUT", "/api/v1/types-document/1/balises", {"json": {"balises": []}}),
     ("PUT", "/api/v1/parametres/essai.reglage", {"json": {"valeur": 0.05}}),
     ("GET", "/api/v1/audit", {}),

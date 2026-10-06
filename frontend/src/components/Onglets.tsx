@@ -3,7 +3,8 @@ import type { KeyboardEvent, ReactNode } from "react";
 
 export interface Onglet {
   libelle: string;
-  contenu: ReactNode;
+  /** Une fonction reçoit `actif` : un panneau masqué peut ainsi différer ses lectures. */
+  contenu: ReactNode | ((actif: boolean) => ReactNode);
 }
 
 /**
@@ -65,7 +66,9 @@ export function Onglets({ onglets, libelle }: { onglets: Onglet[]; libelle: stri
           aria-labelledby={idOnglet(index)}
           hidden={index !== actif}
         >
-          {onglet.contenu}
+          {typeof onglet.contenu === "function"
+            ? onglet.contenu(index === actif)
+            : onglet.contenu}
         </div>
       ))}
     </>

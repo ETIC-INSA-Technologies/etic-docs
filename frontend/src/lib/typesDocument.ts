@@ -20,15 +20,20 @@ export function estTypeIntervenant(type: TypeDocument | null | undefined): boole
   return type?.famille === FAMILLE_INTERVENANT;
 }
 
+/** Vrai si ce type complète d'autres types : un avenant, qui se rattache toujours à un
+ *  document signé de l'un d'eux (§5.3). C'est le lien qui le dit, pas la famille. */
+export function estTypeAvenant(type: TypeDocument | null | undefined): boolean {
+  return (type?.types_parents_ids ?? []).length > 0;
+}
+
 /**
- * Types que la génération peut produire : **actifs** et dotés d'un **template** (GEN-03).
- *
- * Un type sans template n'a rien à copier sur le Drive et le serveur refuse la génération
- * en 409 : le proposer serait une invitation à se tromper. Les types de trésorerie sont
- * concernés au premier chef — les factures sont produites par Pennylane, hors ETIC Docs.
+ * Types que la génération peut produire depuis le choix général : ceux que le serveur dit
+ * **générables** (non archivés, dotés d'un template, pas des factures — GEN-03), et qui ne
+ * sont **pas des avenants** : un avenant ne se génère que depuis son document d'origine
+ * (« + » sur le document).
  */
 export function typesGenerables(types: readonly TypeDocument[] | undefined): TypeDocument[] {
-  return (types ?? []).filter((type) => type.actif && type.template_drive_file_id !== null);
+  return (types ?? []).filter((type) => type.generable && !estTypeAvenant(type));
 }
 
 /* -- Template Drive d'un type (ADM-03, §8.3) ------------------------------ */

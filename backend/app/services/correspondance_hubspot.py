@@ -1,0 +1,537 @@
+"""Correspondance HubSpot — noms propres au portail d'une Junior-Entreprise (ADM-04).
+
+ETIC Docs lit dans HubSpot des propriétés **personnalisées** (`type_de_contrat`,
+`total_signe_sans_frais`, `civilite`…), compare des **valeurs** de la propriété type de contrat
+et des **libellés d'association** : autant de noms que le portail d'ETIC a choisis, et qu'un
+autre portail peut avoir choisis autrement (décision §15.12 du cahier). Ce module les rend
+paramétrables, sans rien changer au reste du code :
+
+- **stockage** dans `parametres`, une clé par nom (`hubspot.propriete_transaction.<nom>`,
+  `hubspot.propriete_contact.<nom>`, `hubspot.type_contrat.<code>`, `hubspot.association.<rôle>`)
+  — aucune migration. Une clé absente vaut le nom du portail d'ETIC : sans réglage, rien ne
+  change. Les **codes internes** `CE`, `CC`, `BC` et les **rôles métier** ne changent pas ;
+  seuls les noms du portail qui les désignent se règlent ;
+- **traduction à la frontière**, entièrement : le client HubSpot demande les noms réglés et rend
+  tout sous sa forme canonique — propriétés sous leur nom, type de contrat en code, libellés
+  d'association sous leur libellé d'ETIC (`integrations/hubspot.py::CorrespondanceHubSpot`).
+  `numero_etude` et `roles_hubspot` gardent leurs tables fixes ;
+- **clés réservées** : le préfixe `hubspot.` appartient à ce module (`parametres.reserver_prefixe`)
+  — la page générique des paramètres ne les liste ni ne les écrit ;
+- **validation** à l'écriture (forme d'un nom interne, noms deux à deux distincts par
+  catégorie, propriétés standard exclues — ce qui rend la traduction inverse non ambiguë), puis
+  **vérification sur le portail** des seuls noms modifiés : propriété, option de la liste type
+  de contrat, libellé d'association. Un nom inconnu du portail est refusé (`422` sur son
+  champ) ; un accès refusé (`403`, scope manquant) n'empêche pas l'enregistrement et
+  l'annonce en avertissement.
+
+**Pourquoi un état du processus.** Le client HubSpot est construit sans session, souvent sur
+la boucle d'événements où aucun accès base n'a lieu (`ARCHITECTURE.md` §3.5), et par des
+modules qui n'ont pas à connaître ce réglage. La correspondance est donc relue en base **au
+démarrage** (`charger_au_demarrage`) et **remplacée après le commit** de chaque écriture
+(`after_commit`, comme le cache des réglages d'ETIC Members) — jamais avant : une écriture
+annulée ne doit rien mettre en vigueur. Un seul worker uvicorn (`ARCHITECTURE.md` §12) : il
+n'existe pas d'autre processus à prévenir. La base reste la vérité : rien n'est perdu au
+redémarrage.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
+
+from app.auth.deps import Principal
+from app.core import libelles
+from app.core.constants import TYPES_CONTRAT
+from app.core.db import SessionLocal
+from app.core.errors import AppError, ErreurChamp, champs_refuses
+from app.integrations.base import IntegrationError
+from app.integrations.hubspot import (
+    PROPRIETE_TYPE_CONTRAT,
+    PROPRIETES_CONTACT,
+    PROPRIETES_CONTACT_PARAMETRABLES,
+    PROPRIETES_TRANSACTION,
+    PROPRIETES_TRANSACTION_PARAMETRABLES,
+    CorrespondanceHubSpot,
+    HubSpotClient,
+    installer_correspondance,
+)
+from app.models import Parametre
+from app.services import parametres, roles_hubspot
+
+logger = logging.getLogger(__name__)
+
+CATEGORIE_PROPRIETE_TRANSACTION: Final[str] = "propriete_transaction"
+CATEGORIE_PROPRIETE_CONTACT: Final[str] = "propriete_contact"
+CATEGORIE_TYPE_CONTRAT: Final[str] = "type_contrat"
+CATEGORIE_ASSOCIATION: Final[str] = "association"
+
+#: Préfixe des clés de paramètre de la correspondance, réservé à ce module : leur écriture est
+#: vérifiée sur le portail et mise en vigueur dans le processus, ce qu'une écriture par les
+#: routes génériques contournerait.
+_PREFIXE: Final[str] = "hubspot."
+parametres.reserver_prefixe(
+    _PREFIXE, message="Ce réglage se modifie dans la page Correspondance HubSpot."
+)
+
+#: Libellés des propriétés personnalisées, tels que la page les affiche.
+_LIBELLES_PROPRIETES: Final[Mapping[str, str]] = {
+    PROPRIETE_TYPE_CONTRAT: "Type de contrat",
+    "total_signe_sans_frais": "Total signé sans frais",
+    "frais_de_gestion": "Frais de gestion",
+    "eco_participation": "Éco-participation",
+    "nombre_de_jeh": "Nombre de JEH",
+    "date_signature": "Date de signature",
+    "date_de_fin": "Date de fin d'étude",
+    "civilite": "Civilité",
+    "adresse": "Adresse",
+    "code_postal": "Code postal",
+    "date_of_birth": "Date de naissance",
+    "nationalite": "Nationalité",
+    "n__de_securite_social": "Numéro de sécurité sociale",
+}
+
+#: Objet HubSpot de chaque catégorie de propriété, pour l'API properties.
+_OBJET_HUBSPOT: Final[Mapping[str, str]] = {
+    CATEGORIE_PROPRIETE_TRANSACTION: "deals",
+    CATEGORIE_PROPRIETE_CONTACT: "contacts",
+}
+
+#: Propriétés **standard** lues sous leur propre nom (plus celles que HubSpot rend toujours) :
+#: un nom réglé qui en reprendrait une rendrait la traduction inverse ambiguë.
+_NOMS_STANDARD: Final[Mapping[str, frozenset[str]]] = {
+    CATEGORIE_PROPRIETE_TRANSACTION: frozenset(PROPRIETES_TRANSACTION)
+    - frozenset(PROPRIETES_TRANSACTION_PARAMETRABLES),
+    CATEGORIE_PROPRIETE_CONTACT: frozenset(PROPRIETES_CONTACT) | {"createdate", "lastmodifieddate"},
+}
+
+#: Forme d'un nom interne de propriété HubSpot : minuscules, chiffres et « _ », lettre en tête.
+_MOTIF_NOM_PROPRIETE: Final[re.Pattern[str]] = re.compile(r"\A[a-z][a-z0-9_]{0,99}\Z")
+#: Longueur maximale d'une valeur d'option ou d'un libellé d'association.
+_LONGUEUR_MAX_LIBELLE: Final[int] = 100
+
+_TYPE_VALEUR_NON_ADMISE: Final[str] = "valeur_non_admise"
+_TYPE_INCONNU_DU_PORTAIL: Final[str] = "inconnu_du_portail"
+
+
+@dataclass(frozen=True, slots=True)
+class Entree:
+    """Un nom réglable : sa clé de paramètre, ce qu'il désigne et sa valeur par défaut."""
+
+    cle: str
+    categorie: str
+    libelle: str
+    #: Nom sur le portail d'ETIC — la valeur sans réglage, et le nom **canonique** que le client
+    #: HubSpot rend : nom de propriété, code du type de contrat, libellé d'association.
+    defaut: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntreeLue:
+    """Une entrée et sa valeur en vigueur (`valeur`, le défaut si rien n'est réglé)."""
+
+    cle: str
+    categorie: str
+    libelle: str
+    defaut: str
+    valeur: str
+
+
+@dataclass(frozen=True, slots=True)
+class Correspondance:
+    """Lecture de la page : les entrées, et ce que l'enregistrement n'a pas pu vérifier."""
+
+    entrees: list[EntreeLue]
+    avertissements: list[str]
+
+
+def _entrees() -> tuple[Entree, ...]:
+    proprietes = [
+        Entree(f"{_PREFIXE}{categorie}.{nom}", categorie, _LIBELLES_PROPRIETES[nom], nom)
+        for categorie, noms in (
+            (CATEGORIE_PROPRIETE_TRANSACTION, PROPRIETES_TRANSACTION_PARAMETRABLES),
+            (CATEGORIE_PROPRIETE_CONTACT, PROPRIETES_CONTACT_PARAMETRABLES),
+        )
+        for nom in noms
+    ]
+    # Clé en minuscules (`hubspot.type_contrat.ce`) : la forme des clés de paramètre l'impose.
+    types = [
+        Entree(
+            f"{_PREFIXE}{CATEGORIE_TYPE_CONTRAT}.{code.lower()}",
+            CATEGORIE_TYPE_CONTRAT,
+            libelles.TYPES_CONTRAT[code],
+            code,
+        )
+        for code in TYPES_CONTRAT
+    ]
+    associations = [
+        Entree(
+            f"{_PREFIXE}{CATEGORIE_ASSOCIATION}.{role}",
+            CATEGORIE_ASSOCIATION,
+            libelles.ROLES_METIER[role],
+            roles_hubspot.nom_interne_par_defaut(role),
+        )
+        for role in roles_hubspot.roles_metier()
+    ]
+    return (*proprietes, *types, *associations)
+
+
+#: Toutes les entrées, dans l'ordre de la page.
+ENTREES: Final[tuple[Entree, ...]] = _entrees()
+_PAR_CLE: Final[Mapping[str, Entree]] = {entree.cle: entree for entree in ENTREES}
+
+
+# --- Validation -------------------------------------------------------------------------
+
+
+def _forme_refusee(entree: Entree, valeur: Any) -> str | None:
+    """Motif du refus de la **forme** d'une valeur, ou `None` si elle est admise."""
+    if entree.categorie in _OBJET_HUBSPOT:
+        if not isinstance(valeur, str) or not _MOTIF_NOM_PROPRIETE.match(valeur):
+            return (
+                "Un nom interne de propriété HubSpot s'écrit en minuscules, chiffres et « _ », "
+                "et commence par une lettre."
+            )
+        if valeur in _NOMS_STANDARD[entree.categorie]:
+            return f"« {valeur} » est une propriété standard de HubSpot, déjà lue sous ce nom."
+        return None
+    if (
+        not isinstance(valeur, str)
+        or not valeur
+        or valeur != valeur.strip()
+        or len(valeur) > _LONGUEUR_MAX_LIBELLE
+        or not valeur.isprintable()
+    ):
+        return (
+            f"La valeur se saisit telle qu'elle figure dans HubSpot : "
+            f"de 1 à {_LONGUEUR_MAX_LIBELLE} caractères, sans espace en tête ni en fin."
+        )
+    return None
+
+
+def _valeurs_enregistrees(db: Session) -> dict[str, Any]:
+    """Valeurs brutes des clés `hubspot.*` présentes en base."""
+    lignes = db.execute(
+        select(Parametre.cle, Parametre.valeur).where(Parametre.cle.like(f"{_PREFIXE}%"))
+    ).all()
+    return dict(lignes)
+
+
+def _en_vigueur(enregistrees: Mapping[str, Any]) -> dict[str, str]:
+    """Valeur en vigueur de chaque entrée : la valeur enregistrée si elle est admise, sinon le
+    défaut. Une valeur non admise n'a pu être écrite que hors de l'API : ignorée et journalisée,
+    comme un pourcentage par défaut illisible (`parametres._pourcentage_defaut`). Une catégorie
+    dont deux noms coïncident retombe entièrement sur ses défauts : la traduire serait deviner.
+    """
+    valeurs: dict[str, str] = {}
+    for entree in ENTREES:
+        brute = enregistrees.get(entree.cle)
+        if brute is not None and _forme_refusee(entree, brute) is None:
+            valeurs[entree.cle] = brute
+        else:
+            if brute is not None:
+                logger.warning("correspondance HubSpot non admise", extra={"cle": entree.cle})
+            valeurs[entree.cle] = entree.defaut
+    for categorie in {entree.categorie for entree in ENTREES}:
+        cles = [entree.cle for entree in ENTREES if entree.categorie == categorie]
+        if len({valeurs[cle] for cle in cles}) != len(cles):
+            logger.warning(
+                "correspondance HubSpot ambiguë, repli sur les défauts",
+                extra={"categorie": categorie},
+            )
+            valeurs.update({cle: _PAR_CLE[cle].defaut for cle in cles})
+    return valeurs
+
+
+def _correspondance(valeurs: Mapping[str, str]) -> CorrespondanceHubSpot:
+    """La correspondance du client HubSpot : les seules entrées qui diffèrent du défaut."""
+    surcharges: dict[str, dict[str, str]] = {}
+    for entree in ENTREES:
+        valeur = valeurs[entree.cle]
+        if valeur != entree.defaut:
+            surcharges.setdefault(entree.categorie, {})[entree.defaut] = valeur
+    return CorrespondanceHubSpot(
+        proprietes_transaction=surcharges.get(CATEGORIE_PROPRIETE_TRANSACTION, {}),
+        proprietes_contact=surcharges.get(CATEGORIE_PROPRIETE_CONTACT, {}),
+        valeurs_type_contrat=surcharges.get(CATEGORIE_TYPE_CONTRAT, {}),
+        libelles_association=surcharges.get(CATEGORIE_ASSOCIATION, {}),
+    )
+
+
+def _erreur(cle: str, message: str, type_: str) -> ErreurChamp:
+    """Une erreur sur le champ `valeurs.<clé>` du corps."""
+    return ErreurChamp(("valeurs", cle), message, type_)
+
+
+def _refus(erreurs: list[ErreurChamp]) -> AppError:
+    """`422` portant **toutes** les erreurs, une par champ : la page les place chacune."""
+    return champs_refuses(
+        "La correspondance n'a pas été enregistrée : corrigez les champs signalés.", erreurs
+    )
+
+
+def _doublons(proposees: Mapping[str, str], soumises: set[str]) -> list[ErreurChamp]:
+    """Deux entrées d'une catégorie ne peuvent désigner le même nom sur le portail."""
+    erreurs: list[ErreurChamp] = []
+    for entree in ENTREES:
+        autres = [
+            autre
+            for autre in ENTREES
+            if autre.categorie == entree.categorie
+            and autre.cle != entree.cle
+            and proposees[autre.cle] == proposees[entree.cle]
+        ]
+        if autres and entree.cle in soumises:
+            erreurs.append(
+                _erreur(
+                    entree.cle,
+                    f"« {proposees[entree.cle]} » désigne déjà « {autres[0].libelle} ».",
+                    _TYPE_VALEUR_NON_ADMISE,
+                )
+            )
+    return erreurs
+
+
+@dataclass(frozen=True, slots=True)
+class _Preparation:
+    actuelles: dict[str, str]
+    proposees: dict[str, str]
+
+    @property
+    def modifiees(self) -> dict[str, str]:
+        return {
+            cle: valeur for cle, valeur in self.proposees.items() if valeur != self.actuelles[cle]
+        }
+
+
+def _preparer(db: Session, valeurs: Mapping[str, Any]) -> _Preparation:
+    """Valeurs en vigueur et valeurs proposées — `422` sur chaque champ refusé, sans rien écrire."""
+    actuelles = _en_vigueur(_valeurs_enregistrees(db))
+    proposees = dict(actuelles)
+    erreurs: list[ErreurChamp] = []
+    for cle, valeur in valeurs.items():
+        entree = _PAR_CLE.get(cle)
+        if entree is None:
+            erreurs.append(_erreur(cle, "Réglage inconnu.", _TYPE_VALEUR_NON_ADMISE))
+            continue
+        motif = _forme_refusee(entree, valeur)
+        if motif is not None:
+            erreurs.append(_erreur(cle, motif, _TYPE_VALEUR_NON_ADMISE))
+            continue
+        proposees[cle] = valeur
+    if not erreurs:
+        erreurs = _doublons(proposees, set(valeurs))
+    if erreurs:
+        raise _refus(erreurs)
+    return _Preparation(actuelles=actuelles, proposees=proposees)
+
+
+# --- Vérification sur le portail -----------------------------------------------------------
+
+
+_AVERTISSEMENT_PROPRIETES: Final[str] = (
+    "Les propriétés n'ont pas pu être vérifiées : l'app privée HubSpot n'a pas accès à leurs "
+    "définitions. Le réglage est enregistré tel quel."
+)
+_AVERTISSEMENT_LIBELLES: Final[str] = (
+    "Les libellés d'association n'ont pas pu être vérifiés : l'app privée HubSpot n'a pas accès "
+    "à leur liste. Le réglage est enregistré tel quel."
+)
+
+
+def _acces_refuse(erreur: IntegrationError) -> bool:
+    """`403` : scope manquant à l'app privée — la vérification est impossible, pas fausse."""
+    return erreur.status == 403
+
+
+#: Clé de la propriété type de contrat, et clés de ses valeurs : modifier l'une, c'est revérifier
+#: les valeurs contre les options de la propriété.
+_CLE_PROPRIETE_TYPE: Final[str] = (
+    f"{_PREFIXE}{CATEGORIE_PROPRIETE_TRANSACTION}.{PROPRIETE_TYPE_CONTRAT}"
+)
+_CLES_TYPES: Final[tuple[str, ...]] = tuple(
+    entree.cle for entree in ENTREES if entree.categorie == CATEGORIE_TYPE_CONTRAT
+)
+
+
+async def _lectures_portail(client: HubSpotClient, modifiees: Mapping[str, str]) -> dict[str, Any]:
+    """Ce que la vérification doit lire du portail, lu **en parallèle** : les propriétés de
+    chaque objet concerné (`deals`, `contacts`), options comprises, et les libellés
+    d'association. Une lecture par nature, quel que soit le nombre de noms modifiés.
+
+    Rend, par catégorie lue, son résultat ou l'`IntegrationError` qu'elle a levée.
+    """
+    categories = {_PAR_CLE[cle].categorie for cle in modifiees}
+    if any(cle in modifiees for cle in (_CLE_PROPRIETE_TYPE, *_CLES_TYPES)):
+        categories.add(CATEGORIE_PROPRIETE_TRANSACTION)
+    lectures = {
+        categorie: client.definitions_proprietes(objet)
+        for categorie, objet in _OBJET_HUBSPOT.items()
+        if categorie in categories
+    }
+    if CATEGORIE_ASSOCIATION in categories:
+        lectures[CATEGORIE_ASSOCIATION] = client.libelles_association_contacts()
+    resultats = await asyncio.gather(*lectures.values(), return_exceptions=True)
+    for resultat in resultats:
+        if isinstance(resultat, BaseException) and not (
+            isinstance(resultat, IntegrationError) and _acces_refuse(resultat)
+        ):
+            raise resultat
+    return dict(zip(lectures, resultats, strict=True))
+
+
+async def _verifier(
+    client: HubSpotClient, preparation: _Preparation
+) -> tuple[list[ErreurChamp], list[str]]:
+    """Vérifie sur le portail les seuls noms modifiés : erreurs par champ, avertissements.
+
+    Une propriété inconnue du portail est refusée sur son champ ; un accès refusé (`403`)
+    devient un avertissement, une fois par nature de lecture. Toute autre panne (HubSpot
+    injoignable) remonte : réessayer vaut mieux qu'enregistrer sans vérifier.
+    """
+    modifiees = preparation.modifiees
+    proposees = preparation.proposees
+    lu = await _lectures_portail(client, modifiees)
+    erreurs: list[ErreurChamp] = []
+    avertissements: list[str] = []
+    if any(isinstance(lu.get(categorie), IntegrationError) for categorie in _OBJET_HUBSPOT):
+        avertissements.append(_AVERTISSEMENT_PROPRIETES)
+    if isinstance(lu.get(CATEGORIE_ASSOCIATION), IntegrationError):
+        avertissements.append(_AVERTISSEMENT_LIBELLES)
+
+    for cle, nom in modifiees.items():
+        definitions = lu.get(_PAR_CLE[cle].categorie)
+        if isinstance(definitions, dict) and nom not in definitions:
+            erreurs.append(
+                _erreur(
+                    cle,
+                    f"La propriété « {nom} » n'existe pas sur le portail HubSpot.",
+                    _TYPE_INCONNU_DU_PORTAIL,
+                )
+            )
+
+    definitions_transaction = lu.get(CATEGORIE_PROPRIETE_TRANSACTION)
+    if isinstance(definitions_transaction, dict) and any(
+        cle in modifiees for cle in (_CLE_PROPRIETE_TYPE, *_CLES_TYPES)
+    ):
+        nom_type = proposees[_CLE_PROPRIETE_TYPE]
+        options = (definitions_transaction.get(nom_type) or {}).get("options")
+        # Une propriété sans liste d'options (texte libre), ou inconnue — déjà refusée — n'a rien
+        # à opposer aux valeurs.
+        if isinstance(options, list) and options:
+            admises = {str(option.get("value")) for option in options if isinstance(option, dict)}
+            erreurs.extend(
+                _erreur(
+                    cle,
+                    f"« {proposees[cle]} » n'est pas une valeur de la propriété « {nom_type} ».",
+                    _TYPE_INCONNU_DU_PORTAIL,
+                )
+                for cle in _CLES_TYPES
+                if proposees[cle] not in admises
+            )
+
+    existants = lu.get(CATEGORIE_ASSOCIATION)
+    if isinstance(existants, list):
+        erreurs.extend(
+            _erreur(
+                cle,
+                f"Le libellé « {proposees[cle]} » n'existe pas sur les associations entre "
+                "transactions et contacts du portail HubSpot.",
+                _TYPE_INCONNU_DU_PORTAIL,
+            )
+            for cle in modifiees
+            if _PAR_CLE[cle].categorie == CATEGORIE_ASSOCIATION and proposees[cle] not in existants
+        )
+    return erreurs, avertissements
+
+
+# --- Lecture, écriture, mise en vigueur ----------------------------------------------------
+
+
+def _lecture(valeurs: Mapping[str, str], avertissements: list[str]) -> Correspondance:
+    return Correspondance(
+        entrees=[
+            EntreeLue(
+                cle=entree.cle,
+                categorie=entree.categorie,
+                libelle=entree.libelle,
+                defaut=entree.defaut,
+                valeur=valeurs[entree.cle],
+            )
+            for entree in ENTREES
+        ],
+        avertissements=avertissements,
+    )
+
+
+def lire(db: Session) -> Correspondance:
+    """La correspondance en vigueur, entrée par entrée (le défaut quand rien n'est réglé)."""
+    return _lecture(_en_vigueur(_valeurs_enregistrees(db)), [])
+
+
+def correspondance_enregistree(db: Session) -> CorrespondanceHubSpot:
+    """La correspondance du client HubSpot telle que la base la porte."""
+    return _correspondance(_en_vigueur(_valeurs_enregistrees(db)))
+
+
+def charger_au_demarrage() -> None:
+    """Met en vigueur la correspondance enregistrée — appelée par le `lifespan`, hors boucle."""
+    with SessionLocal() as db:
+        installer_correspondance(correspondance_enregistree(db))
+
+
+def _ecrire(
+    db: Session,
+    preparation: _Preparation,
+    *,
+    principal: Principal,
+    request: Any,
+    avertissements: list[str],
+) -> Correspondance:
+    """Écrit les seules entrées modifiées (une entrée d'audit `parametre.modification` chacune)
+    et met la nouvelle correspondance en vigueur **au commit** de la session."""
+    for cle, valeur in preparation.modifiees.items():
+        parametres.definir_reservee(
+            db, cle=cle, valeur=valeur, principal=principal, request=request
+        )
+    nouvelle = _correspondance(preparation.proposees)
+    event.listen(db, "after_commit", lambda _session: installer_correspondance(nouvelle), once=True)
+    return _lecture(preparation.proposees, avertissements)
+
+
+async def enregistrer(
+    db: Session,
+    *,
+    valeurs: Mapping[str, Any],
+    principal: Principal,
+    request: Any = None,
+    hubspot: HubSpotClient | None = None,
+) -> Correspondance:
+    """Valide, vérifie sur le portail, puis enregistre la correspondance (ADM-04).
+
+    `valeurs` va de la clé d'une entrée au nom sur le portail ; une entrée absente garde sa
+    valeur. Un champ refusé — forme, doublon, nom inconnu du portail — fait refuser le tout en
+    `422`, une erreur par champ, sans rien écrire. Chaque étape base passe par le threadpool
+    (`ARCHITECTURE.md` §3.5).
+    """
+    preparation = await run_in_threadpool(_preparer, db, valeurs)
+    if not preparation.modifiees:
+        return _lecture(preparation.proposees, [])
+    erreurs, avertissements = await _verifier(hubspot or HubSpotClient(), preparation)
+    if erreurs:
+        raise _refus(erreurs)
+    return await run_in_threadpool(
+        _ecrire,
+        db,
+        preparation,
+        principal=principal,
+        request=request,
+        avertissements=avertissements,
+    )

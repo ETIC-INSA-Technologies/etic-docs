@@ -580,6 +580,24 @@ def test_gen07_le_code_postal_et_le_numero_de_securite_sociale_gardent_leurs_zer
     )
 
 
+def test_un_avenant_lit_son_rang_et_son_document_d_origine() -> None:
+    """§15.14 : `avenant.*` se remplit sur un avenant, et sur lui seul."""
+    av = resolution_balises.ContexteAvenant(
+        numero=2,
+        code_origine="CE",
+        type_origine="Convention d'étude",
+        fichier_origine="0421 - CE - Convention d'étude",
+    )
+    assert valeur("avenant.numero", FORMAT_BALISE_TEXTE, avenant=av) == "2"
+    assert valeur("avenant.type_origine", FORMAT_BALISE_TEXTE, avenant=av) == "Convention d'étude"
+    assert valeur("avenant.code_origine", FORMAT_BALISE_TEXTE, avenant=av) == "CE"
+    assert valeur("avenant.fichier_origine", FORMAT_BALISE_TEXTE, avenant=av).startswith("0421")
+
+    manquante = manque("avenant.numero", FORMAT_BALISE_TEXTE)
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+    assert "avenant" in manquante.message
+
+
 def test_gen04_un_taux_de_retribution_non_fixe_renvoie_a_la_proposition_commerciale() -> None:
     manquante = manque(
         "intervenant.taux_retribution",

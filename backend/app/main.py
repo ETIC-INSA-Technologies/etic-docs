@@ -40,7 +40,7 @@ from app.integrations.base import (
 )
 from app.integrations.ia.base import TAILLE_MAX_PDF_OCTETS
 from app.schemas.common import HealthOut
-from app.services import analyse_phasage
+from app.services import analyse_phasage, correspondance_hubspot
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +226,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "analyses de phasage interrompues par un redemarrage",
             extra={"nombre": interrompues},
         )
+    # Noms propres au portail HubSpot (`hubspot.*`) : relus en base et mis en vigueur avant la
+    # première requête — le client HubSpot les lit sans session.
+    await run_in_threadpool(correspondance_hubspot.charger_au_demarrage)
 
     try:
         yield

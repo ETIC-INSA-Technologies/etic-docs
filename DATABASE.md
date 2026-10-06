@@ -41,9 +41,10 @@ erDiagram
     ETUDES ||--o{ INCOHERENCES : "concernée par"
     ETUDES ||--o{ ANALYSES_PHASAGE : "analysée par"
     ETUDES ||--o{ JETONS_DEPOT : "lien de dépôt de"
-    DOCUMENTS ||--o| ANALYSES_PHASAGE : "source PT de"
     TYPES_DOCUMENT ||--o{ DOCUMENTS : "type de"
     TYPES_DOCUMENT ||--o{ BALISES : "définit"
+    TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_AVENANTS : "avenant de / complété par"
+    DOCUMENTS ||--o{ DOCUMENTS : "complété par (avenant)"
 
     ETUDES {
         bigint id PK
@@ -72,6 +73,11 @@ erDiagram
         text drive_file_id UK
         text statut
         text hubspot_contact_id "famille intervenant seulement"
+        bigint document_parent_id FK "avenant seulement"
+    }
+    TYPES_DOCUMENT_AVENANTS {
+        bigint type_avenant_id PK, FK
+        bigint type_parent_id PK, FK
     }
     TYPES_DOCUMENT {
         bigint id PK
@@ -123,7 +129,7 @@ erDiagram
     ANALYSES_PHASAGE {
         bigint id PK
         bigint etude_id FK
-        bigint document_id FK "document PT analysé"
+        text drive_file_id "PDF déposé (Drive)"
         text etat "en_cours … echouee"
         jsonb resultat "extraction conservée"
         jsonb ecarts
@@ -186,12 +192,12 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | |
-| `code` | `text` | `NOT NULL`, `UNIQUE` | Code court (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`, `PT`, …) |
+| `code` | `text` | `NOT NULL`, `UNIQUE` | Code court (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`, …) |
 | `libelle` | `text` | `NOT NULL` | Libellé affiché |
 | `famille` | `text` | `NOT NULL`, `CHECK (famille IN ('commercial','contractuel','intervenant','tresorerie','autre'))` | Famille de document (§5.3 du cahier). **Elle décide du comportement, pas le code** : seuls les types de la famille `intervenant` portent un intervenant sur leurs documents (MET-16, §4.5). Élargie de trois à cinq valeurs par `0011` |
 | `role_destinataire` | `text` | `NOT NULL`, `CHECK (role_destinataire IN ('client','intervenant','signataire','payeur'))` | **Clé de rôle métier** (§2) — jamais le nom interne HubSpot (MET-03, MET-05) |
-| `template_drive_file_id` | `text` | `NULL` | Fichier template dans `ETIC Docs/Templates` (ADM-03) ; nul tant qu'aucun template n'est associé, et toujours nul pour un type non générable — facture, `PT` (refus à l'enregistrement ; détaché par `0018` là où il existait) |
-| `actif` | `boolean` | `NOT NULL DEFAULT true` | Désactivation logique (ADM-03) — jamais de suppression d'un type référencé |
+| `template_drive_file_id` | `text` | `NULL` | Fichier template dans `ETIC Docs/Templates` (ADM-03) ; nul tant qu'aucun template n'est associé, et toujours nul pour un type non générable — une facture (refus à l'enregistrement ; détaché par `0018` là où il existait) |
+| `archive` | `boolean` | `NOT NULL DEFAULT false` | Archivage (ADM-03) : un type archivé n'est plus proposé à la génération ni à l'import, mais reste lisible et filtrable. Remplace `actif` (sens inverse) depuis `0022` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
@@ -225,16 +231,19 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 | `hubspot_contact_id` | `text` | `NULL`, `CHECK (hubspot_contact_id IS NULL OR hubspot_contact_id <> '')` | Intervenant **désigné** par un document intervenant (MET-16, §5.3 du cahier), par son identifiant de contact HubSpot. Indexé : filtre intervenant de l'explorateur (ADM-01, DATA-02). Aucun nom, aucune adresse, aucune date de naissance, aucun numéro de sécurité sociale (MET-18, NFR-05, §10) |
 | `pdf_drive_file_id` | `text` | `NULL`, `UNIQUE`, `CHECK (pdf_drive_file_id IS NULL OR pdf_drive_file_id <> '')` | Identifiant Drive du **PDF exporté** du document (GEN-05), produit à la demande, à côté de lui. Une colonne plutôt qu'une seconde ligne : le PDF n'est pas un document de plus dans l'explorateur ni dans la carte, c'est une autre forme du même document, qui partage son type, son étude, son intervenant et son statut. `UNIQUE` comme `drive_file_id` : un fichier n'est le PDF que d'un seul document — un second export met l'ancien à la corbeille et réécrit la colonne, Drive tolérant les homonymes |
 | `origine` | `text` | `NOT NULL DEFAULT 'importe'`, `CHECK (origine IN ('importe','genere'))` | Ce qui a fait entrer le fichier dans ETIC Docs : import manuel (ADM-02) ou génération (GEN-03). **Deux usages, et aucun autre** : GEN-06 ne remplace un brouillon que si ETIC Docs l'a produit — un fichier déposé par un membre ne part pas à la corbeille parce qu'on régénère son type —, et GEN-05 n'exporte que ce qui est exportable, un `.docx` ou un PDF importé n'étant pas un document natif Google |
+| `document_parent_id` | `bigint` | `NULL`, FK → `documents(id)` `ON DELETE NO ACTION`, indexé | Document d'origine qu'un **avenant** complète (cahier §5.3, décision §15.14, `0023`) — toujours le document d'origine, jamais un autre avenant. `NO ACTION` plutôt que `RESTRICT` : la vérification attend la fin de l'instruction, si bien qu'un document ne disparaît pas **seul** avant ses avenants, mais qu'un seul `DELETE` emporte une étude et tous ses documents, avenants compris (`services/suppression_etude.py`) |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-`ON DELETE RESTRICT` : on ne supprime ni une étude ni un type tant que des documents les référencent — la suppression de documents est un acte explicite, journalisé. La suppression confirmée d'une étude (`services/suppression_etude.py`) retire d'abord ces lignes, puis l'étude ; les fichiers du Drive restent.
+`ON DELETE RESTRICT` : on ne supprime ni une étude ni un type tant que des documents les référencent ; pour un type, le service refuse d'abord en `409` et propose l'archivage (`services/types_document.py::supprimer`) — la suppression de documents est un acte explicite, journalisé. La suppression confirmée d'une étude (`services/suppression_etude.py`) retire d'abord ces lignes, puis l'étude ; les fichiers du Drive restent.
 
 **Régénération et PDF** (GEN-05, GEN-06) : la régénération d'un **brouillon généré** réécrit `drive_file_id`, `nom_fichier` et remet `pdf_drive_file_id` à `NULL` **sur la même ligne** — « le nouveau prend sa place » au sens littéral, l'identifiant du document ne change pas et son historique d'audit reste d'un seul tenant. L'ancien fichier et son PDF partent à la **corbeille** du Drive (récupérables, jamais supprimés définitivement : le compte de service n'en a pas le droit — INT-05 — et une compensation après échec ne doit pas être irréversible). La régénération d'un document `envoye` ou `signe`, elle, **insère une nouvelle ligne** après confirmation explicite, l'ancienne restant intacte. L'ordre des écritures est celui de NFR-06 : la corbeille de l'ancien fichier suit le `commit` de la nouvelle référence, jamais l'inverse (`services/generation.py`).
 
 **Limite connue, non fermée.** Aucune contrainte d'unicité ne porte sur `(etude_id, type_document_id)`, et la génération ne pose pas de verrou : **deux générations simultanées** du même type sur la même étude ne se voient pas l'une l'autre et insèrent **deux brouillons**, chacun avec son fichier sur le Drive. Ce n'est pas une corruption — les deux lignes sont complètes et cohérentes —, et la fenêtre est celle d'un double clic ou de deux utilisateurs au même instant. Une contrainte d'unicité ne serait pas la bonne réponse : plusieurs documents d'un même type sur une étude sont légitimes (avenants, factures), et GEN-06 distingue déjà le remplacement d'un brouillon généré de la création d'une nouvelle ligne. Le point est **ouvert** ; aucune route ne supprime un document (§10), le brouillon en trop se traite donc hors application — ou se laisse vivre, un brouillon n'engageant rien.
 
 **Invariant applicatif de `hubspot_contact_id`** (MET-16) : renseigné exactement pour les documents dont le type appartient à la famille `intervenant` (§4.3), nul pour tous les autres. La base **ne peut pas** le garantir — la famille vit sur `types_document`, et un `CHECK` ne franchit pas la table ; un déclencheur coûterait plus qu'il ne rapporterait pour un invariant que toutes les écritures traversent déjà. Il est tenu par `services/documents.py`, avant tout dépôt sur le Drive : un RM sans intervenant, un RM pour un contact absent du bloc Personnes du JSON d'étude, ou un intervenant posé sur une convention ou une facture sont refusés en `422` sur ce champ. Le `CHECK` de la base dit seulement qu'un identifiant présent n'est pas vide — sans quoi « pas d'intervenant » aurait deux formes.
+
+**Invariant applicatif de `document_parent_id`** (§15.14) : renseigné exactement pour les documents dont le type est un **type d'avenant** (lié dans `types_document_avenants`, §4.17), nul pour tous les autres ; le parent est de la **même étude**, d'un type **lié** au type de l'avenant, au statut **`signe`** au moment du rattachement, et n'est pas lui-même un avenant. Un avenant de la famille `intervenant` (ARM) reprend le `hubspot_contact_id` de son parent. Tenu par `services/avenants.py::verifier_parent`, **à l'écriture** — import et génération, avant tout dépôt sur le Drive —, pour la même raison que l'invariant ci-dessus : il franchit la table. **Non rétroactif** : les AV et ARM référencés avant `0023` restent sans parent, rien ne permettant de deviner quel document ils complétaient. Les avenants d'un même parent se numérotent dans l'ordre de création (`created_at`, `id`) : AV1, AV2…, rang porté par le nom du fichier généré et servi avec chaque document (`rang_avenant`, `services/avenants.py::champs_sortie`). Le rang décidé avant la copie est revérifié au référencement, sous le verrou de ligne du parent : une génération concurrente qui l'a pris entre-temps fait refuser la seconde (`409 avenant_concurrent`, copie mise à la corbeille). Une famille ne change pas non plus en franchissant la limite `intervenant` tant que le type a des liens d'avenant (`409 famille_type_lie`), puisque cela romprait la règle des liens.
 
 ### 4.6 `liaisons_compte`
 
@@ -260,7 +269,7 @@ Journal d'audit des actions sensibles (NFR-04). **Append-only** : jamais de `UPD
 | `horodatage` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `acteur_type` | `text` | `NOT NULL`, `CHECK (acteur_type IN ('membre','systeme'))` | |
 | `acteur_id` | `text` | `NULL` | `membre_id` de l'acteur ; `NULL` pour une action système |
-| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.application`, `phasage.abandon` |
+| `action` | `text` | `NOT NULL` | Vocabulaire applicatif stable (`services/audit.py::ACTIONS_CONNUES`, liste ouverte) : `document.import`, `document.statut`, `document.generation`, `document.export_pdf`, `retribution.confirmation`, `json.edition`, `json.resynchronisation`, `type.modification`, `type.suppression`, `compte.liage`, `parametre.modification`, `etude.creation`, `etude.alignement_hubspot`, `etude.rattachement`, `etude.suppression`, `incoherence.detection`, `incoherence.levee`, `phasage.depot`, `phasage.analyse`, `phasage.contexte`, `phasage.reverification`, `phasage.repartition`, `phasage.application`, `phasage.abandon` |
 | `cible_type` | `text` | `NOT NULL` | Type d'entité visée (`etude`, `document`, `type_document`, `liaison_compte`, …) |
 | `cible_id` | `text` | `NOT NULL` | Identifiant de la cible, stocké en `text` |
 | `details` | `jsonb` | `NULL` | Contexte complémentaire (avant/après, paramètres) |
@@ -287,8 +296,14 @@ Paramètres applicatifs persistés (ADM-04).
 | `pourcentage.eco_participation_defaut` | idem | `3` | Éco-participation, même règle |
 | `ia.cle_api` | chaîne de 16 à 500 caractères — **secret** (voir ci-dessous) | *(aucun)* | Clé API du fournisseur d'IA (ADM-04, INT-09) ; absente ou illisible, l'analyse du phasage est refusée explicitement |
 | `ia.modele` | identifiant de modèle (lettres, chiffres, `.`, `_`, `-`, sans espace) | `claude-opus-5` | Modèle du fournisseur d'IA (INT-09) ; repli sur `claude-opus-5` si la clé manque |
+| `hubspot.propriete_transaction.<nom>` (7 clés : `type_de_contrat`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh`, `date_signature`, `date_de_fin`) | nom interne de propriété HubSpot (minuscules, chiffres, `_`, lettre en tête), ni propriété standard lue sous son nom, ni nom déjà pris par une autre clé de la catégorie ; **existant sur le portail** | *(aucun)* | Correspondance HubSpot (§15.12 du cahier) : nom sur le portail de la propriété personnalisée de transaction ; repli sur `<nom>`, celui du portail d'ETIC |
+| `hubspot.propriete_contact.<nom>` (6 clés : `civilite`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social`) | idem, propriété de contact | *(aucun)* | Idem, propriétés de contact lues à la génération (GEN-07) |
+| `hubspot.type_contrat.ce` / `.cc` / `.bc` | chaîne de 1 à 100 caractères, sans espace en bord, trois valeurs distinctes ; **option de la propriété type de contrat** du portail | *(aucun)* | Valeur de la propriété type de contrat qui désigne CE, CC ou BC ; repli sur le code. Clé en minuscules : la forme des clés l'impose |
+| `hubspot.association.<rôle>` (`client`, `intervenant`, `signataire`, `payeur`) | chaîne de 1 à 100 caractères, quatre libellés distincts ; **libellé d'association transaction → contact** du portail | *(aucun)* | Libellé d'association du rôle (MET-03) ; repli sur la table de `services/roles_hubspot.py` |
 
 **Secret d'intégration** (NFR-02, amendement du 2026-09-18) : la valeur d'une clé secrète n'est **jamais** stockée en clair. Elle est rangée sous la forme `{"chiffre": "v1.…", "apercu": "sk-ant…"}` — AES-256-GCM, clé dérivée de `ENCRYPTION_KEY` par HKDF avec un contexte propre aux paramètres (distinct de celui des jetons de `sessions_admin`, §4.10), chiffré **lié à sa clé de paramètre** : recopié sous une autre clé, il ne se déchiffre pas. En **écriture seule** : l'API n'en rend que `{"secret": true, "apercu": "…"}`, le journal d'audit n'en garde ni le clair ni le chiffré (`[REDIGE]`, NFR-04), et le clair ne se relit que par `services/parametres.py::cle_api_ia`, pour l'appel sortant. Une `ENCRYPTION_KEY` changée rend le secret illisible : il se ré-enregistre, il ne se répare pas.
+
+**Correspondance HubSpot** (clés `hubspot.*`) : écrites **uniquement** par `PUT /api/v1/correspondance-hubspot` (`services/correspondance_hubspot.py`), qui vérifie les noms modifiés sur le portail et journalise chaque clé (`parametre.modification`) ; les routes génériques ne les listent pas et refusent de les écrire (`400`). Le préfixe est **réservé** par son module propriétaire (`parametres.reserver_prefixe`, qui écrit par `parametres.definir_reservee`) : `parametres` ne connaît en dur aucun préfixe. Seule exception à la relecture en base : la correspondance est relue au démarrage et tenue en mémoire du processus (un seul worker), remplacée après le commit de chaque écriture — le client HubSpot qui la lit n'a pas de session. Une valeur non admise écrite hors de l'API est ignorée (repli sur le défaut) ; deux noms identiques dans une catégorie font retomber toute la catégorie sur ses défauts.
 
 Toute autre clé reste libre (« extensible au fil du développement », ADM-04). La création passe par `POST /api/v1/parametres` (`409` si la clé existe), la modification par `PUT /api/v1/parametres/{cle}`.
 
@@ -372,7 +387,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 |---|---|---|---|
 | `id` | `bigint` | PK, identity | Repris dans le bloc `phasage` du JSON d'étude à l'application (§5.4.1) |
 | `etude_id` | `bigint` | `NOT NULL`, FK → `etudes(id)` `ON DELETE CASCADE` | |
-| `document_id` | `bigint` | `NULL`, FK → `documents(id)` `ON DELETE SET NULL` | Document de type **PT** déposé sur le Drive (PHA-01) — la source analysée. `NULL` seulement si ce document a disparu du référentiel : l'analyse reste lisible, son résultat ne se recalcule plus |
+| `drive_file_id` | `text` | `NULL` | PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée, que l'admin et la carte ouvrent par son lien. Le phasage n'est **pas un document d'étude** (§15.11 du cahier) : aucune ligne `documents`. `NULL` seulement pour une analyse antérieure à `0021` dont le document avait disparu : elle reste lisible, son résultat ne se recalcule plus. Remplace `document_id` (`0019`) |
 | `etat` | `text` | `NOT NULL`, `CHECK` | `en_cours`, `incomplete`, `en_attente`, `prete`, `appliquee`, `abandonnee`, `echouee` (PHA-03) |
 | `resultat` | `jsonb` | `NULL` | Résultat d'extraction conservé, conforme à `schemas/extraction_phasage.ExtractionPhasage` (PHA-02). C'est lui que « revérifier » recontrôle sans nouvel appel et que « compléter » renvoie au fournisseur (PHA-05) |
 | `complement` | `jsonb` | `NULL` | Complément du dernier contrôle (PHA-04, amendé le 2026-10-05) : `{"prix_jeh": …, "intervenants": [<identifiants « Intervenant.e »>], "repartition": [[{"hubspot_contact_id", "nb_jeh"}], …] \| null}`. Conservé pour que l'aperçu (PHA-06) et la saisie de la répartition se construisent sans rappeler HubSpot. `NULL` tant qu'aucun contrôle n'a eu lieu |
@@ -380,7 +395,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | `ecarts` | `jsonb` | `NOT NULL` | Écarts avec la transaction au dernier contrôle (PHA-04) : `[{"ecart": …, "valeurs": {"etic_docs": …, "hubspot": …}}]`. Vide quand le résultat concorde |
 | `contextes` | `jsonb` | `NOT NULL` | Contextes complémentaires rédigés par les utilisateurs (PHA-05), dans l'ordre : `[{"texte": …, "membre_id": …, "ajoute_le": …}]` |
 | `erreur` | `jsonb` | `NULL` | Ce qui bloque, quand quelque chose bloque : `{"code": …, "message": …}`, message déjà rédigé pour l'utilisateur (NFR-06) |
-| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF analysé, recopié dans le bloc `phasage` du JSON à l'application |
+| `nom_fichier` | `text` | `NOT NULL` | Nom du PDF analysé, tel que déposé : texte du lien affiché, recopié dans le bloc `phasage` du JSON à l'application |
 | `membre_id` | `text` | `NOT NULL` | Membre à l'origine du dépôt (`membre_id` d'ETIC Members, jamais un nom — NFR-05) |
 | `modele` | `text` | `NULL` | Modèle réellement servi au dernier appel au fournisseur (PHA-07) |
 | `nb_appels_ia` | `integer` | `NOT NULL` | Nombre d'appels au fournisseur pour cette analyse |
@@ -395,7 +410,7 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 
 Les listes et les compteurs sont `NOT NULL` **sans valeur par défaut côté base** : c'est le modèle qui les pose (`default=list`, `default=0`). Un défaut serveur que le modèle ne déclarerait pas ferait dériver `alembic check` sans rien apporter — rien n'insère dans cette table hors de l'ORM.
 
-**Le PDF n'est pas ici** : il vit sur le Drive (INT-04), désigné par `document_id`. « Compléter » le relit à ce moment-là plutôt que de garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
+**Le PDF n'est pas ici** : il vit sur le Drive (INT-04), désigné par `drive_file_id`. « Compléter » le relit à ce moment-là plutôt que de garder plusieurs mégaoctets en base pour un usage qui n'aura peut-être jamais lieu.
 
 **Minimisation (NFR-05)** : aucun nom de personne. Le résultat d'extraction ne nomme personne (amendement du 2026-10-05 : les intervenants ne sont plus lus dans le PDF), et le complément comme la répartition ne portent que des identifiants de contact.
 
@@ -420,6 +435,19 @@ Cycle de vie : ligne créée — **dans sa propre transaction** — par `POST /c
 ### 4.16 `alembic_version`
 
 Table technique gérée par Alembic (révision courante). Jamais modifiée manuellement.
+
+### 4.17 `types_document_avenants`
+
+Quel type d'avenant complète quel type (cahier §5.3, décision §15.14, `0023`). C'est le **lien**, et non la famille, qui fait d'un type un type d'avenant : AV reste `contractuel`, ARM `intervenant`. Configurable par l'admin (`PUT /api/v1/types-document/{id}/parents`), journalisé en `type.modification` (`details.operation = "avenants"`).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `type_avenant_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type d'avenant (AV, ARM) |
+| `type_parent_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE`, indexé ; `CHECK (type_avenant_id <> type_parent_id)` | Le type qu'il complète (CE, CC, BC ; RM) |
+
+Clé primaire composite `(type_avenant_id, type_parent_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses liens. Règles applicatives (`services/avenants.py::remplacer_parents`), qui portent sur plusieurs lignes : un type n'est pas à la fois avenant et parent (un avenant complète le document d'origine) ; un avenant de la famille `intervenant` ne complète qu'un type de la même famille, dont il reprend l'intervenant, et inversement ; un lien employé par un document rattaché ne se retire pas.
+
+**Liens de départ** posés par `0023` — AV → CE, CC, BC ; ARM → RM — **seulement si les deux types existent** (`INSERT … SELECT` sur les codes) : une base sans type seedé n'en reçoit aucun.
 
 ---
 
@@ -447,7 +475,10 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `documents` | `ix_documents_hubspot_contact_id` | B-tree | Filtre **intervenant** de l'explorateur (ADM-01, MET-16) : égalité sur l'identifiant de contact |
 | `documents` | `uq_documents_drive_file_id` | unique B-tree | Unicité de la référence Drive |
 | `documents` | `uq_documents_pdf_drive_file_id` | unique B-tree | Unicité du PDF exporté (GEN-05) : un fichier n'est le PDF que d'un seul document. `NULL` n'est pas contraint — autant de documents sans PDF que nécessaire |
+| `documents` | `ix_documents_document_parent_id` | B-tree | Avenants d'un document (rang, liste servie avec chaque document — §15.14) |
 | `balises` | `uq_balises_type_cle` | unique B-tree composite | Unicité de la clé par type |
+| `types_document_avenants` | `pk_types_document_avenants` | unique B-tree composite (`type_avenant_id`, `type_parent_id`) | Types qu'un type d'avenant complète |
+| `types_document_avenants` | `ix_types_document_avenants_type_parent_id` | B-tree | Types d'avenant qu'un document peut recevoir, lus par son type |
 | `liaisons_compte` | `uq_liaisons_compte_hubspot_user_id` | unique B-tree | Résolution de l'identité de la carte à chaque requête |
 | `liaisons_compte` | `uq_liaisons_compte_membre_id` | unique B-tree | Unicité côté membre |
 | `evenements_audit` | `ix_evenements_audit_cible` | B-tree composite (`cible_type`, `cible_id`) | Historique d'une entité |
@@ -485,36 +516,21 @@ brouillon ──► envoye ──► signe
 
 ## 7. Données d'initialisation (seed)
 
-Le seed est porté par des **migrations de données Alembic** (rejouables en environnement neuf) et fournit le référentiel exigé par MET-04 et MET-05 — **douze types** après `0011` :
+**Aucun type de document n'est créé d'office** (décision du 2026-10-05, cahier §15.13) : le référentiel est entièrement administré (ADM-03), et aucun code n'attend l'existence d'un type particulier — le type de contrat d'une étude (CE, CC, BC, `etudes.type_contrat`) n'est pas un type de document. Une base neuve démarre avec un référentiel vide ; une base où `0002` et `0011` ont semé leurs types, avant leur réécriture, les garde, archivables et supprimables comme les autres.
 
-| `code` | `libelle` | `famille` | `role_destinataire` | `actif` | Migration |
-|---|---|---|---|---|---|
-| `PC` | Proposition commerciale | `commercial` | `client` | `true` | `0011` |
-| `NDA` | Accord de confidentialité | `contractuel` | `signataire` | `true` | `0011` |
-| `CE` | Convention d'étude | `contractuel` | `signataire` | `true` | `0002` |
-| `CC` | Convention cadre | `contractuel` | `signataire` | `true` | `0002` |
-| `BC` | Bon de commande | `contractuel` | `signataire` | `true` | `0002` |
-| `AV` | Avenant | `contractuel` | `signataire` | `true` | `0011` |
-| `RM` | Récapitulatif de mission | `intervenant` | `intervenant` | `true` | `0011` |
-| `ARM` | Avenant au récapitulatif de mission | `intervenant` | `intervenant` | `true` | `0011` |
-| `FA` | Facture d'acompte | `tresorerie` | `payeur` | `true` | `0002` |
-| `FI` | Facture intermédiaire | `tresorerie` | `payeur` | `true` | `0002` |
-| `FS` | Facture de solde | `tresorerie` | `payeur` | `true` | `0002` |
-| `PT` | Phasage technique | `autre` | `intervenant` | `true` | `0011` |
-
-`role_destinataire` porte des **clés de rôle métier** (§2) : `signataire` y désigne le signataire des documents légaux, dont le nom interne HubSpot est `signataire_decideur` (MET-03, §5.2 du cahier). `PT` (phasage technique) est un document de travail **jamais généré** (§5.3 du cahier) : il est référencé comme un document d'étude, et le rôle qu'il porte est celui de l'intervenant qui l'a rédigé.
-
-`template_drive_file_id` est nul au seed : l'association d'un template se fait dans l'admin (ADM-03). Les balises ne sont pas seedées. `seeds/seed.py` rejoue les fonctions *create-only* des deux migrations plutôt que de recopier la liste : une seule définition du référentiel dans le dépôt.
+Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne pose que les **paramètres** dont le code porte le repli (§4.8).
 
 ## 8. Migrations Alembic
 
 - **Une seule tête** de révision ; toute divergence est fusionnée avant merge.
+- Une migration **déjà jouée en production** ne se réécrit que pour cesser de produire un effet sur une base neuve, jamais pour en changer un sur une base existante : `0002` et `0011` ne sèment plus de types depuis le 2026-10-05 (§7).
 - Les migrations générées par autogénération sont **relues et ajustées à la main** (les index d'expression et les migrations de données ne sont pas autogénérés).
 - Chaque migration est **réversible** (`downgrade` implémenté) sauf impossibilité documentée dans la migration.
 - Les **index exigés par DATA-02** figurent explicitement dans les migrations (critère d'acceptation).
 - Convention de nommage des contraintes déclarée dans les métadonnées SQLAlchemy (§2) — les noms sont stables et prévisibles.
 - Toute migration modifiant le schéma met à jour **ce document dans le même commit** (tables, ERD, index).
-- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration.
+- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration. Puis de `0021` : le phasage technique sort des documents (§15.11 du cahier) — identifiant Drive recopié sur `analyses_phasage`, documents et type `PT` supprimés, sans rien exiger de leur présence ; `downgrade` qui recrée un document par fichier encore analysé, orphelins perdus. Exception assumée, `0023` (§15.14) : la règle « un avenant a un document d'origine » n'est **pas** appliquée aux AV et ARM déjà référencés — aucune donnée ne dit quel document ils complétaient, et en inventer un serait pire que l'absence ; elle vaut à l'écriture seulement.
+- Une migration de données qui pose des **lignes de référentiel** (`0023` : liens d'avenant de départ) les conditionne à l'existence des types qu'elles désignent, par code : elle fonctionne sur une base neuve comme sur une base peuplée.
 - Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`. Procédure normative : docstring de `backend/app/schemas/etude_json/__init__.py`. Le critère est unique — *tout payload déjà écrit dans la version N reste lisible par le module N* :
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place : les payloads antérieurs se relisent avec la valeur par défaut, sans migration de données. Ce fut le cas du bloc `transaction`, ajouté à la v1 publiée, et du bloc `frais_saisis`, ajouté à la v2 ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`). Ce fut le cas de la v3 (`0017`) : `etude.type_contrat` et `etude.titre`, ajoutés en optionnels à la v1, rendus requis, et `sync.updated_at` renommé `sync.synchronise_le` ; puis de la v4 (`0020`) : bloc `sync` facultatif, absent avant toute synchronisation, et `sync.source` retiré ;
@@ -553,7 +569,7 @@ Revue des champs à caractère personnel stockés, conformément au principe de 
 | *(aucune)* | `empreintes_requetes_carte` | Anti-rejeu des actions de la carte (NFR-09) | Une empreinte de signature et une échéance : **rien de personnel**, aucune identité HubSpot, aucun chemin ni corps de requête. Mentionnée ici pour que la revue soit exhaustive (§4.12) |
 | Texte libre rédigé par un membre | `analyses_phasage.contextes[].texte` | Contexte complémentaire soumis au fournisseur d'IA pour lever un manque (PHA-05) | Saisi par un membre, conservé pour expliquer pourquoi un résultat a changé d'un appel à l'autre (PHA-07). **Jamais recopié dans le journal d'audit**, qui n'en porte que la longueur : le journal est lisible par tout `manage` et conservé sans limite. Peut contenir un nom de personne si son auteur en écrit un |
 | `membre_id` | `analyses_phasage.membre_id`, `analyses_phasage.contextes[].membre_id`, `jetons_depot.membre_id` | Attribuer un dépôt, un contexte et un lien de dépôt à leur auteur (AUTH-09, PHA-07) | Identifiant technique seul ; identité résolue à la demande auprès d'ETIC Members. `jetons_depot` est **transitoire** : quinze minutes au plus (§4.15) |
-| Noms de fichiers | `analyses_phasage.nom_fichier` (copie de `documents.nom_fichier` du PT déposé) | Dire quel fichier une analyse a analysé, même si son document a disparu ; renseigner le bloc `phasage` du JSON à l'application | Mêmes réserves que `documents.nom_fichier` ci-dessous ; conservée avec l'analyse, sans limite de durée |
+| Noms de fichiers | `analyses_phasage.nom_fichier` (nom du PDF déposé) | Dire quel fichier une analyse a analysé ; renseigner le bloc `phasage` du JSON à l'application | Mêmes réserves que `documents.nom_fichier` ci-dessous ; conservée avec l'analyse, sans limite de durée |
 | Noms de fichiers | `documents.nom_fichier` **et ses copies** dans `evenements_audit.details` des entrées `document.import`, `document.generation` et `document.export_pdf` | Identification des documents ; preuve de ce qui a été importé ou généré | Peut contenir des noms de personnes selon les conventions de nommage — **pour un import seulement** : un document **généré** est nommé `<identifiant> - <code> - <libellé du type>` par le serveur (`services/generation.py::nom_fichier_genere`), sans aucune donnée de personne, **y compris pour un document intervenant** — c'est le dossier `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. La copie d'audit est **conservée à vie** (§9) : voir l'étape 6 de la procédure |
 | Nom de transaction | `etudes.titre` ; `incoherences.details`, `evenements_audit.details` des entrées `incoherence.*` | Libellé de l'étude ; dire quoi corriger dans HubSpot | Donnée commerciale (borné à 120 caractères dans les incohérences), pas personnelle — sauf si le nom de la transaction contient un nom de personne. `etudes.titre` suit HubSpot à chaque resynchronisation ; la copie d'audit, non |
 | **Aucune** — civilité, prénom, nom, e-mail, adresse, code postal, date de naissance, nationalité, numéro de sécurité sociale d'un **intervenant** | *(nulle part)* | Remplir un récapitulatif de mission ou son avenant (GEN-07) | **Lues dans HubSpot au moment de la génération, jamais persistées** (MET-18, NFR-05). Elles vivent dans un objet en mémoire (`schemas/contexte.py::ContexteIntervenant`), le temps d'une requête, et n'existent ensuite que dans le **document produit sur le Drive**. Trois garde-fous exécutables plutôt qu'une intention : elles sont demandées par un tuple de propriétés **distinct** de celui de la synchronisation (`integrations/hubspot.py::PROPRIETES_CONTACT_GENERATION`), la fonction qui les lit ne reçoit **pas** de session de base et ne journalise rien, et aucun schéma de sortie de l'API ne porte ce modèle. `tests/test_contexte_intervenant.py` sème des valeurs témoins, agrège le contexte, puis balaie **toutes les colonnes de toutes les tables** et les journaux en `DEBUG` |
@@ -715,10 +731,27 @@ du 2026-10-05). `analyses_phasage.rapprochement` — les noms lus dans le PDF �
 d'une phase y sont un ajout optionnel (§8). `downgrade` avec perte, documentée dans la migration :
 les noms ne reviennent pas, les semaines sont retirées des résultats et des payloads.
 
-**2026-10-06 — `0020` (tête).** **JSON d'étude v4** (MET-08, cahier §5.4.1 amendé le
+**2026-10-06 — `0020`.** **JSON d'étude v4** (MET-08, cahier §5.4.1 amendé le
 2026-10-06) : le bloc `sync` est **absent tant qu'aucune synchronisation HubSpot n'a eu lieu** et
 ne porte plus que `synchronise_le` (`source` retiré : seule une lecture de HubSpot pose le bloc).
 Payloads v3 convertis une fois : `source` retiré, bloc `source = "admin"` (fausse date de
 synchronisation, celle de la création) retiré en entier avec `sync_at`. §4.2 : `CHECK
 ck_etudes_json_sync_source` et `sync_source` supprimés, `sync_at` nullable. `downgrade` : un JSON
 sans bloc reprend `source = "admin"` daté de `created_at` ; sans perte pour un JSON synchronisé.
+
+**2026-10-06 — `0021`.** Décision §15.11 : le phasage technique n'est pas un document
+d'étude. `analyses_phasage.drive_file_id` remplace `document_id` (recopié avant suppression) ;
+documents `PT`, orphelins compris, puis type `PT` supprimés — fichiers laissés sur le Drive.
+Tolère une base sans `PT`. `downgrade` : un document `PT` `brouillon` recréé par fichier encore
+analysé ; orphelins, statuts et dates d'origine perdus.
+
+**2026-10-06 — `0022`, réécriture de `0002` et `0011`.** Décision §15.13 du cahier :
+`types_document.actif` devient `archive`, de sens inverse (`archive = NOT actif`), sans perte
+dans un sens comme dans l'autre (§4.3). `0002` et `0011` ne sèment plus aucun type (sans effet
+sur une base où elles ont déjà été jouées) ; `0011` garde ses familles et
+`documents.hubspot_contact_id`. Le seed ne pose plus que les paramètres (§7).
+
+**2026-10-06 — `0023` (tête).** Décision §15.14 du cahier : table `types_document_avenants`
+(§4.17) et `documents.document_parent_id` (self-FK `NO ACTION`, indexée). Liens de départ
+AV → CE, CC, BC et ARM → RM posés seulement si les types existent. AV et ARM déjà référencés
+laissés sans parent. `downgrade` : colonne et table supprimées, rattachements et liens perdus.

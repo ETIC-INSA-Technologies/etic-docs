@@ -43,6 +43,7 @@ import { AlerteErreur } from '../erreurs.tsx';
 import { ApercuPhasage } from './ApercuPhasage.tsx';
 import { BoutonReprise } from './BoutonReprise.tsx';
 import { EcartsPhasage } from './EcartsPhasage.tsx';
+import { FichierPhasage } from './FichierPhasage.tsx';
 import { IssuesAttente } from './IssuesAttente.tsx';
 import { ManquesPhasage } from './ManquesPhasage.tsx';
 import { ModificationRepartition } from './RepartitionJeh.tsx';
@@ -93,7 +94,7 @@ export function SuiviPhasage({
 
       <Flex direction="column" gap="small">
         <Flex direction="column" gap="flush">
-          <Text>{analyse.fichier}</Text>
+          <FichierPhasage analyse={analyse} />
           <Text variant="microcopy">
             Déposé le {formaterHorodatage(analyse.created_at)}
             {analyse.applique_le

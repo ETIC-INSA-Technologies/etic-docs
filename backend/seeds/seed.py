@@ -1,15 +1,9 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
-**Délibérément minimal** : il ne crée que ce **sans quoi l'application ne fonctionne
-pas** — le référentiel des douze types de documents (MET-04, MET-05) et les deux paramètres
-applicatifs dont le code porte déjà le repli (MET-08, INT-09). Aucune donnée de
-démonstration, aucune étude : une base d'exemple qui se réinstalle à chaque démarrage est
-une base qu'on n'ose plus nettoyer.
-
-Il ne **duplique pas** la liste des types : il rejoue les fonctions *create-only* des
-migrations de données qui la portent — `0002` pour les six types du Lot 1, `0011` pour les
-six du Lot 2. Il y a donc une seule définition du référentiel dans tout le dépôt, et un
-redéploiement n'écrase jamais ce qu'un administrateur a modifié (ADM-03).
+**Délibérément minimal** : il ne pose que les paramètres applicatifs dont le code porte déjà
+le repli (ADM-04). Aucun type de document — le référentiel est entièrement administré
+(cahier §15.13) —, aucune donnée de démonstration, aucune étude : une base d'exemple qui se
+réinstalle à chaque démarrage est une base qu'on n'ose plus nettoyer.
 
 Usage (depuis `backend/`, après `alembic upgrade head`) :
 
@@ -19,49 +13,16 @@ Usage (depuis `backend/`, après `alembic upgrade head`) :
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import logging
 import os
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
-from types import ModuleType
 
 import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
 
 logger = logging.getLogger("eticdocs.seed")
-
-_VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
-
-#: Migrations de données qui font autorité sur le référentiel (DATABASE.md §7), dans l'ordre
-#: des révisions : `0002` pose les six types du Lot 1, `0011` les six du Lot 2. Chacune
-#: expose une `appliquer_types_document(connexion)` *create-only*. Un type ajouté plus tard
-#: viendra avec sa propre migration, à inscrire ici — et nulle part ailleurs.
-MIGRATIONS_SEED: tuple[Path, ...] = (
-    _VERSIONS / "0002_seed_types_document.py",
-    _VERSIONS / "0011_types_lot2_documents_intervenant.py",
-)
-
-
-def _charger_migration_seed(chemin: Path) -> ModuleType:
-    """Charge une migration de données par chemin.
-
-    `alembic/versions/` n'est pas un paquet importable (les noms de fichiers commencent
-    par un chiffre, et Alembic charge lui-même ses révisions) : le chargement par chemin
-    est le seul moyen de **réutiliser** la migration au lieu de la recopier.
-    """
-    if not chemin.is_file():
-        raise RuntimeError(f"Migration de seed introuvable : {chemin}")
-
-    spec = importlib.util.spec_from_file_location(f"eticdocs_seed_{chemin.stem}", chemin)
-    if spec is None or spec.loader is None:  # pragma: no cover - défensif
-        raise RuntimeError(f"Migration de seed illisible : {chemin}")
-
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 #: Paramètres applicatifs posés à l'initialisation (ADM-04).
@@ -98,8 +59,8 @@ PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
 def appliquer_parametres(connexion: Connection) -> list[str]:
     """Insère les paramètres manquants et rend la liste des clés créées.
 
-    *Create-only*, comme le référentiel des types : une valeur déjà réglée par un
-    administrateur n'est **jamais** réécrite par un redéploiement.
+    *Create-only* : une valeur déjà réglée par un administrateur n'est **jamais** réécrite
+    par un redéploiement.
     """
     table = sa.table(
         "parametres",
@@ -125,13 +86,7 @@ def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     Prend une connexion en paramètre pour rester testable et réutilisable (transaction
     portée par l'appelant, y compris depuis les tests sur SQLite en mémoire).
     """
-    types_crees: list[str] = []
-    for chemin in MIGRATIONS_SEED:
-        types_crees += _charger_migration_seed(chemin).appliquer_types_document(connexion)
-    return {
-        "types_document_crees": types_crees,
-        "parametres_crees": appliquer_parametres(connexion),
-    }
+    return {"parametres_crees": appliquer_parametres(connexion)}
 
 
 def _moteur() -> Engine:
@@ -185,14 +140,11 @@ def main(argv: list[str] | None = None) -> int:
             transaction.commit()
 
     suffixe = " (dry-run, annulé)" if arguments.dry_run else ""
-    for libelle, cles in (
-        ("type(s) de document", resultat["types_document_crees"]),
-        ("paramètre(s)", resultat["parametres_crees"]),
-    ):
-        if cles:
-            logger.info("seed : %d %s créé(s) : %s%s", len(cles), libelle, ", ".join(cles), suffixe)
-    if not any(resultat.values()):
-        logger.info("seed : référentiel et paramètres déjà complets, aucune écriture")
+    cles = resultat["parametres_crees"]
+    if cles:
+        logger.info("seed : %d paramètre(s) créé(s) : %s%s", len(cles), ", ".join(cles), suffixe)
+    else:
+        logger.info("seed : paramètres déjà complets, aucune écriture")
     return 0
 
 

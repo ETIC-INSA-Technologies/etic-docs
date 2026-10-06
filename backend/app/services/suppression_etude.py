@@ -128,7 +128,8 @@ def _supprimer(
         request=request,
     )
     # `ON DELETE RESTRICT` sur `documents.etude_id` : leurs lignes partent explicitement, après
-    # la confirmation ; le reste suit la cascade de la base.
+    # la confirmation ; le reste suit la cascade de la base. Un seul `DELETE`, avenants compris :
+    # `document_parent_id` est en `NO ACTION` (§15.14), vérifié à la fin de l'instruction.
     db.execute(sa.delete(Document).where(Document.etude_id == etude.id))
     db.delete(etude)
     db.commit()

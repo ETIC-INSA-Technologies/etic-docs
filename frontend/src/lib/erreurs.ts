@@ -36,6 +36,25 @@ export function erreursChamps(erreur: unknown): ErreurChamp[] {
 }
 
 /**
+ * Le message d'un refus qui porte sur le champ `champ` du corps, ou `null`.
+ *
+ * Un refus de validation (`422`, `details.errors[].loc = body.<champ>`) en est un ; un `409`
+ * dont `details.raison` figure dans `raisons` aussi — c'est le serveur qui dit que ce conflit
+ * tient à ce champ-là. Le message est celui du serveur, jamais reformulé.
+ */
+export function refusChamp(
+  erreur: unknown,
+  champ: string,
+  raisons: readonly string[] = [],
+): string | null {
+  if (!(erreur instanceof ApiError)) return null;
+  const refus = erreursChamps(erreur).find((entree) => entree.chemin === `body.${champ}`);
+  if (refus) return refus.msg ?? erreur.message;
+  const raison = erreur.details?.["raison"];
+  return typeof raison === "string" && raisons.includes(raison) ? erreur.message : null;
+}
+
+/**
  * Le refus « confirmation requise » du champ `chemin` (`body.confirmation` pour un corps,
  * `query.confirmation` pour un paramètre), ou `null` si l'erreur est d'une autre nature.
  */

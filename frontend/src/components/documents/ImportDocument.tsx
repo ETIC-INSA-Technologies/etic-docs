@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { ApiError } from "../../api/client";
 import { estIdentifiantEtude } from "../../api/etudes";
-import { useImporterDocument } from "../../hooks/useDocuments";
+import { useDocumentsEtude, useImporterDocument } from "../../hooks/useDocuments";
 import { useEtudeParNumero, useIntervenants } from "../../hooks/useEtudes";
-import { erreursChamps } from "../../lib/erreurs";
+import { erreursChamps, refusChamp } from "../../lib/erreurs";
 import { libelleIntervenant, nomsIndisponibles } from "../../lib/intervenants";
 import { STATUTS_DOCUMENT, libelleRole, libelleStatut } from "../../lib/libelles";
-import { estTypeIntervenant } from "../../lib/typesDocument";
+import { estTypeAvenant, estTypeIntervenant } from "../../lib/typesDocument";
 import type { StatutDocument, TypeDocument } from "../../types/api";
 import { Button } from "../Button";
 import { ChampFichier } from "../ChampFichier";
@@ -40,6 +40,9 @@ import { Modal } from "../Modal";
  * de toute façon avant de trancher — un contact que HubSpot vient d'associer à la
  * transaction passe ainsi du premier coup.
  *
+ * Un type d'AVENANT demande à la place son document d'origine : un document signé de l'étude,
+ * d'un type que l'avenant complète. L'intervenant d'un ARM est celui de son RM.
+ *
  * `types` : les types ACTIFS du référentiel, seuls à pouvoir recevoir un document.
  */
 export function FormulaireImport({
@@ -57,8 +60,11 @@ export function FormulaireImport({
   const [statut, setStatut] = useState<StatutDocument | "">("");
   const [intervenantId, setIntervenantId] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
+  const [parentId, setParentId] = useState("");
   const typeChoisi = types.find((type) => String(type.id) === typeId);
-  const documentIntervenant = estTypeIntervenant(typeChoisi);
+  const avenant = estTypeAvenant(typeChoisi);
+  // Un avenant reprend l'intervenant du document qu'il complète : il n'en désigne pas.
+  const documentIntervenant = !avenant && estTypeIntervenant(typeChoisi);
   const intervenants = useIntervenants();
   const optionsIntervenants = intervenants.data?.items ?? [];
   // L'étude désignée est celle qui porte EXACTEMENT l'identifiant saisi, résolue pour
@@ -69,13 +75,23 @@ export function FormulaireImport({
   const recherche = useEtudeParNumero(saisieNumero);
   const etude = numeroValide && recherche.isSuccess ? recherche.data : null;
   const importation = useImporterDocument();
+  // Documents d'origine possibles : ceux de l'étude que le serveur dit prêts à recevoir ce
+  // type d'avenant (`types_avenant_acceptes`). Seul un document signé en accepte : la liste
+  // se borne aux signés, sans rien trancher de plus.
+  const signes = useDocumentsEtude(avenant && etude ? etude.id : null, { statut: "signe" });
+  const parentsPossibles = (signes.data?.items ?? []).filter((document) =>
+    (document.types_avenant_acceptes ?? []).some((accepte) => accepte.id === typeChoisi?.id),
+  );
+  const parentChoisi = parentsPossibles.some((document) => String(document.id) === parentId);
+  const refusParent = refusDocumentParent(importation.error);
 
   const pret =
     fichier !== null &&
     typeId !== "" &&
     statut !== "" &&
     etude !== null &&
-    (!documentIntervenant || intervenantId !== "");
+    (!documentIntervenant || intervenantId !== "") &&
+    (!avenant || parentChoisi);
 
   function indiceEtude(): string {
     if (saisieNumero === "") {
@@ -96,6 +112,15 @@ export function FormulaireImport({
   function choisirType(valeur: string) {
     setTypeId(valeur);
     setIntervenantId("");
+    setParentId("");
+  }
+
+  function indiceParent(): string | undefined {
+    if (etude === null) return "Choisissez d'abord l'étude.";
+    if (signes.isSuccess && parentsPossibles.length === 0) {
+      return "Aucun document signé de cette étude ne peut recevoir cet avenant.";
+    }
+    return undefined;
   }
 
   function indiceIntervenant(): string {
@@ -122,6 +147,8 @@ export function FormulaireImport({
     // Le champ n'est ENVOYÉ que pour la famille qui l'attend : sur une autre, même vide,
     // il vaudrait un intervenant fourni et ferait refuser l'import.
     if (documentIntervenant) formulaire.append("hubspot_contact_id", intervenantId);
+    // De même pour le document d'origine : attendu d'un avenant, refusé de tout autre type.
+    if (avenant) formulaire.append("document_parent_id", parentId);
     importation.mutate(formulaire, { onSuccess: onFermer });
   }
 
@@ -186,6 +213,27 @@ export function FormulaireImport({
           </Field>
         )}
 
+        {avenant && (
+          <Field libelle="Document d'origine" indice={indiceParent()} erreur={refusParent}>
+            {(id) => (
+              <Select
+                id={id}
+                value={parentChoisi ? parentId : ""}
+                disabled={etude === null}
+                aria-invalid={refusParent !== null || undefined}
+                onChange={(e) => setParentId(e.target.value)}
+              >
+                <option value="">Choisir un document signé…</option>
+                {parentsPossibles.map((document) => (
+                  <option key={document.id} value={String(document.id)}>
+                    {document.nom_fichier}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+
         {/* Liste des statuts existants, dans l'ordre du cycle de vie, libellés accentués
             (« Envoyé », « Signé ») pour des valeurs qui ne le sont jamais. Aucune option
             n'est présélectionnée : le statut atteste l'état réel du document importé, il ne
@@ -221,7 +269,7 @@ export function FormulaireImport({
           onChoisir={setFichier}
         />
 
-        {importation.error && (
+        {importation.error && refusParent === null && (
           <ErreurImport erreur={importation.error} documentIntervenant={documentIntervenant} />
         )}
       </div>
@@ -267,6 +315,20 @@ const REFUS_INTERVENANT: Record<string, { titre: string; message: string }> = {
       "déposé.",
   },
 };
+
+/**
+ * Refus qui tient au document d'origine d'un avenant, message du serveur : `422` sur le champ,
+ * `409 document_parent_non_signe`, ou `404` sur un document qui n'est pas de l'étude.
+ */
+function refusDocumentParent(erreur: unknown): string | null {
+  const refus = refusChamp(erreur, "document_parent_id", ["document_parent_non_signe"]);
+  if (refus !== null) return refus;
+  return erreur instanceof ApiError &&
+    erreur.status === 404 &&
+    erreur.details?.["document_parent_id"] !== undefined
+    ? erreur.message
+    : null;
+}
 
 function ErreurImport({
   erreur,

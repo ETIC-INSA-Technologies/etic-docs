@@ -21,6 +21,8 @@ alignees ; `schemas/common.py::ErrorEnvelope` porte le meme avertissement.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from fastapi import FastAPI, Request
@@ -176,6 +178,36 @@ def champ_refuse(
         message,
         422,
         {"errors": [{"loc": [emplacement, champ], "type": type_, "msg": message}], **details},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ErreurChamp:
+    """Un champ refusé parmi plusieurs (`champs_refuses`) : `loc` sans l'emplacement."""
+
+    loc: tuple[str, ...]
+    message: str
+    type_: str
+
+
+def champs_refuses(
+    message: str, erreurs: Sequence[ErreurChamp], *, emplacement: Literal["body", "query"] = "body"
+) -> AppError:
+    """422 portant **toutes** les erreurs, une par champ — le pendant de `champ_refuse` pour un
+    formulaire refusé en bloc, dont l'écran place chaque erreur sur son champ.
+
+    `loc` est un chemin (`("valeurs", "hubspot.association.client")`), préfixé de `emplacement`.
+    """
+    return AppError(
+        CODE_VALIDATION_ERROR,
+        message,
+        422,
+        {
+            "errors": [
+                {"loc": [emplacement, *erreur.loc], "type": erreur.type_, "msg": erreur.message}
+                for erreur in erreurs
+            ]
+        },
     )
 
 

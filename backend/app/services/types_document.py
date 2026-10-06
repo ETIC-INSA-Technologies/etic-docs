@@ -1,10 +1,9 @@
 """Référentiel des types de documents et de leurs balises — ADM-03 (cahier §8.3).
 
-Le référentiel *existe* en base : les douze types du cahier §5.3 sont posés par deux
-migrations de données — `0002` pour CE, CC, BC, FA, FI, FS, et `0011` pour PC, NDA, AV, RM,
-ARM, PT (MET-04, MET-05, `DATABASE.md` §7). Ce module en livre l'**administration** :
-lecture, création, modification, désactivation, association d'un template Drive et édition
-des balises.
+Le référentiel est **entièrement administré** : aucun type n'est créé au démarrage, et aucun
+code n'attend l'existence d'un type particulier (décision du 2026-10-05, cahier §15.13). Ce
+module en livre l'administration : lecture, création, modification, archivage, suppression,
+association d'un template Drive et édition des balises.
 
 Trois invariants tiennent tout le module :
 
@@ -20,20 +19,21 @@ Trois invariants tiennent tout le module :
 - la famille d'un type qui a déjà des documents **ne change plus** : ses documents ont été
   classés selon elle (un document intervenant désigne un intervenant, MET-16), et la changer
   rendrait ces documents incohérents avec leur type ;
-- le type **PT** (phasage technique, `CODE_TYPE_PHASAGE`) est celui que le dépôt d'un phasage
-  désigne par son code : il ne se désactive pas et sa famille ne change pas ;
-- un type référencé n'est **jamais supprimé**, seulement désactivé (`actif=False`). Aucune
-  route `DELETE` n'existe, et la FK `ON DELETE RESTRICT` de `documents.type_document_id`
-  refuserait la suppression même par SQL direct (`DATABASE.md` §4.3) : l'historique des
-  documents déjà classés reste lisible ;
+- un type **archivé** (`archive=True`) n'est plus proposé à la génération ni à l'import, mais
+  reste lisible et filtrable ;
+- un type qu'au moins un document utilise **ne se supprime pas** (`409`, qui propose
+  l'archivage) ; la FK `ON DELETE RESTRICT` de `documents.type_document_id` le refuserait de
+  toute façon (`DATABASE.md` §4.3). Ses balises partent avec lui, son template reste sur le
+  Drive ;
 - toute modification est journalisée (`type.modification`, NFR-04), y compris l'édition des
-  balises — c'est la même surface d'administration ;
+  balises — c'est la même surface d'administration ; la suppression l'est sous
+  `type.suppression` ;
 - un template associé est **un Google Docs ou un Google Slides de `ETIC Docs/Templates`**
   (ADM-03, INT-03) : le serveur en propose la liste (`lister_templates`) et n'accepte que ce
   qu'il propose (`verifier_template`, avant toute écriture) — jamais un identifiant libre que
   la génération découvrirait invalide bien après la saisie ;
-- un type qu'ETIC Docs ne génère jamais — facture, phasage technique (`est_generable`) — ne
-  reçoit **pas de template** : la génération le refuserait, template ou non.
+- un type qu'ETIC Docs ne génère jamais — une facture (`est_generable`) — ne reçoit **pas de
+  template** : la génération le refuserait, template ou non.
 
 Les balises portent leur **source** et leur **format** (GEN-02, §5.5). Ce module les
 enregistre et les refuse ; il ne les résout pas : le catalogue des sources et la résolution
@@ -52,11 +52,11 @@ from collections.abc import Sequence
 from typing import Any, Final
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import CODE_TYPE_PHASAGE, FAMILLE_INTERVENANT, FAMILLE_TRESORERIE
+from app.core.constants import FAMILLE_INTERVENANT, FAMILLE_TRESORERIE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.docs_slides import MIMES_TEMPLATE_SUPPORTES, est_template_supporte
@@ -67,7 +67,12 @@ from app.integrations.drive import (
     client_drive_partage,
 )
 from app.models import Balise, Document, TypeDocument
-from app.schemas.type_document import BaliseIn, TypeDocumentCreationIn, TypeDocumentMajIn
+from app.schemas.type_document import (
+    BaliseIn,
+    TypeDocumentCreationIn,
+    TypeDocumentMajIn,
+    TypeDocumentOut,
+)
 from app.services import audit, resolution_balises
 
 #: Opérations portées dans `details` de l'entrée d'audit. L'action reste `type.modification`
@@ -78,9 +83,11 @@ OPERATION_MODIFICATION: Final[str] = "modification"
 OPERATION_BALISES: Final[str] = "balises"
 
 #: `details.raison` des refus d'une modification de type (`409`) : chaînes machine stables.
-RAISON_TYPE_PHASAGE_PROTEGE: Final[str] = "type_phasage_protege"
 RAISON_FAMILLE_TYPE_UTILISE: Final[str] = "famille_type_utilise"
 RAISON_BALISES_HORS_FAMILLE: Final[str] = "balises_hors_famille"
+RAISON_FAMILLE_TYPE_LIE: Final[str] = "famille_type_lie"
+#: `details.raison` du refus de supprimer un type que des documents utilisent (`409`).
+RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
 
 #: `details.errors[0].type` d'un template rattaché à un type jamais généré (`422`).
 RAISON_TEMPLATE_TYPE_NON_GENERABLE: Final[str] = "template_type_non_generable"
@@ -114,15 +121,31 @@ def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
     )
 
 
-def est_generable(*, code: str, famille: str) -> bool:
+def est_generable(*, famille: str) -> bool:
     """Le type est-il de ceux qu'ETIC Docs peut générer, template ou non ?
 
-    Non pour une **facture** (famille trésorerie) — « ETIC Docs ne génère aucune facture »
-    (§3.3) — et pour le **phasage technique**, « référencé comme un document d'étude, jamais
-    généré » (§5.3). Règle unique : la génération la consulte pour refuser un tel type, et le
-    rattachement d'un template pour le refuser dès l'enregistrement (ADM-03).
+    Non pour une **facture** (famille trésorerie) : « ETIC Docs ne génère aucune facture »
+    (§3.3). Règle unique : la génération la consulte pour refuser un tel type, et le
+    rattachement d'un template pour le refuser dès l'enregistrement (ADM-03). Le phasage
+    technique, jamais généré non plus, n'est pas un type de document (§15.11).
     """
-    return famille != FAMILLE_TRESORERIE and code != CODE_TYPE_PHASAGE
+    return famille != FAMILLE_TRESORERIE
+
+
+def est_proposable(type_document: TypeDocument | TypeDocumentOut) -> bool:
+    """La génération accepterait-elle ce type ? Non archivé, générable, doté d'un template.
+
+    **Le** prédicat « générable » : le menu de génération (`generation.types_generables`), les
+    avenants proposés sur un document (`avenants.types_possibles`) et le champ `generable` servi
+    à l'admin (`TypeDocumentOut`) le lisent tous. La génération elle-même
+    (`generation._verifier_type`) refuse dans le détail ce qu'il écarte. Ne lit que des
+    attributs du type : il s'applique au modèle comme à sa sortie.
+    """
+    return (
+        not type_document.archive
+        and est_generable(famille=type_document.famille)
+        and bool((type_document.template_drive_file_id or "").strip())
+    )
 
 
 def _refuser_template_non_generable(*, code: str, famille: str, file_id: str | None) -> None:
@@ -131,7 +154,7 @@ def _refuser_template_non_generable(*, code: str, famille: str, file_id: str | N
     Refus **avant** la vérification dans Drive, comme les autres refus métier : le template ne
     servirait à rien, inutile de dépendre de Drive pour le dire.
     """
-    if file_id and not est_generable(code=code, famille=famille):
+    if file_id and not est_generable(famille=famille):
         raise _template_refuse(
             f"Le type « {code} » ne se génère pas : il ne reçoit pas de template. Ses "
             "documents s'importent depuis le Drive.",
@@ -211,7 +234,7 @@ async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -
         )
 
 
-def _journaliser(
+def journaliser(
     db: Session,
     principal: Principal,
     *,
@@ -220,6 +243,8 @@ def _journaliser(
     request: Any = None,
     **details: Any,
 ) -> None:
+    """Une modification du type au journal (`type.modification`, NFR-04) — `operation`
+    distingue les cas ; partagé avec les liens d'avenant (`avenants.remplacer_parents`)."""
     audit.enregistrer_membre(
         db,
         principal,
@@ -231,20 +256,22 @@ def _journaliser(
     )
 
 
-def lister(db: Session, *, actifs_seulement: bool = False) -> Sequence[TypeDocument]:
+def lister(db: Session, *, archive: bool | None = None) -> Sequence[TypeDocument]:
     """Liste le référentiel des types de documents (ADM-03, MET-04).
 
     Tri par `code` : c'est l'ordre sous lequel les membres connaissent le référentiel, et il
     rend la liste stable d'un appel à l'autre. Les balises n'y sont pas : l'écran les lit type
     par type (`lister_balises`), à l'ouverture de l'éditeur.
 
-    `actifs_seulement` sert les écrans de **saisie** (import, filtre) ; l'écran
-    d'administration liste tout, y compris les types désactivés, sans quoi une désactivation
-    serait irréversible depuis l'interface.
+    `archive` filtre : `False` sert les écrans de **saisie** (import, génération), `True` les
+    seuls types archivés ; `None` liste tout — l'écran d'administration, sans quoi un
+    archivage serait irréversible depuis l'interface.
     """
-    requete = select(TypeDocument)
-    if actifs_seulement:
-        requete = requete.where(TypeDocument.actif.is_(True))
+    # Les liens d'avenant sont servis avec chaque type (`TypeDocumentOut.types_parents_ids`) :
+    # chargés avec la liste, en une requête.
+    requete = select(TypeDocument).options(selectinload(TypeDocument.types_parents))
+    if archive is not None:
+        requete = requete.where(TypeDocument.archive.is_(archive))
     return db.execute(requete.order_by(TypeDocument.code)).scalars().all()
 
 
@@ -291,13 +318,13 @@ def _inserer(
         famille=donnees.famille,
         role_destinataire=donnees.role_destinataire,
         template_drive_file_id=donnees.template_drive_file_id,
-        actif=True,
+        archive=False,
     )
     db.add(type_document)
     with conflit_si_doublon("Un type de document porte déjà ce code.", code=type_document.code):
         db.flush()
 
-    _journaliser(
+    journaliser(
         db,
         principal,
         type_document=type_document,
@@ -318,7 +345,7 @@ async def modifier(
     drive: DriveClient | None = None,
     request: Any = None,
 ) -> TypeDocument:
-    """Modifie un type de document, dont sa désactivation logique (ADM-03).
+    """Modifie un type de document, archivage compris (ADM-03).
 
     `exclude_unset` : seuls les champs **présents dans la requête** sont touchés. C'est ce
     qui distingue « je ne parle pas du template » de « je détache le template »
@@ -350,11 +377,18 @@ async def modifier(
     )
 
 
+def _nb_documents(db: Session, type_document_id: int) -> int:
+    """Nombre de documents classés sous ce type."""
+    return db.execute(
+        select(func.count())
+        .select_from(Document)
+        .where(Document.type_document_id == type_document_id)
+    ).scalar_one()
+
+
 def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any]) -> TypeDocument:
     """Le type, s'il accepte la modification demandée — `409` explicite sinon (ADM-03).
 
-    - **PT** ne se désactive pas et ne change pas de famille : le dépôt d'un phasage le
-      désigne par son code, et le refuserait sinon sans que l'utilisateur puisse rien choisir ;
     - la famille d'un type qui a déjà des documents ne change pas (MET-16) : un RM passé
       `contractuel` garderait son intervenant, une CE passée `intervenant` n'en aurait pas ;
     - un type qu'ETIC Docs ne génère pas n'a pas de template, jugé sur l'état **après**
@@ -367,15 +401,6 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
     famille = champs.get("famille", type_document.famille)
     change_de_famille = famille != type_document.famille
 
-    if type_document.code == CODE_TYPE_PHASAGE and (
-        champs.get("actif") is False or change_de_famille
-    ):
-        raise conflict(
-            "Le type « phasage technique » sert au dépôt des phasages : il ne se désactive "
-            "pas et sa famille ne change pas.",
-            raison=RAISON_TYPE_PHASAGE_PROTEGE,
-            type_document_id=type_document_id,
-        )
     _refuser_template_non_generable(
         code=type_document.code,
         famille=famille,
@@ -384,11 +409,7 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
     if not change_de_famille:
         return type_document
 
-    nb_documents = db.execute(
-        select(func.count())
-        .select_from(Document)
-        .where(Document.type_document_id == type_document_id)
-    ).scalar_one()
+    nb_documents = _nb_documents(db, type_document_id)
     if nb_documents:
         raise conflict(
             "Des documents sont déjà classés sous ce type : sa famille ne peut plus changer. "
@@ -396,6 +417,17 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             raison=RAISON_FAMILLE_TYPE_UTILISE,
             type_document_id=type_document_id,
             nb_documents=nb_documents,
+        )
+    # Un lien d'avenant n'unit que des types tous deux de la famille `intervenant`, ou tous deux
+    # hors d'elle (§15.14, `avenants.remplacer_parents`) : y entrer ou en sortir romprait la règle.
+    lies = sorted(t.code for t in [*type_document.types_parents, *type_document.types_avenant])
+    if lies and (famille == FAMILLE_INTERVENANT) != (type_document.famille == FAMILLE_INTERVENANT):
+        raise conflict(
+            "Ce type est lié à des avenants : retirez ces liens avant de le faire entrer dans la "
+            "famille « intervenant » ou d'en sortir.",
+            raison=RAISON_FAMILLE_TYPE_LIE,
+            type_document_id=type_document_id,
+            types_lies=lies,
         )
     if famille != FAMILLE_INTERVENANT:
         balises = sorted(
@@ -426,16 +458,55 @@ def _appliquer_modification(
         setattr(type_document, champ, valeur)
     db.flush()
 
-    _journaliser(
+    journaliser(
         db,
         principal,
         type_document=type_document,
         operation=OPERATION_MODIFICATION,
         request=request,
         champs_modifies=modifies,
-        actif=type_document.actif,
+        archive=type_document.archive,
     )
     return type_document
+
+
+def supprimer(
+    db: Session, *, type_document_id: int, principal: Principal, request: Any = None
+) -> None:
+    """Supprime un type de document et ses balises (ADM-03), puis journalise (NFR-04).
+
+    Refus `409` tant qu'au moins un document l'utilise : ses documents perdraient leur type.
+    Le contrôle précède la FK `ON DELETE RESTRICT`, qui ne dirait ni pourquoi ni quoi faire.
+    Le template reste sur le Drive : ETIC Docs ne fait que cesser de l'associer.
+    """
+    type_document = obtenir(db, type_document_id)
+    nb_documents = _nb_documents(db, type_document_id)
+    if nb_documents:
+        raise conflict(
+            "Des documents utilisent encore ce type : il ne peut pas être supprimé. "
+            "Archivez-le pour qu'il ne soit plus proposé.",
+            raison=RAISON_TYPE_UTILISE,
+            type_document_id=type_document_id,
+            nb_documents=nb_documents,
+        )
+
+    # Journalisé avant la suppression : code et libellé ne se relisent plus ensuite.
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_TYPE_SUPPRESSION,
+        cible_type=audit.CIBLE_TYPE_DOCUMENT,
+        cible_id=str(type_document.id),
+        details={
+            "code": type_document.code,
+            "libelle": type_document.libelle,
+            "famille": type_document.famille,
+            "balises": len(type_document.balises),
+        },
+        request=request,
+    )
+    db.delete(type_document)
+    db.flush()
 
 
 def lister_balises(db: Session, *, type_document_id: int) -> Sequence[Balise]:
@@ -564,7 +635,7 @@ def remplacer_balises(
     ):
         db.flush()
 
-    _journaliser(
+    journaliser(
         db,
         principal,
         type_document=type_document,

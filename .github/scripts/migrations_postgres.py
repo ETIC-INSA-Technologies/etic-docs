@@ -16,6 +16,8 @@ qui comble ce trou, en trois sous-commandes de contrôle du schéma, plus celles
   `evenements_audit` avec le rôle applicatif — c'est la vérification de recette de `DATABASE.md`
   §9, automatisée — et vérifie que ce rôle écrit dans les tables créées après coup, sans `GRANT`
   explicite (`jetons_liage`, `analyses_phasage`, `jetons_depot`, `empreintes_requetes_carte`) ;
+  éprouve enfin `documents.document_parent_id` (`0023`, `NO ACTION`) : un parent ne se supprime
+  pas seul, mais un `DELETE` qui emporte aussi ses avenants passe ;
 - `verifier-vide` : après `alembic downgrade base`, exige qu'il ne reste que `alembic_version`,
   vide ;
 - `cycle-json` : la dernière migration de version du JSON d'étude (MET-07) est jouée **sur des
@@ -129,7 +131,6 @@ CONTRAINTES_LOT2: dict[str, str] = {
     "pk_analyses_phasage": "p",
     "ck_analyses_phasage_etat": "c",
     "fk_analyses_phasage_etude_id_etudes": "f",
-    "fk_analyses_phasage_document_id_documents": "f",
     "pk_jetons_depot": "p",
     "uq_jetons_depot_nonce_hash": "u",
     "fk_jetons_depot_etude_id_etudes": "f",
@@ -143,11 +144,13 @@ CONTRAINTES_LOT2: dict[str, str] = {
 }
 
 #: Comportement `ON DELETE` des clés étrangères du Lot 2 (`pg_constraint.confdeltype`) :
-#: `c` = `CASCADE`, `n` = `SET NULL`.
+#: `c` = `CASCADE`, `n` = `SET NULL`, `a` = `NO ACTION`.
 SUPPRESSIONS_LOT2: dict[str, str] = {
     "fk_analyses_phasage_etude_id_etudes": "c",
-    "fk_analyses_phasage_document_id_documents": "n",
     "fk_jetons_depot_etude_id_etudes": "c",
+    # 0023 — avenant rattaché à son document d'origine : vérifié en fin d'instruction, pour
+    # qu'un seul `DELETE` emporte une étude et tous ses documents (`_supprimer_des_avenants`).
+    "fk_documents_document_parent_id": "a",
 }
 
 #: Index du Lot 2 : nom → fragments attendus dans `pg_indexes.indexdef`. Le prédicat de
@@ -172,10 +175,12 @@ COLONNES_NOT_NULL_0007: tuple[tuple[str, str], ...] = (
     ("sessions_admin", "jeton_rafraichissement_chiffre"),
 )
 
-#: Colonnes supprimées par une migration ultérieure (`0007`, `0020`) : `(table, colonne)`.
+#: Colonnes supprimées par une migration ultérieure (`0007`, `0020`, `0021`) : `(table, colonne)`.
 COLONNES_SUPPRIMEES: tuple[tuple[str, str], ...] = (
     ("liaisons_compte", "derniere_utilisation_at"),
     ("etudes_json", "sync_source"),
+    # Le phasage technique n'est plus un document : l'analyse désigne son PDF elle-même.
+    ("analyses_phasage", "document_id"),
 )
 
 #: Colonnes que `0020` rend nullables : `(table, colonne)`.
@@ -457,6 +462,46 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
         applicatif.execute("DELETE FROM empreintes_requetes_carte WHERE expire_at <= now()")
 
 
+def _supprimer_des_avenants(applicatif: psycopg.Connection, echecs: list[str]) -> None:
+    """`documents.document_parent_id` (0023) en `NO ACTION` : un document d'origine ne se
+    supprime pas seul, mais un `DELETE` qui emporte aussi ses avenants passe — celui de la
+    suppression d'une étude (`services/suppression_etude.py`), où le parent part le premier.
+
+    Transaction annulée, comme `_ecrire_dans_les_tables_du_lot2`.
+    """
+    with applicatif.transaction(force_rollback=True):
+        (etude_id,) = applicatif.execute(
+            "INSERT INTO etudes (numero, type_contrat, hubspot_deal_id) "
+            "VALUES ('9998', 'CE', 'ci-avenants') RETURNING id"
+        ).fetchone()
+        (type_id,) = applicatif.execute(
+            "INSERT INTO types_document (code, libelle, famille, role_destinataire) "
+            "VALUES ('CI', 'CI', 'contractuel', 'signataire') RETURNING id"
+        ).fetchone()
+        (parent_id,) = applicatif.execute(
+            "INSERT INTO documents (etude_id, type_document_id, drive_file_id, nom_fichier, "
+            "statut) VALUES (%s, %s, 'ci-parent', 'ci-parent', 'signe') RETURNING id",
+            (etude_id, type_id),
+        ).fetchone()
+        applicatif.execute(
+            "INSERT INTO documents (etude_id, type_document_id, drive_file_id, nom_fichier, "
+            "statut, document_parent_id) VALUES (%s, %s, 'ci-avenant', 'ci-avenant', "
+            "'brouillon', %s)",
+            (etude_id, type_id, parent_id),
+        )
+        try:
+            with applicatif.transaction():
+                applicatif.execute("DELETE FROM documents WHERE id = %s", (parent_id,))
+            echecs.append("fk_documents_document_parent_id laisse supprimer un parent seul")
+        except errors.ForeignKeyViolation:
+            pass
+        try:
+            with applicatif.transaction():
+                applicatif.execute("DELETE FROM documents WHERE etude_id = %s", (etude_id,))
+        except errors.ForeignKeyViolation as erreur:
+            echecs.append(f"un DELETE qui emporte parent et avenants est refusé : {erreur}")
+
+
 def verifier_tete() -> None:
     echecs: list[str] = []
 
@@ -554,6 +599,7 @@ def verifier_tete() -> None:
             )
             applicatif.execute("DELETE FROM jetons_liage WHERE expire_at <= now()")
         _ecrire_dans_les_tables_du_lot2(applicatif, echecs)
+        _supprimer_des_avenants(applicatif, echecs)
 
     _conclure(
         echecs,

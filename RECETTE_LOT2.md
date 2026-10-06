@@ -59,7 +59,10 @@ qu'un phasage réel n'écrit que par livrable), ce n'est pas un échec : les man
 le contrôle avec HubSpot ; un contexte complémentaire les lève, et l'écart « aucun intervenant »
 apparaît ensuite.
 L'audit porte `phasage.depot` puis `phasage.analyse` (et `phasage.contexte` si un contexte a été
-saisi).
+saisi). Le PDF est rangé dans le dossier Drive de l'étude mais **n'est pas un document
+d'étude** : il n'apparaît pas dans la liste « Documents d'étude » de la carte ni dans
+l'explorateur de l'admin (aucun `document.import`) ; il s'ouvre par le lien que portent la
+section phasage de la carte et l'écran phasage de l'étude dans l'admin.
 
 **À noter au passage** — la durée de l'appel (NFR-10 borne à 120 s), la consommation rendue, si
 le résultat déclare des **manques**, et si les **semaines** de chaque phase ont été lues (elles

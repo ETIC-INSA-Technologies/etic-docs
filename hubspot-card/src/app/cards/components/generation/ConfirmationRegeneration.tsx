@@ -12,8 +12,8 @@
  *
  * **L'ordre compte** : la suggestion d'avenant vient d'abord, la porte de sortie ensuite. Le
  * cahier veut que la confirmation *suggère* l'avenant (AV pour une CE ou un BC, ARM pour un RM) ;
- * c'est un conseil, pas un obstacle — d'où le bouton qui bascule la fenêtre sur le type d'avenant,
- * puis, en dessous, la case qui assume la régénération.
+ * c'est un conseil, pas un obstacle — d'où le bouton qui bascule la fenêtre sur un avenant **du
+ * document existant** (§15.14), puis, en dessous, la case qui assume la régénération.
  *
  * Le message est rédigé par le serveur : la carte n'en écrit pas un second.
  */
@@ -28,17 +28,16 @@ import {
   Text,
 } from '@hubspot/ui-extensions';
 
-import type { Regeneration, TypeGenerable } from '../../api/types.ts';
+import type { Regeneration, TypeAvenant } from '../../api/types.ts';
 import { varianteStatut } from '../../format.ts';
 
 interface ProprietesConfirmationRegeneration {
+  /** Porte l'avenant suggéré (`avenant`) : sans lui, pas de bouton de bascule. */
   regeneration: Regeneration;
-  /** Types que cette section peut générer : l'avenant n'est suggéré que s'il en fait partie. */
-  typesProposables: TypeGenerable[];
   /** Vrai quand l'utilisateur a accepté de régénérer malgré la suggestion d'avenant. */
   accepte: boolean;
-  /** Bascule la fenêtre sur le type d'avenant suggéré, aperçu compris. */
-  onChoisirType: (typeDocumentId: number) => void;
+  /** Bascule la fenêtre sur l'avenant suggéré du document existant, aperçu compris. */
+  onChoisirAvenant: (avenant: TypeAvenant) => void;
   onAccepter: (accepte: boolean) => void;
   /** Vrai pendant une écriture : ni la bascule ni la case ne doivent partir en double. */
   occupe: boolean;
@@ -46,22 +45,15 @@ interface ProprietesConfirmationRegeneration {
 
 export function ConfirmationRegeneration({
   regeneration,
-  typesProposables,
   accepte,
-  onChoisirType,
+  onChoisirAvenant,
   onAccepter,
   occupe,
 }: ProprietesConfirmationRegeneration) {
   // Lu tel qu'il est servi (`regeneration.document`) : le document déjà présent, celui que la
   // génération remplacerait ou doublerait.
   const existant = regeneration.document;
-  // L'avenant n'est suggéré que si cette section peut le générer : un type inactif ou sans
-  // template n'est pas proposable, et un bouton menant à un refus ne vaut pas mieux que rien.
-  const codeAvenant = regeneration.avenant_code;
-  const avenant =
-    codeAvenant === null
-      ? undefined
-      : typesProposables.find((type) => type.code === codeAvenant);
+  const avenant = regeneration.avenant;
 
   return (
     <Alert
@@ -92,9 +84,7 @@ export function ConfirmationRegeneration({
                   variant="primary"
                   size="sm"
                   disabled={occupe}
-                  onClick={() => {
-                    onChoisirType(avenant.id);
-                  }}
+                  onClick={() => onChoisirAvenant(avenant)}
                 >
                   Créer plutôt un {avenant.libelle} ({avenant.code})
                 </Button>

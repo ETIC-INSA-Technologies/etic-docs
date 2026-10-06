@@ -14,7 +14,7 @@ corps. Ici, le serveur produit le document ; le corps ne dit que lequel.
 L'**export PDF** (GEN-05), lui, n'est pas ici mais dans `api/v1/documents.py` : il agit sur un
 document qui existe déjà, désigné par son identifiant, et il se lit à côté du changement de
 statut plutôt qu'à côté d'une création. La liste des types générables n'a pas de route propre :
-l'admin lit le référentiel complet (`GET /types-document`, qui porte `actif` et
+l'admin lit le référentiel complet (`GET /types-document`, qui porte `archive` et
 `template_drive_file_id`), et la carte la reçoit avec son contexte (HUB-08).
 
 Chaque route est `async` : ses services attendent HubSpot, le Drive et les API Docs/Slides, et
@@ -63,6 +63,7 @@ async def simuler_generation(
         etude_id=donnees.etude_id,
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
+        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
@@ -82,12 +83,19 @@ async def generer_document(
 
     Refus, tous **avant** la copie, donc sans qu'aucun fichier n'ait été créé : `502` HubSpot
     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
-    type désactivé ; `409` (`details.raison` : `type_non_generable` pour une facture ou le
-    phasage technique, `template_absent`, `template_introuvable`,
+    type archivé ; `409` (`details.raison` : `type_non_generable` pour une facture,
+    `template_absent`, `template_introuvable`,
     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
     document envoyé ou signé (GEN-06).
+
+    Un **avenant** (§5.3, §15.14) se génère avec `document_parent_id`, le document signé qu'il
+    complète — l'un des `types_avenant_possibles` de ce document pour type. Son fichier porte
+    son rang (`3732 - AV2 - Avenant`) ; un ARM reprend l'intervenant de son RM. Refus propres :
+    `422` sur `document_parent_id`, `404` si le document n'est pas de l'étude, `409
+    document_parent_non_signe`. Un avenant n'attend jamais de confirmation : seul son
+    brouillon généré se remplace, sinon c'est l'avenant suivant.
 
     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
     demande pas, et la poser sans qu'elle soit due ne change rien.
@@ -103,6 +111,7 @@ async def generer_document(
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
         confirmation=donnees.confirmation,
+        document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )

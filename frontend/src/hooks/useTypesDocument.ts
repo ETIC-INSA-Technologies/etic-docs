@@ -8,8 +8,11 @@ import {
   listerTypesDocument,
   modifierTypeDocument,
   remplacerBalises,
+  remplacerParents,
+  supprimerTypeDocument,
 } from "../api/typesDocument";
 import { invaliderCles } from "../lib/queryClient";
+import { invaliderDocuments } from "./useDocuments";
 import type {
   Balise,
   BaliseEcriture,
@@ -109,12 +112,39 @@ export function useCreerTypeDocument() {
   });
 }
 
-/** ADM-03 — modification partielle, désactivation logique comprise (`actif: false`). */
+/** ADM-03 — modification partielle, archivage compris (`archive: true`). */
 export function useModifierTypeDocument() {
   const invalider = useInvalidationReferentiel();
   return useMutation<TypeDocument, ApiError, { id: number; corps: TypeDocumentMaj }>({
     mutationFn: ({ id, corps }) => modifierTypeDocument(id, corps),
     onSuccess: invalider,
+  });
+}
+
+/** ADM-03 — suppression d'un type : ses balises quittent le cache sans être relues (elles
+ *  répondraient 404), la liste est relue. */
+export function useSupprimerTypeDocument() {
+  const queryClient = useQueryClient();
+  return useMutation<null, ApiError, number>({
+    mutationFn: supprimerTypeDocument,
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: clesTypesDocument.balises(id) });
+      invaliderCles(queryClient, clesTypesDocument.toutListe());
+    },
+  });
+}
+
+/** Types qu'un type d'avenant complète (§5.3). Les documents sont relus aussi : les avenants
+ *  qu'ils proposent (`types_avenant_possibles`) dépendent de ces liens. */
+export function useRemplacerParents() {
+  const queryClient = useQueryClient();
+  const invalider = useInvalidationReferentiel();
+  return useMutation<TypeDocument, ApiError, { id: number; typeParentIds: number[] }>({
+    mutationFn: ({ id, typeParentIds }) => remplacerParents(id, typeParentIds),
+    onSuccess: () => {
+      invalider();
+      invaliderDocuments(queryClient);
+    },
   });
 }
 

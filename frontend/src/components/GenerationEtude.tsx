@@ -3,6 +3,7 @@ import type { CibleGeneration } from "../hooks/useGeneration";
 import { useGenererDocument, useSimulerGeneration } from "../hooks/useGeneration";
 import { useIntervenants } from "../hooks/useEtudes";
 import { useTypesDocument } from "../hooks/useTypesDocument";
+import type { AvenantDemande } from "../lib/avenants";
 import { donneesManquantesDuRefus, refusConfirmation } from "../lib/generation";
 import { libelleContact, nomsIndisponibles } from "../lib/intervenants";
 import { libelleRole } from "../lib/libelles";
@@ -17,6 +18,7 @@ import { Button } from "./Button";
 import { Card, CardBody, CardHeader } from "./Card";
 import { ChampTypeDocument } from "./ChampTypeDocument";
 import { ErrorState } from "./ErrorState";
+import { DocumentsEtude } from "./etude/DocumentsEtude";
 import { EtatRequete } from "./EtatRequete";
 import { Field, Select } from "./Field";
 import { ApercuGenere } from "./generation/ApercuGenere";
@@ -42,18 +44,25 @@ import { DocumentProduit } from "./generation/DocumentProduit";
  */
 export function GenerationEtude({
   etudeId,
+  actif = true,
   intervenants,
 }: {
   etudeId: string;
+  /** Faux tant que l'onglet qui porte l'écran est masqué : la liste des documents attend. */
+  actif?: boolean;
   /** Intervenants de CETTE étude (bloc Personnes du JSON) : un document intervenant ne peut
    *  désigner qu'eux, et le serveur refuse tout autre contact. */
   intervenants: IntervenantEtude[];
 }) {
-  const types = useTypesDocument({ actifs_seulement: true });
+  const types = useTypesDocument({ archive: false });
   const generables = typesGenerables(types.data);
 
-  const [typeId, setTypeId] = useState("");
-  const [contactId, setContactId] = useState("");
+  // Soit un type choisi dans la liste (et son intervenant), soit l'avenant demandé par « + »
+  // sur un document signé — l'intervenant d'un ARM est alors repris de son RM par le serveur.
+  const [choix, setChoix] = useState<Choix>({ nature: "type", typeId: "", contactId: "" });
+  const avenant = choix.nature === "avenant" ? choix.demande : null;
+  const typeId = choix.nature === "type" ? choix.typeId : "";
+  const contactId = choix.nature === "type" ? choix.contactId : "";
   const typeChoisi = generables.find((type) => String(type.id) === typeId);
   const documentIntervenant = estTypeIntervenant(typeChoisi);
 
@@ -79,23 +88,37 @@ export function GenerationEtude({
     // parte jamais avec une convention. D'un document intervenant à un autre (RM → avenant),
     // c'est la même personne.
     const nouveau = generables.find((type) => String(type.id) === valeur);
-    if (!(documentIntervenant && estTypeIntervenant(nouveau))) setContactId("");
-    setTypeId(valeur);
+    const garde = documentIntervenant && estTypeIntervenant(nouveau);
+    setChoix({ nature: "type", typeId: valeur, contactId: garde ? contactId : "" });
     oublierApercu();
   }
 
   function choisirIntervenant(valeur: string) {
-    setContactId(valeur);
+    setChoix({ nature: "type", typeId, contactId: valeur });
     oublierApercu();
   }
 
-  const pret = typeId !== "" && (!documentIntervenant || contactId !== "");
-  const cible: CibleGeneration = {
-    type_document_id: Number(typeId),
-    // Le champ n'est ENVOYÉ que pour la famille qui l'attend : sur une autre, même vide, il
-    // vaudrait un intervenant fourni et ferait refuser la génération.
-    ...(documentIntervenant ? { hubspot_contact_id: contactId } : {}),
-  };
+  /** L'aperçu de `cibleVerifiee` remplace le précédent dès qu'il arrive. */
+  function simuler(cibleVerifiee: CibleGeneration) {
+    simulation.mutate(cibleVerifiee, { onSuccess: setApercu, onError: () => setApercu(null) });
+  }
+
+  /** « Faire un avenant » : le choix vaut demande, la vérification part aussitôt. */
+  function faireAvenant(demande: AvenantDemande) {
+    setChoix({ nature: "avenant", demande });
+    oublierApercu();
+    simuler(cibleAvenant(demande));
+  }
+
+  const pret = avenant !== null || (typeId !== "" && (!documentIntervenant || contactId !== ""));
+  const cible: CibleGeneration = avenant
+    ? cibleAvenant(avenant)
+    : {
+        type_document_id: Number(typeId),
+        // Le champ n'est ENVOYÉ que pour la famille qui l'attend : sur une autre, même vide,
+        // il vaudrait un intervenant fourni et ferait refuser la génération.
+        ...(documentIntervenant ? { hubspot_contact_id: contactId } : {}),
+      };
 
   const manquantesDuRefus = donneesManquantesDuRefus(generation.error);
   const refus = refusConfirmation(generation.error);
@@ -105,7 +128,7 @@ export function GenerationEtude({
   function verifier() {
     generation.reset();
     setDocumentGenere(null);
-    simulation.mutate(cible, { onSuccess: setApercu, onError: () => setApercu(null) });
+    simuler(cible);
   }
 
   /** Les taux viennent d'être enregistrés : la fenêtre affiche la réponse sans attendre, et la
@@ -132,31 +155,45 @@ export function GenerationEtude({
 
   return (
     <div className="space-y-4">
+      <DocumentsEtude etudeId={etudeId} actif={actif} onFaireAvenant={faireAvenant} />
+
       <Card>
         <CardHeader titre="Générer un document" />
         <CardBody>
           <EtatRequete
             chargement={types.isPending}
             erreur={types.error}
-            vide={generables.length === 0}
+            vide={generables.length === 0 && avenant === null}
             onReessayer={() => void types.refetch()}
             titreVide="Aucun type de document n'est prêt à être généré"
-            descriptionVide="Un type ne se génère qu'actif et doté d'un template Drive. Associez un template au type depuis le référentiel des types de documents."
+            descriptionVide="Un type ne se génère que non archivé et doté d'un template Drive. Associez un template au type depuis le référentiel des types de documents."
             lignesSquelette={3}
           >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ChampTypeDocument types={generables} valeur={typeId} onChoisir={choisirType} />
+            {avenant ? (
+              <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
+                <span>
+                  Avenant <span className="font-mono">{avenant.type.code}</span> de «{" "}
+                  {avenant.parent.nom_fichier} »
+                </span>
+                <Button taille="sm" variante="discret" onClick={() => choisirType("")}>
+                  Choisir un autre type
+                </Button>
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ChampTypeDocument types={generables} valeur={typeId} onChoisir={choisirType} />
 
-              {/* Demandé quand, et seulement quand, le type choisi appartient à la famille
-                  « intervenant » : un document d'une autre famille n'en désigne aucun. */}
-              {documentIntervenant && (
-                <ChampIntervenant
-                  intervenants={intervenants}
-                  valeur={contactId}
-                  onChanger={choisirIntervenant}
-                />
-              )}
-            </div>
+                {/* Demandé quand, et seulement quand, le type choisi appartient à la famille
+                    « intervenant » : un document d'une autre famille n'en désigne aucun. */}
+                {documentIntervenant && (
+                  <ChampIntervenant
+                    intervenants={intervenants}
+                    valeur={contactId}
+                    onChanger={choisirIntervenant}
+                  />
+                )}
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <Button
@@ -182,8 +219,7 @@ export function GenerationEtude({
         <ApercuGenere
           etudeId={etudeId}
           apercu={apercu}
-          types={generables}
-          onChoisirType={choisirType}
+          onFaireAvenant={faireAvenant}
           enCours={generation.isPending}
           onGenerer={generer}
           onRevalider={verifier}
@@ -203,6 +239,17 @@ export function GenerationEtude({
       )}
     </div>
   );
+}
+
+/** Ce qui sera vérifié puis généré : un type de la liste et son intervenant, ou un avenant. */
+type Choix =
+  | { nature: "type"; typeId: string; contactId: string }
+  | { nature: "avenant"; demande: AvenantDemande };
+
+/** Un avenant se demande par son type et son document d'origine, sans intervenant : celui
+ *  d'un ARM est repris du RM qu'il complète. */
+function cibleAvenant({ parent, type }: AvenantDemande): CibleGeneration {
+  return { type_document_id: type.id, document_parent_id: parent.id };
 }
 
 /**

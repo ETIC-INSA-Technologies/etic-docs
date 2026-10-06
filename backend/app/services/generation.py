@@ -58,7 +58,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -95,6 +95,7 @@ from app.integrations.drive import (
 from app.integrations.hubspot import HubSpotClient
 from app.models import Balise, Document, Etude, TypeDocument
 from app.schemas.contexte import ContexteEtude, ContexteIntervenant
+from app.schemas.document import TypeAvenantOut
 from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.generation import (
     ApercuGenerationOut,
@@ -107,6 +108,7 @@ from app.schemas.generation import (
 )
 from app.services import (
     audit,
+    avenants,
     contexte_etude,
     documents,
     etudes,
@@ -116,19 +118,9 @@ from app.services import (
     synchronisation_action,
     types_document,
 )
-from app.services.resolution_balises import DonneeManquante, Resolution
+from app.services.resolution_balises import ContexteAvenant, DonneeManquante, Resolution
 
 logger = logging.getLogger(__name__)
-
-#: Type d'avenant suggéré à la régénération d'un document déjà envoyé ou signé (GEN-06) : `AV`
-#: pour une convention d'étude ou un bon de commande, `ARM` pour un récapitulatif de mission.
-#: Une suggestion, pas une règle du référentiel : le type suggéré n'a pas à exister ni à être
-#: actif pour que la confirmation ait lieu, et un type absent de cette table n'en reçoit aucune.
-AVENANTS_SUGGERES: Final[Mapping[str, str]] = {
-    "CE": "AV",
-    "BC": "AV",
-    "RM": "ARM",
-}
 
 #: `details.raison` d'une génération refusée faute de données (GEN-04) : chaîne machine stable,
 #: sur laquelle l'admin et la carte branchent leur écran. Le code d'erreur reste `conflict` —
@@ -136,12 +128,15 @@ AVENANTS_SUGGERES: Final[Mapping[str, str]] = {
 RAISON_DONNEES_MANQUANTES: Final[str] = "donnees_manquantes"
 
 #: `details.raison` d'une génération demandée pour un type qu'ETIC Docs ne génère jamais :
-#: une facture (famille trésorerie, §3.3) ou le phasage technique (§5.3).
+#: une facture (famille trésorerie, §3.3).
 RAISON_TYPE_NON_GENERABLE: Final[str] = "type_non_generable"
 
 #: `details.raison` d'une régénération dont le brouillon a changé pendant la génération —
 #: passé `envoye`, ou déjà remplacé par une génération concurrente (GEN-06).
 RAISON_BROUILLON_MODIFIE: Final[str] = "brouillon_modifie"
+
+#: `details.raison` d'un avenant dont le rang a été pris par une génération concurrente.
+RAISON_AVENANT_CONCURRENT: Final[str] = "avenant_concurrent"
 
 #: `details.raison` d'une génération refusée faute de template exploitable (ADM-03).
 RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
@@ -171,7 +166,8 @@ class Regeneration:
     document: Document
     #: `remplacement` (brouillon généré) | `confirmation` (envoyé ou signé).
     issue: str
-    avenant_code: str | None
+    #: Type d'avenant que la confirmation suggère plutôt qu'une nouvelle version ; `None` sinon.
+    avenant: TypeDocument | None
     message: str
 
     @property
@@ -206,6 +202,10 @@ class Preparation:
     #: manquante, et la génération est refusée avant la copie.
     nom_dossier: str | None
     regeneration: Regeneration | None
+    #: Document d'origine d'un avenant (§15.14) ; `None` pour tout autre document.
+    parent: Document | None = None
+    #: Rang de l'avenant (AV1, AV2…) décidé à la préparation et porté par `nom_fichier`.
+    rang_avenant: int | None = None
 
     @property
     def donnees_manquantes(self) -> tuple[DonneeManquante, ...]:
@@ -217,8 +217,12 @@ class Preparation:
 
 
 def types_generables(db: Session) -> list[TypeGenerableOut]:
-    """Types de documents que la génération accepte : **actifs, générables et dotés d'un
-    template** (GEN-03).
+    """Types de documents que la génération accepte : **non archivés, générables et dotés d'un
+    template** (GEN-03) — et qui ne sont pas des types d'avenant.
+
+    Un type d'avenant (§15.14) ne se génère que depuis le document signé qu'il complète : il
+    est proposé sur ce document (`types_avenant_possibles`), pas dans le menu général, où la
+    génération le refuserait faute de document d'origine.
 
     Servi avec le contexte de la carte (HUB-08, HUB-09) : le référentiel complet est réservé à
     `eticdocs.manage` (ADM-03), et un utilisateur `eticdocs.write` n'a aucun autre moyen de
@@ -228,9 +232,9 @@ def types_generables(db: Session) -> list[TypeGenerableOut]:
     """
     return [
         TypeGenerableOut.model_validate(type_document)
-        for type_document in types_document.lister(db, actifs_seulement=True)
-        if types_document.est_generable(code=type_document.code, famille=type_document.famille)
-        and (type_document.template_drive_file_id or "").strip()
+        for type_document in types_document.lister(db, archive=False)
+        if types_document.est_proposable(type_document)
+        and not avenants.est_type_avenant(type_document)
     ]
 
 
@@ -250,8 +254,11 @@ def retribution_attendue(type_document: TypeDocument) -> bool:
 # --------------------------------------------------------------------------------------
 
 
-def nom_fichier_genere(etude: Etude, type_document: TypeDocument) -> str:
+def nom_fichier_genere(etude: Etude, type_document: TypeDocument, rang: int | None = None) -> str:
     """Nom du fichier généré : `<identifiant> - <code> - <libellé du type>`.
+
+    Un avenant porte son **rang** parmi les avenants de son document d'origine (§15.14) :
+    `3732 - AV1 - Avenant`, `3732 - AV2 - Avenant`.
 
     Aucune donnée personnelle, **y compris pour un document intervenant** : c'est le dossier
     `…/Intervenants/<Prénom Nom>` qui désigne la personne (INT-03), et lui seul. Un nom de
@@ -261,7 +268,8 @@ def nom_fichier_genere(etude: Etude, type_document: TypeDocument) -> str:
     Pas d'extension : un Google Docs et un Google Slides n'en portent pas sur le Drive. Le PDF
     exporté, lui, en porte une (`nom_fichier_pdf`).
     """
-    return f"{etude.numero} - {type_document.code} - {type_document.libelle}"
+    code = type_document.code if rang is None else f"{type_document.code}{rang}"
+    return f"{etude.numero} - {code} - {type_document.libelle}"
 
 
 def nom_fichier_pdf(document: Document) -> str:
@@ -279,15 +287,18 @@ def nom_fichier_pdf(document: Document) -> str:
 
 
 def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
-    """Type actif, générable (§3.3, §5.3) et **doté d'un template** (GEN-03)."""
+    """Type non archivé, générable (§3.3, §5.3) et **doté d'un template** (GEN-03) — la règle de
+    `types_document.est_proposable`, dont chaque condition manquée a ici son refus."""
     type_document = types_document.obtenir(db, type_document_id)
-    if not type_document.actif:
+    if types_document.est_proposable(type_document):
+        return type_document
+    if type_document.archive:
         raise invalid_request(
-            "Ce type de document est désactivé : choisissez un type actif.",
+            "Ce type de document est archivé : choisissez-en un autre.",
             type_document_id=type_document_id,
             code=type_document.code,
         )
-    if not types_document.est_generable(code=type_document.code, famille=type_document.famille):
+    if not types_document.est_generable(famille=type_document.famille):
         raise conflict(
             f"Le type « {type_document.code} » ne se génère pas : importez le document "
             "déposé sur le Drive.",
@@ -372,7 +383,12 @@ def _est_brouillon_genere(document: Document) -> bool:
 
 
 def _document_de_meme_type(
-    db: Session, *, etude_id: int, type_document_id: int, hubspot_contact_id: str | None
+    db: Session,
+    *,
+    etude_id: int,
+    type_document_id: int,
+    hubspot_contact_id: str | None,
+    document_parent_id: int | None = None,
 ) -> Document | None:
     """Le document à régénérer : même étude, même type et, pour un intervenant, même personne.
 
@@ -387,6 +403,10 @@ def _document_de_meme_type(
     fichier qu'un membre a déposé (`origine`, `DATABASE.md` §4.5).
 
     À égalité, le plus récent : c'est celui que la carte et l'explorateur montrent en tête.
+
+    Un **avenant** (§15.14) ne se compare qu'aux avenants du même document d'origine, et seul
+    un brouillon généré l'attend : un avenant déjà envoyé ou signé n'appelle aucune
+    confirmation — en refaire un, c'est faire le suivant (AV2 après AV1).
     """
     requete = select(Document).where(
         Document.etude_id == etude_id,
@@ -395,6 +415,7 @@ def _document_de_meme_type(
         # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
         # rien rendu, et aucune CE ne se serait jamais régénérée.
         Document.hubspot_contact_id == hubspot_contact_id,
+        Document.document_parent_id == document_parent_id,
     )
     lignes = list(
         db.execute(requete.order_by(Document.created_at.desc(), Document.id.desc())).scalars()
@@ -402,11 +423,13 @@ def _document_de_meme_type(
     brouillons = [ligne for ligne in lignes if _est_brouillon_genere(ligne)]
     if brouillons:
         return brouillons[0]
+    if document_parent_id is not None:
+        return None
     engages = [ligne for ligne in lignes if ligne.statut != statuts_document.STATUT_BROUILLON]
     return engages[0] if engages else None
 
 
-def _regeneration(document: Document | None, *, type_document: TypeDocument) -> Regeneration | None:
+def _regeneration(document: Document | None) -> Regeneration | None:
     """Ce qui attend un document de même type déjà présent (GEN-06)."""
     if document is None:
         return None
@@ -414,23 +437,26 @@ def _regeneration(document: Document | None, *, type_document: TypeDocument) -> 
         return Regeneration(
             document=document,
             issue="remplacement",
-            avenant_code=None,
+            avenant=None,
             message=(
                 f"Un brouillon de ce type existe déjà ({document.nom_fichier}) : il sera "
                 "remplacé, et son fichier mis à la corbeille du Drive."
             ),
         )
 
-    avenant = AVENANTS_SUGGERES.get(type_document.code)
+    # Suggestion tirée des liens du référentiel (§15.14) : les avenants générables sur ce
+    # document, qui ne le sont que s'il est signé.
+    possibles = avenants.types_possibles(document)
     suggestion = (
-        f" Un avenant ({avenant}) est en général préférable à une nouvelle version."
-        if avenant is not None
+        f" Un avenant ({', '.join(type_avenant.code for type_avenant in possibles)}) est en "
+        "général préférable à une nouvelle version."
+        if possibles
         else ""
     )
     return Regeneration(
         document=document,
         issue="confirmation",
-        avenant_code=avenant,
+        avenant=possibles[0] if possibles else None,
         message=(
             "Ce document a déjà été "
             f"{libelles.libelle(libelles.STATUTS_DOCUMENT, document.statut).lower()} "
@@ -449,6 +475,10 @@ class _ControlesBase:
     hubspot_contact_id: str | None
     balises: Sequence[Balise]
     existant: Document | None
+    parent: Document | None
+    #: Avenant à produire (§15.14) — son rang (`numero`, AV1, AV2…) et son document d'origine ;
+    #: `None` hors avenant.
+    avenant: ContexteAvenant | None
 
 
 def _controles_base(
@@ -457,11 +487,12 @@ def _controles_base(
     etude_id: int,
     type_document_id: int,
     hubspot_contact_id: str | None,
+    document_parent_id: int | None = None,
 ) -> _ControlesBase:
     """Tout ce que la génération lit ou décide en base, en **une seule** étape.
 
-    Étude, type actif doté d'un template, invariant du document intervenant (MET-16), balises
-    déclarées pour le type (GEN-02) et document de même type déjà présent (GEN-06) : cinq
+    Étude, type non archivé doté d'un template, invariant du document intervenant (MET-16),
+    balises déclarées pour le type (GEN-02) et document de même type déjà présent (GEN-06) : cinq
     lectures qui ne dépendent que des identifiants reçus, donc un seul passage dans
     l'exécuteur. Ce module est asynchrone de bout en bout (`api/v1/generation.py`) : chaque
     accès synchrone laissé sur la boucle d'événements la bloquerait le temps d'un aller-retour
@@ -472,22 +503,36 @@ def _controles_base(
     """
     etude = etudes.obtenir(db, etude_id)
     type_document = _verifier_type(db, type_document_id)
-    intervenant = documents.verifier_intervenant(
+    # Avenant (§15.14) : le document d'origine d'abord — un ARM reprend l'intervenant de son
+    # RM —, puis l'invariant de MET-16, partagé avec l'import.
+    parent, intervenant = documents.verifier_parent_et_intervenant(
         db,
         etude=etude,
         type_document=type_document,
+        document_parent_id=document_parent_id,
         hubspot_contact_id=hubspot_contact_id,
+    )
+    existant = _document_de_meme_type(
+        db,
+        etude_id=etude.id,
+        type_document_id=type_document.id,
+        hubspot_contact_id=intervenant,
+        document_parent_id=None if parent is None else parent.id,
     )
     return _ControlesBase(
         etude=etude,
         type_document=type_document,
         hubspot_contact_id=intervenant,
         balises=types_document.lister_balises(db, type_document_id=type_document.id),
-        existant=_document_de_meme_type(
-            db,
-            etude_id=etude.id,
-            type_document_id=type_document.id,
-            hubspot_contact_id=intervenant,
+        existant=existant,
+        parent=parent,
+        avenant=None
+        if parent is None
+        else ContexteAvenant(
+            numero=avenants.rang(parent, remplace=existant),
+            code_origine=parent.type_document.code,
+            type_origine=parent.type_document.libelle,
+            fichier_origine=parent.nom_fichier,
         ),
     )
 
@@ -499,18 +544,22 @@ async def preparer(
     type_document_id: int,
     hubspot_contact_id: str | None,
     principal: Principal,
+    document_parent_id: int | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
 ) -> Preparation:
     """Tout ce qui précède la copie du template — **sans rien créer** (GEN-03, GEN-04, GEN-06).
 
+    `document_parent_id` : document signé qu'un **avenant** complète (§15.14) — obligatoire
+    pour un type d'avenant, refusé pour les autres (`services/avenants.py::verifier_parent`).
+
     Séquence, dans cet ordre strict :
 
     1. **resynchronisation** du JSON d'étude, ou refus de l'action (MET-10) — `502` si HubSpot
        est indisponible, `409` si l'étude reste incohérente avec sa transaction ;
-    2. tout ce qui se lit en base, en une étape (`_controles_base`) : étude, **type actif doté
-       d'un template**, invariant du document intervenant (MET-16), balises déclarées pour le
+    2. tout ce qui se lit en base, en une étape (`_controles_base`) : étude, **type non archivé
+       doté d'un template**, invariant du document intervenant (MET-16), balises déclarées pour le
        type, et document de même type déjà présent ;
     3. template lu dans le Drive — présent, remplissable, et ses balises relevées — et, **en
        même temps**, **contexte d'étude** (GEN-01) ;
@@ -548,6 +597,7 @@ async def preparer(
         etude_id=etude_id,
         type_document_id=type_document_id,
         hubspot_contact_id=hubspot_contact_id,
+        document_parent_id=document_parent_id,
     )
     etude, type_document, intervenant_id = base.etude, base.type_document, base.hubspot_contact_id
 
@@ -587,6 +637,7 @@ async def preparer(
         contexte,
         base.balises,
         intervenant=intervenant,
+        avenant=base.avenant,
         cles_template=list(formes_template),
     )
     nom_dossier: str | None = None
@@ -607,9 +658,13 @@ async def preparer(
         resolution=resolution,
         template=template,
         formes_template=formes_template,
-        nom_fichier=nom_fichier_genere(etude, type_document),
+        nom_fichier=nom_fichier_genere(
+            etude, type_document, None if base.avenant is None else base.avenant.numero
+        ),
         nom_dossier=nom_dossier,
-        regeneration=_regeneration(base.existant, type_document=type_document),
+        regeneration=_regeneration(base.existant),
+        parent=base.parent,
+        rang_avenant=None if base.avenant is None else base.avenant.numero,
     )
 
 
@@ -625,6 +680,7 @@ async def apercu(
     type_document_id: int,
     hubspot_contact_id: str | None = None,
     principal: Principal,
+    document_parent_id: int | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
@@ -641,6 +697,7 @@ async def apercu(
         type_document_id=type_document_id,
         hubspot_contact_id=hubspot_contact_id,
         principal=principal,
+        document_parent_id=document_parent_id,
         drive=drive,
         docs_slides=docs_slides,
         request=request,
@@ -683,14 +740,22 @@ def _refus_donnees_manquantes(preparation: Preparation) -> AppError:
 
 def _refus_confirmation(regeneration: Regeneration) -> AppError:
     """Refus de GEN-06 : régénérer un document envoyé ou signé demande une confirmation."""
+    avenant = _avenant_out(regeneration)
     return champ_refuse(
         "confirmation",
         regeneration.message,
         type_=TYPE_CONFIRMATION_REQUISE,
         document_id=regeneration.document.id,
         statut=regeneration.document.statut,
-        avenant_code=regeneration.avenant_code,
+        avenant=None if avenant is None else avenant.model_dump(),
     )
+
+
+def _avenant_out(regeneration: Regeneration) -> TypeAvenantOut | None:
+    """Le type d'avenant suggéré, tel qu'il sort de l'API (aperçu, refus de confirmation)."""
+    if regeneration.avenant is None:
+        return None
+    return TypeAvenantOut.model_validate(regeneration.avenant)
 
 
 #: Un intervenant sans prénom ni nom n'a pas de dossier Drive possible (INT-03, GEN-07) :
@@ -795,6 +860,32 @@ def _verrouiller_brouillon(db: Session, document_id: int, *, drive_file_id: str)
         )
 
 
+def _verrouiller_rang(db: Session, parent_id: int, *, rang: int) -> None:
+    """S'assure que le rang décidé à la préparation est toujours le suivant (§15.14).
+
+    Le nom du fichier porte le rang (`AV2`) dès la copie ; une génération concurrente d'un
+    avenant du même document l'aurait pris entre-temps, et deux fichiers porteraient `AV2`.
+    Même technique que `_verrouiller_brouillon` : un `UPDATE` sans effet pose le verrou de ligne
+    du document d'origine jusqu'au `commit`, puis les avenants sont recomptés. Le refus est levé
+    après la copie, donc compensé (NFR-06).
+    """
+    db.execute(
+        update(Document)
+        .where(Document.id == parent_id)
+        .values(document_parent_id=Document.document_parent_id)
+        .execution_options(synchronize_session=False)
+    )
+    existants = db.execute(
+        select(func.count()).select_from(Document).where(Document.document_parent_id == parent_id)
+    ).scalar_one()
+    if existants + 1 != rang:
+        raise conflict(
+            "Un autre avenant de ce document a été créé pendant la génération : relancez-la.",
+            raison=RAISON_AVENANT_CONCURRENT,
+            document_parent_id=parent_id,
+        )
+
+
 def _referencer(
     db: Session,
     *,
@@ -829,6 +920,8 @@ def _referencer(
         document.pdf_drive_file_id = None
         choix = "remplacement"
     else:
+        if preparation.parent is not None and preparation.rang_avenant is not None:
+            _verrouiller_rang(db, preparation.parent.id, rang=preparation.rang_avenant)
         document = Document(
             etude_id=etude.id,
             type_document_id=type_document.id,
@@ -837,6 +930,7 @@ def _referencer(
             statut=statuts_document.statut_initial(),
             hubspot_contact_id=preparation.hubspot_contact_id,
             origine=ORIGINE_DOCUMENT_GENERE,
+            document_parent_id=None if preparation.parent is None else preparation.parent.id,
         )
         db.add(document)
         choix = "nouveau" if preparation.regeneration is not None else "creation"
@@ -861,6 +955,7 @@ def _referencer(
             "template_drive_file_id": preparation.template.id,
             "statut": document.statut,
             "hubspot_contact_id": document.hubspot_contact_id,
+            "document_parent_id": document.document_parent_id,
             "choix": choix,
             "drive_file_id_remplace": ancien_fichier,
             "pdf_drive_file_id_remplace": pdf_remplace,
@@ -904,6 +999,7 @@ async def generer(
     hubspot_contact_id: str | None = None,
     confirmation: bool = False,
     principal: Principal,
+    document_parent_id: int | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
     request: Any = None,
@@ -913,12 +1009,14 @@ async def generer(
     Refus, tous **avant** la copie du template, donc sans qu'aucun fichier n'ait été créé :
 
     - `502` / `409` de MET-10 (HubSpot indisponible, étude incohérente) ;
-    - `404` type ou étude introuvable, `400` type désactivé, `409` type jamais généré (facture,
-      phasage technique), `409` template absent, disparu ou non remplissable ;
+    - `404` type ou étude introuvable, `400` type archivé, `409` type jamais généré
+      (facture), `409` template absent, disparu ou non remplissable ;
     - `422` sur `hubspot_contact_id` — intervenant absent d'un RM, posé sur un autre type, ou
       étranger à l'étude (MET-16) ;
     - `409 donnees_manquantes` — la liste de GEN-04, avec l'endroit où corriger chacune ;
-    - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06).
+    - `422` sur `confirmation` — régénération d'un document envoyé ou signé (GEN-06) ;
+    - pour un avenant (§15.14) : `422` sur `document_parent_id`, `404` parent hors de l'étude,
+      `409 document_parent_non_signe` (`services/avenants.py::verifier_parent`).
 
     Après la copie, deux refus seulement, compensés comme une panne (voir l'en-tête de
     module) : `409 balise_non_remplacee` — une balise relevée dans le template est restée en
@@ -930,6 +1028,7 @@ async def generer(
         type_document_id=type_document_id,
         hubspot_contact_id=hubspot_contact_id,
         principal=principal,
+        document_parent_id=document_parent_id,
         drive=drive,
         docs_slides=docs_slides,
         request=request,
@@ -1269,7 +1368,7 @@ def apercu_out(preparation: Preparation) -> ApercuGenerationOut:
             ),
             issue=regeneration.issue,  # type: ignore[arg-type]
             confirmation_requise=regeneration.confirmation_requise,
-            avenant_code=regeneration.avenant_code,
+            avenant=_avenant_out(regeneration),
             message=regeneration.message,
         ),
         retribution=fenetre_retribution_out(preparation.etude.id, preparation.modele)

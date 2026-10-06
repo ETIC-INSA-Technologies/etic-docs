@@ -13,6 +13,7 @@ import { Button } from "./Button";
 import { Card, CardBody, CardHeader, Donnee } from "./Card";
 import { EtatRequete } from "./EtatRequete";
 import { ErrorState } from "./ErrorState";
+import { LienExterne } from "./LienExterne";
 import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
 import { FormulaireRepartition } from "./phasage/FormulaireRepartition";
@@ -124,8 +125,15 @@ function SuiviAnalyse({
           titre="Analyse du phasage technique"
           description={
             <>
-              Document analysé : <span className="font-medium text-ink">{analyse.fichier}</span> ·
-              déposé le {formaterDateHeure(analyse.created_at)}
+              Document analysé :{" "}
+              {analyse.lien_drive ? (
+                <LienExterne href={analyse.lien_drive} className="font-medium">
+                  {analyse.fichier}
+                </LienExterne>
+              ) : (
+                <span className="font-medium text-ink">{analyse.fichier}</span>
+              )}{" "}
+              · déposé le {formaterDateHeure(analyse.created_at)}
             </>
           }
           actions={

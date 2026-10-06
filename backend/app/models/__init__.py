@@ -29,6 +29,7 @@ from app.models.liaison_compte import METHODES_LIAISON, LiaisonCompte
 from app.models.parametre import Parametre
 from app.models.session_admin import SessionAdmin
 from app.models.type_document import TypeDocument
+from app.models.type_document_avenant import TypeDocumentAvenant
 
 __all__ = [
     "INDEX_ANALYSE_OUVERTE",
@@ -52,6 +53,7 @@ __all__ = [
     "SessionAdmin",
     "TimestampMixin",
     "TypeDocument",
+    "TypeDocumentAvenant",
     "bigint_pk",
     "check_in",
 ]

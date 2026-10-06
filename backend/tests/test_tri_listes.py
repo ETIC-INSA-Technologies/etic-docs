@@ -269,7 +269,10 @@ def test_documents_une_seule_jointure_par_table(client, entetes_manage, catalogu
     assert reponse.status_code == 200, reponse.text
     assert {item["etude_numero"] for item in reponse.json()["items"]} == {"0421", "0422"}
     assert {item["type_code"] for item in reponse.json()["items"]} == {"CE", "FA"}
-    comptage, page = requetes
+    # Puis un chargement groupé pour toute la page (§15.14) : les types d'avenant de chaque type
+    # — jamais une requête par ligne. Sans avenant dans la page, aucun document d'origine à lire.
+    comptage, page, *avenants = requetes
+    assert len(avenants) == 1
     assert comptage.upper().startswith("SELECT COUNT(*)")
     assert "JOIN" not in comptage.upper()
     assert page.upper().count("JOIN ETUDES") == 1

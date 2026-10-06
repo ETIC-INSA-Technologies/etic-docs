@@ -56,7 +56,8 @@ const TYPES = [
     famille_libelle: "Contractuel",
     role_destinataire_libelle: "Signataire des documents légaux",
     template_drive_file_id: null,
-    actif: true,
+    generable: false,
+    archive: false,
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
   },
@@ -75,7 +76,7 @@ const TYPE_RM = {
   role_destinataire_libelle: "Intervenant.e",
 };
 
-/** Référentiel des tests qui touchent à l'intervenant : une CE et un RM, tous deux actifs. */
+/** Référentiel des tests qui touchent à l'intervenant : une CE et un RM, aucun archivé. */
 const TYPES_AVEC_RM = [...TYPES, TYPE_RM];
 
 /** Options du filtre et du formulaire : identifiant de contact HubSpot et nom LU dans
@@ -427,7 +428,7 @@ describe("import : le statut est choisi, jamais deviné (ADM-02, décision §15.
   });
 });
 
-const TYPE_DESACTIVE = {
+const TYPE_ARCHIVE = {
   ...TYPES[0],
   id: 2,
   code: "FA",
@@ -436,13 +437,13 @@ const TYPE_DESACTIVE = {
   famille_libelle: "Trésorerie",
   role_destinataire: "payeur",
   role_destinataire_libelle: "Payeur",
-  actif: false,
+  archive: true,
 };
 
-/** Référentiel complet pour le filtre, actifs seuls pour l'import — comme le serveur. */
+/** Référentiel complet pour le filtre, non archivés seuls pour l'import — comme le serveur. */
 function typesSelonRequete(url: string) {
   return reponseJson(
-    url.includes("actifs_seulement=true") ? TYPES : [...TYPES, TYPE_DESACTIVE],
+    url.includes("archive=false") ? TYPES : [...TYPES, TYPE_ARCHIVE],
   );
 }
 
@@ -467,7 +468,7 @@ describe("filtres de l'explorateur", () => {
     );
   });
 
-  it("propose au filtre les types désactivés, signalés, et garde un filtre sur l'un d'eux", async () => {
+  it("propose au filtre les types archivés, signalés, et garde un filtre sur l'un d'eux", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, [
       ["/types-document", typesSelonRequete],
       ["/api/v1/documents", pageDocuments],
@@ -477,7 +478,7 @@ describe("filtres de l'explorateur", () => {
     await waitFor(() => {
       const menu = screen.getByLabelText("Type de document") as HTMLSelectElement;
       expect(menu.value).toBe("FA");
-      expect(menu.selectedOptions[0]?.textContent).toBe("FA — Facture (désactivé)");
+      expect(menu.selectedOptions[0]?.textContent).toBe("FA — Facture (archivé)");
     });
     expect(
       simulation.appels.some(
@@ -485,7 +486,7 @@ describe("filtres de l'explorateur", () => {
       ),
     ).toBe(true);
 
-    // L'import, lui, ne propose que les types actifs.
+    // L'import, lui, ne propose que les types non archivés.
     const modale = await ouvrirImport();
     const choixType = () => within(modale.getByLabelText("Type de document"));
     await waitFor(() => expect(choixType().getAllByRole("option")).toHaveLength(2));
@@ -1040,5 +1041,163 @@ describe("import : chaque refus lié à l'intervenant se dit en langage métier"
 
     expect(await modale.findByText("Service externe indisponible")).toBeDefined();
     expect(modale.queryByText("HubSpot est injoignable")).toBeNull();
+  });
+});
+
+describe("import d'un avenant : rattaché à un document signé de l'étude (§5.3)", () => {
+  const TYPE_AV = {
+    ...TYPES[0],
+    id: 5,
+    code: "AV",
+    libelle: "Avenant",
+    types_parents_ids: [1],
+  };
+  const TYPE_ARM = {
+    ...TYPE_RM,
+    id: 6,
+    code: "ARM",
+    libelle: "Avenant de récapitulatif de mission",
+    types_parents_ids: [3],
+  };
+  // `types_avenant_acceptes` est calculé par le serveur : l'écran ne fait que le lire.
+  const SIGNES: Document[] = [
+    document(40, {
+      statut: "signe",
+      nom_fichier: "0421_CE.pdf",
+      types_avenant_acceptes: [{ id: 5, code: "AV", libelle: "Avenant" }],
+    }),
+    document(41, {
+      statut: "signe",
+      nom_fichier: "0421_RM_Martin.pdf",
+      type_document_id: 3,
+      types_avenant_acceptes: [{ id: 6, code: "ARM", libelle: "Avenant de récapitulatif" }],
+    }),
+    // Un avenant signé ne reçoit pas d'avenant : il n'est jamais proposé.
+    document(42, {
+      statut: "signe",
+      nom_fichier: "0421_AV1.pdf",
+      type_document_id: 5,
+      document_parent_id: 40,
+    }),
+  ];
+
+  function simulerImportAvenant(
+    corps: FormData[],
+    reponsePost: () => Response = () => reponseJson(document(99), 201),
+  ) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson([...TYPES_AVEC_RM, TYPE_AV, TYPE_ARM])],
+      ["/api/v1/etudes", etudesParNumero],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "POST") {
+            corps.push(init.body as FormData);
+            return reponsePost();
+          }
+          const params = new URL(url, "http://test").searchParams;
+          if (params.get("statut") === "signe" && params.get("etude") === "7") {
+            return reponseJson({ items: SIGNES, total: SIGNES.length, limit: 200, offset: 0 });
+          }
+          return pageDocuments(url);
+        },
+      ],
+    ]);
+  }
+
+  async function preparerAvenant(typeId: string, libelle: RegExp) {
+    rendrePage(<DocumentsPage />, "/documents");
+    const modale = await ouvrirImport();
+    await choisirType(modale, typeId, libelle);
+    await remplirResteImport(modale);
+    return modale;
+  }
+
+  it("demande le document d'origine parmi les documents signés du type complété", async () => {
+    const corps: FormData[] = [];
+    simulerImportAvenant(corps);
+    const modale = await preparerAvenant("5", /^AV — Avenant$/);
+
+    const champ = (await modale.findByLabelText("Document d'origine")) as HTMLSelectElement;
+    await modale.findByRole("option", { name: "0421_CE.pdf" });
+    expect([...champ.options].map((option) => option.text)).toEqual([
+      "Choisir un document signé…",
+      "0421_CE.pdf",
+    ]);
+    expect(boutonImporter(modale).disabled).toBe(true);
+
+    fireEvent.change(champ, { target: { value: "40" } });
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("document_parent_id")).toBe("40");
+    expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
+  });
+
+  it("ne demande pas d'intervenant pour l'avenant d'un récapitulatif : il est repris", async () => {
+    const corps: FormData[] = [];
+    simulerImportAvenant(corps);
+    const modale = await preparerAvenant("6", /Avenant de récapitulatif/);
+
+    expect(modale.queryByLabelText("Intervenant de l'étude")).toBeNull();
+    expect(modale.queryByText(/à choisir ci-dessous/)).toBeNull();
+    await modale.findByRole("option", { name: "0421_RM_Martin.pdf" });
+    fireEvent.change(modale.getByLabelText("Document d'origine"), { target: { value: "41" } });
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("document_parent_id")).toBe("41");
+    expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
+  });
+
+  it("n'envoie aucun document d'origine pour un type qui n'est pas un avenant", async () => {
+    const corps: FormData[] = [];
+    simulerImportAvenant(corps);
+    const modale = await preparerAvenant("1", /Convention d'étude/);
+
+    expect(modale.queryByLabelText("Document d'origine")).toBeNull();
+    fireEvent.click(boutonImporter(modale));
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.has("document_parent_id")).toBe(false);
+  });
+
+  async function refusSurLeChamp(reponsePost: () => Response) {
+    simulerImportAvenant([], reponsePost);
+    const modale = await preparerAvenant("5", /^AV — Avenant$/);
+    await modale.findByRole("option", { name: "0421_CE.pdf" });
+    fireEvent.change(modale.getByLabelText("Document d'origine"), { target: { value: "40" } });
+    fireEvent.click(boutonImporter(modale));
+    return modale;
+  }
+
+  it("affiche sur le champ le refus de validation du serveur", async () => {
+    const modale = await refusSurLeChamp(() =>
+      reponseErreur("validation_error", 422, {
+        errors: [
+          {
+            loc: ["body", "document_parent_id"],
+            msg: "Un avenant de type « AV » ne complète pas un document de type « RM ».",
+            type: "document_parent_type_non_lie",
+          },
+        ],
+      }),
+    );
+
+    expect(
+      await modale.findByText(
+        "Un avenant de type « AV » ne complète pas un document de type « RM ».",
+      ),
+    ).toBeDefined();
+    // Dit une seule fois, sur le champ : pas de second bandeau d'erreur générique.
+    expect(modale.queryByText("Refus : validation_error.")).toBeNull();
+  });
+
+  it("affiche sur le champ le refus d'un document qui n'est pas signé", async () => {
+    const modale = await refusSurLeChamp(() =>
+      reponseErreur("conflict", 409, { raison: "document_parent_non_signe" }),
+    );
+
+    const refus = await modale.findByText("Refus : conflict.");
+    expect(refus.getAttribute("role")).toBe("alert");
   });
 });

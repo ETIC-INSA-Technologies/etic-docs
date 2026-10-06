@@ -191,6 +191,39 @@ def type_rm(db: Session, make_type_document, drive_simule):
     return type_document
 
 
+def _type_avenant(db: Session, make_type_document, drive_simule, *, code, famille, parent):
+    """Un type d'avenant doté d'un template, lié au type qu'il complète (§15.14)."""
+    type_document = make_type_document(
+        code=code,
+        libelle=f"Avenant {code}",
+        famille=famille,
+        role_destinataire="intervenant" if famille == "intervenant" else "signataire",
+    )
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        f"Modèle {code}", racine=RACINE_DRIVE, texte="Avenant {{rang}}."
+    )
+    type_document.types_parents = [parent]
+    db.commit()
+    _balise(db, type_document, "rang", "avenant.numero")
+    return type_document
+
+
+@pytest.fixture
+def type_av(db: Session, make_type_document, drive_simule, type_ce):
+    """L'avenant à la convention d'étude (AV → CE)."""
+    return _type_avenant(
+        db, make_type_document, drive_simule, code="AV", famille="contractuel", parent=type_ce
+    )
+
+
+@pytest.fixture
+def type_arm(db: Session, make_type_document, drive_simule, type_rm):
+    """L'avenant au récapitulatif de mission (ARM → RM)."""
+    return _type_avenant(
+        db, make_type_document, drive_simule, code="ARM", famille="intervenant", parent=type_rm
+    )
+
+
 def _generer(client, entetes, etude, type_document, **champs):
     corps = {"etude_id": etude.id, "type_document_id": type_document.id, **champs}
     return client.post(RACINE, headers=entetes, json=corps)
@@ -302,7 +335,7 @@ def test_gen03_le_document_genere_apparait_dans_l_explorateur_et_dans_la_carte(
 def test_gen03_un_type_sans_template_est_refuse_avant_toute_copie(
     client, entetes_manage, etude, make_type_document, drive_simule
 ):
-    """« un type actif **doté d'un template** » : sans template, rien n'est copié."""
+    """« un type non archivé **doté d'un template** » : sans template, rien n'est copié."""
     type_document = make_type_document(code="NDA", libelle="Accord de confidentialité")
 
     reponse = _generer(client, entetes_manage, etude, type_document)
@@ -311,10 +344,10 @@ def test_gen03_un_type_sans_template_est_refuse_avant_toute_copie(
     assert drive_simule.parametres("copy") == []
 
 
-def test_gen03_un_type_desactive_est_refuse(
+def test_gen03_un_type_archive_est_refuse(
     client, entetes_manage, etude, type_ce, drive_simule, db: Session
 ):
-    type_ce.actif = False
+    type_ce.archive = True
     db.commit()
 
     assert _statut(_generer(client, entetes_manage, etude, type_ce), 400)
@@ -479,8 +512,7 @@ def test_met10_hubspot_indisponible_refuse_la_generation_sans_rien_copier(
     assert drive_simule.parametres("copy") == []
 
 
-@pytest.mark.parametrize(("code", "famille"), [("FA", "tresorerie"), ("PT", "autre")])
-def test_gen03_une_facture_ou_un_phasage_ne_se_generent_jamais(
+def test_gen03_une_facture_ne_se_genere_jamais(
     client,
     entetes_manage,
     requete_carte,
@@ -490,15 +522,14 @@ def test_gen03_une_facture_ou_un_phasage_ne_se_generent_jamais(
     make_type_document,
     drive_simule,
     db: Session,
-    code: str,
-    famille: str,
 ):
-    """§3.3 : « ETIC Docs ne génère aucune facture » ; §5.3 : le PT n'est « jamais généré ».
+    """§3.3 : « ETIC Docs ne génère aucune facture ».
 
-    Un template rattaché par erreur à l'un de ces types ne les rend ni proposés à la carte, ni
-    générables.
+    Un template rattaché par erreur à une facture ne la rend ni proposée à la carte, ni
+    générable.
     """
-    type_document = make_type_document(code=code, libelle="Non générable", famille=famille)
+    code = "FA"
+    type_document = make_type_document(code=code, libelle="Non générable", famille="tresorerie")
     type_document.template_drive_file_id = drive_simule.deposer_template(
         "Modèle", racine=RACINE_DRIVE, texte="{{numero}}"
     )
@@ -1062,9 +1093,10 @@ def test_gen06_un_brouillon_importe_n_est_jamais_remplace(
 
 
 def test_gen06_regenerer_un_document_signe_exige_une_confirmation_suggerant_un_avenant(
-    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule, db: Session
 ):
-    """« régénération d'un document signé → confirmation proposant l'avenant » (AV pour une CE)."""
+    """« régénération d'un document signé → confirmation proposant l'avenant » (AV pour une CE),
+    lu dans les liens du référentiel (§15.14)."""
     document = _generer(client, entetes_manage, etude, type_ce).json()
     _passer_a(client, entetes_manage, document["id"], "envoye", "signe")
     drive_simule.appels.clear()
@@ -1073,7 +1105,7 @@ def test_gen06_regenerer_un_document_signe_exige_une_confirmation_suggerant_un_a
 
     details = _erreur(reponse, 422)["details"]
     assert details["errors"][0]["type"] == "confirmation_requise"
-    assert details["avenant_code"] == "AV"
+    assert details["avenant"] == {"id": type_av.id, "code": "AV", "libelle": type_av.libelle}
     assert "avenant" in details["errors"][0]["msg"].lower()
     assert drive_simule.parametres("copy") == []
 
@@ -1099,18 +1131,32 @@ def test_gen06_apres_confirmation_l_ancien_est_conserve_et_un_nouveau_document_e
 
 
 def test_gen06_l_avenant_suggere_pour_un_rm_est_un_arm(
-    client, entetes_manage, etude, type_rm, drive_simule, docs_slides_simule
+    client, entetes_manage, etude, type_rm, type_arm, drive_simule, docs_slides_simule
 ):
     """« AV pour une CE ou un BC, ARM pour un RM »."""
     _fixer_retribution(client, entetes_manage, etude, 55)
     rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
-    _passer_a(client, entetes_manage, rm["id"], "envoye")
+    _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
 
     apercu = _simuler(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
 
     assert apercu["regeneration"]["issue"] == "confirmation"
     assert apercu["regeneration"]["confirmation_requise"] is True
-    assert apercu["regeneration"]["avenant_code"] == "ARM"
+    assert apercu["regeneration"]["avenant"]["code"] == "ARM"
+
+
+def test_gen06_un_document_seulement_envoye_ne_suggere_pas_d_avenant(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule
+):
+    """Seul un document signé reçoit un avenant (§15.14) : envoyé, la confirmation reste due,
+    sans suggestion."""
+    ce = _generer(client, entetes_manage, etude, type_ce).json()
+    _passer_a(client, entetes_manage, ce["id"], "envoye")
+
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+
+    assert apercu["regeneration"]["confirmation_requise"] is True
+    assert apercu["regeneration"]["avenant"] is None
 
 
 def test_gen06_un_document_intervenant_ne_regenere_que_celui_du_meme_intervenant(
@@ -1153,7 +1199,7 @@ def test_gen06_l_apercu_annonce_le_remplacement_d_un_brouillon_sans_confirmation
 
     assert apercu["regeneration"]["issue"] == "remplacement"
     assert apercu["regeneration"]["confirmation_requise"] is False
-    assert apercu["regeneration"]["avenant_code"] is None
+    assert apercu["regeneration"]["avenant"] is None
     assert apercu["regeneration"]["document"]["statut"] == "brouillon"
 
 
@@ -1664,3 +1710,207 @@ def test_hub08_la_carte_apercoit_avant_de_generer(
     assert apercu["type_code"] == "PC"
     assert apercu["retribution"]["taux"][0]["hubspot_contact_id"] == INTERVENANT
     assert drive_simule.parametres("copy") == []
+
+
+# --- Avenants rattachés au document qu'ils complètent (§5.3, §15.14) --------------------------
+
+
+def _ce_signee(client, entetes, etude, type_ce) -> dict[str, Any]:
+    ce = _generer(client, entetes, etude, type_ce).json()
+    _passer_a(client, entetes, ce["id"], "envoye", "signe")
+    return ce
+
+
+def test_un_avenant_concurrent_ne_produit_pas_deux_fichiers_de_meme_rang(
+    client,
+    entetes_manage,
+    etude,
+    type_ce,
+    type_av,
+    drive_simule,
+    docs_slides_simule,
+    db: Session,
+    monkeypatch,
+):
+    """Un autre avenant de la CE est créé **pendant** la copie : le rang décidé avant (`AV1`)
+    est pris. La génération est refusée et sa copie part à la corbeille (NFR-06)."""
+    from sqlalchemy.orm import object_session
+
+    from app.services import generation
+
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+    vrai_remplacements = generation._remplacements
+
+    def _avenant_pendant(preparation: Any) -> dict[str, str]:
+        session = object_session(preparation.parent)
+        session.add(
+            Document(
+                etude_id=etude.id,
+                type_document_id=type_av.id,
+                drive_file_id="AV-CONCURRENT",
+                nom_fichier="0421 - AV1 - Avenant AV",
+                statut="brouillon",
+                origine="genere",
+                document_parent_id=ce["id"],
+            )
+        )
+        session.flush()
+        return vrai_remplacements(preparation)
+
+    monkeypatch.setattr(generation, "_remplacements", _avenant_pendant)
+
+    reponse = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"])
+
+    assert _erreur(reponse, 409)["details"]["raison"] == "avenant_concurrent"
+    monkeypatch.undo()
+    copies = [f for f in drive_simule.fichiers if f["name"] == "0421 - AV1 - Avenant AV"]
+    assert copies
+    assert _a_la_corbeille(drive_simule, str(copies[-1]["id"])) is True
+
+
+def test_avenant_genere_depuis_une_ce_signee_porte_son_rang(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule, db: Session
+):
+    """AV1 puis AV2 : rattachés à la CE, numérotés dans l'ordre, journalisés avec leur parent."""
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+
+    apercu = _simuler(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+    av1 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"])
+
+    assert apercu["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert apercu["regeneration"] is None
+    assert av1.status_code == 201, av1.text
+    av1 = av1.json()
+    assert av1["document_parent_id"] == ce["id"]
+    assert av1["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert av1["types_avenant_possibles"] == []
+    assert docs_slides_simule.texte(av1["drive_file_id"]) == "Avenant 1."
+    details = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)[-1].details
+    assert details["document_parent_id"] == ce["id"]
+
+    # Un avenant signé n'appelle aucune confirmation : en refaire un, c'est faire le suivant.
+    _passer_a(client, entetes_manage, av1["id"], "envoye", "signe")
+    av2 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+    assert av2["nom_fichier"] == "0421 - AV2 - Avenant AV"
+
+    liste = client.get(DOCUMENTS, params={"etude": etude.id}, headers=entetes_manage).json()
+    parent = next(d for d in liste["items"] if d["id"] == ce["id"])
+    rangs = {d["id"]: d["rang_avenant"] for d in liste["items"]}
+    assert (rangs[ce["id"]], rangs[av1["id"]], rangs[av2["id"]]) == (None, 1, 2)
+    assert parent["types_avenant_possibles"] == [
+        {"id": type_av.id, "code": "AV", "libelle": "Avenant AV"}
+    ]
+
+
+def test_avenant_un_brouillon_genere_se_remplace_et_garde_son_rang(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule
+):
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+    premier = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+
+    second = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+
+    assert second["id"] == premier["id"]
+    assert second["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert _a_la_corbeille(drive_simule, premier["drive_file_id"]) is True
+
+
+def test_avenant_refuse_sans_parent_sur_un_parent_non_signe_ou_hors_type(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule
+):
+    """Le contrôle est fait avant la copie : aucun fichier créé."""
+    sans_parent = _generer(client, entetes_manage, etude, type_av)
+    assert _erreur(sans_parent, 422)["details"]["errors"][0]["type"] == (
+        "document_parent_obligatoire"
+    )
+
+    brouillon = _generer(client, entetes_manage, etude, type_ce).json()
+    non_signe = _generer(client, entetes_manage, etude, type_av, document_parent_id=brouillon["id"])
+    assert _erreur(non_signe, 409)["details"]["raison"] == "document_parent_non_signe"
+
+    non_attendu = _generer(
+        client, entetes_manage, etude, type_ce, document_parent_id=brouillon["id"]
+    )
+    assert _erreur(non_attendu, 422)["details"]["errors"][0]["type"] == (
+        "document_parent_non_attendu"
+    )
+
+    inconnu = _generer(client, entetes_manage, etude, type_av, document_parent_id=999_999)
+    assert _statut(inconnu, 404)
+    assert len(drive_simule.parametres("copy")) == 1  # la seule CE générée
+
+
+def test_avenant_un_avenant_ne_complete_pas_un_avenant(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule
+):
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+    av = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
+    _passer_a(client, entetes_manage, av["id"], "envoye", "signe")
+
+    reponse = _generer(client, entetes_manage, etude, type_av, document_parent_id=av["id"])
+
+    assert _erreur(reponse, 422)["details"]["errors"][0]["type"] == "document_parent_avenant"
+
+
+def test_avenant_un_arm_reprend_l_intervenant_de_son_rm(
+    client, entetes_manage, etude, type_rm, type_arm, drive_simule, docs_slides_simule
+):
+    _fixer_retribution(client, entetes_manage, etude, 55)
+    rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
+    _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
+
+    arm = _generer(client, entetes_manage, etude, type_arm, document_parent_id=rm["id"])
+    autre = _generer(
+        client,
+        entetes_manage,
+        etude,
+        type_arm,
+        document_parent_id=rm["id"],
+        hubspot_contact_id="C-AUTRE",
+    )
+
+    assert arm.status_code == 201, arm.text
+    assert arm.json()["hubspot_contact_id"] == INTERVENANT
+    assert arm.json()["nom_fichier"] == "0421 - ARM1 - Avenant ARM"
+    assert _erreur(autre, 422)["details"]["errors"][0]["type"] == "intervenant_different_du_parent"
+
+
+def test_avenant_la_carte_propose_l_avenant_sur_le_document_signe_et_pas_au_menu(
+    client,
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    entetes_manage,
+    etude,
+    type_ce,
+    type_av,
+    drive_simule,
+    docs_slides_simule,
+):
+    """« + → Faire un avenant » : le type d'avenant est servi sur la CE signée, pas dans
+    `types_generables` ; la génération passe par `document_parent_id`."""
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+
+    contexte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    assert [t["code"] for t in contexte["types_generables"]] == ["CE"]
+    carte_ce = contexte["documents"]["contractuels"][0]
+    assert carte_ce["types_avenant_possibles"] == [
+        {"id": type_av.id, "code": "AV", "libelle": "Avenant AV"}
+    ]
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_GENERATION,
+        corps={
+            "hubspot_deal_id": etude.hubspot_deal_id,
+            "type_document_id": type_av.id,
+            "document_parent_id": ce["id"],
+        },
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    documents = reponse.json()["documents"]["contractuels"]
+    avenant = next(d for d in documents if d["document_parent_id"] == ce["id"])
+    assert avenant["rang_avenant"] == 1

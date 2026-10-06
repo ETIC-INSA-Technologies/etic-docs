@@ -30,7 +30,7 @@ from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.document import OrigineDocument, StatutDocument
+from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.generation import TypeGenerableOut
@@ -58,7 +58,7 @@ class FraicheurCarteOut(BaseModel):
     sync_at: datetime
 
 
-class DocumentCarteOut(BaseModel):
+class DocumentCarteOut(AvenantsOut):
     """Document référencé, tel que la carte l'affiche (HUB-01, HUB-02 ; le fichier vit sur le
     Drive, INT-04)."""
 
@@ -223,7 +223,7 @@ class CarteContexteOut(BaseModel):
     #: fraction de seconde, avant même que le backend ne réponde.
     documents: CarteDocumentsOut
 
-    #: Types de documents que la carte peut proposer de générer : **actifs et dotés d'un
+    #: Types de documents que la carte peut proposer de générer : **non archivés et dotés d'un
     #: template** (GEN-03, HUB-08, HUB-09). Servis avec le contexte parce qu'un utilisateur
     #: `eticdocs.write` n'a pas accès au référentiel, réservé à `eticdocs.manage` (ADM-03) — et
     #: pour que le menu s'ouvre sans second aller-retour relayé par HubSpot. La `famille` de

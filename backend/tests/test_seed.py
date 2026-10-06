@@ -1,8 +1,8 @@
-"""Seed d'initialisation — MET-04, MET-05, ADM-04.
+"""Seed d'initialisation — ADM-04.
 
 Le seed est joué au démarrage du conteneur : ce qu'il crée conditionne la première utilisation de
 l'application, et ce qu'il **ne réécrit pas** conditionne toutes les suivantes. Un seed qui
-écraserait un libellé modifié par un administrateur à chaque redéploiement serait pire qu'absent.
+écraserait un réglage modifié par un administrateur à chaque redéploiement serait pire qu'absent.
 """
 
 from __future__ import annotations
@@ -20,61 +20,12 @@ def _seeder() -> dict[str, list[str]]:
         return executer_seed(connexion)
 
 
-#: Référentiel complet (`DATABASE.md` §7, cahier §5.3) : code → (famille, rôle destinataire).
-#: Les rôles sont des **clés métier** : `signataire` y désigne le signataire des documents
-#: légaux, dont le nom interne HubSpot est `signataire_decideur` (MET-03).
-REFERENTIEL_ATTENDU: dict[str, tuple[str, str]] = {
-    "PC": ("commercial", "client"),
-    "NDA": ("contractuel", "signataire"),
-    "CE": ("contractuel", "signataire"),
-    "CC": ("contractuel", "signataire"),
-    "BC": ("contractuel", "signataire"),
-    "AV": ("contractuel", "signataire"),
-    "RM": ("intervenant", "intervenant"),
-    "ARM": ("intervenant", "intervenant"),
-    "FA": ("tresorerie", "payeur"),
-    "FI": ("tresorerie", "payeur"),
-    "FS": ("tresorerie", "payeur"),
-    "PT": ("autre", "intervenant"),
-}
-
-
-def test_met04_le_seed_cree_les_douze_types_du_referentiel(db: Session) -> None:
-    """MET-04 : les douze types de `DATABASE.md` §7 existent dès l'initialisation.
-
-    Six viennent de `0002` (Lot 1), six de `0011` (Lot 2) : le seed rejoue les deux migrations
-    de données plutôt que de recopier la liste.
-    """
-    resultat = _seeder()
-
-    db.expire_all()
-    codes = {ligne.code for ligne in db.query(TypeDocument).all()}
-    assert codes == set(REFERENTIEL_ATTENDU)
-    assert sorted(resultat["types_document_crees"]) == sorted(codes)
-
-
-def test_met05_chaque_type_porte_sa_famille_et_son_role_destinataire(db: Session) -> None:
-    """MET-05 : PC → Client ; NDA/CE/CC/BC/AV → Signataire ; RM/ARM → Intervenant ;
-    FA/FI/FS → payeur. Chacun dans sa famille (MET-04)."""
+def test_le_seed_ne_cree_aucun_type_de_document(db: Session) -> None:
+    """Le référentiel des types est entièrement administré : le seed n'en pose aucun."""
     _seeder()
 
     db.expire_all()
-    obtenu = {
-        ligne.code: (ligne.famille, ligne.role_destinataire)
-        for ligne in db.query(TypeDocument).all()
-    }
-    assert obtenu == REFERENTIEL_ATTENDU
-
-
-def test_met04_le_type_de_phasage_technique_est_reference(db: Session) -> None:
-    """Le phasage technique (PT) est **référencé** comme un document d'étude, jamais généré
-    (§5.3) : il existe au référentiel, sans template associé."""
-    _seeder()
-
-    db.expire_all()
-    phasage = db.query(TypeDocument).filter_by(code="PT").one()
-    assert phasage.actif is True
-    assert phasage.template_drive_file_id is None
+    assert db.query(TypeDocument).count() == 0
 
 
 def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Session) -> None:
@@ -122,18 +73,12 @@ def test_le_seed_est_idempotent_et_n_ecrase_jamais_une_valeur_administree(db: Se
     _seeder()
 
     db.expire_all()
-    type_document = db.query(TypeDocument).filter(TypeDocument.code == "CE").one()
-    type_document.libelle = "Convention d'étude (modèle 2026)"
     parametre = db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES)
     parametre.valeur = 48
     db.commit()
 
     second = _seeder()
 
-    assert second == {"types_document_crees": [], "parametres_crees": []}
+    assert second == {"parametres_crees": []}
     db.expire_all()
-    assert (
-        db.query(TypeDocument).filter(TypeDocument.code == "CE").one().libelle
-        == "Convention d'étude (modèle 2026)"
-    )
     assert db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES).valeur == 48

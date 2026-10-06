@@ -14,9 +14,10 @@ entreprise. Rien d'autre. Aucune écriture : les Lots 1 et 2 ne modifient pas le
 | Payeur | « payeur » | `payeur` |
 
 Confondre les deux enverrait une convention d'étude au mauvais contact. C'est précisément
-pourquoi **ce client n'interprète rien** : il restitue les libellés **bruts** tels que HubSpot les
-fournit, et le mapping rôle métier ↔ nom interne vit en un **unique** endroit du code,
-`app/services/roles_hubspot.py` (MET-03). Ne dupliquez pas ce mapping ici.
+pourquoi **ce client n'interprète pas les libellés** : il les restitue sous leur nom **canonique**
+— celui du portail d'ETIC —, et le mapping rôle métier ↔ nom interne vit en un **unique** endroit
+du code, `app/services/roles_hubspot.py` (MET-03). Ne dupliquez pas ce mapping ici : ce client
+ne connaît aucun libellé, seulement la table « canonique → portail » qu'on lui donne.
 
 **Scopes de l'app privée à cocher — lecture seule, moindre privilège (INT-02, NFR-03) :**
 
@@ -25,18 +26,31 @@ fournit, et le mapping rôle métier ↔ nom interne vit en un **unique** endroi
 - `crm.objects.companies.read` — lecture de l'entreprise associée.
 
 Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
-libellés d'association sont servis en ligne par l'API v4), aucun scope `tickets`, `quotes` ou
-`line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les utilise (§7.4).
+libellés d'association sont servis en ligne par l'API v4, et la lecture des définitions de
+propriétés et des libellés d'association accepte les scopes de lecture des objets), aucun scope
+`tickets`, `quotes` ou `line_items` — seul le Lot 3 pourra demander les deux derniers, s'il les
+utilise (§7.4).
+
+**Noms propres au portail** (`CorrespondanceHubSpot`) : les propriétés personnalisées, les
+valeurs du type de contrat et les libellés d'association d'ETIC peuvent porter d'autres noms
+dans le portail d'une autre Junior-Entreprise. Le client **demande** les propriétés sous leur nom
+configuré et rend **tout sous sa forme canonique** (celle d'ETIC, utilisée partout ailleurs dans
+le code) : propriétés sous leur nom, type de contrat en code (`CE`, `CC`, `BC`), libellés
+d'association sous leur libellé d'ETIC. La traduction se fait à cette frontière, et nulle part
+ailleurs. Un type de contrat qui ne se traduit pas laisse sa valeur brute à côté
+(`TypeContratPortail`), pour que le refus la cite telle qu'elle est sur le portail.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 import httpx
 
 from app.core.config import get_settings
+from app.core.constants import TYPES_CONTRAT
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_HUBSPOT,
@@ -45,13 +59,16 @@ from app.integrations.base import (
     client_http_partage,
 )
 
+#: Nom canonique de la propriété de transaction qui porte le type de contrat (§5.1.1).
+PROPRIETE_TYPE_CONTRAT: Final[str] = "type_de_contrat"
+
 #: Propriétés minimales de la transaction. `dealname` est obligatoire : MET-13 en dérive le
 #: numéro d'étude. Toute propriété ajoutée ici est une donnée de plus copiée hors du CRM (NFR-05).
 PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "hs_object_id",
     "dealname",
     # Type de contrat (CE, CC, BC) : avec `dealname`, il dérive l'identifiant d'étude (§5.1.1).
-    "type_de_contrat",
+    PROPRIETE_TYPE_CONTRAT,
     "dealstage",
     "pipeline",
     "amount",
@@ -118,6 +135,136 @@ PROPRIETES_ENTREPRISE: Final[tuple[str, ...]] = (
     "country",
 )
 
+#: Propriétés **personnalisées** de la transaction : leur nom interne dépend du portail, et se
+#: règle dans la correspondance HubSpot. Les autres propriétés lues sont des propriétés standard
+#: de HubSpot (`dealname`, `amount`…), dont le nom est le même dans tout portail.
+PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
+    PROPRIETE_TYPE_CONTRAT,
+    "total_signe_sans_frais",
+    "frais_de_gestion",
+    "eco_participation",
+    "nombre_de_jeh",
+    "date_signature",
+    "date_de_fin",
+)
+
+#: Propriétés **personnalisées** de contact, lues à la génération (même règle).
+PROPRIETES_CONTACT_PARAMETRABLES: Final[tuple[str, ...]] = (
+    "civilite",
+    "adresse",
+    "code_postal",
+    "date_of_birth",
+    "nationalite",
+    "n__de_securite_social",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CorrespondanceHubSpot:
+    """Noms propres au portail HubSpot — **surcharges seules** des noms canoniques.
+
+    Chaque table va du nom **canonique** — celui du portail d'ETIC — au nom sur le portail. Une
+    entrée absente vaut le nom canonique : une correspondance vide ne change donc rien. Les
+    libellés d'association y sont désignés par leur libellé d'ETIC, que seul
+    `services/roles_hubspot.py` épelle (MET-03) : ce module n'en connaît aucun.
+
+    Réglée dans les paramètres (clés `hubspot.*`), validée et vérifiée à l'écriture par
+    `services/correspondance_hubspot.py`, qui garantit que les noms effectifs d'une catégorie
+    sont deux à deux distincts : c'est ce qui rend la traduction inverse sans ambiguïté.
+    """
+
+    #: Nom canonique d'une propriété de transaction → nom interne sur le portail.
+    proprietes_transaction: Mapping[str, str] = field(default_factory=dict)
+    #: Nom canonique d'une propriété de contact → nom interne sur le portail.
+    proprietes_contact: Mapping[str, str] = field(default_factory=dict)
+    #: Code interne du type de contrat (`CE`, `CC`, `BC`) → valeur de la propriété sur le portail.
+    valeurs_type_contrat: Mapping[str, str] = field(default_factory=dict)
+    #: Libellé d'association d'ETIC → libellé d'association sur le portail.
+    libelles_association: Mapping[str, str] = field(default_factory=dict)
+
+    def valeur_type_contrat(self, code: str) -> str:
+        """Valeur que prend, sur le portail, la propriété type de contrat pour `code`."""
+        return self.valeurs_type_contrat.get(code, code)
+
+    def type_contrat_portail(self, brut: Any) -> TypeContratPortail:
+        """Le type de contrat d'une transaction tel que sur le portail : nom de la propriété,
+        valeur brute, et valeur attendue pour chaque code."""
+        return TypeContratPortail(
+            propriete=self.proprietes_transaction.get(
+                PROPRIETE_TYPE_CONTRAT, PROPRIETE_TYPE_CONTRAT
+            ),
+            valeur=brut.strip() if isinstance(brut, str) and brut.strip() else None,
+            valeurs={code: self.valeur_type_contrat(code) for code in TYPES_CONTRAT},
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TypeContratPortail:
+    """Type de contrat d'une transaction **tel que sur le portail**, quand il ne se traduit pas
+    en code : de quoi citer le refus dans les termes que l'utilisateur voit dans HubSpot.
+
+    Porté par l'objet transaction sous `CLE_TYPE_CONTRAT_PORTAIL` ; la propriété canonique vaut
+    alors `None`. Lu par `services/numero_etude.py`, qui refuse (`invalid_contract_type`).
+    """
+
+    #: Nom interne de la propriété sur le portail.
+    propriete: str
+    #: Valeur brute, sans espace de tête ni de fin ; `None` si vide ou absente.
+    valeur: str | None
+    #: Code → valeur attendue sur le portail.
+    valeurs: Mapping[str, str]
+
+
+#: Clé de l'objet transaction (à côté de `properties`) qui porte le `TypeContratPortail` d'un
+#: type de contrat non traduit.
+CLE_TYPE_CONTRAT_PORTAIL: Final[str] = "type_contrat_portail"
+
+
+#: Correspondance en vigueur dans le processus — **un seul worker uvicorn** (`ARCHITECTURE.md`
+#: §12). Installée au démarrage et après chaque écriture validée par la base
+#: (`services/correspondance_hubspot.py`), jamais lue en base depuis ce module : le client est
+#: construit sans session, souvent sur la boucle d'événements, où aucun accès base n'a lieu.
+_correspondance_active: CorrespondanceHubSpot = CorrespondanceHubSpot()
+
+
+def correspondance_active() -> CorrespondanceHubSpot:
+    """Correspondance en vigueur — vide (noms d'ETIC) tant que rien n'est réglé."""
+    return _correspondance_active
+
+
+def installer_correspondance(correspondance: CorrespondanceHubSpot) -> None:
+    """Remplace la correspondance en vigueur (démarrage, écriture validée, tests)."""
+    global _correspondance_active
+    _correspondance_active = correspondance
+
+
+def _traduire_noms(
+    demandees: tuple[str, ...], table: Mapping[str, str]
+) -> tuple[list[str], dict[str, str]]:
+    """Noms à demander à HubSpot, et table inverse (nom du portail → nom canonique)."""
+    noms = [table.get(nom, nom) for nom in demandees]
+    inverse = {table[nom]: nom for nom in demandees if table.get(nom, nom) != nom}
+    return noms, inverse
+
+
+def _canoniques(proprietes: Mapping[str, Any] | None, inverse: dict[str, str]) -> dict[str, Any]:
+    """Propriétés rendues sous leur nom canonique."""
+    return {inverse.get(nom, nom): valeur for nom, valeur in (proprietes or {}).items()}
+
+
+def _valeur_canonique(brut: str, table: Mapping[str, str]) -> str | None:
+    """Valeur du portail → valeur canonique (`table` : canonique → portail), ou `None`.
+
+    Une valeur canonique **remplacée** sur ce portail ne désigne plus rien : si le portail
+    l'emploie encore, c'est pour autre chose, et la laisser passer la ferait prendre pour ce
+    qu'elle désigne chez ETIC. Toute autre valeur passe telle quelle.
+    """
+    for canonique, portail in table.items():
+        if brut == portail:
+            return canonique
+    return None if brut in table else brut
+
+
 _LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
 _LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
 _TAILLE_LOT_CONTACTS: Final[int] = 100  # maximum accepté par le batch read v3
@@ -126,10 +273,11 @@ _TAILLE_LOT_TRANSACTIONS: Final[int] = 100  # idem
 
 @dataclass(frozen=True, slots=True)
 class ContactAssocie:
-    """Un contact associé à la transaction, avec ses **libellés d'association bruts** (§5.2).
+    """Un contact associé à la transaction, avec ses **libellés d'association** (§5.2).
 
-    `libelles` n'est pas interprété ici : `app/services/roles_hubspot.py` en déduit le rôle métier
-    (MET-03). Un contact peut porter plusieurs libellés (un client également payeur, par exemple).
+    `libelles` sont les libellés **canoniques** (ceux du portail d'ETIC), traduits par la
+    correspondance mais pas interprétés ici : `app/services/roles_hubspot.py` en déduit le rôle
+    métier (MET-03). Un contact peut porter plusieurs libellés (un client également payeur).
     """
 
     contact_id: str
@@ -170,12 +318,23 @@ class HubSpotClient:
     suivante. Ce client n'écrit jamais : aucune lecture mémorisée ne peut être rendue fausse par
     l'instance elle-même. Les propriétés de contact, elles, sont relues à chaque appel : chaque
     lecteur en demande un jeu différent (`PROPRIETES_CONTACT`, `_GENERATION`, ou aucune).
+
+    La correspondance des noms du portail est figée à la construction (`correspondance_active`
+    à défaut d'une correspondance explicite) : une action lit tout sous les mêmes noms, même si
+    un administrateur la modifie pendant ce temps.
     """
 
-    def __init__(self, *, token: str | None = None, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        token: str | None = None,
+        base_url: str | None = None,
+        correspondance: CorrespondanceHubSpot | None = None,
+    ) -> None:
         settings = get_settings()
         self._token = token or settings.HUBSPOT_PRIVATE_APP_TOKEN
         self._base_url = base_url or settings.HUBSPOT_API_BASE
+        self._correspondance = correspondance or correspondance_active()
         self._transactions: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
         self._associations_lues: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
@@ -223,16 +382,45 @@ class HubSpotClient:
         d'étude à partir de `dealname` appartient à `app/services/numero_etude.py` (MET-13/14) :
         ce client ne valide ni ne réécrit le nom de la transaction.
 
+        Les propriétés sont demandées sous leur nom sur le portail et rendues sous leur nom
+        canonique (`CorrespondanceHubSpot`).
+
         Lue une fois par instance et par jeu de propriétés ; une erreur n'est pas mémorisée.
         """
         cle = (deal_id, proprietes)
         if cle not in self._transactions:
-            self._transactions[cle] = await self._appeler(
+            noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_transaction)
+            objet = await self._appeler(
                 "GET",
                 f"/crm/v3/objects/deals/{deal_id}",
-                params={"properties": ",".join(proprietes), "archived": "false"},
+                params={"properties": ",".join(noms), "archived": "false"},
             )
+            self._transactions[cle] = self._transaction_canonique(objet, inverse)
         return self._transactions[cle]
+
+    def _transaction_canonique(self, objet: Any, inverse: dict[str, str]) -> Any:
+        """La transaction HubSpot sous sa forme canonique : propriétés sous leur nom, type de
+        contrat en code (`CE`, `CC`, `BC`).
+
+        Un type de contrat qui ne se traduit pas — vide, inconnu, ou code remplacé sur ce
+        portail — vaut `None`, et l'objet porte sous `CLE_TYPE_CONTRAT_PORTAIL` ce que le
+        portail en dit (`TypeContratPortail`) : le refus le cite tel quel.
+        """
+        if not isinstance(objet, dict):
+            return objet
+        proprietes = _canoniques(objet.get("properties"), inverse)
+        canonique = {**objet, "properties": proprietes}
+        if PROPRIETE_TYPE_CONTRAT in proprietes:
+            brut = proprietes[PROPRIETE_TYPE_CONTRAT]
+            valeurs = self._correspondance.valeurs_type_contrat
+            code = _valeur_canonique(brut.strip(), valeurs) if isinstance(brut, str) else None
+            if code not in TYPES_CONTRAT:
+                code = None
+                canonique[CLE_TYPE_CONTRAT_PORTAIL] = self._correspondance.type_contrat_portail(
+                    brut
+                )
+            proprietes[PROPRIETE_TYPE_CONTRAT] = code
+        return canonique
 
     async def transactions_presentes(self, deal_ids: list[str]) -> set[str]:
         """Identifiants, parmi `deal_ids`, que HubSpot rend **sous ce même identifiant**.
@@ -281,7 +469,15 @@ class HubSpotClient:
         Rejouée comme un `GET` par `appeler_json` (timeout, `429`, `5xx`) : c'est une lecture,
         donc idempotente, et le rejeu est sans risque. Seul un appel qui consomme quelque chose
         côté serveur doit passer `rejouable=False` — ce client n'en émet aucun.
+
+        `type_contrat` est un code interne (`CC`) : le filtre porte sur la propriété et la valeur
+        du portail (`CorrespondanceHubSpot`), et les résultats reviennent sous les noms canoniques.
         """
+        correspondance = self._correspondance
+        noms, inverse = _traduire_noms(proprietes, correspondance.proprietes_transaction)
+        propriete_type = correspondance.proprietes_transaction.get(
+            PROPRIETE_TYPE_CONTRAT, PROPRIETE_TYPE_CONTRAT
+        )
         reponse = await self._appeler(
             "POST",
             "/crm/v3/objects/deals/search",
@@ -295,18 +491,21 @@ class HubSpotClient:
                                 "value": jeton_nom,
                             },
                             {
-                                "propertyName": "type_de_contrat",
+                                "propertyName": propriete_type,
                                 "operator": "EQ",
-                                "value": type_contrat,
+                                "value": correspondance.valeur_type_contrat(type_contrat),
                             },
                         ]
                     }
                 ],
-                "properties": list(proprietes),
+                "properties": noms,
                 "limit": _LIMITE_RECHERCHE,
             },
         )
-        return list((reponse or {}).get("results") or [])
+        return [
+            self._transaction_canonique(objet, inverse)
+            for objet in (reponse or {}).get("results") or []
+        ]
 
     # ------------------------------------------------------------------ associations
 
@@ -320,9 +519,12 @@ class HubSpotClient:
         ligne (`associationTypes[].label`), ce qui évite tout appel au schéma d'associations —
         donc tout scope supplémentaire.
 
-        Les libellés sont renvoyés **bruts**, sans normalisation ni interprétation (MET-03).
+        Les libellés sont renvoyés sous leur forme **canonique** (`CorrespondanceHubSpot`), sans
+        autre normalisation ni interprétation (MET-03) ; un libellé d'ETIC remplacé sur ce
+        portail, qui n'y désigne plus le même rôle, est écarté.
         Avec `proprietes=()`, un seul appel : les contacts rendus n'ont alors aucune propriété.
         """
+        table_libelles = self._correspondance.libelles_association
         associations = await self._associations(deal_id, "contacts")
         if not associations:
             return []
@@ -336,8 +538,11 @@ class HubSpotClient:
         for assoc in associations:
             contact_id = str(assoc["toObjectId"])
             types = tuple(assoc.get("associationTypes") or ())
+            bruts = (str(t["label"]) for t in types if isinstance(t, dict) and t.get("label"))
             libelles = tuple(
-                str(t["label"]) for t in types if isinstance(t, dict) and t.get("label")
+                libelle
+                for libelle in (_valeur_canonique(brut, table_libelles) for brut in bruts)
+                if libelle is not None
             )
             contacts.append(
                 ContactAssocie(
@@ -380,6 +585,41 @@ class HubSpotClient:
         """
         return await self._lire_contacts(ids, proprietes) if ids else {}
 
+    # ------------------------------------------------------------------ définitions du portail
+
+    async def definitions_proprietes(self, objet: str) -> dict[str, dict[str, Any]]:
+        """Définitions des propriétés du portail pour `objet` (`deals` ou `contacts`), par nom
+        interne : `name`, `options`…
+
+        Sert à vérifier la correspondance HubSpot avant de l'enregistrer : **un** appel par objet,
+        options comprises, quel que soit le nombre de noms à vérifier. Une propriété inconnue est
+        simplement absente ; un scope manquant lève `IntegrationError` de statut `403`. Couverte
+        par les scopes de lecture des objets (`crm.objects.deals.read`,
+        `crm.objects.contacts.read`), que l'API properties accepte (INT-02).
+        """
+        reponse = await self._appeler(
+            "GET", f"/crm/v3/properties/{objet}", params={"archived": "false"}
+        )
+        return {
+            str(definition["name"]): dict(definition)
+            for definition in (reponse or {}).get("results") or []
+            if isinstance(definition, dict) and definition.get("name")
+        }
+
+    async def libelles_association_contacts(self) -> list[str]:
+        """Libellés d'association transaction → contact définis sur le portail.
+
+        Le champ `label` est celui que sert la lecture des associations (`contacts_associes`) :
+        c'est lui que la correspondance des rôles compare. Couvert par les scopes de lecture
+        des objets, comme la lecture des associations (INT-02).
+        """
+        reponse = await self._appeler("GET", "/crm/v4/associations/deals/contacts/labels")
+        return [
+            str(entree["label"])
+            for entree in (reponse or {}).get("results") or []
+            if isinstance(entree, dict) and entree.get("label")
+        ]
+
     # ------------------------------------------------------------------ interne
 
     async def _associations(self, deal_id: str, vers: str) -> list[dict[str, Any]]:
@@ -415,7 +655,10 @@ class HubSpotClient:
         `POST /crm/v3/objects/contacts/batch/read` est une **lecture** malgré le verbe POST (le
         corps porte la liste d'identifiants) : elle est couverte par `crm.objects.contacts.read`
         et ne modifie rien — la contrainte « lecture seule » d'INT-02 est respectée.
+
+        Propriétés demandées sous leur nom sur le portail, rendues sous leur nom canonique.
         """
+        noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_contact)
         par_id: dict[str, dict[str, Any]] = {}
         for debut in range(0, len(ids), _TAILLE_LOT_CONTACTS):
             lot = ids[debut : debut + _TAILLE_LOT_CONTACTS]
@@ -423,10 +666,10 @@ class HubSpotClient:
                 "POST",
                 "/crm/v3/objects/contacts/batch/read",
                 json={
-                    "properties": list(proprietes),
+                    "properties": noms,
                     "inputs": [{"id": identifiant} for identifiant in lot],
                 },
             )
             for objet in reponse.get("results") or []:
-                par_id[str(objet.get("id"))] = dict(objet.get("properties") or {})
+                par_id[str(objet.get("id"))] = _canoniques(objet.get("properties"), inverse)
         return par_id

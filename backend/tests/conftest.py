@@ -9,8 +9,8 @@ Ce module fournit :
   de chaque route coûte plusieurs secondes, et rien dans l'app n'est mutable entre deux
   tests ;
 - l'isolation entre tests : tables vidées et **états globaux purgés** (cache de settings,
-  cache d'introspection SSO, cache des dirigeants, client Drive partagé, fournisseur de
-  signature factice) ;
+  cache d'introspection SSO, cache des dirigeants, client Drive partagé, correspondance
+  HubSpot en vigueur, fournisseur de signature factice) ;
 - des **fabriques** (`make_etude`, `make_document`, `make_type_document`, `make_liaison`,
   `liaison_carte`) : un test lisible ne construit pas ses lignes à la main ;
 - les identités (`principal_read`, `principal_write`, `principal_manage`) et leurs en-têtes, plus
@@ -53,6 +53,7 @@ from app.core.logging import set_correlation_id
 from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.docs_slides import DocsSlidesClient, reinitialiser_client_docs_slides
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
+from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
@@ -86,6 +87,7 @@ def _purger_etats_globaux() -> None:
     reinitialiser_limitation_debit()
     reinitialiser_client_drive()
     reinitialiser_client_docs_slides()
+    installer_correspondance(CorrespondanceHubSpot())
     FOURNISSEUR_SIGNATURE.reinitialiser()
     set_correlation_id(None)
 
@@ -98,6 +100,9 @@ def _vider_tables() -> None:
                 # Clé étrangère réflexive `ON DELETE RESTRICT` (un BC référence sa CC) : SQLite
                 # la vérifie ligne à ligne, les bons de commande partent donc en premier.
                 connexion.execute(delete(table).where(table.c.convention_cadre_id.is_not(None)))
+            if table.name == "documents":
+                # Même raison : un avenant référence son document d'origine (§15.14).
+                connexion.execute(delete(table).where(table.c.document_parent_id.is_not(None)))
             connexion.execute(delete(table))
 
 
@@ -807,7 +812,7 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
         libelle: str | None = None,
         famille: str = "contractuel",
         role_destinataire: str = "signataire",
-        actif: bool = True,
+        archive: bool = False,
     ) -> TypeDocument:
         code_effectif = code if code is not None else f"T{next(compteur):02d}"
         type_document = TypeDocument(
@@ -815,7 +820,7 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
             libelle=libelle or f"Type {code_effectif}",
             famille=famille,
             role_destinataire=role_destinataire,
-            actif=actif,
+            archive=archive,
         )
         db.add(type_document)
         db.commit()

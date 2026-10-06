@@ -20,8 +20,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import Document, TypeDocument
-from app.services import documents, synchronisation_action
+from app.models import Document
 from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
@@ -38,7 +37,7 @@ def _hubspot(sources_externes) -> None:
 
 @pytest.fixture
 def etude_et_type(make_etude, make_type_document):
-    """Une étude numérotée et un type actif : le minimum d'un import légitime."""
+    """Une étude numérotée et un type non archivé : le minimum d'un import légitime."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     type_document = make_type_document(code="CE", libelle="Convention d'étude")
     return etude, type_document
@@ -237,12 +236,12 @@ def test_adm02_une_etude_inconnue_est_refusee_sans_rien_deposer(
     assert list(evenements_audit(db)) == []
 
 
-def test_adm02_un_type_desactive_est_refuse(
+def test_adm02_un_type_archive_est_refuse(
     client, entetes_manage, make_etude, make_type_document, drive_simule
 ):
-    """Un type désactivé (ADM-03) ne doit plus recevoir de nouveaux documents."""
+    """Un type archivé (ADM-03) ne doit plus recevoir de nouveaux documents."""
     etude = make_etude(numero="0421")
-    type_document = make_type_document(code="OLD", actif=False)
+    type_document = make_type_document(code="OLD", archive=True)
 
     reponse = _importer(client, entetes_manage, etude, type_document)
 
@@ -419,16 +418,6 @@ def test_une_etude_incoherente_refuse_l_import(
         if r.getMessage() == "resynchronisation refusée : étude incohérente avec sa transaction"
     ]
     assert refus.etude_id == etude.id
-
-
-@pytest.mark.parametrize(
-    ("code", "action"),
-    [("PT", synchronisation_action.ACTION_PHASAGE), ("CE", synchronisation_action.ACTION_IMPORT)],
-)
-def test_met10_seul_le_phasage_technique_s_importe_comme_une_action_de_phasage(code, action):
-    """Exception de MET-10 : un phasage technique déposé reprend le phasage, et passe malgré un
-    `phasage_incoherent` ouvert ; tout autre import reste refusé sur un phasage faux."""
-    assert documents._action_import(TypeDocument(code=code)) == action
 
 
 # --- Contrôle du format (liste blanche, type établi par le serveur) ----------------------

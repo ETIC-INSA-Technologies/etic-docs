@@ -450,6 +450,23 @@ describe("phasage d'une étude", () => {
     await screen.findByText("Sortir de l'attente");
   });
 
+  it("ouvre le PDF déposé depuis l'analyse, à défaut en nomme le fichier", async () => {
+    simulerPhasage([etat({ analyse: analyse({ etat: "abandonnee", etat_libelle: "Abandonnée" }) })]);
+    const { unmount } = rendre();
+
+    const lien = await screen.findByRole("link", { name: /phasage-technique\.pdf/ });
+    expect(lien.getAttribute("href")).toBe("https://drive.google.com/open?id=drive-phasage");
+    unmount();
+
+    simulerPhasage([
+      etat({ analyse: analyse({ etat: "abandonnee", etat_libelle: "Abandonnée", lien_drive: null }) }),
+    ]);
+    rendre();
+
+    await screen.findByText("phasage-technique.pdf");
+    expect(screen.queryByRole("link", { name: /phasage-technique\.pdf/ })).toBeNull();
+  });
+
   it("propose une nouvelle analyse quand la précédente est appliquée", async () => {
     simulerPhasage([
       etat({

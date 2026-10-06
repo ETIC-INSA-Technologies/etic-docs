@@ -7,6 +7,7 @@ import { ErreurDepot, RacineDepot } from "./app/RacineDepot";
 import { Root } from "./app/Root";
 import { AuditPage } from "./pages/AuditPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { CorrespondanceHubSpotPage } from "./pages/CorrespondanceHubSpotPage";
 import { DepotPhasagePage } from "./pages/DepotPhasagePage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EtudeDetailPage } from "./pages/EtudeDetailPage";
@@ -81,6 +82,7 @@ export const routes: RouteObject[] = [
                   { path: "incoherences", element: <IncoherencesPage /> },
                   { path: "types-document", element: <TypesDocumentPage /> },
                   { path: "parametres", element: <ParametresPage /> },
+                  { path: "correspondance-hubspot", element: <CorrespondanceHubSpotPage /> },
                   { path: "audit", element: <AuditPage /> },
                   { path: "*", element: <NotFoundPage /> },
                 ],

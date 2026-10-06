@@ -16,9 +16,11 @@ from __future__ import annotations
 from typing import Any, get_args
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import constants
+from app.models import Balise, TypeDocument
 from app.schemas.type_document import FamilleDocument, RoleMetier
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit
@@ -88,17 +90,46 @@ def test_adm03_la_lecture_du_referentiel_liste_les_types(
     assert "balises" not in corps[0]
 
 
-def test_adm03_les_types_desactives_restent_visibles_en_administration(
+def test_adm03_les_types_archives_restent_visibles_et_filtrables(
     client, entetes_manage, make_type_document
 ):
-    """Une désactivation ne doit pas être irréversible depuis l'interface."""
-    make_type_document(code="OLD", actif=False)
+    """Un archivage ne doit pas être irréversible depuis l'interface : le type reste listé, et
+    le filtre `archive` sépare les types proposables à la saisie des types archivés."""
+    make_type_document(code="OLD", archive=True)
+    make_type_document(code="CE")
 
-    tous = client.get(RACINE, headers=entetes_manage).json()
-    actifs = client.get(RACINE, params={"actifs_seulement": True}, headers=entetes_manage).json()
+    def codes(**params: Any) -> list[str]:
+        reponse = client.get(RACINE, params=params, headers=entetes_manage)
+        return [ligne["code"] for ligne in reponse.json()]
 
-    assert [ligne["code"] for ligne in tous] == ["OLD"]
-    assert actifs == []
+    assert codes() == ["CE", "OLD"]
+    assert codes(archive=False) == ["CE"]
+    assert codes(archive=True) == ["OLD"]
+
+
+def test_adm03_le_referentiel_dit_quels_types_se_generent(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """`generable` : la règle de la génération (`types_document.est_proposable`), servie pour
+    que l'écran ne la recopie pas — non archivé, pas une facture, doté d'un template."""
+    for code, famille, archive, template in (
+        ("CE", "contractuel", False, "T-CE"),
+        ("NDA", "contractuel", False, None),
+        ("OLD", "contractuel", True, "T-OLD"),
+        ("FA", constants.FAMILLE_TRESORERIE, False, "T-FA"),
+    ):
+        make_type_document(code=code, famille=famille, archive=archive)
+        db.query(TypeDocument).filter_by(code=code).update({"template_drive_file_id": template})
+    db.commit()
+
+    reponse = client.get(RACINE, headers=entetes_manage)
+
+    assert {ligne["code"]: ligne["generable"] for ligne in reponse.json()} == {
+        "CE": True,
+        "FA": False,
+        "NDA": False,
+        "OLD": False,
+    }
 
 
 def test_adm03_un_type_inconnu_repond_404(client, entetes_manage):
@@ -118,7 +149,7 @@ def test_adm03_creation_d_un_type_journalisee(client, entetes_manage, db: Sessio
     assert reponse.status_code == 201, reponse.text
     corps = reponse.json()
     assert corps["code"] == "NT"
-    assert corps["actif"] is True
+    assert corps["archive"] is False
     assert corps["template_drive_file_id"] is None
 
     (entree,) = evenements_audit(db, action="type.modification")
@@ -358,9 +389,7 @@ def test_adm03_un_template_inutilisable_est_refuse_en_422(
     ("operation", "code", "famille"),
     [
         pytest.param("creation", "FX", constants.FAMILLE_TRESORERIE, id="creation_facture"),
-        pytest.param("creation", "pt", "autre", id="creation_phasage"),
         pytest.param("rattachement", "FA", constants.FAMILLE_TRESORERIE, id="facture"),
-        pytest.param("rattachement", constants.CODE_TYPE_PHASAGE, "autre", id="phasage"),
         pytest.param("passage_tresorerie", "NT", "contractuel", id="famille_changee"),
     ],
 )
@@ -374,8 +403,8 @@ def test_adm03_un_type_jamais_genere_ne_recoit_pas_de_template(
     code: str,
     famille: str,
 ):
-    """Facture et phasage technique ne se génèrent jamais : leur rattacher un template est
-    refusé à l'enregistrement, avant toute lecture du Drive, plutôt qu'à la génération."""
+    """Une facture ne se génère jamais : lui rattacher un template est refusé à
+    l'enregistrement, avant toute lecture du Drive, plutôt qu'à la génération."""
     template = drive_simule.deposer_template("Modèle", racine=RACINE_DRIVE)
     if operation == "creation":
         reponse = client.post(
@@ -468,31 +497,71 @@ def test_adm03_le_dossier_templates_est_cree_a_la_premiere_verification(
     assert (RACINE_DRIVE, "Templates") in drive_simule.dossiers
 
 
-def test_adm03_desactivation_logique_journalisee(
-    client, entetes_manage, make_type_document, db: Session
-):
-    """La désactivation est une modification comme une autre — tracée, pas une suppression."""
+def test_adm03_archivage_journalise(client, entetes_manage, make_type_document, db: Session):
+    """L'archivage est une modification comme une autre — tracée, réversible."""
     type_document = make_type_document(code="CE")
 
     reponse = client.patch(
-        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"actif": False}
+        f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"archive": True}
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["actif"] is False
+    assert reponse.json()["archive"] is True
     (entree,) = evenements_audit(db, action="type.modification")
     assert entree.details["operation"] == "modification"
-    assert entree.details["champs_modifies"] == ["actif"]
-    assert entree.details["actif"] is False
+    assert entree.details["champs_modifies"] == ["archive"]
+    assert entree.details["archive"] is True
 
 
-def test_adm03_aucune_route_ne_supprime_un_type(client, entetes_manage, make_type_document):
-    """`DATABASE.md` §4.3 : un type référencé se désactive, il ne s'efface jamais."""
+# --- Suppression (ADM-03, NFR-04) -------------------------------------------------------
+
+
+def test_adm03_un_type_sans_document_se_supprime_avec_ses_balises(
+    client, entetes_manage, make_type_document, db: Session
+):
+    """Le type et ses balises disparaissent ; la suppression est journalisée avec ce qui ne se
+    relira plus (code, libellé)."""
+    type_document = make_type_document(code="NT", libelle="Nouveau type")
+    type_document.balises.append(Balise(cle="numero", source="etude.numero", ordre=0))
+    db.commit()
+    type_id = type_document.id
+
+    reponse = client.delete(f"{RACINE}/{type_id}", headers=entetes_manage)
+
+    assert reponse.status_code == 204, reponse.text
+    db.expire_all()
+    assert db.get(TypeDocument, type_id) is None
+    assert db.scalar(select(func.count()).select_from(Balise)) == 0
+    (entree,) = evenements_audit(db, action="type.suppression")
+    assert entree.cible_type == "type_document"
+    assert entree.cible_id == str(type_id)
+    assert entree.details["code"] == "NT"
+    assert entree.details["libelle"] == "Nouveau type"
+
+
+def test_adm03_un_type_utilise_par_un_document_ne_se_supprime_pas(
+    client, entetes_manage, make_type_document, make_document, db: Session
+):
+    """`409` qui propose l'archivage : ses documents perdraient leur type."""
     type_document = make_type_document(code="CE")
+    make_document(type_document=type_document)
 
     reponse = client.delete(f"{RACINE}/{type_document.id}", headers=entetes_manage)
 
-    assert reponse.status_code == 405, reponse.text
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "type_utilise"
+    assert corps["details"]["nb_documents"] == 1
+    assert "Archivez" in corps["message"]
+    db.expire_all()
+    assert db.get(TypeDocument, type_document.id) is not None
+    assert evenements_audit(db, action="type.suppression") == []
+
+
+def test_adm03_supprimer_un_type_inconnu_repond_404(client, entetes_manage):
+    reponse = client.delete(f"{RACINE}/999999", headers=entetes_manage)
+
+    assert reponse.status_code == 404, reponse.text
 
 
 def test_adm03_un_patch_vide_est_refuse(client, entetes_manage, make_type_document):
@@ -701,10 +770,11 @@ def test_adm03_les_balises_d_un_type_inconnu_repondent_404(client, entetes_manag
     ("methode", "gabarit", "options"),
     [
         ("POST", RACINE, {"json": _creation()}),
-        ("PATCH", f"{RACINE}/{{id}}", {"json": {"actif": False}}),
+        ("PATCH", f"{RACINE}/{{id}}", {"json": {"archive": True}}),
+        ("DELETE", f"{RACINE}/{{id}}", {}),
         ("PUT", f"{RACINE}/{{id}}/balises", {"json": {"balises": []}}),
     ],
-    ids=["creation", "modification", "balises"],
+    ids=["creation", "modification", "suppression", "balises"],
 )
 def test_adm03_un_read_ne_modifie_pas_le_referentiel(
     client, entetes_read, make_type_document, db: Session, methode, gabarit, options
@@ -723,7 +793,7 @@ def test_adm03_un_read_ne_modifie_pas_le_referentiel(
 # --- Modifications refusées (ADM-03, MET-16) --------------------------------------------
 
 
-@pytest.mark.parametrize("champ", ["libelle", "famille", "role_destinataire", "actif"])
+@pytest.mark.parametrize("champ", ["libelle", "famille", "role_destinataire", "archive"])
 def test_adm03_vider_un_champ_obligatoire_est_refuse_en_422(
     client, entetes_manage, make_type_document, db: Session, champ: str
 ):
@@ -740,41 +810,6 @@ def test_adm03_vider_un_champ_obligatoire_est_refuse_en_422(
     assert corps["code"] == "validation_error"
     assert corps["details"]["errors"][0]["loc"] == ["body", champ]
     assert evenements_audit(db, action="type.modification") == []
-
-
-@pytest.mark.parametrize(
-    "modification",
-    [{"actif": False}, {"famille": "intervenant"}],
-    ids=["desactivation", "famille"],
-)
-def test_adm03_le_type_phasage_ne_se_desactive_pas_et_garde_sa_famille(
-    client, entetes_manage, make_type_document, db: Session, modification
-):
-    """Le dépôt d'un phasage désigne PT par son code : désactivé ou passé `intervenant`, il
-    refuserait tout dépôt sans que l'utilisateur puisse rien choisir."""
-    type_document = make_type_document(code=constants.CODE_TYPE_PHASAGE, famille="autre")
-
-    reponse = client.patch(
-        f"{RACINE}/{type_document.id}", headers=entetes_manage, json=modification
-    )
-
-    assert reponse.status_code == 409, reponse.text
-    assert erreur(reponse)["details"]["raison"] == "type_phasage_protege"
-    assert evenements_audit(db, action="type.modification") == []
-
-
-def test_adm03_le_type_phasage_reste_renommable(client, entetes_manage, make_type_document):
-    """Seuls l'activation et la famille sont protégés : le libellé se corrige, et l'écran qui
-    renvoie tout le formulaire inchangé n'est pas refusé."""
-    type_document = make_type_document(code=constants.CODE_TYPE_PHASAGE, famille="autre")
-
-    reponse = client.patch(
-        f"{RACINE}/{type_document.id}",
-        headers=entetes_manage,
-        json={"libelle": "Phasage technique", "famille": "autre", "actif": True},
-    )
-
-    assert reponse.status_code == 200, reponse.text
 
 
 def test_met16_la_famille_d_un_type_qui_a_des_documents_ne_change_pas(

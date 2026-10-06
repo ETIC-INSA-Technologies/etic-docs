@@ -6,6 +6,11 @@ signifie qu'ajouter un paramètre ne doit demander ni migration ni changement de
 Le critère d'acceptation d'ADM-04 est explicite — « valeur relue après redémarrage de
 l'application » : la valeur vit en base, jamais dans un cache mémoire du processus.
 
+Un **préfixe réservé** (`reserver_prefixe`) appartient au module qui le déclare : ses clés ont
+leur page et leur route, qui les valident et les mettent en vigueur. Les routes génériques ne
+les listent ni ne les écrivent — une écriture par là contournerait ces contrôles — et le
+propriétaire écrit par `definir_reservee`.
+
 Valeur libre **sauf** pour les clés que le code consomme et dont les valeurs admises sont
 connues (`_VALIDATEURS`) : celles-là sont validées **à l'écriture** (`422`). Accepter un
 pourcentage de frais négatif — qui se retrancherait du devis au lieu de s'y ajouter — c'est
@@ -26,7 +31,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
@@ -73,6 +78,10 @@ _CHIFFREUR: Final[Chiffreur] = Chiffreur(contexte=_CONTEXTE_SECRETS, prefixe="v1
 
 #: Clés dont la valeur est un secret : chiffrée à l'écriture, liée à sa clé, jamais restituée.
 _CLES_SECRETES: Final[frozenset[str]] = frozenset({CLE_IA_CLE_API})
+
+#: Préfixes réservés → message du refus `400` opposé aux routes génériques. Rempli à l'import
+#: par chaque module propriétaire (`reserver_prefixe`), comme `_VALIDATEURS` l'est ici.
+_PREFIXES_RESERVES: dict[str, str] = {}
 
 #: Clés en `snake_case`, éventuellement pointées (`pourcentage.frais_gestion_defaut`). Pour que
 #: les clés restent utilisables comme identifiants côté front et lisibles dans l'audit.
@@ -196,9 +205,43 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
 }
 
 
+def reserver_prefixe(prefixe: str, *, message: str) -> None:
+    """Réserve les clés `prefixe…` à leur module propriétaire, qui l'appelle à son import.
+
+    `message` est le refus (`400`) opposé aux routes génériques : il dit où se règlent ces clés.
+    """
+    _PREFIXES_RESERVES[prefixe] = message
+
+
+def _prefixe_reserve(cle: str) -> str | None:
+    """Préfixe réservé qui couvre `cle`, ou `None`."""
+    if not isinstance(cle, str):
+        return None
+    return next((prefixe for prefixe in _PREFIXES_RESERVES if cle.startswith(prefixe)), None)
+
+
 def lister(db: Session) -> Sequence[Parametre]:
-    """Tous les paramètres, triés par clé."""
-    return db.execute(select(Parametre).order_by(Parametre.cle)).scalars().all()
+    """Les paramètres de la page générique, triés par clé — sans les clés réservées."""
+    requete = select(Parametre).order_by(Parametre.cle)
+    if _PREFIXES_RESERVES:
+        requete = requete.where(
+            not_(
+                or_(
+                    *(
+                        Parametre.cle.startswith(prefixe, autoescape=True)
+                        for prefixe in _PREFIXES_RESERVES
+                    )
+                )
+            )
+        )
+    return db.execute(requete).scalars().all()
+
+
+def _refuser_cle_reservee(cle: str) -> None:
+    """Une clé réservée ne s'écrit pas par les routes génériques (`400`)."""
+    prefixe = _prefixe_reserve(cle)
+    if prefixe is not None:
+        raise invalid_request(_PREFIXES_RESERVES[prefixe], cle=cle)
 
 
 def chercher(db: Session, cle: str) -> Parametre | None:
@@ -373,6 +416,7 @@ def creer(
     message précis ; la clé primaire tranche la course que ce contrôle laisse passer.
     Journalisé comme une écriture de paramètre (`parametre.modification`, `creation: true`).
     """
+    _refuser_cle_reservee(cle)
     a_stocker = _valeur_a_stocker(cle, valeur)
     if db.get(Parametre, cle) is not None:
         raise conflict("Un paramètre porte déjà cette clé.", cle=cle)
@@ -405,7 +449,33 @@ def definir(
     Une clé de `_VALIDATEURS` dont la valeur n'est pas admise est refusée en `422` **avant**
     toute écriture : ni ligne, ni entrée d'audit. Un secret est chiffré au même moment : la
     valeur en clair ne traverse jamais la ligne ni le journal (NFR-02).
+
+    Une clé réservée est refusée (`400`) : son propriétaire l'écrit par `definir_reservee`.
     """
+    _refuser_cle_reservee(cle)
+    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+
+
+def definir_reservee(
+    db: Session,
+    *,
+    cle: str,
+    valeur: Any,
+    principal: Principal,
+    request: Any = None,
+) -> Parametre:
+    """`definir` pour le module propriétaire d'un préfixe réservé, qui a validé la valeur.
+
+    Une clé hors de tout préfixe réservé est une erreur de programmation, pas une saisie : elle
+    lève `ValueError` plutôt que de laisser une coquille contourner la réservation.
+    """
+    if _prefixe_reserve(cle) is None:
+        raise ValueError(f"« {cle} » n'est couverte par aucun préfixe réservé.")
+    return _ecrire(db, cle=cle, valeur=valeur, principal=principal, request=request)
+
+
+def _ecrire(db: Session, *, cle: str, valeur: Any, principal: Principal, request: Any) -> Parametre:
+    """Écriture commune de `definir` et `definir_reservee`, audit compris."""
     a_stocker = _valeur_a_stocker(cle, valeur)
 
     parametre = db.get(Parametre, cle)

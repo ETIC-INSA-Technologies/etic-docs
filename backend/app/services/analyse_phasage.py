@@ -5,12 +5,15 @@ déposer un PDF (PHA-01), le faire analyser en arrière-plan (PHA-02), le compl�
 transaction et l'y confronter (PHA-04), sortir de l'attente — revérifier, répartir les JEH,
 compléter (PHA-05) — et appliquer ce qui a été validé (PHA-06).
 
+**Le PDF n'est pas un document d'étude** (§15.11) : les intervenants l'écrivent et le donnent
+à ETIC Docs, qui ne le génère jamais. Il est déposé dans le dossier Drive de l'étude (INT-03),
+sans ligne `documents` ; l'analyse en garde l'identifiant Drive et le nom (INT-04).
+
 **Ce qu'il ne fait pas lui-même.** Il n'appelle aucun fournisseur d'IA directement — il passe
-par l'abstraction `integrations/ia` (INT-08) ; il ne dépose aucun fichier — il passe par
-`services/documents.importer`, qui suit INT-03/INT-04 et MET-10 ; il n'écrit pas le JSON
-d'étude — il passe par `services/etudes_json`, chemin d'écriture unique (DATA-01) ; et il ne
-réinvente aucune comparaison avec la transaction — celles de `services/coherence_json` servent
-aussi bien avant l'application qu'après (MET-17).
+par l'abstraction `integrations/ia` (INT-08) ; il n'écrit pas le JSON d'étude — il passe par
+`services/etudes_json`, chemin d'écriture unique (DATA-01) ; et il ne réinvente aucune
+comparaison avec la transaction — celles de `services/coherence_json` servent aussi bien avant
+l'application qu'après (MET-17).
 
 **Le traitement est asynchrone, mais il ne quitte pas le processus** (PHA-03) : une
 `BackgroundTask` de FastAPI, lancée après que la réponse est partie, ouvre sa propre session
@@ -49,7 +52,6 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core.constants import (
-    CODE_TYPE_PHASAGE,
     ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
     ETAT_ANALYSE_ABANDONNEE,
     ETAT_ANALYSE_APPLIQUEE,
@@ -78,7 +80,7 @@ from app.integrations.ia.base import (
     ReponseRejeteeError,
     ResultatAnalyse,
 )
-from app.models import AnalysePhasage, Document, Etude, TypeDocument
+from app.models import AnalysePhasage, Etude
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import (
@@ -101,12 +103,6 @@ TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
 #: Extension et type MIME du seul format accepté (PHA-01). Le contrôle du **contenu** reste
 #: celui de l'import (`documents.type_mime_controle`) : un HTML renommé `.pdf` est refusé là.
 EXTENSION_PDF: Final[str] = ".pdf"
-
-#: Statut du document PT déposé. Un phasage technique n'est ni envoyé ni signé par ETIC Docs :
-#: il entre dans le dossier de l'étude comme pièce de travail, au premier statut de la machine
-#: à états (DATA-03). Le statut n'est pas demandé à l'utilisateur, contrairement à un import
-#: (ADM-02) : le dépôt de phasage n'a qu'un seul sens possible.
-STATUT_DOCUMENT_PHASAGE: Final[str] = "brouillon"
 
 MESSAGE_SANS_ANALYSE: Final[str] = "Cette étude n'a aucune analyse de phasage en cours."
 MESSAGE_ANALYSE_OUVERTE: Final[str] = (
@@ -396,25 +392,12 @@ def _verifier_etude(db: Session, etude_id: int) -> Etude:
     return etude
 
 
-def _type_phasage(db: Session) -> TypeDocument:
-    """Type de document PT du référentiel (§5.3), posé par le seed."""
-    type_document = db.execute(
-        select(TypeDocument).where(TypeDocument.code == CODE_TYPE_PHASAGE)
-    ).scalar_one_or_none()
-    if type_document is None:  # pragma: no cover - le seed le garantit
-        raise not_found(
-            "Le type de document « Phasage technique » est absent du référentiel : "
-            "un administrateur doit le rétablir.",
-            code=CODE_TYPE_PHASAGE,
-        )
-    return type_document
-
-
 def _ouvrir_analyse(
     db: Session,
     *,
     etude: Etude,
-    document: Document,
+    drive_file_id: str,
+    nom_fichier: str,
     membre_id: str,
     reprise: bool,
     request: Any,
@@ -442,11 +425,11 @@ def _ouvrir_analyse(
 
     ligne = AnalysePhasage(
         etude_id=etude.id,
-        document_id=document.id,
+        drive_file_id=drive_file_id,
         etat=ETAT_ANALYSE_EN_COURS,
         ecarts=[],
         contextes=[],
-        nom_fichier=document.nom_fichier,
+        nom_fichier=nom_fichier,
         membre_id=membre_id,
     )
     db.add(ligne)
@@ -454,16 +437,12 @@ def _ouvrir_analyse(
         with conflit_si_doublon(MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte"):
             db.flush()
     except AppError:
-        # Le fichier est déjà sur le Drive : l'annulation de la transaction retire sa ligne
-        # `documents`, pas lui. Course rarissime — une analyse ouverte est contrôlée avant le
-        # dépôt — mais l'incident doit être retrouvable (NFR-06), comme pour l'import.
+        # Le fichier est déjà sur le Drive, et rien ne le désigne plus. Course rarissime — une
+        # analyse ouverte est contrôlée avant le dépôt — mais l'incident doit être retrouvable
+        # (NFR-06), comme pour l'import.
         logger.error(
             "fichier de phasage déposé sur le Drive sans analyse ouverte",
-            extra={
-                "etude_id": etude.id,
-                "drive_file_id": document.drive_file_id,
-                "service": "drive",
-            },
+            extra={"etude_id": etude.id, "drive_file_id": drive_file_id, "service": "drive"},
         )
         raise
     return ligne
@@ -489,18 +468,24 @@ async def deposer(
        fournisseur d'IA est lisible** — tout ce qui peut refuser le dépôt est vérifié avant que
        quoi que ce soit ne soit déposé ou écrit ;
     2. une analyse déjà ouverte refuse le dépôt (`409`), sauf reprise de zéro (PHA-05) ;
-    3. l'import dépose le fichier sur le Drive et le référence en base (INT-03, INT-04). Il
-       porte **MET-10** : il resynchronise le JSON d'étude et refuse tout si HubSpot est
-       indisponible ou l'étude incohérente — ce qui est exactement ce que le lancement d'une
-       analyse exige, d'où l'absence d'une seconde resynchronisation ici ;
-    4. la ligne d'analyse naît `en_cours` ; l'appelant lance la tâche de fond sur son
-       identifiant, une fois la transaction validée.
+    3. **MET-10** : le JSON d'étude est resynchronisé, et le dépôt refusé si HubSpot est
+       indisponible ou l'étude incohérente. Au titre d'une action de **phasage** : déposer un
+       phasage, c'est reprendre le phasage, et un `phasage_incoherent` seul ne le refuse pas ;
+    4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) — sans ligne `documents`,
+       le phasage n'étant pas un document d'étude (§15.11) ;
+    5. la ligne d'analyse naît `en_cours`, avec l'identifiant Drive du fichier ; l'appelant
+       lance la tâche de fond sur son identifiant, une fois la transaction validée.
 
     Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
-    bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu.
+    bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu. Nom et signature
+    du fichier sont contrôlés comme à l'import (`documents.nom_fichier_sur`,
+    `documents.type_mime_controle`) : un HTML renommé `.pdf` n'ira pas plus loin.
     """
     etude = await run_in_threadpool(_verifier_etude, db, etude_id)
     verifier_fichier(nom_fichier, contenu)
+    nom = documents.nom_fichier_sur(nom_fichier)
+    flux = BytesIO(contenu)
+    type_mime = documents.type_mime_controle(nom, flux)
 
     # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser un
     # fichier derrière une analyse qui échouerait aussitôt.
@@ -513,24 +498,26 @@ async def deposer(
             MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
         )
 
-    type_document = await run_in_threadpool(_type_phasage, db)
-    document = await documents.importer(
+    await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude.id,
-        type_document_id=type_document.id,
-        nom_fichier=nom_fichier,
-        flux=BytesIO(contenu),
-        statut=STATUT_DOCUMENT_PHASAGE,
+        action=synchronisation_action.ACTION_PHASAGE,
         principal=principal,
-        drive=drive,
         hubspot=hubspot,
         request=request,
+    )
+
+    # Client **du processus**, comme l'import : son cache de dossiers et son verrou évitent que
+    # deux dépôts simultanés créent deux dossiers d'étude homonymes.
+    fichier = await (drive or client_drive_partage()).televerser_dans_etude(
+        etude.numero, etude.type_contrat, nom=nom, flux=flux, mime_type=type_mime
     )
     return await run_in_threadpool(
         _referencer_depot,
         db,
         etude=etude,
-        document=document,
+        drive_file_id=fichier.id,
+        nom_fichier=fichier.nom or nom,
         principal=principal,
         reprise=reprise,
         request=request,
@@ -541,7 +528,8 @@ def _referencer_depot(
     db: Session,
     *,
     etude: Etude,
-    document: Document,
+    drive_file_id: str,
+    nom_fichier: str,
     principal: Principal,
     reprise: bool,
     request: Any,
@@ -550,7 +538,8 @@ def _referencer_depot(
     ligne = _ouvrir_analyse(
         db,
         etude=etude,
-        document=document,
+        drive_file_id=drive_file_id,
+        nom_fichier=nom_fichier,
         membre_id=principal.membre_id,
         reprise=reprise,
         request=request,
@@ -564,8 +553,8 @@ def _referencer_depot(
         details={
             "etude_id": etude.id,
             "numero": etude.numero,
-            "document_id": document.id,
-            "fichier": document.nom_fichier,
+            "drive_file_id": drive_file_id,
+            "fichier": nom_fichier,
             "reprise": reprise,
         },
         request=request,
@@ -687,12 +676,11 @@ def _preparer_appel(analyse_id: int) -> _Preparation | None:
                 extra={"analyse_id": analyse_id},
             )
             return None
-        document = None if ligne.document_id is None else db.get(Document, ligne.document_id)
         return _Preparation(
             fournisseur=fournisseur_ia(db),
             etude_id=ligne.etude_id,
             nom_fichier=ligne.nom_fichier,
-            drive_file_id=None if document is None else document.drive_file_id,
+            drive_file_id=ligne.drive_file_id,
             contextes=tuple(
                 str(contexte["texte"])
                 for contexte in ligne.contextes or []
@@ -1367,7 +1355,7 @@ async def abandonner(
 ) -> AnalysePhasage:
     """Abandonne l'analyse ouverte : l'étude n'en a plus, rien n'est écrit au JSON (PHA-03).
 
-    Le résultat et le document restent en base et sur le Drive — les analyses abandonnées sont
+    Le résultat reste en base et le PDF sur le Drive — les analyses abandonnées sont
     conservées pour la traçabilité (§9.4, PHA-07). Aucune resynchronisation : abandonner ne
     lit ni n'écrit le JSON d'étude, MET-10 ne s'y applique pas.
     """

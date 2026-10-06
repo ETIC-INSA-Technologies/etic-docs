@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -11,9 +11,11 @@ import { PageHeader } from "../components/PageHeader";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Th } from "../components/Table";
 import { BalisesType } from "../components/typesDocument/BalisesType";
+import { CelluleParents } from "../components/typesDocument/CelluleParents";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { LigneType } from "../components/typesDocument/LigneType";
 import { ModaleType } from "../components/typesDocument/ModaleType";
+import { ModaleSuppressionType } from "../components/typesDocument/ModaleSuppressionType";
 import { useColonnes, type Colonne } from "../hooks/useColonnes";
 import { useParametresListe } from "../hooks/useParametresListe";
 import { useTypesDocument } from "../hooks/useTypesDocument";
@@ -21,7 +23,7 @@ import { formaterDateHeure } from "../lib/format";
 import type { TypeDocument } from "../types/api";
 
 /** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type. */
-const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "actif", "updated_at"] as const;
+const CLES_TRI = ["code", "libelle", "famille", "role_destinataire", "archive", "updated_at"] as const;
 type TriTypes = (typeof CLES_TRI)[number];
 
 const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
@@ -29,12 +31,13 @@ const VALEUR_TRI: Record<TriTypes, (type: TypeDocument) => string | number> = {
   libelle: (type) => type.libelle.toLocaleLowerCase("fr-FR"),
   famille: (type) => type.famille_libelle,
   role_destinataire: (type) => type.role_destinataire_libelle,
-  actif: (type) => (type.actif ? 0 : 1),
+  archive: (type) => (type.archive ? 1 : 0),
   updated_at: (type) => type.updated_at,
 };
 
-/** Colonnes facultatives — le code, lui, est toujours là. */
-const COLONNES: Colonne<TypeDocument, TriTypes>[] = [
+/** Colonnes facultatives — le code, lui, est toujours là. `codeParId` nomme les types
+ *  qu'un avenant complète. */
+const colonnes = (codeParId: ReadonlyMap<number, string>): Colonne<TypeDocument, TriTypes>[] => [
   { cle: "libelle", libelle: "Libellé", tri: "libelle", rendu: (type) => type.libelle },
   { cle: "famille", libelle: "Famille", tri: "famille", rendu: (type) => type.famille_libelle },
   {
@@ -52,11 +55,20 @@ const COLONNES: Colonne<TypeDocument, TriTypes>[] = [
     rendu: (type) => <CelluleTemplate type={type} />,
   },
   {
+    cle: "avenant_de",
+    libelle: "Avenant de",
+    rendu: (type) => (
+      <CelluleParents
+        codes={(type.types_parents_ids ?? []).map((id) => codeParId.get(id) ?? `#${id}`)}
+      />
+    ),
+  },
+  {
     cle: "etat",
     libelle: "État",
-    tri: "actif",
+    tri: "archive",
     rendu: (type) =>
-      type.actif ? <Badge ton="ok">Actif</Badge> : <Badge ton="neutre">Désactivé</Badge>,
+      type.archive ? <Badge ton="neutre">Archivé</Badge> : <Badge ton="ok">Actif</Badge>,
   },
   {
     cle: "updated_at",
@@ -67,7 +79,14 @@ const COLONNES: Colonne<TypeDocument, TriTypes>[] = [
   },
 ];
 
-const VISIBLES_PAR_DEFAUT = ["libelle", "famille", "role_destinataire", "template", "etat"];
+const VISIBLES_PAR_DEFAUT = [
+  "libelle",
+  "famille",
+  "role_destinataire",
+  "template",
+  "avenant_de",
+  "etat",
+];
 
 function correspond(type: TypeDocument, recherche: string): boolean {
   const aiguille = recherche.trim().toLocaleLowerCase("fr-FR");
@@ -89,8 +108,8 @@ function correspond(type: TypeDocument, recherche: string): boolean {
  * qu'à l'enregistrement, ou pire, découvert invalide à la première génération.
  *
  * Deux règles structurent l'écran :
- *   • un type ne se supprime pas, il se DÉSACTIVE (`actif: false`). L'API
- *     n'expose aucune route de suppression et cette page n'en propose pas ;
+ *   • un type s'ARCHIVE (`archive: true`) ou se supprime ; le serveur refuse la
+ *     suppression d'un type que des documents utilisent encore ;
  *   • le rôle destinataire est un rôle MÉTIER (§5.2). Les noms internes HubSpot
  *     (`signataire`, `signataire_decideur`) n'apparaissent jamais côté front —
  *     la traduction est le monopole du backend (MET-03).
@@ -99,18 +118,23 @@ function correspond(type: TypeDocument, recherche: string): boolean {
  * font côté navigateur, sur la liste complète.
  */
 export function TypesDocumentPage() {
-  // Référentiel entier, actifs ET désactivés : la page affiche l'état de chacun,
-  // sans quoi une désactivation serait irréversible depuis l'interface.
+  // Référentiel entier, archivés compris : la page affiche l'état de chacun,
+  // sans quoi un archivage serait irréversible depuis l'interface.
   const types = useTypesDocument();
   const liste = useParametresListe(CLES_TRI, { tri: "code", sens: "asc" });
   const rechercheUrl = liste.params.get("recherche") ?? "";
   const [typeSelectionne, setTypeSelectionne] = useState<number | null>(null);
   const [creationOuverte, setCreationOuverte] = useState(false);
   const [typeEnEdition, setTypeEnEdition] = useState<TypeDocument | null>(null);
+  const [typeASupprimer, setTypeASupprimer] = useState<TypeDocument | null>(null);
 
+  const toutesColonnes = useMemo(
+    () => colonnes(new Map((types.data ?? []).map((type) => [type.id, type.code]))),
+    [types.data],
+  );
   const { colonnesActives, selecteur } = useColonnes(
     "types-document",
-    COLONNES,
+    toutesColonnes,
     VISIBLES_PAR_DEFAUT,
   );
 
@@ -193,6 +217,7 @@ export function TypesDocumentPage() {
                     setTypeSelectionne((actuel) => (actuel === type.id ? null : type.id))
                   }
                   onEditer={() => setTypeEnEdition(type)}
+                  onSupprimer={() => setTypeASupprimer(type)}
                 />
               ))}
             </tbody>
@@ -214,6 +239,13 @@ export function TypesDocumentPage() {
           key={typeEnEdition.id}
           type={typeEnEdition}
           onFermer={() => setTypeEnEdition(null)}
+        />
+      )}
+      {typeASupprimer && (
+        <ModaleSuppressionType
+          key={typeASupprimer.id}
+          type={typeASupprimer}
+          onFermer={() => setTypeASupprimer(null)}
         />
       )}
     </>

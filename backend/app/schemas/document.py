@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.core import libelles
 from app.core.libelles import libelle
@@ -22,7 +22,50 @@ TriDocuments = Literal[
 ]
 
 
-class DocumentGestionOut(BaseModel):
+class TypeAvenantOut(BaseModel):
+    """Un type d'avenant qu'un document signé peut recevoir (§5.3, §15.14).
+
+    Servi avec chaque document, à l'admin et à la carte (`AvenantsOut`), et avec la suggestion
+    d'une régénération (`RegenerationOut.avenant`). La génération se demande avec cet `id` pour
+    type et le document pour `document_parent_id`.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    libelle: str
+
+
+class AvenantsOut(BaseModel):
+    """Champs d'avenant d'un document servi, **prêts à afficher** (§5.3, §15.14) — communs à
+    l'explorateur de l'admin (`DocumentGestionOut`) et à la carte (`DocumentCarteOut`), remplis
+    par `services/avenants.py::champs_sortie`. Aucun écran ne recopie de règle d'avenant.
+
+    Sans `model_config` : chaque sortie garde la sienne.
+    """
+
+    #: Document d'origine que ce document complète, s'il est un avenant ; `null` sinon — et pour
+    #: les avenants référencés avant le rattachement. Le parent est un document de la même étude.
+    document_parent_id: int | None = None
+
+    #: Rang de l'avenant parmi ceux de son document d'origine, dans l'ordre de leur création :
+    #: 1 pour AV1, 2 pour AV2 — celui de son nom de fichier. `null` hors avenant, ou sans parent.
+    rang_avenant: int | None = None
+
+    #: Types d'avenant que ce document peut recevoir **par import** : vide s'il n'est pas signé,
+    #: s'il est lui-même un avenant, ou si aucun type d'avenant non archivé ne complète son type.
+    #: Aucune exigence de template : un avenant importé n'est pas généré.
+    types_avenant_acceptes: list[TypeAvenantOut] = Field(default_factory=list)
+
+    #: Types d'avenant **générables** sur ce document — « + → Faire un avenant » : ceux de
+    #: `types_avenant_acceptes` que la génération accepte (dotés d'un template, pas des
+    #: factures). La génération se demande avec `type_document_id` = leur `id` et
+    #: `document_parent_id` = ce document.
+    types_avenant_possibles: list[TypeAvenantOut] = Field(default_factory=list)
+
+
+class DocumentGestionOut(AvenantsOut):
     """Un document tel que le sert l'explorateur de l'admin (`eticdocs.manage`, DATA-03) —
     métadonnées seules, jamais de contenu (INT-04).
 

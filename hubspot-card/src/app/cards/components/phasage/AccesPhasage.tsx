@@ -8,7 +8,9 @@
  * ici et large de toute la hauteur de la fiche.
  *
  * Ce qui reste dans la barre latérale est ce qui se lit d'un coup d'œil ou s'enchaîne sans
- * détour : l'état de l'analyse, le premier chargement, l'absence d'analyse. Le dépôt lui-même
+ * détour : l'état de l'analyse, le PDF déposé, le premier chargement, l'absence d'analyse. Le
+ * PDF n'étant pas un document d'étude (§15.11), ce lien est le seul accès au fichier depuis la
+ * carte. Le dépôt lui-même
  * reste dans l'emplacement d'actions de la section (§7.1) : c'est l'entrée du parcours. Le
  * bouton d'ouverture, lui, est ici et non dans cet emplacement, parce qu'il n'a de sens
  * qu'accolé à l'état qu'il détaille.
@@ -38,6 +40,7 @@ import { useState } from 'react';
 
 import { varianteEtatAnalyse } from '../../phasage.ts';
 import { AlerteErreur } from '../erreurs.tsx';
+import { FichierPhasage } from './FichierPhasage.tsx';
 import { SuiviPhasage, type ProprietesSuiviPhasage } from './SuiviPhasage.tsx';
 
 /**
@@ -135,6 +138,9 @@ export function AccesPhasage({
           </Button>
         ) : null}
       </Flex>
+
+      {/* Le PDF n'est pas dans la liste des documents : il s'ouvre d'ici. */}
+      {analyse ? <FichierPhasage analyse={analyse} /> : null}
 
       {phasage.chargement ? (
         <LoadingSpinner

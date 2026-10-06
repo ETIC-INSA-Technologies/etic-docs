@@ -32,7 +32,8 @@ function type(modifications: Partial<TypeDocument> & { id: number; code: string 
     role_destinataire: "signataire",
     role_destinataire_libelle: "Signataire des documents légaux",
     template_drive_file_id: "template-1",
-    actif: true,
+    generable: true,
+    archive: false,
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
     ...modifications,
@@ -40,7 +41,7 @@ function type(modifications: Partial<TypeDocument> & { id: number; code: string 
 }
 
 const TYPE_CE = type({ id: 1, code: "CE" });
-const TYPE_AVENANT = type({ id: 2, code: "AV", libelle: "Avenant" });
+const TYPE_AVENANT = type({ id: 2, code: "AV", libelle: "Avenant", types_parents_ids: [1] });
 const TYPE_PC = type({
   id: 3,
   code: "PC",
@@ -60,7 +61,7 @@ const TYPE_RM = type({
   role_destinataire_libelle: "Intervenant.e",
 });
 
-/** Type actif mais SANS template : rien à copier sur le Drive, donc rien à proposer. */
+/** Type non archivé mais SANS template : rien à copier sur le Drive, donc rien à proposer. */
 const TYPE_SANS_TEMPLATE = type({
   id: 5,
   code: "FA",
@@ -70,6 +71,7 @@ const TYPE_SANS_TEMPLATE = type({
   role_destinataire: "payeur",
   role_destinataire_libelle: "Payeur",
   template_drive_file_id: null,
+  generable: false,
 });
 
 const INTERVENANTS: IntervenantEtude[] = [
@@ -188,7 +190,7 @@ function corpsEnvoye(init: RequestInit | undefined): Record<string, unknown> {
 }
 
 describe("choix du document à générer", () => {
-  it("ne propose que les types actifs dotés d'un template (GEN-03)", async () => {
+  it("ne propose que les types non archivés dotés d'un template (GEN-03)", async () => {
     rendre();
     const select = (await screen.findByLabelText("Type de document")) as HTMLSelectElement;
 
@@ -196,6 +198,8 @@ describe("choix du document à générer", () => {
     expect(libelles).toContain("CE — Convention d'étude");
     // Un type sans template n'a rien à copier : le serveur refuserait la génération.
     expect(libelles.every((libelle) => !libelle.startsWith("FA"))).toBe(true);
+    // Un avenant ne se génère que depuis son document d'origine.
+    expect(libelles.every((libelle) => !libelle.startsWith("AV"))).toBe(true);
   });
 
   it("demande l'intervenant pour un document intervenant, et lui seul (MET-16)", async () => {
@@ -370,7 +374,7 @@ describe("régénération (GEN-06)", () => {
                 },
                 issue: "remplacement",
                 confirmation_requise: false,
-                avenant_code: null,
+                avenant: null,
                 message:
                   "Le brouillon existant sera remplacé et son fichier mis à la corbeille du Drive.",
               },
@@ -413,7 +417,7 @@ describe("régénération (GEN-06)", () => {
                 },
                 issue: "confirmation",
                 confirmation_requise: true,
-                avenant_code: "AV",
+                avenant: { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
                 message:
                   "Ce document est signé : il sera conservé. Passez plutôt par un avenant.",
               },
@@ -448,50 +452,64 @@ describe("régénération (GEN-06)", () => {
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(true);
   });
 
-  it("le choix de l'avenant repart d'une vérification, aperçu remis à zéro", async () => {
+  it("la suggestion vérifie l'avenant du document conservé, aperçu remis à zéro", async () => {
+    const corps: Record<string, unknown>[] = [];
     rendre(
       routes({
-        simulation: () =>
-          reponseJson(
-            apercu({
-              regeneration: {
-                document: {
-                  id: 7,
-                  nom_fichier: "0421_CE.gdoc",
-                  statut: "signe",
-                  statut_libelle: "Signé",
-                  lien_drive: "https://drive.google.com/open?id=drive-7",
-                },
-                issue: "confirmation",
-                confirmation_requise: true,
-                avenant_code: "AV",
-                message: "Ce document est signé : il sera conservé.",
-              },
-            }),
-          ),
+        simulation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(
+            corps.length === 1
+              ? apercu({
+                  regeneration: {
+                    document: {
+                      id: 7,
+                      nom_fichier: "0421_CE.gdoc",
+                      statut: "signe",
+                      statut_libelle: "Signé",
+                      lien_drive: "https://drive.google.com/open?id=drive-7",
+                    },
+                    issue: "confirmation",
+                    confirmation_requise: true,
+                    avenant: { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
+                    message: "Ce document est signé : il sera conservé.",
+                  },
+                })
+              : apercu({ type_document_id: TYPE_AVENANT.id, type_code: "AV" }),
+          );
+        },
       }),
     );
     await verifier(String(TYPE_CE.id));
 
     fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
-    expect(
-      (screen.getByLabelText("Type de document") as HTMLSelectElement).value,
-    ).toBe(String(TYPE_AVENANT.id));
+    // L'avenant part rattaché au document signé que la régénération aurait conservé.
+    await waitFor(() => expect(corps).toHaveLength(2));
+    expect(corps[1]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_AVENANT.id,
+      document_parent_id: 7,
+    });
+    expect(screen.queryByLabelText("Type de document")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Générer malgré tout" })).toBeNull();
   });
 
-  it("garde l'intervenant quand l'avenant suggéré est lui aussi un document intervenant", async () => {
+  it("n'envoie pas d'intervenant pour l'avenant d'un récapitulatif : il est repris", async () => {
     const TYPE_ARM = type({
       ...TYPE_RM,
       id: 6,
       code: "ARM",
       libelle: "Avenant de récapitulatif de mission",
+      types_parents_ids: [TYPE_RM.id],
     });
+    const corps: Record<string, unknown>[] = [];
     rendre(
       routes({
         types: [TYPE_RM, TYPE_ARM],
-        simulation: () =>
-          reponseJson(
+        simulation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(
             apercu({
               type_document_id: TYPE_RM.id,
               famille: "intervenant",
@@ -506,11 +524,12 @@ describe("régénération (GEN-06)", () => {
                 },
                 issue: "confirmation",
                 confirmation_requise: true,
-                avenant_code: "ARM",
+                avenant: { id: TYPE_ARM.id, code: "ARM", libelle: TYPE_ARM.libelle },
                 message: "Ce récapitulatif est signé : il sera conservé.",
               },
             }),
-          ),
+          );
+        },
       }),
     );
     fireEvent.change(await screen.findByLabelText("Type de document"), {
@@ -522,12 +541,123 @@ describe("régénération (GEN-06)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Vérifier avant de générer" }));
 
     fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
-    expect((screen.getByLabelText("Type de document") as HTMLSelectElement).value).toBe(
-      String(TYPE_ARM.id),
-    );
-    expect((screen.getByLabelText("Intervenant de l'étude") as HTMLSelectElement).value).toBe(
-      "101",
-    );
+    await waitFor(() => expect(corps).toHaveLength(2));
+    expect(corps[1]).toEqual({ etude_id: 42, type_document_id: TYPE_ARM.id, document_parent_id: 8 });
+    expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
+  });
+});
+
+describe("documents de l'étude et avenants (§5.3)", () => {
+  const CE_SIGNEE = documentGenere({
+    id: 7,
+    nom_fichier: "0421_CE.gdoc",
+    statut: "signe",
+    statut_libelle: "Signé",
+    transitions_possibles: [],
+    types_avenant_possibles: [{ id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" }],
+  });
+  const AV_1 = documentGenere({
+    id: 12,
+    type_document_id: TYPE_AVENANT.id,
+    type_code: "AV",
+    nom_fichier: "0421_AV1.gdoc",
+    document_parent_id: 7,
+    rang_avenant: 1,
+  });
+  const AV_2 = documentGenere({
+    id: 11,
+    type_document_id: TYPE_AVENANT.id,
+    type_code: "AV",
+    nom_fichier: "0421_AV2.gdoc",
+    document_parent_id: 7,
+    rang_avenant: 2,
+  });
+  const PC_BROUILLON = documentGenere({ id: 3, type_code: "PC", nom_fichier: "0421_PC.gdoc" });
+
+  function routesDocuments(recolte?: Record<string, unknown>[]): Route[] {
+    return [
+      [
+        "/api/v1/documents?",
+        () =>
+          reponseJson({ items: [PC_BROUILLON, AV_2, CE_SIGNEE, AV_1], total: 4, limit: 200, offset: 0 }),
+      ],
+      ...routes({
+        simulation: (_url, init) => {
+          recolte?.push(corpsEnvoye(init));
+          return reponseJson(apercu({ type_document_id: TYPE_AVENANT.id, type_code: "AV" }));
+        },
+      }),
+    ];
+  }
+
+  it("range les avenants sous leur document d'origine, avec leur rang", async () => {
+    rendre(routesDocuments());
+    await screen.findByText("0421_AV1.gdoc");
+
+    const lignes = screen.getAllByRole("row").slice(1);
+    expect(lignes.map((ligne) => ligne.textContent)).toEqual([
+      expect.stringContaining("0421_PC.gdoc"),
+      expect.stringContaining("0421_CE.gdoc"),
+      expect.stringContaining("AV10421_AV1.gdoc"),
+      expect.stringContaining("AV20421_AV2.gdoc"),
+    ]);
+  });
+
+  it("« + » n'apparaît que sur un document qui peut recevoir un avenant", async () => {
+    rendre(routesDocuments());
+    await screen.findByText("0421_AV1.gdoc");
+
+    expect(screen.getByLabelText("Actions sur 0421_CE.gdoc")).toBeDefined();
+    expect(screen.queryByLabelText("Actions sur 0421_PC.gdoc")).toBeNull();
+    expect(screen.queryByLabelText("Actions sur 0421_AV1.gdoc")).toBeNull();
+  });
+
+  it("« Faire un avenant » vérifie aussitôt l'avenant rattaché au document", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(routesDocuments(corps));
+
+    fireEvent.click(await screen.findByLabelText("Actions sur 0421_CE.gdoc"));
+    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_AVENANT.id,
+      document_parent_id: 7,
+    });
+    expect(screen.queryByLabelText("Type de document")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
+  });
+
+  it("propose un choix par type quand plusieurs avenants sont possibles", async () => {
+    const corps: Record<string, unknown>[] = [];
+    const routesPlusieurs = routesDocuments(corps);
+    routesPlusieurs[0] = [
+      "/api/v1/documents?",
+      () =>
+        reponseJson({
+          items: [
+            {
+              ...CE_SIGNEE,
+              types_avenant_possibles: [
+                { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
+                { id: 20, code: "AVX", libelle: "Avenant exceptionnel" },
+              ],
+            },
+          ],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+    ];
+    rendre(routesPlusieurs);
+
+    fireEvent.click(await screen.findByLabelText("Actions sur 0421_CE.gdoc"));
+    expect(screen.getByRole("button", { name: "Faire un avenant AV" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant AVX" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ type_document_id: 20, document_parent_id: 7 });
   });
 });
 

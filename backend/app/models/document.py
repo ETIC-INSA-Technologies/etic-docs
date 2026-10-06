@@ -101,8 +101,37 @@ class Document(TimestampMixin, Base):
         sa.Text, nullable=False, server_default=sa.text(f"'{ORIGINE_DOCUMENT_IMPORTE}'")
     )
 
+    #: Document d'origine qu'un **avenant** complète (§5.3, décision §15.14) : toujours le
+    #: document d'origine, jamais un autre avenant. `ON DELETE NO ACTION` : un document qui a des
+    #: avenants ne disparaît pas sans eux, mais la vérification attend la fin de l'instruction —
+    #: un `DELETE` qui emporte le parent **et** ses avenants passe d'un coup (suppression d'une
+    #: étude), un parent supprimé seul est refusé.
+    #:
+    #: **Invariant applicatif** (`services/avenants.py::verifier_parent`), tenu **à l'écriture**
+    #: — import et génération : renseigné exactement pour les documents dont le type est un type
+    #: d'avenant (`types_document_avenants`), avec un parent de la même étude, signé, d'un type
+    #: lié et qui n'est pas lui-même un avenant ; nul pour tous les autres. Non rétroactif : les
+    #: AV et ARM référencés avant `0023` restent sans parent.
+    document_parent_id: Mapped[int | None] = mapped_column(
+        sa.BigInteger().with_variant(sa.Integer, "sqlite"),
+        sa.ForeignKey("documents.id", ondelete="NO ACTION"),
+        nullable=True,
+        index=True,
+    )
+
     etude: Mapped[Etude] = relationship("Etude", back_populates="documents")
     type_document: Mapped[TypeDocument] = relationship("TypeDocument", back_populates="documents")
+
+    document_parent: Mapped[Document | None] = relationship(
+        "Document", remote_side="Document.id", back_populates="avenants"
+    )
+    #: Avenants de ce document, dans l'ordre de leur création : AV1, AV2…
+    avenants: Mapped[list[Document]] = relationship(
+        "Document",
+        back_populates="document_parent",
+        order_by="(Document.created_at, Document.id)",
+        passive_deletes="all",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - confort de débogage
         return f"<Document id={self.id!r} statut={self.statut!r}>"

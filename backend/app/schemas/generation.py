@@ -23,7 +23,7 @@ from app.core.constants import (
     TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
 )
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.document import StatutDocument
+from app.schemas.document import StatutDocument, TypeAvenantOut
 from app.schemas.etude import IdentifiantTransaction
 from app.schemas.type_document import FamilleDocument
 
@@ -83,9 +83,11 @@ class RegenerationOut(BaseModel):
     #: Vrai pour un document `envoye` ou `signe` : la génération est refusée tant que
     #: `confirmation` ne l'accompagne pas.
     confirmation_requise: bool
-    #: Code du type d'avenant suggéré par la confirmation — `AV` pour une CE ou un BC, `ARM`
-    #: pour un RM (GEN-06). `null` quand aucun avenant ne correspond au type régénéré.
-    avenant_code: str | None = None
+    #: Type d'avenant suggéré par la confirmation (GEN-06) : le premier, par code, des
+    #: `types_avenant_possibles` du document — `AV` pour une CE, `ARM` pour un RM. `null` si le
+    #: document n'est pas **signé** (seul un signé reçoit un avenant) ou si aucun type d'avenant
+    #: générable ne complète son type. Il se génère avec `document_parent_id` = `document.id`.
+    avenant: TypeAvenantOut | None = None
     #: Phrase déjà rédigée : ce qui va arriver, et la suggestion d'avenant s'il y en a une.
     message: str
 
@@ -172,7 +174,7 @@ class ApercuGenerationOut(BaseModel):
 
 
 class TypeGenerableOut(BaseModel):
-    """Un type de document que la carte peut générer : actif et doté d'un template (GEN-03).
+    """Un type de document que la carte peut générer : non archivé et doté d'un template (GEN-03).
 
     Servi avec le contexte de la carte (HUB-08, HUB-09) : le référentiel complet est réservé à
     `eticdocs.manage` (ADM-03), et un utilisateur `write` n'a aucun autre moyen de connaître la
@@ -191,6 +193,13 @@ class TypeGenerableOut(BaseModel):
 
 # --- Entrées ----------------------------------------------------------------------------
 
+_DESCRIPTION_PARENT = (
+    "Document signé de l'étude que l'avenant complète. Obligatoire pour un type "
+    "d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. "
+    "Un avenant de la famille « intervenant » reprend l'intervenant de ce document : "
+    "`hubspot_contact_id` peut alors être omis."
+)
+
 
 class GenerationIn(BaseModel):
     """Génération demandée depuis l'admin (ADM-06)."""
@@ -202,6 +211,7 @@ class GenerationIn(BaseModel):
     #: Intervenant du document (MET-16) : obligatoire pour un type de la famille
     #: `intervenant`, refusé pour tout autre.
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
 
 class GenerationConfirmeeIn(GenerationIn):
@@ -222,6 +232,7 @@ class ApercuGenerationCarteIn(BaseModel):
     hubspot_deal_id: IdentifiantTransaction
     type_document_id: int = Field(ge=1)
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
 
 class GenerationCarteIn(ApercuGenerationCarteIn):

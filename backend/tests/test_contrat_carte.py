@@ -79,6 +79,9 @@ CHAMPS_SERVIS_NON_LUS = frozenset(
         ("ApercuGeneration", "famille"),
         ("DonneeManquante", "origine"),
         ("DocumentConcerne", "id"),
+        # Avenants (`schemas/document.py::AvenantsOut`, commun à l'admin) : la carte n'importe
+        # pas de document, et ne lit donc pas ce qu'un document accepte par import.
+        ("DocumentCarte", "types_avenant_acceptes"),
     }
 )
 

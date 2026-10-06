@@ -83,7 +83,7 @@ Soit **trois** scopes. Deux précisions qui évitent d'en demander un quatrième
 | `crm.objects.*.sensitive.read`, `*.highly_sensitive.read` | Non demandés ; minimisation RGPD (NFR-05). **À CONSTATER EN RECETTE** (cahier §13.4) : la génération d'un document intervenant lit des propriétés de contact (§1.5, GEN-07) dont certaines — `date_of_birth`, `nationalite`, `n__de_securite_social` — **peuvent** être classées sensibles dans le portail d'ETIC. Le code les lit déjà ; ce que personne n'a encore vu, c'est la réponse du **vrai** portail : les tests simulent HubSpot, et un scope manquant s'y voit rendu, pas refusé. Si la génération d'un RM sur un contact réel les rend vides ou répond `403`, le scope correspondant est demandé et justifié (INT-02) — et l'absence de propriété continue de faire refuser la génération avec sa liste de manques (GEN-04), jamais produire un document à trous. |
 | `crm.objects.line_items.read`, `crm.objects.quotes.read` | Les devis et lignes de devis relèvent du **Lot 3** (cahier §7.4). À demander à ce moment-là, et seulement s'il les utilise (INT-02). |
 | `crm.objects.owners.read` | Le propriétaire HubSpot d'une transaction n'est pas utilisé ; l'identité des membres vient d'ETIC Members. |
-| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §5.4) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
+| `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. **Correspondance HubSpot** (§1.5) : l'enregistrement d'un nom propre au portail lit les définitions des propriétés de l'objet (`GET /crm/v3/properties/{deals\|contacts}`, options comprises — même famille d'endpoints, mêmes scopes que la lecture d'une seule propriété) et les libellés d'association (`GET /crm/v4/associations/deals/contacts/labels`) ; la documentation HubSpot de ces deux endpoints (consultée le 2026-10-05) les ouvre à **l'un** d'une liste de scopes qui comprend `crm.objects.deals.read` et `crm.objects.contacts.read`, déjà accordés — aucun scope de schéma n'est donc demandé pour cela (à constater en recette, §7 n° 13). La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §5.4) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. Ils ne redeviendront nécessaires que si une propriété à libellé doit être affichée. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
 *Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope non
 utilisé.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
@@ -172,6 +172,30 @@ Identité absente ou illisible ⇒ `401`.
 
 `backend/app/integrations/hubspot.py` expose `HubSpotClient` (`ARCHITECTURE.md` §6) : transaction,
 contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
+
+- **Noms propres au portail** (décision §15.12 du cahier, 2026-10-05) : les noms cités dans cette
+  section sont ceux du portail d'ETIC et valent **par défaut**. La page « Correspondance HubSpot »
+  de l'admin règle, pour un autre portail, le nom interne des propriétés **personnalisées** de
+  transaction (`type_de_contrat`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`,
+  `nombre_de_jeh`, `date_signature`, `date_de_fin`) et de contact (`civilite`, `adresse`,
+  `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social`), les **valeurs** de la
+  propriété type de contrat qui désignent `CE`, `CC` et `BC`, et le **libellé d'association** de
+  chaque rôle (clés `hubspot.*` de `parametres`, `DATABASE.md` §4.8). Les propriétés standard
+  (`dealname`, `amount`, `closedate`, `firstname`, `email`, `name`…) ne se règlent pas. Le client
+  **demande** les noms réglés et **rend tout sous sa forme canonique** — propriétés sous leur nom,
+  type de contrat en code `CE`/`CC`/`BC`, libellés d'association sous le libellé d'ETIC qu'ils
+  remplacent (un libellé d'ETIC remplacé, encore employé sur le portail, est écarté) ; la recherche
+  de CC filtre sur la propriété et la valeur réglées. `services/roles_hubspot.py` et
+  `services/numero_etude.py` gardent leurs tables fixes. Un type de contrat qui ne se traduit pas
+  (vide, inconnu, ou code remplacé) vaut `None`, et l'objet transaction porte sous
+  `type_contrat_portail` le nom de la propriété, la valeur brute et les valeurs attendues du
+  portail : le refus `invalid_contract_type` les cite tels quels. À l'enregistrement, seuls les
+  noms modifiés sont vérifiés sur le portail (§1.2), en **une lecture par nature, en parallèle** :
+  `GET /crm/v3/properties/deals` et `GET /crm/v3/properties/contacts` (toutes les propriétés de
+  l'objet, options comprises — seulement pour les objets dont un nom change) et
+  `GET /crm/v4/associations/deals/contacts/labels`. Propriété absente de la liste, option absente
+  de la liste type de contrat ou libellé d'association absent → refus sur le champ ; accès refusé
+  (`403`) → enregistré avec un avertissement ; HubSpot injoignable → `502`, rien d'enregistré.
 
 - Les libellés d'association sont la source des rôles métier (MET-03). La base ne stocke **jamais**
   les noms internes HubSpot (`signataire_decideur`, …) : elle stocke des clés de rôle métier
@@ -791,10 +815,11 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
 | ~~7~~ | ~~Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members~~ — **tranché** (cahier §4.3, décision §15.4) : carte bloquée, relance du liage, aucune donnée ; comportement déjà livré | Fait (2026-09-18) | §1.4 |
 | ~~8~~ | ~~Propriété qui fait foi pour la date de signature : `date_signature` ou `date_de_signature_de_la_ce`, qui coexistent dans le portail~~ — **tranché par Lino** : `date_signature` ; `date_de_signature_de_la_ce` n'est pas lue | Fait (2026-09-18) | §1.5 — `PROPRIETES_TRANSACTION`, `_PROPRIETES_DATES` |
-| 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` — le code les lit, les tests simulent HubSpot : rien ne l'a constaté sur le portail | **Recette du Lot 2** (cahier §13.4) | §1.2, §1.5 |
+| 9 | Classement « sensible » des propriétés de contact lues à la génération (GEN-07), et donc besoin d'un scope `sensitive.read` — le code les lit, les tests simulent HubSpot : rien ne l'a constaté sur le portail. Même incertitude pour la correspondance HubSpot : une propriété de contact sensible que l'API properties rendrait en `404` serait **refusée** à l'enregistrement (décision : ETIC Docs ne la lirait pas non plus) | **Recette du Lot 2** (cahier §13.4) | §1.2, §1.5 |
 | ~~10~~ | ~~Scopes OAuth des API Google Docs et Slides pour la génération (INT-05)~~ — **tranché** : **aucun scope supplémentaire**, `auth/drive` autorise déjà les deux `batchUpdate` ; reste à **activer les API Docs et Slides** dans le projet Google Cloud (paramétrage, pas scope) | Fait (2026-09-26) | §3.2 |
 | 11 | Conditions de traitement des données par Anthropic (risque 14.11) | Avant la mise en service du Lot 2 | §6 |
 | 12 | Page de dépôt dans une fenêtre HubSpot (`openIframeModal`, AUTH-09) : la fenêtre est hébergée sous `https://app.hubspot.com` (seule origine du `frame-ancestors` de `frontend/nginx.conf`) ; le fragment `#jeton=…` parvient à la page ; `permittedUrls.iframe` accepte un chemin (repli : l'origine seule) ; `closeOverlay` déclenche l'`onClose` du panneau du phasage (sinon, après « reprendre de zéro », la barre latérale tait les erreurs). Fenêtre blanche = l'un des deux premiers | Déploiement de la carte, recette du Lot 2 (cahier §13.4, étape 2) | `hubspot-card/README.md` § « `permittedUrls` », `EticDocsCard.tsx` |
+| 13 | Vérification de la correspondance HubSpot sous les seuls scopes `crm.objects.*.read` : la documentation dit que `GET /crm/v3/properties/…` et `GET /crm/v4/associations/deals/contacts/labels` les acceptent ; à constater sur le portail. **Action pour Lino** si la page affiche « n'ont pas pu être vérifiées » après un enregistrement : dans HubSpot (paramètres de l'app privée du projet), ajouter `crm.schemas.deals.read` et `crm.schemas.contacts.read`, puis les justifier au §1.2. Sans cela, la page enregistre sans vérifier | Premier enregistrement sur le portail (recette) | §1.2, §1.5 |
 
 ---
 

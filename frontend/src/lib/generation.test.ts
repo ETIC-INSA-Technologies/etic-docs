@@ -113,12 +113,12 @@ describe("refus qui attend une confirmation", () => {
           msg: "Ce document est signé : passez plutôt par un avenant.",
         },
       ],
-      avenant_code: "AV",
+      avenant: { id: 2, code: "AV", libelle: "Avenant" },
     });
 
     expect(refusConfirmation(erreur)).toEqual({
       message: "Ce document est signé : passez plutôt par un avenant.",
-      avenantCode: "AV",
+      avenant: { id: 2, code: "AV", libelle: "Avenant" },
     });
   });
 

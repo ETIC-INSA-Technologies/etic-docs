@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import TYPE_CONFIRMATION_REQUISE
 from app.integrations.drive import SOUS_DOSSIER_ETUDES, DriveClient
-from app.models import Document, Etude, EtudeJson, Incoherence
+from app.models import AnalysePhasage, Document, Etude, EtudeJson, Incoherence
 from app.services import audit
 from tests import PORTAIL_HUBSPOT, VARIABLES
 from tests.aides import erreur, evenements_audit
@@ -73,6 +73,31 @@ def test_suppression_emporte_json_et_incoherences_et_journalise(
     assert evenement.acteur_id == "membre-gestionnaire"
     assert evenement.details["numero"] == "3732"
     assert client.get(f"{RACINE}/{etude_id}", headers=entetes_manage).status_code == 404
+
+
+def test_un_phasage_depose_n_est_pas_un_document_a_confirmer(
+    client, entetes_manage, db: Session, make_etude
+) -> None:
+    """Le phasage n'est pas un document d'étude (§15.11) : son analyse part avec l'étude, sans
+    confirmation, et son PDF reste sur le Drive, que rien ne touche."""
+    etude = make_etude(numero="3732")
+    db.add(
+        AnalysePhasage(
+            etude_id=etude.id,
+            drive_file_id="drive-phasage",
+            etat="appliquee",
+            ecarts=[],
+            contextes=[],
+            nom_fichier="phasage.pdf",
+            membre_id="M-1",
+        )
+    )
+    db.commit()
+
+    reponse = client.delete(f"{RACINE}/{etude.id}", headers=entetes_manage)
+
+    assert reponse.status_code == 204, reponse.text
+    assert _compter(db, AnalysePhasage) == 0
 
 
 def test_documents_references_exigent_une_confirmation(

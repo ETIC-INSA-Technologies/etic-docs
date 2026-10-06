@@ -1,9 +1,10 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { Colonne } from "../../hooks/useColonnes";
 import { useExporterPdf } from "../../hooks/useGeneration";
 import { libelleStatut } from "../../lib/libelles";
 import { estActivationLigne } from "../../lib/ligne";
 import type { Document, StatutDocument } from "../../types/api";
+import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { CellulesColonnes } from "../Colonnes";
 import { ErrorState } from "../ErrorState";
@@ -29,10 +30,16 @@ export function LigneDocument({
   document,
   colonnes,
   onChangerStatut,
+  rang = null,
+  actions,
 }: {
   document: Document;
   colonnes: Colonne<Document>[];
   onChangerStatut: (vers: StatutDocument) => void;
+  /** Rang d'un avenant affiché sous son document d'origine (`AV1`) : la ligne est en retrait. */
+  rang?: string | null;
+  /** Actions propres à l'écran qui affiche la ligne, après les siennes. */
+  actions?: ReactNode;
 }) {
   const lien = document.lien_drive;
   const pdf = useExporterPdf();
@@ -47,8 +54,9 @@ export function LigneDocument({
 
   return (
     <Tr onClick={lien ? ouvrir : undefined} title={lien ? "Ouvrir sur le Drive" : undefined}>
-      <Td className="font-medium text-ink">
+      <Td className={`font-medium text-ink ${rang ? "pl-8" : ""}`}>
         <span className="inline-flex flex-wrap items-center gap-1.5">
+          {rang && <Badge ton="neutre">{rang}</Badge>}
           {document.nom_fichier}
           {lien ? (
             <IconeExterne className="text-muted" />
@@ -98,6 +106,7 @@ export function LigneDocument({
               Passer à « {libelleStatut(vers)} »
             </Button>
           ))}
+          {actions}
         </div>
       </Td>
     </Tr>

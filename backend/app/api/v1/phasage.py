@@ -65,7 +65,8 @@ async def deposer_depuis_lien(
     Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
     (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
     `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
-    ceux de MET-10 portés par l'import (`502` HubSpot, `409 etude_incoherente`).
+    ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est rangé dans le dossier
+    Drive de l'étude, sans devenir un document d'étude : l'analyse le désigne (`lien_drive`).
     """
     autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
     return await _deposer(

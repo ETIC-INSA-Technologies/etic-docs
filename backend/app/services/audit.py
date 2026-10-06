@@ -74,6 +74,8 @@ ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
 ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
+#: Suppression d'un type de document que plus aucun document n'utilise (ADM-03).
+ACTION_TYPE_SUPPRESSION: Final[str] = "type.suppression"
 ACTION_COMPTE_LIAGE: Final[str] = "compte.liage"
 #: Création d'une étude (cahier §5.1.1), y compris la CC créée automatiquement avec un BC.
 ACTION_ETUDE_CREATION: Final[str] = "etude.creation"
@@ -114,6 +116,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
     ACTION_TYPE_MODIFICATION,
+    ACTION_TYPE_SUPPRESSION,
     ACTION_COMPTE_LIAGE,
     ACTION_PARAMETRE_MODIFICATION,
     ACTION_ETUDE_CREATION,

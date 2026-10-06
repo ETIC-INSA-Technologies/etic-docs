@@ -359,6 +359,10 @@ export interface paths {
          *     `hubspot_contact_id` désigne l'intervenant pour un document de la famille `intervenant`
          *     (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
          *
+         *     « + → Faire un avenant » (§15.14) : `document_parent_id` désigne le document signé de cette
+         *     étude que l'avenant complète, `type_document_id` l'un de ses `types_avenant_possibles`. Un
+         *     document d'une autre étude reçoit `404`, comme un identifiant inconnu.
+         *
          *     Rend le **contexte complet**, comme les autres écritures de ce routeur : la nouvelle entrée
          *     apparaît dans sa section — ou sous son intervenant — sans second aller-retour.
          *
@@ -618,6 +622,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/correspondance-hubspot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lit la correspondance des noms HubSpot (ADM-04) */
+        get: operations["lire_correspondance_api_v1_correspondance_hubspot_get"];
+        /**
+         * Enregistre la correspondance des noms HubSpot (ADM-04)
+         * @description Seules les entrées modifiées sont vérifiées sur le portail puis écrites, chacune
+         *     journalisée (`parametre.modification`). Forme, doublon ou nom inconnu du portail : `422`,
+         *     une erreur par champ (`details.errors[].loc = ["body", "valeurs", <clé>]`), rien n'est
+         *     écrit. Accès refusé à la vérification (scope manquant) : enregistré, avec un
+         *     avertissement. HubSpot injoignable : `502`.
+         */
+        put: operations["enregistrer_correspondance_api_v1_correspondance_hubspot_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents": {
         parameters: {
             query?: never;
@@ -647,6 +676,11 @@ export interface paths {
          *     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
          *     l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
          *     refusé sans que rien ne soit déposé.
+         *
+         *     Un **avenant** (§5.3, §15.14) désigne son document d'origine par `document_parent_id`,
+         *     contrôlé comme à la génération : `422` sur ce champ (absent, non attendu, avenant d'un
+         *     avenant, type non lié), `404` s'il n'est pas un document de l'étude, `409`
+         *     (`details.raison = "document_parent_non_signe"`) s'il n'est pas signé.
          *
          *     L'import **resynchronise** d'abord le JSON d'étude et suit MET-10 comme toute autre action
          *     (cahier §5.1.1) : HubSpot indisponible (`502`, `details.service = "hubspot"`), transaction
@@ -928,12 +962,19 @@ export interface paths {
          *
          *     Refus, tous **avant** la copie, donc sans qu'aucun fichier n'ait été créé : `502` HubSpot
          *     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
-         *     type désactivé ; `409` (`details.raison` : `type_non_generable` pour une facture ou le
-         *     phasage technique, `template_absent`, `template_introuvable`,
+         *     type archivé ; `409` (`details.raison` : `type_non_generable` pour une facture,
+         *     `template_absent`, `template_introuvable`,
          *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
          *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
          *     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
          *     document envoyé ou signé (GEN-06).
+         *
+         *     Un **avenant** (§5.3, §15.14) se génère avec `document_parent_id`, le document signé qu'il
+         *     complète — l'un des `types_avenant_possibles` de ce document pour type. Son fichier porte
+         *     son rang (`3732 - AV2 - Avenant`) ; un ARM reprend l'intervenant de son RM. Refus propres :
+         *     `422` sur `document_parent_id`, `404` si le document n'est pas de l'étude, `409
+         *     document_parent_non_signe`. Un avenant n'attend jamais de confirmation : seul son
+         *     brouillon généré se remplace, sinon c'est l'avenant suivant.
          *
          *     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
          *     demande pas, et la poser sans qu'elle soit due ne change rien.
@@ -1176,7 +1217,8 @@ export interface paths {
          *     Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
          *     (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
          *     `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
-         *     ceux de MET-10 portés par l'import (`502` HubSpot, `409 etude_incoherente`).
+         *     ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est rangé dans le dossier
+         *     Drive de l'étude, sans devenir un document d'étude : l'analyse le désigne (`lien_drive`).
          */
         post: operations["deposer_depuis_lien_api_v1_phasage_depot_post"];
         delete?: never;
@@ -1333,7 +1375,7 @@ export interface paths {
         };
         /**
          * Liste les types de documents
-         * @description Référentiel complet (MET-04), trié par code ; `actifs_seulement` sert la saisie.
+         * @description Référentiel complet (MET-04), trié par code ; `archive=false` sert la saisie.
          */
         get: operations["lister_types_api_v1_types_document_get"];
         put?: never;
@@ -1414,14 +1456,19 @@ export interface paths {
         get: operations["obtenir_type_api_v1_types_document__type_document_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Supprime un type de document
+         * @description Supprime le type et ses balises, journalisé (`type.suppression`). Un type qu'un document
+         *     utilise encore : `409` (`details.raison = "type_utilise"`), à archiver plutôt. Le template
+         *     reste sur le Drive.
+         */
+        delete: operations["supprimer_type_api_v1_types_document__type_document_id__delete"];
         options?: never;
         head?: never;
         /**
          * Modifie un type de document
-         * @description Modification partielle (MET-05). La désactivation est logique (`actif=false`),
-         *     jamais une suppression — voir DATABASE.md §4.3. Un nouveau template est vérifié comme à
-         *     la création.
+         * @description Modification partielle (MET-05), archivage compris (`archive=true`). Un nouveau template
+         *     est vérifié comme à la création.
          */
         patch: operations["modifier_type_api_v1_types_document__type_document_id__patch"];
         trace?: never;
@@ -1444,6 +1491,32 @@ export interface paths {
          *     et `services/resolution_balises.py` leur résolution contre le contexte GEN-01 (GEN-02, §5.5).
          */
         put: operations["remplacer_balises_api_v1_types_document__type_document_id__balises_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/types-document/{type_document_id}/parents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Types qu'un type d'avenant complète
+         * @description Remplace la liste des types que ce type complète (§5.3, §15.14) — vide : il n'est plus
+         *     un avenant. Rend le type, `types_parents_ids` à jour.
+         *
+         *     Refus : `404` type inconnu ; `422` sur `type_parent_ids` (type inconnu, lui-même, un type
+         *     qui est lui-même un avenant, famille incompatible) ; `409` (`details.raison`) si ce type
+         *     reçoit déjà des avenants (`lien_type_deja_parent`) ou si un lien retiré est employé par un
+         *     document rattaché (`lien_utilise`). Journalisé en `type.modification`.
+         */
+        put: operations["remplacer_parents_api_v1_types_document__type_document_id__parents_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1518,6 +1591,8 @@ export interface components {
             fichier: string;
             /** Id */
             id: number;
+            /** Lien Drive */
+            lien_drive: string | null;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
             repartition: components["schemas"]["RepartitionOut"] | null;
@@ -1565,6 +1640,8 @@ export interface components {
             fichier: string;
             /** Id */
             id: number;
+            /** Lien Drive */
+            lien_drive: string | null;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
             /** Modele */
@@ -1607,6 +1684,11 @@ export interface components {
          * @description Aperçu demandé depuis la carte : l'étude est désignée par sa transaction.
          */
         ApercuGenerationCarteIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */
@@ -1789,6 +1871,11 @@ export interface components {
         };
         /** Body_importer_document_api_v1_documents_post */
         Body_importer_document_api_v1_documents_post: {
+            /**
+             * Document Parent Id
+             * @description Document signé de la même étude que cet avenant complète. Obligatoire pour un type d'avenant (AV, ARM…), refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document.
+             */
+            document_parent_id?: number | null;
             /** Etude Id */
             etude_id: number;
             /**
@@ -1955,6 +2042,30 @@ export interface components {
             libelle: string;
         };
         /**
+         * CorrespondanceHubSpotIn
+         * @description Écriture : clé d'une entrée → nom sur le portail. Une entrée absente garde sa valeur.
+         *
+         *     Les valeurs ne sont pas typées ici : la forme admise dépend de la catégorie, et un refus
+         *     se rend **par champ** (`details.errors[].loc = ["body", "valeurs", <clé>]`).
+         */
+        CorrespondanceHubSpotIn: {
+            /** Valeurs */
+            valeurs: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * CorrespondanceHubSpotOut
+         * @description La correspondance entière. `avertissements` dit ce que l'enregistrement n'a pas pu
+         *     vérifier sur le portail (accès refusé à l'app privée) ; vide en lecture.
+         */
+        CorrespondanceHubSpotOut: {
+            /** Avertissements */
+            avertissements: string[];
+            /** Entrees */
+            entrees: components["schemas"]["EntreeCorrespondanceOut"][];
+        };
+        /**
          * Dates
          * @description Dates de l'étude — indexées côté PostgreSQL (`DATABASE.md` §5).
          *
@@ -1975,6 +2086,8 @@ export interface components {
          *     Drive, INT-04).
          */
         DocumentCarteOut: {
+            /** Document Parent Id */
+            document_parent_id: number | null;
             /** Id */
             id: number;
             /** Lien Drive */
@@ -1988,6 +2101,8 @@ export interface components {
              * @enum {string}
              */
             origine: "importe" | "genere";
+            /** Rang Avenant */
+            rang_avenant: number | null;
             /**
              * Statut
              * @enum {string}
@@ -2000,6 +2115,10 @@ export interface components {
             readonly statut_libelle: string;
             /** Type Code */
             type_code: string;
+            /** Types Avenant Acceptes */
+            types_avenant_acceptes: components["schemas"]["TypeAvenantOut"][];
+            /** Types Avenant Possibles */
+            types_avenant_possibles: components["schemas"]["TypeAvenantOut"][];
         };
         /**
          * DocumentConcerneOut
@@ -2037,6 +2156,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Document Parent Id */
+            document_parent_id?: number | null;
             /** Drive File Id */
             drive_file_id: string;
             /** Etude Id */
@@ -2065,6 +2186,8 @@ export interface components {
             readonly origine_libelle: string;
             /** Pdf Drive File Id */
             pdf_drive_file_id?: string | null;
+            /** Rang Avenant */
+            rang_avenant?: number | null;
             /**
              * Statut
              * @enum {string}
@@ -2081,6 +2204,10 @@ export interface components {
             type_code?: string | null;
             /** Type Document Id */
             type_document_id: number;
+            /** Types Avenant Acceptes */
+            types_avenant_acceptes?: components["schemas"]["TypeAvenantOut"][];
+            /** Types Avenant Possibles */
+            types_avenant_possibles?: components["schemas"]["TypeAvenantOut"][];
             /**
              * Updated At
              * Format: date-time
@@ -2170,6 +2297,27 @@ export interface components {
             ressources?: string | null;
             /** Utilisation */
             utilisation?: string | null;
+        };
+        /**
+         * EntreeCorrespondanceOut
+         * @description Un nom propre au portail : la clé qui le règle, ce qu'il désigne, sa valeur en vigueur.
+         *
+         *     `defaut` est le nom du portail d'ETIC, en vigueur tant que rien n'est réglé.
+         */
+        EntreeCorrespondanceOut: {
+            /**
+             * Categorie
+             * @enum {string}
+             */
+            categorie: "propriete_transaction" | "propriete_contact" | "type_contrat" | "association";
+            /** Cle */
+            cle: string;
+            /** Defaut */
+            defaut: string;
+            /** Libelle */
+            libelle: string;
+            /** Valeur */
+            valeur: string;
         };
         /**
          * EntrepriseHubSpot
@@ -2712,6 +2860,11 @@ export interface components {
              * @default false
              */
             confirmation: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */
@@ -2732,6 +2885,11 @@ export interface components {
              * @default false
              */
             confirmation: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
             /** Etude Id */
             etude_id: number;
             /** Hubspot Contact Id */
@@ -2744,6 +2902,11 @@ export interface components {
          * @description Génération demandée depuis l'admin (ADM-06).
          */
         GenerationIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
             /** Etude Id */
             etude_id: number;
             /** Hubspot Contact Id */
@@ -3411,8 +3574,7 @@ export interface components {
          *     ne régénère pas celui de Paul.
          */
         RegenerationOut: {
-            /** Avenant Code */
-            avenant_code: string | null;
+            avenant: components["schemas"]["TypeAvenantOut"] | null;
             /** Confirmation Requise */
             confirmation_requise: boolean;
             document: components["schemas"]["DocumentConcerneOut"];
@@ -3743,6 +3905,22 @@ export interface components {
             hubspot_deal_id: string;
         };
         /**
+         * TypeAvenantOut
+         * @description Un type d'avenant qu'un document signé peut recevoir (§5.3, §15.14).
+         *
+         *     Servi avec chaque document, à l'admin et à la carte (`AvenantsOut`), et avec la suggestion
+         *     d'une régénération (`RegenerationOut.avenant`). La génération se demande avec cet `id` pour
+         *     type et le document pour `document_parent_id`.
+         */
+        TypeAvenantOut: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: number;
+            /** Libelle */
+            libelle: string;
+        };
+        /**
          * TypeDocumentCreationIn
          * @description Création d'un type de document (ADM-03).
          */
@@ -3772,16 +3950,16 @@ export interface components {
          * @description Modification partielle d'un type de document (ADM-03).
          *
          *     `code` est absent : le changer romprait les références des documents déjà classés.
-         *     `actif=False` est la **désactivation logique** — jamais de suppression d'un type
-         *     référencé (`DATABASE.md` §4.3).
+         *     `archive=True` retire le type de la génération et de l'import sans l'effacer : c'est ce
+         *     qui reste possible à un type que des documents utilisent (`DATABASE.md` §4.3).
          *
          *     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
          *     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
          *     colonne ne l'accepte pas.
          */
         TypeDocumentMajIn: {
-            /** Actif */
-            actif?: boolean | null;
+            /** Archive */
+            archive?: boolean | null;
             /** Famille */
             famille?: ("commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre") | null;
             /** Libelle */
@@ -3802,8 +3980,8 @@ export interface components {
          *     embarquer ici les faisait charger à chaque liste des types pour n'être jamais lues.
          */
         TypeDocumentOut: {
-            /** Actif */
-            actif: boolean;
+            /** Archive */
+            archive: boolean;
             /** Code */
             code: string;
             /**
@@ -3821,6 +3999,12 @@ export interface components {
              * @description Famille telle qu'elle s'affiche (`core/libelles.py`).
              */
             readonly famille_libelle: string;
+            /**
+             * Generable
+             * @description La génération accepte ce type : non archivé, générable (pas une facture) et doté d'un
+             *     template (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle.
+             */
+            readonly generable: boolean;
             /** Id */
             id: number;
             /** Libelle */
@@ -3837,6 +4021,8 @@ export interface components {
             readonly role_destinataire_libelle: string;
             /** Template Drive File Id */
             template_drive_file_id?: string | null;
+            /** Types Parents Ids */
+            types_parents_ids?: number[];
             /**
              * Updated At
              * Format: date-time
@@ -3845,7 +4031,7 @@ export interface components {
         };
         /**
          * TypeGenerableOut
-         * @description Un type de document que la carte peut générer : actif et doté d'un template (GEN-03).
+         * @description Un type de document que la carte peut générer : non archivé et doté d'un template (GEN-03).
          *
          *     Servi avec le contexte de la carte (HUB-08, HUB-09) : le référentiel complet est réservé à
          *     `eticdocs.manage` (ADM-03), et un utilisateur `write` n'a aucun autre moyen de connaître la
@@ -3863,6 +4049,18 @@ export interface components {
             id: number;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * TypesParentsIn
+         * @description Types qu'un type d'avenant complète, en remplacement intégral (§5.3, §15.14).
+         *
+         *     Liste vide : le type n'est plus un avenant. Un avenant complète un document d'origine, jamais
+         *     un autre avenant ; un avenant de la famille `intervenant` complète un document de la même
+         *     famille, et seulement lui.
+         */
+        TypesParentsIn: {
+            /** Type Parent Ids */
+            type_parent_ids?: number[];
         };
         /**
          * VerificationTransactionsOut
@@ -5903,6 +6101,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lire_correspondance_api_v1_correspondance_hubspot_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrespondanceHubSpotOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    enregistrer_correspondance_api_v1_correspondance_hubspot_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrespondanceHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrespondanceHubSpotOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -8793,8 +9161,8 @@ export interface operations {
     lister_types_api_v1_types_document_get: {
         parameters: {
             query?: {
-                /** @description N'inclure que les types actifs (écrans de saisie). */
-                actifs_seulement?: boolean;
+                /** @description Filtre sur l'archivage ; `false` pour les écrans de saisie. */
+                archive?: boolean | null;
             };
             header?: never;
             path?: never;
@@ -9215,6 +9583,90 @@ export interface operations {
             };
         };
     };
+    supprimer_type_api_v1_types_document__type_document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du type de document. */
+                type_document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     modifier_type_api_v1_types_document__type_document_id__patch: {
         parameters: {
             query?: never;
@@ -9414,6 +9866,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BaliseOut"][];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remplacer_parents_api_v1_types_document__type_document_id__parents_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant du type de document. */
+                type_document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypesParentsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeDocumentOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

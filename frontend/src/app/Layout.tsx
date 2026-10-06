@@ -18,6 +18,7 @@ const NAVIGATION: EntreeNavigation[] = [
   { chemin: "/incoherences", libelle: "Incohérences" },
   { chemin: "/types-document", libelle: "Types de documents" },
   { chemin: "/parametres", libelle: "Paramètres" },
+  { chemin: "/correspondance-hubspot", libelle: "Correspondance HubSpot" },
   { chemin: "/audit", libelle: "Journal d'audit" },
 ];
 

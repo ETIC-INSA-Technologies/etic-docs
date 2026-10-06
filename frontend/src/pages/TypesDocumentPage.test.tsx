@@ -1,10 +1,9 @@
 /**
  * Référentiel des types de documents — ADM-03, MET-04, MET-05.
  *
- * Critère d'acceptation : « création, modification et désactivation d'un type ;
- * association d'un template existant du Drive ; liste des balises éditable et
- * persistée ». L'écran doit en outre ne proposer AUCUNE suppression : un type
- * référencé se désactive.
+ * Critère d'acceptation : « création, modification, archivage et suppression d'un
+ * type ; association d'un template existant du Drive ; liste des balises éditable
+ * et persistée ». La suppression d'un type encore utilisé est refusée par le serveur.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -27,7 +26,8 @@ const TYPE = {
   famille_libelle: "Contractuel",
   role_destinataire_libelle: "Signataire des documents légaux",
   template_drive_file_id: null,
-  actif: true,
+  generable: false,
+  archive: false,
   created_at: "2026-08-15T00:00:00Z",
   updated_at: "2026-08-15T00:00:00Z",
   // `satisfies` confronte la forme au contrat généré : un champ ajouté ou renommé côté API
@@ -145,29 +145,61 @@ describe("référentiel des types de documents", () => {
     expect(screen.queryByText(/signataire_decideur/)).toBeNull();
   });
 
-  it("ne propose jamais de supprimer un type (DATABASE.md §4.3)", async () => {
-    simulerApi(MEMBRE_MANAGE, routes());
+  it("archive un type sans le supprimer (ADM-03)", async () => {
+    const ecritures: Record<string, unknown>[] = [];
+    const simulation = simulerApi(MEMBRE_MANAGE, routes([], { ecritures }));
     rendrePage(<TypesDocumentPage />, "/types-document");
 
-    await screen.findByText("CE");
-    expect(screen.queryByRole("button", { name: /supprimer/i })).toBeNull();
-    expect(screen.getByRole("button", { name: "Désactiver" })).toBeDefined();
+    fireEvent.click(await screen.findByRole("button", { name: "Archiver" }));
+
+    await waitFor(() => expect(ecritures).toEqual([{ archive: true }]));
+    expect(simulation.appels.every((appel) => appel.methode !== "DELETE")).toBe(true);
   });
 
-  it("désactive un type sans le supprimer (ADM-03)", async () => {
+  it("propose de désarchiver un type archivé", async () => {
+    simulerApi(MEMBRE_MANAGE, routes([], { type: { ...TYPE, archive: true } }));
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    expect(await screen.findByRole("button", { name: "Désarchiver" })).toBeDefined();
+    expect(screen.getByText("Archivé")).toBeDefined();
+  });
+
+  it("supprime un type après confirmation, sans ouvrir sa modification", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Désactiver" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Supprimer" }));
+    const boite = within(await screen.findByRole("dialog"));
+    expect(boite.getByText(/Supprimer le type CE/)).toBeDefined();
+    fireEvent.click(boite.getByRole("button", { name: "Supprimer" }));
 
-    await waitFor(() =>
-      expect(
-        simulation.appels.some(
-          (appel) => appel.methode === "PATCH" && appel.url.includes("/types-document/1"),
-        ),
-      ).toBe(true),
-    );
-    expect(simulation.appels.every((appel) => appel.methode !== "DELETE")).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      simulation.appels.some(
+        (appel) => appel.methode === "DELETE" && appel.url.endsWith("/types-document/1"),
+      ),
+    ).toBe(true);
+  });
+
+  it("garde la confirmation ouverte sur le refus d'un type encore utilisé", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/types-document/1",
+        (_url, init) =>
+          init?.method === "DELETE"
+            ? reponseErreur("conflict", 409, { raison: "type_utilise", nb_documents: 2 })
+            : reponseJson(TYPE),
+      ],
+      ...routes(),
+    ]);
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Supprimer" }));
+    const boite = within(await screen.findByRole("dialog"));
+    fireEvent.click(boite.getByRole("button", { name: "Supprimer" }));
+
+    expect(await boite.findByText(/Refus : conflict/)).toBeDefined();
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 
   it("crée un type depuis le formulaire (ADM-03)", async () => {
@@ -430,5 +462,121 @@ describe("référentiel des types de documents", () => {
     // Une vraie modification, elle, réactive le bouton.
     fireEvent.change(screen.getByLabelText("Clé"), { target: { value: "client_raison" } });
     expect(bouton.disabled).toBe(false);
+  });
+});
+
+describe("types d'avenant (§5.3)", () => {
+  const TYPE_CC = { ...TYPE, id: 3, code: "CC", libelle: "Convention cadre" };
+  const TYPE_AV = { ...TYPE, id: 2, code: "AV", libelle: "Avenant", types_parents_ids: [1, 3] };
+
+  /** Le référentiel CE, AV, CC ; `parents` répond au `PUT …/parents` et en garde le corps. */
+  function routesAvenants(
+    parents: (url: string, init?: RequestInit) => Response,
+  ): [string, (url: string, init?: RequestInit) => Response][] {
+    return [
+      ["/parents", parents],
+      ["/types-document/templates", () => reponseJson(TEMPLATES)],
+      [
+        "/types-document",
+        (_url, init) =>
+          init && init.method !== "GET"
+            ? reponseJson(TYPE_AV)
+            : reponseJson([TYPE, TYPE_AV, TYPE_CC]),
+      ],
+    ];
+  }
+
+  async function ouvrirAvenant() {
+    rendrePage(<TypesDocumentPage />, "/types-document");
+    fireEvent.click(await screen.findByText("AV"));
+    return within(screen.getByRole("dialog"));
+  }
+
+  it("affiche les types qu'un avenant complète", async () => {
+    simulerApi(MEMBRE_MANAGE, routesAvenants(() => reponseJson(TYPE_AV)));
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    expect(await screen.findByText("CE, CC")).toBeDefined();
+  });
+
+  it("enregistre les types cochés, en remplacement intégral", async () => {
+    const corps: unknown[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesAvenants((_url, init) => {
+        corps.push(JSON.parse(String(init?.body)));
+        return reponseJson({ ...TYPE_AV, types_parents_ids: [1] });
+      }),
+    );
+    const modale = await ouvrirAvenant();
+
+    const cc = modale.getByRole("checkbox", { name: /CC/ }) as HTMLInputElement;
+    expect(cc.checked).toBe(true);
+    fireEvent.click(cc);
+    fireEvent.click(modale.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toEqual([{ type_parent_ids: [1] }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("n'envoie pas les liens quand ils n'ont pas changé", async () => {
+    const simulation = simulerApi(MEMBRE_MANAGE, routesAvenants(() => reponseJson(TYPE_AV)));
+    const modale = await ouvrirAvenant();
+
+    fireEvent.click(modale.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(simulation.appels.some((appel) => appel.url.includes("/parents"))).toBe(false);
+  });
+
+  it("affiche sur le champ le refus de validation du serveur", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesAvenants(() =>
+        reponseErreur("validation_error", 422, {
+          errors: [
+            {
+              loc: ["body", "type_parent_ids"],
+              msg: "Un type ne peut pas être un avenant de lui-même.",
+              type: "lien_vers_soi_meme",
+            },
+          ],
+        }),
+      ),
+    );
+    const modale = await ouvrirAvenant();
+
+    fireEvent.click(modale.getByRole("checkbox", { name: /CE/ }));
+    fireEvent.click(modale.getByRole("button", { name: "Enregistrer" }));
+
+    expect(
+      await modale.findByText("Un type ne peut pas être un avenant de lui-même."),
+    ).toBeDefined();
+    expect(screen.getByRole("dialog")).toBeDefined();
+  });
+
+  it("affiche sur le champ un conflit qui tient aux liens", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routesAvenants(() => reponseErreur("conflict", 409, { raison: "lien_utilise" })),
+    );
+    const modale = await ouvrirAvenant();
+
+    fireEvent.click(modale.getByRole("checkbox", { name: /CC/ }));
+    fireEvent.click(modale.getByRole("button", { name: "Enregistrer" }));
+
+    const refus = await modale.findByText("Refus : conflict.");
+    expect(refus.closest("fieldset")).not.toBeNull();
+  });
+
+  it("ne propose pas un avenant comme type complété, ni le type lui-même", async () => {
+    simulerApi(MEMBRE_MANAGE, routesAvenants(() => reponseJson(TYPE_AV)));
+    rendrePage(<TypesDocumentPage />, "/types-document");
+    fireEvent.click(await screen.findByText("CC"));
+    const modale = within(screen.getByRole("dialog"));
+
+    expect(modale.getByRole("checkbox", { name: /CE/ })).toBeDefined();
+    expect(modale.queryByRole("checkbox", { name: /AV/ })).toBeNull();
+    expect(modale.queryByRole("checkbox", { name: /CC/ })).toBeNull();
   });
 });

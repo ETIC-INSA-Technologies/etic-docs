@@ -49,19 +49,12 @@ from tests.phasage_exemples import (
     PAUL,
     PDF_PHASAGE,
     REPARTITION_JEANNE_PAUL,
-    creer_type_phasage,
     extraction_complete,
     extraction_lacunaire,
     installateur_hubspot,
 )
 
 RACINE = "/api/v1/phasage"
-
-
-@pytest.fixture(autouse=True)
-def type_phasage(make_type_document):
-    """Le type PT du référentiel (§5.3), posé par le seed en production."""
-    return creer_type_phasage(make_type_document)
 
 
 @pytest.fixture
@@ -105,7 +98,11 @@ def _json_etude(db: Session, etude) -> dict[str, Any]:
 def test_pha01_un_pdf_depose_apparait_dans_le_drive_de_l_etude_et_lance_une_analyse(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """CA de PHA-01 : le PDF est dans le Drive de l'étude, référencé PT, et l'analyse démarre."""
+    """CA de PHA-01 : le PDF est dans le Drive de l'étude et l'analyse démarre.
+
+    Le phasage n'est pas un document d'étude (§15.11) : aucune ligne `documents`, l'analyse
+    désigne elle-même le fichier, et l'écran l'ouvre par son lien.
+    """
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
 
@@ -118,11 +115,16 @@ def test_pha01_un_pdf_depose_apparait_dans_le_drive_de_l_etude_et_lance_une_anal
         if appel["body"].get("mimeType", "").endswith("folder")
     ]
     assert dossiers == ["Etudes", "0421 - CE"]
-    assert drive_simule.fichiers[-1]["name"] == "phasage.pdf"
+    depose = drive_simule.fichiers[-1]
+    assert depose["name"] == "phasage.pdf"
 
-    document = db.query(Document).one()
-    assert document.type_document.code == "PT"
-    assert _analyse(db, etude).document_id == document.id
+    assert db.query(Document).count() == 0
+    analyse = _analyse(db, etude)
+    assert (analyse.drive_file_id, analyse.nom_fichier) == (depose["id"], "phasage.pdf")
+    assert reponse.json()["lien_drive"] == f"https://drive.google.com/open?id={depose['id']}"
+    (depot,) = evenements_audit(db, action="phasage.depot")
+    assert depot.details["drive_file_id"] == depose["id"]
+    assert evenements_audit(db, action="document.import") == []
     assert len(ia_factice.appels) == 1
 
 
@@ -802,7 +804,7 @@ def test_pha05_une_reprise_de_zero_pendant_l_appel_laisse_la_precedente_abandonn
             autre.add(
                 AnalysePhasage(
                     etude_id=autre.get(Etude, etude.id).id,
-                    document_id=premiere.document_id,
+                    drive_file_id=premiere.drive_file_id,
                     etat="en_cours",
                     ecarts=[],
                     contextes=[],

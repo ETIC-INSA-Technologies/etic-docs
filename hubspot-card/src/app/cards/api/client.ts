@@ -434,12 +434,15 @@ export function abandonnerPhasage(
  * si la generation est possible, ce qui manque, et si un document existant serait remplace.
  *
  * `hubspotContactId` designe l'intervenant d'un document intervenant (HUB-09, MET-16) ; `null`
- * pour un document d'etude (HUB-08).
+ * pour un document d'etude (HUB-08). `documentParentId` designe le document signe qu'un avenant
+ * complete (§15.14) ; `null` hors avenant. Un avenant intervenant (ARM) reprend l'intervenant de
+ * son document d'origine : `hubspotContactId` reste alors `null`.
  */
 export function simulerGeneration(
   hubspotDealId: string,
   typeDocumentId: number,
   hubspotContactId: string | null,
+  documentParentId: number | null,
 ): Promise<ApercuGeneration> {
   return appeler<ApercuGeneration>('/generation/simulation', {
     methode: 'POST',
@@ -448,6 +451,7 @@ export function simulerGeneration(
       hubspot_deal_id: hubspotDealId,
       type_document_id: typeDocumentId,
       hubspot_contact_id: hubspotContactId,
+      document_parent_id: documentParentId,
     },
   });
 }
@@ -464,6 +468,7 @@ export function genererDocument(
   hubspotDealId: string,
   typeDocumentId: number,
   hubspotContactId: string | null,
+  documentParentId: number | null,
   confirmation: boolean,
 ): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/generation', {
@@ -473,6 +478,7 @@ export function genererDocument(
       hubspot_deal_id: hubspotDealId,
       type_document_id: typeDocumentId,
       hubspot_contact_id: hubspotContactId,
+      document_parent_id: documentParentId,
       confirmation,
     },
   });

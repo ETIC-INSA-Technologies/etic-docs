@@ -1,10 +1,11 @@
+import type { AvenantDemande } from "../../lib/avenants";
 import { grouperDonneesManquantes, type RefusConfirmation } from "../../lib/generation";
 import type {
   ApercuGeneration,
   DonneeManquante,
   FenetreRetribution,
   Regeneration,
-  TypeDocument,
+  TypeAvenant,
 } from "../../types/api";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
@@ -23,8 +24,7 @@ import { FenetreTaux } from "./FenetreTaux";
 export function ApercuGenere({
   etudeId,
   apercu,
-  types,
-  onChoisirType,
+  onFaireAvenant,
   enCours,
   onGenerer,
   onRevalider,
@@ -35,8 +35,7 @@ export function ApercuGenere({
 }: {
   etudeId: string;
   apercu: ApercuGeneration;
-  types: TypeDocument[];
-  onChoisirType: (typeId: string) => void;
+  onFaireAvenant: (demande: AvenantDemande) => void;
   enCours: boolean;
   onGenerer: (confirmation: boolean) => void;
   onRevalider: () => void;
@@ -91,9 +90,8 @@ export function ApercuGenere({
           <BlocRegeneration
             regeneration={apercu.regeneration}
             message={refus?.message ?? apercu.regeneration.message}
-            avenantCode={refus?.avenantCode ?? apercu.regeneration.avenant_code ?? null}
-            types={types}
-            onChoisirType={onChoisirType}
+            avenant={refus?.avenant ?? apercu.regeneration.avenant}
+            onFaireAvenant={onFaireAvenant}
           />
         )}
 
@@ -192,26 +190,21 @@ function DonneesManquantes({
  * Deux issues, et elles ne se ressemblent pas : un brouillon généré CÈDE SA PLACE, son
  * fichier partant à la corbeille du Drive, sans rien demander ; un document envoyé ou signé
  * est CONSERVÉ, et la confirmation commence par suggérer l'avenant plutôt que le doublon.
- * La suggestion est un bouton qui change le type choisi — la formuler sans l'outiller
- * reviendrait à demander à l'utilisateur de retrouver lui-même le bon type.
+ * La suggestion est un bouton qui lance l'avenant sur le document conservé — la formuler sans
+ * l'outiller reviendrait à demander à l'utilisateur de retrouver lui-même le bon type.
  */
 function BlocRegeneration({
   regeneration,
   message,
-  avenantCode,
-  types,
-  onChoisirType,
+  avenant,
+  onFaireAvenant,
 }: {
   regeneration: Regeneration;
   message: string;
-  avenantCode: string | null;
-  types: TypeDocument[];
-  onChoisirType: (typeId: string) => void;
+  avenant: TypeAvenant | null;
+  onFaireAvenant: (demande: AvenantDemande) => void;
 }) {
   const remplacement = regeneration.issue === "remplacement";
-  const avenant = avenantCode
-    ? types.find((type) => type.code === avenantCode)
-    : undefined;
   const bordure = remplacement ? "border-info/30 bg-info/5" : "border-warn/30 bg-warn/5";
   const couleur = remplacement ? "text-info" : "text-warn";
 
@@ -231,7 +224,11 @@ function BlocRegeneration({
       </p>
       {avenant && (
         <div className="mt-3">
-          <Button taille="sm" variante="secondaire" onClick={() => onChoisirType(String(avenant.id))}>
+          <Button
+            taille="sm"
+            variante="secondaire"
+            onClick={() => onFaireAvenant({ parent: regeneration.document, type: avenant })}
+          >
             Générer plutôt un {avenant.libelle.toLocaleLowerCase("fr-FR")}
           </Button>
         </div>

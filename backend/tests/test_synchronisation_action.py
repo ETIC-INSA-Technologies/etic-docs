@@ -27,7 +27,6 @@ from app.services import incoherences, synchronisation_action
 from tests.aides import evenements_audit
 from tests.phasage_exemples import (
     PDF_PHASAGE,
-    creer_type_phasage,
     extraction_complete,
     installateur_hubspot,
 )
@@ -298,7 +297,6 @@ async def test_met10_une_transaction_renommee_refuse_aussi_le_phasage(
 @pytest.fixture
 def phasage_pret(
     make_etude,
-    make_type_document,
     transaction_hubspot,
     contacts_hubspot,
     entreprise_hubspot,
@@ -308,7 +306,6 @@ def phasage_pret(
 ):
     """Une étude prête à recevoir un phasage complet (même chemin que `test_analyse_phasage`) :
     transaction et contacts concordant avec `extraction_complete`."""
-    creer_type_phasage(make_type_document)
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     installateur_hubspot(
         transaction_hubspot, contacts_hubspot, entreprise_hubspot, officiers_annuaire

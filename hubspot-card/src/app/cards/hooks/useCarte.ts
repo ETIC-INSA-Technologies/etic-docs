@@ -51,7 +51,7 @@ export interface EtatCarte {
    */
   nomsIntervenants: ReadonlyMap<string, string>;
   /**
-   * HUB-08, HUB-09 — types de documents generables (actifs, dotes d'un template), servis avec le
+   * HUB-08, HUB-09 — types de documents generables (non archives, dotes d'un template), servis avec le
    * contexte. Leur `famille` decide de la section qui les propose. Vide sans etude.
    */
   typesGenerables: TypeGenerable[];
@@ -358,7 +358,7 @@ export function useCarte(hubspotDealId: string): EtatCarte {
 
   /**
    * HUB-08, HUB-09 — types générables servis avec le contexte : la carte n'a pas accès au
-   * référentiel des types (ADM-03). Vide sans étude, ou tant qu'aucun type actif ne porte de
+   * référentiel des types (ADM-03). Vide sans étude, ou tant qu'aucun type non archivé ne porte de
    * template — les sections ne proposent alors aucune création.
    */
   const typesGenerables = useMemo(

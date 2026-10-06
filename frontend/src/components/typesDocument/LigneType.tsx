@@ -9,19 +9,21 @@ import { ErrorState } from "../ErrorState";
 import { Td, Tr } from "../Table";
 
 /** Une ligne du référentiel : un clic l'ouvre en modification ; ses balises s'ouvrent sous la
- *  liste, et le type se désactive ou se réactive sans quitter la ligne. */
+ *  liste, et le type s'archive, se désarchive ou se supprime sans quitter la ligne. */
 export function LigneType({
   type,
   colonnes,
   balisesOuvertes,
   onBasculerBalises,
   onEditer,
+  onSupprimer,
 }: {
   type: TypeDocument;
   colonnes: Colonne<TypeDocument>[];
   balisesOuvertes: boolean;
   onBasculerBalises: () => void;
   onEditer: () => void;
+  onSupprimer: () => void;
 }) {
   const modification = useModifierTypeDocument();
 
@@ -39,15 +41,16 @@ export function LigneType({
           <Button taille="sm" variante="discret" onClick={onBasculerBalises}>
             {balisesOuvertes ? "Masquer les balises" : "Balises"}
           </Button>
-          {/* Désactivation LOGIQUE : les documents déjà classés continuent de
-              désigner leur type. Aucune suppression n'existe au contrat. */}
           <Button
             taille="sm"
             variante="discret"
             disabled={modification.isPending}
-            onClick={() => modification.mutate({ id: type.id, corps: { actif: !type.actif } })}
+            onClick={() => modification.mutate({ id: type.id, corps: { archive: !type.archive } })}
           >
-            {type.actif ? "Désactiver" : "Réactiver"}
+            {type.archive ? "Désarchiver" : "Archiver"}
+          </Button>
+          <Button taille="sm" variante="discret" onClick={onSupprimer}>
+            Supprimer
           </Button>
         </div>
         {modification.error && (

@@ -13,8 +13,8 @@ l'API, sans processus Python orphelin.
 
 Les données sont **fictives et génériques** : numéros d'étude inventés, aucun nom d'entreprise,
 contacts réduits à des identifiants HubSpot factices (les personnes vivent dans HubSpot,
-NFR-05). Le référentiel des types et les paramètres viennent du seed réel (`seeds/seed.py`), les
-JSON d'étude passent par la validation réelle (`valider_payload`, MET-06/07).
+NFR-05). Les paramètres viennent du seed réel (`seeds/seed.py`), le référentiel des types de
+`TYPES` ; les JSON d'étude passent par la validation réelle (`valider_payload`, MET-06/07).
 
 Tout ce qui interroge HubSpot ou ETIC Members (noms des contacts, contexte d'étude,
 resynchronisation) échoue vite, par résolution DNS des hôtes `.test` : c'est attendu.
@@ -180,13 +180,28 @@ ETUDES: tuple[dict[str, Any], ...] = (
     },
 )
 
+#: Référentiel de démonstration : (code, libellé, famille, rôle destinataire, archivé ?). Le
+#: seed n'en pose aucun : le référentiel est entièrement administré.
+TYPES: tuple[tuple[str, str, str, str, bool], ...] = (
+    ("PC", "Proposition commerciale", "commercial", "client", False),
+    ("NDA", "Accord de confidentialité", "contractuel", "signataire", False),
+    ("CE", "Convention d'étude", "contractuel", "signataire", False),
+    ("CC", "Convention cadre", "contractuel", "signataire", False),
+    ("BC", "Bon de commande", "contractuel", "signataire", False),
+    ("AV", "Avenant", "contractuel", "signataire", False),
+    ("RM", "Récapitulatif de mission", "intervenant", "intervenant", False),
+    ("ARM", "Avenant au récapitulatif de mission", "intervenant", "intervenant", False),
+    ("FA", "Facture d'acompte", "tresorerie", "payeur", False),
+    ("FI", "Facture intermédiaire", "tresorerie", "payeur", True),
+    ("FS", "Facture de solde", "tresorerie", "payeur", False),
+)
+
 #: Documents : (numéro d'étude, code du type, statut, origine, contact intervenant, PDF ?).
 DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
     ("2601", "PC", "signe", "importe", None, False),
     ("2601", "CE", "signe", "genere", None, True),
     ("2601", "RM", "envoye", "genere", "C-DEMO-11", True),
     ("2601", "RM", "brouillon", "genere", "C-DEMO-12", False),
-    ("2601", "PT", "brouillon", "importe", None, False),
     ("2602", "PC", "envoye", "importe", None, False),
     ("2602", "NDA", "signe", "importe", None, False),
     ("2602", "CE", "brouillon", "genere", None, False),
@@ -288,7 +303,18 @@ def peupler(base: Path) -> dict[str, int]:
         executer_seed(connexion)
 
     with SessionLocal() as db:
-        types = {t.code: t for t in db.scalars(select(TypeDocument))}
+        types = {
+            code: TypeDocument(
+                code=code,
+                libelle=libelle,
+                famille=famille,
+                role_destinataire=role,
+                archive=archive,
+            )
+            for code, libelle, famille, role, archive in TYPES
+        }
+        db.add_all(types.values())
+        db.flush()
         types["CE"].template_drive_file_id = "demo-template-ce"
         types["RM"].template_drive_file_id = "demo-template-rm"
         for ordre, (code, cle, source, format_) in enumerate(BALISES):

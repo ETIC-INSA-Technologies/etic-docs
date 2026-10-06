@@ -114,6 +114,15 @@ async def importer_document(
             "refusé pour les autres.",
         ),
     ] = None,
+    document_parent_id: Annotated[
+        int | None,
+        Form(
+            ge=1,
+            description="Document signé de la même étude que cet avenant complète. Obligatoire "
+            "pour un type d'avenant (AV, ARM…), refusé pour les autres. Un avenant de la "
+            "famille « intervenant » reprend l'intervenant de ce document.",
+        ),
+    ] = None,
 ) -> DocumentGestionOut:
     """Dépose le fichier dans `Etudes/<identifiant> - <type>` (INT-03, cahier §5.1.1) — `0421 - CE`,
     `41171 - BC1` — et le référence (INT-04).
@@ -125,6 +134,11 @@ async def importer_document(
     qui n'en porte pas est refusé (422), avant tout dépôt sur le Drive. Il en va de même de
     l'intervenant : absent d'un RM, posé sur une facture, ou étranger à l'étude, l'import est
     refusé sans que rien ne soit déposé.
+
+    Un **avenant** (§5.3, §15.14) désigne son document d'origine par `document_parent_id`,
+    contrôlé comme à la génération : `422` sur ce champ (absent, non attendu, avenant d'un
+    avenant, type non lié), `404` s'il n'est pas un document de l'étude, `409`
+    (`details.raison = "document_parent_non_signe"`) s'il n'est pas signé.
 
     L'import **resynchronise** d'abord le JSON d'étude et suit MET-10 comme toute autre action
     (cahier §5.1.1) : HubSpot indisponible (`502`, `details.service = "hubspot"`), transaction
@@ -144,6 +158,7 @@ async def importer_document(
         flux=fichier.file,
         statut=statut,
         hubspot_contact_id=hubspot_contact_id,
+        document_parent_id=document_parent_id,
         principal=principal,
         request=request,
     )

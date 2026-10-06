@@ -24,15 +24,11 @@ from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
 from sqlalchemy import Select, select, update
-from sqlalchemy.orm import Session, contains_eager, joinedload
+from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import (
-    CODE_TYPE_PHASAGE,
-    FAMILLE_INTERVENANT,
-    ORIGINE_DOCUMENT_IMPORTE,
-)
+from app.core.constants import FAMILLE_INTERVENANT, ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, invalid_request, not_found
 from app.integrations.drive import (
@@ -47,6 +43,7 @@ from app.models import Document, Etude, TypeDocument
 from app.schemas.document import DocumentGestionOut
 from app.services import (
     audit,
+    avenants,
     etudes,
     etudes_json,
     statuts_document,
@@ -150,6 +147,7 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
         type_code=document.type_document.code,
         etude_numero=document.etude.numero,
         transitions_possibles=list(statuts_document.transitions_possibles(document.statut)),
+        **avenants.champs_sortie(document),
     )
 
 
@@ -186,11 +184,20 @@ def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
     jointe = _JOINTURES_TRI.get(tri)
     if jointe is not None:
         requete = requete.join(jointe)
+    chargements = {
+        relation: contains_eager(relation) if relation is jointe else joinedload(relation)
+        for relation in _RELATIONS_AFFICHEES
+    }
+    # Avenants (§15.14, `avenants.champs_sortie`) : les types d'avenant du type de chaque ligne,
+    # et, pour le rang d'un avenant, les avenants de son document d'origine — identifiants seuls,
+    # l'ordre de création vient de la relation. Une requête chacun pour toute la page.
+    chargements[Document.type_document] = chargements[Document.type_document].selectinload(
+        TypeDocument.types_avenant
+    )
+    parent = selectinload(Document.document_parent).load_only(Document.id)
     return requete.options(
-        *(
-            contains_eager(relation) if relation is jointe else joinedload(relation)
-            for relation in _RELATIONS_AFFICHEES
-        )
+        *chargements.values(),
+        parent.selectinload(Document.avenants).load_only(Document.id, Document.document_parent_id),
     )
 
 
@@ -360,7 +367,7 @@ def changer_statut(
     return document
 
 
-def _nom_fichier_sur(nom: str | None) -> str:
+def nom_fichier_sur(nom: str | None) -> str:
     """Nom de fichier sain : sans chemin, sans caractère de contrôle, borné.
 
     Le nom vient du poste de l'utilisateur et part dans une métadonnée Drive. On en garde le
@@ -412,11 +419,16 @@ async def importer(
     statut: str,
     principal: Principal,
     hubspot_contact_id: str | None = None,
+    document_parent_id: int | None = None,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> Document:
     """Importe un document non généré par ETIC Docs et le rattache à une étude (ADM-02).
+
+    `document_parent_id` désigne le document signé qu'un **avenant** complète (§5.3, §15.14) :
+    obligatoire pour un type d'avenant, refusé pour les autres, contrôlé comme à la génération
+    (`services/avenants.py::verifier_parent`).
 
     Le `statut` est **choisi par l'utilisateur** (décision §15.3) : il n'a ni présélection ni
     valeur de repli, et un import qui n'en porte pas est refusé. Deviner le statut d'un
@@ -446,10 +458,6 @@ async def importer(
     il n'y a pas de dossier où déposer. Plutôt qu'une règle par famille de document, une seule,
     celle de `services/synchronisation_action.py`.
 
-    Un **phasage technique** se resynchronise, lui, comme une action de phasage
-    (`_action_import`) : son dépôt est ce qui reprend un phasage devenu incohérent avec la
-    transaction, et l'exception de MET-10 doit l'admettre.
-
     Un document intervenant relit HubSpot une seconde fois, **après** la resynchronisation, le
     temps de nommer son dossier : un CRM qui tombe entre les deux fait répondre `502
     service=hubspot` plutôt qu'inventer un nom ou déposer à la racine de l'étude.
@@ -467,7 +475,7 @@ async def importer(
     etude, type_document, statut_effectif = await run_in_threadpool(
         _verifier_import, db, etude_id=etude_id, type_document_id=type_document_id, statut=statut
     )
-    nom = _nom_fichier_sur(nom_fichier)
+    nom = nom_fichier_sur(nom_fichier)
     type_mime = type_mime_controle(nom, flux)
 
     # Avant toute autre écriture : l'import est refusé ici quand HubSpot est injoignable ou
@@ -477,19 +485,21 @@ async def importer(
     await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude.id,
-        action=_action_import(type_document),
+        action=synchronisation_action.ACTION_IMPORT,
         principal=principal,
         hubspot=hubspot,
         request=request,
     )
 
     # Après la resynchronisation : un intervenant que HubSpot vient d'associer à la
-    # transaction est alors dans le JSON, et son document passe du premier coup.
-    intervenant = await run_in_threadpool(
-        verifier_intervenant,
+    # transaction est alors dans le JSON, et son document passe du premier coup. Un avenant
+    # (§15.14) est contrôlé comme à la génération ; un ARM reprend l'intervenant de son RM.
+    parent, intervenant = await run_in_threadpool(
+        verifier_parent_et_intervenant,
         db,
         etude=etude,
         type_document=type_document,
+        document_parent_id=document_parent_id,
         hubspot_contact_id=hubspot_contact_id,
     )
 
@@ -523,9 +533,33 @@ async def importer(
         nom=nom,
         statut=statut_effectif,
         hubspot_contact_id=intervenant,
+        document_parent_id=None if parent is None else parent.id,
         principal=principal,
         request=request,
     )
+
+
+def verifier_parent_et_intervenant(
+    db: Session,
+    *,
+    etude: Etude,
+    type_document: TypeDocument,
+    document_parent_id: int | None,
+    hubspot_contact_id: str | None,
+) -> tuple[Document | None, str | None]:
+    """Document d'origine d'un avenant (§15.14), puis invariant de MET-16 — dans cet ordre :
+    l'intervenant d'un ARM est celui de son RM. Partagé par l'import et la génération."""
+    parent, contact = avenants.verifier_parent(
+        db,
+        etude=etude,
+        type_document=type_document,
+        document_parent_id=document_parent_id,
+        hubspot_contact_id=hubspot_contact_id,
+    )
+    intervenant = verifier_intervenant(
+        db, etude=etude, type_document=type_document, hubspot_contact_id=contact
+    )
+    return parent, intervenant
 
 
 def verifier_intervenant(
@@ -647,28 +681,15 @@ async def _nom_dossier_intervenant(
         ) from exc
 
 
-def _action_import(type_document: TypeDocument) -> str:
-    """Action au nom de laquelle l'import se resynchronise (MET-10, exception du 2026-10-04).
-
-    Déposer un phasage technique, c'est reprendre le phasage — par l'analyse qui suit le dépôt,
-    ou par un import de l'admin qui ne classe que la source du phasage, sans rien produire du
-    phasage en place : `phasage_incoherent` seule ne le refuse pas. Tout autre document classé
-    sur un phasage faux reste refusé, comme la génération.
-    """
-    if type_document.code == CODE_TYPE_PHASAGE:
-        return synchronisation_action.ACTION_PHASAGE
-    return synchronisation_action.ACTION_IMPORT
-
-
 def _verifier_import(
     db: Session, *, etude_id: int, type_document_id: int, statut: str
 ) -> tuple[Etude, TypeDocument, str]:
-    """Contrôles d'un import avant tout dépôt : étude, type actif et statut choisi."""
+    """Contrôles d'un import avant tout dépôt : étude, type non archivé et statut choisi."""
     etude = etudes.obtenir(db, etude_id)
     type_document = types_document.obtenir(db, type_document_id)
-    if not type_document.actif:
+    if type_document.archive:
         raise invalid_request(
-            "Ce type de document est désactivé : choisissez un type actif.",
+            "Ce type de document est archivé : choisissez-en un autre.",
             type_document_id=type_document_id,
             code=type_document.code,
         )
@@ -685,6 +706,7 @@ def _referencer(
     nom: str,
     statut: str,
     hubspot_contact_id: str | None,
+    document_parent_id: int | None,
     principal: Principal,
     request: Any,
 ) -> Document:
@@ -702,6 +724,7 @@ def _referencer(
         statut=statut,
         hubspot_contact_id=hubspot_contact_id,
         origine=ORIGINE_DOCUMENT_IMPORTE,
+        document_parent_id=document_parent_id,
     )
     db.add(document)
     try:
@@ -730,6 +753,7 @@ def _referencer(
             "drive_file_id": document.drive_file_id,
             "statut": document.statut,
             "hubspot_contact_id": document.hubspot_contact_id,
+            "document_parent_id": document.document_parent_id,
         },
         request=request,
     )

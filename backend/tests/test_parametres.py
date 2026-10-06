@@ -532,3 +532,36 @@ def test_updated_at_relu_par_l_ecriture_elle_meme(client, entetes_manage) -> Non
             if requete.startswith("SELECT") and "FROM PARAMETRES" in requete
         ]
         assert relectures == []
+
+
+# --- Préfixes réservés ------------------------------------------------------------------------
+
+
+def test_un_prefixe_reserve_ferme_les_routes_generiques_a_ses_cles(
+    client, entetes_manage, db: Session, monkeypatch
+) -> None:
+    """Le registre est tenu par le module propriétaire : `parametres` ne connaît aucun préfixe.
+    Le `_` d'un préfixe n'est pas un joker : `essai_x.` ne couvre pas `essaiax.`."""
+    monkeypatch.setattr(parametres, "_PREFIXES_RESERVES", {})
+    parametres.reserver_prefixe("essai_x.", message="Réglé ailleurs.")
+    db.add_all([Parametre(cle="essai_x.a", valeur=1), Parametre(cle="essaiax.b", valeur=2)])
+    db.commit()
+
+    liste = client.get("/api/v1/parametres", headers=entetes_manage).json()
+    refus = client.put("/api/v1/parametres/essai_x.a", json={"valeur": 3}, headers=entetes_manage)
+
+    assert [ligne["cle"] for ligne in liste] == ["essaiax.b"]
+    assert refus.status_code == 400
+    assert erreur(refus)["message"] == "Réglé ailleurs."
+
+
+def test_seul_le_proprietaire_ecrit_une_cle_reservee(db: Session, principal_manage) -> None:
+    parametre = parametres.definir_reservee(
+        db, cle="hubspot.association.client", valeur="Client.e", principal=principal_manage
+    )
+    assert parametre.valeur == "Client.e"
+
+    with pytest.raises(ValueError, match="aucun préfixe réservé"):
+        parametres.definir_reservee(
+            db, cle="seuil.fraicheur_heures", valeur=12, principal=principal_manage
+        )

@@ -16,7 +16,7 @@
  *     ici les ferait diverger le jour où ils changent.
  */
 import { ApiError } from "../api/client";
-import type { DonneeManquante, FenetreRetribution } from "../types/api";
+import type { DonneeManquante, FenetreRetribution, TypeAvenant } from "../types/api";
 import { confirmationRequise, texte } from "./erreurs";
 import { grouperPar, type Groupe } from "./grouper";
 
@@ -80,8 +80,19 @@ export function donneesManquantesDuRefus(erreur: unknown): DonneeManquante[] {
 /** Ce qu'un refus de confirmation dit : la phrase du serveur et l'avenant qu'il suggère. */
 export interface RefusConfirmation {
   message: string;
-  /** Code du type d'avenant suggéré, `null` quand aucun ne correspond au type régénéré. */
-  avenantCode: string | null;
+  /** Type d'avenant suggéré, `null` quand aucun ne complète le type régénéré. */
+  avenant: TypeAvenant | null;
+}
+
+/** Le type d'avenant porté par un refus, ou `null` s'il est absent ou mal formé. */
+function typeAvenant(valeur: unknown): TypeAvenant | null {
+  const brut = (valeur ?? {}) as Record<string, unknown>;
+  const code = texte(brut["code"]);
+  const libelle = texte(brut["libelle"]);
+  const id = brut["id"];
+  return typeof id === "number" && code !== null && libelle !== null
+    ? { id, code, libelle }
+    : null;
 }
 
 /**
@@ -89,7 +100,7 @@ export interface RefusConfirmation {
  *
  * Sans `confirmation: true`, la régénération d'un document envoyé ou signé revient en 422
  * sur le champ `confirmation`. Le motif MACHINE le distingue d'un autre refus de
- * validation ; les extras (`avenant_code`) sont posés à la racine de `details`, à côté de
+ * validation ; les extras (`avenant`) sont posés à la racine de `details`, à côté de
  * `errors`, comme pour tout refus de champ du serveur.
  */
 export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
@@ -98,7 +109,7 @@ export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
   if (!champ) return null;
   return {
     message: champ.msg ?? erreur.message,
-    avenantCode: texte(erreur.details?.["avenant_code"]),
+    avenant: typeAvenant(erreur.details?.["avenant"]),
   };
 }
 

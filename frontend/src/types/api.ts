@@ -101,6 +101,9 @@ export type StatutDocument = Document["statut"];
 export type DocumentStatutEcriture = S["DocumentStatutIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
 export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
+/** Type d'avenant générable sur un document signé : la seule source de « + → Faire un
+ *  avenant » (§15.14). */
+export type TypeAvenant = S["TypeAvenantOut"];
 
 /* -- Génération des documents (§5.5) -------------------------------------- */
 
@@ -163,6 +166,8 @@ export type TypeDocumentMaj = S["TypeDocumentMajIn"];
 export type Balise = S["BaliseOut"];
 export type BaliseEcriture = S["BaliseIn"];
 export type BalisesRemplacement = S["BalisesRemplacementIn"];
+/** Types qu'un type d'avenant complète, en remplacement intégral ; vide : plus un avenant. */
+export type TypesParentsEcriture = S["TypesParentsIn"];
 /** Format de rendu d'une balise (GEN-02) : texte, montant, date ou liste. */
 export type FormatBalise = Balise["format"];
 /** Une source proposable pour une balise : le chemin à enregistrer, son libellé lisible,
@@ -180,6 +185,12 @@ export type ParametreEcriture = S["ParametreMajIn"];
 export type ParametreCreation = S["ParametreCreationIn"];
 /** Un modèle d'IA accessible à la clé enregistrée, lu chez le fournisseur (ADM-04). */
 export type ModeleIA = S["ModeleIAOut"];
+/** Noms propres au portail HubSpot (§15.12) : la correspondance entière, et ce que
+ *  son enregistrement n'a pas pu vérifier. */
+export type CorrespondanceHubSpot = S["CorrespondanceHubSpotOut"];
+export type EntreeCorrespondance = S["EntreeCorrespondanceOut"];
+export type CategorieCorrespondance = EntreeCorrespondance["categorie"];
+export type CorrespondanceEcriture = S["CorrespondanceHubSpotIn"];
 export type EvenementAudit = S["EvenementAuditOut"];
 export type ParamsAudit = Query<"lister_evenements_api_v1_audit_get">;
 export type TriAudit = NonNullable<ParamsAudit["tri"]>;

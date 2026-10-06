@@ -115,14 +115,16 @@ export function EtudeDetailPage() {
               // Monté même masqué : l'interrogation de l'état d'une analyse en
               // cours continue pendant qu'on lit le JSON de l'onglet voisin.
               { libelle: "Phasage technique", contenu: <PhasageEtude etudeId={id} /> },
-              // ADM-06 — génération des documents d'étude et intervenants, export PDF.
+              // ADM-06 — documents de l'étude avec leurs avenants, génération, export PDF.
               // Les intervenants proposés sont ceux du bloc Personnes du JSON : un
               // document intervenant ne peut désigner que ceux de CETTE étude (MET-16).
+              // Les documents ne sont lus qu'à l'affichage de l'onglet.
               {
-                libelle: "Génération",
-                contenu: (
+                libelle: "Documents",
+                contenu: (actif) => (
                   <GenerationEtude
                     etudeId={id}
+                    actif={actif}
                     intervenants={json.data.payload.personnes?.intervenants ?? []}
                   />
                 ),

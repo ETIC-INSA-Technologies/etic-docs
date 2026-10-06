@@ -29,6 +29,12 @@ d'être de ce module : la traduction se fait **ici et nulle part ailleurs**.
 `"signataire_decideur"` ni aucun nom interne HubSpot n'apparaît ailleurs dans le code.
 La base elle-même ne stocke que des clés de rôle **métier** (`DATABASE.md` §2) ; toute
 résolution de contact par rôle passe par les fonctions de ce module.
+
+**Portail d'une autre Junior-Entreprise** : la table ci-dessus est celle du portail d'ETIC, et
+c'est la seule que ce module connaît. Un autre libellé réglé dans la correspondance HubSpot
+(`services/correspondance_hubspot.py`, clés `hubspot.association.*`) est traduit **à la
+frontière**, par le client HubSpot, vers le libellé d'ETIC qu'il remplace : les libellés
+arrivent ici toujours sous leur forme canonique.
 """
 
 from __future__ import annotations
@@ -99,6 +105,12 @@ _verifier_coherence_du_module()
 def roles_metier() -> tuple[str, ...]:
     """Clés de rôle métier connues, dans l'ordre du cahier §5.2."""
     return tuple(_ROLE_VERS_NOM_INTERNE)
+
+
+def nom_interne_par_defaut(role_metier: str) -> str:
+    """Libellé d'association du portail d'ETIC pour `role_metier` — la valeur par défaut que
+    la correspondance HubSpot affiche, et le libellé canonique qu'un réglage remplace."""
+    return _ROLE_VERS_NOM_INTERNE[role_metier]
 
 
 def nom_interne_hubspot(role_metier: str) -> str:

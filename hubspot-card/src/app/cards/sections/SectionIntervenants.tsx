@@ -15,8 +15,9 @@
  * phasage n'est appliqué, aucun intervenant n'en porte, et la carte n'affiche alors rien à cet
  * endroit — un « 0 JEH » se lirait comme une répartition connue et nulle.
  *
- * **HUB-09** ajoute, sur la ligne de chaque intervenant, la création d'un document pré-rempli (RM,
- * ARM) pour cette personne, et **HUB-10** l'export PDF de chaque document généré. Ce sont des
+ * **HUB-09** ajoute, sur la ligne de chaque intervenant, la création d'un document pré-rempli (RM)
+ * pour cette personne, et **HUB-10** l'export PDF de chaque document généré. L'ARM, avenant du RM
+ * (§15.14), se range sous ce RM et ne se crée que depuis lui, une fois signé. Ce sont des
  * écritures (§7.1) : un utilisateur `eticdocs.read` voit la même section **sans aucune action** —
  * les intervenants, leurs JEH, leurs documents et le lien d'un PDF déjà produit. Une incohérence
  * ouverte retire les actions de la même façon (§5.1.1).
@@ -30,18 +31,23 @@ import {
   Tag,
   Text,
 } from '@hubspot/ui-extensions';
+import { useMemo } from 'react';
 
 import {
   FAMILLE_INTERVENANT,
   type ContexteCarte,
-  type DocumentCarte,
   type IntervenantCarte,
   type TypeGenerable,
 } from '../api/types.ts';
+import { ordonnerAvecAvenants, type LigneDocument } from '../avenants.ts';
 import { EtatVideSection } from '../components/EtatVideSection.tsx';
+import { IdentiteDocument } from '../components/ListeDocuments.tsx';
 import { SectionCarte } from '../components/SectionCarte.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
-import { ExportPdf } from '../components/generation/ExportPdf.tsx';
+import {
+  useContexteAvenant,
+  type ContexteAvenant,
+} from '../components/generation/ActionAvenant.tsx';
 import { lienFicheContact } from '../config.ts';
 import { nomIntervenant, varianteStatut } from '../format.ts';
 
@@ -76,13 +82,15 @@ interface ProprietesSectionIntervenants {
  * colonnes, qui se répéterait sous chaque intervenant dans une barre latérale déjà étroite.
  */
 function LigneDocumentIntervenant({
-  document,
+  ligne,
   onExporterPdf,
   exportPdfEnCours,
+  avenant,
 }: {
-  document: DocumentCarte;
+  ligne: LigneDocument;
   onExporterPdf?: (documentId: number) => void;
   exportPdfEnCours: number | null;
+  avenant?: ContexteAvenant;
 }) {
   return (
     <Flex
@@ -92,20 +100,15 @@ function LigneDocumentIntervenant({
       gap="small"
       wrap="wrap"
     >
-      <Flex direction="column" gap="flush">
-        <Link href={{ url: document.lien_drive, external: true }}>
-          {document.nom_fichier}
-        </Link>
-        <Text variant="microcopy">{document.type_code}</Text>
-        {/* HUB-10 — le PDF s'ouvre, ou s'exporte, à côté du document. */}
-        <ExportPdf
-          document={document}
-          onExporter={onExporterPdf}
-          exportEnCours={exportPdfEnCours}
-        />
-      </Flex>
-      <StatusTag variant={varianteStatut(document.statut)} hollow>
-        {document.statut_libelle}
+      {/* HUB-10 — le PDF s'ouvre, ou s'exporte, à côté du document ; l'ARM part du RM signé. */}
+      <IdentiteDocument
+        ligne={ligne}
+        onExporterPdf={onExporterPdf}
+        exportPdfEnCours={exportPdfEnCours}
+        avenant={avenant}
+      />
+      <StatusTag variant={varianteStatut(ligne.document.statut)} hollow>
+        {ligne.document.statut_libelle}
       </StatusTag>
     </Flex>
   );
@@ -131,8 +134,27 @@ export function SectionIntervenants({
   const typesProposables = typesGenerables.filter(
     (type) => type.famille === FAMILLE_INTERVENANT,
   );
-  // Aucun type intervenant actif doté d'un template : aucune action sur les lignes.
+  // Aucun type intervenant non archivé doté d'un template : aucune action sur les lignes.
   const peutCreer = peutEcrire && typesProposables.length > 0;
+  // §15.14 — un ARM ne se crée que depuis le RM signé qu'il complète, sur la ligne de ce RM.
+  const avenant = useContexteAvenant(peutEcrire, {
+    hubspotDealId,
+    portalId,
+    nomsIntervenants,
+    onContexte,
+    onRafraichirContexte,
+  });
+  // Une liste ordonnée par intervenant, recalculée seulement quand les intervenants changent.
+  const lignesParIntervenant = useMemo(
+    () =>
+      new Map(
+        intervenants.map((intervenant) => [
+          intervenant.hubspot_contact_id,
+          ordonnerAvecAvenants(intervenant.documents),
+        ]),
+      ),
+    [intervenants],
+  );
 
   return (
     <SectionCarte
@@ -199,12 +221,16 @@ export function SectionIntervenants({
                     Aucun document pour cet intervenant.
                   </Text>
                 ) : (
-                  intervenant.documents.map((document) => (
+                  (
+                    lignesParIntervenant.get(intervenant.hubspot_contact_id) ??
+                    []
+                  ).map((ligne) => (
                     <LigneDocumentIntervenant
-                      key={document.id}
-                      document={document}
+                      key={ligne.document.id}
+                      ligne={ligne}
                       onExporterPdf={peutEcrire ? onExporterPdf : undefined}
                       exportPdfEnCours={exportPdfEnCours}
+                      avenant={avenant}
                     />
                   ))
                 )}
