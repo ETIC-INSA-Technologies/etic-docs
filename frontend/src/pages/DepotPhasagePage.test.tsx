@@ -194,6 +194,32 @@ describe("page de dépôt du phasage", () => {
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
   });
 
+  it("ignore la query string que HubSpot accole au fragment de sa fenêtre", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(
+      <DepotPhasagePage />,
+      `${CHEMIN}?userId=123&portalId=8632125&userEmail=a%40b.fr`,
+      "/phasage/depot",
+    );
+
+    choisirFichier(pdf());
+    deposer();
+    await screen.findByText("Phasage déposé, analyse lancée");
+    expect((corps[0] as FormData).get("jeton")).toBe(JETON);
+  });
+
+  it("ne lit jamais un jeton dans la query string accolée au fragment", async () => {
+    const { appels } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(
+      <DepotPhasagePage />,
+      `/phasage/depot#jeton=?userId=1&jeton=${JETON}`,
+      "/phasage/depot",
+    );
+
+    await screen.findByText("Lien de dépôt incomplet");
+    expect(appels).toHaveLength(0);
+  });
+
   it("ignore un jeton passé en query string : il ne voyage que dans le fragment", async () => {
     const { appels } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, `/phasage/depot?jeton=${JETON}`, "/phasage/depot");

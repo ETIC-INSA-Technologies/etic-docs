@@ -58,9 +58,15 @@ export function DepotPhasagePage() {
   );
 }
 
-/** Jeton porté par le fragment `#jeton=…`, ou chaîne vide. */
+/** Jeton porté par le fragment `#jeton=…`, ou chaîne vide.
+ *
+ *  Le fragment est coupé au premier `?` : HubSpot complète l'adresse de sa fenêtre par une
+ *  query string (`?userId=…&portalId=…`) qu'il accole au fragment déjà présent,
+ *  `#jeton=…?userId=…`. Sans cette coupe, la suite partait au serveur avec le jeton, refusé
+ *  comme illisible ; et un `jeton=` venu de cette query ne doit jamais être lu. */
 function jetonDuFragment(hash: string): string {
-  return new URLSearchParams(hash.replace(/^#/, "")).get("jeton") ?? "";
+  const fragment = hash.replace(/^#/, "").split("?")[0];
+  return new URLSearchParams(fragment).get("jeton") ?? "";
 }
 
 /** Page atteinte sans jeton : aucune requête n'est tentée — il n'y a rien à
