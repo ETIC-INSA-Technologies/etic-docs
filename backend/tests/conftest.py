@@ -475,9 +475,10 @@ def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rout
     """Déclare les associations de contacts d'une transaction et leur lecture groupée.
 
     `contacts` est une suite de `(contact_id, libellés bruts, propriétés)`. Les libellés sont
-    les **noms internes** HubSpot (`signataire`, `signataire_decideur`, …) : les traduire est
-    le travail de `services/roles_hubspot.py`, et les tests doivent exercer cette traduction,
-    pas la court-circuiter. Rend la route de la lecture groupée, pour vérifier qui l'emprunte.
+    les **libellés affichés** que l'API v4 sert (« Client.e », « Signataire », …), jamais les
+    noms internes : les traduire est le travail de `services/roles_hubspot.py`, et les tests
+    doivent exercer cette traduction, pas la court-circuiter. Rend la route de la lecture
+    groupée, pour vérifier qui l'emprunte.
     """
 
     def _installer(

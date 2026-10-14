@@ -391,7 +391,7 @@ async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.M
                 "results": [
                     {
                         "toObjectId": 501,
-                        "associationTypes": [{"label": "signataire_decideur"}, {"label": None}],
+                        "associationTypes": [{"label": "Signataire"}, {"label": None}],
                     }
                 ]
             },
@@ -411,7 +411,7 @@ async def test_met03_libelles_d_association_renvoyes_bruts(respx_router: respx.M
     assert len(contacts) == 1
     assert contacts[0].contact_id == "501"
     # Aucun rôle métier n'est déduit ici : la traduction appartient à `services/roles_hubspot.py`.
-    assert contacts[0].libelles == ("signataire_decideur",)
+    assert contacts[0].libelles == ("Signataire",)
     assert contacts[0].proprietes == {"firstname": "Clara"}
 
 

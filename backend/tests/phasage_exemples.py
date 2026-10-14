@@ -21,8 +21,8 @@ PDF_PHASAGE: bytes = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 
 #: Contacts « Intervenant.e » de la transaction, dans la forme du CRM : nom interne
 #: d'association `intervenant` (MET-03), prénom et nom en propriétés.
-JEANNE = ("C-1", ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"})
-PAUL = ("C-2", ("intervenant",), {"firstname": "Paul", "lastname": "Ferrand"})
+JEANNE = ("C-1", ("Intervenant.e",), {"firstname": "Jeanne", "lastname": "Martin"})
+PAUL = ("C-2", ("Intervenant.e",), {"firstname": "Paul", "lastname": "Ferrand"})
 
 #: Totaux du phasage complet : 8 + 12 JEH, soit 20 JEH ; la transaction les vend 6400 €, d'où
 #: un prix du JEH de 320 € (PHA-04). Ce sont eux que la transaction doit porter pour que les

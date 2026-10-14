@@ -74,12 +74,13 @@ TRESORIER = _dirigeant(
     "treasurer",
 )
 
-#: Libellés d'association **bruts** tels que HubSpot les sert (§5.2). Rappel du piège :
-#: `signataire` désigne le *client*, et le signataire des documents porte `signataire_decideur`.
+#: Libellés d'association **bruts** tels que HubSpot les sert (§5.2) : les libellés affichés.
+#: Rappel du piège : le nom interne `signataire` est celui du *client* (« Client.e »), et le
+#: signataire des documents (« Signataire ») porte le nom interne `signataire_decideur`.
 CONTACTS = (
-    ("C-1", ("signataire",), {"email": "client@exemple.fr"}),
-    ("C-2", ("intervenant",), {"firstname": "Camille"}),
-    ("C-3", ("signataire_decideur", "payeur"), {}),
+    ("C-1", ("Client.e",), {"email": "client@exemple.fr"}),
+    ("C-2", ("Intervenant.e",), {"firstname": "Camille"}),
+    ("C-3", ("Signataire", "payeur"), {}),
     ("C-4", ("libelle_hors_perimetre",), {}),
 )
 
@@ -134,7 +135,7 @@ def test_gen01_contexte_complet_et_type(
 def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
     client, entetes_manage, make_etude, sources_externes, contacts_hubspot
 ):
-    """§5.2 : `signataire` côté HubSpot est le **client**, `signataire_decideur` le signataire.
+    """§5.2 : « Client.e » est le **client**, « Signataire » le signataire des documents.
 
     Confondre les deux enverrait une convention au mauvais contact. Ce test est le garde-fou
     de bout en bout de cette traduction.
@@ -155,8 +156,8 @@ def test_met03_les_roles_sont_traduits_et_jamais_les_noms_internes(
     assert ("C-3", "payeur") in par_contact
     # Un libellé hors périmètre n'est ni traduit ni masqué.
     assert ("C-4", None) in par_contact
-    # Aucun nom interne HubSpot ne ressort dans le contrat.
-    assert "signataire_decideur" not in _texte(corps)
+    # Aucun libellé HubSpot ne ressort dans le contrat.
+    assert "Signataire" not in _texte(corps)
 
 
 def test_auth07_un_siege_vacant_vaut_null_et_non_une_erreur(

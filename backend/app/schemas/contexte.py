@@ -37,8 +37,8 @@ class ContactHubSpot(BaseModel):
 
     hubspot_contact_id: str
     #: Clé de rôle **métier** (`client`, `intervenant`, `signataire`, `payeur`), résolue par
-    #: `services/roles_hubspot.py` depuis le nom interne du libellé d'association HubSpot.
-    #: Le nom interne n'apparaît jamais dans ce contrat (MET-03).
+    #: `services/roles_hubspot.py` depuis le libellé d'association HubSpot, qui n'apparaît
+    #: jamais dans ce contrat (MET-03).
     role_metier: str | None = None
     proprietes: dict[str, Any] = Field(default_factory=dict)
 

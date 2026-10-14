@@ -25,10 +25,16 @@ confusion enverrait les conventions d'étude, conventions cadres et bons de comm
 mauvais contact — un incident contractuel, pas un bug d'affichage. Ce piège est la raison
 d'être de ce module : la traduction se fait **ici et nulle part ailleurs**.
 
-**Invariant vérifiable (critère d'acceptation MET-03)** : aucune des chaînes
-`"signataire_decideur"` ni aucun nom interne HubSpot n'apparaît ailleurs dans le code.
-La base elle-même ne stocke que des clés de rôle **métier** (`DATABASE.md` §2) ; toute
-résolution de contact par rôle passe par les fonctions de ce module.
+**On compare le libellé affiché, jamais le nom interne** (corrigé le 2026-10-14). L'API v4 des
+associations ne sert que le libellé affiché (`associationTypes[].label`, « Intervenant.e »),
+tout comme la liste des libellés du portail (`GET /crm/v4/associations/deals/contacts/labels`) ;
+le nom interne n'est visible que dans les paramètres de HubSpot. Il reste cité ici parce que
+c'est lui que montrent ces paramètres, et qu'il y piège le lecteur. Le libellé est comparé tel
+quel, casse et ponctuation comprises : « Intervenant.e » n'est pas « Intervenant·e ».
+
+**Invariant vérifiable (critère d'acceptation MET-03)** : aucun libellé d'association n'est
+comparé ailleurs dans le code. La base elle-même ne stocke que des clés de rôle **métier**
+(`DATABASE.md` §2) ; toute résolution de contact par rôle passe par les fonctions de ce module.
 
 **Portail d'une autre Junior-Entreprise** : la table ci-dessus est celle du portail d'ETIC, et
 c'est la seule que ce module connaît. Un autre libellé réglé dans la correspondance HubSpot
@@ -53,25 +59,25 @@ ROLE_PAYEUR: Final[str] = "payeur"
 
 
 # --- LE mapping (MET-03) ---------------------------------------------------------------
-# Sens de lecture : « rôle métier ETIC Docs » -> « nom interne du libellé d'association
-# HubSpot ». Relire l'avertissement en tête de module avant toute modification de ce dict.
+# Sens de lecture : « rôle métier ETIC Docs » -> « libellé d'association affiché par HubSpot ».
+# Relire l'avertissement en tête de module avant toute modification de ce dict.
 
-_ROLE_VERS_NOM_INTERNE: Final[dict[str, str]] = {
+_ROLE_VERS_LIBELLE: Final[dict[str, str]] = {
     # Le contact client de l'étude. Nom interne HubSpot : `signataire` (TROMPEUR).
-    ROLE_CLIENT: "signataire",
-    # L'étudiant réalisant l'étude.
-    ROLE_INTERVENANT: "intervenant",
+    ROLE_CLIENT: "Client.e",
+    # L'étudiant réalisant l'étude. Nom interne HubSpot : `intervenant`.
+    ROLE_INTERVENANT: "Intervenant.e",
     # Le signataire des documents légaux : destinataire des CE, CC et BC (§5.3).
     # Nom interne HubSpot : `signataire_decideur` (TROMPEUR).
-    ROLE_SIGNATAIRE: "signataire_decideur",
+    ROLE_SIGNATAIRE: "Signataire",
     # Destinataire des factures FA / FI / FS, générées par Pennylane (§3.3, §5.3).
     ROLE_PAYEUR: "payeur",
 }
 
 #: Sens inverse, dérivé du mapping direct : une seule table à maintenir, donc pas de
 #: divergence possible entre les deux sens.
-_NOM_INTERNE_VERS_ROLE: Final[dict[str, str]] = {
-    nom: role for role, nom in _ROLE_VERS_NOM_INTERNE.items()
+_LIBELLE_VERS_ROLE: Final[dict[str, str]] = {
+    libelle: role for role, libelle in _ROLE_VERS_LIBELLE.items()
 }
 
 
@@ -83,16 +89,16 @@ def _verifier_coherence_du_module() -> None:
     au moment d'envoyer un document — mieux vaut un échec au démarrage qu'un document
     contractuel adressé au mauvais contact.
     """
-    roles_mappes = set(_ROLE_VERS_NOM_INTERNE)
+    roles_mappes = set(_ROLE_VERS_LIBELLE)
     if roles_mappes != set(ROLES_METIER):
         raise RuntimeError(
             "MET-03 : le mapping des rôles HubSpot ne couvre pas exactement "
             f"ROLES_METIER — attendu {sorted(ROLES_METIER)}, obtenu {sorted(roles_mappes)}."
         )
-    if len(_NOM_INTERNE_VERS_ROLE) != len(_ROLE_VERS_NOM_INTERNE):
+    if len(_LIBELLE_VERS_ROLE) != len(_ROLE_VERS_LIBELLE):
         raise RuntimeError(
-            "MET-03 : deux rôles métier partagent le même nom interne HubSpot — le "
-            "mapping doit rester bijectif."
+            "MET-03 : deux rôles métier partagent le même libellé HubSpot — le mapping doit "
+            "rester bijectif."
         )
 
 
@@ -104,58 +110,56 @@ _verifier_coherence_du_module()
 
 def roles_metier() -> tuple[str, ...]:
     """Clés de rôle métier connues, dans l'ordre du cahier §5.2."""
-    return tuple(_ROLE_VERS_NOM_INTERNE)
+    return tuple(_ROLE_VERS_LIBELLE)
 
 
-def nom_interne_par_defaut(role_metier: str) -> str:
+def libelle_par_defaut(role_metier: str) -> str:
     """Libellé d'association du portail d'ETIC pour `role_metier` — la valeur par défaut que
     la correspondance HubSpot affiche, et le libellé canonique qu'un réglage remplace."""
-    return _ROLE_VERS_NOM_INTERNE[role_metier]
+    return _ROLE_VERS_LIBELLE[role_metier]
 
 
-def nom_interne_hubspot(role_metier: str) -> str:
-    """Rôle métier → nom interne du libellé d'association HubSpot (MET-03).
+def libelle_hubspot(role_metier: str) -> str:
+    """Rôle métier → libellé d'association HubSpot (MET-03).
 
-    Exemple : `nom_interne_hubspot("signataire")` → `"signataire_decideur"`.
+    Exemple : `libelle_hubspot("signataire")` → `"Signataire"`.
 
-    TODO(Lot 3 — INT-06, §7.4) : sans appelant dans l'application, **génération comprise**.
-    On l'attendait pour GEN-07 : la génération devait traduire le rôle destinataire d'un type
-    (MET-05) en nom interne pour désigner son contact. Elle n'en a pas eu besoin — les contacts
-    lui arrivent par leur **rôle métier**, déjà résolu dans le contexte d'étude
-    (`contexte_etude`, `resolution_balises`), c'est-à-dire par la traduction **entrante**
-    (`role_metier_depuis_nom_interne`). La traduction sortante ne servira qu'à l'envoi en
-    signature, quand il faudra demander à HubSpot les contacts d'un libellé donné.
+    Ne désigne aucun contact : la génération reçoit les siens par leur **rôle métier**, déjà
+    résolu dans le contexte d'étude par la traduction **entrante** (`role_metier_connu`). Elle
+    ne sert qu'à citer le libellé à associer quand un contact manque (`resolution_balises`).
+    TODO(Lot 3 — INT-06, §7.4) : l'envoi en signature s'en servira pour demander à HubSpot les
+    contacts d'un libellé donné.
     """
     try:
-        return _ROLE_VERS_NOM_INTERNE[role_metier]
+        return _ROLE_VERS_LIBELLE[role_metier]
     except KeyError:
         raise invalid_request(
             f"Rôle métier inconnu : « {role_metier} ».",
             role_metier=role_metier,
-            roles_attendus=list(_ROLE_VERS_NOM_INTERNE),
+            roles_attendus=list(_ROLE_VERS_LIBELLE),
         ) from None
 
 
-def role_metier_depuis_nom_interne(nom_interne: str) -> str:
-    """Nom interne du libellé d'association HubSpot → rôle métier (MET-03).
+def role_metier_depuis_libelle(libelle: str) -> str:
+    """Libellé d'association HubSpot → rôle métier (MET-03).
 
-    Exemple : `role_metier_depuis_nom_interne("signataire")` → `"client"`.
+    Exemple : `role_metier_depuis_libelle("Client.e")` → `"client"`.
     """
     try:
-        return _NOM_INTERNE_VERS_ROLE[nom_interne]
+        return _LIBELLE_VERS_ROLE[libelle]
     except KeyError:
         raise invalid_request(
-            f"Libellé d'association HubSpot inconnu : « {nom_interne} ».",
-            nom_interne=nom_interne,
-            noms_internes_attendus=list(_NOM_INTERNE_VERS_ROLE),
+            f"Libellé d'association HubSpot inconnu : « {libelle} ».",
+            libelle=libelle,
+            libelles_attendus=list(_LIBELLE_VERS_ROLE),
         ) from None
 
 
-def role_metier_connu(nom_interne: str) -> str | None:
-    """Comme `role_metier_depuis_nom_interne`, mais retourne `None` au lieu de lever.
+def role_metier_connu(libelle: str) -> str | None:
+    """Comme `role_metier_depuis_libelle`, mais retourne `None` au lieu de lever.
 
     Utile au parcours des associations d'une transaction : HubSpot peut porter des libellés
     hors périmètre ETIC Docs, qu'on ignore silencieusement au lieu de faire échouer la
     synchronisation entière (NFR-06).
     """
-    return _NOM_INTERNE_VERS_ROLE.get(nom_interne)
+    return _LIBELLE_VERS_ROLE.get(libelle)

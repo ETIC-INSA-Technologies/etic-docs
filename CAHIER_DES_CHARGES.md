@@ -228,7 +228,7 @@ Les rôles des contacts d'une étude sont portés par les **libellés d'associat
 
 ⚠️ **Avertissement — noms internes trompeurs** : le rôle métier « Client » porte le nom interne `signataire`, tandis que le rôle « Signataire des documents légaux » porte le nom interne `signataire_decideur`. Toute confusion enverrait des documents contractuels au mauvais contact.
 
-- **MET-03** — Le mapping rôle métier ↔ nom interne HubSpot est défini **en un unique endroit du code**, conforme au tableau ci-dessus ; toute résolution de contact par rôle passe par ce mapping. *CA : tests unitaires du mapping ; aucun usage direct des noms internes hors de ce module (vérifiable par recherche dans le code).*
+- **MET-03** — Le mapping rôle métier ↔ libellé d'association HubSpot est défini **en un unique endroit du code**, conforme au tableau ci-dessus ; toute résolution de contact par rôle passe par ce mapping. L'API HubSpot ne sert que le **libellé affiché** : c'est lui que le mapping compare, tel quel, le nom interne ne figurant au tableau que parce que les paramètres de HubSpot le montrent (précisé le 2026-10-14). *CA : tests unitaires du mapping ; aucun usage direct des noms internes hors de ce module (vérifiable par recherche dans le code).*
 
 ### 5.3 Nomenclature des documents
 

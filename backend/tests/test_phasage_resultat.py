@@ -37,7 +37,7 @@ def _jeh(contact_id: str, nb_jeh: int) -> IntervenantPhase:
     return IntervenantPhase(hubspot_contact_id=contact_id, nb_jeh=nb_jeh)
 
 
-def _contact(contact_id: str, libelle: str = "intervenant") -> ContactAssocie:
+def _contact(contact_id: str, libelle: str = "Intervenant.e") -> ContactAssocie:
     return ContactAssocie(contact_id=contact_id, libelles=(libelle,), proprietes={})
 
 
@@ -137,7 +137,7 @@ def test_pha04_une_transaction_sans_intervenant_est_un_ecart():
 
 def test_met03_un_contact_client_n_est_pas_un_intervenant():
     """MET-03, §5.2 : `signataire` désigne le **client** — le compter serait un bug de rôle."""
-    client = _contact("C-9", libelle="signataire")
+    client = _contact("C-9", libelle="Client.e")
 
     _, ecarts = phasage_resultat.completer(_extraction(), PROPRIETES_CONCORDANTES, [client], None)
 

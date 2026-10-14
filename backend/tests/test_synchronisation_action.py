@@ -31,7 +31,7 @@ from tests.phasage_exemples import (
     installateur_hubspot,
 )
 
-CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
+CONTACTS = (("C-1", ("Client.e",), {}), ("C-2", ("Intervenant.e",), {}))
 
 
 async def _preparer_action(db: Session, etude_id: int, principal: Principal):

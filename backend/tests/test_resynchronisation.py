@@ -29,9 +29,9 @@ from tests.conftest import CHEMIN_CARTE_RESYNC
 CHEMIN_ADMIN = "/api/v1/etudes/{etude_id}/resynchroniser"
 
 CONTACTS = (
-    ("C-1", ("signataire",), {}),
-    ("C-2", ("intervenant",), {}),
-    ("C-3", ("intervenant", "payeur"), {}),
+    ("C-1", ("Client.e",), {}),
+    ("C-2", ("Intervenant.e",), {}),
+    ("C-3", ("Intervenant.e", "payeur"), {}),
     ("C-4", ("libelle_inconnu",), {}),
 )
 
@@ -382,7 +382,7 @@ def test_hub04_rafraichir_la_synchro_depuis_la_carte(
     sources_externes()
     # Les noms des intervenants accompagnent aussi le contexte rendu par une écriture : la
     # carte le substitue au sien, et un contexte sans noms les effacerait (HUB-03).
-    nomme = ("C-2", ("intervenant",), {"firstname": "Léa", "lastname": "Martin"})
+    nomme = ("C-2", ("Intervenant.e",), {"firstname": "Léa", "lastname": "Martin"})
     contacts_hubspot((CONTACTS[0], nomme, *CONTACTS[2:]))
 
     reponse = requete_carte(

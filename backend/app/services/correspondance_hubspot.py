@@ -178,7 +178,7 @@ def _entrees() -> tuple[Entree, ...]:
             f"{_PREFIXE}{CATEGORIE_ASSOCIATION}.{role}",
             CATEGORIE_ASSOCIATION,
             libelles.ROLES_METIER[role],
-            roles_hubspot.nom_interne_par_defaut(role),
+            roles_hubspot.libelle_par_defaut(role),
         )
         for role in roles_hubspot.roles_metier()
     ]

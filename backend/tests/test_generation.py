@@ -52,9 +52,9 @@ CHEMIN_CARTE_PDF = "/api/v1/carte/documents/pdf"
 #: `GOOGLE_DRIVE_ROOT_FOLDER_ID` (voir `DriveClient.__init__`).
 RACINE_DRIVE = VARIABLES["GOOGLE_SHARED_DRIVE_ID"]
 
-#: L'intervenant et le signataire de l'étude de test. Les libellés sont les **noms internes**
-#: HubSpot : `signataire_decideur` est le signataire des documents légaux, `signataire` serait
-#: le client (MET-03, §5.2) — la traduction est exercée, pas court-circuitée.
+#: L'intervenant et le signataire de l'étude de test. Les libellés sont ceux que HubSpot sert :
+#: « Signataire » est le signataire des documents légaux, « Client.e » serait le client
+#: (MET-03, §5.2) — la traduction est exercée, pas court-circuitée.
 INTERVENANT = "C-INTERVENANT"
 SIGNATAIRE = "C-SIGNATAIRE"
 
@@ -73,7 +73,7 @@ DONNEES_PERSONNELLES: dict[str, str] = {
 CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
     (
         INTERVENANT,
-        ("intervenant",),
+        ("Intervenant.e",),
         {
             "firstname": "Jeanne",
             "lastname": "Martin",
@@ -81,7 +81,7 @@ CONTACTS: tuple[tuple[str, tuple[str, ...], dict[str, Any]], ...] = (
             **DONNEES_PERSONNELLES,
         },
     ),
-    (SIGNATAIRE, ("signataire_decideur",), {"firstname": "Paul", "lastname": "Durand"}),
+    (SIGNATAIRE, ("Signataire",), {"firstname": "Paul", "lastname": "Durand"}),
 )
 
 
@@ -643,8 +643,8 @@ def test_met16_un_intervenant_sans_nom_est_annonce_par_l_apercu(
     """
     contacts_hubspot(
         (
-            (INTERVENANT, ("intervenant",), {"firstname": "", "lastname": ""}),
-            (SIGNATAIRE, ("signataire_decideur",), {"firstname": "Paul", "lastname": "Durand"}),
+            (INTERVENANT, ("Intervenant.e",), {"firstname": "", "lastname": ""}),
+            (SIGNATAIRE, ("Signataire",), {"firstname": "Paul", "lastname": "Durand"}),
         )
     )
     type_document = make_type_document(
@@ -1343,7 +1343,7 @@ def test_gen06_un_document_intervenant_ne_regenere_que_celui_du_meme_intervenant
     contacts_hubspot(
         (
             *CONTACTS,
-            (autre, ("intervenant",), {"firstname": "Paul", "lastname": "Second"}),
+            (autre, ("Intervenant.e",), {"firstname": "Paul", "lastname": "Second"}),
         )
     )
     _fixer_retribution(client, entetes_manage, etude, 55)
@@ -1503,7 +1503,7 @@ def test_gen08_la_confirmation_n_ecrit_que_les_taux_et_ne_touche_pas_aux_autres_
     contacts_hubspot(
         (
             *CONTACTS,
-            (autre, ("intervenant",), {"firstname": "Paul", "lastname": "Second"}),
+            (autre, ("Intervenant.e",), {"firstname": "Paul", "lastname": "Second"}),
         )
     )
     _fixer_retribution(client, entetes_manage, etude, 60, contact=autre)

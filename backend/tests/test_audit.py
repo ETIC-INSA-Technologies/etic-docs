@@ -73,7 +73,7 @@ def test_nfr04_edition_du_json_produit_une_entree_exacte(
     transaction_hubspot(
         proprietes={"amount": "", "frais_de_gestion": "0", "eco_participation": "0"}
     )
-    contacts_hubspot((("C-1", ("signataire",), {}),))
+    contacts_hubspot((("C-1", ("Client.e",), {}),))
 
     reponse = client.put(
         f"/api/v1/etudes/{etude.id}/json",

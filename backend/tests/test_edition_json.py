@@ -44,7 +44,7 @@ TRANSACTION = {
     "date_de_fin": "2026-04-29",
 }
 
-CONTACTS = (("C-1", ("signataire",), {}), ("C-2", ("intervenant",), {}))
+CONTACTS = (("C-1", ("Client.e",), {}), ("C-2", ("Intervenant.e",), {}))
 
 
 def _version_lue(client: TestClient, entetes: dict[str, str], etude_id: int) -> str | None:

@@ -122,7 +122,7 @@ def test_un_episode_consigne_sans_valeurs_ne_les_invente_pas() -> None:
 
 #: Transaction sans propriété à comparer, un seul intervenant associé : seule la répartition
 #: peut échouer.
-INTERVENANT = [ContactAssocie(contact_id="C-2", libelles=("intervenant",))]
+INTERVENANT = [ContactAssocie(contact_id="C-2", libelles=("Intervenant.e",))]
 
 
 def _phase(numero: int, nb_jeh: int, *repartition: tuple[str, int]) -> dict[str, Any]:

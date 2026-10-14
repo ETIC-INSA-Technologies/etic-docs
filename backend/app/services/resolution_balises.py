@@ -534,7 +534,9 @@ def _contact(vue: _Vue, role: str) -> Any:
     """
     if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
         return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
-    role_libelle = libelle(libelles.ROLES_METIER, role)
+    # Le libellé que HubSpot affiche (« Signataire »), pas le mot de l'interface : c'est lui
+    # que l'utilisateur cherche dans la liste des associations.
+    role_libelle = roles_hubspot.libelle_hubspot(role)
     trouves = [contact for contact in vue.contexte.contacts if contact.role_metier == role]
     if not trouves:
         return _Absence(

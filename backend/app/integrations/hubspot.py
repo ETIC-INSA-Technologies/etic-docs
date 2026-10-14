@@ -14,10 +14,12 @@ entreprise. Rien d'autre. Aucune écriture : les Lots 1 et 2 ne modifient pas le
 | Payeur | « payeur » | `payeur` |
 
 Confondre les deux enverrait une convention d'étude au mauvais contact. C'est précisément
-pourquoi **ce client n'interprète pas les libellés** : il les restitue sous leur nom **canonique**
-— celui du portail d'ETIC —, et le mapping rôle métier ↔ nom interne vit en un **unique** endroit
-du code, `app/services/roles_hubspot.py` (MET-03). Ne dupliquez pas ce mapping ici : ce client
-ne connaît aucun libellé, seulement la table « canonique → portail » qu'on lui donne.
+pourquoi **ce client n'interprète pas les libellés** : il les restitue sous leur forme
+**canonique** — celle du portail d'ETIC —, et le mapping rôle métier ↔ libellé vit en un
+**unique** endroit du code, `app/services/roles_hubspot.py` (MET-03). L'API v4 sert le libellé
+**affiché** (« Intervenant.e »), jamais le nom interne : c'est lui qui est comparé. Ne dupliquez
+pas ce mapping ici : ce client ne connaît aucun libellé, seulement la table « canonique →
+portail » qu'on lui donne.
 
 **Scopes de l'app privée à cocher — lecture seule, moindre privilège (INT-02, NFR-03) :**
 

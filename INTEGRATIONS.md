@@ -225,10 +225,14 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
     (`ProprietesPortail`), le temps de la génération, puis seulement dans le document produit
     (`DATABASE.md` §10). Une propriété absente ou vide est une **donnée manquante** (GEN-04).
 
-- Les libellés d'association sont la source des rôles métier (MET-03). La base ne stocke **jamais**
-  les noms internes HubSpot (`signataire_decideur`, …) : elle stocke des clés de rôle métier
-  (`client`, `intervenant`, `signataire`, `payeur`), la traduction se fait dans le module de mapping
-  unique (`DATABASE.md` §2, `services/roles_hubspot.py`).
+- Les libellés d'association sont la source des rôles métier (MET-03). L'API v4 sert le libellé
+  **affiché** (`associationTypes[].label` : « Client.e », « Intervenant.e », « Signataire »,
+  « payeur »), jamais le nom interne (`signataire`, `signataire_decideur`…), que seuls les
+  paramètres de HubSpot montrent : c'est donc le libellé affiché, tel quel (casse et ponctuation
+  comprises), que le mapping compare (corrigé le 2026-10-14 : comparer les noms internes ne
+  reconnaissait aucun contact). La base ne stocke **jamais** de libellé : elle stocke des clés de
+  rôle métier (`client`, `intervenant`, `signataire`, `payeur`), la traduction se fait dans le
+  module de mapping unique (`DATABASE.md` §2, `services/roles_hubspot.py`).
 - **Transport** : pool HTTP partagé (`integrations/base.py::client_http_partage`), jeton d'app
   privée porté par chaque appel et jamais par le pool ; rien à fermer côté appelant. Chaque appel
   est borné par le budget de rejeu de 8 s des appels interactifs : ces lectures bloquent une
@@ -875,3 +879,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-05 | §1.2, §1.5, §6.4 : cahier §5.6 amendé — l'IA ne lit plus de noms dans le phasage ; `amount`, les frais et `nombre_de_jeh` donnent le prix du JEH qu'un phasage n'écrit pas, `date_signature` date les phases planifiées en semaines ; les intervenants sont les contacts « Intervenant.e », lus sans leurs propriétés |
 | 2026-10-06 | Décision §15.15 du cahier — balises centralisées. §1.2 : définitions des propriétés d'entreprise (`GET /crm/v3/properties/companies`) et lectures groupées `batch/read` des trois objets pour les balises, sans nouveau scope ; ligne `crm.schemas.*` : une option de liste s'imprime désormais sous son libellé, `403` → valeur interne. §1.5 : propriétés désignées par les balises, lues à la génération sous leur nom du portail, hors correspondance, jamais persistées ni journalisées. §7 : point 14 ajouté (entreprises sous `crm.objects.companies.read`, propriétés sensibles) |
 | 2026-10-14 | §1.1 : les fenêtres de la carte se referment par `closeOverlay` — `reactions.closeModal` est sans effet sur la plateforme 2026.03 ; §7 : point 15 ajouté |
+| 2026-10-14 | §1.5 : `associationTypes[].label` est le libellé **affiché** ; le mapping des rôles le compare tel quel (« Intervenant.e »), et non plus le nom interne, qui ne reconnaissait aucun contact. La correspondance HubSpot affiche ces libellés pour défauts |

@@ -341,10 +341,10 @@ def identifiants_par_role(contacts: Sequence[ContactAssocie]) -> dict[str, list[
     """Identifiants de contact des intervenants et des clients, dans l'ordre des associations.
 
     Les libellés d'association sont traduits **exclusivement** par
-    `roles_hubspot.role_metier_connu` (MET-03) : `signataire` côté HubSpot désigne le *client*,
-    et le signataire des documents porte `signataire_decideur`. Confondre les deux enverrait une
-    convention au mauvais contact — d'où l'interdiction d'interpréter un libellé ailleurs que
-    dans ce module de mapping.
+    `roles_hubspot.role_metier_connu` (MET-03) : « Client.e » désigne le *client*, et
+    « Signataire » le signataire des documents. Confondre les deux enverrait une convention au
+    mauvais contact — d'où l'interdiction d'interpréter un
+    libellé ailleurs que dans ce module de mapping.
 
     Un libellé hors périmètre ETIC Docs est **ignoré** et non une erreur (NFR-06) : HubSpot peut
     porter d'autres associations sans que la synchronisation en pâtisse. Un contact portant

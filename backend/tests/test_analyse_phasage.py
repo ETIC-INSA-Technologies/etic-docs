@@ -642,7 +642,7 @@ def test_pha05_une_repartition_citant_un_contact_desassocie_est_a_revoir(
     plus, l'analyse attend une nouvelle répartition — rien n'est attribué à sa place."""
     _amener_a_la_repartition(client, entetes_manage, etude, hubspot, ia_factice)
     _repartir(client, entetes_manage, etude)
-    autre = ("C-3", ("intervenant",), {"firstname": "Léa", "lastname": "Roux"})
+    autre = ("C-3", ("Intervenant.e",), {"firstname": "Léa", "lastname": "Roux"})
 
     hubspot(contacts=(JEANNE, autre))
     corps = client.post(f"{RACINE}/{etude.id}/reverifier", headers=entetes_manage).json()

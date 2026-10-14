@@ -518,7 +518,7 @@ def etude_avec_intervenant(
     )
     transaction_hubspot()
     contacts_hubspot(
-        ((CONTACT_JEANNE, ("intervenant",), {"firstname": "Jeanne", "lastname": "Martin"}),)
+        ((CONTACT_JEANNE, ("Intervenant.e",), {"firstname": "Jeanne", "lastname": "Martin"}),)
     )
     entreprise_hubspot()
     return etude, recapitulatif
@@ -657,7 +657,7 @@ def test_met16_un_intervenant_sans_nom_dans_hubspot_est_refuse(
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     recapitulatif = make_type_document(code="RM", famille="intervenant")
     transaction_hubspot()
-    contacts_hubspot(((CONTACT_JEANNE, ("intervenant",), {}),))
+    contacts_hubspot(((CONTACT_JEANNE, ("Intervenant.e",), {}),))
     entreprise_hubspot()
 
     reponse = _importer(
@@ -734,7 +734,7 @@ def test_nfr06_hubspot_indisponible_bloque_un_import_intervenant(
     entreprise_hubspot()
     # Associations servies (la resynchronisation pose l'intervenant dans le JSON), lecture
     # groupée des contacts en panne : c'est elle qui porte `firstname` / `lastname`.
-    contacts_hubspot(((CONTACT_JEANNE, ("intervenant",), {}),)).mock(
+    contacts_hubspot(((CONTACT_JEANNE, ("Intervenant.e",), {}),)).mock(
         return_value=httpx.Response(503)
     )
 

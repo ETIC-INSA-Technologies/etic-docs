@@ -1049,7 +1049,8 @@ changement qui en dégrade un est une régression, même s'il ferme un autre poi
 - **JSON d'étude** : schéma Pydantic versionné (payload et colonne), recalcul des champs calculés
   dans un `model_validator` que rien ne contourne, `extra="forbid"` sur les personnes.
 - **Numéro d'étude** : dérivé par une **fonction unique**, prouvé par un test AST.
-- **Mapping des rôles HubSpot** : un seul module, test AST contre tout nom interne utilisé ailleurs.
+- **Mapping des rôles HubSpot** : un seul module, sur les libellés **affichés** que l'API sert ;
+  test AST contre tout libellé comparé ailleurs et contre tout nom interne, partout.
 - **Journal d'audit** : immuable deux fois (aucune route non-`GET` + `REVOKE` PostgreSQL), secrets
   rédigés récursivement, `flush` sans `commit`, vocabulaire d'action contraint.
 - **Intégrations** : aucun client HTTP créé hors de `integrations/base.py` ; timeout non

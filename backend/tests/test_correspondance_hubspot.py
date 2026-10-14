@@ -91,9 +91,9 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
     entrees = {entree["cle"]: entree for entree in reponse.json()["entrees"]}
     assert entrees[CLE_TYPE]["valeur"] == entrees[CLE_TYPE]["defaut"] == "type_de_contrat"
     assert entrees[CLE_CE]["valeur"] == "CE"
-    # Le piège de §5.2 reste la valeur par défaut : le rôle « signataire » porte ce libellé.
-    assert entrees[CLE_SIGNATAIRE]["defaut"] == "signataire_decideur"
-    assert entrees["hubspot.association.client"]["defaut"] == "signataire"
+    # Le libellé affiché, celui que l'API sert — pas le nom interne (§5.2).
+    assert entrees[CLE_SIGNATAIRE]["defaut"] == "Signataire"
+    assert entrees["hubspot.association.client"]["defaut"] == "Client.e"
     assert {entree["categorie"] for entree in entrees.values()} == {
         "propriete_transaction",
         "propriete_contact",
@@ -246,7 +246,7 @@ def test_un_libelle_d_association_inconnu_est_refuse(
     _libelles(respx_router, "Client.e", "Intervenant.e", "Décideur", "payeur")
 
     refus = client.put(
-        CHEMIN, json={"valeurs": {CLE_SIGNATAIRE: "Signataire"}}, headers=entetes_manage
+        CHEMIN, json={"valeurs": {CLE_SIGNATAIRE: "Signataire légal"}}, headers=entetes_manage
     )
     assert refus.status_code == 422
     assert list(_erreurs_par_champ(refus)) == [f"body.valeurs.{CLE_SIGNATAIRE}"]
@@ -257,7 +257,7 @@ def test_un_libelle_d_association_inconnu_est_refuse(
     assert reponse.status_code == 200, reponse.text
     # Clé : le libellé d'ETIC que « Décideur » remplace — celui du rôle signataire.
     assert correspondance_active().libelles_association == {
-        roles_hubspot.nom_interne_par_defaut("signataire"): "Décideur"
+        roles_hubspot.libelle_par_defaut("signataire"): "Décideur"
     }
 
 
@@ -504,7 +504,7 @@ async def test_les_proprietes_de_contact_sont_rendues_sous_leur_nom_canonique(
 async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(
     respx_router: respx.MockRouter,
 ) -> None:
-    libelle_client = roles_hubspot.nom_interne_par_defaut("client")
+    libelle_client = roles_hubspot.libelle_par_defaut("client")
     respx_router.route(
         method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/D/associations/contacts"
     ).mock(
@@ -515,7 +515,7 @@ async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(
                     {
                         "toObjectId": 7,
                         "associationTypes": [
-                            {"label": "Client.e"},
+                            {"label": "Cliente"},
                             # Le libellé d'ETIC remplacé ne désigne plus le client sur ce
                             # portail : écarté, il ne retombe pas sur le défaut.
                             {"label": libelle_client},
@@ -527,7 +527,7 @@ async def test_les_libelles_d_association_sont_rendus_sous_leur_libelle_d_etic(
         )
     )
     client = HubSpotClient(
-        correspondance=CorrespondanceHubSpot(libelles_association={libelle_client: "Client.e"})
+        correspondance=CorrespondanceHubSpot(libelles_association={libelle_client: "Cliente"})
     )
 
     [contact] = await client.contacts_associes("D", proprietes=())

@@ -17,8 +17,8 @@ Deux règles gouvernent l'implémentation :
   (`DIRECTORY_API.md`, `ExtDirectoryMember`) ; une réponse qui s'en écarte est traitée comme une
   **indisponibilité** de l'annuaire (NFR-06), jamais comme un `500` ni comme un siège vacant.
 - **MET-03** — les libellés d'association HubSpot sont traduits **exclusivement** par
-  `services/roles_hubspot.py`. Le nom interne `signataire` désigne le *client* et le
-  signataire des documents porte `signataire_decideur` : aucun de ces noms n'apparaît ici.
+  `services/roles_hubspot.py` : « Client.e » désigne le *client*, « Signataire » le signataire
+  des documents. Aucun libellé n'apparaît ici, seulement des rôles métier.
 
 La synchronisation n'est pas faite ici : ce service **agrège**, il n'autorise rien. Avant une
 action — génération, phasage, rétribution —, l'appelant passe par

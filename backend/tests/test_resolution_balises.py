@@ -434,7 +434,8 @@ def test_gen04_une_propriete_hubspot_vide_est_manquante_pas_remplie_a_blanc() ->
 def test_gen04_un_role_que_personne_ne_tient_nomme_le_libelle_a_associer() -> None:
     manquante = manque("payeur.email", FORMAT_BALISE_TEXTE)
     assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
-    assert "Payeur" in manquante.message
+    # Le libellé tel que HubSpot l'affiche, que l'utilisateur retrouve dans ses associations.
+    assert "« payeur »" in manquante.message
 
 
 def test_gen04_un_role_tenu_par_plusieurs_contacts_est_refuse_jamais_arbitre() -> None:
@@ -1002,7 +1003,7 @@ def test_gen04_une_propriete_de_contact_suit_les_refus_du_role() -> None:
         portail=portail,
     )
 
-    assert "Payeur" in personne.message
+    assert "« payeur »" in personne.message
     assert "Plusieurs contacts" in plusieurs.message
 
 

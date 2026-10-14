@@ -50,7 +50,7 @@ Les pourcentages de frais par défaut de prod peuvent différer de 15 % et 3 %, 
 | Bloc `dates` : vidé entièrement si fin < signature | `date_signature`, `date_de_fin` | `coherence_json.py` : `_dates` |
 | `json_divergent` : bloc HubSpot corrigé dans l'admin ⇒ levé par une resync | montants, dates, contacts | `coherence_json.py` : `_champs_divergents` |
 | `phasage_incoherent` (seulement s'il y a des phases) : JEH des phases = `nombre_de_jeh` ; `prix_total` vs `total_signe_sans_frais` à `max(1 €, 1 € × nb JEH)` près ; intervenant de phase associé | `nombre_de_jeh`, `total_signe_sans_frais` | `coherence_json.py` : `controles_phasage_en_echec` |
-| Personnes (nom interne du libellé → rôle) : `signataire` = **client**, `signataire_decideur` = signataire, `intervenant`, `payeur` (destinataire des factures) ; tout autre libellé est ignoré | libellés d'association | `roles_hubspot.py` : `role_metier_connu` |
+| Personnes (libellé **affiché** → rôle, comparé tel quel) : « Client.e » = **client** (nom interne `signataire`), « Signataire » = signataire (`signataire_decideur`), « Intervenant.e », « payeur » (destinataire des factures) ; tout autre libellé est ignoré | libellés d'association | `roles_hubspot.py` : `role_metier_connu` |
 | Titre = nom sans le préfixe (`None` si rien ne suit) ; réécrit à la resync et à l'alignement | `dealname` | `numero_etude.py` : `IdentifiantEtude.titre` |
 
 ## 4. Conclure (format court)
@@ -65,5 +65,5 @@ Les pourcentages de frais par défaut de prod peuvent différer de 15 % et 3 %, 
 - « 0 € » = `totaux.prix_total` (somme des phases), pas `amount` : normal tant qu'aucun phasage n'est appliqué. Une CC n'a pas d'`amount`.
 - `frais_de_gestion` / `eco_participation` sont des **montants**, pas des taux. `date_de_signature_de_la_ce` est un ancien champ texte hétérogène, non lu : ne pas s'y fier.
 - La recherche par numéro rend plusieurs transactions (CC + BC) : ne pas conclure sur la première.
-- Doute non tranché : `associationTypes[].label` (API v4) pourrait être le libellé affiché (« Intervenant.e ») et non le nom interne attendu par `roles_hubspot`. Si l'audit montre `nb_contacts_associes` > 0 mais `nb_intervenants` = `nb_clients` = 0, suspecter le code (`hubspot.py` : `contacts_associes`) — hypothèse à prouver, pas un fait.
+- `associationTypes[].label` (API v4) est le libellé **affiché** (« Intervenant.e »), pas le nom interne : avant le 2026-10-14, `roles_hubspot` comparait les noms internes et ne reconnaissait aucun contact. Si l'audit montre encore `nb_contacts_associes` > 0 mais aucun rôle, comparer le libellé du portail, caractère par caractère, à la table de `roles_hubspot.py` (ou à la correspondance HubSpot réglée dans l'admin).
 - Exemples génériques uniquement (« NNNN - Nom », « NNNN - BC n ») dans tout message ou test, jamais un nom de transaction réel.

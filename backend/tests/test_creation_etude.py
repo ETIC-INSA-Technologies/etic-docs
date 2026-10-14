@@ -68,7 +68,7 @@ def test_l_etude_nait_avec_son_json_et_sa_fraicheur(
 ):
     """Décision : synchronisation immédiate — bloc Personnes et fraîcheur dès la création."""
     transaction_hubspot(transactions={"DEAL-1": ("3732 - Audit", "CE")})
-    contacts_hubspot((("C-1", ("intervenant",), {}),))
+    contacts_hubspot((("C-1", ("Intervenant.e",), {}),))
 
     etude = _creer(client, entetes_manage, "DEAL-1").json()
     json_etude = client.get(f"{RACINE}/{etude['id']}/json", headers=entetes_manage).json()

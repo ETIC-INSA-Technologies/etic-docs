@@ -280,7 +280,7 @@ def test_hub04_json_et_fraicheur_servis_a_la_carte(
     synchronisé — et les intervenants (HUB-03) — rien d'autre du payload."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
-    contacts_hubspot((("C-7", ("intervenant",), {}),))
+    contacts_hubspot((("C-7", ("Intervenant.e",), {}),))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     ecriture = client.put(
         f"/api/v1/etudes/{etude.id}/json",
@@ -402,7 +402,7 @@ def test_met16_un_rm_apparait_sous_son_intervenant(
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
-    contacts_hubspot((("C-7", ("intervenant",), {}), ("C-8", ("intervenant",), {})))
+    contacts_hubspot((("C-7", ("Intervenant.e",), {}), ("C-8", ("Intervenant.e",), {})))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     _ecrire_json(
         client,
@@ -472,7 +472,7 @@ def test_hub03_les_jeh_par_intervenant_viennent_du_phasage(
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
-    contacts_hubspot((("C-7", ("intervenant",), {}), ("C-8", ("intervenant",), {})))
+    contacts_hubspot((("C-7", ("Intervenant.e",), {}), ("C-8", ("Intervenant.e",), {})))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     _ecrire_json(
         client,
@@ -533,7 +533,7 @@ def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
     """
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
-    contacts_hubspot((("C-7", ("intervenant",), {}),))
+    contacts_hubspot((("C-7", ("Intervenant.e",), {}),))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     _ecrire_json(
         client,
@@ -589,8 +589,8 @@ def test_hub03_les_intervenants_sont_nommes_depuis_hubspot(
     transaction_hubspot(proprietes={"amount": ""})
     lecture_noms = contacts_hubspot(
         (
-            ("C-7", ("intervenant",), {"firstname": "Léa", "lastname": " Martin "}),
-            ("C-8", ("intervenant",), {"firstname": "", "lastname": None}),
+            ("C-7", ("Intervenant.e",), {"firstname": "Léa", "lastname": " Martin "}),
+            ("C-8", ("Intervenant.e",), {"firstname": "", "lastname": None}),
         )
     )
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
@@ -642,7 +642,7 @@ def test_hub03_hubspot_muet_la_carte_sert_les_intervenants_sans_nom(
     même, chaque intervenant désigné par son identifiant."""
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot(proprietes={"amount": ""})
-    lecture_noms = contacts_hubspot((("C-7", ("intervenant",), {"firstname": "Léa"}),))
+    lecture_noms = contacts_hubspot((("C-7", ("Intervenant.e",), {"firstname": "Léa"}),))
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     payload = {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}}
     _ecrire_json(client, entetes_manage, etude, payload)
