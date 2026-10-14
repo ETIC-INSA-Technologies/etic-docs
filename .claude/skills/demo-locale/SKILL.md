@@ -18,16 +18,14 @@ SQLite de démo (`backend/scripts/demo_locale.py`). Marche aussi depuis un workt
    Idempotent : relancé, il garde ce qui tourne (et la base de l'API déjà active).
 2. Vérification rapide sans navigateur :
    `curl -s http://127.0.0.1:5183/api/v1/etudes?limit=3` → 200 avec les études de démo.
-3. Captures avec le MCP Playwright. Ses outils sont **différés** : les charger d'abord en un seul
-   appel, `ToolSearch` `select:mcp__playwright__browser_navigate,mcp__playwright__browser_wait_for,mcp__playwright__browser_snapshot,mcp__playwright__browser_take_screenshot,mcp__playwright__browser_click,mcp__playwright__browser_close`
-   (appelés sans ce chargement, ils échouent). Puis naviguer sur
-   `http://127.0.0.1:5183/<page>` : `etudes`, `etudes/1`, `documents`, `incoherences`, `types-document`, `parametres`, `audit`.
-   Attendre la fin du chargement avant de capturer (`browser_wait_for` sur un texte de la page,
-   par ex. « éléments » pour une liste) : la première seconde n'affiche que des squelettes.
-   Le fichier de capture doit être sous `.playwright-mcp/` (ex.
-   `filename: ".playwright-mcp/etudes.png"`) ; le relire avec `Read` pour le voir.
-4. Fin : `mcp__playwright__browser_close`, `scripts/demo-locale.sh stop`,
-   `rm -rf .playwright-mcp/` (déjà ignoré par `.gitignore`, mais inutile à garder).
+3. Captures par le sous-agent `navigateur` (outil Agent, `subagent_type: "navigateur"` ; la
+   session n'a pas de MCP Playwright). Lui donner les URL `http://127.0.0.1:5183/<page>` —
+   `etudes`, `etudes/1`, `documents`, `incoherences`, `types-document`, `parametres`, `audit` —,
+   ce qu'il faut regarder, et le texte qui signale la fin du chargement (par ex. « éléments »
+   pour une liste : la première seconde n'affiche que des squelettes). Il rend les chemins de ses
+   captures sous `.playwright-mcp/` ; les relire avec `Read`. Plusieurs pages : un seul appel.
+4. Fin : `scripts/demo-locale.sh stop`, puis `rm -rf .playwright-mcp/` une fois les captures lues
+   (le navigateur, lui, est déjà fermé et nettoyé par l'agent).
 
 `scripts/demo-locale.sh status` donne l'état des ports et la racine qui a lancé la démo.
 Journaux, PID et base : `${TMPDIR:-/tmp}/etic-docs-demo/` (`api.log`, `proxy.log`,

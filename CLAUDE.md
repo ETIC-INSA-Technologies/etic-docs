@@ -103,6 +103,11 @@ de schéma exposé (`verifier.sh contrat` le fait).
   supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
   comme ci-dessus.
+- **Navigateur** : seulement par le sous-agent `subagent_type: "navigateur"` (portée utilisateur,
+  `~/.claude/agents/`), pas de MCP Playwright dans la session — il démarrait avec chaque session
+  (~200 Mo chacune) et a contribué à saturer WSL. L'agent démarre le sien, le ferme, nettoie ses
+  restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues.
+  À n'appeler que pour voir un écran, pas pour ce que vitest couvre.
 - **Modèle d'un sous-agent, à la mesure de sa tâche** (paramètre `model` de l'outil Agent, même
   critère que la relecture) : tâche bornée et mécanique **sans changement de contrat** — UI,
   textes, styles, documentation, tests seuls, petit diff — → `model: "sonnet"` ; route, schéma
@@ -128,7 +133,7 @@ de schéma exposé (`verifier.sh contrat` le fait).
   section.
 - **Secrets** : jamais recopiés dans une réponse, un fichier ou une consigne d'agent ; si Lino en
   colle un, le signaler pour qu'il le fasse tourner.
-- **Outils différés** (`EnterWorktree`, `ListAgents`, `SendMessage`, outils Playwright) : les
+- **Outils différés** (`EnterWorktree`, `ListAgents`, `SendMessage`) : les
   charger par `ToolSearch` avant le premier appel.
 
 ## Exploitation
@@ -137,6 +142,6 @@ Un push sur `main` est redéployé en production par Dokploy dans la minute, mig
 Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
 variables d'environnement et routage : `README.md` § « Déploiement sur le VPS ». Skills de projet :
 `/diagnostic-etude <numéro>` (anomalie sur une étude), `/deployer-carte` (upload HubSpot, depuis
-`main` seulement), `/demo-locale` (voir l'admin avec des données, captures Playwright).
+`main` seulement), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`).
 
 Répondre en français.

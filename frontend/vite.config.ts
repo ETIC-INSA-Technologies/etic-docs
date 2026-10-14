@@ -34,6 +34,9 @@ export default defineConfig({
     // seul mécanisme, `src/test/setup.ts` ne le refait pas.
     restoreMocks: true,
     unstubGlobals: true,
+    // Par défaut, un worker par thread logique moins un (15 sur le poste de Lino), chacun
+    // avec son jsdom (~145 Mo) : ce pic de 2 Go a suffi à saturer la VM WSL. Huit au plus.
+    maxWorkers: 8,
     // Deux projets pour deux environnements : jsdom ne sert qu'aux composants
     // (`.test.tsx`) ; la logique pure (`.test.ts`) tourne sous `node`, sans payer
     // l'installation d'un DOM. `extends: true` reprend le reste de cette configuration.
