@@ -22,6 +22,7 @@ import {
   NumberInput,
   Text,
   ToggleGroup,
+  useExtensionActions,
 } from '@hubspot/ui-extensions';
 
 import type { ModeFrais } from '../../api/client.ts';
@@ -30,6 +31,7 @@ import {
   type CleFrais,
   type EtatFrais,
 } from '../../hooks/useFrais.ts';
+import type { EmplacementCarte } from '../../extension.ts';
 import { formaterMontant, formaterPourcentage } from '../../format.ts';
 import { AlerteErreur } from '../erreurs.tsx';
 
@@ -127,6 +129,9 @@ export function ActionFrais({
   onRafraichirContexte: () => void;
 }) {
   const etat = useFrais(hubspotDealId);
+  // Seul `closeOverlay` referme la fenêtre : le second argument des `onClick`
+  // (`reactions.closeModal`) est sans effet sur la plateforme 2026.03.
+  const { closeOverlay } = useExtensionActions<EmplacementCarte>();
   const { frais, apercu, actionEnCours } = etat;
   const occupe = actionEnCours !== null;
 
@@ -187,10 +192,10 @@ export function ActionFrais({
               variant="primary"
               disabled={!etat.enregistrable || occupe}
               loading={actionEnCours === 'enregistrement'}
-              onClick={async (_evenement, reactions) => {
+              onClick={async () => {
                 // Ne se referme que sur un succès : un refus doit rester lisible.
                 if (await etat.enregistrer()) {
-                  reactions.closeModal(ID_FENETRE);
+                  closeOverlay(ID_FENETRE);
                 }
               }}
             >
@@ -199,8 +204,8 @@ export function ActionFrais({
             <Button
               variant="secondary"
               disabled={occupe}
-              onClick={(_evenement, reactions) => {
-                reactions.closeModal(ID_FENETRE);
+              onClick={() => {
+                closeOverlay(ID_FENETRE);
               }}
             >
               Annuler

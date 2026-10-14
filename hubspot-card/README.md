@@ -466,6 +466,12 @@ servent `frame-ancestors 'none'`.
 | `Modal` `md` | frais de gestion (`components/frais/ActionFrais.tsx`) | Deux champs : la largeur n'y ajouterait rien |
 | `openIframeModal` 720 × 640 | dépôt du phasage (`EticDocsCard.tsx`), AUTH-09 | Le PDF dépasse le plafond de 1 Mo de `hubspot.fetch()` : il se dépose sur la page `/phasage/depot` de l'admin, affichée dans la fenêtre. Le panneau du phasage est refermé avant — « reprendre de zéro » s'y déclenche — et la fermeture de la fenêtre fait relire l'état. HubSpot accole sa query string (`?userId=…&portalId=…`) au fragment du lien, `#jeton=…?userId=…` : la page coupe le fragment au premier `?` avant d'y lire le jeton |
 
+**Fermer une fenêtre depuis un de ses boutons** (« Annuler », « Enregistrer ») : `closeOverlay`,
+lu dans la fenêtre par le hook du SDK `useExtensionActions<EmplacementCarte>()`, comme dans les
+exemples officiels (`design-patterns/FormModal.tsx`, `legacy-card-converter`). Le second
+argument des `onClick` (`reactions.closeModal`), encore typé par le SDK, n'a plus d'effet sur la
+plateforme 2026.03 : les boutons restaient sans réponse.
+
 La barre latérale garde de chaque parcours ce qui se lit d'un coup d'œil ou s'enchaîne sans
 détour : son état et le bouton qui l'ouvre. Deux blocs appartiennent au parcours et non à une
 surface — le refus d'une action, l'échec d'une lecture : chacun peut naître d'un bouton de l'une

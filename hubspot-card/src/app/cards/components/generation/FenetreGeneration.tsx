@@ -19,9 +19,11 @@ import {
   ModalFooter,
   Select,
   Text,
+  useExtensionActions,
 } from '@hubspot/ui-extensions';
 
 import type { TypeGenerable } from '../../api/types.ts';
+import type { EmplacementCarte } from '../../extension.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { AlerteErreur } from '../erreurs.tsx';
 import { ConfirmationRegeneration } from './ConfirmationRegeneration.tsx';
@@ -61,6 +63,9 @@ export function FenetreGeneration({
   nomsIntervenants,
   onRafraichirContexte,
 }: ProprietesFenetreGeneration) {
+  // Seul `closeOverlay` referme la fenêtre : le second argument des `onClick`
+  // (`reactions.closeModal`) est sans effet sur la plateforme 2026.03.
+  const { closeOverlay } = useExtensionActions<EmplacementCarte>();
   const { apercu, actionEnCours } = generation;
   const occupe = actionEnCours !== null;
   const manquantes = apercu?.donnees_manquantes ?? [];
@@ -225,11 +230,11 @@ export function FenetreGeneration({
           variant="primary"
           disabled={!generation.generable}
           loading={actionEnCours === 'generation'}
-          onClick={async (_evenement, reactions) => {
+          onClick={async () => {
             // La fenêtre ne se referme que sur un succès : un refus doit rester lisible, avec
             // l'aperçu que la génération vient de rafraîchir.
             if (await generation.generer()) {
-              reactions.closeModal(idFenetre);
+              closeOverlay(idFenetre);
             }
           }}
         >
@@ -238,8 +243,8 @@ export function FenetreGeneration({
         <Button
           variant="secondary"
           disabled={occupe}
-          onClick={(_evenement, reactions) => {
-            reactions.closeModal(idFenetre);
+          onClick={() => {
+            closeOverlay(idFenetre);
           }}
         >
           Annuler
