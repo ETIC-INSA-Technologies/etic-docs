@@ -127,7 +127,9 @@ describe("arborescence de routes", () => {
     rendreA("/phasage/depot#jeton=jeton-signe");
 
     // Ni redirection vers le SSO, ni navigation : le jeton du lien suffit.
-    expect(await screen.findByText("Dépôt du phasage technique")).toBeDefined();
+    expect(
+      await screen.findByRole("button", { name: "Déposer et lancer l'analyse" }),
+    ).toBeDefined();
     expect(screen.queryByTestId("bouton-sso")).toBeNull();
     expect(screen.queryByRole("navigation")).toBeNull();
     // La session n'est même pas constatée : cette page n'en a pas.

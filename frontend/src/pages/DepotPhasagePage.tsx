@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError, CODE_RESEAU } from "../api/client";
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../api/phasage";
 import { Button } from "../components/Button";
-import { Card, CardBody, CardHeader } from "../components/Card";
 import { ChampFichier } from "../components/ChampFichier";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useDeposerAvecJeton } from "../hooks/usePhasage";
@@ -23,8 +22,9 @@ import { useDeposerAvecJeton } from "../hooks/usePhasage";
  * qu'elle vient d'ouvrir, et le titulaire du lien n'est pas forcément un
  * administrateur.
  *
- * La carte l'ouvre dans une FENÊTRE HubSpot (`openIframeModal`) : pas de
- * bandeau ni de pleine hauteur, la fenêtre porte déjà le titre. C'est la seule
+ * La carte l'ouvre dans une FENÊTRE HubSpot (`openIframeModal`), et la page
+ * doit s'y fondre : ni bandeau, ni carte encadrée, ni titre (la fenêtre porte
+ * le sien), fond blanc et échelle agrandie (`RacineDepot`). C'est la seule
  * page que nginx laisse afficher en iframe, et sous `app.hubspot.com` seulement
  * (`frontend/nginx.conf`). Fermer la fenêtre rend la main à la carte, qui relit
  * l'état de l'analyse.
@@ -52,7 +52,7 @@ export function DepotPhasagePage() {
   }, [hash, pathname, search, navigate]);
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-6">
+    <main className="p-1">
       {jeton === "" ? <LienIncomplet /> : <Formulaire jeton={jeton} />}
     </main>
   );
@@ -67,19 +67,17 @@ function jetonDuFragment(hash: string): string {
  *  présenter au serveur, et un appel à vide n'apprendrait rien à personne. */
 function LienIncomplet() {
   return (
-    <Card>
-      <CardHeader titre="Lien de dépôt incomplet" />
-      <CardBody>
-        <p className="max-w-prose text-sm text-ink">
-          Cette page s'ouvre depuis la carte ETIC Docs d'une transaction HubSpot, par un lien
-          qui lui est propre. L'adresse utilisée ne porte pas ce lien : elle a sans doute été
-          recopiée partiellement, ou enregistrée en favori.
-        </p>
-        <p className="mt-2 max-w-prose text-sm text-muted">
-          Retournez sur la transaction dans HubSpot et rouvrez le dépôt depuis la carte.
-        </p>
-      </CardBody>
-    </Card>
+    <section>
+      <Titre>Lien de dépôt incomplet</Titre>
+      <p className="max-w-prose text-sm text-ink">
+        Cette page s'ouvre depuis la carte ETIC Docs d'une transaction HubSpot, par un lien
+        qui lui est propre. L'adresse utilisée ne porte pas ce lien : elle a sans doute été
+        recopiée partiellement, ou enregistrée en favori.
+      </p>
+      <p className="mt-2 max-w-prose text-sm text-muted">
+        Retournez sur la transaction dans HubSpot et rouvrez le dépôt depuis la carte.
+      </p>
+    </section>
   );
 }
 
@@ -100,42 +98,41 @@ function Formulaire({ jeton }: { jeton: string }) {
   }
 
   return (
-    <Card>
-      <CardHeader
-        titre="Dépôt du phasage technique"
-        description="Le document est rangé dans le dossier de l'étude et analysé pour en extraire les phases, les livrables et la répartition des JEH."
+    // Sans titre : celui de la fenêtre HubSpot, « Déposer le phasage technique », suffit.
+    <section className="space-y-4">
+      <p className="max-w-prose text-sm text-ink">
+        Le document est rangé dans le dossier de l'étude et analysé pour en extraire les phases,
+        les livrables et la répartition des JEH.
+      </p>
+      <ChampFichier
+        libelle="Phasage technique"
+        indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
+        accept={ACCEPT_PHASAGE}
+        desactive={depot.isPending}
+        onChoisir={pdf.choisir}
       />
-      <CardBody className="space-y-4">
-        <ChampFichier
-          libelle="Phasage technique"
-          indice={`Un fichier PDF, de ${TAILLE_MAX_PHASAGE_LIBELLE} au plus.`}
-          accept={ACCEPT_PHASAGE}
-          desactive={depot.isPending}
-          onChoisir={pdf.choisir}
-        />
 
-        {/* Le lien à usage unique est la seule chose que l'utilisateur risque de
-            perdre : le dire AVANT le dépôt vaut mieux que de l'expliquer après. */}
-        <p className="max-w-prose text-xs text-muted">
-          Ce lien ne sert qu'une fois et n'est valable que peu de temps. Une fois le dépôt
-          envoyé, il ne pourra plus servir — même si le fichier est refusé.
-        </p>
+      {/* Le lien à usage unique est la seule chose que l'utilisateur risque de
+          perdre : le dire AVANT le dépôt vaut mieux que de l'expliquer après. */}
+      <p className="max-w-prose text-xs text-muted">
+        Ce lien ne sert qu'une fois et n'est valable que peu de temps. Une fois le dépôt
+        envoyé, il ne pourra plus servir — même si le fichier est refusé.
+      </p>
 
-        {pdf.refus && <RefusLocal message={pdf.refus} />}
-        {depot.error && <RefusServeur erreur={depot.error} />}
+      {pdf.refus && <RefusLocal message={pdf.refus} />}
+      {depot.error && <RefusServeur erreur={depot.error} />}
 
-        <div>
-          <Button
-            variante="primaire"
-            disabled={pdf.fichier === null}
-            occupe={depot.isPending}
-            onClick={() => void envoyer()}
-          >
-            Déposer et lancer l'analyse
-          </Button>
-        </div>
-      </CardBody>
-    </Card>
+      <div>
+        <Button
+          variante="primaire"
+          disabled={pdf.fichier === null}
+          occupe={depot.isPending}
+          onClick={() => void envoyer()}
+        >
+          Déposer et lancer l'analyse
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -274,20 +271,23 @@ function RefusServeur({ erreur }: { erreur: unknown }) {
  */
 function Depose({ nomFichier, etat }: { nomFichier: string; etat: string }) {
   return (
-    <Card>
-      <CardHeader titre="Phasage déposé, analyse lancée" />
-      <CardBody>
-        <div role="status">
-          <p className="max-w-prose text-sm text-ink">
-            <span className="font-medium">{nomFichier}</span> a été déposé dans le dossier de
-            l'étude. L'analyse a commencé : {etat.toLocaleLowerCase("fr-FR")}.
-          </p>
-          <p className="mt-2 max-w-prose text-sm text-ink">
-            Elle aboutit en général en moins de deux minutes. Fermez cette fenêtre : la carte
-            ETIC Docs de la transaction en affiche le suivi, puis l'aperçu à confirmer.
-          </p>
-        </div>
-      </CardBody>
-    </Card>
+    <section>
+      <Titre>Phasage déposé, analyse lancée</Titre>
+      <div role="status">
+        <p className="max-w-prose text-sm text-ink">
+          <span className="font-medium">{nomFichier}</span> a été déposé dans le dossier de
+          l'étude. L'analyse a commencé : {etat.toLocaleLowerCase("fr-FR")}.
+        </p>
+        <p className="mt-2 max-w-prose text-sm text-ink">
+          Elle aboutit en général en moins de deux minutes. Fermez cette fenêtre : la carte
+          ETIC Docs de la transaction en affiche le suivi, puis l'aperçu à confirmer.
+        </p>
+      </div>
+    </section>
   );
+}
+
+/** Titre d'un état qui remplace le formulaire, sous le titre fixe de la fenêtre HubSpot. */
+function Titre({ children }: { children: string }) {
+  return <h2 className="mb-2 text-base font-semibold text-ink">{children}</h2>;
 }

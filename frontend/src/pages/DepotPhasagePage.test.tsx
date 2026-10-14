@@ -53,7 +53,7 @@ describe("page de dépôt du phasage", () => {
     const { appels } = simulerDepot(() => reponseJson(ANALYSE));
     rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    await screen.findByText("Dépôt du phasage technique");
+    await screen.findByRole("button", { name: "Déposer et lancer l'analyse" });
 
     expect(appels.some((appel) => appel.url.includes("/auth/me"))).toBe(false);
     expect(document.querySelectorAll("a")).toHaveLength(0);
@@ -181,7 +181,7 @@ describe("page de dépôt du phasage", () => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
     const { router } = rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
 
-    await screen.findByText("Dépôt du phasage technique");
+    await screen.findByRole("button", { name: "Déposer et lancer l'analyse" });
     await waitFor(() => {
       expect(router.state.location.hash).toBe("");
     });
