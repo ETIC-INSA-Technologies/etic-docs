@@ -25,7 +25,9 @@ portail » qu'on lui donne.
 
 - `crm.objects.deals.read` — lecture de la transaction et de ses associations sortantes ;
 - `crm.objects.contacts.read` — lecture des contacts associés (batch read) ;
-- `crm.objects.companies.read` — lecture de l'entreprise associée.
+- `crm.objects.companies.read` — lecture de l'entreprise associée ;
+- `crm.objects.owners.read` — demandé d'avance pour les contacts ETIC (GEN-19, à livrer) :
+  propriétaire désigné sur la transaction → utilisateur HubSpot. Aucun appel ne l'exerce encore.
 
 Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
 libellés d'association sont servis en ligne par l'API v4, et la lecture des définitions de

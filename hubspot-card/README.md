@@ -532,9 +532,14 @@ Déclarés dans `src/app/app-hsmeta.json`, **tous en lecture seule** :
 | `crm.objects.deals.read` | Lecture de la **transaction** : `dealname` (dont dérive le numéro d'étude, MET-13) et propriétés reprises dans le JSON d'étude (INT-01). |
 | `crm.objects.contacts.read` | Lecture des **contacts** associés : intervenants et clients du bloc Personnes (HUB-03, MET-11) et destinataires par rôle (§5.2). |
 | `crm.objects.companies.read` | Lecture de l'**entreprise** associée, requise par le contexte d'étude agrégé (GEN-01). |
+| `crm.objects.owners.read` | Demandé d'avance pour les **contacts ETIC** (GEN-19, à livrer) : conversion du propriétaire HubSpot désigné sur la transaction (chef de projet, responsable suivi d'étude) en utilisateur, retrouvé ensuite dans l'annuaire ETIC Members. Aucun code ne l'exerce avant GEN-19 (`INTEGRATIONS.md` §1.2). |
 
 **Aucun scope d'écriture** n'est demandé : ETIC Docs ne modifie rien dans HubSpot aux Lots 1 et 2.
-**Aucun scope non utilisé** n'est déclaré — c'est le critère d'acceptation d'INT-02. Les scopes
+**Aucun scope non utilisé** n'est déclaré — c'est le critère d'acceptation d'INT-02 —, sauf
+`crm.objects.owners.read`, demandé d'avance pour GEN-19 (décision du 2026-10-19). Après le
+déploiement qui l'ajoute, vérifier dans le portail (Applications connectées) si l'installation
+attend l'approbation d'un super-administrateur pour ce nouveau scope (`INTEGRATIONS.md` §7,
+point 16). Les scopes
 devis et lignes de produit (`quotes`, `line_items`) ne seront demandés qu'au Lot 3, s'il les
 utilise (§7.4).
 
@@ -542,7 +547,7 @@ Deux points à valider à la première installation :
 
 - **Associations et libellés d'association (§5.2)** : la documentation des scopes HubSpot
   consultée **ne liste aucun scope `crm.associations.read` dédié** ; l'accès aux associations
-  passe par les scopes de lecture des objets concernés. Les trois scopes ci-dessus devraient
+  passe par les scopes de lecture des objets concernés. Les trois scopes d'objets ci-dessus devraient
   donc suffire à lire les associations transaction ↔ contacts et leurs libellés.
   **À confirmer** au premier appel réel du backend : si l'API renvoie `MISSING_SCOPES`, ajouter
   le scope indiqué par l'erreur **et mettre à jour `INTEGRATIONS.md` dans le même commit**.

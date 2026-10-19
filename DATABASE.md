@@ -547,6 +547,8 @@ brouillon ──► envoye ──► signe
 
 **Aucun type de document n'est créé d'office** (décision du 2026-10-05, cahier §15.13) : le référentiel est entièrement administré (ADM-03), et aucun code n'attend l'existence d'un type particulier — le type de contrat d'une étude (CE, CC, BC, `etudes.type_contrat`) n'est pas un type de document. Une base neuve démarre avec un référentiel vide ; une base où `0002` et `0011` ont semé leurs types, avant leur réécriture, les garde, archivables et supprimables comme les autres.
 
+> **À livrer** (cahier MET-04 amendée, §15.19, décision du 2026-10-19) : les quinze **types de référence** seront semés par `seeds/seed.py`, et une migration remettra la production à zéro, sauf `parametres`. Cette section, §4.3 et §8 se mettront à jour avec ce code.
+
 **Aucune balise non plus** (décision du 2026-10-06, cahier §15.15) : chaque Junior-Entreprise paramètre les siennes, contre son propre portail HubSpot ; `0024` recrée la table `balises` vide.
 
 Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne pose que les **paramètres** dont le code porte le repli (§4.8).
