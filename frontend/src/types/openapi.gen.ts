@@ -263,8 +263,8 @@ export interface paths {
          * Modifie une balise
          * @description Remplace la définition d'une balise, journalisée (`balise.modification`) ; les types
          *     qui l'emploient suivent. Mêmes refus qu'à la création, plus `409`
-         *     (`balise_employee_hors_famille`) si elle passe à l'intervenant alors qu'un type hors de la
-         *     famille `intervenant` l'emploie, `409` (`balise_employee_hors_avenant`) si elle passe au
+         *     (`balise_employee_hors_famille`) si elle passe à l'intervenant alors qu'un type qui n'a pas
+         *     l'intervenant pour cible l'emploie, `409` (`balise_employee_hors_avenant`) si elle passe au
          *     document d'origine d'un avenant (`avenant.*`) alors qu'un type qui n'en est pas un l'emploie.
          */
         put: operations["modifier_balise_api_v1_balises__balise_id__put"];
@@ -458,8 +458,8 @@ export interface paths {
          * Génère un document d'étude ou d'intervenant (HUB-08, HUB-09)
          * @description Copie le template, remplace ses balises, référence le document en `brouillon` (GEN-03).
          *
-         *     `hubspot_contact_id` désigne l'intervenant pour un document de la famille `intervenant`
-         *     (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
+         *     `hubspot_contact_id` désigne l'intervenant pour un document dont le type a l'intervenant
+         *     pour cible (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
          *
          *     « + → Faire un avenant » (§15.14) : `document_parent_id` désigne le document signé de cette
          *     étude que l'avenant complète, `type_document_id` l'un de ses `types_avenant_possibles`. Un
@@ -784,8 +784,8 @@ export interface paths {
          * @description Les quatre filtres sont **combinables** (critère d'acceptation ADM-01).
          *
          *     `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
-         *     (MET-16) : seuls les documents de la famille `intervenant` en portent un, les autres sont
-         *     donc écartés dès que ce filtre est posé.
+         *     (MET-16) : seuls les documents d'un type qui a l'intervenant pour cible en portent un, les
+         *     autres sont donc écartés dès que ce filtre est posé.
          */
         get: operations["lister_documents_api_v1_documents_get"];
         put?: never;
@@ -1473,7 +1473,8 @@ export interface paths {
         put?: never;
         /**
          * Crée un type de document
-         * @description Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
+         * @description Crée un type libre (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409 ;
+         *     code d'une nature, réservé à son type de référence : `409 code_reserve`.
          *
          *     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
          *     Drive indisponible → 502. Des `types_parents_ids` en font un avenant de ces types, dans la
@@ -1528,10 +1529,10 @@ export interface paths {
         /**
          * Supprime un type de document
          * @description Supprime le type, journalisé (`type.suppression`) ; ses balises restent au référentiel.
-         *     Un type qu'un document utilise encore : `409` (`details.raison = "type_utilise"`), à
-         *     archiver plutôt ; un de ses avenants, sans autre type d'origine, qui cesserait d'en être un
-         *     avec des balises d'avenant : `409 balises_hors_avenant` (`details.avenants`). Le template
-         *     reste sur le Drive.
+         *     Un type de référence : `409 type_reference`, à archiver plutôt. Un type qu'un document
+         *     utilise encore : `409` (`details.raison = "type_utilise"`), à archiver aussi ; un de ses
+         *     avenants, sans autre type d'origine, qui cesserait d'en être un avec des balises d'avenant :
+         *     `409 balises_hors_avenant` (`details.avenants`). Les templates restent sur le Drive.
          */
         delete: operations["supprimer_type_api_v1_types_document__type_document_id__delete"];
         options?: never;
@@ -1539,7 +1540,9 @@ export interface paths {
         /**
          * Modifie un type de document
          * @description Modification partielle (MET-05), archivage compris (`archive=true`). Un nouveau template
-         *     est vérifié comme à la création.
+         *     est vérifié comme à la création, celui du type comme un template par type de contrat
+         *     (`templates_contrat`, MET-04 amendée). La famille d'un type de référence ne change pas :
+         *     `409 famille_type_reference`.
          */
         patch: operations["modifier_type_api_v1_types_document__type_document_id__patch"];
         trace?: never;
@@ -1588,7 +1591,7 @@ export interface paths {
          * Choisit les balises qu'un type emploie
          * @description Remplacement intégral de la sélection, journalisé (`type.modification`,
          *     `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
-         *     d'intervenant sur un type hors de la famille `intervenant`, ou balise d'avenant
+         *     d'intervenant sur un type qui n'a pas l'intervenant pour cible, ou balise d'avenant
          *     (`avenant.*`) sur un type qui n'est pas un avenant.
          */
         put: operations["remplacer_balises_api_v1_types_document__type_document_id__balises_put"];
@@ -1609,7 +1612,8 @@ export interface paths {
         /**
          * Balises écrites dans le template du type
          * @description Clés `{{…}}` du texte du template, chacune avec la balise du référentiel qui la porte :
-         *     ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore.
+         *     ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore. Les balises d'un
+         *     type valent pour tous ses templates : l'écran lit chacun, par `type_contrat`.
          *
          *     Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
          *     (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
@@ -1791,7 +1795,7 @@ export interface components {
         ApercuGenerationCarteIn: {
             /**
              * Document Parent Id
-             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
             /** Hubspot Contact Id */
@@ -1862,8 +1866,8 @@ export interface components {
          *     Trois cas, exclusifs : le type **reçoit des avenants** (`accepte_avenants`, et
          *     `types_avenant_ids` dit lesquels le complètent) ; il **est un avenant**
          *     (`types_parents_ids` non vide : les types qu'il complète, qui tous reçoivent des avenants) ;
-         *     ou ni l'un ni l'autre. Un avenant de la famille `intervenant` complète un document de la même
-         *     famille, et seulement lui.
+         *     ou ni l'un ni l'autre. Un avenant qui a l'intervenant pour cible complète un type de même
+         *     cible, et seulement lui.
          */
         AvenantsTypeIn: {
             /**
@@ -2022,7 +2026,7 @@ export interface components {
         Body_importer_document_api_v1_documents_post: {
             /**
              * Document Parent Id
-             * @description Document signé de la même étude que cet avenant complète. Obligatoire pour un type d'avenant (AV, ARM…), refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document.
+             * @description Document signé de la même étude que cet avenant complète. Obligatoire pour un type d'avenant (AVCE, ARM…), refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document.
              */
             document_parent_id?: number | null;
             /** Etude Id */
@@ -2034,7 +2038,7 @@ export interface components {
             fichier: string;
             /**
              * Hubspot Contact Id
-             * @description Intervenant désigné par le document, par son identifiant de contact HubSpot. Obligatoire pour un type de la famille « intervenant » (RM, ARM), refusé pour les autres.
+             * @description Intervenant désigné par le document, par son identifiant de contact HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, ARM, RMR), refusé pour les autres.
              */
             hubspot_contact_id?: string | null;
             /**
@@ -3022,7 +3026,7 @@ export interface components {
             confirmation: boolean;
             /**
              * Document Parent Id
-             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
             /** Hubspot Contact Id */
@@ -3047,7 +3051,7 @@ export interface components {
             confirmation: boolean;
             /**
              * Document Parent Id
-             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
             /** Etude Id */
@@ -3064,7 +3068,7 @@ export interface components {
         GenerationIn: {
             /**
              * Document Parent Id
-             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant de la famille « intervenant » reprend l'intervenant de ce document : `hubspot_contact_id` peut alors être omis.
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
              */
             document_parent_id?: number | null;
             /** Etude Id */
@@ -4121,7 +4125,8 @@ export interface components {
         };
         /**
          * TypeDocumentCreationIn
-         * @description Création d'un type de document (ADM-03).
+         * @description Création d'un **type libre** (ADM-03) : le code d'une nature est réservé à son type de
+         *     référence, semé au démarrage (`409 code_reserve`, MET-04 amendée).
          */
         TypeDocumentCreationIn: {
             /**
@@ -4161,8 +4166,10 @@ export interface components {
          *     type parmi les avenants se règle à part (`AvenantsTypeIn`), avec ses liens.
          *
          *     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
-         *     le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
-         *     colonne ne l'accepte pas.
+         *     le template), et chaque entrée de `templates_contrat` (retirer ce template). `null` sur un
+         *     autre champ est refusé en `422` : il ne veut rien dire, et la colonne ne l'accepte pas.
+         *
+         *     La famille d'un type de référence ne se modifie pas (`409 famille_type_reference`).
          */
         TypeDocumentMajIn: {
             /** Archive */
@@ -4178,13 +4185,22 @@ export interface components {
              * @description Identifiant Drive d'un template, choisi dans la liste servie par « GET /types-document/templates » — un Google Docs ou un Google Slides du dossier « Templates » du Drive partagé « ETIC Docs ». Vérifié à l'écriture (422 s'il est introuvable, à la corbeille, rangé ailleurs ou d'un format non remplissable). Nul pour n'associer aucun template : le type existe alors, mais rien ne s'en génère. La chaîne **vide** est refusée — elle contournerait la vérification Drive et laisserait un type que l'écran dit doté d'un template et que la génération refuse.
              */
             template_drive_file_id?: string | null;
+            /**
+             * Templates Contrat
+             * @description Templates propres à un type de contrat d'étude, à modifier : pour chaque type de contrat cité, l'identifiant Drive du template à retenir pour une étude de ce type de contrat — vérifié comme `template_drive_file_id` —, ou `null` pour le retirer. Un type de contrat absent garde son template.
+             */
+            templates_contrat?: {
+                [key: string]: string | null;
+            } | null;
         };
         /**
          * TypeDocumentOut
          * @description Type de document du référentiel configurable (MET-04, MET-05).
          *
          *     Ses balises y sont désignées par leurs identifiants (`balises_ids`) : leur définition se lit
-         *     dans le référentiel des balises (`GET /balises`), une fois pour tous les types.
+         *     dans le référentiel des balises (`GET /balises`), une fois pour tous les types. Un champ à
+         *     valeur par défaut est toujours servi (`SORTIE_COMPLETE`) : l'écran n'a pas d'absence à
+         *     distinguer de `null`.
          */
         TypeDocumentOut: {
             /** Accepte Avenants */
@@ -4193,8 +4209,21 @@ export interface components {
             archive: boolean;
             /** Balises Ids */
             balises_ids: number[];
+            /**
+             * Cible
+             * @enum {string}
+             */
+            cible: "etude" | "intervenant" | "livrable";
             /** Code */
             code: string;
+            /**
+             * Contrats Generables
+             * @description Types de contrat d'étude pour lesquels la génération accepte ce type : ceux dont un
+             *     template s'applique — le sien pour ce contrat, ou celui du type
+             *     (`types_document.est_proposable`). Ce que l'écran de génération filtre, sans recopier
+             *     la règle du template retenu.
+             */
+            readonly contrats_generables: ("CE" | "CC" | "BC")[];
             /**
              * Created At
              * Format: date-time
@@ -4212,14 +4241,19 @@ export interface components {
             readonly famille_libelle: string;
             /**
              * Generable
-             * @description La génération accepte ce type : non archivé, générable (pas une facture) et doté d'un
-             *     template (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle.
+             * @description La génération accepte ce type pour au moins une étude : non archivé, générable (pas
+             *     une facture) et doté d'un template, le sien ou un par contrat
+             *     (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle.
              */
             readonly generable: boolean;
             /** Id */
             id: number;
             /** Libelle */
             libelle: string;
+            /** Nature */
+            nature: string | null;
+            /** Reference */
+            reference: boolean;
             /**
              * Role Destinataire
              * @enum {string}
@@ -4231,7 +4265,11 @@ export interface components {
              */
             readonly role_destinataire_libelle: string;
             /** Template Drive File Id */
-            template_drive_file_id?: string | null;
+            template_drive_file_id: string | null;
+            /** Templates Contrat */
+            templates_contrat: {
+                [key: string]: string;
+            };
             /** Types Avenant Ids */
             types_avenant_ids: number[];
             /** Types Parents Ids */
@@ -4251,6 +4289,11 @@ export interface components {
          *     liste des types proposables.
          */
         TypeGenerableOut: {
+            /**
+             * Cible
+             * @enum {string}
+             */
+            cible: "etude" | "intervenant" | "livrable";
             /** Code */
             code: string;
             /**
@@ -10655,7 +10698,10 @@ export interface operations {
     };
     lire_balises_template_api_v1_types_document__type_document_id__balises_template_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Lire le template retenu pour une étude de ce type de contrat : le sien s'il en a un, sinon celui du type. Absent : le template du type. */
+                type_contrat?: ("CE" | "CC" | "BC") | null;
+            };
             header?: never;
             path: {
                 /** @description Identifiant du type de document. */

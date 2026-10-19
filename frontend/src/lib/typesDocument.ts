@@ -1,23 +1,28 @@
 /**
- * Ce que la famille d'un type de document décide (§5.3, MET-16, GEN-03).
+ * Ce que la cible et la famille d'un type de document décident (§5.3, MET-04, MET-16, GEN-03).
  *
- * Deux règles seulement, mais elles valent pour l'import (ADM-02), la génération (ADM-06)
+ * Quelques règles seulement, mais elles valent pour l'import (ADM-02), la génération (ADM-06)
  * et la configuration du référentiel (ADM-03) — d'où ce module partagé plutôt qu'une
  * constante recopiée dans chaque écran : une divergence enverrait un document dans le
  * mauvais dossier, ou proposerait de générer un type sans template.
  */
+import type { ActionMenu } from "../components/MenuActions";
 import { grouperPar, type Groupe } from "./grouper";
-import type { FamilleDocument, TemplateDrive, TypeDocument } from "../types/api";
+import { TYPES_CONTRAT } from "./libelles";
+import type { FamilleDocument, TemplateDrive, TypeContrat, TypeDocument } from "../types/api";
 
-/** Famille dont les types (RM, ARM) désignent un intervenant de l'étude — et eux seuls.
- *  La famille est lue sur le type, jamais devinée de son code : l'administrateur peut
- *  rattacher un type à une autre famille (ADM-03). */
+/** Ce qu'un document désigne en plus de son étude : rien, un intervenant ou un livrable. */
+export type CibleDocument = TypeDocument["cible"];
+
+/** Famille dont un type LIBRE désigne un intervenant — celle d'un type de référence est fixée
+ *  par sa nature (RM, ARM, RMR), et le serveur sert la cible qui en découle. */
 export const FAMILLE_INTERVENANT: FamilleDocument = "intervenant";
 
 /** Vrai si ce type désigne un intervenant : le seul cas où `hubspot_contact_id` est
- *  attendu, et refusé partout ailleurs (MET-16). */
-export function estTypeIntervenant(type: TypeDocument | null | undefined): boolean {
-  return type?.famille === FAMILLE_INTERVENANT;
+ *  attendu, et refusé partout ailleurs (MET-16). La cible est lue sur le type, telle que le
+ *  serveur la sert — jamais devinée de son code ni de sa famille. */
+export function estTypeIntervenant(type: { cible?: CibleDocument } | null | undefined): boolean {
+  return type?.cible === "intervenant";
 }
 
 /** Vrai si ce type complète d'autres types : un avenant, qui se rattache toujours à un
@@ -30,13 +35,58 @@ export function estTypeAvenant(type: TypeDocument | null | undefined): boolean {
  * Types que la génération peut produire depuis le choix général : ceux que le serveur dit
  * **générables** (non archivés, dotés d'un template, pas des factures — GEN-03), et qui ne
  * sont **pas des avenants** : un avenant ne se génère que depuis son document d'origine
- * (« + » sur le document).
+ * (« + » sur le document). Pour une étude d'un type de contrat donné, seulement ceux que le
+ * serveur dit générables pour ce contrat (`contrats_generables`) : un template s'y applique.
  */
-export function typesGenerables(types: readonly TypeDocument[] | undefined): TypeDocument[] {
-  return (types ?? []).filter((type) => type.generable && !estTypeAvenant(type));
+export function typesGenerables(
+  types: readonly TypeDocument[] | undefined,
+  typeContrat?: TypeContrat,
+): TypeDocument[] {
+  return (types ?? []).filter(
+    (type) =>
+      type.generable &&
+      !estTypeAvenant(type) &&
+      (typeContrat === undefined || type.contrats_generables.includes(typeContrat)),
+  );
 }
 
 /* -- Template Drive d'un type (ADM-03, §8.3) ------------------------------ */
+
+/** Le type a-t-il un template à lui (en plus de ceux qu'il peut avoir par contrat) ? Une chaîne
+ *  blanche n'en est pas un — la règle du serveur (`types_document.template_pour`). */
+export function aUnTemplate(type: TypeDocument): boolean {
+  return (type.template_drive_file_id ?? "").trim() !== "";
+}
+
+/** Un fichier template d'un type, à confronter une fois à ses balises. */
+export interface TemplateAComparer {
+  fichier: string;
+  /** Le template du type lui-même — retenu par défaut pour toute étude. */
+  duType: boolean;
+  /** Types de contrat pour lesquels ce fichier est choisi comme template propre. */
+  contrats: TypeContrat[];
+}
+
+/**
+ * Templates d'un type, **un par fichier Drive** : un même fichier choisi pour deux contrats, ou
+ * le template du type repris pour un contrat, ne se lit qu'une fois (chaque lecture coûte un
+ * aller-retour Drive et Docs). Le template du type d'abord, puis les contrats dans leur ordre.
+ */
+export function templatesAComparer(type: TypeDocument): TemplateAComparer[] {
+  const parFichier = new Map<string, TemplateAComparer>();
+  if (aUnTemplate(type)) {
+    const fichier = type.template_drive_file_id as string;
+    parFichier.set(fichier, { fichier, duType: true, contrats: [] });
+  }
+  for (const contrat of TYPES_CONTRAT) {
+    const fichier = type.templates_contrat[contrat];
+    if (!fichier) continue;
+    const deja = parFichier.get(fichier);
+    if (deja) deja.contrats.push(contrat);
+    else parFichier.set(fichier, { fichier, duType: false, contrats: [contrat] });
+  }
+  return [...parFichier.values()];
+}
 
 /**
  * Le template associé à un type, retrouvé dans la liste servie par le Drive.
@@ -50,21 +100,30 @@ export function templateAssocie(
   type: TypeDocument,
   templates: readonly TemplateDrive[] | undefined,
 ): TemplateDrive | undefined {
-  if (type.template_drive_file_id === null) return undefined;
+  if (!aUnTemplate(type)) return undefined;
   return (templates ?? []).find((t) => t.drive_file_id === type.template_drive_file_id);
 }
 
 /**
- * État du template d'un type, tel que la liste et la page du type le montrent :
+ * État du template d'un type, tel que la liste et la page du type le montrent — un résumé de
+ * l'état de **chacun** de ses templates (le sien, ceux de ses contrats) :
  *
  *   • `non_generable` : une facture, qui ne se génère pas et n'a jamais de template ;
  *   • `aucun` : rien n'est associé ;
- *   • `valide` : associé et toujours dans le dossier Templates du Drive ;
- *   • `introuvable` : associé, mais le Drive ne le propose plus (déplacé, à la corbeille) ;
  *   • `inconnu` : associé, et la liste du Drive n'est pas là (chargement, Google muet) — on
- *     ne sait pas s'il existe encore, et l'écran ne l'invente pas.
+ *     ne sait pas s'ils existent encore, et l'écran ne l'invente pas ;
+ *   • `introuvable` : l'un d'eux, au moins, n'est plus proposé par le Drive (déplacé, à la
+ *     corbeille) ;
+ *   • `valide` : le template du type, et ceux de ses contrats, sont dans le dossier Templates ;
+ *   • `par_contrat` : pas de template du type, mais des templates par contrat, tous valides.
  */
-export type EtatTemplate = "non_generable" | "aucun" | "valide" | "introuvable" | "inconnu";
+export type EtatTemplate =
+  | "non_generable"
+  | "aucun"
+  | "par_contrat"
+  | "valide"
+  | "introuvable"
+  | "inconnu";
 
 /**
  * Les types de cette famille se génèrent-ils ? Non pour les factures (trésorerie), qui
@@ -80,9 +139,39 @@ export function etatTemplate(
   templates: readonly TemplateDrive[] | undefined,
 ): EtatTemplate {
   if (!familleGenerable(type.famille)) return "non_generable";
-  if (type.template_drive_file_id === null) return "aucun";
+  const propre = aUnTemplate(type) ? type.template_drive_file_id : null;
+  const fichiers = [propre, ...Object.values(type.templates_contrat)].filter(
+    (fichier): fichier is string => Boolean(fichier),
+  );
+  if (fichiers.length === 0) return "aucun";
   if (templates === undefined) return "inconnu";
-  return templateAssocie(type, templates) ? "valide" : "introuvable";
+  const proposes = new Set(templates.map((template) => template.drive_file_id));
+  if (fichiers.some((fichier) => !proposes.has(fichier))) return "introuvable";
+  return propre !== null ? "valide" : "par_contrat";
+}
+
+/* -- Actions sur un type -------------------------------------------------- */
+
+/**
+ * Archiver (ou désarchiver) et supprimer un type, telles que la liste et la page du type les
+ * proposent dans leur menu. Un type de référence s'archive, mais ne se supprime pas.
+ */
+export function actionsType(
+  type: TypeDocument,
+  {
+    archivageEnCours,
+    basculerArchive,
+    supprimer,
+  }: { archivageEnCours: boolean; basculerArchive: () => void; supprimer: () => void },
+): ActionMenu[] {
+  return [
+    {
+      libelle: type.archive ? "Désarchiver" : "Archiver",
+      disabled: archivageEnCours,
+      onChoisir: basculerArchive,
+    },
+    ...(type.reference ? [] : [{ libelle: "Supprimer", danger: true, onChoisir: supprimer }]),
+  ];
 }
 
 /* -- Place d'un type parmi les avenants ----------------------------------- */
@@ -95,15 +184,23 @@ export function roleAvenants(type: TypeDocument): RoleAvenants {
   return estTypeAvenant(type) ? "avenant" : "aucun";
 }
 
-/** Un avenant de la famille « intervenant » complète un document de la même famille, et
- *  seulement lui : les deux types sont du même côté de cette frontière. */
+/** Un avenant qui désigne un intervenant complète un document qui en désigne un, et seulement
+ *  lui : les deux types sont du même côté de cette frontière. */
 function famillesCompatibles(a: TypeLie, b: TypeLie): boolean {
-  return (a.famille === FAMILLE_INTERVENANT) === (b.famille === FAMILLE_INTERVENANT);
+  return designeIntervenant(a) === designeIntervenant(b);
+}
+
+/** Cible d'un type existant, telle que servie ; celle d'un type en cours de création — un type
+ *  libre — vient de sa famille. */
+function designeIntervenant(type: TypeLie): boolean {
+  return type.cible !== undefined
+    ? estTypeIntervenant(type)
+    : type.famille === FAMILLE_INTERVENANT;
 }
 
 /** Ce que les règles de liens lisent d'un type — un type en cours de création n'a pas encore
- *  d'identifiant (`null`). */
-type TypeLie = { id: number | null; famille: FamilleDocument };
+ *  d'identifiant (`null`), ni de cible servie. */
+type TypeLie = { id: number | null; famille: FamilleDocument; cible?: CibleDocument };
 
 /** Types que `type` peut compléter s'il est un avenant : ceux qui reçoivent des avenants. */
 export function parentsPossibles(type: TypeLie, types: readonly TypeDocument[]) {

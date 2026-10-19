@@ -158,7 +158,7 @@ def test_nfr04_les_six_actions_sensibles_sont_journalisees_depuis_leur_endpoint(
     l'ensemble obtenu — pas sur chaque appel pris isolément.
     """
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     sources_externes()
 
     # 1. Liage de compte (AUTH-04) : une requête de carte signée, dont le `userId` est inscrit

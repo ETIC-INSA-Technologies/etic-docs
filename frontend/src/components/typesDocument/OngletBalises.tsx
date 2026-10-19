@@ -3,6 +3,7 @@ import { useBalises } from "../../hooks/useBalises";
 import { useLibelleDonnee } from "../../hooks/useLibellesBalises";
 import { useRemplacerBalisesType } from "../../hooks/useTypesDocument";
 import { filtrerBalises } from "../../lib/balises";
+import { templatesAComparer } from "../../lib/typesDocument";
 import type { TypeDocument } from "../../types/api";
 import { ModaleBalise } from "../balises/ModaleBalise";
 import { ResumeSource } from "../balises/SourceBalise";
@@ -42,7 +43,8 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
   }, [referentiel.data, employees]);
   const libelleDonnee = useLibelleDonnee(balisesType);
   const lignes = filtrerBalises(balisesType, { recherche, provenance: null }, libelleDonnee);
-  const sansTemplate = !(type.template_drive_file_id ?? "").trim();
+  // Les balises du type valent pour tous ses templates : le sien et ceux de ses contrats.
+  const sansTemplate = templatesAComparer(type).length === 0;
 
   function remplacer(ids: number[], apres?: () => void) {
     remplacement.mutate(ids, { onSuccess: apres });
@@ -90,7 +92,7 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
 
       {comparaisonOuverte && (
         <ComparaisonTemplate
-          typeId={type.id}
+          type={type}
           balisesType={balisesType}
           occupe={remplacement.isPending}
           onAjouter={(ids) => ajouter(ids)}

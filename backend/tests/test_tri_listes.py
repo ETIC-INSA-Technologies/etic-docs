@@ -113,7 +113,7 @@ def test_documents_tries_par_code_de_type_via_la_jointure(
     client, entetes_manage, make_type_document, make_document
 ) -> None:
     facture = make_type_document(code="FA")
-    convention = make_type_document(code="CE")
+    convention = make_type_document(code="CX")
     make_document(type_document=facture)
     make_document(type_document=convention)
 
@@ -122,7 +122,7 @@ def test_documents_tries_par_code_de_type_via_la_jointure(
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert [item["type_code"] for item in reponse.json()["items"]] == ["CE", "FA"]
+    assert [item["type_code"] for item in reponse.json()["items"]] == ["CX", "FA"]
     assert reponse.json()["total"] == 2
 
 
@@ -218,7 +218,7 @@ def test_documents_filtre_et_tri_sur_la_meme_table_jointe(
 def catalogue_tri(make_etude, make_type_document, make_document) -> None:
     etude_a = make_etude(numero="0421")
     etude_b = make_etude(numero="0422")
-    convention = make_type_document(code="CE")
+    convention = make_type_document(code="CX")
     facture = make_type_document(code="FA")
     make_document(etude=etude_a, type_document=convention)
     make_document(etude=etude_a, type_document=facture)
@@ -268,7 +268,7 @@ def test_documents_une_seule_jointure_par_table(client, entetes_manage, catalogu
 
     assert reponse.status_code == 200, reponse.text
     assert {item["etude_numero"] for item in reponse.json()["items"]} == {"0421", "0422"}
-    assert {item["type_code"] for item in reponse.json()["items"]} == {"CE", "FA"}
+    assert {item["type_code"] for item in reponse.json()["items"]} == {"CX", "FA"}
     # Puis un chargement groupé pour toute la page (§15.14) : les types d'avenant de chaque type
     # — jamais une requête par ligne. Sans avenant dans la page, aucun document d'origine à lire.
     comptage, page, *avenants = requetes

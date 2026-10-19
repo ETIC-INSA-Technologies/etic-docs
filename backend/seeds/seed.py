@@ -1,9 +1,10 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
-**Délibérément minimal** : il ne pose que les paramètres applicatifs dont le code porte déjà
-le repli (ADM-04). Aucun type de document — le référentiel est entièrement administré
-(cahier §15.13) —, aucune donnée de démonstration, aucune étude : une base d'exemple qui se
-réinstalle à chaque démarrage est une base qu'on n'ose plus nettoyer.
+**Délibérément minimal**, et *create-only* : il pose les paramètres applicatifs dont le code
+porte déjà le repli (ADM-04) et les quinze **types de référence** (MET-04 amendée, §15.19), un par
+nature de `core/natures.py`, avec leurs liens d'avenant de départ. Rien d'autre : ni balise, ni
+template, ni donnée de démonstration, ni étude — une base d'exemple qui se réinstalle à chaque
+démarrage est une base qu'on n'ose plus nettoyer.
 
 Usage (depuis `backend/`, après `alembic upgrade head`) :
 
@@ -21,6 +22,9 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.orm import Session
+
+from app.core.natures import NATURES
 
 logger = logging.getLogger("eticdocs.seed")
 
@@ -80,13 +84,186 @@ def appliquer_parametres(connexion: Connection) -> list[str]:
     return crees
 
 
+_TYPES = sa.table(
+    "types_document",
+    sa.column("id", sa.BigInteger),
+    sa.column("code", sa.Text),
+    sa.column("libelle", sa.Text),
+    sa.column("famille", sa.Text),
+    sa.column("role_destinataire", sa.Text),
+    sa.column("accepte_avenants", sa.Boolean),
+    sa.column("nature", sa.Text),
+)
+_LIENS = sa.table(
+    "types_document_avenants",
+    sa.column("type_avenant_id", sa.BigInteger),
+    sa.column("type_parent_id", sa.BigInteger),
+)
+_DOCUMENTS = sa.table("documents", sa.column("type_document_id", sa.BigInteger))
+
+
+def _a_des_documents(db: Connection | Session, type_id: int) -> bool:
+    return (
+        db.execute(
+            sa.select(_DOCUMENTS.c.type_document_id)
+            .where(_DOCUMENTS.c.type_document_id == type_id)
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def semer_types_reference(db: Connection | Session) -> dict[str, list[str]]:
+    """Crée les types de référence manquants (MET-04 amendée, §15.19) ; rend ce qui a changé.
+
+    *Create-only*, comme les paramètres : un type de référence **existant** n'est jamais
+    réécrit — libellé, rôle destinataire, archivage et liens restent ceux que l'admin a réglés
+    (MET-05, ADM-03). Pour chaque nature :
+
+    - **aucun type de ce code** : le type est créé avec les valeurs de sa nature (code, libellé
+      par défaut, famille, rôle destinataire, `accepte_avenants`), sans template ni balise —
+      un type de référence supprimé hors de l'application est ainsi recréé au démarrage ;
+    - **un type libre porte déjà ce code** (base de développement d'avant les natures) : il
+      est **adopté** — il prend la nature, donc sa cible, et la famille de sa nature ; le reste
+      est gardé, liens et `accepte_avenants` compris.
+
+    Les **liens d'avenant de départ** (AVCE et CER → CE, AVCC → CC, AVBC et BCR → BC, ARM et
+    RMR → RM) ne sont posés que pour un lien dont l'un des deux types **vient d'être créé** :
+    un lien que l'admin a retiré entre deux types existants n'est pas recréé. Un lien n'est
+    posé que si le parent reçoit des avenants et que l'avenant n'en reçoit pas (§15.15) — la
+    règle de `services/avenants.py::configurer_avenants`, qu'un type adopté peut ne pas suivre.
+
+    Accepte une connexion (démarrage du conteneur) comme une session ORM (fixture de test
+    `types_reference`) : seules des instructions SQLAlchemy Core y passent. La transaction est
+    portée par l'appelant.
+    """
+    existants = {
+        ligne.code: ligne
+        for ligne in db.execute(
+            sa.select(
+                _TYPES.c.id,
+                _TYPES.c.code,
+                _TYPES.c.famille,
+                _TYPES.c.nature,
+                _TYPES.c.accepte_avenants,
+            ).where(_TYPES.c.code.in_(list(NATURES)))
+        )
+    }
+    # Par code de nature : identifiant du type et `accepte_avenants`, ce que les liens lisent.
+    types: dict[str, tuple[int, bool]] = {}
+    crees: list[str] = []
+    adoptes: list[str] = []
+    for code, definition in NATURES.items():
+        existant = existants.get(code)
+        if existant is None:
+            type_id = db.execute(
+                _TYPES.insert()
+                .values(
+                    code=code,
+                    libelle=definition.libelle,
+                    famille=definition.famille,
+                    role_destinataire=definition.role_destinataire,
+                    accepte_avenants=definition.accepte_avenants,
+                    nature=code,
+                )
+                .returning(_TYPES.c.id)
+            ).scalar_one()
+            types[code] = (type_id, definition.accepte_avenants)
+            crees.append(code)
+            continue
+        types[code] = (existant.id, existant.accepte_avenants)
+        if existant.nature is None:
+            if existant.famille != definition.famille and _a_des_documents(db, existant.id):
+                # Base de développement seulement (la production part d'une base vide, §15.19) :
+                # changer la famille d'un type déjà employé peut défaire l'invariant de ses
+                # documents (MET-16) — on le dit plutôt que de le taire.
+                logger.warning(
+                    "Type « %s » adopté comme type de référence : sa famille passe de « %s » à "
+                    "« %s » alors que des documents l'emploient — à vérifier.",
+                    code,
+                    existant.famille,
+                    definition.famille,
+                )
+            db.execute(
+                _TYPES.update()
+                .where(_TYPES.c.id == existant.id)
+                .values(nature=code, famille=definition.famille)
+            )
+            adoptes.append(code)
+
+    liens: list[str] = []
+    nouveaux = set(crees)
+    for code, definition in NATURES.items():
+        avenant_id, avenant_accepte = types[code]
+        for code_parent in definition.avenant_de:
+            parent_id, parent_accepte = types[code_parent]
+            if (code in nouveaux or code_parent in nouveaux) and (
+                parent_accepte and not avenant_accepte
+            ):
+                db.execute(
+                    _LIENS.insert().values(type_avenant_id=avenant_id, type_parent_id=parent_id)
+                )
+                liens.append(f"{code} → {code_parent}")
+    _journaliser(db, types, crees=crees, adoptes=adoptes, liens=liens)
+    return {"types_crees": crees, "types_adoptes": adoptes, "liens_crees": liens}
+
+
+#: Le journal d'audit, en SQLAlchemy Core comme le reste du seed. Action, cible et acteur sont
+#: ceux de `services/audit.py` (`type.modification`, `type_document`, `systeme`), recopiés en
+#: littéral : le seed n'importe pas les services ; `tests/test_seed.py` vérifie l'entrée.
+_AUDIT = sa.table(
+    "evenements_audit",
+    sa.column("horodatage", sa.DateTime(timezone=True)),
+    sa.column("acteur_type", sa.Text),
+    sa.column("acteur_id", sa.Text),
+    sa.column("action", sa.Text),
+    sa.column("cible_type", sa.Text),
+    sa.column("cible_id", sa.Text),
+    sa.column("details", sa.JSON),
+)
+
+
+def _journaliser(
+    db: Connection | Session,
+    types: dict[str, tuple[int, bool]],
+    *,
+    crees: list[str],
+    adoptes: list[str],
+    liens: list[str],
+) -> None:
+    """Journalise chaque type créé ou adopté (NFR-04 : modification du référentiel des types),
+    par l'acteur système : un type de référence recréé au démarrage laisse ainsi une trace."""
+    maintenant = datetime.now(UTC)
+    for operation, codes in (("creation", crees), ("adoption", adoptes)):
+        for code in codes:
+            db.execute(
+                _AUDIT.insert().values(
+                    horodatage=maintenant,
+                    acteur_type="systeme",
+                    acteur_id=None,
+                    action="type.modification",
+                    cible_type="type_document",
+                    cible_id=str(types[code][0]),
+                    details={
+                        "operation": operation,
+                        "code": code,
+                        "origine": "seed",
+                        "liens": [lien for lien in liens if lien.startswith(f"{code} → ")],
+                    },
+                )
+            )
+
+
 def executer_seed(connexion: Connection) -> dict[str, list[str]]:
     """Applique le seed sur une connexion ouverte et rend le détail de ce qui a été créé.
 
     Prend une connexion en paramètre pour rester testable et réutilisable (transaction
     portée par l'appelant, y compris depuis les tests sur SQLite en mémoire).
     """
-    return {"parametres_crees": appliquer_parametres(connexion)}
+    return {
+        "parametres_crees": appliquer_parametres(connexion),
+        **semer_types_reference(connexion),
+    }
 
 
 def _moteur() -> Engine:
@@ -145,6 +322,17 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("seed : %d paramètre(s) créé(s) : %s%s", len(cles), ", ".join(cles), suffixe)
     else:
         logger.info("seed : paramètres déjà complets, aucune écriture")
+    for cle, quoi in (
+        ("types_crees", "type(s) de référence créé(s)"),
+        ("types_adoptes", "type(s) libre(s) adopté(s) comme type de référence"),
+        ("liens_crees", "lien(s) d'avenant de départ posé(s)"),
+    ):
+        if resultat[cle]:
+            logger.info(
+                "seed : %d %s : %s%s", len(resultat[cle]), quoi, ", ".join(resultat[cle]), suffixe
+            )
+    if not (resultat["types_crees"] or resultat["types_adoptes"]):
+        logger.info("seed : types de référence déjà complets, aucune écriture")
     return 0
 
 

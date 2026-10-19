@@ -77,8 +77,8 @@ async def modifier_balise(
 ) -> BaliseOut:
     """Remplace la définition d'une balise, journalisée (`balise.modification`) ; les types
     qui l'emploient suivent. Mêmes refus qu'à la création, plus `409`
-    (`balise_employee_hors_famille`) si elle passe à l'intervenant alors qu'un type hors de la
-    famille `intervenant` l'emploie, `409` (`balise_employee_hors_avenant`) si elle passe au
+    (`balise_employee_hors_famille`) si elle passe à l'intervenant alors qu'un type qui n'a pas
+    l'intervenant pour cible l'emploie, `409` (`balise_employee_hors_avenant`) si elle passe au
     document d'origine d'un avenant (`avenant.*`) alors qu'un type qui n'en est pas un l'emploie."""
     balise = await balises.modifier(
         db, balise_id=balise_id, donnees=donnees, principal=principal, request=request

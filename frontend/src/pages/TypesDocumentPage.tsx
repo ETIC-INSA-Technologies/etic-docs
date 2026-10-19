@@ -13,6 +13,7 @@ import { OutilsListe } from "../components/OutilsListe";
 import { PageHeader } from "../components/PageHeader";
 import { SelecteurColonnes } from "../components/SelecteurColonnes";
 import { Table, Td, Th, Tr } from "../components/Table";
+import { BadgeReference } from "../components/typesDocument/BadgeReference";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { ModaleCreationType } from "../components/typesDocument/ModaleCreationType";
 import { ModaleSuppressionType } from "../components/typesDocument/ModaleSuppressionType";
@@ -22,7 +23,7 @@ import { useModifierTypeDocument, useTypesDocument } from "../hooks/useTypesDocu
 import { formaterDateHeure } from "../lib/format";
 import { estActivationLigne } from "../lib/ligne";
 import { correspondance } from "../lib/recherche";
-import { roleAvenants } from "../lib/typesDocument";
+import { actionsType, roleAvenants } from "../lib/typesDocument";
 import type { TypeDocument } from "../types/api";
 
 /** Clés de tri, côté navigateur — chacune désigne une valeur comparable du type. */
@@ -68,6 +69,7 @@ const colonnes = (codeParId: ReadonlyMap<number, string>): Colonne<TypeDocument,
     rendu: (type) => (
       <span className="flex items-center gap-2">
         <span className={type.archive ? "text-muted" : undefined}>{type.libelle}</span>
+        <BadgeReference type={type} />
         {type.archive && <Badge>Archivé</Badge>}
       </span>
     ),
@@ -225,13 +227,12 @@ export function TypesDocumentPage() {
                           libelle: "Ouvrir",
                           onChoisir: () => naviguer(`/types-document/${type.id}`),
                         },
-                        {
-                          libelle: type.archive ? "Désarchiver" : "Archiver",
-                          disabled: archivage.isPending,
-                          onChoisir: () =>
+                        ...actionsType(type, {
+                          archivageEnCours: archivage.isPending,
+                          basculerArchive: () =>
                             archivage.mutate({ id: type.id, corps: { archive: !type.archive } }),
-                        },
-                        { libelle: "Supprimer", danger: true, onChoisir: () => setASupprimer(type) },
+                          supprimer: () => setASupprimer(type),
+                        }),
                       ]}
                     />
                   </Td>

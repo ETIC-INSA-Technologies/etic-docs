@@ -58,18 +58,20 @@ const TYPES = [
     template_drive_file_id: null,
     generable: false,
     archive: false,
+    cible: "etude",
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
   },
 ];
 
-/** Type de la famille « intervenant » (MET-16) : le seul qui fasse apparaître le champ
- *  intervenant à l'import. La famille est ce qui compte, jamais le code. */
+/** Type qui a l'intervenant pour cible (MET-16) : le seul qui fasse apparaître le champ
+ *  intervenant à l'import. La cible servie est ce qui compte, jamais le code. */
 const TYPE_RM = {
   ...TYPES[0],
   id: 3,
   code: "RM",
   libelle: "Récapitulatif de mission",
+  cible: "intervenant",
   famille: "intervenant",
   famille_libelle: "Intervenant",
   role_destinataire: "intervenant",

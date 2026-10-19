@@ -38,10 +38,10 @@ def _hubspot(sources_externes) -> None:
 
 
 @pytest.fixture
-def etude_et_type(make_etude, make_type_document):
+def etude_et_type(make_etude, type_reference):
     """Une étude numérotée et un type non archivé : le minimum d'un import légitime."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    type_document = make_type_document(code="CE", libelle="Convention d'étude")
+    type_document = type_reference("CE")
     return etude, type_document
 
 
@@ -230,7 +230,7 @@ def test_adm02_une_etude_inconnue_est_refusee_sans_rien_deposer(
     client, entetes_manage, make_type_document, drive_simule, db: Session
 ):
     """Tout ce qui peut refuser l'import est vérifié **avant** le dépôt Drive."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.post(
         RACINE,
@@ -509,7 +509,7 @@ CONTACT_INCONNU = "CONTACT-ETRANGER"
 
 @pytest.fixture
 def etude_avec_intervenant(
-    make_etude, make_type_document, transaction_hubspot, contacts_hubspot, entreprise_hubspot
+    make_etude, type_reference, transaction_hubspot, contacts_hubspot, entreprise_hubspot
 ):
     """Une étude dont HubSpot associe Jeanne Martin comme **intervenante**, et un type RM.
 
@@ -518,12 +518,7 @@ def etude_avec_intervenant(
     sont persistés nulle part (MET-18, NFR-05).
     """
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    recapitulatif = make_type_document(
-        code="RM",
-        libelle="Récapitulatif de mission",
-        famille="intervenant",
-        role_destinataire="intervenant",
-    )
+    recapitulatif = type_reference("RM")
     transaction_hubspot()
     contacts_hubspot(
         ((CONTACT_JEANNE, ("Intervenant.e",), {"firstname": "Jeanne", "lastname": "Martin"}),)
@@ -596,6 +591,50 @@ def test_met16_un_rm_sans_intervenant_est_refuse_sans_rien_deposer(
     assert drive_simule.fichiers == []
 
 
+@pytest.mark.parametrize("sorte", ["rm_de_reference", "type_libre_intervenant"])
+def test_met04_la_cible_du_type_exige_l_intervenant(
+    client,
+    entetes_manage,
+    etude_avec_intervenant,
+    types_reference,
+    make_type_document,
+    drive_simule,
+    sorte: str,
+):
+    """MET-04 amendée : c'est la cible du type qui exige l'intervenant — celle de sa nature pour
+    le RM semé, celle de sa famille pour un type libre de la famille `intervenant`."""
+    etude, _ = etude_avec_intervenant
+    type_document = (
+        types_reference["RM"]
+        if sorte == "rm_de_reference"
+        else make_type_document(code="MI", famille="intervenant")
+    )
+
+    sans = _importer(client, entetes_manage, etude, type_document)
+    avec = _importer(
+        client, entetes_manage, etude, type_document, hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert sans.status_code == 422, sans.text
+    assert erreur(sans)["details"]["errors"][0]["type"] == "intervenant_obligatoire"
+    assert avec.status_code == 201, avec.text
+    assert avec.json()["hubspot_contact_id"] == CONTACT_JEANNE
+
+
+def test_met04_un_type_de_reference_sans_cible_ne_designe_pas_d_intervenant(
+    client, entetes_manage, etude_avec_intervenant, types_reference, drive_simule
+):
+    etude, _ = etude_avec_intervenant
+
+    reponse = _importer(
+        client, entetes_manage, etude, types_reference["NDA"], hubspot_contact_id=CONTACT_JEANNE
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "intervenant_non_attendu"
+    assert drive_simule.fichiers == []
+
+
 def test_met16_un_rm_pour_un_contact_hors_etude_est_refuse_sans_rien_deposer(
     client, entetes_manage, etude_avec_intervenant, drive_simule
 ):
@@ -613,12 +652,12 @@ def test_met16_un_rm_pour_un_contact_hors_etude_est_refuse_sans_rien_deposer(
 
 
 def test_met16_un_document_d_une_autre_famille_ne_designe_aucun_intervenant(
-    client, entetes_manage, etude_avec_intervenant, make_type_document, drive_simule
+    client, entetes_manage, etude_avec_intervenant, type_reference, drive_simule
 ):
     """« Un document d'une autre famille ne désigne aucun intervenant » : le poser sur une
     convention d'étude est refusé, pas ignoré en silence."""
     etude, _ = etude_avec_intervenant
-    convention = make_type_document(code="CE", famille="contractuel")
+    convention = type_reference("CE")
 
     reponse = _importer(
         client, entetes_manage, etude, convention, hubspot_contact_id=CONTACT_JEANNE
@@ -631,12 +670,12 @@ def test_met16_un_document_d_une_autre_famille_ne_designe_aucun_intervenant(
 
 
 def test_met16_un_document_d_une_autre_famille_reste_a_la_racine_de_l_etude(
-    client, entetes_manage, etude_avec_intervenant, make_type_document, drive_simule
+    client, entetes_manage, etude_avec_intervenant, type_reference, drive_simule
 ):
     """Sans intervenant, rien ne change : la convention part dans `0421 - CE`, sans détour par
     `Intervenants/`."""
     etude, _ = etude_avec_intervenant
-    convention = make_type_document(code="CE", famille="contractuel")
+    convention = type_reference("CE")
 
     reponse = _importer(client, entetes_manage, etude, convention)
 
@@ -654,7 +693,7 @@ def test_met16_un_intervenant_sans_nom_dans_hubspot_est_refuse(
     client,
     entetes_manage,
     make_etude,
-    make_type_document,
+    type_reference,
     drive_simule,
     transaction_hubspot,
     contacts_hubspot,
@@ -663,7 +702,7 @@ def test_met16_un_intervenant_sans_nom_dans_hubspot_est_refuse(
     """Le dossier s'appelle `<Prénom Nom>` (INT-03) : sans aucun des deux, il n'y a pas de
     dossier à nommer, et déposer sous un nom vide perdrait le fichier."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    recapitulatif = type_reference("RM")
     transaction_hubspot()
     contacts_hubspot(((CONTACT_JEANNE, ("Intervenant.e",), {}),))
     entreprise_hubspot()
@@ -681,7 +720,7 @@ def test_met16_un_rm_sur_une_etude_sans_intervenant_est_refuse(
     client,
     entetes_manage,
     make_etude,
-    make_type_document,
+    type_reference,
     drive_simule,
     transaction_hubspot,
     contacts_hubspot,
@@ -691,7 +730,7 @@ def test_met16_un_rm_sur_une_etude_sans_intervenant_est_refuse(
     la transaction n'associant aucun intervenant, le refus est explicite plutôt qu'un
     rattachement au hasard."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    recapitulatif = type_reference("RM")
     transaction_hubspot()
     contacts_hubspot()
     entreprise_hubspot()
@@ -721,7 +760,7 @@ def test_nfr06_hubspot_indisponible_bloque_un_import_intervenant(
     client,
     entetes_manage,
     make_etude,
-    make_type_document,
+    type_reference,
     drive_simule,
     db: Session,
     transaction_hubspot,
@@ -737,7 +776,7 @@ def test_nfr06_hubspot_indisponible_bloque_un_import_intervenant(
     — le second appel à HubSpot du même import.
     """
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    recapitulatif = make_type_document(code="RM", famille="intervenant")
+    recapitulatif = type_reference("RM")
     transaction_hubspot()
     entreprise_hubspot()
     # Associations servies (la resynchronisation pose l'intervenant dans le JSON), lecture

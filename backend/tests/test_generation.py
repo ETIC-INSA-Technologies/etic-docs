@@ -127,91 +127,75 @@ def _statut(reponse, statut: int) -> bool:
 
 
 @pytest.fixture
-def type_ce(db: Session, make_type_document, drive_simule):
+def type_ce(db: Session, type_reference, drive_simule):
     """Une convention d'étude, template Google Docs à une balise résoluble."""
-    type_document = make_type_document(code="CE", libelle="Convention d'étude")
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
+    type_document = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{numero}}."
+        ),
     )
-    db.commit()
     rattacher_balise(db, type_document, "numero", "etude.numero")
     return type_document
 
 
 @pytest.fixture
-def type_pc(db: Session, make_type_document, drive_simule):
+def type_pc(db: Session, type_reference, drive_simule):
     """Une proposition commerciale (famille commerciale) : document client, sans taux de
     rétribution."""
-    type_document = make_type_document(
-        code="PC",
-        libelle="Proposition commerciale",
-        famille="commercial",
-        role_destinataire="client",
+    type_document = type_reference(
+        "PC",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle PC",
+            racine=RACINE_DRIVE,
+            texte="Proposition {{numero}}",
+            mime_type=MIME_PRESENTATION,
+        ),
     )
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle PC",
-        racine=RACINE_DRIVE,
-        texte="Proposition {{numero}}",
-        mime_type=MIME_PRESENTATION,
-    )
-    db.commit()
     rattacher_balise(db, type_document, "numero", "etude.numero")
     return type_document
 
 
 @pytest.fixture
-def type_rm(db: Session, make_type_document, drive_simule):
+def type_rm(db: Session, type_reference, drive_simule):
     """Un récapitulatif de mission : document intervenant, et il **utilise la rétribution**."""
-    type_document = make_type_document(
-        code="RM",
-        libelle="Récapitulatif de mission",
-        famille="intervenant",
-        role_destinataire="intervenant",
+    type_document = type_reference(
+        "RM",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle RM",
+            racine=RACINE_DRIVE,
+            texte="Mission de {{qui}} — rétribution {{taux}}.",
+        ),
     )
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle RM",
-        racine=RACINE_DRIVE,
-        texte="Mission de {{qui}} — rétribution {{taux}}.",
-    )
-    db.commit()
     rattacher_balise(db, type_document, "qui", "intervenant.nom_complet")
     rattacher_balise(db, type_document, "taux", "intervenant.taux_retribution")
     return type_document
 
 
-def _type_avenant(db: Session, make_type_document, drive_simule, *, code, famille, parent):
-    """Un type d'avenant doté d'un template, lié au type qu'il complète, qui en reçoit
-    (§15.14, §15.15)."""
-    parent.accepte_avenants = True
-    type_document = make_type_document(
-        code=code,
+def _type_avenant(db: Session, type_reference, drive_simule, code: str):
+    """Un type d'avenant de référence doté d'un template — lié par le seed au type qu'il
+    complète, qui en reçoit (§15.14, §15.15)."""
+    type_document = type_reference(
+        code,
         libelle=f"Avenant {code}",
-        famille=famille,
-        role_destinataire="intervenant" if famille == "intervenant" else "signataire",
+        template_drive_file_id=drive_simule.deposer_template(
+            f"Modèle {code}", racine=RACINE_DRIVE, texte="Avenant {{rang}}."
+        ),
     )
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        f"Modèle {code}", racine=RACINE_DRIVE, texte="Avenant {{rang}}."
-    )
-    type_document.types_parents = [parent]
-    db.commit()
     rattacher_balise(db, type_document, "rang", "avenant.numero")
     return type_document
 
 
 @pytest.fixture
-def type_av(db: Session, make_type_document, drive_simule, type_ce):
-    """L'avenant à la convention d'étude (AV → CE)."""
-    return _type_avenant(
-        db, make_type_document, drive_simule, code="AV", famille="contractuel", parent=type_ce
-    )
+def type_av(db: Session, type_reference, drive_simule, type_ce):
+    """L'avenant à la convention d'étude (AVCE → CE)."""
+    return _type_avenant(db, type_reference, drive_simule, "AVCE")
 
 
 @pytest.fixture
-def type_arm(db: Session, make_type_document, drive_simule, type_rm):
+def type_arm(db: Session, type_reference, drive_simule, type_rm):
     """L'avenant au récapitulatif de mission (ARM → RM)."""
-    return _type_avenant(
-        db, make_type_document, drive_simule, code="ARM", famille="intervenant", parent=type_rm
-    )
+    return _type_avenant(db, type_reference, drive_simule, "ARM")
 
 
 def _generer(client, entetes, etude, type_document, **champs):
@@ -332,15 +316,95 @@ def test_gen03_le_document_genere_apparait_dans_l_explorateur_et_dans_la_carte(
 
 
 def test_gen03_un_type_sans_template_est_refuse_avant_toute_copie(
-    client, entetes_manage, etude, make_type_document, drive_simule
+    client, entetes_manage, etude, type_reference, drive_simule
 ):
     """« un type non archivé **doté d'un template** » : sans template, rien n'est copié."""
-    type_document = make_type_document(code="NDA", libelle="Accord de confidentialité")
+    type_document = type_reference("NDA")
 
     reponse = _generer(client, entetes_manage, etude, type_document)
 
     assert _erreur(reponse, 409)["details"]["raison"] == "template_absent"
     assert drive_simule.parametres("copy") == []
+
+
+def _template_contrat(client, entetes, type_document, drive_simule, type_contrat, texte):
+    """Associe au type, par l'admin, un template propre aux études de `type_contrat`."""
+    template = drive_simule.deposer_template(
+        f"Modèle {type_document.code} {type_contrat}", racine=RACINE_DRIVE, texte=texte
+    )
+    reponse = client.patch(
+        f"/api/v1/types-document/{type_document.id}",
+        headers=entetes,
+        json={"templates_contrat": {type_contrat: template}},
+    )
+    assert reponse.status_code == 200, reponse.text
+    return template
+
+
+def test_met04_le_template_du_type_de_contrat_de_l_etude_est_retenu(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
+):
+    """MET-04 amendée : l'étude est sous CE, le type a un template propre aux études sous CE —
+    c'est lui qui est copié, et le commercial n'a rien choisi. Les balises du type valent pour
+    lui comme pour le template du type."""
+    propre = _template_contrat(
+        client, entetes_manage, type_ce, drive_simule, "CE", "CE sous contrat {{numero}}."
+    )
+
+    corps = _generer(client, entetes_manage, etude, type_ce).json()
+
+    assert [appel["fileId"] for appel in drive_simule.parametres("copy")] == [propre]
+    assert docs_slides_simule.texte(corps["drive_file_id"]) == "CE sous contrat 0421."
+    (entree,) = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)
+    assert entree.details["template_drive_file_id"] == propre
+
+
+def test_met04_sans_template_pour_son_contrat_l_etude_prend_celui_du_type(
+    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule
+):
+    """Un template propre aux études sous BC ne sert pas une étude sous CE : le template du
+    type est retenu."""
+    _template_contrat(client, entetes_manage, type_ce, drive_simule, "BC", "BC {{numero}}")
+
+    corps = _generer(client, entetes_manage, etude, type_ce).json()
+
+    copies = [appel["fileId"] for appel in drive_simule.parametres("copy")]
+    assert copies == [type_ce.template_drive_file_id]
+    assert docs_slides_simule.texte(corps["drive_file_id"]) == "Convention de l'étude 0421."
+
+
+def test_met04_un_type_sans_template_pour_l_etude_n_est_pas_proposable(
+    client,
+    entetes_manage,
+    requete_carte,
+    liaison_carte,
+    entetes_write,
+    etude,
+    type_ce,
+    type_rm,
+    drive_simule,
+    db: Session,
+):
+    """Le RM n'a qu'un template propre aux études sous BC : l'étude sous CE ne peut pas le
+    générer — la carte ne le propose pas, la génération le refuse avant toute copie —, alors que
+    l'admin le dit générable (pour une étude sous BC)."""
+    _template_contrat(client, entetes_manage, type_rm, drive_simule, "BC", "RM BC {{qui}}")
+    type_rm.template_drive_file_id = None
+    db.commit()
+
+    contexte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
+    ).json()
+    reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
+    referentiel = client.get(f"/api/v1/types-document/{type_rm.id}", headers=entetes_manage)
+
+    assert [t["code"] for t in contexte["types_generables"]] == ["CE"]
+    corps = _erreur(reponse, 409)
+    assert corps["details"]["raison"] == "template_absent"
+    assert corps["details"]["type_contrat"] == "CE"
+    assert "CE" in corps["message"]
+    assert drive_simule.parametres("copy") == []
+    assert referentiel.json()["generable"] is True
 
 
 def test_gen03_un_type_archive_est_refuse(
@@ -399,7 +463,7 @@ def test_gen03_un_template_a_la_corbeille_est_refuse_avant_la_copie(
 
 
 def test_gen03_une_balise_ecrite_avec_des_espaces_est_remplacee(
-    client, entetes_manage, etude, make_type_document, drive_simule, docs_slides_simule, db: Session
+    client, entetes_manage, etude, type_reference, drive_simule, docs_slides_simule, db: Session
 ):
     """`{{ numero }}` : le relevé tolère les espaces, la recherche de Google non.
 
@@ -407,11 +471,12 @@ def test_gen03_une_balise_ecrite_avec_des_espaces_est_remplacee(
     pas la forme canonique `{{numero}}` : le document contractuel partait avec son `{{…}}` en
     clair. Le remplacement vise désormais la forme **telle qu'elle est écrite**.
     """
-    type_document = make_type_document(code="CE", libelle="Convention d'étude")
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
+    type_document = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
+        ),
     )
-    db.commit()
     rattacher_balise(db, type_document, "numero", "etude.numero")
 
     reponse = _generer(client, entetes_manage, etude, type_document)
@@ -423,7 +488,7 @@ def test_gen03_une_balise_ecrite_avec_des_espaces_est_remplacee(
 
 
 def test_gen03_une_balise_que_le_remplacement_ne_trouve_pas_refuse_et_ne_laisse_rien(
-    client, entetes_manage, etude, make_type_document, drive_simule, docs_slides_simule, db: Session
+    client, entetes_manage, etude, type_reference, drive_simule, docs_slides_simule, db: Session
 ):
     """Google a coupé la balise en deux fragments de mise en forme : elle n'est pas remplacée.
 
@@ -431,11 +496,12 @@ def test_gen03_une_balise_que_le_remplacement_ne_trouve_pas_refuse_et_ne_laisse_
     journal ne suffit pas : le document porterait son `{{…}}` dans une pièce contractuelle. La
     génération est refusée et la copie part à la corbeille (NFR-06).
     """
-    type_document = make_type_document(code="CE", libelle="Convention d'étude")
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
+    type_document = type_reference(
+        "CE",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle CE", racine=RACINE_DRIVE, texte="Convention de l'étude {{ numero }}."
+        ),
     )
-    db.commit()
     rattacher_balise(db, type_document, "numero", "etude.numero")
     docs_slides_simule.insaisissables.add("{{ numero }}")
 
@@ -637,7 +703,7 @@ def test_met16_un_intervenant_sans_nom_est_annonce_par_l_apercu(
     client,
     entetes_manage,
     etude,
-    make_type_document,
+    type_reference,
     contacts_hubspot,
     drive_simule,
     db: Session,
@@ -657,16 +723,12 @@ def test_met16_un_intervenant_sans_nom_est_annonce_par_l_apercu(
             (SIGNATAIRE, ("Signataire",), {"firstname": "Paul", "lastname": "Durand"}),
         )
     )
-    type_document = make_type_document(
-        code="RM",
-        libelle="Récapitulatif de mission",
-        famille="intervenant",
-        role_destinataire="intervenant",
+    type_document = type_reference(
+        "RM",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle RM", racine=RACINE_DRIVE, texte="Mission sur l'étude {{numero}}."
+        ),
     )
-    type_document.template_drive_file_id = drive_simule.deposer_template(
-        "Modèle RM", racine=RACINE_DRIVE, texte="Mission sur l'étude {{numero}}."
-    )
-    db.commit()
     rattacher_balise(db, type_document, "numero", "etude.numero")
 
     apercu = _simuler(client, entetes_manage, etude, type_document, hubspot_contact_id=INTERVENANT)
@@ -736,7 +798,7 @@ def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
     client,
     entetes_manage,
     etude,
-    make_type_document,
+    type_reference,
     drive_simule,
     docs_slides_simule,
     db: Session,
@@ -753,12 +815,7 @@ def test_nfr05_aucune_donnee_personnelle_de_l_intervenant_n_entre_en_base(
 
     from app.models import EtudeJson
 
-    type_document = make_type_document(
-        code="RM",
-        libelle="Récapitulatif de mission",
-        famille="intervenant",
-        role_destinataire="intervenant",
-    )
+    type_document = type_reference("RM")
     sources = {
         "qui": "intervenant.nom_complet",
         "civilite": "intervenant.civilite",
@@ -1283,7 +1340,7 @@ def test_gen06_regenerer_un_document_signe_exige_une_confirmation_suggerant_un_a
 
     details = _erreur(reponse, 422)["details"]
     assert details["errors"][0]["type"] == "confirmation_requise"
-    assert details["avenant"] == {"id": type_av.id, "code": "AV", "libelle": type_av.libelle}
+    assert details["avenant"] == {"id": type_av.id, "code": "AVCE", "libelle": type_av.libelle}
     assert "avenant" in details["errors"][0]["msg"].lower()
     assert drive_simule.parametres("copy") == []
 
@@ -1640,18 +1697,19 @@ def test_hub08_la_carte_recoit_la_liste_des_types_generables(
     entetes_write,
     etude,
     type_ce,
-    make_type_document,
+    type_rm,
     drive_simule,
 ):
-    """Un `write` n'a pas accès au référentiel (ADM-03) : la liste arrive avec le contexte."""
-    make_type_document(code="NDA", libelle="Sans template")
-
+    """Un `write` n'a pas accès au référentiel (ADM-03) : la liste arrive avec le contexte —
+    les types semés sans template (NDA, PVF…) n'y sont pas."""
     contexte = requete_carte(
         CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_write
     ).json()
 
-    assert [t["code"] for t in contexte["types_generables"]] == ["CE"]
-    assert contexte["types_generables"][0]["famille"] == "contractuel"
+    assert [t["code"] for t in contexte["types_generables"]] == ["CE", "RM"]
+    ce, rm = contexte["types_generables"]
+    assert (ce["famille"], ce["cible"]) == ("contractuel", "etude")
+    assert (rm["famille"], rm["cible"]) == ("intervenant", "intervenant")
 
 
 def test_hub08_un_read_ne_genere_rien_depuis_la_carte(
@@ -1815,7 +1873,7 @@ def test_un_avenant_concurrent_ne_produit_pas_deux_fichiers_de_meme_rang(
                 etude_id=etude.id,
                 type_document_id=type_av.id,
                 drive_file_id="AV-CONCURRENT",
-                nom_fichier="0421 - AV1 - Avenant AV",
+                nom_fichier="0421 - AVCE1 - Avenant AVCE",
                 statut="brouillon",
                 origine="genere",
                 document_parent_id=ce["id"],
@@ -1830,7 +1888,7 @@ def test_un_avenant_concurrent_ne_produit_pas_deux_fichiers_de_meme_rang(
 
     assert _erreur(reponse, 409)["details"]["raison"] == "avenant_concurrent"
     monkeypatch.undo()
-    copies = [f for f in drive_simule.fichiers if f["name"] == "0421 - AV1 - Avenant AV"]
+    copies = [f for f in drive_simule.fichiers if f["name"] == "0421 - AVCE1 - Avenant AVCE"]
     assert copies
     assert _a_la_corbeille(drive_simule, str(copies[-1]["id"])) is True
 
@@ -1844,12 +1902,12 @@ def test_avenant_genere_depuis_une_ce_signee_porte_son_rang(
     apercu = _simuler(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
     av1 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"])
 
-    assert apercu["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert apercu["nom_fichier"] == "0421 - AVCE1 - Avenant AVCE"
     assert apercu["regeneration"] is None
     assert av1.status_code == 201, av1.text
     av1 = av1.json()
     assert av1["document_parent_id"] == ce["id"]
-    assert av1["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert av1["nom_fichier"] == "0421 - AVCE1 - Avenant AVCE"
     assert av1["types_avenant_possibles"] == []
     assert docs_slides_simule.texte(av1["drive_file_id"]) == "Avenant 1."
     details = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)[-1].details
@@ -1858,14 +1916,14 @@ def test_avenant_genere_depuis_une_ce_signee_porte_son_rang(
     # Un avenant signé n'appelle aucune confirmation : en refaire un, c'est faire le suivant.
     _passer_a(client, entetes_manage, av1["id"], "envoye", "signe")
     av2 = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
-    assert av2["nom_fichier"] == "0421 - AV2 - Avenant AV"
+    assert av2["nom_fichier"] == "0421 - AVCE2 - Avenant AVCE"
 
     liste = client.get(DOCUMENTS, params={"etude": etude.id}, headers=entetes_manage).json()
     parent = next(d for d in liste["items"] if d["id"] == ce["id"])
     rangs = {d["id"]: d["rang_avenant"] for d in liste["items"]}
     assert (rangs[ce["id"]], rangs[av1["id"]], rangs[av2["id"]]) == (None, 1, 2)
     assert parent["types_avenant_possibles"] == [
-        {"id": type_av.id, "code": "AV", "libelle": "Avenant AV"}
+        {"id": type_av.id, "code": "AVCE", "libelle": "Avenant AVCE"}
     ]
 
 
@@ -1898,7 +1956,7 @@ def test_avenant_un_brouillon_genere_se_remplace_et_garde_son_rang(
     second = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"]).json()
 
     assert second["id"] == premier["id"]
-    assert second["nom_fichier"] == "0421 - AV1 - Avenant AV"
+    assert second["nom_fichier"] == "0421 - AVCE1 - Avenant AVCE"
     assert _a_la_corbeille(drive_simule, premier["drive_file_id"]) is True
 
 
@@ -1991,7 +2049,7 @@ def test_avenant_la_carte_propose_l_avenant_sur_le_document_signe_et_pas_au_menu
     assert [t["code"] for t in contexte["types_generables"]] == ["CE"]
     carte_ce = contexte["documents"]["contractuels"][0]
     assert carte_ce["types_avenant_possibles"] == [
-        {"id": type_av.id, "code": "AV", "libelle": "Avenant AV"}
+        {"id": type_av.id, "code": "AVCE", "libelle": "Avenant AVCE"}
     ]
 
     reponse = requete_carte(

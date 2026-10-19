@@ -8,7 +8,7 @@ import { donneesManquantesDuRefus, refusConfirmation } from "../lib/generation";
 import { libelleContact, nomsIndisponibles } from "../lib/intervenants";
 import { libelleRole } from "../lib/libelles";
 import { estTypeIntervenant, typesGenerables } from "../lib/typesDocument";
-import type { ApercuGeneration, Document, IntervenantEtude } from "../types/api";
+import type { ApercuGeneration, Document, IntervenantEtude, TypeContrat } from "../types/api";
 import { Button } from "./Button";
 import { Card, CardBody, CardHeader } from "./Card";
 import { ChampTypeDocument } from "./ChampTypeDocument";
@@ -42,17 +42,20 @@ import { DocumentProduit } from "./generation/DocumentProduit";
 export function GenerationEtude({
   etudeId,
   actif = true,
+  typeContrat,
   intervenants,
 }: {
   etudeId: string;
   /** Faux tant que l'onglet qui porte l'écran est masqué : la liste des documents attend. */
   actif?: boolean;
+  /** Type de contrat de l'étude : il choisit le template d'un type qui en a un par contrat. */
+  typeContrat?: TypeContrat;
   /** Intervenants de CETTE étude (bloc Personnes du JSON) : un document intervenant ne peut
    *  désigner qu'eux, et le serveur refuse tout autre contact. */
   intervenants: IntervenantEtude[];
 }) {
   const types = useTypesDocument({ archive: false });
-  const generables = typesGenerables(types.data);
+  const generables = typesGenerables(types.data, typeContrat);
 
   // Soit un type choisi dans la liste (et son intervenant), soit l'avenant demandé par « + »
   // sur un document signé — l'intervenant d'un ARM est alors repris de son RM par le serveur.

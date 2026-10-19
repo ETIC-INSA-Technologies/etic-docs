@@ -65,8 +65,8 @@ def lister_documents(
     """Les quatre filtres sont **combinables** (critère d'acceptation ADM-01).
 
     `intervenant` porte sur l'identifiant de contact que désigne un document intervenant
-    (MET-16) : seuls les documents de la famille `intervenant` en portent un, les autres sont
-    donc écartés dès que ce filtre est posé.
+    (MET-16) : seuls les documents d'un type qui a l'intervenant pour cible en portent un, les
+    autres sont donc écartés dès que ce filtre est posé.
     """
     lignes, total = documents.lister(
         db,
@@ -110,7 +110,7 @@ async def importer_document(
         Form(
             max_length=128,
             description="Intervenant désigné par le document, par son identifiant de contact "
-            "HubSpot. Obligatoire pour un type de la famille « intervenant » (RM, ARM), "
+            "HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, ARM, RMR), "
             "refusé pour les autres.",
         ),
     ] = None,
@@ -119,8 +119,8 @@ async def importer_document(
         Form(
             ge=1,
             description="Document signé de la même étude que cet avenant complète. Obligatoire "
-            "pour un type d'avenant (AV, ARM…), refusé pour les autres. Un avenant de la "
-            "famille « intervenant » reprend l'intervenant de ce document.",
+            "pour un type d'avenant (AVCE, ARM…), refusé pour les autres. Un avenant qui "
+            "désigne un intervenant reprend celui de ce document.",
         ),
     ] = None,
 ) -> DocumentGestionOut:

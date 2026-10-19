@@ -62,7 +62,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
@@ -213,9 +213,10 @@ class Preparation:
         return self.resolution.complete
 
 
-def types_generables(db: Session) -> list[TypeGenerableOut]:
-    """Types de documents que la génération accepte : **non archivés, générables et dotés d'un
-    template** (GEN-03) — et qui ne sont pas des types d'avenant.
+def types_generables(db: Session, type_contrat: str) -> list[TypeGenerableOut]:
+    """Types de documents que la génération accepte pour une étude de `type_contrat` : **non
+    archivés, générables et dotés d'un template qui s'applique** (GEN-03) — le leur pour ce type
+    de contrat, ou celui du type (MET-04 amendée) — et qui ne sont pas des types d'avenant.
 
     Un type d'avenant (§15.14) ne se génère que depuis le document signé qu'il complète : il
     est proposé sur ce document (`types_avenant_possibles`), pas dans le menu général, où la
@@ -230,7 +231,7 @@ def types_generables(db: Session) -> list[TypeGenerableOut]:
     return [
         TypeGenerableOut.model_validate(type_document)
         for type_document in types_document.lister(db, archive=False)
-        if types_document.est_proposable(type_document)
+        if types_document.est_proposable(type_document, type_contrat)
         and not types_document.est_type_avenant(type_document)
     ]
 
@@ -272,11 +273,12 @@ def nom_fichier_pdf(document: Document) -> str:
 # --------------------------------------------------------------------------------------
 
 
-def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
-    """Type non archivé, générable (§3.3, §5.3) et **doté d'un template** (GEN-03) — la règle de
-    `types_document.est_proposable`, dont chaque condition manquée a ici son refus."""
+def _verifier_type(db: Session, type_document_id: int, type_contrat: str) -> TypeDocument:
+    """Type non archivé, générable (§3.3, §5.3) et **doté d'un template** pour une étude de
+    `type_contrat` (GEN-03, MET-04 amendée) — la règle de `types_document.est_proposable`, dont
+    chaque condition manquée a ici son refus."""
     type_document = types_document.obtenir(db, type_document_id)
-    if types_document.est_proposable(type_document):
+    if types_document.est_proposable(type_document, type_contrat):
         return type_document
     if type_document.archive:
         raise invalid_request(
@@ -292,7 +294,7 @@ def _verifier_type(db: Session, type_document_id: int) -> TypeDocument:
             type_document_id=type_document_id,
             code=type_document.code,
         )
-    types_document.refuser_sans_template(type_document)
+    types_document.refuser_sans_template(type_document, type_contrat)
     return type_document
 
 
@@ -349,14 +351,25 @@ def _document_de_meme_type(
     un brouillon généré l'attend : un avenant déjà envoyé ou signé n'appelle aucune
     confirmation — en refaire un, c'est faire le suivant (AV2 après AV1).
     """
-    requete = select(Document).where(
-        Document.etude_id == etude_id,
-        Document.type_document_id == type_document_id,
-        # `== None` est compilé en `IS NULL` par SQLAlchemy : un document d'étude, qui ne
-        # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
-        # rien rendu, et aucune CE ne se serait jamais régénérée.
-        Document.hubspot_contact_id == hubspot_contact_id,
-        Document.document_parent_id == document_parent_id,
+    requete = (
+        select(Document)
+        .where(
+            Document.etude_id == etude_id,
+            Document.type_document_id == type_document_id,
+            # `== None` est compilé en `IS NULL` par SQLAlchemy : un document d'étude, qui ne
+            # désigne personne, se retrouve donc bien — un `= NULL` littéral n'aurait jamais
+            # rien rendu, et aucune CE ne se serait jamais régénérée.
+            Document.hubspot_contact_id == hubspot_contact_id,
+            Document.document_parent_id == document_parent_id,
+        )
+        # Les avenants que `_regeneration` suggère (`avenants.types_possibles`), templates par
+        # contrat compris : lus ici, dans l'exécuteur, plutôt que paresseusement sur la boucle
+        # d'événements de `preparer`.
+        .options(
+            selectinload(Document.type_document)
+            .selectinload(TypeDocument.types_avenant)
+            .selectinload(TypeDocument.templates_par_contrat)
+        )
     )
     lignes = list(
         db.execute(requete.order_by(Document.created_at.desc(), Document.id.desc())).scalars()
@@ -443,7 +456,7 @@ def _controles_base(
     deux dernières lectures ne refusent rien — elles rendent ce que la suite interprète.
     """
     etude = etudes.obtenir(db, etude_id)
-    type_document = _verifier_type(db, type_document_id)
+    type_document = _verifier_type(db, type_document_id, etude.type_contrat)
     # Avenant (§15.14) : le document d'origine d'abord — un ARM reprend l'intervenant de son
     # RM —, puis l'invariant de MET-16, partagé avec l'import.
     parent, intervenant = documents.verifier_parent_et_intervenant(
@@ -549,7 +562,11 @@ async def preparer(
     async def _lire_template() -> tuple[FichierDrive, dict[str, tuple[str, ...]]]:
         # Lu sur le template, pas sur sa copie : un refus ici ne laisse rien à nettoyer. Un
         # `{{…}}` que le type n'emploie pas est décidé plus loin, par la résolution (GEN-04).
-        fichier = await types_document.template_remplissable(type_document, drive=client_drive)
+        # Le template retenu est celui du type de contrat de l'étude s'il existe, sinon celui
+        # du type (MET-04 amendée) : le commercial n'a rien à choisir.
+        fichier = await types_document.template_remplissable(
+            type_document, type_contrat=etude.type_contrat, drive=client_drive
+        )
         return fichier, await _balises_du_template(fichier, docs_slides=client_docs)
 
     # Template et contexte sont indépendants : lus **ensemble**. `return_exceptions` : un échec

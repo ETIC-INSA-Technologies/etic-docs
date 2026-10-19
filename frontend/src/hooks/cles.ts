@@ -9,7 +9,8 @@ export const clesTypesDocument = {
   liste: (params: ParamsTypesDocument) => ["types-document", "liste", params] as const,
   // Hors du préfixe : écrire un type ne change pas le texte de son template, et l'invalider
   // relirait Google à chaque ajout de balise.
-  balisesTemplate: (id: number) => ["template-types-document", id] as const,
+  balisesTemplate: (id: number, typeContrat: string | null = null) =>
+    ["template-types-document", id, typeContrat] as const,
   templates: () => ["templates-drive"] as const,
 };
 

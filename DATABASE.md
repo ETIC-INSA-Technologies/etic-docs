@@ -45,6 +45,7 @@ erDiagram
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_BALISES : "emploie"
     BALISES ||--o{ TYPES_DOCUMENT_BALISES : "employée par"
     TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_AVENANTS : "avenant de / complété par"
+    TYPES_DOCUMENT ||--o{ TYPES_DOCUMENT_TEMPLATES : "template selon le contrat"
     DOCUMENTS ||--o{ DOCUMENTS : "complété par (avenant)"
 
     ETUDES {
@@ -85,9 +86,15 @@ erDiagram
         bigint id PK
         text code UK
         text famille "commercial, contractuel, intervenant, tresorerie, autre"
+        text nature UK "type de référence : PC, CE, RM… ; nul pour un type libre"
         text role_destinataire
         text template_drive_file_id
         boolean accepte_avenants
+    }
+    TYPES_DOCUMENT_TEMPLATES {
+        bigint type_document_id PK, FK
+        text type_contrat PK "CE, CC, BC"
+        text template_drive_file_id
     }
     TYPES_DOCUMENT_BALISES {
         bigint type_document_id PK, FK
@@ -200,7 +207,8 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 | `id` | `bigint` | PK, identity | |
 | `code` | `text` | `NOT NULL`, `UNIQUE` | Code court (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`, …) |
 | `libelle` | `text` | `NOT NULL` | Libellé affiché |
-| `famille` | `text` | `NOT NULL`, `CHECK (famille IN ('commercial','contractuel','intervenant','tresorerie','autre'))` | Famille de document (§5.3 du cahier). **Elle décide du comportement, pas le code** : seuls les types de la famille `intervenant` portent un intervenant sur leurs documents (MET-16, §4.5). Élargie de trois à cinq valeurs par `0011` |
+| `famille` | `text` | `NOT NULL`, `CHECK (famille IN ('commercial','contractuel','intervenant','tresorerie','autre'))` | Famille de document (§5.3 du cahier). Elle **classe** le type à l'affichage (sections de la carte) ; elle ne décide du comportement que d'un type libre, dont elle fixe la cible (voir ci-dessous). Celle d'un type de référence est celle de sa nature et ne change pas (`409 famille_type_reference`). Élargie de trois à cinq valeurs par `0011` |
+| `nature` | `text` | `NULL`, `UNIQUE` (`uq_types_document_nature`), `CHECK (nature IN ('PC','NDA','CE','CC','BC','AVCE','AVCC','AVBC','CER','BCR','PVFR','PVF','RM','ARM','RMR'))` (`ck_types_document_nature`), `CHECK (nature IS NULL OR nature = code)` (`ck_types_document_nature_code`) | Nature d'un **type de référence** (cahier MET-04 amendée, §15.19, `0027`) — l'une des quinze que le code connaît (`core/natures.py`, seul endroit qui en connaisse une) ; nulle pour un **type libre**. Un type par nature ; son code est celui de sa nature |
 | `role_destinataire` | `text` | `NOT NULL`, `CHECK (role_destinataire IN ('client','intervenant','signataire','payeur'))` | **Clé de rôle métier** (§2) — jamais le nom interne HubSpot (MET-03, MET-05) |
 | `template_drive_file_id` | `text` | `NULL` | Fichier template dans `ETIC Docs/Templates` (ADM-03) ; nul tant qu'aucun template n'est associé, et toujours nul pour un type non générable — une facture (refus à l'enregistrement ; détaché par `0018` là où il existait) |
 | `archive` | `boolean` | `NOT NULL DEFAULT false` | Archivage (ADM-03) : un type archivé n'est plus proposé à la génération ni à l'import, mais reste lisible et filtrable. Remplace `actif` (sens inverse) depuis `0022` |
@@ -208,7 +216,11 @@ Référentiel configurable des types de documents (§5.3, §8.3 du cahier).
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-Les balises qu'un type emploie sont dans `types_document_balises` (§4.18) ; supprimer un type retire ces rattachements, jamais les balises elles-mêmes.
+Les balises qu'un type emploie sont dans `types_document_balises` (§4.18) ; supprimer un type retire ces rattachements, jamais les balises elles-mêmes. Ses templates propres à un type de contrat sont dans `types_document_templates` (§4.19).
+
+**Types de référence et types libres** (cahier MET-04 amendée, §15.13 révisée, `0027`). Un **type de référence** porte une `nature` : semé au démarrage avec ses liens d'avenant de départ (§7), il garde le code, la famille et la **cible** de sa nature ; il s'**archive** mais ne se **supprime** pas (`409 type_reference`), et un type de référence manquant est recréé au démarrage suivant. Libellé, rôle destinataire, templates, balises et liens d'avenant se règlent comme pour tout type. Un **type libre** (`nature` nulle — les factures, ou tout type créé dans l'admin) ne peut pas prendre le code d'une nature (`409 code_reserve`).
+
+**Cible d'un type** — ce que ses documents désignent en plus de l'étude : rien (`etude`), un intervenant (`intervenant`, MET-16) ou un livrable (`livrable`, MET-20 ; PVFR). Elle n'est **pas stockée** : celle d'un type de référence vient de sa nature (RM, ARM, RMR → `intervenant` ; PVFR → `livrable` ; les autres → `etude`), celle d'un type libre de sa famille (`intervenant` → `intervenant`, toute autre → `etude`), par **une** règle, `core/natures.py::cible`. C'est elle, et non la famille, qui décide du comportement : invariant de `documents.hubspot_contact_id` (§4.5), reprise de l'intervenant par un avenant, compatibilité des liens d'avenant (§4.17), balises d'intervenant (§4.18).
 
 ### 4.4 `balises`
 
@@ -224,7 +236,7 @@ Référentiel **unique** des balises de template (§8.3 du cahier, décision §1
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Ajoutée par `0024` : une balise se modifie |
 
-Plus de `type_document_id` ni d'`ordre` depuis `0024` : une balise n'appartient plus à un type, et l'admin les liste par clé. Deux règles applicatives franchissent la table, refusées dès le rattachement plutôt qu'à la génération : une balise dont la source désigne l'intervenant ne s'emploie que sur un type de la famille `intervenant` (`422 balises_hors_famille` au rattachement, `409 balise_employee_hors_famille` si une balise déjà employée hors de cette famille passe à une telle source) ; une balise qui lit le document d'origine d'un avenant (`avenant.*`) ne s'emploie que sur un type d'avenant (`422 balises_hors_avenant` au rattachement, `409 balise_employee_hors_avenant` au changement de source, `409 balises_hors_avenant` si le type cesse d'être un avenant — en retirant ses types d'origine, ou parce que son seul type d'origine le retire de ses avenants ou est supprimé).
+Plus de `type_document_id` ni d'`ordre` depuis `0024` : une balise n'appartient plus à un type, et l'admin les liste par clé. Deux règles applicatives franchissent la table, refusées dès le rattachement plutôt qu'à la génération : une balise dont la source désigne l'intervenant ne s'emploie que sur un type qui a l'intervenant pour cible (§4.3 ; `422 balises_hors_famille` au rattachement, `409 balise_employee_hors_famille` si une balise déjà employée sur un type d'une autre cible passe à une telle source) ; une balise qui lit le document d'origine d'un avenant (`avenant.*`) ne s'emploie que sur un type d'avenant (`422 balises_hors_avenant` au rattachement, `409 balise_employee_hors_avenant` au changement de source, `409 balises_hors_avenant` si le type cesse d'être un avenant — en retirant ses types d'origine, ou parce que son seul type d'origine le retire de ses avenants ou est supprimé).
 
 ### 4.5 `documents`
 
@@ -252,11 +264,11 @@ Référence d'un fichier stocké sur le Drive partagé (§8.1, §8.2, INT-03/INT
 
 **Limite connue, non fermée.** Aucune contrainte d'unicité ne porte sur `(etude_id, type_document_id)`, et la génération ne pose pas de verrou : **deux générations simultanées** du même type sur la même étude ne se voient pas l'une l'autre et insèrent **deux brouillons**, chacun avec son fichier sur le Drive. Ce n'est pas une corruption — les deux lignes sont complètes et cohérentes —, et la fenêtre est celle d'un double clic ou de deux utilisateurs au même instant. Une contrainte d'unicité ne serait pas la bonne réponse : plusieurs documents d'un même type sur une étude sont légitimes (avenants, factures), et GEN-06 distingue déjà le remplacement d'un brouillon généré de la création d'une nouvelle ligne. Le point est **ouvert** ; aucune route ne supprime un document (§10), le brouillon en trop se traite donc hors application — ou se laisse vivre, un brouillon n'engageant rien.
 
-**Invariant applicatif de `hubspot_contact_id`** (MET-16) : renseigné exactement pour les documents dont le type appartient à la famille `intervenant` (§4.3), nul pour tous les autres. La base **ne peut pas** le garantir — la famille vit sur `types_document`, et un `CHECK` ne franchit pas la table ; un déclencheur coûterait plus qu'il ne rapporterait pour un invariant que toutes les écritures traversent déjà. Il est tenu par `services/documents.py`, avant tout dépôt sur le Drive : un RM sans intervenant, un RM pour un contact absent du bloc Personnes du JSON d'étude, ou un intervenant posé sur une convention ou une facture sont refusés en `422` sur ce champ. Le `CHECK` de la base dit seulement qu'un identifiant présent n'est pas vide — sans quoi « pas d'intervenant » aurait deux formes.
+**Invariant applicatif de `hubspot_contact_id`** (MET-16) : renseigné exactement pour les documents dont le type a l'**intervenant pour cible** (§4.3 : RM, ARM, RMR, ou type libre de la famille `intervenant`), nul pour tous les autres. La base **ne peut pas** le garantir — la cible se lit sur `types_document`, et un `CHECK` ne franchit pas la table ; un déclencheur coûterait plus qu'il ne rapporterait pour un invariant que toutes les écritures traversent déjà. Il est tenu par `services/documents.py`, avant tout dépôt sur le Drive : un RM sans intervenant, un RM pour un contact absent du bloc Personnes du JSON d'étude, ou un intervenant posé sur une convention ou une facture sont refusés en `422` sur ce champ. Le `CHECK` de la base dit seulement qu'un identifiant présent n'est pas vide — sans quoi « pas d'intervenant » aurait deux formes.
 
 **Date de signature présumée** (§15.16). ETIC Docs ne voit pas la signature d'un document : il apprend qu'elle a eu lieu. `signe_le` porte donc, aux Lots 1 et 2, la date **du jour (UTC) où le document passe à `signe`** (`PATCH /documents/{id}/statut`) ou **est importé déjà signé** (ADM-02), posée par `services/statuts_document.py::signe_le` — pas la date écrite sur le document, qui peut la précéder de plusieurs jours. Les documents signés avant `0025` ont reçu la date de la dernière entrée d'audit `document.statut` qui les a passés à `signe`, à défaut celle de leur référencement : une présomption de plus. Aucun écran ne la saisit ni ne la corrige, et l'interface ne signale pas qu'elle est présumée. **Elle peut donc être fausse** dans un avenant généré, qui doit être relu. Le fournisseur de signature du Lot 3 la remplacera par la date réelle (`DossierSignature.horodatage`, `INTEGRATIONS.md` §4).
 
-**Invariant applicatif de `document_parent_id`** (§15.14) : renseigné exactement pour les documents dont le type est un **type d'avenant** (lié dans `types_document_avenants`, §4.17), nul pour tous les autres ; le parent est de la **même étude**, d'un type **lié** au type de l'avenant, au statut **`signe`** au moment du rattachement, et n'est pas lui-même un avenant. Un avenant de la famille `intervenant` (ARM) reprend le `hubspot_contact_id` de son parent. Tenu par `services/avenants.py::verifier_parent`, **à l'écriture** — import et génération, avant tout dépôt sur le Drive —, pour la même raison que l'invariant ci-dessus : il franchit la table. **Non rétroactif** : les AV et ARM référencés avant `0023` restent sans parent, rien ne permettant de deviner quel document ils complétaient. Les avenants d'un même parent se numérotent dans l'ordre de création (`created_at`, `id`) : AV1, AV2…, rang porté par le nom du fichier généré et servi avec chaque document (`rang_avenant`, `services/avenants.py::champs_sortie`). Le rang décidé avant la copie est revérifié au référencement, sous le verrou de ligne du parent : une génération concurrente qui l'a pris entre-temps fait refuser la seconde (`409 avenant_concurrent`, copie mise à la corbeille). Une famille ne change pas non plus en franchissant la limite `intervenant` tant que le type a des liens d'avenant (`409 famille_type_lie`), puisque cela romprait la règle des liens.
+**Invariant applicatif de `document_parent_id`** (§15.14) : renseigné exactement pour les documents dont le type est un **type d'avenant** (lié dans `types_document_avenants`, §4.17), nul pour tous les autres ; le parent est de la **même étude**, d'un type **lié** au type de l'avenant, au statut **`signe`** au moment du rattachement, et n'est pas lui-même un avenant. Un avenant qui a l'intervenant pour cible (ARM, RMR) reprend le `hubspot_contact_id` de son parent. Tenu par `services/avenants.py::verifier_parent`, **à l'écriture** — import et génération, avant tout dépôt sur le Drive —, pour la même raison que l'invariant ci-dessus : il franchit la table. **Non rétroactif** : les AV et ARM référencés avant `0023` restent sans parent, rien ne permettant de deviner quel document ils complétaient. Les avenants d'un même parent se numérotent dans l'ordre de création (`created_at`, `id`) : AV1, AV2…, rang porté par le nom du fichier généré et servi avec chaque document (`rang_avenant`, `services/avenants.py::champs_sortie`). Le rang décidé avant la copie est revérifié au référencement, sous le verrou de ligne du parent : une génération concurrente qui l'a pris entre-temps fait refuser la seconde (`409 avenant_concurrent`, copie mise à la corbeille). La famille d'un type libre ne change pas non plus en changeant sa cible tant que le type a des liens d'avenant (`409 famille_type_lie`), puisque cela romprait la règle des liens.
 
 ### 4.6 `liaisons_compte`
 
@@ -460,9 +472,9 @@ Quel type d'avenant complète quel type (cahier §5.3, décision §15.14, `0023`
 | `type_avenant_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type d'avenant (AV, ARM) |
 | `type_parent_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE`, indexé ; `CHECK (type_avenant_id <> type_parent_id)` | Le type qu'il complète (CE, CC, BC ; RM) |
 
-Clé primaire composite `(type_avenant_id, type_parent_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses liens. Règles applicatives (`services/avenants.py::configurer_avenants`), qui portent sur plusieurs lignes : un type n'est pas à la fois avenant et parent (un avenant complète le document d'origine) ; un parent **reçoit des avenants** (`accepte_avenants`), un type d'avenant n'en reçoit pas ; un avenant de la famille `intervenant` ne complète qu'un type de la même famille, dont il reprend l'intervenant, et inversement ; un lien employé par un document rattaché ne se retire pas.
+Clé primaire composite `(type_avenant_id, type_parent_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses liens. Règles applicatives (`services/avenants.py::configurer_avenants`), qui portent sur plusieurs lignes : un type n'est pas à la fois avenant et parent (un avenant complète le document d'origine) ; un parent **reçoit des avenants** (`accepte_avenants`), un type d'avenant n'en reçoit pas ; un avenant qui a l'intervenant pour cible ne complète qu'un type de même cible, dont il reprend l'intervenant, et inversement ; un lien employé par un document rattaché ne se retire pas.
 
-**Liens de départ** posés par `0023` — AV → CE, CC, BC ; ARM → RM — **seulement si les deux types existent** (`INSERT … SELECT` sur les codes) : une base sans type seedé n'en reçoit aucun.
+**Liens de départ** des types de référence (cahier MET-04 amendée) — AVCE et CER → CE, AVCC → CC, AVBC et BCR → BC, ARM et RMR → RM — posés par le seed (§7) quand l'un des deux types vient d'être créé : un lien que l'admin a retiré n'est pas recréé. Ceux de `0023` (AV → CE, CC, BC ; ARM → RM) ne valaient que si les types existaient ; la remise à zéro de `0026` les a effacés.
 
 ### 4.18 `types_document_balises`
 
@@ -473,7 +485,21 @@ Quelles balises un type de document emploie (cahier §8.3, décision §15.15, `0
 | `type_document_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type qui emploie la balise |
 | `balise_id` | `bigint` | PK, FK → `balises(id)` `ON DELETE CASCADE`, indexé | La balise employée |
 
-Clé primaire composite `(type_document_id, balise_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses rattachements, et une balise supprimée est retirée des types qui l'employaient — l'admin les nomme avant de confirmer, et l'entrée `balise.suppression` les garde (§4.7). L'index sur `balise_id` sert « quels types emploient cette balise ? », lu à chaque liste du référentiel ; la clé primaire, qui commence par le type, ne le couvre pas. Règle applicative (`services/types_document.py::remplacer_balises`) : une balise qui désigne l'intervenant ne se rattache qu'à un type de la famille `intervenant` (`422`, type `balises_hors_famille`).
+Clé primaire composite `(type_document_id, balise_id)`. `CASCADE` des deux côtés : un type supprimé emporte ses rattachements, et une balise supprimée est retirée des types qui l'employaient — l'admin les nomme avant de confirmer, et l'entrée `balise.suppression` les garde (§4.7). L'index sur `balise_id` sert « quels types emploient cette balise ? », lu à chaque liste du référentiel ; la clé primaire, qui commence par le type, ne le couvre pas. Règle applicative (`services/types_document.py::remplacer_balises`) : une balise qui désigne l'intervenant ne se rattache qu'à un type qui a l'intervenant pour cible (§4.3 ; `422`, type `balises_hors_famille`). Les balises d'un type valent pour tous ses templates, le sien comme ceux de ses types de contrat (§4.19).
+
+### 4.19 `types_document_templates`
+
+Template **propre à un type de contrat d'étude** (CE, CC ou BC, cahier §5.1.1) qu'un type, de référence ou libre, porte en plus de son template (cahier MET-04 amendée, « Template selon le contrat » ; ADM-03 ; `0027`). À la génération, le template du type de contrat de l'étude (`etudes.type_contrat`) est retenu s'il existe, sinon celui du type (`types_document.template_drive_file_id`) — `services/types_document.py::template_pour`. Le commercial n'a rien à choisir : le type de contrat ne fait que choisir le template. Un type est proposé à la génération d'une étude si l'un ou l'autre s'applique.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `type_document_id` | `bigint` | PK, FK → `types_document(id)` `ON DELETE CASCADE` | Le type |
+| `type_contrat` | `text` | PK, `CHECK (type_contrat IN ('CE','CC','BC'))` (`ck_types_document_templates_type_contrat`) | Le type de contrat d'étude pour lequel ce template est retenu |
+| `template_drive_file_id` | `text` | `NOT NULL`, `CHECK (template_drive_file_id <> '')` | Fichier template dans `ETIC Docs/Templates`, vérifié dans Drive comme celui du type (ADM-03) ; refusé pour un type non générable |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+
+Clé primaire composite `(type_document_id, type_contrat)` : un template par type et par contrat ; pas de ligne, pas de template propre. `CASCADE` : un type supprimé emporte ses lignes, les fichiers restent sur le Drive. Écrit par `PATCH /api/v1/types-document/{id}` (`templates_contrat`, `null` retire), journalisé en `type.modification` comme le template du type (`details.champs_modifies` : `templates_contrat.BC`, sans identifiant Drive). La page du type confronte les balises à chacun de ses templates (`GET …/balises-template?type_contrat=BC`).
 
 ---
 
@@ -507,6 +533,8 @@ Les index couvrent les champs de recherche exigés par DATA-02 (numéro d'étude
 | `types_document_balises` | `ix_types_document_balises_balise_id` | B-tree | Types qui emploient une balise (liste du référentiel, suppression) |
 | `types_document_avenants` | `pk_types_document_avenants` | unique B-tree composite (`type_avenant_id`, `type_parent_id`) | Types qu'un type d'avenant complète |
 | `types_document_avenants` | `ix_types_document_avenants_type_parent_id` | B-tree | Types d'avenant qu'un document peut recevoir, lus par son type |
+| `types_document` | `uq_types_document_nature` | unique B-tree | Un type de référence par nature (`NULL` non contraint : autant de types libres que nécessaire) |
+| `types_document_templates` | `pk_types_document_templates` | unique B-tree composite (`type_document_id`, `type_contrat`) | Templates par contrat d'un type, lus avec lui |
 | `liaisons_compte` | `uq_liaisons_compte_hubspot_user_id` | unique B-tree | Résolution de l'identité de la carte à chaque requête |
 | `liaisons_compte` | `uq_liaisons_compte_membre_id` | unique B-tree | Unicité côté membre |
 | `evenements_audit` | `ix_evenements_audit_cible` | B-tree composite (`cible_type`, `cible_id`) | Historique d'une entité |
@@ -545,13 +573,14 @@ brouillon ──► envoye ──► signe
 
 ## 7. Données d'initialisation (seed)
 
-**Aucun type de document n'est créé d'office** (décision du 2026-10-05, cahier §15.13) : le référentiel est entièrement administré (ADM-03), et aucun code n'attend l'existence d'un type particulier — le type de contrat d'une étude (CE, CC, BC, `etudes.type_contrat`) n'est pas un type de document. Une base neuve démarre avec un référentiel vide ; une base où `0002` et `0011` ont semé leurs types, avant leur réécriture, les garde, archivables et supprimables comme les autres.
+Le seed (`seeds/seed.py`, joué au démarrage du conteneur après `alembic upgrade head`, sous le verrou de `docker-entrypoint.py`, *create-only*) pose deux choses, et rien d'autre :
 
-> **À livrer** (cahier MET-04 amendée, §15.19, décision du 2026-10-19) : les quinze **types de référence** seront semés par `seeds/seed.py`, et une migration remettra la production à zéro, sauf `parametres`. Cette section, §4.3 et §8 se mettront à jour avec ce code.
+- les **paramètres** dont le code porte le repli (§4.8) ;
+- les quinze **types de référence** (cahier MET-04 amendée, §15.13 révisée, §15.19 ; `semer_types_reference`), un par nature de `core/natures.py` : PC, NDA, CE, CC, BC, AVCE, AVCC, AVBC, CER, BCR, PVFR, PVF, RM, ARM, RMR — code, libellé par défaut, famille, rôle destinataire, `accepte_avenants` (CE, CC, BC, RM) et `nature`, **sans template ni balise**, que l'admin associe ensuite. Avec eux, les **liens d'avenant de départ** (§4.17), posés seulement pour un lien dont l'un des deux types vient d'être créé.
 
-**Aucune balise non plus** (décision du 2026-10-06, cahier §15.15) : chaque Junior-Entreprise paramètre les siennes, contre son propre portail HubSpot ; `0024` recrée la table `balises` vide.
+*Create-only* : un type de référence existant n'est jamais réécrit — libellé, destinataire, archivage, templates et liens réglés dans l'admin survivent aux redéploiements, et un lien de départ retiré n'est pas recréé. Un type de référence effacé hors de l'application est recréé au démarrage suivant, avec ses liens. Un **type libre qui porte déjà le code d'une nature** (base de développement d'avant `0027`) est **adopté** : il prend la nature et la famille de sa nature, garde le reste — liens et `accepte_avenants` compris ; un lien de départ vers lui n'est posé que si les règles de §4.17 l'admettent (il reçoit des avenants). La sortie du seed nomme ce qu'il a créé ou adopté ; il n'écrit rien au journal d'audit, comme pour les paramètres.
 
-Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne pose que les **paramètres** dont le code porte le repli (§4.8).
+Les **types libres** — les factures (FA, FI, FS, produites par Pennylane, §3.3 du cahier), ou tout autre type — ne sont pas semés : l'admin les crée. **Aucune balise non plus** (décision du 2026-10-06, cahier §15.15) : chaque Junior-Entreprise paramètre les siennes, contre son propre portail HubSpot.
 
 ## 8. Migrations Alembic
 
@@ -562,8 +591,8 @@ Le seed (`seeds/seed.py`, joué au démarrage du conteneur, *create-only*) ne po
 - Les **index exigés par DATA-02** figurent explicitement dans les migrations (critère d'acceptation).
 - Convention de nommage des contraintes déclarée dans les métadonnées SQLAlchemy (§2) — les noms sont stables et prévisibles.
 - Toute migration modifiant le schéma met à jour **ce document dans le même commit** (tables, ERD, index).
-- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration. Puis de `0021` : le phasage technique sort des documents (§15.11 du cahier) — identifiant Drive recopié sur `analyses_phasage`, documents et type `PT` supprimés, sans rien exiger de leur présence ; `downgrade` qui recrée un document par fichier encore analysé, orphelins perdus. Exception assumée, `0023` (§15.14) : la règle « un avenant a un document d'origine » n'est **pas** appliquée aux AV et ARM déjà référencés — aucune donnée ne dit quel document ils complétaient, et en inventer un serait pire que l'absence ; elle vaut à l'écriture seulement. Autre exception assumée, `0024` (§15.15) : **perte de données décidée**, sans mise en conformité — la table `balises` est recréée **vide**, balises et rattachements perdus, parce qu'aucune règle ne permet de fusionner deux balises de même clé et de sources différentes, et que la production n'était pas encore en service (choix de Lino du 2026-10-06). Seul `accepte_avenants` est déduit des données (vrai pour les types déjà parents d'un lien). Puis `0025` (§15.16) : la date de signature, désormais exigée de tout document signé, est **présumée** pour ceux qui l'étaient déjà (dernière entrée d'audit de passage à `signe`, sinon `created_at`) plutôt que laissée vide.
-- Une migration de données qui pose des **lignes de référentiel** (`0023` : liens d'avenant de départ) les conditionne à l'existence des types qu'elles désignent, par code : elle fonctionne sur une base neuve comme sur une base peuplée.
+- Une **règle métier resserrée** sur des données déjà écrites les met en conformité par une **migration de données**, une fois, plutôt que de tolérer l'ancien état dans le code (règle du dépôt : pas de code de compatibilité). La règle y est recopiée, pas importée : la migration est un instantané. Ce fut le cas de `0018` : template détaché des types non générables (facture, `PT`), dont le refus à l'enregistrement devient inconditionnel ; `downgrade` sans restauration. Puis de `0021` : le phasage technique sort des documents (§15.11 du cahier) — identifiant Drive recopié sur `analyses_phasage`, documents et type `PT` supprimés, sans rien exiger de leur présence ; `downgrade` qui recrée un document par fichier encore analysé, orphelins perdus. Exception assumée, `0023` (§15.14) : la règle « un avenant a un document d'origine » n'est **pas** appliquée aux AV et ARM déjà référencés — aucune donnée ne dit quel document ils complétaient, et en inventer un serait pire que l'absence ; elle vaut à l'écriture seulement. Autre exception assumée, `0024` (§15.15) : **perte de données décidée**, sans mise en conformité — la table `balises` est recréée **vide**, balises et rattachements perdus, parce qu'aucune règle ne permet de fusionner deux balises de même clé et de sources différentes, et que la production n'était pas encore en service (choix de Lino du 2026-10-06). Seul `accepte_avenants` est déduit des données (vrai pour les types déjà parents d'un lien). Puis `0025` (§15.16) : la date de signature, désormais exigée de tout document signé, est **présumée** pour ceux qui l'étaient déjà (dernière entrée d'audit de passage à `signe`, sinon `created_at`) plutôt que laissée vide. Enfin `0026` (§15.19) : **remise à zéro décidée** de toute la base sauf `parametres`, journal d'audit compris — l'exception unique à NFR-04 (§9) —, avant les types de référence ; `downgrade` sans restauration, qui ne fait rien.
+- Une migration de données qui pose des **lignes de référentiel** (`0023` : liens d'avenant de départ) les conditionne à l'existence des types qu'elles désignent, par code : elle fonctionne sur une base neuve comme sur une base peuplée. Les types de référence et leurs liens, eux, ne sont pas posés par migration mais par le seed (§7), qui recrée un type manquant à chaque démarrage.
 - Migration de **version du schéma JSON** (MET-07) : procédure documentée avec la migration concernée — mise à jour du modèle Pydantic, migration de données des `payload`, incrément de `schema_version`. Procédure normative : docstring de `backend/app/schemas/etude_json/__init__.py`. Le critère est unique — *tout payload déjà écrit dans la version N reste lisible par le module N* :
   - un **ajout optionnel avec valeur par défaut** reste dans la même version, module modifié en place : les payloads antérieurs se relisent avec la valeur par défaut, sans migration de données. Ce fut le cas du bloc `transaction`, ajouté à la v1 publiée, et du bloc `frais_saisis`, ajouté à la v2 ;
   - tout **changement cassant** — champ rendu requis, suppression, renommage, resserrement d'un type ou d'une contrainte, changement de sens d'un champ — impose une **nouvelle version** (module renommé, conversion pure, migration Alembic de données des `payload` et de `schema_version`) ; les champs requis de la version publiée sont figés par un test (`test_met07_les_champs_requis_de_la_version_publiee_sont_figes`). Ce fut le cas de la v3 (`0017`) : `etude.type_contrat` et `etude.titre`, ajoutés en optionnels à la v1, rendus requis, et `sync.updated_at` renommé `sync.synchronise_le` ; puis de la v4 (`0020`) : bloc `sync` facultatif, absent avant toute synchronisation, et `sync.source` retiré ;
@@ -581,7 +610,7 @@ Deux rôles distincts, identifiants fournis par variables d'environnement (NFR-0
 | `eticdocs_owner` | Migrations Alembic (CI/déploiement) | Propriétaire du schéma : DDL + DML |
 | `eticdocs_app` | Application (FastAPI) | DML sur les tables métier ; sur `evenements_audit` : **`INSERT` et `SELECT` uniquement** |
 
-La restriction `INSERT`/`SELECT` sur `evenements_audit` garantit **au niveau base** que le journal d'audit n'est pas modifiable via l'application (NFR-04), en complément de l'absence d'endpoint de modification.
+La restriction `INSERT`/`SELECT` sur `evenements_audit` garantit **au niveau base** que le journal d'audit n'est pas modifiable via l'application (NFR-04), en complément de l'absence d'endpoint de modification. **Exception unique** (cahier §15.19) : la migration `0026` vide le journal avec le reste de la base, sous le rôle propriétaire, que le `REVOKE` ne vise pas ; aucun droit n'est accordé au rôle applicatif pour cela (§8).
 
 **Où elle est posée** : dans la migration **`0001_initial`**, immédiatement après la création de la table (`REVOKE UPDATE, DELETE, TRUNCATE` puis `GRANT SELECT, INSERT`), conditionnée au dialecte PostgreSQL — la suite de tests tourne sur SQLite. Ce n'est pas un choix esthétique : le script d'initialisation du conteneur PostgreSQL (`docker-compose.yml`, `configs.init_roles`) ne peut pas la poser, puisqu'il s'exécute à la création du volume, avant que la table n'existe. Si le rôle `eticdocs_app` est absent (poste de développement à rôle unique), la migration **n'échoue pas** mais émet un `WARNING` — visible dans la sortie d'Alembic et dans le journal du serveur PostgreSQL. Un tel avertissement signifie que NFR-04 n'est **pas** garanti au niveau base, et doit être traité.
 
@@ -660,6 +689,7 @@ Les questions de `CAHIER_DES_CHARGES.md` §15 sont toutes tranchées (2026-09-18
 - ~~`documents` : identifiant Drive du **PDF exporté** (GEN-05) et **origine** (importé ou généré), à ajouter avec la génération qui les lira~~ **fait** (`0015`, §4.5) ; ~~**intervenant** pour un document intervenant (MET-16, indexé — DATA-02)~~ **fait** (`0011`, §4.5) ;
 - ~~`types_document` : familles `commercial` et `intervenant`, types PC, NDA, AV, RM, ARM et PT (MET-04, MET-05)~~ **fait** (`0011`, §4.3 et §7) ;
 - ~~`balises` : **source** et **format** de chaque balise (GEN-02, ADM-03)~~ **fait** (`0014`, §4.4) ; puis, décision §15.15, **référentiel unique** à clé unique et source obligatoire, rattaché aux types par `types_document_balises`, et `types_document.accepte_avenants` (`0024`, §4.3, §4.4, §4.18) ;
+- ~~**types de référence** (MET-04 amendée, §15.13 révisée, §15.19) : `types_document.nature`, templates par type de contrat (`types_document_templates`), remise à zéro de la production sauf les paramètres~~ **faits** (`0026`, `0027`, §4.3, §4.19, §7) ; le livrable que désigne un PVFR (MET-20) reste à livrer ;
 - ~~`parametres` : valeur **chiffrée au repos** pour un secret d'intégration — clé API Claude (NFR-02, ADM-04)~~ **faite**, sans migration : la clé `ia.cle_api` range son chiffré dans la valeur JSON existante (§4.8) ;
 - ~~JSON d'étude **v2** (MET-07) : intervenants et JEH des phases, taux de rétribution, total signé sans frais de la transaction, bloc Phasage, retrait du bloc `taux` ; les `payload` v1 migrés une fois, selon la procédure de §8~~ **faite** (`0010`) ; la même migration élargit le `CHECK` de `incoherences.nature` (§4.9). JSON d'étude **v3** (`0017`) : identité complète requise, horodatage de synchronisation renommé. JSON d'étude **v4** (`0020`) : bloc `sync` absent avant toute synchronisation, sans `source` ; colonne `sync_source` supprimée, `sync_at` nullable.
 
@@ -799,8 +829,27 @@ PK composite, FK `CASCADE` des deux côtés, index sur la balise) ; `types_docum
 portail lues à la génération, jamais persistées. `downgrade` : colonne et table de liens
 supprimées, `balises` recréée dans sa forme de `0014`, vide.
 
-**2026-10-19 — `0025` (tête).** Décision §15.16 du cahier : `documents.signe_le` (`date`), liée
+**2026-10-19 — `0025`.** Décision §15.16 du cahier : `documents.signe_le` (`date`), liée
 au statut par `ck_documents_signe_le` (§4.5, §6). Date **présumée** : jour du passage à `signe` ou
 de l'import déjà signé ; documents déjà signés datés de leur dernière entrée d'audit de passage à
 `signe`, sinon de leur référencement (§8). `downgrade` : contrainte et colonne supprimées, dates
 perdues.
+
+**2026-10-19 — `0026`, remise à zéro.** Décision §15.19 du cahier : toutes les tables de
+données sont vidées — documents, types, balises et rattachements, études et JSON, analyses de
+phasage, incohérences, **journal d'audit**, liaisons de comptes, sessions, jetons de liage et de
+dépôt, empreintes de la carte —, sauf `parametres` ; les fichiers du Drive ne sont pas touchés.
+Un seul `TRUNCATE … RESTART IDENTITY`, **sans `CASCADE`** (une table hors liste qui en
+référencerait une ferait échouer plutôt que vider en silence), sous le rôle propriétaire : vider le
+journal est l'exception unique à NFR-04, faite par la migration, et le rôle applicatif garde son
+absence de droit de suppression (§9). Liste des tables recopiée, contrôlée par
+`tests/test_natures.py`. Le job « Migrations PostgreSQL » la joue sur des données (études, JSON,
+une entrée d'audit, un paramètre) : tout disparaît sauf le paramètre. `downgrade` : sans
+restauration, ne fait rien.
+
+**2026-10-19 — `0027` (tête).** Cahier MET-04 amendée, §15.13 révisée : `types_document.nature`
+(`text`, nullable, `UNIQUE`, `CHECK` de liste des quinze natures recopiée, `CHECK (nature IS NULL
+OR nature = code)`) et table `types_document_templates` (§4.19 : PK composite, FK `CASCADE`,
+`CHECK` de liste sur `type_contrat`, identifiant non vide). Les types de référence sont semés au
+démarrage par le seed (§7), pas par la migration. `downgrade` : table et colonne supprimées,
+templates par contrat et natures perdus, les types restent, devenus libres.

@@ -194,8 +194,9 @@ STATUTS_DOCUMENT: Final[tuple[str, ...]] = ("brouillon", "envoye", "signe")
 # du cahier ; `autre` ferme la liste, c'est la famille d'un type cree a la main dans l'admin.
 FAMILLE_COMMERCIAL: Final[str] = "commercial"
 FAMILLE_CONTRACTUEL: Final[str] = "contractuel"
-#: Famille des documents qui **designent un intervenant** de l'etude (MET-16) : RM et ARM. Seule
-#: famille dont un document porte un `documents.hubspot_contact_id`.
+#: Famille des documents intervenants (RM, ARM, RMR). Elle ne decide plus du comportement :
+#: c'est la **cible** du type (`core/natures.py`) qui fait qu'un document designe un intervenant
+#: (MET-16) ; un type libre de cette famille a l'intervenant pour cible.
 FAMILLE_INTERVENANT: Final[str] = "intervenant"
 FAMILLE_TRESORERIE: Final[str] = "tresorerie"
 FAMILLE_AUTRE: Final[str] = "autre"

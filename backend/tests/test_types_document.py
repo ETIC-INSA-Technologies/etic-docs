@@ -24,7 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import constants
-from app.models import Balise, TypeDocument, TypeDocumentBalise
+from app.models import Balise, TypeDocument, TypeDocumentBalise, TypeDocumentTemplate
 from app.schemas.type_document import FamilleDocument, RoleMetier
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
@@ -80,14 +80,14 @@ def test_adm03_la_lecture_du_referentiel_liste_les_types(
 ):
     """MET-04 : les types configurés sont visibles — c'est ce que l'admin affiche."""
     make_type_document(code="FA", libelle="Facture d'acompte", famille="tresorerie")
-    make_type_document(code="CE", libelle="Convention d'étude")
+    make_type_document(code="CX", libelle="Convention maison")
 
     reponse = client.get(RACINE, headers=entetes_manage)
 
     assert reponse.status_code == 200, reponse.text
     corps = reponse.json()
     # Tri par code : l'ordre de création ne doit pas transparaître dans la liste.
-    assert [ligne["code"] for ligne in corps] == ["CE", "FA"]
+    assert [ligne["code"] for ligne in corps] == ["CX", "FA"]
     assert corps[1]["libelle"] == "Facture d'acompte"
     assert corps[1]["famille"] == "tresorerie"
     # Les balises se lisent par type (`…/balises`) : la liste ne les charge pas pour rien.
@@ -100,14 +100,14 @@ def test_adm03_les_types_archives_restent_visibles_et_filtrables(
     """Un archivage ne doit pas être irréversible depuis l'interface : le type reste listé, et
     le filtre `archive` sépare les types proposables à la saisie des types archivés."""
     make_type_document(code="OLD", archive=True)
-    make_type_document(code="CE")
+    make_type_document(code="NEW")
 
     def codes(**params: Any) -> list[str]:
         reponse = client.get(RACINE, params=params, headers=entetes_manage)
         return [ligne["code"] for ligne in reponse.json()]
 
-    assert codes() == ["CE", "OLD"]
-    assert codes(archive=False) == ["CE"]
+    assert codes() == ["NEW", "OLD"]
+    assert codes(archive=False) == ["NEW"]
     assert codes(archive=True) == ["OLD"]
 
 
@@ -117,8 +117,8 @@ def test_adm03_le_referentiel_dit_quels_types_se_generent(
     """`generable` : la règle de la génération (`types_document.est_proposable`), servie pour
     que l'écran ne la recopie pas — non archivé, pas une facture, doté d'un template."""
     for code, famille, archive, template in (
-        ("CE", "contractuel", False, "T-CE"),
-        ("NDA", "contractuel", False, None),
+        ("AVEC", "contractuel", False, "T-AVEC"),
+        ("SANS", "contractuel", False, None),
         ("OLD", "contractuel", True, "T-OLD"),
         ("FA", constants.FAMILLE_TRESORERIE, False, "T-FA"),
     ):
@@ -129,11 +129,35 @@ def test_adm03_le_referentiel_dit_quels_types_se_generent(
     reponse = client.get(RACINE, headers=entetes_manage)
 
     assert {ligne["code"]: ligne["generable"] for ligne in reponse.json()} == {
-        "CE": True,
+        "AVEC": True,
         "FA": False,
-        "NDA": False,
         "OLD": False,
+        "SANS": False,
     }
+
+
+def test_met04_le_referentiel_dit_pour_quels_contrats_un_type_se_genere(
+    client, entetes_manage, type_reference
+):
+    """`contrats_generables` : la règle du template retenu (`types_document.template_pour`),
+    contrat par contrat — le template propre au contrat, sinon celui du type. L'écran de
+    génération filtre par elle sans la recopier."""
+    type_reference(
+        "RM",
+        templates_par_contrat=[
+            TypeDocumentTemplate(type_contrat="BC", template_drive_file_id="T-BC")
+        ],
+    )
+    type_reference("CE", template_drive_file_id="T-CE")
+
+    reponse = client.get(RACINE, headers=entetes_manage)
+
+    corps = {ligne["code"]: ligne for ligne in reponse.json()}
+    assert corps["RM"]["contrats_generables"] == ["BC"]
+    assert corps["RM"]["generable"] is True
+    assert corps["CE"]["contrats_generables"] == ["CE", "CC", "BC"]
+    assert corps["PVF"]["contrats_generables"] == []
+    assert corps["PVF"]["generable"] is False
 
 
 def test_adm03_un_type_inconnu_repond_404(client, entetes_manage):
@@ -182,7 +206,7 @@ def test_adm03_un_avenant_se_cree_lie_aux_types_qu_il_complete(
     client, entetes_manage, make_type_document, db: Session
 ):
     """§15.15 : l'avenant naît lié à ses types d'origine, en une seule écriture."""
-    ce = make_type_document(code="CE", accepte_avenants=True)
+    ce = make_type_document(code="CX", accepte_avenants=True)
 
     reponse = client.post(RACINE, headers=entetes_manage, json=_creation(types_parents_ids=[ce.id]))
 
@@ -197,7 +221,7 @@ def test_adm03_un_avenant_au_lien_refuse_n_est_pas_cree(
 ):
     """Un lien refusé — ici vers un type qui ne reçoit pas d'avenant — ne laisse aucun type à
     moitié configuré : la création est annulée avec lui."""
-    nda = make_type_document(code="NDA")
+    nda = make_type_document(code="NX")
 
     reponse = client.post(
         RACINE, headers=entetes_manage, json=_creation(types_parents_ids=[nda.id])
@@ -210,22 +234,22 @@ def test_adm03_un_avenant_au_lien_refuse_n_est_pas_cree(
 
 def test_adm03_le_code_est_normalise_avant_enregistrement(client, entetes_manage):
     """« ce » et « CE » désigneraient deux types que l'unicité laisserait passer."""
-    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=" ce "))
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=" fa "))
 
     assert reponse.status_code == 201, reponse.text
-    assert reponse.json()["code"] == "CE"
+    assert reponse.json()["code"] == "FA"
 
 
 def test_adm03_un_code_deja_pris_repond_409(client, entetes_manage, make_type_document):
     """Une valeur déjà prise est un conflit explicite, jamais une erreur interne."""
-    make_type_document(code="CE")
+    make_type_document(code="FA")
 
-    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code="CE"))
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code="FA"))
 
     assert reponse.status_code == 409, reponse.text
     corps = erreur(reponse)
     assert corps["code"] == "conflict"
-    assert corps["details"]["code"] == "CE"
+    assert corps["details"]["code"] == "FA"
 
 
 def test_adm03_un_role_hors_referentiel_metier_est_refuse(client, entetes_manage):
@@ -244,7 +268,7 @@ def test_adm03_modification_partielle_ne_touche_pas_le_reste(
     client, entetes_manage, make_type_document
 ):
     """MET-05 : la propriété modifiée change, les autres non."""
-    type_document = make_type_document(code="CE", libelle="Convention", famille="contractuel")
+    type_document = make_type_document(code="CX", libelle="Convention", famille="contractuel")
 
     reponse = client.patch(
         f"{RACINE}/{type_document.id}",
@@ -256,7 +280,7 @@ def test_adm03_modification_partielle_ne_touche_pas_le_reste(
     corps = reponse.json()
     assert corps["libelle"] == "Convention d'étude"
     assert corps["famille"] == "contractuel"
-    assert corps["code"] == "CE"
+    assert corps["code"] == "CX"
 
 
 # --- Templates du Drive : le serveur propose, l'écran choisit (ADM-03) --------------------
@@ -331,7 +355,7 @@ def test_adm03_association_d_un_template_drive(
     client, entetes_manage, make_type_document, drive_simule
 ):
     """ADM-03 : « association d'un template choisi dans la liste des templates du Drive »."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     drive_simule.deposer_template("Modèle inutilisé", racine=RACINE_DRIVE)
     template = drive_simule.deposer_template("Convention d'étude", racine=RACINE_DRIVE)
 
@@ -418,7 +442,7 @@ def test_adm03_un_template_inutilisable_est_refuse_en_422(
             RACINE, headers=entetes_manage, json=_creation(template_drive_file_id=identifiant)
         )
     else:
-        type_document = make_type_document(code="CE")
+        type_document = make_type_document(code="CX")
         reponse = client.patch(
             f"{RACINE}/{type_document.id}",
             headers=entetes_manage,
@@ -519,7 +543,7 @@ def test_adm03_un_template_inchange_n_est_pas_reverifie(
     client, entetes_manage, make_type_document, drive_simule, db: Session
 ):
     """L'écran renvoie tout le formulaire : renommer un type ne doit pas dépendre de Drive."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     type_document.template_drive_file_id = "TEMPLATE-EXISTANT"
     db.commit()
     drive_simule.erreur = erreur_http(503)
@@ -547,7 +571,7 @@ def test_adm03_le_dossier_templates_est_cree_a_la_premiere_verification(
 
 def test_adm03_archivage_journalise(client, entetes_manage, make_type_document, db: Session):
     """L'archivage est une modification comme une autre — tracée, réversible."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.patch(
         f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"archive": True}
@@ -592,7 +616,7 @@ def test_adm03_un_type_utilise_par_un_document_ne_se_supprime_pas(
     client, entetes_manage, make_type_document, make_document, db: Session
 ):
     """`409` qui propose l'archivage : ses documents perdraient leur type."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="FA")
     make_document(type_document=type_document)
 
     reponse = client.delete(f"{RACINE}/{type_document.id}", headers=entetes_manage)
@@ -615,7 +639,7 @@ def test_adm03_supprimer_un_type_inconnu_repond_404(client, entetes_manage):
 
 def test_adm03_un_patch_vide_est_refuse(client, entetes_manage, make_type_document):
     """Un `PATCH` sans champ n'a aucun sens : le dire vaut mieux que journaliser du vide."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.patch(f"{RACINE}/{type_document.id}", headers=entetes_manage, json={})
 
@@ -625,7 +649,7 @@ def test_adm03_un_patch_vide_est_refuse(client, entetes_manage, make_type_docume
 
 def test_adm03_le_code_n_est_pas_modifiable(client, entetes_manage, make_type_document):
     """Changer un code romprait la lecture des documents déjà classés (`extra="forbid"`)."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.patch(
         f"{RACINE}/{type_document.id}", headers=entetes_manage, json={"code": "XX"}
@@ -660,7 +684,7 @@ def test_adm03_un_type_choisit_ses_balises_dans_le_referentiel(
 ):
     """ADM-03 + §15.15 : les balises se définissent une fois ; un type choisit celles que ses
     documents remplissent. La sélection est persistée, servie triée par clé, et journalisée."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     balises = _referentiel(
         db,
         ("signature", "dates.signature", "date"),
@@ -694,7 +718,7 @@ def test_adm03_le_choix_des_balises_remplace_le_precedent_sans_toucher_au_refere
 ):
     """Remplacement, pas fusion : une balise retirée quitte le type, pas le référentiel — un
     autre type l'emploie peut-être. Le journal dit ce qui entre et ce qui sort."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     balises = _referentiel(
         db, ("ancienne", "etude.numero", "texte"), ("nouvelle", "etude.titre", "texte")
     )
@@ -713,7 +737,7 @@ def test_adm03_le_choix_des_balises_remplace_le_precedent_sans_toucher_au_refere
 def test_adm03_une_balise_demandee_deux_fois_n_est_rattachee_qu_une_fois(
     client, entetes_manage, make_type_document, db: Session
 ):
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     balises = _referentiel(db, ("numero", "etude.numero", "texte"))
 
     reponse = _choisir(client, entetes_manage, type_document, balises["numero"], balises["numero"])
@@ -727,7 +751,7 @@ def test_adm03_une_balise_inconnue_est_refusee_sans_rien_ecrire(
 ):
     """Une balise supprimée entre le chargement de l'écran et l'enregistrement : refus sur le
     champ, et la sélection précédente reste entière."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     balises = _referentiel(db, ("numero", "etude.numero", "texte"))
     _choisir(client, entetes_manage, type_document, balises["numero"])
 
@@ -767,7 +791,7 @@ def test_adm03_les_balises_du_template_sont_confrontees_au_referentiel(
     """L'écran propose d'ajouter d'un geste ce que le template porte : chaque clé du texte, une
     fois, dans son ordre, avec la balise du référentiel qui la porte — ce que le type en emploie,
     l'écran le lit sur le type. Rien n'est écrit."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     type_document.template_drive_file_id = drive_simule.deposer_template(
         "Modèle CE",
         racine=RACINE_DRIVE,
@@ -820,7 +844,7 @@ def test_adm03_un_template_illisible_refuse_la_lecture_de_ses_balises(
     preparer,
     raison: str,
 ):
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     type_document.template_drive_file_id = preparer(drive_simule)
     db.commit()
 
@@ -832,10 +856,46 @@ def test_adm03_un_template_illisible_refuse_la_lecture_de_ses_balises(
     assert not MOTIF_INTERDIT.search(corps["message"])
 
 
+def test_adm03_les_balises_de_chaque_template_du_type_se_lisent(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Les balises d'un type valent pour tous ses templates (MET-04 amendée) : l'écran lit celui
+    d'une étude sous BC comme celui du type, et confronte chacun aux balises du type. Sans
+    template propre à la CC, une étude sous CC prend celui du type."""
+    type_document = make_type_document(code="RX")
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "RM", racine=RACINE_DRIVE, texte="{{numero}}"
+    )
+    db.commit()
+    modifie = client.patch(
+        f"{RACINE}/{type_document.id}",
+        headers=entetes_manage,
+        json={
+            "templates_contrat": {
+                "BC": drive_simule.deposer_template(
+                    "RM BC", racine=RACINE_DRIVE, texte="{{numero}} {{numero_bc}}"
+                )
+            }
+        },
+    )
+    assert modifie.status_code == 200, modifie.text
+
+    def cles(**params: str) -> list[str]:
+        reponse = client.get(
+            f"{RACINE}/{type_document.id}/balises-template", params=params, headers=entetes_manage
+        )
+        assert reponse.status_code == 200, reponse.text
+        return [cle["cle"] for cle in reponse.json()["cles"]]
+
+    assert cles() == ["numero"]
+    assert cles(type_contrat="BC") == ["numero", "numero_bc"]
+    assert cles(type_contrat="CC") == ["numero"]
+
+
 def test_adm03_google_indisponible_a_la_lecture_du_template_repond_502(
     client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
 ):
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     type_document.template_drive_file_id = drive_simule.deposer_template(
         "Modèle", racine=RACINE_DRIVE, texte="{{numero}}"
     )
@@ -866,7 +926,7 @@ def test_adm03_un_read_ne_modifie_pas_le_referentiel(
     client, entetes_read, make_type_document, db: Session, methode, gabarit, options
 ):
     """AUTH-02 : un `read` n'administre pas le référentiel — refus sans aucune écriture."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.request(
         methode, gabarit.format(id=type_document.id), headers=entetes_read, **options
@@ -885,7 +945,7 @@ def test_adm03_vider_un_champ_obligatoire_est_refuse_en_422(
 ):
     """`null` sur un champ obligatoire ne veut rien dire : refus du contrat, pas un 500 de la
     base. Seul le template se détache par `null` (testé plus haut)."""
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
 
     reponse = client.patch(
         f"{RACINE}/{type_document.id}", headers=entetes_manage, json={champ: None}
@@ -901,9 +961,9 @@ def test_adm03_vider_un_champ_obligatoire_est_refuse_en_422(
 def test_met16_la_famille_d_un_type_qui_a_des_documents_ne_change_pas(
     client, entetes_manage, make_type_document, make_document, db: Session
 ):
-    """MET-16 : un RM passé `contractuel` garderait son intervenant, une CE passée
-    `intervenant` n'en aurait pas — les documents déjà classés deviendraient incohérents."""
-    type_document = make_type_document(code="RM", famille="intervenant")
+    """MET-16 : un type libre intervenant passé `contractuel` garderait l'intervenant de ses
+    documents — les documents déjà classés deviendraient incohérents avec sa cible."""
+    type_document = make_type_document(code="MI", famille="intervenant")
     make_document(type_document=type_document, hubspot_contact_id="C-1")
 
     reponse = client.patch(
@@ -941,7 +1001,7 @@ def test_adm03_une_balise_d_intervenant_est_refusee_hors_de_la_famille_intervena
 ):
     """Refus à l'enregistrement : sur une CE, une balise qui désigne l'intervenant — donnée
     préparée ou propriété de son contact — échouerait à chaque génération (GEN-07)."""
-    type_document = make_type_document(code="CE", famille="contractuel")
+    type_document = make_type_document(code="CX", famille="contractuel")
     balises = _referentiel(
         db, ("numero", "etude.numero", "texte"), ("nom_intervenant", source, "texte")
     )
@@ -963,8 +1023,9 @@ def test_adm03_une_balise_d_intervenant_est_refusee_hors_de_la_famille_intervena
 def test_adm03_un_type_intervenant_ne_sort_pas_de_sa_famille_avec_ses_balises(
     client, entetes_manage, make_type_document, db: Session
 ):
-    """Symétrique : un RM qui porte une balise d'intervenant ne passe pas `contractuel`."""
-    type_document = make_type_document(code="RM", famille="intervenant")
+    """Symétrique : un type libre intervenant qui porte une balise d'intervenant ne passe pas
+    `contractuel` — il cesserait de désigner un intervenant."""
+    type_document = make_type_document(code="MI", famille="intervenant")
     balises = _referentiel(db, ("nom_intervenant", "intervenant.nom", "texte"))
     ecriture = _choisir(client, entetes_manage, type_document, balises["nom_intervenant"])
     assert ecriture.status_code == 200, ecriture.text
@@ -978,9 +1039,9 @@ def test_adm03_un_type_intervenant_ne_sort_pas_de_sa_famille_avec_ses_balises(
     assert erreur(reponse)["details"]["balises"] == ["nom_intervenant"]
 
 
-def _avenant_de(db: Session, make_type_document, parent_code: str = "CE"):
-    """Un type d'avenant `AV` qui complète un type `parent_code` recevant des avenants."""
-    parent = make_type_document(code=parent_code, accepte_avenants=True)
+def _avenant_de(db: Session, make_type_document):
+    """Un type libre d'avenant `AV` qui complète un type libre `CO` recevant des avenants."""
+    parent = make_type_document(code="CO", accepte_avenants=True)
     avenant = make_type_document(code="AV")
     avenant.types_parents = [parent]
     db.commit()
@@ -1037,7 +1098,7 @@ def test_adm03_un_avenant_ne_cesse_pas_d_en_etre_un_avec_ses_informations_d_aven
     assert erreur(reponse)["details"]["raison"] == "balises_hors_avenant"
     assert erreur(reponse)["details"]["avenants"] == {"AV": ["rang"]}
     db.expire_all()
-    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CE"]
+    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CO"]
 
 
 @pytest.mark.parametrize(
@@ -1062,15 +1123,16 @@ def test_adm03_le_type_d_origine_ne_lache_pas_un_avenant_avec_ses_informations_d
     assert erreur(reponse)["details"]["raison"] == "balises_hors_avenant"
     assert erreur(reponse)["details"]["avenants"] == {"AV": ["rang"]}
     db.expire_all()
-    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CE"]
+    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CO"]
 
 
 def test_adm03_le_type_d_origine_lache_un_avenant_qui_en_complete_un_autre(
     client, entetes_manage, make_type_document, db: Session
 ):
-    """AV complète aussi la CC : retiré de la CE, il reste un avenant et garde sa balise."""
+    """AV complète aussi un second type : retiré du premier, il reste un avenant et garde sa
+    balise."""
     ce, avenant = _avenant_de(db, make_type_document)
-    cc = make_type_document(code="CC", accepte_avenants=True)
+    cc = make_type_document(code="CP", accepte_avenants=True)
     avenant.types_parents = [ce, cc]
     db.commit()
     balises = _referentiel(db, ("rang", "avenant.numero", "texte"))
@@ -1084,20 +1146,214 @@ def test_adm03_le_type_d_origine_lache_un_avenant_qui_en_complete_un_autre(
 
     assert reponse.status_code == 200, reponse.text
     db.expire_all()
-    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CC"]
+    assert [parent.code for parent in db.get(TypeDocument, avenant.id).types_parents] == ["CP"]
 
 
 def test_adm03_supprimer_le_type_d_origine_ne_laisse_pas_un_avenant_orphelin_de_ses_informations(
     client, entetes_manage, make_type_document, db: Session
 ):
-    ce, avenant = _avenant_de(db, make_type_document)
+    """Le type d'origine est ici un type libre : un type de référence ne se supprime pas."""
+    origine, avenant = _avenant_de(db, make_type_document)
     balises = _referentiel(db, ("rang", "avenant.numero", "texte"))
     assert _choisir(client, entetes_manage, avenant, balises["rang"]).status_code == 200
 
-    reponse = client.delete(f"{RACINE}/{ce.id}", headers=entetes_manage)
+    reponse = client.delete(f"{RACINE}/{origine.id}", headers=entetes_manage)
 
     assert reponse.status_code == 409, reponse.text
     assert erreur(reponse)["details"]["raison"] == "balises_hors_avenant"
     assert erreur(reponse)["details"]["avenants"] == {"AV": ["rang"]}
     db.expire_all()
+    assert db.get(TypeDocument, origine.id) is not None
+
+
+# --- Types de référence (MET-04 amendée, §15.19) ----------------------------------------
+
+
+def test_met04_un_type_de_reference_ne_se_supprime_pas(
+    client, entetes_manage, types_reference, db: Session
+):
+    """Un type de référence s'archive, mais ne se supprime pas — même sans document."""
+    ce = types_reference["CE"]
+
+    reponse = client.delete(f"{RACINE}/{ce.id}", headers=entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "type_reference"
+    assert "Archivez" in corps["message"]
+    assert not MOTIF_INTERDIT.search(corps["message"])
+    db.expire_all()
     assert db.get(TypeDocument, ce.id) is not None
+    assert evenements_audit(db) == []
+
+
+def test_met04_un_type_de_reference_s_archive(client, entetes_manage, types_reference):
+    reponse = client.patch(
+        f"{RACINE}/{types_reference['NDA'].id}", headers=entetes_manage, json={"archive": True}
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["archive"] is True
+
+
+def test_met04_la_famille_d_un_type_de_reference_ne_change_pas(
+    client, entetes_manage, types_reference, db: Session
+):
+    """Sa nature fixe sa famille et sa cible : un RM passé `contractuel` ne désignerait plus
+    d'intervenant, même sans aucun document."""
+    rm = types_reference["RM"]
+
+    reponse = client.patch(
+        f"{RACINE}/{rm.id}", headers=entetes_manage, json={"famille": "contractuel"}
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert erreur(reponse)["details"]["raison"] == "famille_type_reference"
+    db.expire_all()
+    assert db.get(TypeDocument, rm.id).famille == "intervenant"
+    assert evenements_audit(db) == []
+
+
+def test_met05_libelle_et_destinataire_d_un_type_de_reference_se_reglent(
+    client, entetes_manage, types_reference
+):
+    """Ce que l'admin règle sur un type de référence : libellé et rôle destinataire (MET-05) ;
+    la famille renvoyée inchangée par le formulaire passe."""
+    pc = types_reference["PC"]
+
+    reponse = client.patch(
+        f"{RACINE}/{pc.id}",
+        headers=entetes_manage,
+        json={"libelle": "Proposition", "role_destinataire": "signataire", "famille": "commercial"},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["libelle"] == "Proposition"
+    assert reponse.json()["role_destinataire"] == "signataire"
+
+
+@pytest.mark.parametrize("code", ["PC", " rm ", "AVCE"])
+def test_met04_le_code_d_une_nature_est_refuse_a_un_type_libre(
+    client, entetes_manage, db: Session, code: str
+):
+    """Le code d'une nature appartient à son type de référence, même absent de la base."""
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=code))
+
+    assert reponse.status_code == 409, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["raison"] == "code_reserve"
+    assert corps["details"]["code"] == code.strip().upper()
+    assert not MOTIF_INTERDIT.search(corps["message"])
+    assert db.query(TypeDocument).count() == 0
+
+
+def test_met04_le_referentiel_sert_nature_et_cible(client, entetes_manage, types_reference):
+    """Un type de référence porte sa nature ; la cible vient d'elle, ou de la famille d'un type
+    libre : un RM désigne un intervenant, un PVFR un livrable, une facture rien."""
+    libre = client.post(
+        RACINE, headers=entetes_manage, json=_creation(code="MI", famille="intervenant")
+    ).json()
+    facture = client.post(
+        RACINE, headers=entetes_manage, json=_creation(code="FA", famille="tresorerie")
+    ).json()
+
+    corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
+
+    assert len(corps) == 17
+    assert (corps["RM"]["nature"], corps["RM"]["reference"], corps["RM"]["cible"]) == (
+        "RM",
+        True,
+        "intervenant",
+    )
+    assert corps["PVFR"]["cible"] == "livrable"
+    assert corps["CE"]["cible"] == "etude"
+    assert (libre["nature"], libre["reference"], libre["cible"]) == (None, False, "intervenant")
+    assert (facture["reference"], facture["cible"]) == (False, "etude")
+
+
+# --- Template selon le contrat (MET-04 amendée, ADM-03) ----------------------------------
+
+
+def test_met04_un_template_par_type_de_contrat_s_associe_et_se_retire(
+    client, entetes_manage, types_reference, drive_simule, db: Session
+):
+    """Un template propre aux études sous BC, en plus de celui du type : vérifié dans le Drive
+    comme lui, journalisé comme lui, retiré par `null`."""
+    rm = types_reference["RM"]
+    template_bc = drive_simule.deposer_template("RM sous BC", racine=RACINE_DRIVE)
+
+    associe = client.patch(
+        f"{RACINE}/{rm.id}", headers=entetes_manage, json={"templates_contrat": {"BC": template_bc}}
+    )
+
+    assert associe.status_code == 200, associe.text
+    assert associe.json()["templates_contrat"] == {"BC": template_bc}
+    assert associe.json()["template_drive_file_id"] is None
+    # Un template par contrat suffit à rendre le type générable — pour une étude sous BC.
+    assert associe.json()["generable"] is True
+    assert [appel["fileId"] for appel in drive_simule.parametres("get")] == [template_bc]
+    (entree,) = evenements_audit(db, action="type.modification")
+    assert entree.details["champs_modifies"] == ["templates_contrat.BC"]
+
+    inchange = client.patch(
+        f"{RACINE}/{rm.id}",
+        headers=entetes_manage,
+        json={"libelle": "RM", "templates_contrat": {"BC": template_bc}},
+    )
+    assert inchange.status_code == 200, inchange.text
+    assert len(drive_simule.parametres("get")) == 1
+
+    retire = client.patch(
+        f"{RACINE}/{rm.id}", headers=entetes_manage, json={"templates_contrat": {"BC": None}}
+    )
+
+    assert retire.status_code == 200, retire.text
+    assert retire.json()["templates_contrat"] == {}
+    assert retire.json()["generable"] is False
+    dernier = evenements_audit(db, action="type.modification")[-1]
+    assert dernier.details["champs_modifies"] == ["templates_contrat.BC"]
+
+
+def test_met04_un_template_par_contrat_inutilisable_est_refuse_sur_son_champ(
+    client, entetes_manage, types_reference, drive_simule, db: Session
+):
+    reponse = client.patch(
+        f"{RACINE}/{types_reference['RM'].id}",
+        headers=entetes_manage,
+        json={"templates_contrat": {"CC": "IDENTIFIANT-INVENTE"}},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["errors"][0]["loc"] == ["body", "templates_contrat.CC"]
+    assert corps["details"]["errors"][0]["type"] == "template_introuvable"
+    assert evenements_audit(db) == []
+
+
+@pytest.mark.parametrize("corps", [{"templates_contrat": {"XX": "T"}}, {"templates_contrat": None}])
+def test_met04_un_type_de_contrat_inconnu_ou_nul_est_refuse(
+    client, entetes_manage, types_reference, corps
+):
+    reponse = client.patch(
+        f"{RACINE}/{types_reference['RM'].id}", headers=entetes_manage, json=corps
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+def test_met04_un_type_jamais_genere_ne_recoit_pas_de_template_par_contrat(
+    client, entetes_manage, make_type_document, drive_simule
+):
+    facture = make_type_document(code="FA", famille=constants.FAMILLE_TRESORERIE)
+
+    reponse = client.patch(
+        f"{RACINE}/{facture.id}",
+        headers=entetes_manage,
+        json={"templates_contrat": {"BC": drive_simule.deposer_template("F", racine=RACINE_DRIVE)}},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    erreur_champ = erreur(reponse)["details"]["errors"][0]
+    assert erreur_champ["loc"] == ["body", "templates_contrat.BC"]
+    assert erreur_champ["type"] == "template_type_non_generable"
+    assert drive_simule.parametres("get") == []

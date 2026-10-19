@@ -201,7 +201,7 @@ def test_le_dossier_drive_suit_l_etude_et_sert_aux_imports_suivants(
 ):
     """Dossier désigné par son nom : sans renommage, l'import suivant en créerait un second."""
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
-    type_document = make_type_document(code="CC")
+    type_document = make_type_document(code="CX")
     route = transaction_hubspot("4117 - EDF", type_contrat="CE")
 
     def _importer():
@@ -251,7 +251,7 @@ def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
     sous son ancien nom, et une nouvelle étude reprenant cet identifiant verserait ses
     documents dans le dossier d'une autre."""
     etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
-    type_document = make_type_document(code="CC")
+    type_document = make_type_document(code="CX")
     route = transaction_hubspot("4117 - EDF", type_contrat="CE")
 
     def _importer(etude_id: int):

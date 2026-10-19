@@ -260,7 +260,7 @@ def test_l_import_est_refuse_par_une_incoherence(
     l'incohérence reste consignée pour être corrigée.
     """
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     sources_externes("0999 - Transaction renommée")
 
     reponse = client.post(

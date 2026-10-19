@@ -31,6 +31,7 @@ from app.models.session_admin import SessionAdmin
 from app.models.type_document import TypeDocument
 from app.models.type_document_avenant import TypeDocumentAvenant
 from app.models.type_document_balise import TypeDocumentBalise
+from app.models.type_document_template import TypeDocumentTemplate
 
 __all__ = [
     "INDEX_ANALYSE_OUVERTE",
@@ -56,6 +57,7 @@ __all__ = [
     "TypeDocument",
     "TypeDocumentAvenant",
     "TypeDocumentBalise",
+    "TypeDocumentTemplate",
     "bigint_pk",
     "check_in",
 ]

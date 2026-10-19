@@ -342,10 +342,11 @@ jobs:
         # `alembic heads` en liste une par ligne : deux lignes = deux têtes à fusionner.
         run: test "$(alembic heads | wc -l)" -eq 1 || { alembic heads; exit 1; }
 
-      - name: JSON d'étude semés dans la version précédente, migrés aller-retour
+      - name: JSON d'étude migrés aller-retour, puis remise à zéro sur données
         # La dernière migration de version du JSON d'étude (MET-07) jouée sur des lignes réelles :
-        # semis avant elle, relecture par le schéma courant après `upgrade head`, retour exact
-        # après `downgrade`, puis retrait des lignes avant le reste du cycle.
+        # semis avant elle, relecture par le schéma courant juste avant la remise à zéro
+        # (`0026`), retour exact après `downgrade` ; puis `0026` jouée sur ces données, qui
+        # doit tout effacer sauf `parametres` (cahier §15.19).
         run: python ../.github/scripts/migrations_postgres.py cycle-json
 
       - name: alembic upgrade head

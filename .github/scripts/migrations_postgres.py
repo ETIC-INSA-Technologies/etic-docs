@@ -24,9 +24,11 @@ qui comble ce trou, en trois sous-commandes de contrôle du schéma, plus celles
   vide ;
 - `cycle-json` : la dernière migration de version du JSON d'étude (MET-07) est jouée **sur des
   données** — base amenée à la révision de semis, payloads écrits dans la version précédente,
-  `upgrade head` puis relecture par le schéma courant, `downgrade` jusqu'à la révision de semis
-  puis retour exact exigé, et retrait des lignes avant le reste du cycle. Alembic y est appelé
-  en sous-processus : la CI et `scripts/tester-migration.sh` jouent la même séquence.
+  `upgrade` jusqu'à la révision qui précède la remise à zéro (`0026`) puis relecture par le
+  schéma courant, `downgrade` jusqu'à la révision de semis puis retour exact exigé ; enfin la
+  remise à zéro elle-même est jouée sur ces lignes, plus une entrée du journal d'audit et un
+  paramètre : tout est effacé sauf le paramètre. Alembic y est appelé en sous-processus : la CI
+  et `scripts/tester-migration.sh` jouent la même séquence.
 
 Connexions (URL libpq ; le préfixe SQLAlchemy `+psycopg` est accepté et retiré) :
 `ADMIN_DATABASE_URL` (superutilisateur de l'instance de CI, pour `provisionner` seulement),
@@ -160,6 +162,17 @@ CONTRAINTES_0025: dict[str, str] = {
     "ck_documents_signe_le": "c",
 }
 
+#: Contraintes de `0027` : nature des types de référence, templates par type de contrat.
+CONTRAINTES_0027: dict[str, str] = {
+    "uq_types_document_nature": "u",
+    "ck_types_document_nature": "c",
+    "ck_types_document_nature_code": "c",
+    "pk_types_document_templates": "p",
+    "fk_types_document_templates_type_document_id": "f",
+    "ck_types_document_templates_type_contrat": "c",
+    "ck_types_document_templates_template_drive_file_id": "c",
+}
+
 #: Comportement `ON DELETE` des clés étrangères du Lot 2 et de `0024`
 #: (`pg_constraint.confdeltype`) : `c` = `CASCADE`, `n` = `SET NULL`, `a` = `NO ACTION`.
 SUPPRESSIONS_LOT2: dict[str, str] = {
@@ -172,6 +185,8 @@ SUPPRESSIONS_LOT2: dict[str, str] = {
     # types qui l'employaient (`_retirer_une_balise`).
     "fk_types_document_balises_type_document_id": "c",
     "fk_types_document_balises_balise_id": "c",
+    # 0027 — un type supprimé emporte ses templates par type de contrat.
+    "fk_types_document_templates_type_document_id": "c",
 }
 
 #: Index du Lot 2 : nom → fragments attendus dans `pg_indexes.indexdef`. Le prédicat de
@@ -229,6 +244,12 @@ CONTRAINTES_SUPPRIMEES: tuple[str, ...] = ("ck_etudes_json_sync_source", "uq_bal
 
 #: Révision qui précède la migration de la version courante du JSON d'étude (`0020`).
 REVISION_AVANT_JSON = "0019"
+#: Remise à zéro de la base, sauf les paramètres (`0026`, cahier §15.19), et la révision qui la
+#: précède : les données semées se relisent avant elle, et elle-même est jouée sur elles.
+REVISION_REMISE_A_ZERO = "0026"
+REVISION_AVANT_REMISE_A_ZERO = "0025"
+#: Paramètre semé avec les études, que la remise à zéro doit garder.
+_PARAMETRE_GARDE = "ci.remise_a_zero"
 #: Version que cette migration convertit.
 VERSION_JSON_PRECEDENTE = 3
 #: Date de synchronisation des payloads semés, et `created_at` de leur ligne : un bloc
@@ -600,6 +621,7 @@ def verifier_tete() -> None:
             **CONTRAINTES_LOT2,
             **CONTRAINTES_0024,
             **CONTRAINTES_0025,
+            **CONTRAINTES_0027,
         }
         for nom, attendu in attendues.items():
             trouve = contraintes.get(nom)
@@ -728,14 +750,19 @@ def _alembic(*arguments: str) -> None:
 
 
 def cycle_json() -> None:
-    """Dernière migration de version du JSON d'étude, aller-retour sur des données semées."""
+    """Dernière migration de version du JSON d'étude, aller-retour sur des données semées, puis
+    remise à zéro (`0026`) jouée sur ces mêmes données.
+
+    La montée s'arrête avant la remise à zéro : au-delà, il ne reste rien à relire."""
     _alembic("upgrade", REVISION_AVANT_JSON)
     semer_json()
-    _alembic("upgrade", "head")
+    _alembic("upgrade", REVISION_AVANT_REMISE_A_ZERO)
     verifier_json()
     _alembic("downgrade", REVISION_AVANT_JSON)
     verifier_json_precedent()
-    purger_json()
+    semer_audit_et_parametre()
+    _alembic("upgrade", REVISION_REMISE_A_ZERO)
+    verifier_remise_a_zero()
 
 
 def semer_json() -> None:
@@ -778,7 +805,8 @@ def _json_semes(
 
 
 def verifier_json() -> None:
-    """Après `upgrade head` : chaque JSON semé est en version courante, relisible par le schéma
+    """Après la montée jusqu'à `REVISION_AVANT_REMISE_A_ZERO` : chaque JSON semé est en version
+    courante, relisible par le schéma
     du paquet, et porte l'identité de sa ligne `etudes`.
 
     Échoue d'abord si la version courante ne suit pas `VERSION_JSON_PRECEDENTE` : une nouvelle
@@ -840,18 +868,45 @@ def verifier_json_precedent() -> None:
     _conclure(echecs, f"JSON d'étude semés revenus en version {VERSION_JSON_PRECEDENTE}.")
 
 
-def purger_json() -> None:
-    """Retire les études semées (le JSON part en cascade) : la suite du cycle reste celle d'une
-    base sans données, dont les `downgrade` anciens ne savent pas toujours traiter des lignes."""
-    numeros = [numero for numero, *_ in ETUDES_SEMEES]
+def semer_audit_et_parametre() -> None:
+    """Une entrée du journal d'audit et un paramètre, à côté des études semées (base en
+    `REVISION_AVANT_JSON`) : la remise à zéro doit effacer la première et garder le second."""
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
-        # Les bons de commande d'abord : la convention cadre est en `ON DELETE RESTRICT`.
         proprietaire.execute(
-            "DELETE FROM etudes WHERE numero = ANY(%s) AND convention_cadre_id IS NOT NULL",
-            (numeros,),
+            "INSERT INTO evenements_audit (acteur_type, action, cible_type, cible_id) "
+            "VALUES ('systeme', 'ci.remise_a_zero', 'ci', '0')"
         )
-        proprietaire.execute("DELETE FROM etudes WHERE numero = ANY(%s)", (numeros,))
-    _ecrire("Études semées retirées.")
+        proprietaire.execute(
+            "INSERT INTO parametres (cle, valeur) VALUES (%s, %s)",
+            (_PARAMETRE_GARDE, Jsonb(True)),
+        )
+
+
+def verifier_remise_a_zero() -> None:
+    """Après `0026` : toute table de données est vide, sauf `parametres`, qui garde sa ligne —
+    retirée ensuite, la suite du cycle reste celle d'une base neuve."""
+    echecs: list[str] = []
+    with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
+        tables = [
+            table
+            for (table,) in proprietaire.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+            ).fetchall()
+            if table not in {"parametres", "alembic_version"}
+        ]
+        for table in sorted(tables):
+            (lignes,) = proprietaire.execute(
+                sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+            ).fetchone()
+            if lignes:
+                echecs.append(f"remise à zéro : {table} garde {lignes} ligne(s)")
+        garde = proprietaire.execute(
+            "DELETE FROM parametres WHERE cle = %s RETURNING cle", (_PARAMETRE_GARDE,)
+        ).fetchone()
+        if garde is None:
+            echecs.append("remise à zéro : le paramètre semé a été effacé")
+    _conclure(echecs, f"Remise à zéro : {len(tables)} tables vidées, paramètres gardés.")
 
 
 def _ecrire(ligne: str) -> None:

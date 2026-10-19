@@ -29,11 +29,16 @@ function type(modifications: Partial<TypeDocument> & { id: number; code: string 
     role_destinataire_libelle: "Signataire des documents légaux",
     template_drive_file_id: "DRIVE-DOC-CE",
     generable: true,
+    contrats_generables: ["CE", "CC", "BC"],
     archive: false,
     accepte_avenants: false,
     types_parents_ids: [],
     types_avenant_ids: [],
     balises_ids: [],
+    nature: null,
+    reference: false,
+    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
+    templates_contrat: {},
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
     ...modifications,
@@ -215,6 +220,59 @@ describe("page d'un type de document", () => {
     });
     expect(Object.keys(ecritures[0].corps)).toEqual(["libelle"]);
   });
+
+  it("présente un type de référence : badge, famille figée, pas de suppression", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({ types: [{ ...CE, nature: "CE", reference: true }, AV, RM] }),
+    );
+    rendre();
+
+    expect(await screen.findByText("Référence")).toBeDefined();
+    expect(screen.getByLabelText<HTMLSelectElement>("Famille").disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLSelectElement>("Destinataire par défaut").disabled).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Actions sur le type CE" }));
+    expect(await screen.findByRole("menuitem", { name: "Archiver" })).toBeDefined();
+    expect(screen.queryByRole("menuitem", { name: "Supprimer" })).toBeNull();
+  });
+
+  it("associe un template pour les études sous BC", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
+    rendre();
+
+    const champ = await screen.findByLabelText<HTMLSelectElement>(
+      "Template pour une étude sous BC",
+    );
+    await within(champ).findByRole("option", { name: "Convention d'étude 2026" });
+    fireEvent.change(champ, { target: { value: "DRIVE-DOC-CE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    // Seul le contrat modifié part, comme les autres champs.
+    expect(ecritures[0].corps).toEqual({ templates_contrat: { BC: "DRIVE-DOC-CE" } });
+  });
+
+  it("retire le template d'un contrat par null", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({ ecritures, types: [{ ...CE, templates_contrat: { CC: "DRIVE-DOC-CE" } }, AV, RM] }),
+    );
+    rendre();
+
+    const champ = await screen.findByLabelText<HTMLSelectElement>(
+      "Template pour une étude sous CC",
+    );
+    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-CE"));
+    fireEvent.change(champ, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0].corps).toEqual({ templates_contrat: { CC: null } });
+  });
 });
 
 describe("onglet Avenants", () => {
@@ -343,6 +401,83 @@ describe("onglet Balises", () => {
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0].corps).toEqual({ balise_ids: [1, 2] });
+  });
+
+  it("compare les balises à chacun des templates du type", async () => {
+    const lus: string[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises-template",
+        (url) => {
+          lus.push(url);
+          // Le template des études sous BC n'écrit pas {{numero}}, que le type emploie.
+          return reponseJson(
+            url.includes("type_contrat=BC") ? { cles: [] } : { cles: [{ cle: "numero", balise_id: 1 }] },
+          );
+        },
+      ],
+      ...routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByRole("heading", { name: "Template du type" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Template pour une étude sous BC" })).toBeDefined();
+    expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    // {{numero}} sert au template du type : la retirer depuis le bloc BC l'ôterait aux deux.
+    expect(screen.queryByRole("button", { name: "Retirer" })).toBeNull();
+    expect(lus.some((url) => url.includes("type_contrat=BC"))).toBe(true);
+    expect(lus.some((url) => !url.includes("type_contrat"))).toBe(true);
+  });
+
+  it("ne lit qu'une fois un fichier repris pour plusieurs contrats", async () => {
+    const lus: string[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises-template",
+        (url) => {
+          lus.push(url);
+          return reponseJson({ cles: [{ cle: "numero", balise_id: 1 }] });
+        },
+      ],
+      ...routes({
+        types: [
+          { ...CE, templates_contrat: { CE: "DRIVE-DOC-CE", CC: "DRIVE-CC", BC: "DRIVE-CC" } },
+          AV,
+          RM,
+        ],
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Template du type, et pour une étude sous CE" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: "Template pour une étude sous CC, BC" }),
+    ).toBeDefined();
+    await screen.findAllByRole("status");
+    expect(lus).toHaveLength(2);
+  });
+
+  it("compare un type qui n'a qu'un template de contrat", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        types: [{ ...CE, template_drive_file_id: null, templates_contrat: { BC: "X" } }, AV, RM],
+      }),
+    );
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    const bouton = await screen.findByRole("button", { name: "Comparer au template" });
+    expect((bouton as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("ne compare pas un type sans template", async () => {

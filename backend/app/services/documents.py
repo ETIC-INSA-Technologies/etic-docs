@@ -5,11 +5,12 @@ de statut) sont le cœur consultable du socle et la garantie que le suivi de sig
 dès le Lot 1 (INT-06). `ADM-02` dépose le fichier sur le Drive partagé (INT-03) et n'en
 référence que les métadonnées (INT-04) — **aucun contenu binaire n'entre en base**.
 
-**Documents intervenants (MET-16)** : un document de la famille `intervenant` désigne un
+**Documents intervenants (MET-16)** : un document dont le type a l'intervenant pour **cible**
+(`core/natures.py` — RM, ARM, RMR, ou un type libre de la famille `intervenant`) désigne un
 intervenant de l'étude, par son identifiant de contact HubSpot, et n'est accepté que si cet
 intervenant figure dans le bloc Personnes du JSON d'étude au moment de l'import. Un document
-d'une autre famille n'en désigne aucun. La base ne peut pas porter cet invariant — la famille
-vit sur `types_document` — il est donc tenu ici, avant tout dépôt sur le Drive.
+d'une autre cible n'en désigne aucun. La base ne peut pas porter cet invariant — la cible se
+lit sur `types_document` — il est donc tenu ici, avant tout dépôt sur le Drive.
 
 Le **nom** de l'intervenant est lu dans HubSpot le temps de nommer son dossier Drive
 (`…/Intervenants/<Prénom Nom>`, INT-03) et n'est écrit nulle part : la base ne garde que
@@ -28,7 +29,8 @@ from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import FAMILLE_INTERVENANT, ORIGINE_DOCUMENT_IMPORTE
+from app.core import natures
+from app.core.constants import ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, invalid_request, not_found
 from app.integrations.drive import (
@@ -189,10 +191,13 @@ def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
         for relation in _RELATIONS_AFFICHEES
     }
     # Avenants (§15.14, `avenants.champs_sortie`) : les types d'avenant du type de chaque ligne,
-    # et, pour le rang d'un avenant, les avenants de son document d'origine — identifiants seuls,
-    # l'ordre de création vient de la relation. Une requête chacun pour toute la page.
-    chargements[Document.type_document] = chargements[Document.type_document].selectinload(
-        TypeDocument.types_avenant
+    # avec leurs templates par contrat (lus par `est_proposable`), et, pour le rang d'un avenant,
+    # les avenants de son document d'origine — identifiants seuls, l'ordre de création vient de
+    # la relation. Une requête chacun pour toute la page, aucune sans type d'avenant.
+    chargements[Document.type_document] = (
+        chargements[Document.type_document]
+        .selectinload(TypeDocument.types_avenant)
+        .selectinload(TypeDocument.templates_par_contrat)
     )
     parent = selectinload(Document.document_parent).load_only(Document.id)
     return requete.options(
@@ -244,7 +249,7 @@ def _filtrer(
         # Égalité stricte sur l'identifiant de contact HubSpot (MET-16), comme le filtre
         # intervenant de la liste des études : un membre choisit un nom dans une liste
         # d'options (`GET /etudes/intervenants`), jamais une saisie approchante. Les documents
-        # des autres familles, qui ne désignent personne, sont écartés par construction.
+        # des autres cibles, qui ne désignent personne, sont écartés par construction.
         requete = requete.where(Document.hubspot_contact_id == intervenant)
     if recherche:
         # Saisie libre sur le nom de fichier : c'est ce qu'un membre voit dans le Drive.
@@ -437,7 +442,7 @@ async def importer(
     en attente — ou l'inverse.
 
     `hubspot_contact_id` désigne l'**intervenant** du document (MET-16) : obligatoire pour un
-    type de la famille `intervenant` (RM, ARM), refusé pour tout autre, et vérifié présent dans
+    type qui a l'intervenant pour cible (RM, ARM, RMR), refusé pour tout autre, et vérifié dans
     le bloc Personnes du JSON d'étude. Un récapitulatif de mission sans intervenant, ou au nom
     d'un contact qui n'intervient pas sur l'étude, n'a pas de destinataire : il est refusé
     (422), pas rattaché au hasard.
@@ -579,9 +584,10 @@ def verifier_intervenant(
 
     Trois refus, chacun `422` sur le champ `hubspot_contact_id` pour que l'écran le signale :
 
-    - un type de la famille `intervenant` (RM, ARM) **sans** intervenant : le document n'a pas
-      de destinataire, et il n'y a pas de dossier où le déposer ;
-    - un intervenant sur un type d'une **autre** famille : une convention d'étude ou une
+    - un type qui a l'intervenant pour cible (RM, ARM, RMR, ou type libre de la famille
+      `intervenant`) **sans** intervenant : le document n'a pas de destinataire, et il n'y a
+      pas de dossier où le déposer ;
+    - un intervenant sur un type d'une **autre** cible : une convention d'étude ou une
       facture ne désigne personne en particulier, et l'accepter ferait apparaître le document
       sous un intervenant qui n'en est pas le sujet ;
     - un contact absent du bloc Personnes du JSON d'étude : il n'intervient pas sur cette
@@ -590,11 +596,11 @@ def verifier_intervenant(
       puisqu'elle écrit le JSON ou refuse.
 
     Rend l'identifiant à référencer, ou `None` quand le document n'en désigne aucun. La
-    famille est lue sur le type, jamais devinée depuis son code : l'administrateur peut
-    rattacher un type à une autre famille (ADM-03), et c'est la famille qui fait règle (§5.3).
+    **cible** du type fait règle (MET-04 amendée, `core/natures.py`) : celle de sa nature pour
+    un type de référence, celle de sa famille pour un type libre — jamais son code.
     """
     fourni = (hubspot_contact_id or "").strip() or None
-    if type_document.famille != FAMILLE_INTERVENANT:
+    if type_document.cible != natures.CIBLE_INTERVENANT:
         if fourni is None:
             return None
         raise champ_refuse(
@@ -603,6 +609,7 @@ def verifier_intervenant(
             type_="intervenant_non_attendu",
             type_code=type_document.code,
             famille=type_document.famille,
+            cible=type_document.cible,
         )
 
     if fourni is None:

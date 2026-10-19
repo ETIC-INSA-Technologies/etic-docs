@@ -72,12 +72,12 @@ def _hubspot_lu(respx_router) -> int:
 
 
 def test_adm03_le_referentiel_liste_les_balises_triees_avec_leurs_types(
-    client, entetes_manage, make_type_document, db: Session
+    client, entetes_manage, type_reference, db: Session
 ):
     """Chaque balise est servie prête à afficher : d'où vient la donnée, son libellé, qui
     l'emploie."""
-    ce = make_type_document(code="CE")
-    rm = make_type_document(code="RM", famille="intervenant", role_destinataire="intervenant")
+    ce = type_reference("CE")
+    rm = type_reference("RM")
     rattacher_balise(db, rm, "signature", "dates.signature", "date")
     rattacher_balise(db, ce, "signature", "dates.signature", "date")
     rattacher_balise(db, rm, "intervenant", "intervenant.nom_complet")
@@ -313,12 +313,12 @@ def test_nfr06_le_portail_injoignable_n_empeche_pas_d_enregistrer_une_balise(
 
 
 def test_adm03_une_balise_modifiee_change_pour_tous_les_types_qui_l_emploient(
-    client, entetes_manage, make_type_document, db: Session
+    client, entetes_manage, type_reference, db: Session
 ):
     """C'est l'intérêt d'une définition unique : les types suivent. Le journal garde ce qui
     a changé et sa valeur d'avant."""
-    ce = make_type_document(code="CE")
-    av = make_type_document(code="AV")
+    ce = type_reference("CE")
+    av = type_reference("AVCE")
     balise = rattacher_balise(db, ce, "date_signature", "dates.signature", "date")
     rattacher_balise(db, av, "date_signature", "dates.signature", "date")
 
@@ -378,12 +378,12 @@ def test_adm03_le_portail_n_est_consulte_que_si_la_source_change(
 
 
 def test_adm03_une_balise_employee_hors_famille_intervenant_ne_designe_pas_l_intervenant(
-    client, entetes_manage, make_type_document, db: Session
+    client, entetes_manage, type_reference, db: Session
 ):
     """Elle ne serait plus jamais remplie sur la CE qui l'emploie (GEN-07) : `409`, qui nomme
     les types à corriger d'abord. Sur un RM seul, le passage est accepté."""
-    ce = make_type_document(code="CE")
-    rm = make_type_document(code="RM", famille="intervenant", role_destinataire="intervenant")
+    ce = type_reference("CE")
+    rm = type_reference("RM")
     sur_ce = rattacher_balise(db, ce, "nom", "client.nom")
     rattacher_balise(db, rm, "nom", "client.nom")
     sur_rm = rattacher_balise(db, rm, "contact", "signataire.nom")
@@ -410,14 +410,12 @@ def test_adm03_une_balise_employee_hors_famille_intervenant_ne_designe_pas_l_int
 
 
 def test_adm03_une_balise_employee_hors_avenant_ne_lit_pas_le_document_d_origine(
-    client, entetes_manage, make_type_document, db: Session
+    client, entetes_manage, type_reference, db: Session
 ):
     """Même règle pour les informations d'un avenant : employée par la CE, la balise ne passe pas
-    au rang de l'avenant ; employée par le seul AV, si."""
-    ce = make_type_document(code="CE", accepte_avenants=True)
-    av = make_type_document(code="AV")
-    av.types_parents = [ce]
-    db.commit()
+    au rang de l'avenant ; employée par le seul AVCE, qui la complète (lien semé), si."""
+    ce = type_reference("CE")
+    av = type_reference("AVCE")
     sur_ce = rattacher_balise(db, ce, "numero", "etude.numero")
     sur_av = rattacher_balise(db, av, "titre", "etude.titre")
 
@@ -452,12 +450,12 @@ def test_adm03_modifier_une_balise_inconnue_repond_404(client, entetes_manage):
 
 
 def test_adm03_supprimer_une_balise_la_retire_des_types_et_le_journal_les_nomme(
-    client, entetes_manage, make_type_document, db: Session
+    client, entetes_manage, type_reference, db: Session
 ):
     """Pas de refus : l'écran nomme les types concernés avant de confirmer, et l'entrée d'audit
     les garde. Les types eux-mêmes ne bougent pas."""
-    ce = make_type_document(code="CE")
-    av = make_type_document(code="AV")
+    ce = type_reference("CE")
+    av = type_reference("AVCE")
     balise = rattacher_balise(db, av, "numero", "etude.numero")
     rattacher_balise(db, ce, "numero", "etude.numero")
     gardee = rattacher_balise(db, ce, "titre", "etude.titre")
@@ -476,7 +474,7 @@ def test_adm03_supprimer_une_balise_la_retire_des_types_et_le_journal_les_nomme(
     assert entree.details == {
         "cle": "numero",
         "source": "etude.numero",
-        "types_retires": ["AV", "CE"],
+        "types_retires": ["AVCE", "CE"],
     }
 
 

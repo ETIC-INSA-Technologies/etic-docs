@@ -26,11 +26,16 @@ function type(modifications: Partial<TypeDocument> & { id: number; code: string 
     role_destinataire_libelle: "Signataire des documents légaux",
     template_drive_file_id: null,
     generable: false,
+    contrats_generables: [],
     archive: false,
     accepte_avenants: false,
     types_parents_ids: [],
     types_avenant_ids: [],
     balises_ids: [],
+    nature: null,
+    reference: false,
+    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
+    templates_contrat: {},
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
     ...modifications,
@@ -174,6 +179,16 @@ describe("liste des types de documents", () => {
     expect((await ouvrirMenu("CE")).getByRole("menuitem", { name: "Désarchiver" })).toBeDefined();
   });
 
+  it("marque un type de référence, qui s'archive mais ne se supprime pas", async () => {
+    simulerApi(MEMBRE_MANAGE, routes([{ ...CE, nature: "CE", reference: true }]));
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    expect(await screen.findByText("Référence")).toBeDefined();
+    const menu = await ouvrirMenu("CE");
+    expect(menu.getByRole("menuitem", { name: "Archiver" })).toBeDefined();
+    expect(menu.queryByRole("menuitem", { name: "Supprimer" })).toBeNull();
+  });
+
   it("supprime un type après confirmation", async () => {
     const simulation = simulerApi(MEMBRE_MANAGE, routes());
     rendrePage(<TypesDocumentPage />, "/types-document");
@@ -221,18 +236,42 @@ describe("création d'un type", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Nouveau type" }));
     const modale = within(screen.getByRole("dialog"));
-    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "cc" } });
-    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Convention cadre" } });
+    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "ac" } });
+    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Accord cadre" } });
     fireEvent.click(modale.getByRole("radio", { name: /Reçoit des avenants/ }));
     fireEvent.click(modale.getByRole("button", { name: "Créer" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/types-document/9"));
     expect(ecritures).toHaveLength(1);
     expect(ecritures[0].corps).toMatchObject({
-      code: "cc",
-      libelle: "Convention cadre",
+      code: "ac",
+      libelle: "Accord cadre",
       accepte_avenants: true,
     });
+  });
+
+  it("dit sous le code qu'il appartient à un type de référence", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/types-document",
+        (_url, init) =>
+          init?.method === "POST"
+            ? reponseErreur("conflict", 409, { raison: "code_reserve", code: "PC" })
+            : reponseJson([CE]),
+      ],
+      ...routes([CE]),
+    ]);
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Nouveau type" }));
+    const modale = within(screen.getByRole("dialog"));
+    fireEvent.change(modale.getByLabelText("Code"), { target: { value: "PC" } });
+    fireEvent.change(modale.getByLabelText("Libellé"), { target: { value: "Proposition" } });
+    fireEvent.click(modale.getByRole("button", { name: "Créer" }));
+
+    // Le refus s'affiche sous le champ fautif, pas dans l'état d'erreur commun.
+    expect((await modale.findByRole("alert")).textContent).toBe("Refus : conflict.");
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 
   it("crée un avenant : ses parents parmi les types compatibles qui reçoivent des avenants", async () => {

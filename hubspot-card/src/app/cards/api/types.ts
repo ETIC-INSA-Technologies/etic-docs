@@ -317,6 +317,8 @@ export interface TypeGenerable {
   libelle: string;
   /** Code de la famille (voir les constantes `FAMILLE_…`). */
   famille: string;
+  /** Ce que ses documents designent en plus de l'etude : `etude`, `intervenant` ou `livrable`. */
+  cible: string;
 }
 
 /**

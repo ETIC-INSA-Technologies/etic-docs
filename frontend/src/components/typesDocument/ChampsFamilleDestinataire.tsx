@@ -15,12 +15,15 @@ export function ChampsFamilleDestinataire({
   onFamille,
   onRole,
   erreurFamille,
+  familleFigee = false,
 }: {
   famille: FamilleDocument;
   role: RoleDestinataire;
   onFamille: (famille: FamilleDocument) => void;
   onRole: (role: RoleDestinataire) => void;
   erreurFamille?: string | null;
+  /** Famille d'un type de référence : celle de sa nature, en lecture seule. */
+  familleFigee?: boolean;
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -29,6 +32,7 @@ export function ChampsFamilleDestinataire({
           <Select
             id={id}
             value={famille}
+            disabled={familleFigee}
             onChange={(e) => onFamille(e.target.value as FamilleDocument)}
           >
             {FAMILLES_DOCUMENT.map((valeur) => (

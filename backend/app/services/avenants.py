@@ -3,9 +3,9 @@
 Trois règles, et ce module les tient toutes :
 
 - un **type d'avenant** est un type lié, dans `types_document_avenants`, aux types qu'il complète
-  (AV → CE, CC, BC ; ARM → RM). C'est le lien qui le fait avenant, pas sa famille ; les liens se
-  configurent dans l'admin (`configurer_avenants`), depuis l'avenant comme depuis le type qu'il
-  complète, qui doit **recevoir des avenants** (`types_document.accepte_avenants`) ;
+  (AVCE, CER → CE ; ARM, RMR → RM). C'est le lien qui le fait avenant, pas sa famille ; les
+  liens se configurent dans l'admin (`configurer_avenants`), depuis l'avenant comme depuis le
+  type qu'il complète, qui doit **recevoir des avenants** (`types_document.accepte_avenants`) ;
 - un **document** d'un type d'avenant désigne son document d'origine (`document_parent_id`) :
   même étude, d'un type lié, **signé**, et qui n'est pas lui-même un avenant — un avenant se
   rattache toujours au document d'origine, jamais à un autre avenant. Contrôlé à l'écriture, par
@@ -31,7 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from app.auth.deps import Principal
-from app.core.constants import FAMILLE_INTERVENANT
+from app.core import natures
 from app.core.errors import champ_refuse, conflict, not_found
 from app.models import Document, Etude, TypeDocument
 from app.schemas.document import TypeAvenantOut
@@ -77,15 +77,20 @@ def types_acceptes(document: Document) -> list[TypeDocument]:
 
 def types_possibles(document: Document) -> list[TypeDocument]:
     """Types d'avenant qu'on peut **générer** sur ce document : ceux qu'il accepte et que la
-    génération accepterait (`types_document.est_proposable`).
+    génération accepterait pour son étude (`types_document.est_proposable`, avec le type de
+    contrat de l'étude : un template par contrat peut seul s'appliquer).
 
     « + → Faire un avenant » s'affiche quand la liste n'est pas vide, et propose ses entrées ;
     la régénération d'un document signé les suggère (GEN-06).
     """
+    acceptes = types_acceptes(document)
+    if not acceptes:
+        return []
+    type_contrat = document.etude.type_contrat
     return [
         type_avenant
-        for type_avenant in types_acceptes(document)
-        if types_document.est_proposable(type_avenant)
+        for type_avenant in acceptes
+        if types_document.est_proposable(type_avenant, type_contrat)
     ]
 
 
@@ -136,7 +141,8 @@ def verifier_parent(
     Partagé par l'import (ADM-02) et la génération (GEN-03), comme `verifier_intervenant` :
     les deux rattachent un document, et un avenant importé est aussi mal formé sans parent
     qu'un avenant généré. Rend le parent (ou `None`) et l'intervenant à retenir — pour un type
-    de la famille `intervenant` (ARM), celui du RM d'origine, que l'appelant n'a pas à fournir.
+    qui a l'intervenant pour cible (ARM, RMR), celui du RM d'origine, que l'appelant n'a pas à
+    fournir.
 
     Refus :
 
@@ -199,7 +205,7 @@ def verifier_parent(
         )
 
     contact = hubspot_contact_id
-    if type_document.famille == FAMILLE_INTERVENANT:
+    if type_document.cible == natures.CIBLE_INTERVENANT:
         fourni = (hubspot_contact_id or "").strip() or None
         if fourni is not None and fourni != parent.hubspot_contact_id:
             raise champ_refuse(
@@ -283,9 +289,9 @@ def configurer_avenants(
 
     - `404` sur le type ; `422` sur `types_parents_ids` ou `types_avenant_ids` : type inconnu, le
       type lui-même, les deux listes à la fois, un parent qui ne reçoit pas d'avenant, un avenant
-      qui en reçoit lui-même (un avenant complète le document d'origine), une famille
-      incompatible (un avenant de la famille `intervenant` complète un document de la même
-      famille, et seulement lui — il en reprend l'intervenant) ;
+      qui en reçoit lui-même (un avenant complète le document d'origine), une cible
+      incompatible (un avenant qui a l'intervenant pour cible complète un type de même cible,
+      et seulement lui — il en reprend l'intervenant) ;
     - `409 balises_hors_avenant` : le type, ou un avenant qu'il cesse de recevoir et qui n'a
       pas d'autre type d'origine, cesse d'être un avenant alors qu'il emploie des balises qui
       lisent le document d'origine — il ne les remplirait plus ;
@@ -314,14 +320,14 @@ def configurer_avenants(
             raise champ_refuse(
                 champ, "Un type ne peut pas être lié à lui-même.", type_=RAISON_LIEN_SOI_MEME
             )
-        intervenant = type_document.famille == FAMILLE_INTERVENANT
+        intervenant = type_document.cible == natures.CIBLE_INTERVENANT
         if incompatibles := sorted(
-            lie.code for lie in lies if (lie.famille == FAMILLE_INTERVENANT) != intervenant
+            lie.code for lie in lies if (lie.cible == natures.CIBLE_INTERVENANT) != intervenant
         ):
             raise champ_refuse(
                 champ,
-                "Un avenant de la famille « intervenant » complète un document de la même "
-                "famille, et seulement lui.",
+                "Un avenant qui désigne un intervenant complète un document qui en désigne un, "
+                "et seulement lui.",
                 type_=RAISON_LIEN_FAMILLES,
                 codes=incompatibles,
             )

@@ -11,12 +11,22 @@ rattachent aux types qui les emploient (§15.15).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    field_validator,
+)
 
 from app.core import libelles
+from app.core.constants import TYPES_CONTRAT
 from app.core.libelles import libelle
+from app.schemas.common import SORTIE_COMPLETE
+from app.schemas.etude import TypeContrat
 
 #: Familles du référentiel (cahier §5.3, MET-04). Miroir de `core/constants.FAMILLES_DOCUMENT`,
 #: lui-même miroir du `CHECK` de `types_document.famille`. La correspondance des deux listes
@@ -24,6 +34,14 @@ from app.core.libelles import libelle
 #: (`test_met04_le_contrat_d_entree_admet_exactement_le_domaine_de_la_base`).
 FamilleDocument = Literal["commercial", "contractuel", "intervenant", "tresorerie", "autre"]
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
+#: Ce qu'un document désigne en plus de son étude (`core/natures.CIBLE_*`, MET-04 amendée).
+CibleDocument = Literal["etude", "intervenant", "livrable"]
+
+#: Espaces retirés avant contrôle : un identifiant blanc n'est pas un template, qu'il soit celui
+#: du type ou celui d'un contrat (`types_document.template_pour`).
+_TemplateDrive = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+]
 
 _DESCRIPTION_TEMPLATE = (
     "Identifiant Drive d'un template, choisi dans la liste servie par "
@@ -63,29 +81,44 @@ class TypeDocumentOut(BaseModel):
     """Type de document du référentiel configurable (MET-04, MET-05).
 
     Ses balises y sont désignées par leurs identifiants (`balises_ids`) : leur définition se lit
-    dans le référentiel des balises (`GET /balises`), une fois pour tous les types.
+    dans le référentiel des balises (`GET /balises`), une fois pour tous les types. Un champ à
+    valeur par défaut est toujours servi (`SORTIE_COMPLETE`) : l'écran n'a pas d'absence à
+    distinguer de `null`.
     """
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
 
     id: int
     code: str
     libelle: str
     famille: FamilleDocument
+    #: Nature d'un **type de référence** (MET-04 amendée) — `null` pour un type libre. Elle fixe
+    #: son code, sa famille et sa cible ; un type de référence ne se supprime pas.
+    nature: str | None = None
     role_destinataire: RoleMetier
     template_drive_file_id: str | None = None
+    #: Template propre à chaque type de contrat d'étude qui en a un (MET-04 amendée) : retenu à
+    #: la génération pour une étude de ce type de contrat, à la place de `template_drive_file_id`.
+    #: Modifiable par `PATCH` (`templates_contrat`).
+    templates_contrat: dict[TypeContrat, str] = Field(default_factory=dict)
     archive: bool
     #: Le type peut recevoir des avenants (§15.15) — modifiable par `PUT …/{id}/avenants`.
     accepte_avenants: bool
     created_at: datetime
     updated_at: datetime
-    #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — AV
-    #: complète CE, CC et BC ; ARM complète RM. Modifiable par `PUT …/{id}/avenants`.
+    #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — AVCE
+    #: et CER complètent CE ; ARM et RMR, RM. Modifiable par `PUT …/{id}/avenants`.
     types_parents_ids: list[int]
     #: Types d'avenant qui complètent ce type — l'inverse de `types_parents_ids`.
     types_avenant_ids: list[int]
     #: Balises que ce type emploie (§15.15) — modifiables par `PUT …/{id}/balises`.
     balises_ids: list[int]
+    #: Type de référence (une nature) plutôt que type libre — lu sur le modèle.
+    reference: bool
+    #: Ce que les documents du type désignent en plus de l'étude : rien (`etude`), un
+    #: intervenant ou un livrable — par sa nature, ou par sa famille pour un type libre. Lue sur
+    #: le modèle (`TypeDocument.cible`), seul à appliquer la règle.
+    cible: CibleDocument
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -102,12 +135,24 @@ class TypeDocumentOut(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def generable(self) -> bool:
-        """La génération accepte ce type : non archivé, générable (pas une facture) et doté d'un
-        template (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle."""
+        """La génération accepte ce type pour au moins une étude : non archivé, générable (pas
+        une facture) et doté d'un template, le sien ou un par contrat
+        (`types_document.est_proposable`) — l'écran n'a pas à recopier la règle."""
         # Import local : le service importe ce module (schémas d'entrée).
         from app.services.types_document import est_proposable
 
         return est_proposable(self)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def contrats_generables(self) -> list[TypeContrat]:
+        """Types de contrat d'étude pour lesquels la génération accepte ce type : ceux dont un
+        template s'applique — le sien pour ce contrat, ou celui du type
+        (`types_document.est_proposable`). Ce que l'écran de génération filtre, sans recopier
+        la règle du template retenu."""
+        from app.services.types_document import est_proposable
+
+        return [contrat for contrat in TYPES_CONTRAT if est_proposable(self, contrat)]
 
 
 class AvenantsTypeIn(BaseModel):
@@ -116,8 +161,8 @@ class AvenantsTypeIn(BaseModel):
     Trois cas, exclusifs : le type **reçoit des avenants** (`accepte_avenants`, et
     `types_avenant_ids` dit lesquels le complètent) ; il **est un avenant**
     (`types_parents_ids` non vide : les types qu'il complète, qui tous reçoivent des avenants) ;
-    ou ni l'un ni l'autre. Un avenant de la famille `intervenant` complète un document de la même
-    famille, et seulement lui.
+    ou ni l'un ni l'autre. Un avenant qui a l'intervenant pour cible complète un type de même
+    cible, et seulement lui.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -128,7 +173,8 @@ class AvenantsTypeIn(BaseModel):
 
 
 class TypeDocumentCreationIn(BaseModel):
-    """Création d'un type de document (ADM-03)."""
+    """Création d'un **type libre** (ADM-03) : le code d'une nature est réservé à son type de
+    référence, semé au démarrage (`409 code_reserve`, MET-04 amendée)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,8 +202,10 @@ class TypeDocumentMajIn(BaseModel):
     type parmi les avenants se règle à part (`AvenantsTypeIn`), avec ses liens.
 
     Un champ absent n'est pas modifié ; seul `template_drive_file_id` admet `null` (détacher
-    le template). `null` sur un autre champ est refusé en `422` : il ne veut rien dire, et la
-    colonne ne l'accepte pas.
+    le template), et chaque entrée de `templates_contrat` (retirer ce template). `null` sur un
+    autre champ est refusé en `422` : il ne veut rien dire, et la colonne ne l'accepte pas.
+
+    La famille d'un type de référence ne se modifie pas (`409 famille_type_reference`).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -168,9 +216,18 @@ class TypeDocumentMajIn(BaseModel):
     template_drive_file_id: str | None = Field(
         default=None, min_length=1, max_length=128, description=_DESCRIPTION_TEMPLATE
     )
+    templates_contrat: dict[TypeContrat, _TemplateDrive | None] | None = Field(
+        default=None,
+        description=(
+            "Templates propres à un type de contrat d'étude, à modifier : pour chaque type de "
+            "contrat cité, l'identifiant Drive du template à retenir pour une étude de ce type "
+            "de contrat — vérifié comme `template_drive_file_id` —, ou `null` pour le retirer. "
+            "Un type de contrat absent garde son template."
+        ),
+    )
     archive: bool | None = None
 
-    @field_validator("libelle", "famille", "role_destinataire", "archive")
+    @field_validator("libelle", "famille", "role_destinataire", "templates_contrat", "archive")
     @classmethod
     def _non_nul(cls, valeur: Any) -> Any:
         # Ne s'exécute que sur une valeur fournie : le défaut `None` veut dire « absent ».

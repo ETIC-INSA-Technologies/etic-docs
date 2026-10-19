@@ -188,7 +188,7 @@ pip install -e ".[dev]"
 docker compose --profile dev up -d postgres    # depuis la racine du dépôt
 
 alembic upgrade head                  # migrations — rôle eticdocs_owner
-python -m seeds.seed                  # seed idempotent (create-only) : paramètres seuls
+python -m seeds.seed                  # seed idempotent (create-only) : paramètres, types de référence
 uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
@@ -281,8 +281,10 @@ PostgreSQL** (`pg_advisory_lock` — plusieurs répliques ne migrent jamais en c
 `alembic upgrade head` puis `python -m seeds.seed`, et n'`exec` le serveur qu'en cas de succès :
 l'API ne sert jamais sur un schéma en retard, et un échec de migration empêche le démarrage au lieu
 de le dégrader. Le seed est *create-only* : **un redéploiement n'écrase jamais ce qu'un
-administrateur a modifié**. Il ne pose que les paramètres applicatifs : aucun type de document
-n'est créé d'office, le référentiel se construit dans l'admin (`DATABASE.md` §7).
+administrateur a modifié**. Il pose les paramètres applicatifs et les quinze **types de
+référence** (PC, CE, RM…) avec leurs liens d'avenant de départ, et recrée un type de référence
+manquant ; les types libres (factures…), templates et balises se règlent dans l'admin
+(`DATABASE.md` §7).
 
 Pour ouvrir un shell de maintenance **sans** migrer, court-circuiter l'entrypoint :
 
@@ -516,6 +518,20 @@ curl -s http://127.0.0.1:8001/health  # port de diagnostic, boucle locale
 > Un déploiement ne touche jamais à ETIC Data : l'instance est un **autre projet Dokploy**, avec son
 > cycle de vie propre. Seules les migrations Alembic modifient la base, avec le rôle
 > `eticdocs_owner`.
+
+#### Remise à zéro des types de référence (`0026`, une fois)
+
+Le déploiement qui apporte les types de référence (cahier §15.19) **vide la base de
+production**, sauf les paramètres : la migration `0026` efface documents, types, balises, études,
+JSON, analyses, incohérences, journal d'audit, liaisons de comptes, sessions et jetons ; les
+fichiers du Drive ne sont pas touchés. Le seed sème ensuite les quinze types de référence. Après
+ce déploiement :
+
+1. se reconnecter à l'admin (sessions effacées) ;
+2. dans **Types de documents**, associer templates et balises aux types de référence, et recréer
+   les types libres utiles (factures FA, FI, FS) ; recréer les balises ;
+3. refaire la liaison de la carte HubSpot pour chaque membre (liaisons effacées) ;
+4. rouvrir la carte sur chaque transaction en cours : l'étude s'y recrée.
 
 #### Mise en place de `ENCRYPTION_KEY` (clé de chiffrement au repos)
 

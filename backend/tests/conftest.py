@@ -50,6 +50,7 @@ from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WR
 from app.core.db import SessionLocal, engine
 from app.core.limitation_debit import reinitialiser_limitation_debit
 from app.core.logging import set_correlation_id
+from app.core.natures import NATURES
 from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.docs_slides import DocsSlidesClient, reinitialiser_client_docs_slides
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
@@ -57,8 +58,9 @@ from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspond
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
-from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
+from app.models import Base, Document, Etude, EvenementAudit, LiaisonCompte, TypeDocument
 from app.services import analyse_phasage, parametres, statuts_document
+from seeds.seed import semer_types_reference
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
@@ -869,7 +871,12 @@ def make_etude(db: Session) -> Callable[..., Etude]:
 
 @pytest.fixture
 def make_type_document(db: Session) -> Callable[..., TypeDocument]:
-    """Crée un type de document du référentiel (MET-04, `DATABASE.md` §7)."""
+    """Crée un **type libre** du référentiel (MET-04, `DATABASE.md` §7).
+
+    Le code d'une nature (`CE`, `RM`…) est refusé, comme par l'API (`409 code_reserve`) : un
+    type de référence vient du seed, par la fixture `type_reference`. Sans liens d'avenant ni
+    `accepte_avenants` d'office : le test les pose s'il en parle.
+    """
     compteur = itertools.count(1)
 
     def _make(
@@ -882,6 +889,9 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
         accepte_avenants: bool = False,
     ) -> TypeDocument:
         code_effectif = code if code is not None else f"T{next(compteur):02d}"
+        assert code_effectif not in NATURES, (
+            f"{code_effectif} est le code d'une nature : prendre `type_reference`"
+        )
         type_document = TypeDocument(
             code=code_effectif,
             libelle=libelle or f"Type {code_effectif}",
@@ -896,6 +906,52 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
         return type_document
 
     return _make
+
+
+@pytest.fixture
+def types_reference(db: Session) -> dict[str, TypeDocument]:
+    """Les quinze types de référence et leurs liens d'avenant de départ, semés comme au
+    démarrage (`seeds/seed.py::semer_types_reference`), par code.
+
+    Le schéma de test vient de `create_all`, vidé entre deux tests : sans cette fixture, la base
+    d'un test n'a aucun type. Validé aussitôt : la requête HTTP du test les voit.
+
+    Le journal que le seed écrit (une entrée par type créé) est vidé : le test part d'un
+    journal vide, comme s'il commençait après le démarrage. `tests/test_seed.py` éprouve ces
+    entrées, sans cette fixture.
+    """
+    semer_types_reference(db)
+    db.execute(delete(EvenementAudit))
+    db.commit()
+    return {
+        type_document.code: type_document
+        for type_document in db.query(TypeDocument).filter(TypeDocument.nature.is_not(None))
+    }
+
+
+@pytest.fixture
+def type_reference(
+    db: Session, types_reference: dict[str, TypeDocument]
+) -> Callable[..., TypeDocument]:
+    """Un type de référence semé (`types_reference`), modifié pour le test :
+    `type_reference("CE", template_drive_file_id="T-CE", archive=True)`.
+
+    **La** façon de fabriquer un type de référence : tel que le seed le crée — libellé, famille,
+    rôle destinataire, `accepte_avenants` et liens d'avenant de départ de sa nature (AVCE et CER
+    → CE…) —, puis chaque modification posée par attribut, relations comprises
+    (`types_avenant=[]` retire les liens semés). Les quinze sont semés dès que le test demande
+    la fixture.
+    """
+
+    def _type(code: str, **modifications: Any) -> TypeDocument:
+        type_document = types_reference[code]
+        for champ, valeur in modifications.items():
+            setattr(type_document, champ, valeur)
+        db.commit()
+        db.refresh(type_document)
+        return type_document
+
+    return _type
 
 
 @pytest.fixture

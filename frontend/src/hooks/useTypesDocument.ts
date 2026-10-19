@@ -19,6 +19,7 @@ import type {
   BalisesTemplate,
   ParamsTypesDocument,
   TemplateDrive,
+  TypeContrat,
   TypeDocument,
   TypeDocumentCreation,
   TypeDocumentMaj,
@@ -36,11 +37,13 @@ export function useTypesDocument(params: ParamsTypesDocument = {}) {
  * Balises écrites dans le template d'un type : un appel Google, fait quand l'écran de
  * comparaison s'ouvre. Pas de reprise : 409 (pas de template) et 502 (Google) se disent tels
  * quels. Aucune écriture ne l'invalide — le texte du template ne change pas avec le type.
+ * `typeContrat` : le template retenu pour une étude sous ce contrat (le sien, sinon celui du
+ * type) ; absent, celui du type.
  */
-export function useBalisesTemplate(id: number) {
+export function useBalisesTemplate(id: number, typeContrat: TypeContrat | null = null) {
   return useQuery<BalisesTemplate, ApiError>({
-    queryKey: clesTypesDocument.balisesTemplate(id),
-    queryFn: ({ signal }) => lireBalisesTemplate(id, signal),
+    queryKey: clesTypesDocument.balisesTemplate(id, typeContrat),
+    queryFn: ({ signal }) => lireBalisesTemplate(id, typeContrat, signal),
     retry: false,
     staleTime: 0,
   });

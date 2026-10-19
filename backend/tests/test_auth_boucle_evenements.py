@@ -263,7 +263,7 @@ def test_import_de_document_hors_de_la_boucle(
     client, entetes_manage, make_etude, make_type_document, sources_externes, drive_simule
 ) -> None:
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    type_document = make_type_document(code="CE")
+    type_document = make_type_document(code="CX")
     sources_externes()
 
     _hors_de_la_boucle(

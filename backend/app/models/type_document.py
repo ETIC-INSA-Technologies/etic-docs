@@ -7,27 +7,37 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core import natures
 from app.core.constants import FAMILLES_DOCUMENT, ROLES_METIER
+from app.core.natures import CODES_NATURE
 from app.models.base import Base, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
     from app.models.balise import Balise
     from app.models.document import Document
+    from app.models.type_document_template import TypeDocumentTemplate
 
 
 class TypeDocument(TimestampMixin, Base):
-    """Type de document (`PC`, `NDA`, `CE`, `CC`, `BC`, `AV`, `RM`, `ARM`, `FA`, `FI`, `FS`,
-    …) — MET-04, MET-05, §8.3. Le phasage technique n'en est pas un (§15.11).
+    """Type de document — MET-04, MET-05, §8.3. Le phasage technique n'en est pas un (§15.11).
 
-    La `famille` classe le type et **décide de son comportement** : seuls les types de la
-    famille `intervenant` (RM, ARM) portent un intervenant sur leurs documents (MET-16).
-    Elle est administrable (ADM-03) : le code d'un type ne présume de rien.
+    Deux sortes de types (MET-04 amendée) : les **types de référence**, un par nature
+    (`core/natures.py` : PC, NDA, CE, CC, BC, AVCE, AVCC, AVBC, CER, BCR, PVFR, PVF, RM, ARM,
+    RMR), semés au démarrage, dont la nature fixe le code, la famille et la cible ; et les
+    **types libres** (FA, FI, FS…), créés dans l'admin, dont la famille décide de la cible.
+
+    La **cible** (`cible`) décide du comportement : un document d'un type qui a l'intervenant
+    pour cible désigne un intervenant (MET-16). La `famille` ne fait plus que classer le type à
+    l'affichage.
     """
 
     __tablename__ = "types_document"
     __table_args__ = (
         sa.CheckConstraint(check_in("famille", FAMILLES_DOCUMENT), name="famille"),
         sa.CheckConstraint(check_in("role_destinataire", ROLES_METIER), name="role_destinataire"),
+        sa.CheckConstraint(check_in("nature", CODES_NATURE), name="nature"),
+        # Le code d'un type de référence est celui de sa nature : l'un ne va pas sans l'autre.
+        sa.CheckConstraint("nature IS NULL OR nature = code", name="nature_code"),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -35,6 +45,10 @@ class TypeDocument(TimestampMixin, Base):
     code: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     libelle: Mapped[str] = mapped_column(sa.Text, nullable=False)
     famille: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: Nature du **type de référence** (`core/natures.py`, MET-04 amendée) ; nulle pour un type
+    #: libre. Unique : un type de référence par nature.
+    nature: Mapped[str | None] = mapped_column(sa.Text, nullable=True, unique=True)
 
     #: **Clé de rôle métier** (DATABASE.md §2) — jamais le nom interne HubSpot
     #: (`signataire_decideur`, …) : la résolution passe par le module de mapping unique
@@ -73,8 +87,19 @@ class TypeDocument(TimestampMixin, Base):
         passive_deletes="all",
     )
 
+    #: Templates propres à un type de contrat d'étude (`types_document_templates`, MET-04
+    #: amendée). Une liste de types les charge d'avance (`types_document.lister`, types
+    #: d'avenant des documents servis) : `est_proposable` les lit.
+    templates_par_contrat: Mapped[list[TypeDocumentTemplate]] = relationship(
+        "TypeDocumentTemplate",
+        back_populates="type_document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="TypeDocumentTemplate.type_contrat",
+    )
+
     #: Types que ce type **complète** (`types_document_avenants`, §5.3) : non vide, c'est un
-    #: type d'avenant — AV → CE, CC, BC ; ARM → RM. Triés par code.
+    #: type d'avenant — AVCE → CE ; ARM, RMR → RM. Triés par code.
     types_parents: Mapped[list[TypeDocument]] = relationship(
         "TypeDocument",
         secondary="types_document_avenants",
@@ -95,6 +120,25 @@ class TypeDocument(TimestampMixin, Base):
         back_populates="types_parents",
         passive_deletes=True,
     )
+
+    @property
+    def reference(self) -> bool:
+        """Type de référence (une nature) plutôt que type libre (lu par `TypeDocumentOut`)."""
+        return self.nature is not None
+
+    @property
+    def cible(self) -> str:
+        """Ce que ses documents désignent en plus de l'étude : rien (`etude`), un intervenant
+        (MET-16) ou un livrable (MET-20) — par sa nature, ou par sa famille pour un type libre
+        (`core/natures.py::cible`). Lu par `TypeDocumentOut`."""
+        return natures.cible(nature=self.nature, famille=self.famille)
+
+    @property
+    def templates_contrat(self) -> dict[str, str]:
+        """Template propre à chaque type de contrat qui en a un (lu par `TypeDocumentOut`)."""
+        return {
+            ligne.type_contrat: ligne.template_drive_file_id for ligne in self.templates_par_contrat
+        }
 
     @property
     def types_parents_ids(self) -> list[int]:

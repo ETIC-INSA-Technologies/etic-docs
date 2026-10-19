@@ -3,8 +3,9 @@
 Consultation et écriture réservées à un `manage`, comme toute l'admin (AUTH-08). Un type
 s'archive (`PATCH … {"archive": true}`) ou se supprime (`DELETE`) ; la suppression est refusée
 tant qu'un document l'utilise — ses documents continuent de désigner leur type
-(`DATABASE.md` §4.3). Ses balises se définissent dans leur propre référentiel (`/balises`) ; le
-type choisit seulement celles qu'il emploie (§15.15).
+(`DATABASE.md` §4.3) — et toujours pour un **type de référence** (MET-04 amendée), semé au
+démarrage, dont la famille ne change pas non plus. Ses balises se définissent dans leur
+propre référentiel (`/balises`) ; le type choisit seulement celles qu'il emploie (§15.15).
 
 Quatre routes attendent Google, qui fait autorité sur les templates (ADM-03) : la liste des
 templates proposables, la création et la modification (vérification du template associé), et
@@ -25,6 +26,7 @@ from app.schemas.balise import BaliseOut, BalisesTemplateOut, BalisesTypeIn, Cle
 from app.schemas.type_document import (
     AvenantsTypeIn,
     TemplateDriveOut,
+    TypeContrat,
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
     TypeDocumentOut,
@@ -75,7 +77,8 @@ def obtenir_type(db: SessionDb, principal: Gestion, type_document_id: IdType) ->
 async def creer_type(
     db: SessionDb, principal: Gestion, request: Request, donnees: TypeDocumentCreationIn
 ) -> TypeDocumentOut:
-    """Crée un type (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409.
+    """Crée un type libre (MET-04) et journalise l'opération (NFR-04). Code déjà pris : 409 ;
+    code d'une nature, réservé à son type de référence : `409 code_reserve`.
 
     Un template fourni est vérifié dans `ETIC Docs/Templates` (ADM-03) : inutilisable → 422,
     Drive indisponible → 502. Des `types_parents_ids` en font un avenant de ces types, dans la
@@ -107,7 +110,9 @@ async def modifier_type(
     donnees: TypeDocumentMajIn,
 ) -> TypeDocumentOut:
     """Modification partielle (MET-05), archivage compris (`archive=true`). Un nouveau template
-    est vérifié comme à la création."""
+    est vérifié comme à la création, celui du type comme un template par type de contrat
+    (`templates_contrat`, MET-04 amendée). La famille d'un type de référence ne change pas :
+    `409 famille_type_reference`."""
     ligne = await types_document.modifier(
         db,
         type_document_id=type_document_id,
@@ -127,10 +132,10 @@ def supprimer_type(
     db: SessionDb, principal: Gestion, request: Request, type_document_id: IdType
 ) -> None:
     """Supprime le type, journalisé (`type.suppression`) ; ses balises restent au référentiel.
-    Un type qu'un document utilise encore : `409` (`details.raison = "type_utilise"`), à
-    archiver plutôt ; un de ses avenants, sans autre type d'origine, qui cesserait d'en être un
-    avec des balises d'avenant : `409 balises_hors_avenant` (`details.avenants`). Le template
-    reste sur le Drive."""
+    Un type de référence : `409 type_reference`, à archiver plutôt. Un type qu'un document
+    utilise encore : `409` (`details.raison = "type_utilise"`), à archiver aussi ; un de ses
+    avenants, sans autre type d'origine, qui cesserait d'en être un avec des balises d'avenant :
+    `409 balises_hors_avenant` (`details.avenants`). Les templates restent sur le Drive."""
     types_document.supprimer(
         db, type_document_id=type_document_id, principal=principal, request=request
     )
@@ -182,7 +187,7 @@ def remplacer_balises(
 ) -> list[BaliseOut]:
     """Remplacement intégral de la sélection, journalisé (`type.modification`,
     `details.operation = "balises"`). Refus `422` sur `balise_ids` : balise inconnue, balise
-    d'intervenant sur un type hors de la famille `intervenant`, ou balise d'avenant
+    d'intervenant sur un type qui n'a pas l'intervenant pour cible, ou balise d'avenant
     (`avenant.*`) sur un type qui n'est pas un avenant."""
     lignes = types_document.remplacer_balises(
         db,
@@ -198,17 +203,29 @@ def remplacer_balises(
     "/{type_document_id}/balises-template", summary="Balises écrites dans le template du type"
 )
 async def lire_balises_template(
-    db: SessionDb, principal: Gestion, type_document_id: IdType
+    db: SessionDb,
+    principal: Gestion,
+    type_document_id: IdType,
+    type_contrat: Annotated[
+        TypeContrat | None,
+        Query(
+            description=(
+                "Lire le template retenu pour une étude de ce type de contrat : le sien s'il en "
+                "a un, sinon celui du type. Absent : le template du type."
+            )
+        ),
+    ] = None,
 ) -> BalisesTemplateOut:
     """Clés `{{…}}` du texte du template, chacune avec la balise du référentiel qui la porte :
-    ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore.
+    ce qui sert à ajouter d'un geste celles que le type n'emploie pas encore. Les balises d'un
+    type valent pour tous ses templates : l'écran lit chacun, par `type_contrat`.
 
     Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
     (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
     Les notes du présentateur d'un Slides ne sont pas lues : une balise qui n'y figure que là
     n'est pas relevée."""
     type_document = await run_in_threadpool(types_document.obtenir, db, type_document_id)
-    cles = await types_document.cles_du_template(type_document)
+    cles = await types_document.cles_du_template(type_document, type_contrat=type_contrat)
     par_cle = await run_in_threadpool(balises.identifiants_par_cle, db, cles)
     return BalisesTemplateOut(
         cles=[CleTemplateOut(cle=cle, balise_id=par_cle.get(cle)) for cle in cles]

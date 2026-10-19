@@ -64,8 +64,8 @@ RAISON_CLE_PRISE: Final[str] = "cle_deja_prise"
 RAISON_SOURCE_INCONNUE: Final[str] = "source_inconnue"
 RAISON_PROPRIETE_INCONNUE: Final[str] = "propriete_inconnue"
 RAISON_FORMAT_INCOMPATIBLE: Final[str] = "format_incompatible"
-#: `details.raison` du refus de faire désigner l'intervenant à une balise que des types hors de
-#: la famille `intervenant` emploient (`409`).
+#: `details.raison` du refus de faire désigner l'intervenant à une balise que des types qui n'ont
+#: pas l'intervenant pour cible emploient (`409`).
 RAISON_EMPLOYEE_HORS_FAMILLE: Final[str] = "balise_employee_hors_famille"
 #: Même refus quand la balise passerait au document d'origine d'un avenant alors que des types
 #: qui ne sont pas des avenants l'emploient.
@@ -293,7 +293,7 @@ async def modifier(
     """Remplace la définition d'une balise, journalisée (`balise.modification`).
 
     Les types qui l'emploient suivent : c'est l'intérêt d'une définition unique. Une source qui
-    passe à l'intervenant alors qu'un type hors de la famille `intervenant` l'emploie, ou au
+    passe à l'intervenant alors qu'un type qui n'a pas l'intervenant pour cible l'emploie, ou au
     document d'origine d'un avenant alors qu'un type qui n'est pas un avenant l'emploie, est
     refusée (`409`) — elle n'y serait plus jamais remplie. Le portail n'est consulté que si la
     source change.
@@ -315,10 +315,10 @@ def _appliquer(
     if hors_famille := [
         employeur.code
         for employeur in employeurs
-        if not types_document.remplit_intervenant(employeur.famille, donnees.source)
+        if not types_document.remplit_intervenant(employeur.cible, donnees.source)
     ]:
         raise conflict(
-            "Des types hors de la famille « intervenant » emploient cette balise : elle ne peut "
+            "Des types qui ne désignent pas d'intervenant emploient cette balise : elle ne peut "
             "pas désigner l'intervenant. Retirez-la d'abord de ces types.",
             raison=RAISON_EMPLOYEE_HORS_FAMILLE,
             balise_id=balise.id,

@@ -6,6 +6,7 @@ import type {
   BalisesTypeEcriture,
   ParamsTypesDocument,
   TemplateDrive,
+  TypeContrat,
   TypeDocument,
   TypeDocumentCreation,
   TypeDocumentMaj,
@@ -66,8 +67,16 @@ export function remplacerBalisesType(id: number, baliseIds: number[]) {
   return api.put<Balise[]>(`/api/v1/types-document/${id}/balises`, corps);
 }
 
-/** Clés `{{…}}` écrites dans le template du type, chacune avec la balise du référentiel qui la
- *  porte ; 409 sans template ou template disparu, 502 quand Google ne répond pas. */
-export function lireBalisesTemplate(id: number, signal?: AbortSignal) {
-  return api.get<BalisesTemplate>(`/api/v1/types-document/${id}/balises-template`, { signal });
+/** Clés `{{…}}` écrites dans le template du type — ou dans celui retenu pour une étude sous
+ *  `typeContrat` —, chacune avec la balise du référentiel qui la porte ; 409 sans template ou
+ *  template disparu, 502 quand Google ne répond pas. */
+export function lireBalisesTemplate(
+  id: number,
+  typeContrat: TypeContrat | null = null,
+  signal?: AbortSignal,
+) {
+  return api.get<BalisesTemplate>(
+    `/api/v1/types-document/${id}/balises-template${queryString({ type_contrat: typeContrat })}`,
+    { signal },
+  );
 }

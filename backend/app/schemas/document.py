@@ -102,7 +102,7 @@ class DocumentGestionOut(AvenantsOut):
     etude_numero: str | None = None
 
     #: Intervenant désigné par le document (MET-16), par son identifiant de contact HubSpot —
-    #: renseigné pour les seuls documents de la famille `intervenant`, nul pour les autres.
+    #: renseigné pour les seuls documents d'un type qui a l'intervenant pour cible, nul sinon.
     #: **Jamais de nom** : l'explorateur affiche le nom en le lisant dans HubSpot, comme la
     #: liste des études (`GET /etudes/intervenants`), et ETIC Docs n'en persiste aucun
     #: (MET-18, NFR-05).

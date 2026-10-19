@@ -80,8 +80,8 @@ class Document(TimestampMixin, Base):
     #: elles servent, et ne sont jamais écrites ici.
     #:
     #: **Invariant applicatif** (`services/documents.py::verifier_intervenant`) : renseigné
-    #: exactement pour les documents dont le type appartient à la famille `intervenant`, nul
-    #: pour tous les autres. La base ne peut pas le dire — la famille vit sur `types_document`,
+    #: exactement pour les documents dont le type a l'intervenant pour cible (`core/natures.py`),
+    #: nul pour tous les autres. La base ne peut pas le dire — la cible se lit sur le type,
     #: et un `CHECK` ne franchit pas la table ; elle garantit seulement que la valeur, quand
     #: elle existe, n'est pas vide.
     hubspot_contact_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True, index=True)

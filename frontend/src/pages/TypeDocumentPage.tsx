@@ -6,6 +6,7 @@ import { EtatRequete } from "../components/EtatRequete";
 import { MenuActions } from "../components/MenuActions";
 import { Onglets } from "../components/Onglets";
 import { PageHeader } from "../components/PageHeader";
+import { BadgeReference } from "../components/typesDocument/BadgeReference";
 import { CelluleTemplate } from "../components/typesDocument/CelluleTemplate";
 import { ModaleSuppressionType } from "../components/typesDocument/ModaleSuppressionType";
 import { OngletAvenants } from "../components/typesDocument/OngletAvenants";
@@ -13,6 +14,7 @@ import { OngletBalises } from "../components/typesDocument/OngletBalises";
 import { OngletGeneral } from "../components/typesDocument/OngletGeneral";
 import { useBlocageNavigation } from "../hooks/useBlocageNavigation";
 import { useModifierTypeDocument, useTypesDocument } from "../hooks/useTypesDocument";
+import { actionsType } from "../lib/typesDocument";
 
 /**
  * Page d'un type de document : tout ce qui le règle, en trois onglets — ses informations
@@ -68,6 +70,7 @@ export function TypeDocumentPage() {
                   <Badge>
                     <span className="font-mono">{type.code}</span>
                   </Badge>
+                  <BadgeReference type={type} />
                   {type.archive && <Badge ton="warn">Archivé</Badge>}
                 </>
               }
@@ -80,19 +83,12 @@ export function TypeDocumentPage() {
               actions={
                 <MenuActions
                   libelle={`Actions sur le type ${type.code}`}
-                  actions={[
-                    {
-                      libelle: type.archive ? "Désarchiver" : "Archiver",
-                      disabled: archivage.isPending,
-                      onChoisir: () =>
-                        archivage.mutate({ id: type.id, corps: { archive: !type.archive } }),
-                    },
-                    {
-                      libelle: "Supprimer",
-                      danger: true,
-                      onChoisir: () => setSuppressionOuverte(true),
-                    },
-                  ]}
+                  actions={actionsType(type, {
+                    archivageEnCours: archivage.isPending,
+                    basculerArchive: () =>
+                      archivage.mutate({ id: type.id, corps: { archive: !type.archive } }),
+                    supprimer: () => setSuppressionOuverte(true),
+                  })}
                 />
               }
             />

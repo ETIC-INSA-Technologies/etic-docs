@@ -95,6 +95,7 @@ def test_hub01_hub02_documents_repartis_par_famille(
     make_liaison,
     make_etude,
     make_type_document,
+    type_reference,
     make_document,
     transaction_hubspot,
 ) -> None:
@@ -107,8 +108,8 @@ def test_hub01_hub02_documents_repartis_par_famille(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    proposition = make_type_document(code="PC", famille="commercial", role_destinataire="client")
-    convention = make_type_document(code="CE", famille="contractuel")
+    proposition = type_reference("PC")
+    convention = type_reference("CE")
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
     divers = make_type_document(code="ZZ", famille="autre", role_destinataire="client")
     make_document(etude=etude, type_document=proposition)
@@ -177,7 +178,7 @@ def test_hub01_une_liste_coupee_se_dit_coupee(
     make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
     transaction_hubspot()
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    convention = make_type_document(code="CE", famille="contractuel")
+    convention = make_type_document(code="CX")
     for _ in range(3):
         make_document(etude=etude, type_document=convention)
 
@@ -389,7 +390,7 @@ def test_met16_un_rm_apparait_sous_son_intervenant(
     entetes_manage,
     make_liaison,
     make_etude,
-    make_type_document,
+    type_reference,
     make_document,
     transaction_hubspot,
     contacts_hubspot,
@@ -414,10 +415,8 @@ def test_met16_un_rm_apparait_sous_son_intervenant(
             }
         },
     )
-    recapitulatif = make_type_document(
-        code="RM", famille="intervenant", role_destinataire="intervenant"
-    )
-    convention = make_type_document(code="CE", famille="contractuel")
+    recapitulatif = type_reference("RM")
+    convention = type_reference("CE")
     make_document(
         etude=etude,
         type_document=recapitulatif,
@@ -519,7 +518,7 @@ def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
     entetes_manage,
     make_liaison,
     make_etude,
-    make_type_document,
+    type_reference,
     make_document,
     transaction_hubspot,
     contacts_hubspot,
@@ -541,9 +540,7 @@ def test_hub03_un_document_dont_l_intervenant_a_quitte_le_json_reste_visible(
         etude,
         {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}},
     )
-    recapitulatif = make_type_document(
-        code="RM", famille="intervenant", role_destinataire="intervenant"
-    )
+    recapitulatif = type_reference("RM")
     make_document(
         etude=etude,
         type_document=recapitulatif,

@@ -37,7 +37,6 @@ from app.core.constants import (
     FAMILLE_AUTRE,
     FAMILLE_COMMERCIAL,
     FAMILLE_CONTRACTUEL,
-    FAMILLE_INTERVENANT,
     FAMILLE_TRESORERIE,
     FAMILLES_DOCUMENT,
     PERMISSION_MANAGE,
@@ -47,6 +46,7 @@ from app.core.constants import (
 from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
+from app.core.natures import CIBLE_INTERVENANT
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
@@ -201,9 +201,9 @@ def _intervenants_out(
     jeh = _jeh_par_intervenant(payload)
     par_contact: dict[str, list[DocumentCarteOut]] = {}
     for ligne in documents_intervenant:
-        # MET-16 : un document de cette famille désigne un intervenant. La base ne peut pas
-        # l'imposer (`models/document.py`) ; un document qui n'en désigne aucun n'est affichable
-        # sous personne, et `_documents_out` le fait compter comme écarté.
+        # MET-16 : le type de ce document a l'intervenant pour cible, il en désigne un. La base
+        # ne peut pas l'imposer (`models/document.py`) ; un document qui n'en désigne aucun
+        # n'est affichable sous personne, et `_documents_out` le fait compter comme écarté.
         if ligne.hubspot_contact_id:
             par_contact.setdefault(ligne.hubspot_contact_id, []).append(_document_out(ligne))
     return [
@@ -236,16 +236,24 @@ def _document_out(document: Document) -> DocumentCarteOut:
     )
 
 
-def _par_famille(lignes: Sequence[Document]) -> dict[str, list[Document]]:
-    """Documents lus, rangés par famille du référentiel des types (`DATABASE.md` §4.3).
+def _repartir(lignes: Sequence[Document]) -> tuple[list[Document], dict[str, list[Document]]]:
+    """Documents lus, répartis entre leurs intervenants et les sections d'étude.
+
+    Un document dont le type a l'intervenant pour **cible** (MET-16) se range sous son
+    intervenant ; les autres, par famille du référentiel des types (`DATABASE.md` §4.3) — ce
+    que la famille pilote encore : la section de la carte où un document s'affiche.
 
     Les cinq familles sont toujours présentes, fût-ce vides : la répartition qui suit n'a pas à
     savoir laquelle a des documents. Un `CHECK` de la base ferme le domaine de `famille`.
     """
+    intervenants: list[Document] = []
     par_famille: dict[str, list[Document]] = {famille: [] for famille in FAMILLES_DOCUMENT}
     for ligne in lignes:
-        par_famille[ligne.type_document.famille].append(ligne)
-    return par_famille
+        if ligne.type_document.cible == CIBLE_INTERVENANT:
+            intervenants.append(ligne)
+        else:
+            par_famille[ligne.type_document.famille].append(ligne)
+    return intervenants, par_famille
 
 
 def _documents_out(
@@ -331,11 +339,11 @@ def _contexte_out(
         payload = None if ligne is None else ligne.payload
         fraicheur = _fraicheur_out(ligne)
         lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
-        par_famille = _par_famille(lignes)
-        intervenants = _intervenants_out(payload, par_famille[FAMILLE_INTERVENANT])
+        documents_intervenant, par_famille = _repartir(lignes)
+        intervenants = _intervenants_out(payload, documents_intervenant)
         sections = _documents_out(par_famille, total=total, intervenants=intervenants)
         # Lus sans étude non plus : une transaction sans étude n'a rien à générer (HUB-06).
-        types_generables = generation.types_generables(db)
+        types_generables = generation.types_generables(db, etude.type_contrat)
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=fraicheur,
@@ -718,8 +726,8 @@ async def generation_document(
 ) -> CarteContexteOut:
     """Copie le template, remplace ses balises, référence le document en `brouillon` (GEN-03).
 
-    `hubspot_contact_id` désigne l'intervenant pour un document de la famille `intervenant`
-    (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
+    `hubspot_contact_id` désigne l'intervenant pour un document dont le type a l'intervenant
+    pour cible (HUB-09, MET-16) ; il est refusé sur un document d'étude (HUB-08).
 
     « + → Faire un avenant » (§15.14) : `document_parent_id` désigne le document signé de cette
     étude que l'avenant complète, `type_document_id` l'un de ses `types_avenant_possibles`. Un

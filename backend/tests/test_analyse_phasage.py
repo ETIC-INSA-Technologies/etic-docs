@@ -1065,7 +1065,7 @@ def test_pha06_les_documents_deja_generes_ne_sont_pas_modifies(
     db: Session,
 ):
     """CA de PHA-06 : l'application écrit le JSON, pas les documents déjà produits."""
-    type_ce = make_type_document(code="CE", libelle="Convention d'étude")
+    type_ce = make_type_document(code="CX", libelle="Convention d'étude")
     document = make_document(etude=etude, type_document=type_ce, nom_fichier="CE-0421.docx")
     avant = (document.drive_file_id, document.statut, document.nom_fichier)
     _amener_a_prete(client, entetes_manage, etude, hubspot, ia_factice)

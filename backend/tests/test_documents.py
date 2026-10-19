@@ -23,7 +23,7 @@ CONTACT_PAUL = "CONTACT-2"
 
 
 @pytest.fixture
-def catalogue(make_etude, make_type_document, make_document) -> dict[str, object]:
+def catalogue(make_etude, make_type_document, type_reference, make_document) -> dict[str, object]:
     """Trois études, trois types, six documents — de quoi croiser tous les filtres.
 
     Les deux récapitulatifs de mission vivent sur une **troisième** étude : le filtre
@@ -33,13 +33,9 @@ def catalogue(make_etude, make_type_document, make_document) -> dict[str, object
     etude_a = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     etude_b = make_etude(numero="0422", hubspot_deal_id="DEAL-0422")
     etude_c = make_etude(numero="0423", hubspot_deal_id="DEAL-0423")
-    convention = make_type_document(
-        code="CE", famille="contractuel", role_destinataire="signataire"
-    )
+    convention = type_reference("CE")
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
-    recapitulatif = make_type_document(
-        code="RM", famille="intervenant", role_destinataire="intervenant"
-    )
+    recapitulatif = type_reference("RM")
 
     return {
         "etude_a": etude_a,

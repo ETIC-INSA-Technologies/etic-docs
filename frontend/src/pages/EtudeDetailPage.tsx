@@ -125,6 +125,9 @@ export function EtudeDetailPage() {
                   <GenerationEtude
                     etudeId={id}
                     actif={actif}
+                    // Le type de contrat de l'étude elle-même, celui que le serveur lit pour
+                    // choisir le template — pas sa copie dans le JSON.
+                    typeContrat={etude.data?.type_contrat}
                     intervenants={json.data.payload.personnes?.intervenants ?? []}
                   />
                 ),

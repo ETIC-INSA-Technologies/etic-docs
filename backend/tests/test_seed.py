@@ -7,10 +7,12 @@ l'application, et ce qu'il **ne réécrit pas** conditionne toutes les suivantes
 
 from __future__ import annotations
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.core import natures
 from app.core.db import engine
-from app.models import Parametre, TypeDocument
+from app.models import EvenementAudit, Parametre, TypeDocument
 from app.services import etudes_json, parametres
 from seeds.seed import executer_seed
 
@@ -20,12 +22,139 @@ def _seeder() -> dict[str, list[str]]:
         return executer_seed(connexion)
 
 
-def test_le_seed_ne_cree_aucun_type_de_document(db: Session) -> None:
-    """Le référentiel des types est entièrement administré : le seed n'en pose aucun."""
-    _seeder()
+def _liens(db: Session) -> set[tuple[str, str]]:
+    return {
+        (avenant.code, parent.code)
+        for avenant in db.query(TypeDocument)
+        for parent in avenant.types_parents
+    }
+
+
+#: Liens d'avenant de départ (MET-04 amendée, §5.3).
+LIENS_DE_DEPART = {
+    ("AVCE", "CE"),
+    ("CER", "CE"),
+    ("AVCC", "CC"),
+    ("AVBC", "BC"),
+    ("BCR", "BC"),
+    ("ARM", "RM"),
+    ("RMR", "RM"),
+}
+
+
+def test_met04_une_base_neuve_demarre_avec_les_quinze_types_de_reference(db: Session) -> None:
+    """MET-04 amendée, §15.19 : un type par nature, avec la famille, la cible, le destinataire
+    et les liens d'avenant de sa nature — sans template ni balise, que l'admin associe."""
+    resultat = _seeder()
 
     db.expire_all()
-    assert db.query(TypeDocument).count() == 0
+    types = {t.code: t for t in db.query(TypeDocument)}
+    assert list(types) == list(natures.CODES_NATURE) == resultat["types_crees"]
+    for code, definition in natures.NATURES.items():
+        type_document = types[code]
+        assert type_document.nature == code
+        assert type_document.libelle == definition.libelle
+        assert type_document.famille == definition.famille
+        assert type_document.role_destinataire == definition.role_destinataire
+        assert type_document.accepte_avenants is definition.accepte_avenants
+        assert type_document.cible == definition.cible
+        assert type_document.template_drive_file_id is None
+        assert type_document.templates_contrat == {}
+        assert type_document.balises == []
+        assert type_document.archive is False
+    assert (types["PC"].role_destinataire, types["RM"].role_destinataire) == (
+        "client",
+        "intervenant",
+    )
+    assert (types["RM"].cible, types["PVFR"].cible, types["CE"].cible) == (
+        "intervenant",
+        "livrable",
+        "etude",
+    )
+    assert _liens(db) == LIENS_DE_DEPART
+    assert sorted(resultat["liens_crees"]) == sorted(f"{a} → {p}" for a, p in LIENS_DE_DEPART)
+    assert resultat["types_adoptes"] == []
+
+
+def test_met04_le_seed_des_types_est_idempotent_et_ne_reecrit_pas_l_admin(db: Session) -> None:
+    """Un redéploiement ne défait rien : libellé, destinataire, archivage réglés dans l'admin, et
+    un lien de départ retiré par l'admin, restent tels quels."""
+    _seeder()
+    db.expire_all()
+    rm = db.query(TypeDocument).filter_by(code="RM").one()
+    rm.libelle = "Récap"
+    rm.archive = True
+    rm.types_avenant = [t for t in rm.types_avenant if t.code != "RMR"]
+    db.commit()
+
+    second = _seeder()
+
+    assert second == {
+        "parametres_crees": [],
+        "types_crees": [],
+        "types_adoptes": [],
+        "liens_crees": [],
+    }
+    db.expire_all()
+    rm = db.query(TypeDocument).filter_by(code="RM").one()
+    assert (rm.libelle, rm.archive) == ("Récap", True)
+    assert _liens(db) == LIENS_DE_DEPART - {("RMR", "RM")}
+
+
+def test_met04_un_type_de_reference_manquant_est_recree_avec_ses_liens(db: Session) -> None:
+    """Un type de référence effacé hors de l'application revient au démarrage, et ses liens de
+    départ avec lui — ceux des autres types ne sont pas touchés."""
+    _seeder()
+    db.expire_all()
+    db.delete(db.query(TypeDocument).filter_by(code="CER").one())
+    db.commit()
+
+    resultat = _seeder()
+
+    assert resultat["types_crees"] == ["CER"]
+    assert resultat["liens_crees"] == ["CER → CE"]
+    db.expire_all()
+    assert _liens(db) == LIENS_DE_DEPART
+
+
+def test_met04_un_type_libre_qui_porte_le_code_d_une_nature_est_adopte(
+    db: Session, make_type_document
+) -> None:
+    """Base de développement d'avant les natures : un « RM » libre classé `contractuel` devient
+    le type de référence RM — sa nature, sa famille, donc sa cible —, et garde le reste. Ses
+    liens ne sont pas inventés : il ne recevait pas d'avenants, ARM et RMR restent sans lien."""
+    libre = make_type_document(code="T01", libelle="Récap maison", famille="contractuel")
+    db.execute(update(TypeDocument).where(TypeDocument.id == libre.id).values(code="RM"))
+    db.commit()
+
+    resultat = _seeder()
+
+    assert resultat["types_adoptes"] == ["RM"]
+    assert "RM" not in resultat["types_crees"]
+    db.expire_all()
+    rm = db.get(TypeDocument, libre.id)
+    assert (rm.nature, rm.famille, rm.cible) == ("RM", "intervenant", "intervenant")
+    assert rm.libelle == "Récap maison"
+    assert _liens(db) == LIENS_DE_DEPART - {("ARM", "RM"), ("RMR", "RM")}
+    adoption = db.query(EvenementAudit).filter(EvenementAudit.cible_id == str(libre.id)).one()
+    assert adoption.details["operation"] == "adoption"
+
+
+def test_met04_le_seed_journalise_chaque_type_cree_par_l_acteur_systeme(db: Session) -> None:
+    """NFR-04 : le référentiel des types ne change jamais sans trace, même au démarrage."""
+    _seeder()
+
+    entrees = {
+        e.details["code"]: e
+        for e in db.query(EvenementAudit).filter(EvenementAudit.action == "type.modification")
+    }
+    assert set(entrees) == set(natures.CODES_NATURE)
+    ce = entrees["CE"]
+    assert (ce.acteur_type, ce.acteur_id, ce.cible_type) == ("systeme", None, "type_document")
+    assert ce.details["operation"] == "creation"
+    assert entrees["AVCE"].details["liens"] == ["AVCE → CE"]
+    _seeder()
+    assert db.query(EvenementAudit).count() == len(entrees)
 
 
 def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Session) -> None:
@@ -79,6 +208,6 @@ def test_le_seed_est_idempotent_et_n_ecrase_jamais_une_valeur_administree(db: Se
 
     second = _seeder()
 
-    assert second == {"parametres_crees": []}
+    assert second["parametres_crees"] == []
     db.expire_all()
     assert db.get(Parametre, parametres.CLE_SEUIL_FRAICHEUR_HEURES).valeur == 48

@@ -1,5 +1,6 @@
 import { useBalisesTemplate } from "../../hooks/useTypesDocument";
-import type { Balise } from "../../types/api";
+import { templatesAComparer, type TemplateAComparer } from "../../lib/typesDocument";
+import type { Balise, TypeContrat, TypeDocument } from "../../types/api";
 import { Button } from "../Button";
 import { Card, CardBody, CardHeader } from "../Card";
 import { EtatRequete } from "../EtatRequete";
@@ -18,30 +19,37 @@ function Section({ titre, children }: { titre: string; children: React.ReactNode
   );
 }
 
-/**
- * Le template du type confronté à ses balises : ce que le template écrit et que le type
- * n'emploie pas encore (à ajouter d'un geste, ou à créer s'il n'existe pas au référentiel), et
- * ce que le type emploie sans que le texte du template le porte. Le texte des notes d'une
- * présentation n'est pas lu : une balise qui n'y figure que là paraît absente.
- */
-export function ComparaisonTemplate({
-  typeId,
-  balisesType,
-  occupe,
-  onAjouter,
-  onRetirer,
-  onCreer,
-  onFermer,
-}: {
-  typeId: number;
+/** Actions communes à chaque template confronté. */
+interface ActionsComparaison {
   balisesType: readonly Balise[];
   occupe: boolean;
   onAjouter: (ids: number[]) => void;
   onRetirer: (ids: number[]) => void;
   onCreer: (cle: string) => void;
-  onFermer: () => void;
+}
+
+/**
+ * Un template du type confronté à ses balises : ce qu'il écrit et que le type n'emploie pas
+ * encore (à ajouter d'un geste, ou à créer s'il n'existe pas au référentiel), et ce que le type
+ * emploie sans que son texte le porte.
+ */
+function ComparaisonUnTemplate({
+  typeId,
+  typeContrat,
+  titre,
+  balisesType,
+  occupe,
+  onAjouter,
+  onRetirer,
+  onCreer,
+}: ActionsComparaison & {
+  typeId: number;
+  /** `null` : le template du type ; sinon celui d'une étude sous ce contrat. */
+  typeContrat: TypeContrat | null;
+  /** Titre du bloc quand le type a plusieurs templates ; `null` s'il n'en a qu'un. */
+  titre: string | null;
 }) {
-  const lecture = useBalisesTemplate(typeId);
+  const lecture = useBalisesTemplate(typeId, typeContrat);
   // Le texte du template ne change pas quand on ajoute une balise : il n'est lu qu'une fois,
   // et la confrontation à la sélection du type se refait ici, à chaque changement.
   const cles = lecture.data?.cles ?? [];
@@ -53,71 +61,67 @@ export function ComparaisonTemplate({
   const aJour = aAjouter.length === 0 && inconnues.length === 0 && absentes.length === 0;
 
   return (
-    <Card className="mb-4">
-      <CardHeader
-        titre="Comparaison avec le template"
-        actions={
-          <Button taille="sm" variante="discret" onClick={onFermer} aria-label="Fermer">
-            <IconeCroix />
-          </Button>
-        }
-      />
-      <CardBody>
-        <EtatRequete
-          chargement={lecture.isPending}
-          erreur={lecture.error}
-          onReessayer={() => void lecture.refetch()}
-          lignesSquelette={3}
-        >
-          {aJour ? (
-            <p role="status" className="text-sm text-ok">
-              Le template et les balises du type concordent ({cles.length} balise
-              {cles.length > 1 ? "s" : ""}).
-            </p>
-          ) : (
-            <div className="grid gap-4">
-              {aAjouter.length > 0 && (
-                <Section titre={`Dans le template, pas encore employées (${aAjouter.length})`}>
-                  {aAjouter.map((cle) => (
-                    <li key={cle.cle} className="px-3 py-2">
-                      <Cle cle={cle.cle} />
-                    </li>
-                  ))}
-                  <li className="px-3 py-2">
-                    <Button
-                      taille="sm"
-                      variante="primaire"
-                      occupe={occupe}
-                      onClick={() => onAjouter(aAjouter.map((cle) => cle.balise_id as number))}
-                    >
-                      Les ajouter
+    <div className="grid gap-2">
+      {titre !== null && <h3 className="text-sm font-semibold text-ink">{titre}</h3>}
+      <EtatRequete
+        chargement={lecture.isPending}
+        erreur={lecture.error}
+        onReessayer={() => void lecture.refetch()}
+        lignesSquelette={3}
+      >
+        {aJour ? (
+          <p role="status" className="text-sm text-ok">
+            Le template et les balises du type concordent ({cles.length} balise
+            {cles.length > 1 ? "s" : ""}).
+          </p>
+        ) : (
+          <div className="grid gap-4">
+            {aAjouter.length > 0 && (
+              <Section titre={`Dans le template, pas encore employées (${aAjouter.length})`}>
+                {aAjouter.map((cle) => (
+                  <li key={cle.cle} className="px-3 py-2">
+                    <Cle cle={cle.cle} />
+                  </li>
+                ))}
+                <li className="px-3 py-2">
+                  <Button
+                    taille="sm"
+                    variante="primaire"
+                    occupe={occupe}
+                    onClick={() => onAjouter(aAjouter.map((cle) => cle.balise_id as number))}
+                  >
+                    Les ajouter
+                  </Button>
+                </li>
+              </Section>
+            )}
+            {inconnues.length > 0 && (
+              <Section titre={`Dans le template, à créer (${inconnues.length})`}>
+                {inconnues.map((cle) => (
+                  <li
+                    key={cle.cle}
+                    className="flex items-center justify-between gap-3 px-3 py-1.5"
+                  >
+                    <Cle cle={cle.cle} />
+                    <Button taille="sm" variante="secondaire" onClick={() => onCreer(cle.cle)}>
+                      Créer
                     </Button>
                   </li>
-                </Section>
-              )}
-              {inconnues.length > 0 && (
-                <Section titre={`Dans le template, à créer (${inconnues.length})`}>
-                  {inconnues.map((cle) => (
-                    <li
-                      key={cle.cle}
-                      className="flex items-center justify-between gap-3 px-3 py-1.5"
-                    >
-                      <Cle cle={cle.cle} />
-                      <Button taille="sm" variante="secondaire" onClick={() => onCreer(cle.cle)}>
-                        Créer
-                      </Button>
-                    </li>
-                  ))}
-                </Section>
-              )}
-              {absentes.length > 0 && (
-                <Section titre={`Employées, absentes du template (${absentes.length})`}>
-                  {absentes.map((balise) => (
-                    <li
-                      key={balise.id}
-                      className="flex items-center justify-between gap-3 px-3 py-1.5"
-                    >
-                      <Cle cle={balise.cle} />
+                ))}
+              </Section>
+            )}
+            {absentes.length > 0 && (
+              <Section titre={`Employées, absentes du template (${absentes.length})`}>
+                {absentes.map((balise) => (
+                  <li
+                    key={balise.id}
+                    className="flex items-center justify-between gap-3 px-3 py-1.5"
+                  >
+                    <Cle cle={balise.cle} />
+                    {/* Les balises du type valent pour tous ses templates : avec plusieurs
+                        templates, une balise absente de celui-ci peut servir à un autre, et la
+                        retirer d'ici l'ôterait à tous. */}
+                    {titre === null && (
                       <Button
                         taille="sm"
                         variante="discret"
@@ -126,13 +130,67 @@ export function ComparaisonTemplate({
                       >
                         Retirer
                       </Button>
-                    </li>
-                  ))}
-                </Section>
-              )}
-            </div>
-          )}
-        </EtatRequete>
+                    )}
+                  </li>
+                ))}
+              </Section>
+            )}
+          </div>
+        )}
+      </EtatRequete>
+    </div>
+  );
+}
+
+/** Titre d'un template quand le type en a plusieurs : à qui il sert. */
+function titreTemplate({ duType, contrats }: TemplateAComparer): string {
+  const sous = contrats.join(", ");
+  if (!duType) return `Template pour une étude sous ${sous}`;
+  if (contrats.length === 0) return "Template du type";
+  return `Template du type, et pour une étude sous ${sous}`;
+}
+
+/**
+ * Les templates du type confrontés à ses balises, chacun à son tour : le template du type, et
+ * celui de chaque type de contrat qui en a un — un fichier repris pour plusieurs n'est lu
+ * qu'une fois. Les balises du type valent pour tous ses templates. Le texte des notes d'une
+ * présentation n'est pas lu : une balise qui n'y figure que là paraît absente.
+ */
+export function ComparaisonTemplate({
+  type,
+  onFermer,
+  ...actions
+}: ActionsComparaison & {
+  type: TypeDocument;
+  onFermer: () => void;
+}) {
+  const templates = templatesAComparer(type);
+  const plusieurs = templates.length > 1;
+
+  return (
+    <Card className="mb-4">
+      <CardHeader
+        titre={plusieurs ? "Comparaison avec les templates" : "Comparaison avec le template"}
+        actions={
+          <Button taille="sm" variante="discret" onClick={onFermer} aria-label="Fermer">
+            <IconeCroix />
+          </Button>
+        }
+      />
+      <CardBody>
+        <div className="grid gap-6">
+          {templates.map((template) => (
+            <ComparaisonUnTemplate
+              key={template.fichier}
+              typeId={type.id}
+              // Le template du type se lit sans contrat ; un template propre, par l'un des
+              // contrats qui le retiennent.
+              typeContrat={template.duType ? null : template.contrats[0]}
+              titre={plusieurs ? titreTemplate(template) : null}
+              {...actions}
+            />
+          ))}
+        </div>
       </CardBody>
     </Card>
   );

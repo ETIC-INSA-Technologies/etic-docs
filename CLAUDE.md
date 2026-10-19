@@ -3,8 +3,8 @@
 Gestion documentaire des études d'ETIC : API FastAPI (`backend/`), admin React/Vite (`frontend/`),
 carte HubSpot (`hubspot-card/`). Le Lot 1 (socle) et le Lot 2 (documents d'étude et intervenants,
 leur génération, analyse du phasage technique par Claude) sont **livrés**, sauf la **génération
-composée** ajoutée au Lot 2 le 2026-10-19 (cahier §5.7, GEN-09 à GEN-19, et types de référence de
-MET-04), à livrer ; leurs recettes de bout en bout (cahier §13.2, §13.4) restent à jouer sur les
+composée** ajoutée au Lot 2 le 2026-10-19 (cahier §5.7, GEN-09 à GEN-19, et livrable du PVFR de
+MET-20), à livrer — ses types de référence (MET-04) sont livrés ; leurs recettes de bout en bout (cahier §13.2, §13.4) restent à jouer sur les
 services réels — `RECETTE_LOT2.md` est la fiche de passage de §13.4. Le Lot 3 (cahier §3.4) n'est
 pas spécifié. Un point non livré porte un
 marqueur `TODO(Lot <n> — …§<section>)` (Lot 2 : avec son exigence, `TODO(Lot 2 — <exigence>,

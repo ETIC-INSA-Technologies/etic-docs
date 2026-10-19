@@ -22,7 +22,9 @@ from app.core.constants import (
     NATURES_INCOHERENCE,
     ORIGINES_DOCUMENT,
     STATUTS_DOCUMENT,
+    TYPES_CONTRAT,
 )
+from app.core.natures import CODES_NATURE
 from app.models import Base
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from tests.aides import charger_module
@@ -45,6 +47,8 @@ def test_chaque_liste_fermee_des_modeles_est_reconnue(controles: ModuleType) -> 
     assert listes["ck_balises_format"] == set(FORMATS_BALISE)
     assert listes["ck_documents_origine"] == set(ORIGINES_DOCUMENT)
     assert listes["ck_documents_statut"] == set(STATUTS_DOCUMENT)
+    assert listes["ck_types_document_nature"] == set(CODES_NATURE)
+    assert listes["ck_types_document_templates_type_contrat"] == set(TYPES_CONTRAT)
 
 
 def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> None:
@@ -53,6 +57,7 @@ def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> N
 
     assert "ck_etudes_numero_format" not in listes
     assert "ck_balises_source" not in listes
+    assert "ck_types_document_nature_code" not in listes
 
 
 def test_les_contraintes_du_referentiel_des_balises_sont_controlees(controles: ModuleType) -> None:

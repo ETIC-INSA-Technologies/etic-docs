@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.document import StatutDocument, TypeAvenantOut
 from app.schemas.etude import IdentifiantTransaction
-from app.schemas.type_document import FamilleDocument
+from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
 #: fichier part à la corbeille du Drive. `confirmation` : le document envoyé ou signé est
@@ -137,9 +137,12 @@ class TypeGenerableOut(BaseModel):
     id: int
     code: str
     libelle: str
-    #: Famille du type (§5.3) : elle décide de la section de la carte qui le propose — « créer
-    #: un document d'étude » (HUB-08) ou « créer un document intervenant » (HUB-09).
+    #: Famille du type (§5.3) : elle classe le type à l'affichage.
     famille: FamilleDocument
+    #: Ce que les documents du type désignent en plus de l'étude (MET-04 amendée) : ce par quoi
+    #: la carte doit ranger le type — sous un intervenant pour la cible `intervenant` (HUB-09),
+    #: comme document d'étude sinon (HUB-08).
+    cible: CibleDocument
 
 
 # --- Entrées ----------------------------------------------------------------------------
@@ -147,7 +150,7 @@ class TypeGenerableOut(BaseModel):
 _DESCRIPTION_PARENT = (
     "Document signé de l'étude que l'avenant complète. Obligatoire pour un type "
     "d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. "
-    "Un avenant de la famille « intervenant » reprend l'intervenant de ce document : "
+    "Un avenant qui désigne un intervenant reprend celui de ce document : "
     "`hubspot_contact_id` peut alors être omis."
 )
 
@@ -159,8 +162,8 @@ class GenerationIn(BaseModel):
 
     etude_id: int = Field(ge=1)
     type_document_id: int = Field(ge=1)
-    #: Intervenant du document (MET-16) : obligatoire pour un type de la famille
-    #: `intervenant`, refusé pour tout autre.
+    #: Intervenant du document (MET-16) : obligatoire pour un type qui a l'intervenant pour
+    #: cible, refusé pour tout autre.
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 

@@ -13,8 +13,9 @@ l'API, sans processus Python orphelin.
 
 Les données sont **fictives et génériques** : numéros d'étude inventés, aucun nom d'entreprise,
 contacts réduits à des identifiants HubSpot factices (les personnes vivent dans HubSpot,
-NFR-05). Les paramètres viennent du seed réel (`seeds/seed.py`), le référentiel des types de
-`TYPES` ; les JSON d'étude passent par la validation réelle (`valider_payload`, MET-06/07).
+NFR-05). Les paramètres et les types de référence viennent du seed réel (`seeds/seed.py`), les
+types libres de `TYPES_LIBRES` ; les JSON d'étude passent par la validation réelle
+(`valider_payload`, MET-06/07).
 
 Tout ce qui interroge HubSpot ou ETIC Members (noms des contacts, contexte d'étude,
 resynchronisation) échoue vite, par résolution DNS des hôtes `.test` : c'est attendu.
@@ -180,17 +181,10 @@ ETUDES: tuple[dict[str, Any], ...] = (
     },
 )
 
-#: Référentiel de démonstration : (code, libellé, famille, rôle destinataire, archivé ?). Le
-#: seed n'en pose aucun : le référentiel est entièrement administré.
-TYPES: tuple[tuple[str, str, str, str, bool], ...] = (
-    ("PC", "Proposition commerciale", "commercial", "client", False),
-    ("NDA", "Accord de confidentialité", "contractuel", "signataire", False),
-    ("CE", "Convention d'étude", "contractuel", "signataire", False),
-    ("CC", "Convention cadre", "contractuel", "signataire", False),
-    ("BC", "Bon de commande", "contractuel", "signataire", False),
-    ("AV", "Avenant", "contractuel", "signataire", False),
-    ("RM", "Récapitulatif de mission", "intervenant", "intervenant", False),
-    ("ARM", "Avenant au récapitulatif de mission", "intervenant", "intervenant", False),
+#: Types libres de démonstration : (code, libellé, famille, rôle destinataire, archivé ?). Les
+#: quinze types de référence et leurs liens d'avenant viennent du seed réel (MET-04 amendée) ;
+#: les factures restent des types libres.
+TYPES_LIBRES: tuple[tuple[str, str, str, str, bool], ...] = (
     ("FA", "Facture d'acompte", "tresorerie", "payeur", False),
     ("FI", "Facture intermédiaire", "tresorerie", "payeur", True),
     ("FS", "Facture de solde", "tresorerie", "payeur", False),
@@ -216,22 +210,18 @@ DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
     ("2519", "FS", "signe", "importe", None, False),
 )
 
-#: Types qui reçoivent des avenants (§15.15), et les avenants qui les complètent (§15.14).
-ACCEPTENT_AVENANTS: frozenset[str] = frozenset({"CE", "CC", "BC", "RM"})
-AVENANTS: dict[str, tuple[str, ...]] = {"AV": ("CE", "CC", "BC"), "ARM": ("RM",)}
-
 #: Référentiel des balises (§15.15) : (clé, source, format, codes des types qui l'emploient).
 #: Une balise se définit une fois ; `date_signature` sert la convention et son avenant. Les
 #: sources `hubspot.*` désignent une propriété du portail : la démo ne joint pas HubSpot, elles
 #: s'affichent à l'écran mais ne se rempliraient pas.
 BALISES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "AV", "PC")),
+    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "AVCE", "PC")),
     ("titre_etude", "etude.titre", "texte", ("CE", "PC")),
     ("montant_ht", "transaction.montant", "montant", ("CE", "BC")),
-    ("date_signature", "dates.signature", "date", ("CE", "AV")),
+    ("date_signature", "dates.signature", "date", ("CE", "AVCE")),
     ("prix_total", "totaux.prix_total", "montant", ("CE",)),
     ("phases", "phases", "liste", ("CE", "PC")),
-    ("rang_avenant", "avenant.numero", "texte", ("AV", "ARM")),
+    ("rang_avenant", "avenant.numero", "texte", ("AVCE", "ARM")),
     ("raison_sociale", "hubspot.entreprise.name", "texte", ("CE", "CC", "PC")),
     ("poste_signataire", "hubspot.signataire.jobtitle", "texte", ("CE",)),
     ("date_cloture", "hubspot.transaction.closedate", "date", ()),
@@ -310,6 +300,7 @@ def peupler(base: Path) -> dict[str, int]:
         EvenementAudit,
         Incoherence,
         TypeDocument,
+        TypeDocumentTemplate,
     )
     from app.models.base import Base
     from app.services import audit, generation, statuts_document
@@ -320,23 +311,20 @@ def peupler(base: Path) -> dict[str, int]:
         executer_seed(connexion)
 
     with SessionLocal() as db:
-        types = {
-            code: TypeDocument(
-                code=code,
-                libelle=libelle,
-                famille=famille,
-                role_destinataire=role,
-                archive=archive,
-                accepte_avenants=code in ACCEPTENT_AVENANTS,
+        db.add_all(
+            TypeDocument(
+                code=code, libelle=libelle, famille=famille, role_destinataire=role, archive=archive
             )
-            for code, libelle, famille, role, archive in TYPES
-        }
-        db.add_all(types.values())
+            for code, libelle, famille, role, archive in TYPES_LIBRES
+        )
         db.flush()
+        types = {type_document.code: type_document for type_document in db.query(TypeDocument)}
         types["CE"].template_drive_file_id = "demo-template-ce"
         types["RM"].template_drive_file_id = "demo-template-rm"
-        for code_avenant, codes_parents in AVENANTS.items():
-            types[code_avenant].types_parents = [types[code] for code in codes_parents]
+        # Template selon le contrat (MET-04 amendée) : le RM d'une étude sous BC a le sien.
+        types["RM"].templates_par_contrat = [
+            TypeDocumentTemplate(type_contrat="BC", template_drive_file_id="demo-template-rm-bc")
+        ]
         for cle, source, format_, codes in BALISES:
             db.add(
                 Balise(

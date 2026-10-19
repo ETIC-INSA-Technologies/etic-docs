@@ -16,10 +16,13 @@ export function ChampTemplate({
   valeur,
   onChanger,
   erreur,
+  libelle = "Template",
 }: {
   valeur: string;
   onChanger: (valeur: string) => void;
   erreur?: string | null;
+  /** « Template », ou celui d'un type de contrat : « Template pour une étude sous BC ». */
+  libelle?: string;
 }) {
   const templates = useTemplatesDrive();
   const liste = templates.data;
@@ -29,7 +32,7 @@ export function ChampTemplate({
   if (templates.error) {
     return (
       <div>
-        <p className="mb-1 text-xs font-medium text-muted">Template</p>
+        <p className="mb-1 text-xs font-medium text-muted">{libelle}</p>
         <ErrorState
           erreur={templates.error}
           compact
@@ -41,7 +44,7 @@ export function ChampTemplate({
 
   return (
     <Field
-      libelle="Template"
+      libelle={libelle}
       erreur={erreur}
       indice={
         disparu

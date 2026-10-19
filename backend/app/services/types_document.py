@@ -1,23 +1,28 @@
 """Référentiel des types de documents et de leurs balises — ADM-03 (cahier §8.3).
 
-Le référentiel est **entièrement administré** : aucun type n'est créé au démarrage, et aucun
-code n'attend l'existence d'un type particulier (décision du 2026-10-05, cahier §15.13). Ce
-module en livre l'administration : lecture, création, modification, archivage, suppression,
-association d'un template Drive et choix des balises employées.
+Le référentiel compte deux sortes de types (MET-04 amendée, §15.13 révisée) : les **types de
+référence**, un par nature (`core/natures.py`), semés au démarrage (`seeds/seed.py`), et les
+**types libres**, entièrement administrés. Ce module en livre l'administration : lecture,
+création, modification, archivage, suppression, association des templates Drive et choix des
+balises employées.
 
-Trois invariants tiennent tout le module :
+Les invariants qui tiennent le module :
 
-- la `famille` (`commercial`, `contractuel`, `intervenant`, `tresorerie`, `autre`) décide
-  du comportement, pas le code : c'est la famille `intervenant` qui fait qu'un document
-  désigne un intervenant (MET-16), et un administrateur peut rattacher un type à une autre
-  famille (§5.3) ;
+- la **cible** d'un type (`core/natures.py::cible`) décide du comportement, pas le code ni la
+  famille : c'est la cible `intervenant` qui fait qu'un document désigne un intervenant
+  (MET-16). Celle d'un type de référence vient de sa nature ; celle d'un type libre, de sa
+  famille. La famille, elle, ne fait plus que classer le type à l'affichage ;
+- un **type de référence** garde le code, la famille et la cible de sa nature : sa famille ne
+  change pas (`409 famille_type_reference`), et il ne se supprime pas (`409 type_reference`) —
+  il s'archive. Le code d'une nature est refusé à un type libre (`409 code_reserve`). Libellé,
+  rôle destinataire (MET-05), templates, balises et liens d'avenant restent réglables ;
 - `role_destinataire` est une **clé de rôle métier** (`client`, `intervenant`, `signataire`,
   `payeur`), jamais un nom interne HubSpot : la traduction appartient exclusivement à
   `services/roles_hubspot.py` (MET-03, `DATABASE.md` §2). Le contrat d'entrée
   (`schemas/type_document.py`) n'accepte que ces quatre clés, et le `CHECK` de la table les
   redit côté base ;
-- la famille d'un type qui a déjà des documents **ne change plus** : ses documents ont été
-  classés selon elle (un document intervenant désigne un intervenant, MET-16), et la changer
+- la famille d'un type libre qui a déjà des documents **ne change plus** : ses documents ont été
+  classés selon sa cible (un document intervenant désigne un intervenant, MET-16), et la changer
   rendrait ces documents incohérents avec leur type ;
 - un type **archivé** (`archive=True`) n'est plus proposé à la génération ni à l'import, mais
   reste lisible et filtrable ;
@@ -25,6 +30,9 @@ Trois invariants tiennent tout le module :
   l'archivage) ; la FK `ON DELETE RESTRICT` de `documents.type_document_id` le refuserait de
   toute façon (`DATABASE.md` §4.3). Ses balises partent avec lui, son template reste sur le
   Drive ;
+- un type porte un template, et peut porter en plus un **template par type de contrat**
+  d'étude (CE, CC, BC ; MET-04 amendée) : à la génération, celui du type de contrat de l'étude
+  est retenu s'il existe, sinon celui du type (`template_pour`) ;
 - toute modification est journalisée (`type.modification`, NFR-04), y compris l'édition des
   balises — c'est la même surface d'administration ; la suppression l'est sous
   `type.suppression` ;
@@ -33,12 +41,13 @@ Trois invariants tiennent tout le module :
   qu'il propose (`verifier_template`, avant toute écriture) — jamais un identifiant libre que
   la génération découvrirait invalide bien après la saisie ;
 - un type qu'ETIC Docs ne génère jamais — une facture (`est_generable`) — ne reçoit **pas de
-  template** : la génération le refuserait, template ou non.
+  template**, ni le sien ni un par contrat : la génération le refuserait, template ou non.
 
 Les balises se définissent **une fois**, dans leur référentiel (`services/balises.py`, §15.15) :
 un type choisit seulement celles que ses documents remplissent (`remplacer_balises`), et ce
-module refuse celles qui ne pourraient pas l'être (une balise d'intervenant hors de la famille
-`intervenant`). Il ne les résout pas : c'est le rôle de `services/resolution_balises.py`.
+module refuse celles qui ne pourraient pas l'être (une balise d'intervenant sur un type qui n'a
+pas l'intervenant pour cible). Il ne les résout pas : c'est le rôle de
+`services/resolution_balises.py`. Les balises d'un type valent pour tous ses templates.
 
 Création et modification attendent Drive : leur écriture en base, synchrone, passe par
 `run_in_threadpool` pour ne pas bloquer la boucle d'événements.
@@ -47,6 +56,7 @@ Création et modification attendent Drive : leur écriture en base, synchrone, p
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import Select, func, select
@@ -54,7 +64,8 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import FAMILLE_INTERVENANT, FAMILLE_TRESORERIE
+from app.core import natures
+from app.core.constants import FAMILLE_TRESORERIE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
 from app.integrations.docs_slides import (
@@ -69,7 +80,7 @@ from app.integrations.drive import (
     FichierDrive,
     client_drive_partage,
 )
-from app.models import Balise, Document, TypeDocument, TypeDocumentBalise
+from app.models import Balise, Document, TypeDocument, TypeDocumentBalise, TypeDocumentTemplate
 from app.schemas.type_document import (
     TypeDocumentCreationIn,
     TypeDocumentMajIn,
@@ -93,6 +104,11 @@ RAISON_BALISES_HORS_AVENANT: Final[str] = "balises_hors_avenant"
 RAISON_FAMILLE_TYPE_LIE: Final[str] = "famille_type_lie"
 #: `details.raison` du refus de supprimer un type que des documents utilisent (`409`).
 RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
+#: `details.raison` des refus propres aux types de référence (MET-04 amendée, `409`) : sa
+#: suppression, le changement de sa famille, et le code d'une nature demandé pour un type libre.
+RAISON_TYPE_REFERENCE: Final[str] = "type_reference"
+RAISON_FAMILLE_TYPE_REFERENCE: Final[str] = "famille_type_reference"
+RAISON_CODE_RESERVE: Final[str] = "code_reserve"
 
 #: `details.errors[0].type` d'un template rattaché à un type jamais généré (`422`).
 RAISON_TEMPLATE_TYPE_NON_GENERABLE: Final[str] = "template_type_non_generable"
@@ -116,11 +132,12 @@ def _normaliser_code(code: str) -> str:
     return normalise
 
 
-def _template_refuse(message: str, *, raison: str, file_id: str) -> AppError:
-    """`422` sur le champ `template_drive_file_id`, que l'écran signale comme fautif."""
-    return champ_refuse(
-        "template_drive_file_id", message, type_=raison, template_drive_file_id=file_id
-    )
+def _template_refuse(
+    message: str, *, raison: str, file_id: str, champ: str = "template_drive_file_id"
+) -> AppError:
+    """`422` sur le champ du template (`template_drive_file_id`, ou `templates_contrat.BC` pour
+    un template par contrat), que l'écran signale comme fautif."""
+    return champ_refuse(champ, message, type_=raison, template_drive_file_id=file_id)
 
 
 def est_generable(*, famille: str) -> bool:
@@ -134,23 +151,64 @@ def est_generable(*, famille: str) -> bool:
     return famille != FAMILLE_TRESORERIE
 
 
-def est_proposable(type_document: TypeDocument | TypeDocumentOut) -> bool:
-    """La génération accepterait-elle ce type ? Non archivé, générable, doté d'un template.
+@dataclass(frozen=True, slots=True)
+class TemplateRetenu:
+    """Template retenu pour une étude (`template_pour`)."""
+
+    file_id: str
+    #: Type de contrat dont c'est le template propre ; `None` : le template du type.
+    type_contrat: str | None
+
+
+def template_pour(
+    type_document: TypeDocument | TypeDocumentOut, type_contrat: str | None
+) -> TemplateRetenu | None:
+    """Template retenu pour une étude de ce type de contrat (MET-04 amendée) : celui du type de
+    contrat s'il existe, sinon celui du type ; `None` s'il n'y en a aucun.
+
+    Sans type de contrat, le template du type. Ne lit que des attributs du type : il s'applique
+    au modèle comme à sa sortie.
+    """
+    if type_contrat is not None and (
+        propre := (type_document.templates_contrat.get(type_contrat) or "").strip()
+    ):
+        return TemplateRetenu(propre, type_contrat)
+    if file_id := (type_document.template_drive_file_id or "").strip():
+        return TemplateRetenu(file_id, None)
+    return None
+
+
+def _a_un_template(type_document: TypeDocument | TypeDocumentOut, type_contrat: str | None) -> bool:
+    """Un template s'applique-t-il ? Sans type de contrat (référentiel, admin), n'importe
+    lequel des templates du type ; pour une étude, celui que `template_pour` retiendrait."""
+    if type_contrat is None and type_document.templates_contrat:
+        return True
+    return template_pour(type_document, type_contrat) is not None
+
+
+def est_proposable(
+    type_document: TypeDocument | TypeDocumentOut, type_contrat: str | None = None
+) -> bool:
+    """La génération accepterait-elle ce type ? Non archivé, générable, et doté d'un template
+    qui s'applique — pour une étude de `type_contrat` : le sien, ou celui du type.
 
     **Le** prédicat « générable » : le menu de génération (`generation.types_generables`), les
     avenants proposés sur un document (`avenants.types_possibles`) et le champ `generable` servi
-    à l'admin (`TypeDocumentOut`) le lisent tous. La génération elle-même
-    (`generation._verifier_type`) refuse dans le détail ce qu'il écarte. Ne lit que des
-    attributs du type : il s'applique au modèle comme à sa sortie.
+    à l'admin (`TypeDocumentOut`, sans type de contrat : un template quelconque ; et
+    `contrats_generables`, contrat par contrat) le lisent tous.
+    La génération elle-même (`generation._verifier_type`) refuse dans le détail ce qu'il écarte.
+    Ne lit que des attributs du type : il s'applique au modèle comme à sa sortie.
     """
     return (
         not type_document.archive
         and est_generable(famille=type_document.famille)
-        and bool((type_document.template_drive_file_id or "").strip())
+        and _a_un_template(type_document, type_contrat)
     )
 
 
-def _refuser_template_non_generable(*, code: str, famille: str, file_id: str | None) -> None:
+def _refuser_template_non_generable(
+    *, code: str, famille: str, file_id: str | None, champ: str = "template_drive_file_id"
+) -> None:
     """`422` si un template est rattaché à un type qu'ETIC Docs ne génère jamais (ADM-03).
 
     Refus **avant** la vérification dans Drive, comme les autres refus métier : le template ne
@@ -162,6 +220,7 @@ def _refuser_template_non_generable(*, code: str, famille: str, file_id: str | N
             "documents s'importent depuis le Drive.",
             raison=RAISON_TEMPLATE_TYPE_NON_GENERABLE,
             file_id=file_id,
+            champ=champ,
         )
 
 
@@ -186,8 +245,13 @@ async def lister_templates(*, drive: DriveClient | None = None) -> list[FichierD
     return await client.lister(dossier_id=dossier, mime_types=sorted(MIMES_TEMPLATE_SUPPORTES))
 
 
-async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -> None:
+async def verifier_template(
+    file_id: str, *, drive: DriveClient | None = None, champ: str = "template_drive_file_id"
+) -> None:
     """Vérifie qu'un template est un fichier utilisable de `ETIC Docs/Templates` (ADM-03).
+
+    `champ` : le champ que le refus désigne — `templates_contrat.BC` pour un template par
+    contrat, vérifié exactement comme celui du type.
 
     C'est la contrepartie de `lister_templates` : le serveur n'accepte que ce qu'il propose.
     Refus `422` explicite si le fichier est inconnu du Drive partagé (identifiant faux, ou
@@ -205,24 +269,28 @@ async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -
             "Template introuvable dans le Drive partagé « ETIC Docs » : vérifiez l'identifiant.",
             raison="template_introuvable",
             file_id=file_id,
+            champ=champ,
         )
     if fichier.corbeille:
         raise _template_refuse(
             "Ce template est dans la corbeille du Drive : restaurez-le ou choisissez-en un autre.",
             raison="template_a_la_corbeille",
             file_id=file_id,
+            champ=champ,
         )
     if fichier.mime_type == MIME_DOSSIER:
         raise _template_refuse(
             "Cet identifiant désigne un dossier : un template est un fichier.",
             raison="template_n_est_pas_un_fichier",
             file_id=file_id,
+            champ=champ,
         )
     if await client.dossier_templates() not in fichier.parents:
         raise _template_refuse(
             "Un template doit être rangé dans le dossier « Templates » du Drive « ETIC Docs ».",
             raison="template_hors_dossier_templates",
             file_id=file_id,
+            champ=champ,
         )
     if not est_template_supporte(fichier.mime_type):
         # Refusé ici plutôt qu'à la génération, où le même fichier donnerait un `409` après
@@ -233,6 +301,7 @@ async def verifier_template(file_id: str, *, drive: DriveClient | None = None) -
             "remplissent.",
             raison="template_non_remplissable",
             file_id=file_id,
+            champ=champ,
         )
 
 
@@ -274,6 +343,7 @@ def lister(db: Session, *, archive: bool | None = None) -> Sequence[TypeDocument
         selectinload(TypeDocument.types_parents),
         selectinload(TypeDocument.types_avenant),
         selectinload(TypeDocument.balises),
+        selectinload(TypeDocument.templates_par_contrat),
     )
     if archive is not None:
         requete = requete.where(TypeDocument.archive.is_(archive))
@@ -281,8 +351,19 @@ def lister(db: Session, *, archive: bool | None = None) -> Sequence[TypeDocument
 
 
 def obtenir(db: Session, type_document_id: int) -> TypeDocument:
-    """Type de document par identifiant, ou 404 explicite (ADM-03)."""
-    type_document = db.get(TypeDocument, type_document_id)
+    """Type de document par identifiant, ou 404 explicite (ADM-03).
+
+    Ses templates par contrat viennent avec lui : `template_pour` les lit, parfois depuis du
+    code asynchrone (`cles_du_template`), où un chargement paresseux bloquerait la boucle
+    d'événements le temps d'une requête. Un `db.get` n'y suffirait pas : il rend tel quel un type
+    déjà présent dans la session (chargé par un document ou un lien d'avenant) sans appliquer
+    l'option — d'où `populate_existing`."""
+    type_document = db.execute(
+        select(TypeDocument)
+        .where(TypeDocument.id == type_document_id)
+        .options(selectinload(TypeDocument.templates_par_contrat))
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if type_document is None:
         raise not_found("Type de document introuvable.", type_document_id=type_document_id)
     return type_document
@@ -296,14 +377,23 @@ async def creer(
     drive: DriveClient | None = None,
     request: Any = None,
 ) -> TypeDocument:
-    """Crée un type de document (ADM-03).
+    """Crée un **type libre** (ADM-03) ; les types de référence, eux, sont semés au démarrage.
 
-    Séquence : permission (garde du routeur) → vérification du template dans Drive, s'il y en
-    a un → écriture en transaction → audit. Le doublon de code est refusé en `409` par
-    `conflit_si_doublon`, jamais en `500`.
+    Séquence : permission (garde du routeur) → refus métier → vérification du template dans
+    Drive, s'il y en a un → écriture en transaction → audit. Le code d'une nature est refusé en
+    `409 code_reserve` (MET-04 amendée) : il appartient à son type de référence, qui existe
+    déjà. Le doublon de code est refusé en `409` par `conflit_si_doublon`, jamais en `500`.
+    Comme les refus voisins, ces refus ne sont pas journalisés : rien n'a eu lieu.
     """
+    code = _normaliser_code(donnees.code)
+    if code in natures.NATURES:
+        raise conflict(
+            f"Le code « {code} » est celui d'un type de référence : choisissez-en un autre.",
+            raison=RAISON_CODE_RESERVE,
+            code=code,
+        )
     _refuser_template_non_generable(
-        code=_normaliser_code(donnees.code),
+        code=code,
         famille=donnees.famille,
         file_id=donnees.template_drive_file_id,
     )
@@ -374,6 +464,10 @@ async def modifier(
     template = champs.get("template_drive_file_id")
     if template and template != type_document.template_drive_file_id:
         await verifier_template(template, drive=drive)
+    actuels = type_document.templates_contrat
+    for type_contrat, propre in (champs.get("templates_contrat") or {}).items():
+        if propre and propre != actuels.get(type_contrat):
+            await verifier_template(propre, drive=drive, champ=_champ_contrat(type_contrat))
     return await run_in_threadpool(
         _appliquer_modification,
         db,
@@ -396,23 +490,44 @@ def _nb_documents(db: Session, type_document_id: int) -> int:
 def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any]) -> TypeDocument:
     """Le type, s'il accepte la modification demandée — `409` explicite sinon (ADM-03).
 
-    - la famille d'un type qui a déjà des documents ne change pas (MET-16) : un RM passé
-      `contractuel` garderait son intervenant, une CE passée `intervenant` n'en aurait pas ;
-    - un type qu'ETIC Docs ne génère pas n'a pas de template, jugé sur l'état **après**
-      modification : un type passé en trésorerie avec son template est refusé comme un
-      template rattaché à une facture (`_refuser_template_non_generable`, `422`) ;
-    - un type qui sort de la famille `intervenant` ne garde pas de balise dont la source est
-      un intervenant : elle ne pourrait plus être remplie.
+    - la famille d'un **type de référence** ne change pas (MET-04 amendée) : sa nature la fixe,
+      avec son code et sa cible (`409 famille_type_reference`) ;
+    - la famille d'un type libre qui a déjà des documents ne change pas (MET-16) : un type passé
+      hors de la famille `intervenant` garderait l'intervenant de ses documents ;
+    - un type qu'ETIC Docs ne génère pas n'a pas de template — ni le sien, ni un par contrat —,
+      jugé sur l'état **après** modification : un type passé en trésorerie avec son template
+      est refusé comme un template rattaché à une facture (`_refuser_template_non_generable`,
+      `422`) ;
+    - un type libre dont la cible cesse d'être l'intervenant ne garde pas de balise dont la
+      source est un intervenant : elle ne pourrait plus être remplie.
+
+    Comme les autres refus d'écriture du référentiel, aucun n'est journalisé : rien n'a eu lieu.
     """
     type_document = obtenir(db, type_document_id)
     famille = champs.get("famille", type_document.famille)
     change_de_famille = famille != type_document.famille
+    if change_de_famille and type_document.reference:
+        raise conflict(
+            f"« {type_document.code} » est un type de référence : sa famille est celle de sa "
+            "nature et ne change pas.",
+            raison=RAISON_FAMILLE_TYPE_REFERENCE,
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
 
     _refuser_template_non_generable(
         code=type_document.code,
         famille=famille,
         file_id=champs.get("template_drive_file_id", type_document.template_drive_file_id),
     )
+    propres = {**type_document.templates_contrat, **(champs.get("templates_contrat") or {})}
+    for type_contrat, propre in sorted(propres.items()):
+        _refuser_template_non_generable(
+            code=type_document.code,
+            famille=famille,
+            file_id=propre,
+            champ=_champ_contrat(type_contrat),
+        )
     if not change_de_famille:
         return type_document
 
@@ -425,11 +540,14 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             type_document_id=type_document_id,
             nb_documents=nb_documents,
         )
-    # Un lien d'avenant n'unit que des types tous deux de la famille `intervenant`, ou tous deux
-    # hors d'elle (§15.14, `avenants.configurer_avenants`) : y entrer ou en sortir romprait
-    # la règle.
+    # Un lien d'avenant n'unit que des types qui ont tous deux l'intervenant pour cible, ou
+    # aucun des deux (§15.14, `avenants.configurer_avenants`) : changer de cible romprait la
+    # règle. Seul un type libre arrive ici, dont la famille décide de la cible.
+    cible = natures.cible(nature=type_document.nature, famille=famille)
     lies = sorted(t.code for t in [*type_document.types_parents, *type_document.types_avenant])
-    if lies and (famille == FAMILLE_INTERVENANT) != (type_document.famille == FAMILLE_INTERVENANT):
+    intervenant_avant = type_document.cible == natures.CIBLE_INTERVENANT
+    intervenant_apres = cible == natures.CIBLE_INTERVENANT
+    if lies and intervenant_apres != intervenant_avant:
         raise conflict(
             "Ce type est lié à des avenants : retirez ces liens avant de le faire entrer dans la "
             "famille « intervenant » ou d'en sortir.",
@@ -437,7 +555,7 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
             type_document_id=type_document_id,
             types_lies=lies,
         )
-    if balises := cles_hors_famille(famille, type_document.balises):
+    if balises := cles_hors_cible(cible, type_document.balises):
         raise conflict(
             "Des balises de ce type désignent l'intervenant : retirez-les avant de le sortir de "
             "la famille « intervenant ».",
@@ -448,12 +566,18 @@ def _type_modifiable(db: Session, type_document_id: int, champs: dict[str, Any])
     return type_document
 
 
+def _champ_contrat(type_contrat: str) -> str:
+    """Champ d'un template par contrat, tel qu'un refus le désigne : `templates_contrat.BC`."""
+    return f"templates_contrat.{type_contrat}"
+
+
 # --- Ce qu'un type peut remplir --------------------------------------------------------
 #
 # Deux règles, lues partout où un type et une balise se rencontrent — rattachement, changement
 # de famille ou de place parmi les avenants d'un type, changement de source d'une balise :
-# une donnée de l'intervenant n'existe que sur un document intervenant (GEN-07), une donnée du
-# document d'origine que sur un avenant (§15.14). Refusées dès là, plutôt qu'à la génération.
+# une donnée de l'intervenant n'existe que sur un type qui a l'intervenant pour cible (GEN-07,
+# MET-04 amendée), une donnée du document d'origine que sur un avenant (§15.14). Refusées dès
+# là, plutôt qu'à la génération.
 
 
 def est_type_avenant(type_document: TypeDocument) -> bool:
@@ -461,9 +585,9 @@ def est_type_avenant(type_document: TypeDocument) -> bool:
     return bool(type_document.types_parents)
 
 
-def remplit_intervenant(famille: str, source: str) -> bool:
-    """Un type de cette famille remplit-il une balise de cette source, côté intervenant ?"""
-    return famille == FAMILLE_INTERVENANT or not resolution_balises.source_intervenant(source)
+def remplit_intervenant(cible: str, source: str) -> bool:
+    """Un type de cette cible remplit-il une balise de cette source, côté intervenant ?"""
+    return cible == natures.CIBLE_INTERVENANT or not resolution_balises.source_intervenant(source)
 
 
 def remplit_avenant(est_avenant: bool, source: str) -> bool:
@@ -471,11 +595,9 @@ def remplit_avenant(est_avenant: bool, source: str) -> bool:
     return est_avenant or not resolution_balises.source_avenant(source)
 
 
-def cles_hors_famille(famille: str, balises: Iterable[Balise]) -> list[str]:
-    """Clés, triées, des balises d'intervenant qu'un type de cette famille ne remplirait pas."""
-    return sorted(
-        balise.cle for balise in balises if not remplit_intervenant(famille, balise.source)
-    )
+def cles_hors_cible(cible: str, balises: Iterable[Balise]) -> list[str]:
+    """Clés, triées, des balises d'intervenant qu'un type de cette cible ne remplirait pas."""
+    return sorted(balise.cle for balise in balises if not remplit_intervenant(cible, balise.source))
 
 
 def cles_hors_avenant(est_avenant: bool, balises: Iterable[Balise]) -> list[str]:
@@ -517,10 +639,30 @@ def _appliquer_modification(
     principal: Principal,
     request: Any,
 ) -> TypeDocument:
+    """Écrit les champs demandés, puis journalise ceux qui changent (`type.modification`).
+
+    Un template par contrat se journalise comme le template du type : par son champ,
+    `templates_contrat.BC` parmi `champs_modifies`, sans l'identifiant Drive.
+    """
+    propres = champs.pop("templates_contrat", None) or {}
     avant = {champ: getattr(type_document, champ) for champ in champs}
-    modifies = sorted(champ for champ, valeur in champs.items() if avant[champ] != valeur)
+    modifies = [champ for champ, valeur in champs.items() if avant[champ] != valeur]
     for champ, valeur in champs.items():
         setattr(type_document, champ, valeur)
+    lignes = {ligne.type_contrat: ligne for ligne in type_document.templates_par_contrat}
+    for type_contrat, propre in propres.items():
+        ligne = lignes.get(type_contrat)
+        if ligne is not None and propre is None:
+            type_document.templates_par_contrat.remove(ligne)
+        elif ligne is not None and propre != ligne.template_drive_file_id:
+            ligne.template_drive_file_id = propre
+        elif ligne is None and propre is not None:
+            type_document.templates_par_contrat.append(
+                TypeDocumentTemplate(type_contrat=type_contrat, template_drive_file_id=propre)
+            )
+        else:
+            continue
+        modifies.append(_champ_contrat(type_contrat))
     db.flush()
 
     journaliser(
@@ -529,7 +671,7 @@ def _appliquer_modification(
         type_document=type_document,
         operation=OPERATION_MODIFICATION,
         request=request,
-        champs_modifies=modifies,
+        champs_modifies=sorted(modifies),
         archive=type_document.archive,
     )
     return type_document
@@ -540,14 +682,25 @@ def supprimer(
 ) -> None:
     """Supprime un type de document (ADM-03), puis journalise (NFR-04).
 
+    Refus `409 type_reference` pour un type de référence (MET-04 amendée) : il s'archive, mais
+    ne se supprime pas — le seed le recréerait d'ailleurs au démarrage suivant.
     Refus `409` tant qu'au moins un document l'utilise : ses documents perdraient leur type.
     Le contrôle précède la FK `ON DELETE RESTRICT`, qui ne dirait ni pourquoi ni quoi faire.
     Refus `409 balises_hors_avenant` si un de ses avenants, sans autre type d'origine, cesserait
-    d'en être un alors que des balises y lisent le document d'origine.
-    Ses balises restent au référentiel, seuls leurs liens partent ; le template reste sur le
-    Drive : ETIC Docs ne fait que cesser de l'associer.
+    d'en être un alors que des balises y lisent le document d'origine. Aucun refus n'est
+    journalisé.
+    Ses balises restent au référentiel, seuls leurs liens partent ; ses templates restent sur le
+    Drive : ETIC Docs ne fait que cesser de les associer.
     """
     type_document = obtenir(db, type_document_id)
+    if type_document.reference:
+        raise conflict(
+            f"« {type_document.code} » est un type de référence : il ne peut pas être supprimé. "
+            "Archivez-le pour qu'il ne soit plus proposé.",
+            raison=RAISON_TYPE_REFERENCE,
+            type_document_id=type_document_id,
+            code=type_document.code,
+        )
     nb_documents = _nb_documents(db, type_document_id)
     if nb_documents:
         raise conflict(
@@ -616,9 +769,9 @@ def remplacer_balises(
     intermédiaires.
 
     Refus `422` sur `balise_ids`, avant toute écriture : une balise inconnue, une balise qui
-    désigne l'intervenant sur un type qui n'est pas de la famille `intervenant` (GEN-07), ou une
-    balise qui lit le document d'origine d'un avenant sur un type qui n'est pas un avenant —
-    elles n'y seraient jamais remplies.
+    désigne l'intervenant sur un type qui n'a pas l'intervenant pour cible (GEN-07, MET-04
+    amendée), ou une balise qui lit le document d'origine d'un avenant sur un type qui n'est
+    pas un avenant — elles n'y seraient jamais remplies.
     """
     type_document = obtenir(db, type_document_id)
     demandees = list(dict.fromkeys(balise_ids))
@@ -636,11 +789,11 @@ def remplacer_balises(
             balises_inconnues=inconnues,
         )
     balises = list(trouvees.values())
-    if hors_famille := cles_hors_famille(type_document.famille, balises):
+    if hors_famille := cles_hors_cible(type_document.cible, balises):
         raise champ_refuse(
             "balise_ids",
             "Ces balises désignent l'intervenant : elles ne se remplissent que sur un document "
-            f"de la famille « intervenant » ({', '.join(hors_famille)}).",
+            f"qui désigne un intervenant ({', '.join(hors_famille)}).",
             type_=RAISON_BALISES_HORS_FAMILLE,
             balises_hors_famille=hors_famille,
         )
@@ -669,22 +822,38 @@ def remplacer_balises(
     return balises
 
 
-def refuser_sans_template(type_document: TypeDocument) -> None:
-    """`409 template_absent` si le type n'a pas de template associé."""
-    if not (type_document.template_drive_file_id or "").strip():
-        raise conflict(
-            f"Le type « {type_document.code} » n'a pas de template : associez-en un dans la "
-            "configuration des types de documents.",
-            raison=RAISON_TEMPLATE_ABSENT,
-            type_document_id=type_document.id,
-            code=type_document.code,
-        )
+def _sous_contrat(type_contrat: str | None) -> str:
+    """« pour une étude sous BC », ou rien : ce qu'un refus ajoute au nom du type."""
+    return "" if type_contrat is None else f" pour une étude sous {type_contrat}"
+
+
+def _template_absent(type_document: TypeDocument, type_contrat: str | None) -> AppError:
+    """`409 template_absent` : aucun template ne s'applique à une étude de `type_contrat`."""
+    return conflict(
+        f"Le type « {type_document.code} » n'a pas de template{_sous_contrat(type_contrat)} :"
+        " associez-en un dans la configuration des types de documents.",
+        raison=RAISON_TEMPLATE_ABSENT,
+        type_document_id=type_document.id,
+        code=type_document.code,
+        type_contrat=type_contrat,
+    )
+
+
+def refuser_sans_template(type_document: TypeDocument, type_contrat: str | None = None) -> None:
+    """`409 template_absent` si aucun template ne s'applique à une étude de `type_contrat`
+    (`template_pour`) — la garde de la génération, avant toute lecture de Drive."""
+    if template_pour(type_document, type_contrat) is None:
+        raise _template_absent(type_document, type_contrat)
 
 
 async def template_remplissable(
-    type_document: TypeDocument, *, drive: DriveClient | None = None
+    type_document: TypeDocument,
+    *,
+    type_contrat: str | None = None,
+    drive: DriveClient | None = None,
 ) -> FichierDrive:
-    """Le template du type, s'il existe encore et se remplit — `409` explicite sinon.
+    """Le template retenu pour une étude de `type_contrat` — le sien s'il en a un, sinon celui
+    du type (`template_pour`) —, s'il existe encore et se remplit ; `409` explicite sinon.
 
     **La** lecture d'un template avant usage, partagée par la génération (avant toute copie) et
     la comparaison du template aux balises du type : les deux disent la même chose d'un même
@@ -693,25 +862,28 @@ async def template_remplissable(
     utilisable (`verifier_template` le refuse déjà au rattachement) ; ni Google Docs ni Google
     Slides. Drive indisponible : `IntegrationError`, donc `502 service=drive` (NFR-06).
     """
-    refuser_sans_template(type_document)
-    fichier = await (drive or client_drive_partage()).fichier(
-        str(type_document.template_drive_file_id)
-    )
+    retenu = template_pour(type_document, type_contrat)
+    if retenu is None:
+        raise _template_absent(type_document, type_contrat)
+    fichier = await (drive or client_drive_partage()).fichier(retenu.file_id)
     if fichier is None or fichier.corbeille:
         raise conflict(
-            f"Le template du type « {type_document.code} » n'est plus dans le Drive partagé : "
-            "réassociez-en un dans la configuration des types de documents.",
+            f"Le template du type « {type_document.code} »{_sous_contrat(retenu.type_contrat)} "
+            "n'est plus dans le Drive partagé : réassociez-en un dans la configuration des types "
+            "de documents.",
             raison=RAISON_TEMPLATE_INTROUVABLE,
             type_document_id=type_document.id,
             code=type_document.code,
+            type_contrat=retenu.type_contrat,
         )
     if not est_template_supporte(fichier.mime_type or ""):
         raise conflict(
-            f"Le template du type « {type_document.code} » n'est ni un Google Docs ni un "
-            "Google Slides : seuls ces deux formats se remplissent.",
+            f"Le template du type « {type_document.code} »{_sous_contrat(retenu.type_contrat)} "
+            "n'est ni un Google Docs ni un Google Slides : seuls ces deux formats se remplissent.",
             raison=RAISON_TEMPLATE_NON_REMPLISSABLE,
             type_document_id=type_document.id,
             code=type_document.code,
+            type_contrat=retenu.type_contrat,
         )
     return fichier
 
@@ -719,16 +891,19 @@ async def template_remplissable(
 async def cles_du_template(
     type_document: TypeDocument,
     *,
+    type_contrat: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
 ) -> list[str]:
-    """Clés des balises `{{…}}` écrites dans le template du type, dans l'ordre du texte.
+    """Clés des balises `{{…}}` écrites dans le template du type — celui qu'une étude de
+    `type_contrat` retiendrait —, dans l'ordre du texte.
 
-    Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent :
-    la lecture de la génération (`template_remplissable`, `resolution_balises.cles_du_texte`),
-    sans rien créer.
+    Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent,
+    template par template : les balises du type valent pour tous (MET-04 amendée). La lecture
+    de la génération (`template_remplissable`, `resolution_balises.cles_du_texte`), sans rien
+    créer.
     """
-    fichier = await template_remplissable(type_document, drive=drive)
+    fichier = await template_remplissable(type_document, type_contrat=type_contrat, drive=drive)
     client_docs = docs_slides or client_docs_slides_partage()
     texte = await client_docs.texte(file_id=fichier.id, mime_type=str(fichier.mime_type))
     return resolution_balises.cles_du_texte(texte)

@@ -27,7 +27,7 @@ def test_un_commit_refuse_repond_500_et_non_un_succes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Le client doit apprendre l'échec : un `2xx` sans données ni audit serait un mensonge."""
-    type_document = make_type_document(code="CE", libelle="Convention")
+    type_document = make_type_document(code="CX", libelle="Convention")
     fabrique_origine = module_db.SessionLocal
 
     def fabrique_commit_refuse() -> Session:

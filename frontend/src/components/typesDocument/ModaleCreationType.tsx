@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCreerTypeDocument, useTypesDocument } from "../../hooks/useTypesDocument";
+import { refusChamp } from "../../lib/erreurs";
 import { parentsPossibles, type RoleAvenants } from "../../lib/typesDocument";
 import type { FamilleDocument, RoleDestinataire } from "../../types/api";
 import { Button } from "../Button";
@@ -32,6 +33,8 @@ export function ModaleCreationType({ onFermer }: { onFermer: () => void }) {
   const proposables = parentsPossibles({ id: null, famille }, types.data ?? []);
   const parentsRetenus =
     avenants === "avenant" ? parents.filter((id) => proposables.some((t) => t.id === id)) : [];
+  // Le code d'un type de référence est refusé à un type libre : dit sous le champ.
+  const refusCode = refusChamp(creation.error, "code", ["code_reserve"]);
   const complet =
     code.trim() !== "" &&
     libelle.trim() !== "" &&
@@ -78,7 +81,7 @@ export function ModaleCreationType({ onFermer }: { onFermer: () => void }) {
     >
       <div className="grid gap-4">
         <div className="grid gap-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
-          <Field libelle="Code">
+          <Field libelle="Code" erreur={refusCode}>
             {(id) => (
               <Input
                 id={id}
@@ -120,7 +123,9 @@ export function ModaleCreationType({ onFermer }: { onFermer: () => void }) {
           />
         )}
 
-        {creation.error && <ErrorState erreur={creation.error} compact />}
+        {creation.error && refusCode === null && (
+          <ErrorState erreur={creation.error} compact />
+        )}
       </div>
     </Modal>
   );

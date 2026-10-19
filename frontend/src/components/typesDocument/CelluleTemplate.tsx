@@ -6,6 +6,7 @@ import { Badge, type TonBadge } from "../Badge";
 const AFFICHAGE: Record<EtatTemplate, { ton: TonBadge; libelle: string } | null> = {
   non_generable: null,
   aucun: { ton: "neutre", libelle: "Aucun" },
+  par_contrat: { ton: "neutre", libelle: "Selon le contrat" },
   valide: { ton: "ok", libelle: "Rattaché" },
   introuvable: { ton: "warn", libelle: "Introuvable" },
   // Associé, mais sans la liste du Drive : ni « rattaché » ni « introuvable », qu'on ignore.
