@@ -28,7 +28,6 @@ import { ModaleAjoutBalises } from "./ModaleAjoutBalises";
  */
 export function OngletBalises({ type }: { type: TypeDocument }) {
   const referentiel = useBalises();
-  const libelleDonnee = useLibelleDonnee();
   const remplacement = useRemplacerBalisesType(type.id);
   const [recherche, setRecherche] = useState("");
   const [ajoutOuvert, setAjoutOuvert] = useState(false);
@@ -41,6 +40,7 @@ export function OngletBalises({ type }: { type: TypeDocument }) {
     const ids = new Set(employees);
     return (referentiel.data ?? []).filter((balise) => ids.has(balise.id));
   }, [referentiel.data, employees]);
+  const libelleDonnee = useLibelleDonnee(balisesType);
   const lignes = filtrerBalises(balisesType, { recherche, provenance: null }, libelleDonnee);
   const sansTemplate = !(type.template_drive_file_id ?? "").trim();
 

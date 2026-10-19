@@ -36,17 +36,26 @@ export function useSourcesBalises() {
 }
 
 /**
- * Propriétés du portail HubSpot pour une provenance (`null` : rien à lire). Gardées quelques
- * minutes : le portail change rarement, et la liste des contacts compte des centaines
- * d'entrées. Pas de reprise : HubSpot indisponible se dit tout de suite.
+ * Requête des propriétés du portail pour une provenance, la même pour la modale et les listes
+ * (une lecture partagée). Gardées quelques minutes : le portail change rarement, et la liste
+ * des contacts compte des centaines d'entrées. Pas de reprise : HubSpot indisponible se dit
+ * tout de suite.
  */
-export function useProprietesHubSpot(provenance: ProvenanceBalise | null) {
-  return useQuery<ProprieteHubSpot[], ApiError>({
-    queryKey: clesBalises.proprietes(provenance ?? "transaction"),
-    queryFn: ({ signal }) => listerProprietesHubSpot(provenance as ProvenanceBalise, signal),
-    enabled: provenance !== null,
+export function optionsProprietesHubSpot(provenance: ProvenanceBalise) {
+  return {
+    queryKey: clesBalises.proprietes(provenance),
+    queryFn: ({ signal }: { signal: AbortSignal }) => listerProprietesHubSpot(provenance, signal),
     staleTime: 5 * 60_000,
     retry: false,
+  };
+}
+
+/** Propriétés du portail HubSpot pour une provenance (`null` : rien à lire). */
+export function useProprietesHubSpot(provenance: ProvenanceBalise | null) {
+  return useQuery<ProprieteHubSpot[], ApiError>({
+    // « transaction » quand il n'y a rien à lire : la clé doit exister, la requête ne part pas.
+    ...optionsProprietesHubSpot(provenance ?? "transaction"),
+    enabled: provenance !== null,
   });
 }
 

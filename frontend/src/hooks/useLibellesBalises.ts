@@ -1,27 +1,30 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { listerProprietesHubSpot } from "../api/balises";
 import type { Balise, ProprieteHubSpot, ProvenanceBalise } from "../types/api";
-import { clesBalises } from "./cles";
-import { useSourcesBalises } from "./useBalises";
+import { optionsProprietesHubSpot, useSourcesBalises } from "./useBalises";
 
-/**
- * Lecture SEULE du cache des propriétés du portail : `enabled: false`, aucun appel. Une liste
- * de balises ne doit pas interroger HubSpot pour six objets à chaque affichage ; le libellé du
- * portail paraît dès qu'une modale a lu la liste, le nom interne en attendant.
- */
-function optionsCache(provenance: ProvenanceBalise) {
-  return {
-    queryKey: clesBalises.proprietes(provenance),
-    queryFn: ({ signal }: { signal: AbortSignal }) => listerProprietesHubSpot(provenance, signal),
-    enabled: false,
-  };
+/** Libellé de chaque propriété par nom interne, construit une fois par liste reçue. */
+const index = new WeakMap<readonly ProprieteHubSpot[], Map<string, string>>();
+
+function libellesParNom(proprietes: readonly ProprieteHubSpot[]): Map<string, string> {
+  let parNom = index.get(proprietes);
+  if (parNom === undefined) {
+    parNom = new Map(proprietes.map((propriete) => [propriete.nom, propriete.libelle]));
+    index.set(proprietes, parNom);
+  }
+  return parNom;
 }
 
-/** Propriétés du portail déjà lues pour cette provenance, sans les demander. */
+/**
+ * Propriétés du portail lues pour cette provenance, sans les demander (`enabled: false`) : la
+ * liste qui affiche la ligne les charge une fois pour toutes ses lignes (`useLibelleDonnee`).
+ */
 export function useProprietesEnCache(provenance: ProvenanceBalise | null) {
   // « transaction » quand il n'y a rien à lire : la clé doit exister, la donnée est ignorée.
-  const cache = useQuery(optionsCache(provenance ?? "transaction"));
+  const cache = useQuery({
+    ...optionsProprietesHubSpot(provenance ?? "transaction"),
+    enabled: false,
+  });
   return provenance === null ? undefined : cache.data;
 }
 
@@ -36,6 +39,16 @@ export function useLibellesProvenance(): (provenance: ProvenanceBalise | null) =
   return (provenance) => (provenance === null ? "" : (libelles.get(provenance) ?? provenance));
 }
 
+/** Libellé HubSpot de la propriété d'une balise, `undefined` tant que le portail n'est pas lu
+ *  ou s'il ne la connaît pas. */
+export function libellePropriete(
+  balise: Balise,
+  proprietes: readonly ProprieteHubSpot[] | undefined,
+): string | undefined {
+  if (balise.propriete_hubspot === null || proprietes === undefined) return undefined;
+  return libellesParNom(proprietes).get(balise.propriete_hubspot);
+}
+
 /** Libellé lisible de la donnée d'une balise : pour une propriété du portail, son libellé
  *  HubSpot s'il est connu, son nom interne sinon. */
 export function libelleDonnee(
@@ -43,21 +56,32 @@ export function libelleDonnee(
   proprietes: readonly ProprieteHubSpot[] | undefined,
 ): string {
   if (balise.propriete_hubspot !== null) {
-    const nom = balise.propriete_hubspot;
-    return proprietes?.find((propriete) => propriete.nom === nom)?.libelle ?? nom;
+    return libellePropriete(balise, proprietes) ?? balise.propriete_hubspot;
   }
   return balise.source_libelle ?? balise.source;
 }
 
-/** `libelleDonnee` pour toutes les balises d'une liste — ce que la recherche compare. */
-export function useLibelleDonnee(): (balise: Balise) => string {
-  const sources = useSourcesBalises();
-  const provenances = (sources.data?.provenances ?? []).filter((provenance) => provenance.hubspot);
+/**
+ * `libelleDonnee` pour les balises d'une liste — ce que la recherche compare et ce que ses
+ * lignes (`ResumeSource`) affichent. Lit le portail pour les seules provenances dont une
+ * balise de la liste affiche une propriété : une requête par objet, partagée avec la modale.
+ * HubSpot indisponible : le nom interne reste, sans bandeau.
+ */
+export function useLibelleDonnee(balises: readonly Balise[]): (balise: Balise) => string {
+  const provenances = useMemo(() => {
+    const employees = new Set<ProvenanceBalise>();
+    for (const balise of balises) {
+      if (balise.propriete_hubspot !== null && balise.provenance !== null) {
+        employees.add(balise.provenance);
+      }
+    }
+    return [...employees].sort();
+  }, [balises]);
   const caches = useQueries({
-    queries: provenances.map((provenance) => optionsCache(provenance.cle)),
+    queries: provenances.map((provenance) => optionsProprietesHubSpot(provenance)),
   });
   const parProvenance = new Map(
-    provenances.map((provenance, rang) => [provenance.cle, caches[rang]?.data]),
+    provenances.map((provenance, rang) => [provenance, caches[rang]?.data]),
   );
   return (balise) =>
     libelleDonnee(balise, balise.provenance ? parProvenance.get(balise.provenance) : undefined);

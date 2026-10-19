@@ -3,7 +3,8 @@
  *
  * L'écran où chaque Junior-Entreprise crée ses balises contre son propre portail : la source
  * se choisit en deux temps (provenance, puis donnée), le format la suit, les refus du serveur
- * s'affichent sous le champ qu'ils visent. La liste ne doit jamais interroger HubSpot.
+ * s'affichent sous le champ qu'ils visent. La liste ne lit le portail que pour les provenances
+ * qu'elle emploie.
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -176,8 +177,8 @@ async function ouvrirCreation() {
 }
 
 describe("liste des balises", () => {
-  it("montre clé, donnée, format et types, sans interroger HubSpot", async () => {
-    const simulation = simuler();
+  it("montre clé, donnée, format et types", async () => {
+    simuler();
     rendrePage(<BalisesPage />, "/balises");
 
     const ligne = (await screen.findByText("{{date_signature}}")).closest("tr")!;
@@ -189,31 +190,46 @@ describe("liste des balises", () => {
       expect(within(ligne).getAllByText(/^(AV|CE)$/).map((e) => e.textContent)).toEqual(["AV", "CE"]),
     );
 
-    // Propriété du portail sans liste en cache : son nom interne, jamais le libellé technique.
     const autre = screen.getByText("{{prenom_client}}").closest("tr")!;
-    expect(within(autre).getByText("firstname")).toBeDefined();
     expect(within(autre).getByText("—")).toBeDefined();
     expect(within(autre).queryByText(/propriété HubSpot/)).toBeNull();
-
-    expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(false);
   });
 
-  it("nomme la propriété par son libellé HubSpot dès qu'une modale a lu le portail", async () => {
-    simuler();
+  it("nomme la propriété par son libellé HubSpot, lu une fois par provenance employée", async () => {
+    const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
 
-    fireEvent.click((await screen.findByText("{{prenom_client}}")).closest("tr")!);
+    const ligne = (await screen.findByText("{{prenom_client}}")).closest("tr")!;
+    expect(await within(ligne).findByText("Prénom")).toBeDefined();
+    // Seule la provenance d'une propriété du portail est lue — pas « transaction ».
+    const lectures = simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"));
+    expect(lectures.map((appel) => appel.url.split("/").pop())).toEqual(["client"]);
+
+    // La modale reprend la même lecture, sans la refaire.
+    fireEvent.click(ligne);
     const modale = within(await screen.findByRole("dialog"));
-    // Le bouton de la donnée la nomme par son libellé une fois le portail lu.
     await modale.findByRole("button", { name: "Donnée : Prénom (firstname)" });
     fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
+    expect(simulation.appels.filter((appel) => appel.url.includes("proprietes-hubspot"))).toHaveLength(1);
 
-    const ligne = screen.getByText("{{prenom_client}}").closest("tr")!;
-    expect(within(ligne).getByText("Prénom")).toBeDefined();
     // La recherche porte sur ce que la ligne affiche.
     fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "prénom" } });
     await waitFor(() => expect(screen.queryByText("{{date_signature}}")).toBeNull());
     expect(screen.getByText("{{prenom_client}}")).toBeDefined();
+  });
+
+  it("garde le nom interne, sans alerte, quand HubSpot ne répond pas", async () => {
+    const simulation = simuler({
+      proprietes: () => reponseErreur("external_service_unavailable", 502, { service: "hubspot" }),
+    });
+    rendrePage(<BalisesPage />, "/balises");
+
+    const ligne = (await screen.findByText("{{prenom_client}}")).closest("tr")!;
+    await waitFor(() =>
+      expect(simulation.appels.some((appel) => appel.url.includes("proprietes-hubspot"))).toBe(true),
+    );
+    expect(within(ligne).getByText("firstname")).toBeDefined();
+    expect(screen.queryByText("HubSpot ne répond pas.")).toBeNull();
   });
 
   it("filtre par clé, nom interne et provenance, et le dit quand rien ne correspond", async () => {
@@ -393,7 +409,8 @@ describe("création d'une balise", () => {
   });
 
   it("compose le rang d'une donnée de liste et prend le format d'un élément", async () => {
-    const simulation = simuler();
+    // Aucune propriété du portail dans la liste : rien ne lit HubSpot avant la modale.
+    const simulation = simuler({ balises: [DATE_SIGNATURE] });
     rendrePage(<BalisesPage />, "/balises");
     const modale = await ouvrirCreation();
 

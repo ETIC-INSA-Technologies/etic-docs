@@ -40,7 +40,8 @@ export function BalisesPage() {
   const balises = useBalises();
   const sources = useSourcesBalises();
   const types = useTypesDocument();
-  const libelleDonnee = useLibelleDonnee();
+  const toutes = balises.data ?? [];
+  const libelleDonnee = useLibelleDonnee(toutes);
   // Recherche et provenance dans l'URL, comme toute liste : partageables, gardées au retour.
   const liste = useParametresListe(CLES_TRI, { tri: "cle", sens: "asc" });
   const recherche = liste.params.get("recherche") ?? "";
@@ -55,8 +56,7 @@ export function BalisesPage() {
       .filter((code): code is string => code !== undefined)
       .sort((a, b) => a.localeCompare(b));
 
-  const toutes = balises.data ?? [];
-  const visibles = filtrerBalises(toutes, { recherche, provenance }, libelleDonnee);
+  const visibles =filtrerBalises(toutes, { recherche, provenance }, libelleDonnee);
   const filtresActifs = recherche.trim() !== "" || provenance !== null;
 
   const creer = (

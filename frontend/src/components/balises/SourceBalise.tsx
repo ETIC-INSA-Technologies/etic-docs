@@ -1,5 +1,6 @@
 import {
   libelleDonnee,
+  libellePropriete,
   useLibellesProvenance,
   useProprietesEnCache,
 } from "../../hooks/useLibellesBalises";
@@ -10,14 +11,15 @@ import { Badge } from "../Badge";
 /**
  * Badge de provenance et libellé lisible de la donnée qu'une balise affiche.
  *
- * Une propriété du portail se nomme par son libellé HubSpot si la liste est déjà en cache,
- * par son nom interne sinon : la ligne n'interroge jamais HubSpot elle-même.
+ * Une propriété du portail se nomme par son libellé HubSpot, par son nom interne tant que le
+ * portail n'est pas lu (ou s'il ne la connaît pas) : la liste qui affiche la ligne le lit
+ * (`useLibelleDonnee`), la ligne n'interroge jamais HubSpot elle-même.
  */
 export function ResumeSource({ balise }: { balise: Balise }) {
   const libelleProvenance = useLibellesProvenance();
   const propriete = balise.propriete_hubspot;
   const proprietes = useProprietesEnCache(propriete !== null ? balise.provenance : null);
-  const connue = proprietes?.some((element) => element.nom === propriete) ?? false;
+  const connue = libellePropriete(balise, proprietes) !== undefined;
 
   // Source que le code ne connaît plus (renommée, retirée du catalogue) : montrée telle quelle.
   if (balise.provenance === null || (propriete === null && balise.source_libelle === null)) {

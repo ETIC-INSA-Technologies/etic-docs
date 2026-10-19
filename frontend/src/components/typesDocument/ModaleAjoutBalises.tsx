@@ -38,7 +38,6 @@ export function ModaleAjoutBalises({
   const balises = useBalises();
   const sources = useSourcesBalises();
   const libelleProvenance = useLibellesProvenance();
-  const libelleDonnee = useLibelleDonnee();
   const [recherche, setRecherche] = useState("");
   const [choisies, setChoisies] = useState<number[]>([]);
 
@@ -60,6 +59,7 @@ export function ModaleAjoutBalises({
       )
       .sort((a, b) => rang(a.provenance) - rang(b.provenance) || a.cle.localeCompare(b.cle, "fr-FR"));
   }, [balises.data, sources.data, type]);
+  const libelleDonnee = useLibelleDonnee(proposables);
   const proposees = filtrerBalises(proposables, { recherche, provenance: null }, libelleDonnee);
   const groupes = grouperPar(
     proposees,
