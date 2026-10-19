@@ -102,7 +102,8 @@ export function MenuActions({
               tabIndex={-1}
               disabled={action.disabled}
               onClick={() => {
-                setOuvert(false);
+                // Focus rendu au bouton avant l'action : une modale qu'elle ouvre le lui rendra.
+                fermer();
                 action.onChoisir();
               }}
               className={`block w-full px-3 py-1.5 text-left text-sm whitespace-nowrap hover:bg-canvas focus:bg-canvas focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${

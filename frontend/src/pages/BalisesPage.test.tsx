@@ -204,7 +204,8 @@ describe("liste des balises", () => {
 
     fireEvent.click((await screen.findByText("{{prenom_client}}")).closest("tr")!);
     const modale = within(await screen.findByRole("dialog"));
-    await modale.findByRole("option", { name: /firstname/ });
+    // Le bouton de la donnée la nomme par son libellé une fois le portail lu.
+    await modale.findByRole("button", { name: "Donnée : Prénom (firstname)" });
     fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
 
     const ligne = screen.getByText("{{prenom_client}}").closest("tr")!;
@@ -257,6 +258,11 @@ describe("liste des balises", () => {
     const modale = within(await screen.findByRole("dialog", { name: "Balise {{date_signature}}" }));
     expect((await modale.findByLabelText("Clé") as HTMLInputElement).value).toBe("date_signature");
     expect((modale.getByLabelText("Provenance") as HTMLSelectElement).value).toBe("transaction");
+    // La donnée retenue est nommée, liste repliée ; le bouton la rouvre sur elle.
+    const donnee = modale.getByRole("button", { name: "Donnée : Date de signature" });
+    expect(donnee.getAttribute("aria-expanded")).toBe("false");
+    expect(modale.queryByRole("listbox")).toBeNull();
+    fireEvent.click(donnee);
     const choisie = within(modale.getByRole("listbox", { name: "Donnée" })).getByRole("option", {
       selected: true,
     });
@@ -286,6 +292,30 @@ describe("liste des balises", () => {
 });
 
 describe("création d'une balise", () => {
+  it("rend le focus au bouton qui a ouvert la modale quand elle se ferme", async () => {
+    simuler();
+    rendrePage(<BalisesPage />, "/balises");
+    const ouvrir = await screen.findByRole("button", { name: "Nouvelle balise" });
+    ouvrir.focus();
+    fireEvent.click(ouvrir);
+    const modale = within(await screen.findByRole("dialog", { name: "Nouvelle balise" }));
+    expect(document.activeElement).not.toBe(ouvrir);
+
+    fireEvent.click(modale.getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(ouvrir);
+
+    // Ouverte depuis un menu : le focus revient à son bouton, l'élément de menu a disparu.
+    const menu = screen.getByRole("button", { name: "Actions sur la balise date_signature" });
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Modifier" }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Annuler" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(menu);
+  });
+
   it("crée une balise sur une propriété du portail, au format qu'elle conseille", async () => {
     const simulation = simuler();
     rendrePage(<BalisesPage />, "/balises");
@@ -316,6 +346,50 @@ describe("création d'une balise", () => {
       format: "date",
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("replie la liste sur la donnée choisie, la rouvre d'un clic et la referme sur Échap", async () => {
+    simuler();
+    rendrePage(<BalisesPage />, "/balises");
+    const modale = await ouvrirCreation();
+
+    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
+    await modale.findByRole("option", { name: /date_de_naissance/ });
+    fireEvent.click(modale.getByRole("option", { name: /date_de_naissance/ }));
+
+    expect(modale.queryByRole("listbox")).toBeNull();
+    const donnee = modale.getByRole("button", { name: /^Donnée : / });
+    expect(donnee.textContent).toContain("date_de_naissance");
+    expect(document.activeElement).toBe(donnee);
+
+    fireEvent.click(donnee);
+    const recherche = modale.getByRole("searchbox", { name: "Rechercher une autre donnée" });
+    expect(document.activeElement).toBe(recherche);
+    const liste = within(modale.getByRole("listbox", { name: "Donnée" }));
+    expect(liste.getByRole("option", { selected: true }).textContent).toContain("date_de_naissance");
+
+    fireEvent.keyDown(recherche, { key: "Escape" });
+    expect(modale.queryByRole("listbox")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeDefined();
+  });
+
+  it("replie un groupe de données d'un clic sur son titre, que la recherche rouvre", async () => {
+    simuler();
+    rendrePage(<BalisesPage />, "/balises");
+    const modale = await ouvrirCreation();
+
+    fireEvent.change(modale.getByLabelText("Provenance"), { target: { value: "client" } });
+    await modale.findByRole("option", { name: /firstname/ });
+    const preparees = modale.getByRole("button", { name: /^Données préparées/ });
+    expect(preparees.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(preparees);
+    expect(preparees.getAttribute("aria-expanded")).toBe("false");
+    expect(modale.queryByRole("option", { name: "Prénom et nom" })).toBeNull();
+    expect(modale.getByRole("option", { name: /firstname/ })).toBeDefined();
+
+    fireEvent.change(modale.getByRole("searchbox", { name: "Donnée" }), { target: { value: "nom" } });
+    expect(modale.getByRole("option", { name: "Prénom et nom" })).toBeDefined();
   });
 
   it("compose le rang d'une donnée de liste et prend le format d'un élément", async () => {

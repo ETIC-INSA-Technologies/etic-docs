@@ -37,6 +37,7 @@ import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
 import { EtatRequete } from "../EtatRequete";
 import { Field, Input, Select, idErreur } from "../Field";
+import { IconeChevron, IconeCoche } from "../Icones";
 import { Modal } from "../Modal";
 
 interface PropsModale {
@@ -323,9 +324,20 @@ function FormulaireBalise({
   );
 }
 
+/** En regard d'une propriété retenue que le portail ne sert plus. */
+const ABSENTE_DU_PORTAIL = "absente du portail";
+
+/** Les groupes de la liste des données, que le membre peut replier. */
+type Groupe = "sources" | "proprietes";
+
 /**
  * La donnée d'une provenance : ses données préparées, puis, pour un objet HubSpot, les
  * propriétés du portail — souvent plusieurs centaines, d'où la recherche au clavier.
+ *
+ * Une fois la donnée retenue, la liste se replie derrière un bouton qui la nomme : dans une
+ * liste de plusieurs centaines de lignes, la ligne surlignée est souvent la seule visible et
+ * ne dit pas qu'un choix a été fait. Le bouton rouvre la recherche ; Échap la replie sans
+ * fermer la modale.
  *
  * Flèche bas depuis la recherche, puis haut/bas, pour parcourir la liste ; Entrée dans la
  * recherche retient la première donnée qui correspond.
@@ -357,18 +369,74 @@ function ChoixDonnee({
   onSaisirPropriete: (nom: string) => void;
 }) {
   const idListe = useId();
-  const zone = useRef<HTMLDivElement>(null);
+  const champRecherche = useRef<HTMLInputElement>(null);
   const liste = useRef<HTMLDivElement>(null);
+  const bouton = useRef<HTMLButtonElement>(null);
   const [recherche, setRecherche] = useState("");
+  const choisie = saisie.chemin !== null || Boolean(saisie.propriete);
+  // Repliée sur la donnée d'une balise rouverte ; ouverte tant que rien n'est retenu.
+  const [ouverte, setOuverte] = useState(!choisie);
+  const listeVisible = ouverte || !choisie;
+  // Où va le focus au prochain rendu : la recherche qu'on vient d'ouvrir, ou le bouton qu'on
+  // vient de replier. Pas à l'ouverture d'une provenance : au clavier, les flèches d'un `select`
+  // fermé changent sa valeur, et le focus partirait au milieu du parcours.
+  const focusApres = useRef<"recherche" | "bouton" | null>(null);
   const proprietesChargees = proprietes !== undefined;
+  // Groupes repliés par le membre. Une recherche les rouvre tous : une correspondance cachée
+  // dans un groupe replié passerait pour une absence.
+  const [groupesReplies, setGroupesReplies] = useState<ReadonlySet<Groupe>>(() => new Set());
+  const termes = recherche.trim();
+  const enRecherche = termes !== "";
 
-  // La donnée d'une balise rouverte est montrée, même loin dans la liste — une fois, quand la
-  // liste est là, pas à chaque frappe.
+  function groupeOuvert(groupe: Groupe): boolean {
+    return enRecherche || !groupesReplies.has(groupe);
+  }
+
+  function basculerGroupe(groupe: Groupe) {
+    setGroupesReplies((actuels) => {
+      const suivants = new Set(actuels);
+      if (!suivants.delete(groupe)) suivants.add(groupe);
+      return suivants;
+    });
+  }
+
+  useEffect(() => {
+    const cible = focusApres.current;
+    focusApres.current = null;
+    if (cible === "bouton") bouton.current?.focus();
+    else if (cible === "recherche") champRecherche.current?.focus();
+  }, [listeVisible]);
+
+  // La donnée retenue est montrée, même loin dans la liste — quand la liste s'ouvre ou que les
+  // propriétés arrivent, pas à chaque frappe.
   useEffect(() => {
     liste.current
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [proprietesChargees]);
+  }, [proprietesChargees, listeVisible]);
+
+  /** Rouvre la liste sur la donnée retenue : aucun groupe replié ne la cache. */
+  function ouvrir() {
+    focusApres.current = "recherche";
+    setOuverte(true);
+    setGroupesReplies(new Set());
+  }
+
+  function replier() {
+    focusApres.current = "bouton";
+    setOuverte(false);
+    setRecherche("");
+  }
+
+  function choisirSource(chemin: string) {
+    onChoisirSource(chemin);
+    replier();
+  }
+
+  function choisirPropriete(propriete: ProprieteHubSpot) {
+    onChoisirPropriete(propriete);
+    replier();
+  }
 
   // Des centaines de propriétés : filtrées quand la recherche change, pas à chaque rendu de la
   // modale (frappe dans la clé ou la description).
@@ -377,12 +445,14 @@ function ChoixDonnee({
     () => filtrerProprietes(proprietes ?? [], recherche),
     [proprietes, recherche],
   );
+  const proprieteChoisie = useMemo(
+    () => proprietes?.find((propriete) => propriete.nom === saisie.propriete),
+    [proprietes, saisie.propriete],
+  );
   // Propriété d'une balise rouverte que le portail ne sert plus : montrée, choisie, pour que
   // le membre voie ce qu'il remplace.
   const proprieteAbsente =
-    saisie.propriete !== null &&
-    proprietes !== undefined &&
-    !proprietes.some((propriete) => propriete.nom === saisie.propriete)
+    saisie.propriete !== null && proprietes !== undefined && !proprieteChoisie
       ? saisie.propriete
       : null;
   const saisieLibre = hubspot && erreurProprietes !== null;
@@ -390,99 +460,185 @@ function ChoixDonnee({
     hubspot && (proprietesVisibles.length > 0 || chargementProprietes || proprieteAbsente !== null);
   const rien = sourcesVisibles.length === 0 && !groupeProprietes;
 
-  function options(): HTMLButtonElement[] {
-    return [...(liste.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])];
+  /** Ce que les flèches parcourent : les options, et les titres de groupe qui les replient. */
+  function navigables(): HTMLButtonElement[] {
+    return [
+      ...(liste.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="option"], [data-titre-groupe]',
+      ) ?? []),
+    ];
   }
 
   function clavierRecherche(evenement: KeyboardEvent<HTMLInputElement>) {
     if (evenement.key === "ArrowDown") {
       evenement.preventDefault();
-      options()[0]?.focus();
+      navigables()[0]?.focus();
     } else if (evenement.key === "Enter") {
       // Pas d'envoi du formulaire depuis la recherche : Entrée y retient une donnée.
       evenement.preventDefault();
-      const premiereSource = sourcesVisibles[0];
-      const premierePropriete = proprietesVisibles[0];
-      if (premiereSource) onChoisirSource(premiereSource.chemin);
-      else if (premierePropriete) onChoisirPropriete(premierePropriete);
+      // La première donnée **affichée** : rien d'un groupe replié.
+      const premiereSource = groupeOuvert("sources") ? sourcesVisibles[0] : undefined;
+      const premierePropriete = groupeOuvert("proprietes") ? proprietesVisibles[0] : undefined;
+      if (premiereSource) choisirSource(premiereSource.chemin);
+      else if (premierePropriete) choisirPropriete(premierePropriete);
     }
+  }
+
+  /**
+   * Échap, depuis le bouton, la recherche ou la liste, replie celle-ci sur la donnée retenue ;
+   * sans donnée, il ferme la modale. Pas depuis la saisie libre, qui reste hors de la liste.
+   */
+  function clavierZone(evenement: KeyboardEvent<HTMLElement>) {
+    if (evenement.key !== "Escape" || !choisie || !listeVisible) return;
+    // La modale écoute Échap sur `document` : l'arrêter ici la garde ouverte.
+    evenement.stopPropagation();
+    replier();
   }
 
   function clavierListe(evenement: KeyboardEvent<HTMLDivElement>) {
     if (evenement.key !== "ArrowDown" && evenement.key !== "ArrowUp") return;
-    const toutes = options();
+    const toutes = navigables();
     const rang = toutes.indexOf(document.activeElement as HTMLButtonElement);
     if (rang < 0) return;
     evenement.preventDefault();
     const suivant = toutes[rang + (evenement.key === "ArrowDown" ? 1 : -1)];
     if (suivant) suivant.focus();
-    else if (evenement.key === "ArrowUp") {
-      zone.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-    }
+    else if (evenement.key === "ArrowUp") champRecherche.current?.focus();
   }
 
+  // Ce que le bouton replié affiche : le libellé de la donnée, et pour une propriété du portail
+  // son nom interne — ou, faute de liste (chargement, HubSpot muet), le nom seul.
+  const sourceChoisie = entreeCatalogue(saisie.chemin, catalogue);
+  const resume: { libelle: string; nom?: string } = sourceChoisie
+    ? { libelle: sansProvenance(sourceChoisie.libelle, libelleProvenance) }
+    : proprieteChoisie
+      ? { libelle: proprieteChoisie.libelle, nom: proprieteChoisie.nom }
+      : {
+          libelle: saisie.chemin ?? saisie.propriete ?? "",
+          nom: proprieteAbsente !== null ? ABSENTE_DU_PORTAIL : undefined,
+        };
+
   return (
-    <div ref={zone} className="grid gap-2">
-      <Field libelle="Donnée">
-        {(id) => (
-          <Input
-            id={id}
-            type="search"
-            value={recherche}
-            autoComplete="off"
-            placeholder={hubspot ? "Rechercher une donnée ou une propriété" : "Rechercher une donnée"}
-            aria-controls={idListe}
-            onChange={(e) => setRecherche(e.target.value)}
-            onKeyDown={clavierRecherche}
-          />
-        )}
-      </Field>
-      <div
-        ref={liste}
-        id={idListe}
-        role="listbox"
-        aria-label="Donnée"
-        onKeyDown={clavierListe}
-        className="max-h-64 overflow-y-auto rounded-md border border-line"
-      >
-        {sourcesVisibles.length > 0 && (
-          <GroupeOptions titre={hubspot ? "Données préparées" : null}>
-            {sourcesVisibles.map((source) => (
-              <OptionDonnee
-                key={source.chemin}
-                choisie={saisie.propriete === null && saisie.chemin === source.chemin}
-                onChoisir={() => onChoisirSource(source.chemin)}
-                libelle={sansProvenance(source.libelle, libelleProvenance)}
+    <div className="grid gap-2">
+      {choisie && (
+        <Field libelle="Donnée">
+          {(id) => (
+            <button
+              ref={bouton}
+              id={id}
+              type="button"
+              aria-label={`Donnée : ${resume.libelle}${resume.nom ? ` (${resume.nom})` : ""}`}
+              aria-haspopup="listbox"
+              aria-expanded={listeVisible}
+              aria-controls={listeVisible ? idListe : undefined}
+              onClick={() => (listeVisible ? replier() : ouvrir())}
+              onKeyDown={clavierZone}
+              className="flex h-9 w-full items-center gap-3 rounded-md border border-line bg-surface px-3 text-left text-sm text-ink hover:border-accent focus:border-accent"
+            >
+              <span className="min-w-0 flex-1 truncate font-medium">{resume.libelle}</span>
+              {resume.nom && (
+                <span className="shrink-0 font-mono text-xs text-muted">{resume.nom}</span>
+              )}
+              <IconeChevron
+                className={`shrink-0 text-muted transition-transform ${
+                  listeVisible ? "-rotate-90" : "rotate-90"
+                }`}
               />
-            ))}
-          </GroupeOptions>
-        )}
-        {groupeProprietes && (
-          <GroupeOptions titre="Propriétés HubSpot">
-            {proprieteAbsente !== null && (
-              <OptionDonnee
-                choisie
-                onChoisir={() => {}}
-                libelle={proprieteAbsente}
-                nom="absente du portail"
+            </button>
+          )}
+        </Field>
+      )}
+      {listeVisible && (
+        <div className="grid gap-2" onKeyDown={clavierZone}>
+          <Field
+            libelle={choisie ? "Rechercher une autre donnée" : "Donnée"}
+            invisible={choisie}
+          >
+            {(id) => (
+              <Input
+                ref={champRecherche}
+                id={id}
+                type="search"
+                value={recherche}
+                autoComplete="off"
+                placeholder={
+                  hubspot ? "Rechercher une donnée ou une propriété" : "Rechercher une donnée"
+                }
+                aria-controls={idListe}
+                onChange={(e) => setRecherche(e.target.value)}
+                onKeyDown={clavierRecherche}
               />
             )}
-            {proprietesVisibles.map((propriete) => (
-              <OptionDonnee
-                key={propriete.nom}
-                choisie={saisie.propriete === propriete.nom}
-                onChoisir={() => onChoisirPropriete(propriete)}
-                libelle={propriete.libelle}
-                nom={propriete.nom}
-              />
-            ))}
-            {chargementProprietes && (
-              <p className="px-3 py-2 text-sm text-muted">Chargement des propriétés…</p>
+          </Field>
+          <div
+            ref={liste}
+            id={idListe}
+            role="listbox"
+            aria-label="Donnée"
+            onKeyDown={clavierListe}
+            className="max-h-64 overflow-y-auto rounded-md border border-line"
+          >
+            {sourcesVisibles.length > 0 && (
+              <GroupeOptions
+                titre={hubspot ? "Données préparées" : null}
+                nombre={sourcesVisibles.length}
+                ouvert={groupeOuvert("sources")}
+                onBasculer={() => basculerGroupe("sources")}
+              >
+                {sourcesVisibles.map((source) => (
+                  <OptionDonnee
+                    key={source.chemin}
+                    choisie={saisie.propriete === null && saisie.chemin === source.chemin}
+                    onChoisir={() => choisirSource(source.chemin)}
+                    libelle={sansProvenance(source.libelle, libelleProvenance)}
+                  />
+                ))}
+              </GroupeOptions>
             )}
-          </GroupeOptions>
-        )}
-        {rien && <p className="px-3 py-2 text-sm text-muted">Aucune donnée ne correspond.</p>}
-      </div>
+            {groupeProprietes && (
+              <GroupeOptions
+                titre="Propriétés HubSpot"
+                nombre={
+                  chargementProprietes
+                    ? null
+                    : proprietesVisibles.length + (proprieteAbsente !== null ? 1 : 0)
+                }
+                ouvert={groupeOuvert("proprietes")}
+                onBasculer={() => basculerGroupe("proprietes")}
+              >
+                {proprieteAbsente !== null && (
+                  <OptionDonnee
+                    choisie
+                    onChoisir={replier}
+                    libelle={proprieteAbsente}
+                    nom={ABSENTE_DU_PORTAIL}
+                  />
+                )}
+                {proprietesVisibles.map((propriete) => (
+                  <OptionDonnee
+                    key={propriete.nom}
+                    choisie={saisie.propriete === propriete.nom}
+                    onChoisir={() => choisirPropriete(propriete)}
+                    libelle={propriete.libelle}
+                    nom={propriete.nom}
+                  />
+                ))}
+                {chargementProprietes && (
+                  <p className="px-3 py-2 text-sm text-muted">Chargement des propriétés…</p>
+                )}
+              </GroupeOptions>
+            )}
+            {rien && (
+              <p className="px-3 py-2 text-sm text-muted">
+                {enRecherche
+                  ? `Aucune donnée ne correspond à « ${termes} ».`
+                  : "Aucune donnée ne correspond."}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {/* Hors de la liste repliable : HubSpot muet se voit même sur une balise rouverte. */}
       {saisieLibre && erreurProprietes && (
         <SaisieLibre
           erreur={erreurProprietes}
@@ -495,19 +651,42 @@ function ChoixDonnee({
   );
 }
 
-function GroupeOptions({ titre, children }: { titre: string | null; children: ReactNode }) {
+/** Un groupe titré se replie d'un clic sur son titre ; sans titre, il reste ouvert. */
+function GroupeOptions({
+  titre,
+  nombre,
+  ouvert,
+  onBasculer,
+  children,
+}: {
+  titre: string | null;
+  /** Options du groupe, en regard du titre ; `null` tant qu'elles se chargent. */
+  nombre: number | null;
+  ouvert: boolean;
+  onBasculer: () => void;
+  children: ReactNode;
+}) {
   const idTitre = useId();
   return (
     <div role="group" aria-labelledby={titre ? idTitre : undefined}>
       {titre && (
-        <p
+        <button
           id={idTitre}
-          className="sticky top-0 border-b border-line bg-canvas px-3 py-1.5 text-xs font-medium text-muted"
+          type="button"
+          data-titre-groupe
+          aria-expanded={ouvert}
+          onClick={onBasculer}
+          className="sticky top-0 flex w-full items-center gap-1.5 border-b border-line bg-canvas px-3 py-1.5 text-left text-xs font-medium text-muted hover:text-ink focus:text-ink focus-visible:-outline-offset-2"
         >
-          {titre}
-        </p>
+          <IconeChevron
+            taille={12}
+            className={`shrink-0 transition-transform ${ouvert ? "rotate-90" : ""}`}
+          />
+          <span className="flex-1">{titre}</span>
+          {nombre !== null && <span className="tabular-nums">{nombre}</span>}
+        </button>
       )}
-      {children}
+      {(ouvert || !titre) && children}
     </div>
   );
 }
@@ -530,11 +709,12 @@ function OptionDonnee({
       role="option"
       aria-selected={choisie}
       onClick={onChoisir}
-      className={`flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left text-sm focus:bg-canvas focus:outline-none ${
+      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm focus:bg-canvas focus-visible:-outline-offset-2 ${
         choisie ? "bg-accent/10 font-medium text-accent-fort" : "text-ink hover:bg-canvas"
       }`}
     >
-      <span className="min-w-0 truncate">{libelle}</span>
+      <span className="w-4 shrink-0">{choisie && <IconeCoche taille={14} />}</span>
+      <span className="min-w-0 flex-1 truncate">{libelle}</span>
       {nom && <span className="shrink-0 font-mono text-xs text-muted">{nom}</span>}
     </button>
   );

@@ -98,6 +98,15 @@ export function IconePoints({ taille = 18, className }: IconeProps) {
   );
 }
 
+/** Coche : l'option retenue d'une liste. */
+export function IconeCoche({ taille = 16, className }: IconeProps) {
+  return (
+    <Trait taille={taille} className={className}>
+      <path d="M20 6 9 17l-5-5" />
+    </Trait>
+  );
+}
+
 /** Croix : retirer un élément d'une liste. */
 export function IconeCroix({ taille = 16, className }: IconeProps) {
   return (

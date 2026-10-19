@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type {
-  InputHTMLAttributes,
+  ComponentPropsWithRef,
   ReactNode,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
@@ -58,7 +58,7 @@ export function Field({
   );
 }
 
-export function Input({ className = "", ...reste }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className = "", ...reste }: ComponentPropsWithRef<"input">) {
   return <input {...reste} className={`${CONTROLE} ${HAUTEUR_CONTROLE} ${className}`} />;
 }
 

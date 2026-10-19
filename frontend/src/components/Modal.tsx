@@ -25,6 +25,9 @@ export function Modal({ titre, description, onFermer, children, actions }: Modal
   const fermer = useEffectEvent(() => onFermer());
 
   useEffect(() => {
+    // Le focus revient, à la fermeture, à ce qui a ouvert la boîte — s'il est encore là : un
+    // élément de menu, lui, a disparu avec son menu.
+    const ouvreur = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     function surTouche(evenement: KeyboardEvent) {
       if (evenement.key === "Escape") fermer();
     }
@@ -36,12 +39,15 @@ export function Modal({ titre, description, onFermer, children, actions }: Modal
     return () => {
       document.removeEventListener("keydown", surTouche);
       document.body.style.overflow = debordementInitial;
+      if (ouvreur?.isConnected) ouvreur.focus();
     };
   }, []);
 
+  // Calée en haut, pas centrée : une boîte dont le contenu grandit ou se replie (liste
+  // dépliée, bandeau d'erreur) garde son en-tête en place au lieu de sauter à chaque fois.
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4 sm:pt-[10vh]"
       onMouseDown={(evenement) => {
         if (evenement.target === evenement.currentTarget) onFermer();
       }}
