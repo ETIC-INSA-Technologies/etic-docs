@@ -396,8 +396,8 @@ async def agreger_intervenant(
     Trois provenances, et c'est ce qui permet ensuite de dire où corriger une donnée
     manquante : l'identité vient des propriétés du **contact HubSpot**
     (`PROPRIETES_CONTACT_GENERATION`), les **phases** et les **JEH** du JSON d'étude écrit par
-    l'analyse du phasage, le **taux de rétribution** de la fenêtre ouverte à la génération de
-    la proposition commerciale (GEN-08).
+    l'analyse du phasage, le **taux de rétribution** de la fenêtre « Rétribution » de la carte
+    (GEN-08).
 
     ⚠️ **Rien de ce qui sort d'ici n'est persisté** (MET-18, NFR-05). La fonction ne prend pas
     de `Session` : elle ne peut pas écrire. Elle ne journalise rien — un `logger.info` qui

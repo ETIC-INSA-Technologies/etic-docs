@@ -52,7 +52,7 @@ interface ProprietesSectionDocumentsEtude {
   onContexte: (contexte: ContexteCarte) => void;
   /** Relit le contexte après un refus pour incohérence (MET-10). */
   onRafraichirContexte: () => void;
-  /** Noms des intervenants lus dans HubSpot : rétribution et aperçu du phasage (HUB-03). */
+  /** Noms des intervenants lus dans HubSpot, pour l'aperçu du phasage (HUB-03). */
   nomsIntervenants: ReadonlyMap<string, string>;
   /** HUB-10 — export PDF d'un document généré (GEN-05). */
   onExporterPdf: (documentId: number) => void;
@@ -84,15 +84,13 @@ export function SectionDocumentsEtude({
    * l'état de l'analyse qu'il détaille (`components/phasage/AccesPhasage.tsx`).
    *
    * HUB-08 y place la création d'un document d'étude : elle ne dépend d'aucun état de la section,
-   * et la fenêtre qu'elle ouvre porte tout le parcours (aperçu, rétribution, confirmation).
+   * et la fenêtre qu'elle ouvre porte tout le parcours (aperçu, confirmation).
    *
    * TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
    * (`signataire_decideur`, INT-06, après synchronisation MET-10).
    */
   const avenant = useContexteAvenant(peutEcrire, {
     hubspotDealId,
-    portalId,
-    nomsIntervenants,
     onContexte,
     onRafraichirContexte,
   });
@@ -130,8 +128,6 @@ export function SectionDocumentsEtude({
         idFenetre="etic-docs-generation-etude"
         titreFenetre="Créer un document d’étude"
         libelleBouton="Créer un document"
-        portalId={portalId}
-        nomsIntervenants={nomsIntervenants}
         onContexte={onContexte}
         onRafraichirContexte={onRafraichirContexte}
       />

@@ -1,22 +1,20 @@
 /**
- * Ce que la génération dit, et ce qu'il reste à en faire côté écran — GEN-04 à GEN-08.
+ * Ce que la génération dit, et ce qu'il reste à en faire côté écran — GEN-04 à GEN-07.
  *
  * Le serveur rédige tout ce qui est rédigeable : le libellé d'une donnée manquante, sa
- * provenance, la phrase qui dit où la corriger, le message d'une régénération, l'avenant
- * qu'elle suggère, l'avertissement d'un taux inhabituel et les seuils qui le définissent.
- * Ce module ne retraduit rien de tout cela. Il fait trois choses, et elles seules :
+ * provenance, la phrase qui dit où la corriger, le message d'une régénération et l'avenant
+ * qu'elle suggère. Ce module ne retraduit rien de tout cela. Il fait deux choses, et elles
+ * seules :
  *
  *   • **regrouper** les données manquantes par provenance, parce que l'endroit où corriger
  *     est ce qui organise le travail — trois propriétés HubSpot se corrigent d'un seul
  *     passage dans le CRM ;
  *   • **relire** les refus qui portent les mêmes informations que l'aperçu, pour les
  *     afficher de la même façon : une génération refusée après un aperçu favorable (les
- *     données ont bougé entre-temps) ne doit pas se lire comme une panne ;
- *   • **borner** la saisie d'un taux de rétribution, avec les seuils SERVIS — les recopier
- *     ici les ferait diverger le jour où ils changent.
+ *     données ont bougé entre-temps) ne doit pas se lire comme une panne.
  */
 import { ApiError } from "../api/client";
-import type { DonneeManquante, FenetreRetribution, TypeAvenant } from "../types/api";
+import type { DonneeManquante, TypeAvenant } from "../types/api";
 import { confirmationRequise, texte } from "./erreurs";
 import { grouperPar, type Groupe } from "./grouper";
 
@@ -111,26 +109,4 @@ export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
     message: champ.msg ?? erreur.message,
     avenant: typeAvenant(erreur.details?.["avenant"]),
   };
-}
-
-/* -- Rétribution (GEN-08) ------------------------------------------------- */
-
-/** Un taux saisi, tel qu'il peut partir : entier de 0 à 100, ou `null` tant qu'il n'est pas
- *  saisi. Une saisie non entière ou hors bornes n'est pas un taux — le serveur la refuse. */
-export function tauxSaisi(valeur: string): number | null {
-  const rogne = valeur.trim();
-  if (rogne === "" || !/^\d{1,3}$/.test(rogne)) return null;
-  const nombre = Number(rogne);
-  return nombre >= 0 && nombre <= 100 ? nombre : null;
-}
-
-/**
- * Vrai si le taux sort de l'intervalle usuel : l'écran **avertit sans bloquer** (GEN-08).
- *
- * Les seuils viennent de la fenêtre servie, jamais d'une constante recopiée : le jour où ils
- * changent, ils changent en un seul endroit — celui du serveur.
- */
-export function tauxInhabituel(taux: number | null, fenetre: FenetreRetribution): boolean {
-  if (taux === null) return false;
-  return taux < fenetre.seuil_usuel_min_pourcent || taux > fenetre.seuil_usuel_max_pourcent;
 }

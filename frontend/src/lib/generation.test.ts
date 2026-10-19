@@ -1,12 +1,11 @@
 /**
- * Ce que la génération dit, relu par l'écran — GEN-04, GEN-06, GEN-08.
+ * Ce que la génération dit, relu par l'écran — GEN-04, GEN-06.
  *
  * Les propriétés vérifiées ici sont celles dont dépend l'affichage d'un refus :
  *   • les données manquantes se lisent aussi bien dans l'aperçu que dans le refus qui suit
  *     un clic, parce qu'elles y sont sous la même forme ;
  *   • un refus de confirmation se reconnaît à son motif MACHINE, pas à son texte, et porte
- *     l'avenant suggéré ;
- *   • un taux inhabituel se juge sur les seuils SERVIS, jamais sur des bornes recopiées.
+ *     l'avenant suggéré.
  */
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
@@ -14,10 +13,8 @@ import {
   donneesManquantesDuRefus,
   grouperDonneesManquantes,
   refusConfirmation,
-  tauxInhabituel,
-  tauxSaisi,
 } from "./generation";
-import type { DonneeManquante, FenetreRetribution } from "../types/api";
+import type { DonneeManquante } from "../types/api";
 
 function manquante(modifications: Partial<DonneeManquante> & { cle: string }): DonneeManquante {
   return {
@@ -29,15 +26,6 @@ function manquante(modifications: Partial<DonneeManquante> & { cle: string }): D
     ...modifications,
   };
 }
-
-const FENETRE: FenetreRetribution = {
-  etude_id: 42,
-  taux: [],
-  pas_pourcent: 1,
-  seuil_usuel_min_pourcent: 50,
-  seuil_usuel_max_pourcent: 60,
-  message_inhabituel: "Taux inhabituel : vérifiez-le avant de confirmer.",
-};
 
 describe("données manquantes groupées par provenance", () => {
   it("groupe par origine, dans l'ordre du serveur, avec le libellé qu'il rédige", () => {
@@ -129,29 +117,5 @@ describe("refus qui attend une confirmation", () => {
 
     expect(refusConfirmation(erreur)).toBeNull();
     expect(refusConfirmation(new ApiError(409, "conflict", "Refus."))).toBeNull();
-  });
-});
-
-describe("saisie d'un taux de rétribution", () => {
-  it("n'accepte qu'un entier de 0 à 100, le pas de la fenêtre étant de 1 %", () => {
-    expect(tauxSaisi("55")).toBe(55);
-    expect(tauxSaisi(" 0 ")).toBe(0);
-    expect(tauxSaisi("100")).toBe(100);
-    expect(tauxSaisi("")).toBeNull();
-    expect(tauxSaisi("55,5")).toBeNull();
-    expect(tauxSaisi("55.5")).toBeNull();
-    expect(tauxSaisi("101")).toBeNull();
-    expect(tauxSaisi("-5")).toBeNull();
-  });
-
-  it("juge « inhabituel » sur les seuils servis, jamais sur des bornes recopiées", () => {
-    expect(tauxInhabituel(45, FENETRE)).toBe(true);
-    expect(tauxInhabituel(65, FENETRE)).toBe(true);
-    expect(tauxInhabituel(50, FENETRE)).toBe(false);
-    expect(tauxInhabituel(60, FENETRE)).toBe(false);
-    // Un contrôle vide n'a rien d'inhabituel : il est à remplir.
-    expect(tauxInhabituel(null, FENETRE)).toBe(false);
-    // Des seuils différents changent le verdict sans qu'une ligne de code bouge ici.
-    expect(tauxInhabituel(45, { ...FENETRE, seuil_usuel_min_pourcent: 40 })).toBe(false);
   });
 });

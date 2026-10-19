@@ -146,8 +146,7 @@ class ContexteIntervenant(BaseModel):
     Trois provenances s'y rejoignent, et c'est ce qui permet de dire **où corriger** une
     donnée manquante (GEN-04) : les champs d'identité viennent des propriétés du contact
     HubSpot, `phases` et `nb_jeh` du JSON d'étude écrit par l'analyse du phasage, et
-    `taux_retribution` de la fenêtre de rétribution ouverte à la génération de la proposition
-    commerciale (GEN-08).
+    `taux_retribution` de la fenêtre « Rétribution » de la carte (GEN-08).
 
     `code_postal` et `numero_securite_sociale` sont des **chaînes**, recopiées telles que
     HubSpot les sert : les propriétés correspondantes du portail sont numériques mais non

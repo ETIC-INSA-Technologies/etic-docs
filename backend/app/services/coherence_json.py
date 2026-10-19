@@ -391,7 +391,7 @@ def personnes_hubspot(
     """Bloc Personnes reconstruit depuis les associations de la transaction (§5.2, §5.4.5).
 
     `retributions` reporte le **taux de rétribution** déjà enregistré de chaque intervenant :
-    il appartient à la génération de la proposition commerciale (GEN-08), pas à HubSpot, et une
+    il appartient à la fenêtre de rétribution (GEN-08), pas à HubSpot, et une
     resynchronisation ne doit pas l'effacer (critère d'acceptation de MET-09). Un intervenant
     que la transaction n'associe plus disparaît avec son taux : il n'est plus de l'étude.
     """
@@ -460,8 +460,8 @@ def _champs_divergents(
     (`date` contre `"2026-09-01"`, `1600` contre `1600.0`).
 
     Le bloc Personnes est comparé sur les seuls **identifiants de contact** : le taux de
-    rétribution qu'il porte vient de la génération (GEN-08), pas de HubSpot, et le compter comme
-    une divergence ouvrirait une incohérence à chaque rétribution confirmée.
+    rétribution qu'il porte vient de la fenêtre « Rétribution » (GEN-08), pas de HubSpot, et le
+    compter comme une divergence ouvrirait une incohérence à chaque rétribution confirmée.
     """
     divergents: dict[str, dict[str, Any]] = {}
     for bloc in ("transaction", "dates"):

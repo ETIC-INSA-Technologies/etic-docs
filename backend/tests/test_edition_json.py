@@ -396,8 +396,8 @@ def test_met17_une_personne_ajoutee_a_la_main_diverge_de_la_transaction(
 def test_met09_un_taux_de_retribution_n_est_pas_une_divergence(
     client, entetes_manage, etude_synchronisee
 ) -> None:
-    """Le taux de rétribution vient de la génération (GEN-08), pas de HubSpot : le compter comme
-    une divergence ouvrirait une incohérence à chaque rétribution confirmée. La
+    """Le taux de rétribution vient de la fenêtre « Rétribution » (GEN-08), pas de HubSpot : le
+    compter comme une divergence ouvrirait une incohérence à chaque rétribution confirmée. La
     resynchronisation le **conserve** (critère d'acceptation de MET-09)."""
     etude = etude_synchronisee
     lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()["payload"]

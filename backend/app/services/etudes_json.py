@@ -670,7 +670,7 @@ async def resynchroniser(
     et `dates` (§5.4.4). Synthèse, phases, livrables et éléments client viennent du
     phasage et sont **préservés tels quels** — les écraser depuis HubSpot ferait perdre un
     devis à chaque synchronisation —, de même que les **taux de rétribution** des intervenants
-    encore associés, qui appartiennent à la génération de la proposition commerciale (GEN-08).
+    encore associés, qui appartiennent à la fenêtre de rétribution (GEN-08).
 
     Une correction d'administrateur portant sur ces blocs (MET-17) est donc reprise ici, et
     l'incohérence `json_divergent` qu'elle avait ouverte est **levée** par le contrôle qui suit
@@ -962,9 +962,9 @@ def payload_avec_retribution(
     réécrire le bloc Personnes à partir d'elle effacerait les clients, que HubSpot alimente.
 
     Un intervenant **omis garde son taux** : la fenêtre ne remet pas à zéro ce qu'elle n'a pas
-    montré. Un intervenant du bloc que `taux` ne cite pas est donc laissé tel quel, et un
+    changé. Un intervenant du bloc que `taux` ne cite pas est donc laissé tel quel, et un
     contact cité qui n'est pas dans le bloc est ignoré ici — l'appelant l'a déjà refusé
-    (`services/generation.py::confirmer_retribution`), et inventer une personne dans le bloc
+    (`services/retribution.py::confirmer`), et inventer une personne dans le bloc
     Personnes serait pire que de ne rien écrire.
     """
     charge = dict(ligne.payload) if ligne is not None else {}

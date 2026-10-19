@@ -1,7 +1,8 @@
 /**
  * Fenêtre de génération d'un document (HUB-08, HUB-09, §15.14) : choix du type, aperçu, données
- * manquantes, rétribution, confirmation, puis « Générer ». Le parcours est décrit dans
- * `ActionGeneration.tsx`.
+ * manquantes, confirmation, puis « Générer ». Le parcours est décrit dans `ActionGeneration.tsx`.
+ * Le taux de rétribution ne se règle pas ici : un taux manquant est une donnée manquante, qui
+ * renvoie à la fenêtre « Rétribution » de « Gestion intervenants » (GEN-08).
  *
  * Un seul composant pour tous les déclencheurs : le bouton « Créer un document » d'une section ou
  * d'un intervenant (`ActionGeneration`), et l'entrée « Faire un avenant » d'un document signé
@@ -28,7 +29,6 @@ import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { AlerteErreur } from '../erreurs.tsx';
 import { ConfirmationRegeneration } from './ConfirmationRegeneration.tsx';
 import { DonneesManquantes } from './DonneesManquantes.tsx';
-import { FenetreRetributionCarte } from './FenetreRetributionCarte.tsx';
 
 interface ProprietesFenetreGeneration {
   generation: EtatGeneration;
@@ -45,10 +45,6 @@ interface ProprietesFenetreGeneration {
    * ouverture, sans liste à parcourir.
    */
   typeImpose?: number;
-  /** Identifiant du portail, pour les liens vers les fiches contact de la rétribution. */
-  portalId: number;
-  /** Noms des intervenants lus dans HubSpot, pour nommer chaque taux de la rétribution. */
-  nomsIntervenants: ReadonlyMap<string, string>;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
   onRafraichirContexte: () => void;
 }
@@ -59,8 +55,6 @@ export function FenetreGeneration({
   titreFenetre,
   typesProposables,
   typeImpose,
-  portalId,
-  nomsIntervenants,
   onRafraichirContexte,
 }: ProprietesFenetreGeneration) {
   // Seul `closeOverlay` referme la fenêtre : le second argument des `onClick`
@@ -81,8 +75,8 @@ export function FenetreGeneration({
     <Modal
       id={idFenetre}
       title={titreFenetre}
-      // `lg` : le choix du type entraîne la simulation, les manques, la rétribution et la
-      // confirmation dans la même fenêtre. En `md`, tout cela défilait.
+      // `lg` : le choix du type entraîne la simulation, les manques et la confirmation dans la
+      // même fenêtre. En `md`, tout cela défilait.
       width="lg"
       // La fenêtre repart vierge à chaque ouverture : un aperçu vieux de dix minutes ne dit
       // plus ce que la génération ferait maintenant. Un type imposé est simulé aussitôt.
@@ -134,13 +128,16 @@ export function FenetreGeneration({
 
           {apercu ? (
             <Flex direction="column" gap="small">
+              {/* Le type n'est redit que si la liste déroulante ne le montre pas : avenant
+                  imposé, ou avenant choisi par « Créer plutôt un … », absent de la liste. Le nom
+                  du fichier, lui, n'est dit nulle part ailleurs. */}
               <Flex direction="column" gap="flush">
-                <Text format={{ fontWeight: 'demibold' }}>
-                  {apercu.type_libelle} ({apercu.type_code})
-                </Text>
-                <Text variant="microcopy">
-                  {apercu.famille_libelle} · fichier {apercu.nom_fichier}
-                </Text>
+                {typeImpose === undefined && typeDansLaListe ? null : (
+                  <Text format={{ fontWeight: 'demibold' }}>
+                    {apercu.type_libelle} ({apercu.type_code})
+                  </Text>
+                )}
+                <Text variant="microcopy">Fichier : {apercu.nom_fichier}</Text>
               </Flex>
 
               {/* Codes machine côté serveur : l'écran ne les affiche pas, le journal les a. */}
@@ -180,25 +177,6 @@ export function FenetreGeneration({
                   onAccepter={generation.accepterRegeneration}
                   occupe={occupe}
                 />
-              ) : null}
-
-              {apercu.retribution ? (
-                <FenetreRetributionCarte
-                  fenetre={apercu.retribution}
-                  lignes={generation.lignesRetribution}
-                  tauxNonEnregistres={generation.tauxNonEnregistres}
-                  actionEnCours={actionEnCours}
-                  portalId={portalId}
-                  nomsIntervenants={nomsIntervenants}
-                  onReglerTaux={generation.reglerTaux}
-                  onEnregistrer={generation.enregistrerTaux}
-                />
-              ) : null}
-
-              {manquantes.length === 0 ? (
-                <Text variant="microcopy">
-                  Toutes les données attendues sont disponibles.
-                </Text>
               ) : null}
             </Flex>
           ) : null}

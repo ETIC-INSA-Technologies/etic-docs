@@ -77,6 +77,9 @@ CHAMPS_SERVIS_NON_LUS = frozenset(
         # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.origine`,
         # `document.id`.
         ("ApercuGeneration", "famille"),
+        # Libellé de la famille (« Commercial ») : la fenêtre de génération ne l'affiche plus,
+        # il chargeait l'en-tête sans rien apprendre de plus que le type choisi.
+        ("ApercuGeneration", "famille_libelle"),
         ("DonneeManquante", "origine"),
         ("DocumentConcerne", "id"),
         # Avenants (`schemas/document.py::AvenantsOut`, commun à l'admin) : la carte n'importe

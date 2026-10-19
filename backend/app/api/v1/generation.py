@@ -1,4 +1,8 @@
-"""Génération des documents depuis l'admin — GEN-03 à GEN-08, ADM-06 (cahier §5.5).
+"""Génération des documents depuis l'admin — GEN-03 à GEN-07, ADM-06 (cahier §5.5).
+
+La rétribution des intervenants (GEN-08) ne se règle que depuis la carte (`api/v1/carte.py`,
+`/carte/retribution`), comme les frais : l'admin l'affiche, et l'édition libre du JSON
+(MET-17) reste sa voie d'écriture.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
 `services/generation.py`. Les actions de la carte, elles, sont dans `api/v1/carte.py` : leur
@@ -32,10 +36,8 @@ from app.core.db import SessionDb
 from app.schemas.document import DocumentGestionOut
 from app.schemas.generation import (
     ApercuGenerationOut,
-    FenetreRetributionOut,
     GenerationConfirmeeIn,
     GenerationIn,
-    RetributionIn,
 )
 from app.services import documents, generation
 
@@ -46,13 +48,13 @@ router = APIRouter(prefix="/generation", tags=["generation"])
 async def simuler_generation(
     db: SessionDb, principal: Gestion, request: Request, donnees: GenerationIn
 ) -> ApercuGenerationOut:
-    """Ce que la génération produirait : données manquantes, régénération, rétribution.
+    """Ce que la génération produirait : données manquantes et régénération.
 
     À appeler **avant** de générer : les refus de la génération sont ceux de cette route, à
     ceci près qu'elle les **rend** au lieu de les lever. Une donnée manquante arrive avec sa
-    provenance et la phrase qui dit où la corriger (GEN-04) ; un document de même type déjà
-    présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06) ; un type de la
-    famille commerciale arrive avec la fenêtre de rétribution pré-remplie (GEN-08).
+    provenance et la phrase qui dit où la corriger (GEN-04) — un taux de rétribution manquant
+    renvoie à la fenêtre « Rétribution » de la carte (GEN-08) ; un document de même type déjà
+    présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06).
 
     Aucun fichier n'est créé, aucun document référencé. La **resynchronisation a lieu**
     (MET-10) : l'aperçu annonce ce que la génération ferait maintenant, pas ce qu'elle aurait
@@ -116,33 +118,3 @@ async def generer_document(
         request=request,
     )
     return await run_in_threadpool(documents.document_gestion_out, document)
-
-
-@router.post("/retribution", summary="Confirme les taux de rétribution des intervenants (GEN-08)")
-async def confirmer_retribution(
-    db: SessionDb, principal: Gestion, request: Request, donnees: RetributionIn
-) -> FenetreRetributionOut:
-    """Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
-
-    `confirmation: true` est exigé, comme pour l'édition du JSON (MET-17) : sans lui, **rien
-    n'est enregistré** et la réponse est un `422 validation_error` sur le champ `confirmation`
-    (`details.errors[0].type = "confirmation_requise"`), émis avant toute lecture de HubSpot et
-    toute écriture. Ce qu'annonce la confirmation vient de la fenêtre servie par
-    `POST /generation/simulation`.
-
-    Un taux **inférieur à 50 % ou supérieur à 60 % est accepté** : il est inhabituel, pas
-    invalide (GEN-08). La réponse le signale (`taux[].inhabituel`), l'écran avertit, et la
-    confirmation est journalisée avec les taux retenus.
-
-    Refus : `502` / `409 etude_incoherente` (MET-10) ; `422` sur `taux` si un contact n'est pas
-    intervenant de l'étude.
-    """
-    modele = await generation.confirmer_retribution(
-        db,
-        etude_id=donnees.etude_id,
-        taux=[(ligne.hubspot_contact_id, ligne.taux_pourcent) for ligne in donnees.taux],
-        confirmation=donnees.confirmation,
-        principal=principal,
-        request=request,
-    )
-    return await run_in_threadpool(generation.fenetre_retribution_out, donnees.etude_id, modele)

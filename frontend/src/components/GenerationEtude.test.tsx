@@ -1,13 +1,12 @@
 /**
- * Génération des documents depuis la fiche d'une étude — ADM-06, GEN-03 à GEN-08.
+ * Génération des documents depuis la fiche d'une étude — ADM-06, GEN-03 à GEN-07.
  *
  * Propriétés que cet écran doit tenir :
  *   • ce qui manque se lit AVANT le clic qui génère, avec la provenance et la phrase
  *     d'action rédigées par le serveur — et la génération reste hors de portée ;
  *   • les deux issues d'une régénération ne se ressemblent pas : un brouillon est remplacé
  *     sans rien demander, un document signé exige une confirmation qui suggère l'avenant ;
- *   • la fenêtre de rétribution est pré-remplie, se règle en pourcentages entiers, avertit
- *     d'un taux hors des seuils SERVIS sans bloquer, et n'envoie que ce qu'elle a montré ;
+ *   • le taux de rétribution ne s'y règle pas : il manque comme une autre donnée (GEN-08) ;
  *   • l'export PDF se demande sur un document généré, et son lien s'affiche à côté de lui ;
  *   • un type choisi puis changé jette l'aperçu : on ne génère jamais autre chose que ce
  *     qui a été vérifié.
@@ -19,7 +18,6 @@ import { MEMBRE_MANAGE, rendrePage, reponseErreur, reponseJson, simulerApi } fro
 import type {
   ApercuGeneration,
   Document,
-  FenetreRetribution,
   IntervenantEtude,
   TypeDocument,
 } from "../types/api";
@@ -96,7 +94,6 @@ function apercu(modifications: Partial<ApercuGeneration> = {}): ApercuGeneration
     generation_possible: true,
     donnees_manquantes: [],
     regeneration: null,
-    retribution: null,
     sources_indisponibles: [],
     ...modifications,
   };
@@ -125,34 +122,19 @@ function documentGenere(modifications: Partial<Document> = {}): Document {
   };
 }
 
-const FENETRE: FenetreRetribution = {
-  etude_id: 42,
-  taux: [
-    { hubspot_contact_id: "101", taux_pourcent: null, nb_jeh: 4, inhabituel: false },
-    { hubspot_contact_id: "102", taux_pourcent: 45, nb_jeh: null, inhabituel: true },
-  ],
-  pas_pourcent: 1,
-  seuil_usuel_min_pourcent: 50,
-  seuil_usuel_max_pourcent: 60,
-  message_inhabituel:
-    "Un taux inférieur à 50 % ou supérieur à 60 % est inhabituel : vérifiez-le avant de confirmer.",
-};
-
 type Route = [string, (url: string, init?: RequestInit) => Response];
 
-/** Routes de l'écran. `/generation/simulation` et `/generation/retribution` sont déclarées
- *  AVANT `/generation` : la première correspondance d'URL gagne. */
+/** Routes de l'écran. `/generation/simulation` est déclarée AVANT `/generation` : la première
+ *  correspondance d'URL gagne. */
 function routes({
   types = [TYPE_CE, TYPE_AVENANT, TYPE_PC, TYPE_RM, TYPE_SANS_TEMPLATE],
   simulation = () => reponseJson(apercu()),
   generation = () => reponseJson(documentGenere(), 201),
-  retribution,
   pdf,
 }: {
   types?: TypeDocument[];
   simulation?: (url: string, init?: RequestInit) => Response;
   generation?: (url: string, init?: RequestInit) => Response;
-  retribution?: (url: string, init?: RequestInit) => Response;
   pdf?: (url: string, init?: RequestInit) => Response;
 } = {}): Route[] {
   return [
@@ -169,7 +151,6 @@ function routes({
         }),
     ],
     ["/generation/simulation", simulation],
-    ["/generation/retribution", retribution ?? (() => reponseJson(FENETRE))],
     ["/api/v1/generation", generation],
     ["/pdf", pdf ?? (() => reponseJson(documentGenere()))],
   ];
@@ -322,7 +303,7 @@ describe("données manquantes (GEN-04)", () => {
                 libelle: "Taux de rétribution",
                 origine: "retribution",
                 origine_libelle: "Rétribution des intervenants",
-                message: "Générez d'abord la proposition commerciale.",
+                message: "Réglez-le dans la carte HubSpot.",
               },
             ],
           }),
@@ -332,7 +313,7 @@ describe("données manquantes (GEN-04)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
 
     expect(await screen.findByText("Taux de rétribution")).toBeDefined();
-    expect(screen.getByText("Générez d'abord la proposition commerciale.")).toBeDefined();
+    expect(screen.getByText("Réglez-le dans la carte HubSpot.")).toBeDefined();
     expect(
       screen.getByText("Les données ont changé depuis la vérification. Aucun fichier n'a été créé."),
     ).toBeDefined();
@@ -662,143 +643,6 @@ describe("documents de l'étude et avenants (§5.3)", () => {
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toMatchObject({ type_document_id: 20, document_parent_id: 7 });
-  });
-});
-
-describe("fenêtre de rétribution (GEN-08)", () => {
-  function routesRetribution(recolte?: Record<string, unknown>[]): Route[] {
-    return routes({
-      simulation: () =>
-        reponseJson(
-          apercu({
-            type_document_id: TYPE_PC.id,
-            type_code: TYPE_PC.code,
-            type_libelle: TYPE_PC.libelle,
-            famille: TYPE_PC.famille,
-            famille_libelle: TYPE_PC.famille_libelle,
-            retribution: FENETRE,
-          }),
-        ),
-      retribution: (_url, init) => {
-        recolte?.push(corpsEnvoye(init));
-        return reponseJson({
-          ...FENETRE,
-          taux: [
-            { hubspot_contact_id: "101", taux_pourcent: 55, nb_jeh: 4, inhabituel: false },
-            { hubspot_contact_id: "102", taux_pourcent: 45, nb_jeh: null, inhabituel: true },
-          ],
-        });
-      },
-    });
-  }
-
-  it("un contrôle par intervenant, pré-rempli, avec ses JEH", async () => {
-    rendre(routesRetribution());
-    await verifier(String(TYPE_PC.id));
-
-    const camille = (await screen.findByLabelText("Camille Martin", {}, { timeout: 2000 })) as HTMLInputElement;
-    const paul = screen.getByLabelText("Paul Durand") as HTMLInputElement;
-    // Pré-remplie avec les taux déjà enregistrés, et vide là où aucun ne l'est.
-    expect(camille.value).toBe("");
-    expect(paul.value).toBe("45");
-    expect(screen.getByText("4 JEH sur l'étude")).toBeDefined();
-    expect(screen.getByText(/aucune phase ne cite cette personne/i)).toBeDefined();
-  });
-
-  it("avertit d'un taux hors des seuils servis sans bloquer la confirmation", async () => {
-    const recolte: Record<string, unknown>[] = [];
-    rendre(routesRetribution(recolte));
-    await verifier(String(TYPE_PC.id));
-
-    // 45 % est déjà hors seuils : l'avertissement du serveur s'affiche tel quel.
-    expect(await screen.findByText(FENETRE.message_inhabituel)).toBeDefined();
-
-    fireEvent.change(await screen.findByLabelText("Camille Martin"), {
-      target: { value: "30" },
-    });
-    const bouton = screen.getByRole("button", {
-      name: "Enregistrer les taux",
-    }) as HTMLButtonElement;
-    // Inhabituel n'est pas invalide : la confirmation reste possible.
-    expect(bouton.disabled).toBe(false);
-    expect(screen.getAllByText(FENETRE.message_inhabituel)).toHaveLength(2);
-
-    fireEvent.click(bouton);
-    await waitFor(() => expect(recolte).toHaveLength(1));
-    expect(recolte[0]).toEqual({
-      etude_id: 42,
-      taux: [
-        { hubspot_contact_id: "101", taux_pourcent: 30 },
-        { hubspot_contact_id: "102", taux_pourcent: 45 },
-      ],
-      confirmation: true,
-    });
-  });
-
-  it("n'envoie pas un contrôle laissé vide : l'intervenant garde son taux enregistré", async () => {
-    const recolte: Record<string, unknown>[] = [];
-    rendre(routesRetribution(recolte));
-    await verifier(String(TYPE_PC.id));
-
-    // Camille reste vide, Paul passe de 45 à 55.
-    fireEvent.change(await screen.findByLabelText("Paul Durand"), { target: { value: "55" } });
-    await screen.findByLabelText("Camille Martin");
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les taux" }));
-
-    await waitFor(() => expect(recolte).toHaveLength(1));
-    expect(recolte[0]?.["taux"]).toEqual([{ hubspot_contact_id: "102", taux_pourcent: 55 }]);
-  });
-
-  it("relance la vérification après confirmation : ce qui manquait est recalculé", async () => {
-    const simulation = rendre(routesRetribution());
-    await verifier(String(TYPE_PC.id));
-
-    fireEvent.change(await screen.findByLabelText("Camille Martin"), { target: { value: "55" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les taux" }));
-
-    await waitFor(() =>
-      expect(
-        simulation.appels.filter((appel) => appel.url.includes("/generation/simulation")),
-      ).toHaveLength(2),
-    );
-  });
-
-  it("garde la fenêtre affichée pendant la revérification et dit que les taux sont enregistrés", async () => {
-    const simulation = rendre(routesRetribution());
-    await verifier(String(TYPE_PC.id));
-
-    fireEvent.change(await screen.findByLabelText("Camille Martin"), { target: { value: "55" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les taux" }));
-
-    // La revérification a eu lieu sans démonter la fenêtre : son message reste lisible.
-    await waitFor(() =>
-      expect(simulation.appels.filter((a) => a.url.includes("/generation/simulation"))).toHaveLength(
-        2,
-      ),
-    );
-    expect(await screen.findByText("Taux enregistrés.")).toBeDefined();
-  });
-
-  it("refuse un taux saisi hors de 0 à 100 au lieu de l'ignorer", async () => {
-    const recolte: Record<string, unknown>[] = [];
-    rendre(routesRetribution(recolte));
-    await verifier(String(TYPE_PC.id));
-
-    fireEvent.change(await screen.findByLabelText("Camille Martin"), { target: { value: "150" } });
-    fireEvent.change(screen.getByLabelText("Paul Durand"), { target: { value: "55" } });
-
-    expect(screen.getByText("Saisissez un nombre entier de 0 à 100.")).toBeDefined();
-    const bouton = screen.getByRole("button", { name: "Enregistrer les taux" }) as HTMLButtonElement;
-    expect(bouton.disabled).toBe(true);
-    expect(recolte).toHaveLength(0);
-  });
-
-  it("n'est pas servie pour un type d'une autre famille", async () => {
-    rendre();
-    await verifier(String(TYPE_CE.id));
-
-    await screen.findByRole("button", { name: "Générer le document" });
-    expect(screen.queryByText("Rétribution des intervenants")).toBeNull();
   });
 });
 

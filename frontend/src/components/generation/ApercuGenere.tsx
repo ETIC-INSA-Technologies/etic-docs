@@ -3,7 +3,6 @@ import { grouperDonneesManquantes, type RefusConfirmation } from "../../lib/gene
 import type {
   ApercuGeneration,
   DonneeManquante,
-  FenetreRetribution,
   Regeneration,
   TypeAvenant,
 } from "../../types/api";
@@ -12,7 +11,6 @@ import { Button } from "../Button";
 import { Card, CardBody, CardHeader, Donnee } from "../Card";
 import { ErrorState } from "../ErrorState";
 import { LienExterne } from "../LienExterne";
-import { FenetreTaux } from "./FenetreTaux";
 
 /**
  * L'aperçu : ce que la génération produirait, et rien de plus qu'elle ne produirait.
@@ -22,24 +20,20 @@ import { FenetreTaux } from "./FenetreTaux";
  * chose — ce n'est pas une panne, c'est l'aperçu qui a vieilli.
  */
 export function ApercuGenere({
-  etudeId,
   apercu,
   onFaireAvenant,
   enCours,
   onGenerer,
   onRevalider,
-  onRetribution,
   refusManquantes,
   refusConfirmation: refus,
   erreurGeneration,
 }: {
-  etudeId: string;
   apercu: ApercuGeneration;
   onFaireAvenant: (demande: AvenantDemande) => void;
   enCours: boolean;
   onGenerer: (confirmation: boolean) => void;
   onRevalider: () => void;
-  onRetribution: (fenetre: FenetreRetribution) => void;
   refusManquantes: DonneeManquante[];
   refusConfirmation: RefusConfirmation | null;
   erreurGeneration: unknown;
@@ -92,14 +86,6 @@ export function ApercuGenere({
             message={refus?.message ?? apercu.regeneration.message}
             avenant={refus?.avenant ?? apercu.regeneration.avenant}
             onFaireAvenant={onFaireAvenant}
-          />
-        )}
-
-        {apercu.retribution && (
-          <FenetreTaux
-            etudeId={etudeId}
-            fenetre={apercu.retribution}
-            onConfirme={onRetribution}
           />
         )}
 

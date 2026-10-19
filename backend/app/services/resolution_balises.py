@@ -264,9 +264,13 @@ _MESSAGE_PAR_ORIGINE: Final[dict[str, str]] = {
         "Cette donnée vient du phasage technique : déposez-le, ou appliquez une analyse "
         "qui la renseigne."
     ),
+    # Le taux se règle dans une seule fenêtre, celle de la carte (GEN-08) : la phrase est lue
+    # aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et l'édition du JSON
+    # d'étude (MET-17) que l'admin garde.
     ORIGINE_DONNEE_RETRIBUTION: (
-        "Le taux de rétribution n'est pas fixé : générez la proposition commerciale pour "
-        "le confirmer."
+        "Le taux de rétribution n'est pas fixé : réglez-le avec le bouton « Rétribution » de la "
+        "section « Gestion intervenants » de la carte HubSpot (ou dans le JSON d'étude depuis "
+        "l'admin), puis relancez la génération."
     ),
     ORIGINE_DONNEE_ANNUAIRE: (
         "Ce poste n'est pas pourvu dans l'annuaire ETIC : complétez-le, puis relancez la "

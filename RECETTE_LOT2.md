@@ -23,7 +23,7 @@ ou 2, et pas toujours avec un message qui désigne la bonne cause.
 | 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | La suite de tests tourne sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
 | 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**. La CE porte son nombre de JEH et son montant (total signé sans frais, ou montant, frais de gestion et éco-participation), **aucun contact « Intervenant.e »** au départ, et deux contacts intervenants prêts à être associés | Portail HubSpot 8632125 | L'étape 2 attend l'écart « aucun intervenant » ; l'étape 3 associe les deux contacts, ce qui exige la saisie de la répartition. Sans nombre de JEH ni montant, le prix du JEH ne se déduit pas : écart « Prix du JEH » |
 | 0.6 | Préparer un **PDF de phasage technique** rédigé sur le modèle de l'association : phases planifiées en semaines (`Start_week`, `Last_week`), JEH par phase, livrables — **sans** noms d'intervenants ni prix du JEH, comme un vrai phasage | — | C'est ce que l'analyse doit savoir lire depuis l'amendement du 2026-10-05 : ce qu'un phasage n'écrit pas est repris de la transaction |
-| 0.7 | Créer les **types de documents** (PC, CE, RM et AV au moins) ; sur la page de la CE, onglet Avenants, indiquer qu'elle **reçoit des avenants** et choisir AV (ou, depuis AV, choisir la CE) — sans ce lien, l'étape 8 ne suggère aucun avenant. Puis les **balises** de leurs templates : Admin → Balises pour les définir, puis, sur la page de chaque type, onglet Balises, « Comparer au template » et ajouter celles qui manquent. Parmi elles, une balise de la CE sur une **propriété du portail HubSpot** hors catalogue — de préférence une **liste de choix** de la transaction ou de l'entreprise, renseignée sur la transaction de test, et **pas** `type_de_contrat` ni une propriété que la resynchronisation lit (l'étape 6 la vide) —, choisie dans la liste que l'écran propose | Admin → Types de documents, Admin → Balises | Aucune balise n'est créée d'office (cahier §15.15) : sans elles, la génération des étapes 5 et 6 est refusée, chaque clé du template étant une balise que le type n'emploie pas. Si la liste des propriétés d'**entreprise** ne s'affiche pas alors que celles de la transaction s'affichent, c'est le point 14 de `INTEGRATIONS.md` §7 |
+| 0.7 | Créer les **types de documents** (PC, CE, RM et AV au moins) ; sur la page de la CE, onglet Avenants, indiquer qu'elle **reçoit des avenants** et choisir AV (ou, depuis AV, choisir la CE) — sans ce lien, l'étape 8 ne suggère aucun avenant. Puis les **balises** de leurs templates : Admin → Balises pour les définir, puis, sur la page de chaque type, onglet Balises, « Comparer au template » et ajouter celles qui manquent. Parmi elles, une balise de la CE sur une **propriété du portail HubSpot** hors catalogue — de préférence une **liste de choix** de la transaction ou de l'entreprise, renseignée sur la transaction de test, et **pas** `type_de_contrat` ni une propriété que la resynchronisation lit (l'étape 6 la vide) —, choisie dans la liste que l'écran propose. Le RM compte une balise de source `intervenant.taux_retribution` : c'est elle qui fait attendre au RM le taux fixé à l'étape 5 | Admin → Types de documents, Admin → Balises | Aucune balise n'est créée d'office (cahier §15.15) : sans elles, la génération des étapes 5 et 6 est refusée, chaque clé du template étant une balise que le type n'emploie pas. Si la liste des propriétés d'**entreprise** ne s'affiche pas alors que celles de la transaction s'affichent, c'est le point 14 de `INTEGRATIONS.md` §7 |
 
 Aucun scope OAuth supplémentaire, aucune nouvelle variable d'environnement : `GOOGLE_*`,
 `HUBSPOT_*` et le reste sont ceux du Lot 1.
@@ -102,7 +102,7 @@ et, si elle apporte la date de signature, les dates calculées des phases. L'aud
 
 **Constaté** —
 
-### 5. Frais de l'étude, puis fenêtre de rétribution — HUB-11, MET-19, GEN-08
+### 5. Frais de l'étude, rétribution des intervenants, proposition commerciale — HUB-11, HUB-12, MET-19, GEN-08
 
 **Faire** — Dans « Documents d'étude », ouvrir « Frais » : 15 % de frais de gestion, 200 €
 d'éco-participation, enregistrer. « Rafraîchir la synchro », puis rouvrir « Frais ».
@@ -111,12 +111,20 @@ d'éco-participation, enregistrer. « Rafraîchir la synchro », puis rouvrir «
 enregistrement et resynchronisation, les deux montants en euros sont inchangés, et le JSON
 d'étude (admin) les porte dans `transaction` et `frais_saisis`. L'audit porte `frais.fixation`.
 
-**Faire** — Générer la proposition commerciale. Dans la fenêtre de rétribution, descendre à 45 %,
-lire l'avertissement, remonter à 55 % et confirmer.
+**Faire** — Avant tout taux, générer le RM d'un intervenant depuis sa ligne : la génération doit
+être refusée. Puis, dans « Gestion intervenants », ouvrir « Rétribution » : descendre un taux à
+45 %, lire l'avertissement, le remonter à 55 %, fixer 55 % pour chaque intervenant, enregistrer.
+Rouvrir la fenêtre.
 
-**Attendu** — Le pas est de **1 %**. Hors de la fourchette **50–60 %**, un avertissement s'affiche
-sans bloquer. À 55 %, aucun avertissement. L'audit porte `retribution.confirmation` puis
-`document.generation`.
+**Attendu** — Le RM sans taux est refusé, la donnée manquante renvoyant à la fenêtre
+« Rétribution ». La fenêtre liste les deux intervenants. Le pas est de **1 %**. Hors de la
+fourchette **50–60 %**, un avertissement s'affiche sans bloquer. À la réouverture, les taux sont
+pré-remplis. L'audit porte `retribution.confirmation`.
+
+**Faire** — Générer la proposition commerciale.
+
+**Attendu** — Aucun taux n'est demandé : la PC affiche le prix, pas la part de chaque JEH qui
+revient à l'intervenant (GEN-08, amendé le 2026-10-19). L'audit porte `document.generation`.
 
 **Constaté** —
 

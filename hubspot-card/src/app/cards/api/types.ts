@@ -278,8 +278,8 @@ export interface DocumentsCarte {
 }
 
 // --------------------------------------------------------------------------------------------
-// Generation des documents (HUB-08 a HUB-10, §5.5) — la simulation, la generation, la fenetre de
-// retribution et l'export PDF.
+// Generation des documents (HUB-08 a HUB-10, §5.5) — la simulation, la generation et l'export
+// PDF ; puis la fenetre « Retribution » (GEN-08), qui regle le taux que le RM imprime.
 // --------------------------------------------------------------------------------------------
 
 /**
@@ -388,8 +388,9 @@ export interface TauxRetribution {
 }
 
 /**
- * La fenetre de retribution, pre-remplie (`FenetreRetributionOut`, GEN-08) : un controle par
- * intervenant, ouvert par la generation d'une proposition commerciale.
+ * La fenetre « Retribution », pre-remplie (`FenetreRetributionOut`, GEN-08) : un controle par
+ * intervenant de l'etude, servie a l'ouverture (`/retribution/lecture`) et en reponse a la
+ * confirmation (`/retribution`).
  *
  * **Les seuils et le message viennent du serveur** : la carte n'en ecrit aucun en dur, et le jour
  * ou ils changent, ils changent en un seul endroit.
@@ -429,9 +430,9 @@ export interface FraisEtude {
 }
 
 /**
- * Ce que la generation produirait, **sans rien creer** (`ApercuGenerationOut`, GEN-04, GEN-06,
- * GEN-08). C'est le seul aller-retour d'avant-clic : la carte y lit ce qui manque, ce qui serait
- * remplace et, pour une proposition commerciale, la fenetre de retribution a ouvrir.
+ * Ce que la generation produirait, **sans rien creer** (`ApercuGenerationOut`, GEN-04, GEN-06).
+ * C'est le seul aller-retour d'avant-clic : la carte y lit ce qui manque et ce qui serait
+ * remplace. Un taux de retribution manquant y est une donnee manquante (GEN-08).
  */
 export interface ApercuGeneration {
   etude_id: number;
@@ -450,8 +451,6 @@ export interface ApercuGeneration {
   donnees_manquantes: DonneeManquante[];
   /** `null` si l'etude n'a pas encore de document de ce type (et de cet intervenant). */
   regeneration: Regeneration | null;
-  /** Servie pour les seuls types de la famille commerciale (GEN-08) ; `null` ailleurs. */
-  retribution: FenetreRetribution | null;
   /**
    * Sources externes qui n'ont pas repondu, hors HubSpot — son indisponibilite refuse l'action
    * (MET-10). **Codes machine** : ils vont au `logger`, jamais a l'ecran.

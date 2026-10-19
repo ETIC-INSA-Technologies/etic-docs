@@ -1,18 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
-import {
-  confirmerRetribution,
-  exporterPdf,
-  genererDocument,
-  simulerGeneration,
-} from "../api/generation";
+import { exporterPdf, genererDocument, simulerGeneration } from "../api/generation";
 import type {
   ApercuGeneration,
   Document,
-  FenetreRetribution,
   GenerationEcriture,
   GenerationSimulation,
-  RetributionEcriture,
 } from "../types/api";
 import { invaliderDocuments } from "./useDocuments";
 import { invaliderApresSynchro } from "./useEtudes";
@@ -68,21 +61,6 @@ export function useGenererDocument(etudeId: string) {
     mutationFn: (corps) =>
       genererDocument({ etude_id: Number(etudeId), ...corps } satisfies GenerationEcriture),
     onSettled: () => invalider(true),
-  });
-}
-
-/**
- * GEN-08 — confirmation des taux de rétribution.
- *
- * Elle écrit dans le JSON d'étude (c'est l'une des trois seules voies d'écriture hors de
- * l'éditeur, MET-17) : le payload affiché par l'onglet voisin est donc à relire.
- */
-export function useConfirmerRetribution(etudeId: string) {
-  const invalider = useInvalidationEtude(etudeId);
-  return useMutation<FenetreRetribution, ApiError, RetributionEcriture["taux"]>({
-    mutationFn: (taux) =>
-      confirmerRetribution({ etude_id: Number(etudeId), taux, confirmation: true }),
-    onSettled: () => invalider(false),
   });
 }
 

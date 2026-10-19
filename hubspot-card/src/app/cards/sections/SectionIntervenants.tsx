@@ -17,10 +17,15 @@
  *
  * **HUB-09** ajoute, sur la ligne de chaque intervenant, la création d'un document pré-rempli (RM)
  * pour cette personne, et **HUB-10** l'export PDF de chaque document généré. L'ARM, avenant du RM
- * (§15.14), se range sous ce RM et ne se crée que depuis lui, une fois signé. Ce sont des
- * écritures (§7.1) : un utilisateur `eticdocs.read` voit la même section **sans aucune action** —
- * les intervenants, leurs JEH, leurs documents et le lien d'un PDF déjà produit. Une incohérence
- * ouverte retire les actions de la même façon (§5.1.1).
+ * (§15.14), se range sous ce RM et ne se crée que depuis lui, une fois signé.
+ *
+ * **GEN-08** place dans l'emplacement d'actions de la section la fenêtre « Rétribution » : le taux
+ * de chaque intervenant, réglé comme les frais le sont dans « Documents d'étude ». Le RM l'imprime
+ * mais ne le règle pas — sans taux, sa génération renvoie ici.
+ *
+ * Ce sont des écritures (§7.1) : un utilisateur `eticdocs.read` voit la même section **sans
+ * aucune action** — les intervenants, leurs JEH, leurs documents et le lien d'un PDF déjà produit.
+ * Une incohérence ouverte retire les actions de la même façon (§5.1.1).
  */
 
 import {
@@ -48,6 +53,7 @@ import {
   useContexteAvenant,
   type ContexteAvenant,
 } from '../components/generation/ActionAvenant.tsx';
+import { ActionRetribution } from '../components/retribution/ActionRetribution.tsx';
 import { lienFicheContact } from '../config.ts';
 import { nomIntervenant, varianteStatut } from '../format.ts';
 
@@ -57,7 +63,8 @@ interface ProprietesSectionIntervenants {
   portalId: number;
   /**
    * AUTH-06 et §5.1.1 — le compte détient `eticdocs.write` et aucune incohérence n'est ouverte :
-   * la création d'un document intervenant (HUB-09) et l'export PDF (HUB-10) sont alors proposés.
+   * la rétribution (GEN-08), la création d'un document intervenant (HUB-09) et l'export PDF
+   * (HUB-10) sont alors proposés.
    */
   peutEcrire: boolean;
   /** Transaction affichée : la génération ne connaît que HubSpot (HUB-09). */
@@ -68,7 +75,7 @@ interface ProprietesSectionIntervenants {
   onContexte: (contexte: ContexteCarte) => void;
   /** Relit le contexte après un refus pour incohérence (MET-10). */
   onRafraichirContexte: () => void;
-  /** Noms des intervenants, pour la fenêtre de rétribution d'une génération. */
+  /** Noms des intervenants, pour nommer chaque taux de la fenêtre « Rétribution » (GEN-08). */
   nomsIntervenants: ReadonlyMap<string, string>;
   /** HUB-10 — export PDF d'un document intervenant généré (GEN-05). */
   onExporterPdf: (documentId: number) => void;
@@ -129,7 +136,7 @@ export function SectionIntervenants({
   /*
    * HUB-09 — un document intervenant se génère **pour un intervenant** : l'action vit sur la
    * ligne de l'intervenant, c'est là que le choix se fait, sans le redemander. L'emplacement
-   * d'actions de la section (§7.1) reste libre pour le Lot 3.
+   * d'actions de la section (§7.1) porte, lui, ce qui vaut pour tous : la rétribution (GEN-08).
    */
   const typesProposables = typesGenerables.filter(
     (type) => type.famille === FAMILLE_INTERVENANT,
@@ -139,8 +146,6 @@ export function SectionIntervenants({
   // §15.14 — un ARM ne se crée que depuis le RM signé qu'il complète, sur la ligne de ce RM.
   const avenant = useContexteAvenant(peutEcrire, {
     hubspotDealId,
-    portalId,
-    nomsIntervenants,
     onContexte,
     onRafraichirContexte,
   });
@@ -159,9 +164,17 @@ export function SectionIntervenants({
   return (
     <SectionCarte
       titre="Gestion intervenants"
-      /* Emplacement d'actions de la section (§7.1), libre : HUB-09 vit sur la ligne de
-         l'intervenant concerné (voir ci-dessus), le Lot 3 pourra s'insérer ici. */
-      actions={undefined}
+      /* Sans intervenant, il n'y a aucun taux à fixer : pas de bouton. */
+      actions={
+        peutEcrire && intervenants.length > 0 ? (
+          <ActionRetribution
+            hubspotDealId={hubspotDealId}
+            portalId={portalId}
+            nomsIntervenants={nomsIntervenants}
+            onRafraichirContexte={onRafraichirContexte}
+          />
+        ) : undefined
+      }
     >
       {intervenants.length === 0 ? (
         <EtatVideSection
@@ -208,8 +221,6 @@ export function SectionIntervenants({
                       idFenetre={`etic-docs-generation-intervenant-${intervenant.hubspot_contact_id}`}
                       titreFenetre={`Créer un document pour ${nom}`}
                       libelleBouton="Créer un document"
-                      portalId={portalId}
-                      nomsIntervenants={nomsIntervenants}
                       onContexte={onContexte}
                       onRafraichirContexte={onRafraichirContexte}
                     />

@@ -2,8 +2,9 @@
 
 **Avant toute action ETIC Docs qui lit ou écrit le JSON d'étude** — génération d'un document
 (GEN-03), dépôt, revérification, complément ou application d'une analyse de phasage (§5.6),
-confirmation de la rétribution (GEN-08), import d'un document —, le JSON est resynchronisé avec
-HubSpot. Si HubSpot est indisponible, ou si l'étude est incohérente avec sa transaction
+lecture ou confirmation de la rétribution (GEN-08), lecture ou fixation des frais, import d'un
+document —, le JSON est resynchronisé avec HubSpot. Si HubSpot est indisponible, ou si l'étude
+est incohérente avec sa transaction
 (§5.1.1), **l'action est refusée** : rien n'est écrit, et l'erreur dit quoi corriger — sauf
 l'exception du phasage, plus bas.
 
@@ -68,7 +69,7 @@ RAISON_ETUDE_INCOHERENTE: Final[str] = "etude_incoherente"
 #: été. La liste n'est pas une liste contrôlée en base — c'est un vocabulaire de journalisation.
 ACTION_GENERATION: Final[str] = "generation_document"
 ACTION_PHASAGE: Final[str] = "analyse_phasage"
-ACTION_RETRIBUTION: Final[str] = "confirmation_retribution"
+ACTION_RETRIBUTION: Final[str] = "retribution"
 ACTION_IMPORT: Final[str] = "import_document"
 ACTION_FRAIS: Final[str] = "frais_etude"
 

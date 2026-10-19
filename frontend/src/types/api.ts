@@ -107,24 +107,19 @@ export type TypeAvenant = S["TypeAvenantOut"];
 
 /* -- Génération des documents (§5.5) -------------------------------------- */
 
-/** Ce que la génération produirait, SANS rien créer : données manquantes, régénération
- *  qui attend, fenêtre de rétribution. L'écran de vérité avant de générer (GEN-04). */
+/** Ce que la génération produirait, SANS rien créer : données manquantes et régénération
+ *  qui attend. L'écran de vérité avant de générer (GEN-04). */
 export type ApercuGeneration = S["ApercuGenerationOut"];
 /** Une donnée qu'une balise attendait : son libellé, sa provenance et la phrase qui dit
  *  OÙ la corriger, toutes rédigées par le serveur (GEN-04). */
 export type DonneeManquante = S["DonneeManquanteOut"];
 /** Ce que la génération ferait d'un document de même type déjà présent (GEN-06). */
 export type Regeneration = S["RegenerationOut"];
-/** Fenêtre de rétribution pré-remplie, SEUILS SERVIS : l'écran ne les recopie pas (GEN-08). */
-export type FenetreRetribution = S["FenetreRetributionOut"];
-/** Le taux d'un intervenant dans cette fenêtre : `null` tant qu'aucun n'a été confirmé. */
-export type TauxRetribution = S["TauxRetributionOut"];
 /** Corps de la simulation : l'étude, le type et, pour un document intervenant, la personne. */
 export type GenerationSimulation = S["GenerationIn"];
 /** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération
  *  d'un document envoyé ou signé (GEN-06). */
 export type GenerationEcriture = S["GenerationConfirmeeIn"];
-export type RetributionEcriture = S["RetributionIn"];
 
 /* -- Analyse du phasage technique ----------------------------------------- */
 

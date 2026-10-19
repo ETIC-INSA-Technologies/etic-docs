@@ -26,10 +26,6 @@ import { FenetreGeneration } from './FenetreGeneration.tsx';
  */
 export interface ContexteAvenant {
   hubspotDealId: string;
-  /** Identifiant du portail, pour les liens vers les fiches contact de la rétribution. */
-  portalId: number;
-  /** Noms des intervenants lus dans HubSpot, pour nommer chaque taux de la rétribution. */
-  nomsIntervenants: ReadonlyMap<string, string>;
   /** Applique le contexte rendu par la génération : l'avenant apparaît sous son document. */
   onContexte: (contexte: ContexteCarte) => void;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
@@ -42,33 +38,14 @@ export interface ContexteAvenant {
  */
 export function useContexteAvenant(
   peutEcrire: boolean,
-  {
-    hubspotDealId,
-    portalId,
-    nomsIntervenants,
-    onContexte,
-    onRafraichirContexte,
-  }: ContexteAvenant,
+  { hubspotDealId, onContexte, onRafraichirContexte }: ContexteAvenant,
 ): ContexteAvenant | undefined {
   return useMemo(
     () =>
       peutEcrire
-        ? {
-            hubspotDealId,
-            portalId,
-            nomsIntervenants,
-            onContexte,
-            onRafraichirContexte,
-          }
+        ? { hubspotDealId, onContexte, onRafraichirContexte }
         : undefined,
-    [
-      peutEcrire,
-      hubspotDealId,
-      portalId,
-      nomsIntervenants,
-      onContexte,
-      onRafraichirContexte,
-    ],
+    [peutEcrire, hubspotDealId, onContexte, onRafraichirContexte],
   );
 }
 
@@ -101,8 +78,6 @@ export function ActionAvenant({ document, contexte }: ProprietesActionAvenant) {
                 titreFenetre={`${type.libelle} — ${document.nom_fichier}`}
                 typesProposables={[]}
                 typeImpose={type.id}
-                portalId={contexte.portalId}
-                nomsIntervenants={contexte.nomsIntervenants}
                 onRafraichirContexte={contexte.onRafraichirContexte}
               />
             }

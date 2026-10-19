@@ -6,24 +6,25 @@
  * Le parcours, de bout en bout, dans une barre latérale de quelques centaines de pixels :
  *
  * 1. un bouton dans l'emplacement d'actions de la section (§7.1) ouvre une **fenêtre** (`Modal` du
- *    SDK, `FenetreGeneration.tsx`) : la liste des types, les données manquantes, la rétribution et
- *    la confirmation ne tiennent pas dans la colonne sans repousser les documents hors de l'écran ;
- * 2. le choix du type **simule** aussitôt (GEN-04, GEN-06, GEN-08) : la fenêtre dit ce que la
+ *    SDK, `FenetreGeneration.tsx`) : la liste des types, les données manquantes et la
+ *    confirmation ne tiennent pas dans la colonne sans repousser les documents hors de l'écran ;
+ * 2. le choix du type **simule** aussitôt (GEN-04, GEN-06) : la fenêtre dit ce que la
  *    génération ferait avant qu'on la lance. Un utilisateur ne découvre jamais un refus après
  *    avoir cliqué sur « Générer » ;
  * 3. ce qui manque s'affiche avec l'endroit où le corriger, et « Revérifier » recontrôle après
- *    correction dans HubSpot, sans rien générer ;
- * 4. pour une proposition commerciale, la fenêtre de rétribution fixe les taux (GEN-08) ;
- * 5. si un document de ce type existe déjà, la fenêtre annonce l'issue et, s'il est envoyé ou
+ *    une correction dans HubSpot, sans rien générer. Un taux de rétribution manquant se règle
+ *    dans la fenêtre « Rétribution » de « Gestion intervenants » (GEN-08) : la fenêtre de
+ *    génération se rouvre ensuite, vierge, et resimule ;
+ * 4. si un document de ce type existe déjà, la fenêtre annonce l'issue et, s'il est envoyé ou
  *    signé, **suggère l'avenant avant** de proposer de passer outre (GEN-06) ;
- * 6. « Générer » crée le document (GEN-03) et referme la fenêtre : la réponse est le contexte
+ * 5. « Générer » crée le document (GEN-03) et referme la fenêtre : la réponse est le contexte
  *    complet de la carte, appliqué tel quel — la nouvelle entrée apparaît dans sa section, ou sous
  *    son intervenant, au statut brouillon.
  *
  * Un avenant (§15.14) suit le même parcours, mais part de son document d'origine
  * (`ActionAvenant.tsx`) : les types d'avenant ne figurent pas dans les types générables.
  *
- * **Ce que voit un `eticdocs.read`** : rien de tout cela. Les quatre routes de génération sont des
+ * **Ce que voit un `eticdocs.read`** : rien de tout cela. Les trois routes de génération sont des
  * écritures (§7.1) et répondent `403` à un lecteur ; le bouton n'est donc pas rendu. Une
  * incohérence ouverte le retire aussi, la consultation restant entière (§5.1.1).
  */
@@ -50,10 +51,6 @@ interface ProprietesActionGeneration {
   idFenetre: string;
   titreFenetre: string;
   libelleBouton: string;
-  /** Identifiant du portail, pour les liens vers les fiches contact de la rétribution. */
-  portalId: number;
-  /** Noms des intervenants lus dans HubSpot, pour nommer chaque taux de la rétribution. */
-  nomsIntervenants: ReadonlyMap<string, string>;
   onContexte: (contexte: ContexteCarte) => void;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
   onRafraichirContexte: () => void;
@@ -66,8 +63,6 @@ export function ActionGeneration({
   idFenetre,
   titreFenetre,
   libelleBouton,
-  portalId,
-  nomsIntervenants,
   onContexte,
   onRafraichirContexte,
 }: ProprietesActionGeneration) {
@@ -93,8 +88,6 @@ export function ActionGeneration({
           idFenetre={idFenetre}
           titreFenetre={titreFenetre}
           typesProposables={typesProposables}
-          portalId={portalId}
-          nomsIntervenants={nomsIntervenants}
           onRafraichirContexte={onRafraichirContexte}
         />
       }

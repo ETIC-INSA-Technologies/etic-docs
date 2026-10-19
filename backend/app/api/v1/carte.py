@@ -69,12 +69,11 @@ from app.schemas.generation import (
     ApercuGenerationCarteIn,
     ApercuGenerationOut,
     ExportPdfCarteIn,
-    FenetreRetributionOut,
     GenerationCarteIn,
-    RetributionCarteIn,
     TypeGenerableOut,
 )
 from app.schemas.phasage import LienDepotOut
+from app.schemas.retribution import FenetreRetributionOut, RetributionCarteIn
 from app.services import (
     alignement_hubspot,
     analyse_phasage,
@@ -88,6 +87,7 @@ from app.services import (
     generation,
     incoherences,
     noms_intervenants,
+    retribution,
 )
 
 router = APIRouter(prefix="/carte", tags=["carte"])
@@ -682,10 +682,10 @@ async def generation_simulation(
 ) -> ApercuGenerationOut:
     """Ce que la génération produirait, **sans rien créer** : le seul aller-retour d'avant-clic.
 
-    La carte y lit les trois choses que HUB-08 lui demande d'afficher avant de générer : les
-    **données manquantes** avec l'endroit où corriger chacune (GEN-04), la **confirmation** due
-    si un document de ce type est déjà envoyé ou signé (GEN-06), et la **fenêtre de rétribution**
-    pré-remplie pour une proposition commerciale (GEN-08).
+    La carte y lit les deux choses que HUB-08 lui demande d'afficher avant de générer : les
+    **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de rétribution
+    manquant renvoie à la fenêtre « Rétribution » (GEN-08) —, et la **confirmation** due si un
+    document de ce type est déjà envoyé ou signé (GEN-06).
 
     `eticdocs.write` requis, et `CarteAction` comme toute écriture : l'aperçu **resynchronise**
     (MET-10) pour annoncer ce que la génération ferait maintenant. Un `read` reçoit `403` et ne
@@ -754,8 +754,24 @@ async def generation_document(
     return sortie
 
 
-@router.post("/generation/retribution", summary="Confirme les taux de rétribution (HUB-08, GEN-08)")
-async def generation_retribution(
+@router.post("/retribution/lecture", summary="Taux de rétribution des intervenants (GEN-08)")
+async def retribution_lecture(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TransactionHubSpotIn
+) -> FenetreRetributionOut:
+    """La fenêtre « Rétribution » à son ouverture : un taux par intervenant de l'étude.
+
+    Précédée d'une resynchronisation (MET-10), comme la lecture des frais : les intervenants
+    listés sont ceux que la transaction associe à l'instant. Refus : `502` / `409` de MET-10.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    modele = await retribution.lire(db, etude_id=etude.id, principal=principal, request=request)
+    # Construction pure, sans session ni réseau : pas de détour par le pool de threads.
+    return retribution.fenetre_out(etude.id, modele)
+
+
+@router.post("/retribution", summary="Confirme les taux de rétribution (GEN-08)")
+async def retribution_confirmation(
     db: SessionDb, principal: CarteAction, request: Request, donnees: RetributionCarteIn
 ) -> FenetreRetributionOut:
     """Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
@@ -767,7 +783,7 @@ async def generation_retribution(
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
-    modele = await generation.confirmer_retribution(
+    modele = await retribution.confirmer(
         db,
         etude_id=etude.id,
         taux=[(ligne.hubspot_contact_id, ligne.taux_pourcent) for ligne in donnees.taux],
@@ -775,7 +791,7 @@ async def generation_retribution(
         principal=principal,
         request=request,
     )
-    return await run_in_threadpool(generation.fenetre_retribution_out, etude.id, modele)
+    return retribution.fenetre_out(etude.id, modele)
 
 
 @router.post("/frais/lecture", summary="Frais de gestion et éco-participation de l'étude")

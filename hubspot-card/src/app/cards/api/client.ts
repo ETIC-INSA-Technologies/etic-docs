@@ -109,7 +109,7 @@ const TIMEOUT_MS = 15_000;
  * `hubspot.fetch` interrompu ne dit pas au backend d'annuler : le document existerait sans que
  * l'utilisateur le sache. 90 s laissent la marge de NFR-10 sous le plafond de 120 s du SDK.
  *
- * Les quatre routes concernees (simulation comprise, qui resynchronise aussi) le prennent.
+ * Les trois routes concernees (simulation comprise, qui resynchronise aussi) le prennent.
  */
 const TIMEOUT_GENERATION_MS = 90_000;
 
@@ -419,9 +419,9 @@ export function abandonnerPhasage(
 /**
  * Generation des documents (HUB-08 a HUB-10, §5.5).
  *
- * Les quatre routes sont des **ecritures** : `eticdocs.write` (AUTH-06), anti-rejeu (NFR-09) et
+ * Les trois routes sont des **ecritures** : `eticdocs.write` (AUTH-06), anti-rejeu (NFR-09) et
  * resynchronisation prealable (MET-10). La simulation aussi : elle resynchronise pour annoncer ce
- * que la generation ferait **maintenant**. Un `eticdocs.read` recoit 403 sur les quatre, et la
+ * que la generation ferait **maintenant**. Un `eticdocs.read` recoit 403 sur les trois, et la
  * carte ne lui propose donc aucune de ces actions.
  *
  * Elles prennent le timeout long (`TIMEOUT_GENERATION_MS`) : NFR-10 accorde 60 s a une
@@ -429,7 +429,7 @@ export function abandonnerPhasage(
  */
 
 /**
- * Aperçu d'une generation, **sans rien creer** (GEN-04, GEN-06, GEN-08) : le seul aller-retour
+ * Aperçu d'une generation, **sans rien creer** (GEN-04, GEN-06) : le seul aller-retour
  * d'avant-clic. Rien ne doit etre genere avant d'etre passe par ici — c'est la simulation qui dit
  * si la generation est possible, ce qui manque, et si un document existant serait remplace.
  *
@@ -484,10 +484,29 @@ export function genererDocument(
   });
 }
 
+/**
+ * Retribution des intervenants (GEN-08) : la fenetre « Retribution » de « Gestion intervenants »,
+ * sur le modele des frais — lecture a l'ouverture, ecriture a la confirmation, chacune precedee
+ * d'une resynchronisation (MET-10). Aucune copie Google : le timeout par defaut suffit.
+ */
+
 /** Un taux tel que la fenetre de retribution le regle (GEN-08) : un entier, par pas de 1 %. */
 export interface TauxAConfirmer {
   hubspotContactId: string;
   tauxPourcent: number;
+}
+
+/**
+ * Fenetre « Retribution » a son ouverture (GEN-08) : un taux par intervenant de l'etude, apres
+ * resynchronisation — la liste est celle que la transaction associe a l'instant.
+ */
+export function lireRetribution(
+  hubspotDealId: string,
+): Promise<FenetreRetribution> {
+  return appeler<FenetreRetribution>('/retribution/lecture', {
+    methode: 'POST',
+    corps: { hubspot_deal_id: hubspotDealId },
+  });
 }
 
 /**
@@ -496,7 +515,7 @@ export interface TauxAConfirmer {
  *
  * `confirmation: true` est toujours envoye : cette fonction n'est appelee que par le bouton qui
  * enregistre les taux, et le serveur refuse (422) une confirmation absente. Un intervenant omis
- * garde le taux deja enregistre : la fenetre ne remet pas a zero ce qu'elle n'a pas montre.
+ * garde le taux deja enregistre : la fenetre ne remet pas a zero ce qu'elle n'a pas change.
  */
 export function confirmerRetribution(
   hubspotDealId: string,
@@ -506,9 +525,8 @@ export function confirmerRetribution(
     hubspot_contact_id: ligne.hubspotContactId,
     taux_pourcent: ligne.tauxPourcent,
   }));
-  return appeler<FenetreRetribution>('/generation/retribution', {
+  return appeler<FenetreRetribution>('/retribution', {
     methode: 'POST',
-    timeout: TIMEOUT_GENERATION_MS,
     corps: {
       hubspot_deal_id: hubspotDealId,
       taux: lignes,

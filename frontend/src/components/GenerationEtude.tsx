@@ -8,12 +8,7 @@ import { donneesManquantesDuRefus, refusConfirmation } from "../lib/generation";
 import { libelleContact, nomsIndisponibles } from "../lib/intervenants";
 import { libelleRole } from "../lib/libelles";
 import { estTypeIntervenant, typesGenerables } from "../lib/typesDocument";
-import type {
-  ApercuGeneration,
-  Document,
-  FenetreRetribution,
-  IntervenantEtude,
-} from "../types/api";
+import type { ApercuGeneration, Document, IntervenantEtude } from "../types/api";
 import { Button } from "./Button";
 import { Card, CardBody, CardHeader } from "./Card";
 import { ChampTypeDocument } from "./ChampTypeDocument";
@@ -26,18 +21,20 @@ import { DocumentProduit } from "./generation/DocumentProduit";
 
 /**
  * ADM-06 — génération des documents d'étude et intervenants depuis la fiche d'une étude :
- * un `eticdocs.manage` y dispose des mêmes actions que la carte HubSpot.
+ * un `eticdocs.manage` y dispose des mêmes actions de génération que la carte HubSpot. Les
+ * frais et les taux de rétribution, eux, se fixent depuis la carte ; ici, ils se corrigent
+ * dans le JSON d'étude (MET-17).
  *
  * Trois partis pris tiennent cet écran :
  *
- *   • **la vérification précède la génération, et elle n'écrit rien.** Ce qui manque, ce qui
- *     serait remplacé et les taux de rétribution se lisent AVANT le clic qui génère, dans
+ *   • **la vérification précède la génération, et elle n'écrit rien.** Ce qui manque et ce
+ *     qui serait remplacé se lisent AVANT le clic qui génère, dans
  *     l'aperçu que le serveur rend sans créer de fichier — pas dans un message d'erreur
  *     après coup. Elle est déclenchée explicitement : elle resynchronise l'étude depuis
  *     HubSpot, ce qu'un choix de type dans une liste ne doit pas faire à chaque frappe ;
  *   • **rien n'est reformulé.** Chaque donnée manquante arrive avec sa provenance et la
- *     phrase qui dit où la corriger ; la régénération arrive avec l'avenant qu'elle suggère ;
- *     les seuils d'un taux inhabituel sont servis. L'écran affiche, il ne décide pas ;
+ *     phrase qui dit où la corriger ; la régénération arrive avec l'avenant qu'elle suggère.
+ *     L'écran affiche, il ne décide pas ;
  *   • **un changement de choix jette l'aperçu.** Un aperçu porte sur un type et un
  *     intervenant précis : le garder à l'écran après un changement de type ferait générer
  *     autre chose que ce qui a été vérifié.
@@ -70,7 +67,7 @@ export function GenerationEtude({
   const generation = useGenererDocument(etudeId);
   const [documentGenere, setDocumentGenere] = useState<Document | null>(null);
   // Le dernier aperçu reçu, gardé à l'écran pendant une revérification : sans lui, la carte
-  // (et la fenêtre de rétribution qu'elle porte) disparaîtrait le temps de l'appel.
+  // disparaîtrait le temps de l'appel.
   const [apercu, setApercu] = useState<ApercuGeneration | null>(null);
 
   /** Un aperçu ne vaut que pour le couple qu'il a examiné : changer l'un ou l'autre le jette,
@@ -129,13 +126,6 @@ export function GenerationEtude({
     generation.reset();
     setDocumentGenere(null);
     simuler(cible);
-  }
-
-  /** Les taux viennent d'être enregistrés : la fenêtre affiche la réponse sans attendre, et la
-   *  revérification recalcule ce qui manquait. */
-  function apresRetribution(fenetre: FenetreRetribution) {
-    setApercu((courant) => courant && { ...courant, retribution: fenetre });
-    verifier();
   }
 
   function generer(confirmation: boolean) {
@@ -217,13 +207,11 @@ export function GenerationEtude({
 
       {apercu && (
         <ApercuGenere
-          etudeId={etudeId}
           apercu={apercu}
           onFaireAvenant={faireAvenant}
           enCours={generation.isPending}
           onGenerer={generer}
           onRevalider={verifier}
-          onRetribution={apresRetribution}
           refusManquantes={manquantesDuRefus}
           refusConfirmation={refus}
           erreurGeneration={

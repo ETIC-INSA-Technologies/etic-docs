@@ -479,31 +479,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/carte/generation/retribution": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Confirme les taux de rétribution (HUB-08, GEN-08)
-         * @description Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
-         *
-         *     `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
-         *     `422` sur le champ `confirmation`. Un taux inférieur à 50 % ou supérieur à 60 % est
-         *     **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
-         *     (`taux[].inhabituel`), la carte avertit, et la confirmation est journalisée.
-         */
-        post: operations["generation_retribution_api_v1_carte_generation_retribution_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/carte/generation/simulation": {
         parameters: {
             query?: never;
@@ -517,10 +492,10 @@ export interface paths {
          * Aperçu d'une génération (HUB-08, GEN-04, GEN-06)
          * @description Ce que la génération produirait, **sans rien créer** : le seul aller-retour d'avant-clic.
          *
-         *     La carte y lit les trois choses que HUB-08 lui demande d'afficher avant de générer : les
-         *     **données manquantes** avec l'endroit où corriger chacune (GEN-04), la **confirmation** due
-         *     si un document de ce type est déjà envoyé ou signé (GEN-06), et la **fenêtre de rétribution**
-         *     pré-remplie pour une proposition commerciale (GEN-08).
+         *     La carte y lit les deux choses que HUB-08 lui demande d'afficher avant de générer : les
+         *     **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de rétribution
+         *     manquant renvoie à la fenêtre « Rétribution » (GEN-08) —, et la **confirmation** due si un
+         *     document de ce type est déjà envoyé ou signé (GEN-06).
          *
          *     `eticdocs.write` requis, et `CarteAction` comme toute écriture : l'aperçu **resynchronise**
          *     (MET-10) pour annoncer ce que la génération ferait maintenant. Un `read` reçoit `403` et ne
@@ -718,6 +693,54 @@ export interface paths {
          *     `eticdocs.write` requis, comme toute écriture de la carte (AUTH-06).
          */
         post: operations["resynchroniser_api_v1_carte_resynchroniser_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/retribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirme les taux de rétribution (GEN-08)
+         * @description Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
+         *
+         *     `confirmation: true` est exigé : sans lui, **rien n'est enregistré** et la réponse est un
+         *     `422` sur le champ `confirmation`. Un taux inférieur à 50 % ou supérieur à 60 % est
+         *     **accepté** — il est inhabituel, pas invalide (GEN-08) : la réponse le signale
+         *     (`taux[].inhabituel`), la carte avertit, et la confirmation est journalisée.
+         */
+        post: operations["retribution_confirmation_api_v1_carte_retribution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/retribution/lecture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Taux de rétribution des intervenants (GEN-08)
+         * @description La fenêtre « Rétribution » à son ouverture : un taux par intervenant de l'étude.
+         *
+         *     Précédée d'une resynchronisation (MET-10), comme la lecture des frais : les intervenants
+         *     listés sont ceux que la transaction associe à l'instant. Refus : `502` / `409` de MET-10.
+         */
+        post: operations["retribution_lecture_api_v1_carte_retribution_lecture_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1093,39 +1116,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/generation/retribution": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Confirme les taux de rétribution des intervenants (GEN-08)
-         * @description Écrit dans le JSON d'étude le taux de chaque intervenant, et rend la fenêtre à jour.
-         *
-         *     `confirmation: true` est exigé, comme pour l'édition du JSON (MET-17) : sans lui, **rien
-         *     n'est enregistré** et la réponse est un `422 validation_error` sur le champ `confirmation`
-         *     (`details.errors[0].type = "confirmation_requise"`), émis avant toute lecture de HubSpot et
-         *     toute écriture. Ce qu'annonce la confirmation vient de la fenêtre servie par
-         *     `POST /generation/simulation`.
-         *
-         *     Un taux **inférieur à 50 % ou supérieur à 60 % est accepté** : il est inhabituel, pas
-         *     invalide (GEN-08). La réponse le signale (`taux[].inhabituel`), l'écran avertit, et la
-         *     confirmation est journalisée avec les taux retenus.
-         *
-         *     Refus : `502` / `409 etude_incoherente` (MET-10) ; `422` sur `taux` si un contact n'est pas
-         *     intervenant de l'étude.
-         */
-        post: operations["confirmer_retribution_api_v1_generation_retribution_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/generation/simulation": {
         parameters: {
             query?: never;
@@ -1137,13 +1127,13 @@ export interface paths {
         put?: never;
         /**
          * Aperçu d'une génération, sans rien créer (GEN-04, GEN-06)
-         * @description Ce que la génération produirait : données manquantes, régénération, rétribution.
+         * @description Ce que la génération produirait : données manquantes et régénération.
          *
          *     À appeler **avant** de générer : les refus de la génération sont ceux de cette route, à
          *     ceci près qu'elle les **rend** au lieu de les lever. Une donnée manquante arrive avec sa
-         *     provenance et la phrase qui dit où la corriger (GEN-04) ; un document de même type déjà
-         *     présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06) ; un type de la
-         *     famille commerciale arrive avec la fenêtre de rétribution pré-remplie (GEN-08).
+         *     provenance et la phrase qui dit où la corriger (GEN-04) — un taux de rétribution manquant
+         *     renvoie à la fenêtre « Rétribution » de la carte (GEN-08) ; un document de même type déjà
+         *     présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06).
          *
          *     Aucun fichier n'est créé, aucun document référencé. La **resynchronisation a lieu**
          *     (MET-10) : l'aperçu annonce ce que la génération ferait maintenant, pas ce qu'elle aurait
@@ -1813,11 +1803,12 @@ export interface components {
         };
         /**
          * ApercuGenerationOut
-         * @description Ce que la génération produirait, **sans rien créer** (GEN-04, GEN-06, GEN-08).
+         * @description Ce que la génération produirait, **sans rien créer** (GEN-04, GEN-06).
          *
          *     C'est l'aperçu de HUB-08 et d'ADM-06, et le seul aller-retour dont l'écran a besoin avant
-         *     de générer : il y lit ce qui manque, ce qui sera remplacé et, pour une proposition
-         *     commerciale, la fenêtre de rétribution à ouvrir.
+         *     de générer : il y lit ce qui manque et ce qui sera remplacé. Un taux de rétribution manquant
+         *     y est une donnée manquante comme une autre : il se règle dans la fenêtre « Rétribution » de
+         *     la carte (`schemas/retribution.py`, GEN-08), pas ici.
          *
          *     Comme la simulation d'une édition du JSON (MET-17), l'aperçu **resynchronise** d'abord
          *     (MET-10) : ce qu'il annonce est ce que la génération ferait à l'instant, pas ce qu'elle
@@ -1842,7 +1833,6 @@ export interface components {
             /** Nom Fichier */
             nom_fichier: string;
             regeneration: components["schemas"]["RegenerationOut"] | null;
-            retribution: components["schemas"]["FenetreRetributionOut"] | null;
             /** Sources Indisponibles */
             sources_indisponibles: string[];
             /** Type Code */
@@ -2917,11 +2907,10 @@ export interface components {
         };
         /**
          * FenetreRetributionOut
-         * @description La fenêtre de rétribution, pré-remplie (GEN-08).
+         * @description La fenêtre de rétribution, pré-remplie (GEN-08) : un contrôle par intervenant de l'étude.
          *
-         *     Ouverte par la génération d'une proposition commerciale : un contrôle par intervenant,
-         *     pré-rempli avec les taux déjà enregistrés. Les seuils sont servis plutôt que recopiés dans
-         *     l'écran — le jour où ils changent, ils changent en un seul endroit.
+         *     Servie à l'ouverture de la fenêtre et en réponse à la confirmation. Les seuils sont servis
+         *     plutôt que recopiés dans l'écran — le jour où ils changent, ils changent en un seul endroit.
          */
         FenetreRetributionOut: {
             /** Etude Id */
@@ -3193,9 +3182,9 @@ export interface components {
          * @description Intervenant de l'étude et son **taux de rétribution** (§5.4.1, §5.4.5).
          *
          *     Le taux est le pourcentage du prix du JEH facturé au client qui revient à l'intervenant,
-         *     exprimé en fraction (0.55 = 55 %). Il est **fixé à la génération de la proposition
-         *     commerciale** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui en dépend
-         *     est alors refusé (GEN-04) plutôt que rempli d'une valeur inventée.
+         *     exprimé en fraction (0.55 = 55 %). Il est **fixé dans la fenêtre « Rétribution » de la
+         *     carte** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui l'imprime est alors
+         *     refusé (GEN-04) plutôt que rempli d'une valeur inventée.
          *
          *     Seule donnée personnelle admise à côté de l'identifiant de contact (MET-18) : c'est une
          *     donnée contractuelle d'ETIC Docs, pas une copie de fiche CRM.
@@ -3832,7 +3821,7 @@ export interface components {
         };
         /**
          * RetributionCarteIn
-         * @description Confirmation des taux depuis la carte (HUB-08).
+         * @description Confirmation des taux depuis la carte (GEN-08).
          */
         RetributionCarteIn: {
             /**
@@ -3842,21 +3831,6 @@ export interface components {
             confirmation: boolean;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
-            /** Taux */
-            taux: components["schemas"]["TauxRetributionIn"][];
-        };
-        /**
-         * RetributionIn
-         * @description Confirmation des taux de rétribution depuis l'admin (GEN-08).
-         */
-        RetributionIn: {
-            /**
-             * Confirmation
-             * @default false
-             */
-            confirmation: boolean;
-            /** Etude Id */
-            etude_id: number;
             /** Taux */
             taux: components["schemas"]["TauxRetributionIn"][];
         };
@@ -6038,93 +6012,6 @@ export interface operations {
             };
         };
     };
-    generation_retribution_api_v1_carte_generation_retribution_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetributionCarteIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FenetreRetributionOut"];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     generation_simulation_api_v1_carte_generation_simulation_post: {
         parameters: {
             query?: never;
@@ -6840,6 +6727,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CarteContexteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    retribution_confirmation_api_v1_carte_retribution_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetributionCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FenetreRetributionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    retribution_lecture_api_v1_carte_retribution_lecture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionHubSpotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FenetreRetributionOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -8438,93 +8499,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentGestionOut"];
-                };
-            };
-            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable (`not_found`). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation echouee (`validation_error`, `details.errors`). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne (`internal_error`). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    confirmer_retribution_api_v1_generation_retribution_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetributionIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FenetreRetributionOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

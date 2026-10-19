@@ -384,9 +384,9 @@ class Intervenant(Personne):
     """Intervenant de l'étude et son **taux de rétribution** (§5.4.1, §5.4.5).
 
     Le taux est le pourcentage du prix du JEH facturé au client qui revient à l'intervenant,
-    exprimé en fraction (0.55 = 55 %). Il est **fixé à la génération de la proposition
-    commerciale** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui en dépend
-    est alors refusé (GEN-04) plutôt que rempli d'une valeur inventée.
+    exprimé en fraction (0.55 = 55 %). Il est **fixé dans la fenêtre « Rétribution » de la
+    carte** (GEN-08) : `None` tant qu'il ne l'a pas été, et un document qui l'imprime est alors
+    refusé (GEN-04) plutôt que rempli d'une valeur inventée.
 
     Seule donnée personnelle admise à côté de l'identifiant de contact (MET-18) : c'est une
     donnée contractuelle d'ETIC Docs, pas une copie de fiche CRM.

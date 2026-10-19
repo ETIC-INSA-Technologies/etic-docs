@@ -43,7 +43,7 @@ export const clesEtudes = {
  * levées ou consignées, même par une action refusée.
  *
  * À appeler en `onSettled` de toute action qui resynchronise : resynchronisation, actions
- * de phasage (sauf l'abandon), génération, rétribution, import. `jsonAJour` : l'appelant
+ * de phasage (sauf l'abandon), génération, import. `jsonAJour` : l'appelant
  * vient de poser dans le cache le JSON que le serveur a rendu, inutile de le relire.
  */
 export function invaliderApresSynchro(

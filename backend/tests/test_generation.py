@@ -41,12 +41,11 @@ from tests.faux_drive import MIME_PRESENTATION, erreur_http, requete_en_panne
 
 RACINE = "/api/v1/generation"
 SIMULATION = f"{RACINE}/simulation"
-RETRIBUTION = f"{RACINE}/retribution"
 DOCUMENTS = "/api/v1/documents"
 
 CHEMIN_CARTE_GENERATION = "/api/v1/carte/generation"
 CHEMIN_CARTE_SIMULATION = "/api/v1/carte/generation/simulation"
-CHEMIN_CARTE_RETRIBUTION = "/api/v1/carte/generation/retribution"
+CHEMIN_CARTE_RETRIBUTION = "/api/v1/carte/retribution"
 CHEMIN_CARTE_PDF = "/api/v1/carte/documents/pdf"
 
 #: Racine de l'arborescence Drive dans la suite : le Drive partagé lui-même, faute de
@@ -141,7 +140,8 @@ def type_ce(db: Session, make_type_document, drive_simule):
 
 @pytest.fixture
 def type_pc(db: Session, make_type_document, drive_simule):
-    """Une proposition commerciale (famille commerciale) : elle ouvre la fenêtre de rétribution."""
+    """Une proposition commerciale (famille commerciale) : document client, sans taux de
+    rétribution."""
     type_document = make_type_document(
         code="PC",
         libelle="Proposition commerciale",
@@ -224,16 +224,25 @@ def _simuler(client, entetes, etude, type_document, **champs):
     return client.post(SIMULATION, headers=entetes, json=corps)
 
 
-def _fixer_retribution(client, entetes, etude, taux_pourcent: int, contact: str = INTERVENANT):
-    return client.post(
-        RETRIBUTION,
-        headers=entetes,
-        json={
-            "etude_id": etude.id,
-            "taux": [{"hubspot_contact_id": contact, "taux_pourcent": taux_pourcent}],
-            "confirmation": True,
-        },
-    )
+@pytest.fixture
+def fixer_retribution(requete_carte, liaison_carte, entetes_write, etude):
+    """Fixe un taux par la fenêtre « Rétribution » de la carte — sa seule voie (GEN-08) —, pour
+    qu'un RM qui l'imprime puisse se générer : `fixer_retribution(55)`."""
+
+    def _fixer(taux_pourcent: int, contact: str = INTERVENANT):
+        reponse = requete_carte(
+            CHEMIN_CARTE_RETRIBUTION,
+            corps={
+                "hubspot_deal_id": etude.hubspot_deal_id,
+                "taux": [{"hubspot_contact_id": contact, "taux_pourcent": taux_pourcent}],
+                "confirmation": True,
+            },
+            entetes_droits=entetes_write,
+        )
+        assert reponse.status_code == 200, reponse.text
+        return reponse
+
+    return _fixer
 
 
 def _a_la_corbeille(drive_simule, file_id: str) -> bool:
@@ -596,10 +605,10 @@ def test_met10_la_generation_ne_lit_la_transaction_qu_une_fois(
 
 
 def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
-    client, entetes_manage, etude, type_rm, drive_simule, docs_slides_simule
+    client, entetes_manage, etude, type_rm, drive_simule, docs_slides_simule, fixer_retribution
 ):
     """INT-03 : `…/0421 - CE/Intervenants/Jeanne Martin`, et le RM porte son identité (GEN-07)."""
-    _fixer_retribution(client, entetes_manage, etude, 55)
+    fixer_retribution(55)
 
     reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
@@ -702,15 +711,15 @@ def test_met16_le_rm_apparait_sous_son_intervenant_dans_la_carte(
     client,
     entetes_manage,
     requete_carte,
-    make_liaison,
     etude,
     type_rm,
     drive_simule,
     docs_slides_simule,
+    fixer_retribution,
 ):
     """« un RM apparaît sous son intervenant dans la carte et dans l'admin » (HUB-03, HUB-09)."""
-    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
-    _fixer_retribution(client, entetes_manage, etude, 55)
+    # `fixer_retribution` lie déjà le compte `HS-1` de la carte au membre `M-1`.
+    fixer_retribution(55)
     _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
     carte = requete_carte(
@@ -854,7 +863,6 @@ def test_gen04_l_apercu_annonce_exactement_ce_que_la_generation_refuserait(
     assert [d["cle"] for d in apercu["donnees_manquantes"]] == ["a_configurer"]
     assert apercu["nom_fichier"] == "0421 - CE - Convention d'étude"
     assert apercu["regeneration"] is None
-    assert apercu["retribution"] is None
     assert drive_simule.parametres("copy") == []
 
 
@@ -1010,12 +1018,13 @@ def test_met18_une_propriete_de_l_intervenant_se_lit_sur_son_contact_sans_etre_c
     definitions_hubspot,
     respx_router,
     db: Session,
+    fixer_retribution,
 ):
     """Le contact du document, et lui seul : sa nationalité s'imprime, puis disparaît."""
     definitions_hubspot("contacts", {"name": "nationalite"})
     drive_simule.textes[type_rm.template_drive_file_id] += " Nationalité : {{nationalite}}."
     rattacher_balise(db, type_rm, "nationalite", "hubspot.intervenant.nationalite")
-    _fixer_retribution(client, entetes_manage, etude, 55)
+    fixer_retribution(55)
 
     reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
@@ -1300,10 +1309,17 @@ def test_gen06_apres_confirmation_l_ancien_est_conserve_et_un_nouveau_document_e
 
 
 def test_gen06_l_avenant_suggere_pour_un_rm_est_un_arm(
-    client, entetes_manage, etude, type_rm, type_arm, drive_simule, docs_slides_simule
+    client,
+    entetes_manage,
+    etude,
+    type_rm,
+    type_arm,
+    drive_simule,
+    docs_slides_simule,
+    fixer_retribution,
 ):
     """« AV pour une CE ou un BC, ARM pour un RM »."""
-    _fixer_retribution(client, entetes_manage, etude, 55)
+    fixer_retribution(55)
     rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
     _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
 
@@ -1337,6 +1353,7 @@ def test_gen06_un_document_intervenant_ne_regenere_que_celui_du_meme_intervenant
     docs_slides_simule,
     contacts_hubspot,
     db: Session,
+    fixer_retribution,
 ):
     """« pour un document intervenant, de même intervenant » : le RM de Jeanne ne remplace pas
     celui de Paul."""
@@ -1347,8 +1364,8 @@ def test_gen06_un_document_intervenant_ne_regenere_que_celui_du_meme_intervenant
             (autre, ("Intervenant.e",), {"firstname": "Paul", "lastname": "Second"}),
         )
     )
-    _fixer_retribution(client, entetes_manage, etude, 55)
-    _fixer_retribution(client, entetes_manage, etude, 55, contact=autre)
+    fixer_retribution(55)
+    fixer_retribution(55, contact=autre)
 
     premier = _generer(
         client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT
@@ -1381,22 +1398,6 @@ def _passer_a(client, entetes, document_id: int, *statuts: str) -> None:
         assert reponse.status_code == 200, reponse.text
 
 
-# --- GEN-08 — rétribution ---------------------------------------------------------------
-
-
-def test_gen08_la_generation_d_une_pc_ouvre_une_fenetre_avec_un_controle_par_intervenant(
-    client, entetes_manage, etude, type_pc, drive_simule
-):
-    """« génération d'une PC → fenêtre avec un contrôle par intervenant », pré-remplie."""
-    apercu = _simuler(client, entetes_manage, etude, type_pc).json()
-
-    fenetre = apercu["retribution"]
-    assert [ligne["hubspot_contact_id"] for ligne in fenetre["taux"]] == [INTERVENANT]
-    assert fenetre["taux"][0]["taux_pourcent"] is None
-    assert fenetre["pas_pourcent"] == 1
-    assert (fenetre["seuil_usuel_min_pourcent"], fenetre["seuil_usuel_max_pourcent"]) == (50, 60)
-
-
 def test_gen03_une_presentation_google_slides_se_genere_de_bout_en_bout(
     client, entetes_manage, etude, type_pc, drive_simule, docs_slides_simule
 ):
@@ -1411,115 +1412,25 @@ def test_gen03_une_presentation_google_slides_se_genere_de_bout_en_bout(
     assert not drive_simule.parametres("batchUpdate.documentId")
 
 
-def test_gen08_un_type_hors_famille_commerciale_n_ouvre_pas_la_fenetre(
-    client, entetes_manage, etude, type_ce, drive_simule
-):
-    assert _simuler(client, entetes_manage, etude, type_ce).json()["retribution"] is None
+# --- GEN-08 — un document qui imprime le taux le lit, il ne le règle pas -------------------
+#
+# La fenêtre « Rétribution » elle-même est éprouvée dans `test_retribution.py`.
 
 
-def test_gen08_un_taux_de_45_pourcent_est_accepte_et_signale_comme_inhabituel(
-    client, entetes_manage, etude, db: Session
-):
-    """« 45 % → avertissement, génération possible » : le serveur accepte et journalise."""
-    reponse = _fixer_retribution(client, entetes_manage, etude, 45)
-
-    assert reponse.status_code == 200, reponse.text
-    fenetre = reponse.json()
-    assert fenetre["taux"][0]["taux_pourcent"] == 45
-    assert fenetre["taux"][0]["inhabituel"] is True
-    assert fenetre["message_inhabituel"]
-    entree = evenements_audit(db, action=audit.ACTION_RETRIBUTION_CONFIRMATION)[-1]
-    assert entree.details["inhabituels"] == [INTERVENANT]
-    assert entree.details["taux_pourcent"] == {INTERVENANT: 45}
-
-
-def test_gen08_un_taux_usuel_n_est_pas_signale(client, entetes_manage, etude, db: Session):
-    fenetre = _fixer_retribution(client, entetes_manage, etude, 55).json()
-
-    assert fenetre["taux"][0]["inhabituel"] is False
-    assert (
-        evenements_audit(db, action=audit.ACTION_RETRIBUTION_CONFIRMATION)[-1].details[
-            "inhabituels"
-        ]
-        == []
-    )
-
-
-def test_gen08_les_taux_confirmes_sont_ecrits_dans_le_json_et_prerempllis_ensuite(
-    client, entetes_manage, etude, type_pc, drive_simule
-):
-    """« taux enregistrés et pré-remplis à la génération suivante » (§5.4.1, bloc Personnes)."""
-    _fixer_retribution(client, entetes_manage, etude, 55)
-
-    json_etude = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
-    assert json_etude["payload"]["personnes"]["intervenants"][0]["taux_retribution"] == 0.55
-
-    apercu = _simuler(client, entetes_manage, etude, type_pc).json()
-    assert apercu["retribution"]["taux"][0]["taux_pourcent"] == 55
-
-
-def test_gen08_sans_confirmation_rien_n_est_enregistre(client, entetes_manage, etude, db: Session):
-    """Même parcours que l'édition du JSON (MET-17) : simulation, puis confirmation explicite."""
-    reponse = client.post(
-        RETRIBUTION,
-        headers=entetes_manage,
-        json={
-            "etude_id": etude.id,
-            "taux": [{"hubspot_contact_id": INTERVENANT, "taux_pourcent": 55}],
-        },
-    )
-
-    assert _erreur(reponse, 422)["details"]["errors"][0]["type"] == "confirmation_requise"
-    assert not evenements_audit(db, action=audit.ACTION_RETRIBUTION_CONFIRMATION)
-
-
-def test_gen08_un_taux_pour_un_contact_qui_n_est_pas_intervenant_est_refuse(
-    client, entetes_manage, etude, db: Session
-):
-    reponse = _fixer_retribution(client, entetes_manage, etude, 55, contact=SIGNATAIRE)
-
-    assert _erreur(reponse, 422)["details"]["errors"][0]["type"] == "intervenant_hors_etude"
-    assert not evenements_audit(db, action=audit.ACTION_RETRIBUTION_CONFIRMATION)
-
-
-def test_gen08_un_rm_sans_retribution_est_refuse_en_indiquant_de_generer_la_pc(
+def test_gen08_un_rm_sans_retribution_est_refuse_en_renvoyant_a_la_fenetre(
     client, entetes_manage, etude, type_rm, drive_simule
 ):
-    """« RM sans rétribution → refus indiquant de générer la PC » : donnée manquante d'origine
-    `retribution` (GEN-04)."""
+    """« RM sans taux enregistré → génération refusée, la donnée manquante renvoyant à la
+    fenêtre » : origine `retribution` (GEN-04), lue aussi dans l'admin — qui n'a pas la fenêtre,
+    d'où la carte nommée."""
     reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
     details = _erreur(reponse, 409)["details"]
     manquante = next(d for d in details["donnees_manquantes"] if d["cle"] == "taux")
     assert manquante["origine"] == "retribution"
-    assert "proposition commerciale" in manquante["message"]
+    assert "« Rétribution »" in manquante["message"]
+    assert "carte HubSpot" in manquante["message"]
     assert drive_simule.parametres("copy") == []
-
-
-def test_gen08_la_confirmation_n_ecrit_que_les_taux_et_ne_touche_pas_aux_autres_blocs(
-    client, entetes_manage, etude, contacts_hubspot, db: Session
-):
-    """Écriture chirurgicale : un intervenant omis garde son taux, les clients restent."""
-    autre = "C-AUTRE"
-    contacts_hubspot(
-        (
-            *CONTACTS,
-            (autre, ("Intervenant.e",), {"firstname": "Paul", "lastname": "Second"}),
-        )
-    )
-    _fixer_retribution(client, entetes_manage, etude, 60, contact=autre)
-
-    _fixer_retribution(client, entetes_manage, etude, 55, contact=INTERVENANT)
-
-    payload = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()[
-        "payload"
-    ]
-    taux = {
-        ligne["hubspot_contact_id"]: ligne["taux_retribution"]
-        for ligne in payload["personnes"]["intervenants"]
-    }
-    assert taux == {INTERVENANT: 0.55, autre: 0.6}
-    assert [c["hubspot_contact_id"] for c in payload["personnes"]["clients"]] == []
 
 
 # --- NFR-06 — un échec après la copie ne laisse rien -------------------------------------
@@ -1847,37 +1758,24 @@ def test_hub10_la_carte_n_exporte_pas_le_document_d_une_autre_etude(
     assert drive_simule.parametres("export_media") == []
 
 
-def test_hub09_la_carte_confirme_la_retribution_et_recoit_la_fenetre_a_jour(
-    client, requete_carte, liaison_carte, entetes_write, etude
+def test_hub08_la_carte_apercoit_avant_de_generer(
+    client, requete_carte, liaison_carte, entetes_write, etude, type_rm, drive_simule
 ):
+    """L'aperçu de la carte est le même que celui de l'admin, taux manquant compris."""
     reponse = requete_carte(
-        CHEMIN_CARTE_RETRIBUTION,
+        CHEMIN_CARTE_SIMULATION,
         corps={
             "hubspot_deal_id": etude.hubspot_deal_id,
-            "taux": [{"hubspot_contact_id": INTERVENANT, "taux_pourcent": 45}],
-            "confirmation": True,
+            "type_document_id": type_rm.id,
+            "hubspot_contact_id": INTERVENANT,
         },
         entetes_droits=entetes_write,
     )
 
     assert reponse.status_code == 200, reponse.text
-    assert reponse.json()["taux"][0]["inhabituel"] is True
-
-
-def test_hub08_la_carte_apercoit_avant_de_generer(
-    client, requete_carte, liaison_carte, entetes_write, etude, type_pc, drive_simule
-):
-    """L'aperçu de la carte est le même que celui de l'admin, fenêtre de rétribution comprise."""
-    reponse = requete_carte(
-        CHEMIN_CARTE_SIMULATION,
-        corps={"hubspot_deal_id": etude.hubspot_deal_id, "type_document_id": type_pc.id},
-        entetes_droits=entetes_write,
-    )
-
-    assert reponse.status_code == 200, reponse.text
     apercu = reponse.json()
-    assert apercu["type_code"] == "PC"
-    assert apercu["retribution"]["taux"][0]["hubspot_contact_id"] == INTERVENANT
+    assert apercu["type_code"] == "RM"
+    assert [d["origine"] for d in apercu["donnees_manquantes"]] == ["retribution"]
     assert drive_simule.parametres("copy") == []
 
 
@@ -2042,9 +1940,16 @@ def test_avenant_un_avenant_ne_complete_pas_un_avenant(
 
 
 def test_avenant_un_arm_reprend_l_intervenant_de_son_rm(
-    client, entetes_manage, etude, type_rm, type_arm, drive_simule, docs_slides_simule
+    client,
+    entetes_manage,
+    etude,
+    type_rm,
+    type_arm,
+    drive_simule,
+    docs_slides_simule,
+    fixer_retribution,
 ):
-    _fixer_retribution(client, entetes_manage, etude, 55)
+    fixer_retribution(55)
     rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
     _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
 
