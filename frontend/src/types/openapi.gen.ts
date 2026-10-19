@@ -1702,6 +1702,8 @@ export interface components {
             fichier: string;
             /** Id */
             id: number;
+            /** Issues */
+            issues: ("repartir" | "reverifier" | "completer")[];
             /** Lien Drive */
             lien_drive: string | null;
             /** Manques */
@@ -1751,6 +1753,8 @@ export interface components {
             fichier: string;
             /** Id */
             id: number;
+            /** Issues */
+            issues: ("repartir" | "reverifier" | "completer")[];
             /** Lien Drive */
             lien_drive: string | null;
             /** Manques */
@@ -2423,14 +2427,20 @@ export interface components {
         };
         /**
          * EcartOut
-         * @description Un écart entre le résultat et la transaction HubSpot (PHA-04).
+         * @description Un écart entre le résultat et la transaction HubSpot (PHA-04), **rédigé** par
+         *     `redaction_incoherences.rediger_ecart` pour l'admin comme pour la carte, sur le modèle
+         *     d'une incohérence.
          *
-         *     Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
-         *     (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
-         *     ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
-         *     noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
+         *     `ecart_libelle` le nomme. `comparaison` n'a de ligne que pour un écart qui oppose deux
+         *     valeurs (totaux de JEH et de prix) : `etic_docs`, ce que dit le phasage ; `hubspot`, ce que
+         *     dit la transaction ; son `libelle` reprend `ecart_libelle`. Les autres disent ce qui manque,
+         *     et ne se mettent pas en tableau. `consigne` dit quoi faire.
          */
         EcartOut: {
+            /** Comparaison */
+            comparaison: components["schemas"]["LigneComparaison"][];
+            /** Consigne */
+            consigne: string;
             /**
              * Ecart
              * @enum {string}
@@ -2438,10 +2448,6 @@ export interface components {
             ecart: "aucun_intervenant" | "repartition_a_saisir" | "prix_jeh_indetermine" | "total_jeh" | "repartition_jeh_phase" | "prix_total";
             /** Ecart Libelle */
             ecart_libelle: string;
-            /** Etic Docs */
-            etic_docs: string;
-            /** Hubspot */
-            hubspot: string;
         };
         /**
          * ElementClient

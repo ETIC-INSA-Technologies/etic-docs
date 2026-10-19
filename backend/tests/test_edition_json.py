@@ -628,14 +628,12 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
         p for p in annonce.json()["incoherences_prevues"] if p["nature"] == "phasage_incoherent"
     ]
     assert phasage["details"]["controles"] == ["repartition_jeh_phase"]
-    assert phasage["comparaison"] == [
-        {
-            "libelle": "Répartition des JEH d'une phase",
-            "etic_docs": "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois",
-            "hubspot": "—",
-        }
-    ]
-    assert phasage["message"] == "Reprenez le phasage de l'étude."
+    # Interne au JSON, la répartition n'a rien en regard dans HubSpot : elle se dit en phrase.
+    assert phasage["comparaison"] == []
+    assert phasage["message"] == (
+        "Phase 1 : 8 JEH répartis sur 10 et intervenant cité plusieurs fois. "
+        "Reprenez la répartition des JEH dans le phasage de l'étude."
+    )
 
     assert _editer(client, entetes_manage, etude.id, payload).status_code == 200
     (ouverte,) = [
@@ -643,7 +641,7 @@ def test_une_phase_mal_repartie_entre_ses_intervenants_est_annoncee_puis_listee(
         for o in _ouvertes(client, entetes_manage, etude.id)
         if o["nature"] == "phasage_incoherent"
     ]
-    assert ouverte["comparaison"] == phasage["comparaison"]
+    assert ouverte["message"] == phasage["message"]
 
 
 @pytest.mark.parametrize(

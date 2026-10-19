@@ -36,7 +36,7 @@ from app.integrations.base import IntegrationError
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.models import AnalysePhasage, Document, EtudeJson
 from app.schemas.extraction_phasage import ExtractionPhasage
-from app.schemas.phasage import CodeEcart, EtatAnalyse
+from app.schemas.phasage import CodeEcart, EtatAnalyse, IssueAnalyse
 from app.services import audit
 from tests.aides import (
     erreur,
@@ -370,7 +370,10 @@ def test_pha04_une_transaction_sans_intervenant_met_l_analyse_en_attente_avec_l_
     corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
     assert corps["etat"] == "en_attente"
     assert [ecart["ecart"] for ecart in corps["ecarts"]] == [ECART_AUCUN_INTERVENANT]
-    assert "Intervenant.e" in corps["ecarts"][0]["hubspot"]
+    # Rien à comparer : un titre, la consigne qui nomme le libellé à associer, l'issue qui lève.
+    assert corps["ecarts"][0]["comparaison"] == []
+    assert "« Intervenant.e »" in corps["ecarts"][0]["consigne"]
+    assert corps["issues"] == ["reverifier"]
     assert corps["ecarts"][0]["ecart_libelle"]
     assert corps["repartition"] is None
     assert _json_etude(db, etude)["phases"] == []
@@ -1332,8 +1335,12 @@ def test_pha03_une_analyse_en_cours_recente_reste_en_cours(
 
 @pytest.mark.parametrize(
     ("contrat", "domaine"),
-    [(EtatAnalyse, constants.ETATS_ANALYSE), (CodeEcart, constants.ECARTS_PHASAGE)],
-    ids=["etat", "ecart"],
+    [
+        (EtatAnalyse, constants.ETATS_ANALYSE),
+        (CodeEcart, constants.ECARTS_PHASAGE),
+        (IssueAnalyse, constants.ISSUES_ECART),
+    ],
+    ids=["etat", "ecart", "issue"],
 )
 def test_les_codes_servis_sont_exactement_ceux_du_domaine(
     contrat: Any, domaine: tuple[str, ...]

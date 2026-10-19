@@ -1,4 +1,5 @@
-"""Rédaction des incohérences : l'écart côte à côte (ETIC Docs / HubSpot), puis quoi faire."""
+"""Rédaction des incohérences et des écarts d'analyse : côte à côte seulement ce qui se compare
+(ETIC Docs / HubSpot), le reste en phrases, puis quoi faire."""
 
 from __future__ import annotations
 
@@ -6,9 +7,15 @@ from typing import Any
 
 import pytest
 
+from app.core.typographie import INSECABLE, montant_francais
 from app.integrations.hubspot import ContactAssocie
 from app.services.coherence_json import controles_phasage_en_echec
-from app.services.redaction_incoherences import rediger, rediger_ecart
+from app.services.redaction_incoherences import (
+    RedactionEcart,
+    issues_analyse,
+    rediger,
+    rediger_ecart,
+)
 
 
 def _lignes(nature: str, details: dict[str, Any], **kwargs: Any) -> list[tuple[str, str, str]]:
@@ -46,10 +53,7 @@ def test_type_contradictoire_montre_les_deux_types() -> None:
                 "raison": "contract_type_mismatch",
                 "dealname": "4117 - Leobotics",
             },
-            [
-                ("Type de contrat", "Convention d'étude", "Bon de commande"),
-                ("Nom de la transaction", "—", "4117 - Leobotics"),
-            ],
+            [("Type de contrat", "Convention d'étude", "Bon de commande")],
         ),
         (
             "numero_divergent",
@@ -59,10 +63,7 @@ def test_type_contradictoire_montre_les_deux_types() -> None:
         (
             "numero_divergent",
             {"numero_en_base": "4117", "raison": "invalid_deal_name", "dealname": "Leobotics"},
-            [
-                ("Identifiant", "4117", "Illisible dans le nom"),
-                ("Nom de la transaction", "—", "Leobotics"),
-            ],
+            [("Identifiant", "4117", "Illisible dans le nom")],
         ),
         (
             "identifiant_en_double",
@@ -97,25 +98,68 @@ def test_type_contradictoire_montre_les_deux_types() -> None:
                     "intervenant_non_associe": {"etic_docs": ["7", "8"], "hubspot": None},
                 },
             },
-            [
-                ("Nombre total de JEH", "12", "13"),
-                ("Intervenants des phases", "2 contacts", "Non associés à la transaction"),
-            ],
+            [("Nombre total de JEH", "12", "13")],
         ),
     ],
 )
 def test_chaque_nature_se_lit_cote_a_cote(
     nature: str, details: dict[str, Any], attendu: list[tuple[str, str, str]]
 ) -> None:
+    """Seules les vraies paires se mettent côte à côte : aucune ligne n'a un tiret d'un côté."""
     assert _lignes(nature, details, hubspot_deal_id="DEAL-1") == attendu
     assert rediger(nature, details).message
 
 
+def test_le_nom_de_la_transaction_se_cite_dans_la_consigne() -> None:
+    """Le nom n'a pas de contrepartie dans ETIC Docs : il se lit dans la phrase, pas dans une
+    ligne avec un tiret en face."""
+    illisible = {"numero_en_base": "4117", "raison": "invalid_deal_name", "dealname": "Leobotics"}
+    contradictoire = {
+        "type_en_base": "CE",
+        "type_hubspot": "BC",
+        "raison": "contract_type_mismatch",
+        "dealname": "4117 - Leobotics",
+    }
+
+    assert rediger("numero_divergent", illisible).message.startswith(
+        "Le nom de la transaction « Leobotics » doit commencer par l'identifiant"
+    )
+    assert rediger("type_contradictoire", contradictoire).message == (
+        "Le type de contrat de la transaction ne correspond pas à la forme de son nom "
+        "« 4117 - Leobotics » : corrigez l'un ou l'autre dans HubSpot."
+    )
+
+
+def test_le_phasage_incoherent_dit_les_contacts_et_nomme_les_proprietes() -> None:
+    details = {
+        "controles": ["total_jeh", "intervenant_non_associe"],
+        "valeurs": {
+            "total_jeh": {"etic_docs": 12, "hubspot": 13.0},
+            "intervenant_non_associe": {"etic_docs": ["7", "8"], "hubspot": None},
+        },
+    }
+
+    assert rediger("phasage_incoherent", details).message == (
+        "2 contacts cités dans les phases ne sont pas associés à la transaction. Corrigez "
+        "« Nombre de JEH » de la transaction dans HubSpot et associez à la transaction les "
+        "contacts cités dans les phases, avec le libellé « Intervenant.e », ou reprenez le "
+        "phasage de l'étude."
+    )
+
+
+def test_un_episode_sans_controles_ne_renvoie_pas_a_la_repartition() -> None:
+    """Rien ne dit où est l'écart : la consigne reste générale plutôt que fausse."""
+    assert rediger("phasage_incoherent", {}).message == (
+        "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
+    )
+
+
 def test_un_episode_consigne_sans_valeurs_ne_les_invente_pas() -> None:
     """Un écart de JSON consigné sans ses valeurs nomme le champ, sans rien affirmer."""
-    assert _lignes("json_divergent", {"champs": ["transaction.montant"]}) == [
-        ("Montant de la transaction", "—", "—")
-    ]
+    redaction = rediger("json_divergent", {"champs": ["transaction.montant"]})
+
+    assert redaction.comparaison == []
+    assert redaction.message.startswith("Diffère aussi de HubSpot : Montant de la transaction.")
 
 
 # --- Répartition des JEH d'une phase (§5.6, 2026-10-04) -----------------------------------
@@ -157,18 +201,20 @@ def test_la_repartition_est_un_controle_de_phasage_que_l_analyse_lit_tel_quel() 
     assert echecs["repartition_jeh_phase"]["hubspot"] == "—"
 
 
-def test_la_repartition_se_redige_une_ligne_par_phase_sans_renvoyer_a_hubspot() -> None:
+def test_la_repartition_se_dit_une_phrase_par_phase_sans_renvoyer_a_hubspot() -> None:
     payload = {"phases": [_phase(1, 10, ("C-2", 4)), _phase(2, 6, ("C-2", 3), ("C-2", 3))]}
     details = {
         "controles": ["repartition_jeh_phase"],
         "valeurs": controles_phasage_en_echec(payload, {}, INTERVENANT),
     }
 
-    assert _lignes("phasage_incoherent", details) == [
-        ("Répartition des JEH d'une phase", "Phase 1 : 4 JEH répartis sur 10", "—"),
-        ("Répartition des JEH d'une phase", "Phase 2 : intervenant cité plusieurs fois", "—"),
-    ]
-    assert rediger("phasage_incoherent", details).message == "Reprenez le phasage de l'étude."
+    redaction = rediger("phasage_incoherent", details)
+
+    assert redaction.comparaison == []
+    assert redaction.message == (
+        "Phase 1 : 4 JEH répartis sur 10. Phase 2 : intervenant cité plusieurs fois. "
+        "Reprenez la répartition des JEH dans le phasage de l'étude."
+    )
 
 
 def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
@@ -177,65 +223,174 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
         "valeurs": {"total_jeh": {"etic_docs": 12, "hubspot": 13.0}},
     }
 
-    assert _lignes("phasage_incoherent", details)[1] == (
-        "Répartition des JEH d'une phase",
-        "—",
-        "—",
+    assert _lignes("phasage_incoherent", details) == [("Nombre total de JEH", "12", "13")]
+    assert rediger("phasage_incoherent", details).message == (
+        "Répartition des JEH d'une phase incohérente. Corrigez « Nombre de JEH » de la "
+        "transaction dans HubSpot, ou reprenez le phasage de l'étude."
     )
-    assert "HubSpot" in rediger("phasage_incoherent", details).message
+
+
+# --- Écarts d'une analyse (PHA-04) ----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("ecart", "valeurs", "attendu"),
+    ("ecart", "valeurs", "libelle", "consigne", "issues"),
     [
         (
             "aucun_intervenant",
             {"etic_docs": None, "hubspot": None},
-            (
-                "Phases sans intervenant",
-                "Aucun contact associé avec le libellé « Intervenant.e »",
-            ),
+            "Aucun intervenant sur la transaction",
+            "Associez chaque intervenant à la transaction dans HubSpot avec le libellé "
+            "« Intervenant.e », puis revérifiez.",
+            ("reverifier",),
         ),
         (
             "repartition_a_saisir",
             {"etic_docs": "a_saisir", "hubspot": 2},
-            ("À saisir", "2 intervenants"),
+            "Répartition des JEH à saisir",
+            "La transaction compte 2 intervenants : saisissez les JEH de chacun, phase par phase.",
+            ("repartir",),
         ),
         (
             "repartition_a_saisir",
             {"etic_docs": "contact_desassocie", "hubspot": 3},
-            (
-                "À revoir : elle donne des JEH à un contact qui n'est plus intervenant",
-                "3 intervenants",
-            ),
+            "Répartition des JEH à revoir",
+            "Elle donne des JEH à un contact qui n'est plus intervenant de la transaction : "
+            "reprenez la répartition.",
+            ("repartir",),
         ),
         (
             "repartition_a_saisir",
             {"etic_docs": "phases_modifiees", "hubspot": 2},
-            ("À revoir : les JEH des phases ont changé depuis la saisie", "2 intervenants"),
+            "Répartition des JEH à revoir",
+            "Les JEH des phases ont changé depuis la saisie : reprenez la répartition.",
+            ("repartir",),
         ),
         (
             "prix_jeh_indetermine",
-            {"etic_docs": None, "hubspot": None},
-            ("Absent du phasage", "Nombre de JEH, montant ou frais non renseignés"),
+            {"etic_docs": None, "hubspot": ["nombre_de_jeh"]},
+            "Prix du JEH introuvable",
+            "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le "
+            "calculer : renseignez ou corrigez « Nombre de JEH » dans HubSpot, puis revérifiez.",
+            ("reverifier", "completer"),
         ),
-        ("total_jeh", {"etic_docs": 12, "hubspot": 10.0}, ("12", "10")),
         (
-            "prix_total",
-            {"etic_docs": 4000, "hubspot": None},
-            ("4\u202f000,00\xa0€", "Non renseigné"),
+            # Une analyse mise en attente avant qu'on consigne les propriétés manquantes.
+            "prix_jeh_indetermine",
+            {"etic_docs": None, "hubspot": None},
+            "Prix du JEH introuvable",
+            "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le "
+            "calculer : renseignez ou corrigez « Nombre de JEH » et « Total signé sans frais » "
+            "dans HubSpot, puis revérifiez.",
+            ("reverifier", "completer"),
         ),
         (
             "repartition_jeh_phase",
-            {"etic_docs": ["Phase 1 : 8 JEH répartis sur 10"], "hubspot": "—", "phases": []},
-            ("Phase 1 : 8 JEH répartis sur 10", "—"),
+            {
+                "etic_docs": ["Phase 1 : 8 JEH répartis sur 10"],
+                "hubspot": "—",
+                "phases": [{"numero": 1, "nb_jeh": 10, "nb_jeh_repartis": 8, "doublons": []}],
+            },
+            "JEH mal répartis entre les intervenants",
+            "Phase 1 : 8 JEH répartis sur 10. Reprenez la répartition des JEH.",
+            ("repartir",),
         ),
     ],
 )
-def test_un_ecart_d_analyse_arrive_redige_des_deux_cotes(
-    ecart: str, valeurs: dict[str, Any], attendu: tuple[str, str]
+def test_un_ecart_sans_deux_valeurs_se_dit_sans_tableau(
+    ecart: str, valeurs: dict[str, Any], libelle: str, consigne: str, issues: tuple[str, ...]
 ) -> None:
-    """Admin et carte affichent ces deux textes tels quels : un écart du complément arrive
-    rédigé du contrôle, un total se lit comme dans l'incohérence."""
-    ligne = rediger_ecart(ecart, valeurs)
-    assert (ligne.etic_docs, ligne.hubspot) == attendu
+    """Ce qui manque n'a rien à mettre en regard : un titre, une consigne qui dit où le régler,
+    et l'issue qui le lève — jamais deux colonnes à rapprocher."""
+    redaction = rediger_ecart(ecart, valeurs)
+
+    assert redaction.comparaison == []
+    assert (redaction.libelle, redaction.consigne, redaction.issues) == (
+        libelle,
+        consigne,
+        issues,
+    )
+
+
+@pytest.mark.parametrize(
+    ("ecart", "valeurs", "cotes", "consigne"),
+    [
+        (
+            "total_jeh",
+            {"etic_docs": 12, "hubspot": 10.0},
+            ("12", "10"),
+            # Insécable entre le nombre et « JEH » : la carte est étroite.
+            f"Le phasage compte 2{INSECABLE}JEH de plus que la transaction : corrigez « Nombre "
+            "de JEH » dans HubSpot puis revérifiez, ou complétez l'analyse si le document a été "
+            "mal lu.",
+        ),
+        (
+            "prix_total",
+            {"etic_docs": 4000, "hubspot": 4800.0},
+            (montant_francais(4000), montant_francais(4800)),
+            f"Les phases totalisent {montant_francais(800)} de moins que la transaction : "
+            "corrigez « Total signé sans frais » dans HubSpot puis revérifiez, ou complétez "
+            "l'analyse si le document a été mal lu.",
+        ),
+        (
+            "prix_total",
+            {"etic_docs": 4000, "hubspot": None},
+            (montant_francais(4000), "Non renseigné"),
+            "Corrigez « Total signé sans frais » dans HubSpot puis revérifiez, ou complétez "
+            "l'analyse si le document a été mal lu.",
+        ),
+    ],
+)
+def test_un_ecart_de_total_se_compare_comme_l_incoherence(
+    ecart: str, valeurs: dict[str, Any], cotes: tuple[str, str], consigne: str
+) -> None:
+    """Un total se lit comme dans l'incohérence qu'il ouvrirait, avec la différence et la
+    propriété de la transaction à corriger."""
+    redaction = rediger_ecart(ecart, valeurs)
+
+    (ligne,) = redaction.comparaison
+    assert (ligne.libelle, ligne.etic_docs, ligne.hubspot) == (redaction.libelle, *cotes)
+    assert redaction.consigne == consigne
+    assert redaction.issues == ("reverifier", "completer")
+
+
+def _redaction(*issues: str) -> RedactionEcart:
+    return RedactionEcart("Écart", [], "Consigne.", issues)
+
+
+@pytest.mark.parametrize(
+    ("etat", "ecarts", "repartition_possible", "attendu"),
+    [
+        pytest.param(
+            "en_attente",
+            [_redaction("reverifier", "completer"), _redaction("repartir")],
+            True,
+            ["repartir", "reverifier", "completer"],
+            id="la_repartition_d_abord",
+        ),
+        pytest.param(
+            "en_attente",
+            [_redaction("reverifier")],
+            True,
+            ["reverifier"],
+            id="deux_intervenants_ne_font_pas_repartir",
+        ),
+        pytest.param(
+            "en_attente",
+            [_redaction("repartir")],
+            False,
+            ["reverifier"],
+            id="sans_saisie_proposee_pas_de_repartition",
+        ),
+        pytest.param("en_attente", [], False, ["reverifier"], id="hubspot_injoignable"),
+        pytest.param("incomplete", [], False, ["completer"], id="des_manques"),
+        pytest.param("prete", [], True, [], id="rien_a_lever"),
+    ],
+)
+def test_l_issue_principale_est_celle_qui_leve_un_ecart(
+    etat: str, ecarts: list[RedactionEcart], repartition_possible: bool, attendu: list[str]
+) -> None:
+    """La carte et l'admin mettent en avant la première issue : celle des écarts, pas une règle
+    à eux — deux intervenants ne font pas de la répartition l'issue d'un total faux, et une
+    issue sans formulaire à l'écran n'est pas mise en avant."""
+    assert issues_analyse(etat, ecarts, repartition_possible=repartition_possible) == attendu

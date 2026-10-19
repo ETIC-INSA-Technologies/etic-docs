@@ -231,7 +231,8 @@ def completer(
     ecarts: list[dict[str, Any]] = []
 
     if prix_jeh is None and any(phase.prix_jeh is None for phase in extraction.phases):
-        ecarts.append(_ecart(ECART_PRIX_JEH_INDETERMINE))
+        manquantes = coherence_json.proprietes_prix_jeh_manquantes(proprietes)
+        ecarts.append(_ecart(ECART_PRIX_JEH_INDETERMINE, hubspot=manquantes))
 
     repartition: Repartition | None = None
     if not intervenants:

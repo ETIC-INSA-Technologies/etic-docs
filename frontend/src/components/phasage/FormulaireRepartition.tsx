@@ -27,10 +27,13 @@ export function FormulaireRepartition({
   etudeId,
   repartition,
   onEnregistree,
+  principale = true,
 }: {
   etudeId: string;
   repartition: RepartitionPhasage;
   onEnregistree?: () => void;
+  /** Faux quand une autre issue lève l'attente : son bouton n'est alors pas mis en avant. */
+  principale?: boolean;
 }) {
   const envoi = useRepartirPhasage(etudeId);
   const connus = useIntervenants();
@@ -110,7 +113,7 @@ export function FormulaireRepartition({
         </tbody>
       </Table>
       <Button
-        variante="primaire"
+        variante={principale ? "primaire" : "secondaire"}
         taille="sm"
         disabled={!toutJuste}
         occupe={envoi.isPending}

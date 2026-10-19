@@ -146,6 +146,27 @@ CHAMPS_JSON_ETUDE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Propriétés personnalisées du portail, sous le libellé que HubSpot affiche : la page
+#: Correspondance HubSpot les liste ainsi, et une consigne les cite ainsi (« corrigez « Nombre
+#: de JEH » dans HubSpot ») pour qu'on les retrouve sur la fiche de la transaction.
+PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "type_de_contrat": "Type de contrat",
+        "total_signe_sans_frais": "Total signé sans frais",
+        "frais_de_gestion": "Frais de gestion",
+        "eco_participation": "Éco-participation",
+        "nombre_de_jeh": "Nombre de JEH",
+        "date_signature": "Date de signature",
+        "date_de_fin": "Date de fin d'étude",
+        "civilite": "Civilité",
+        "adresse": "Adresse",
+        "code_postal": "Code postal",
+        "date_of_birth": "Date de naissance",
+        "nationalite": "Nationalité",
+        "n__de_securite_social": "Numéro de sécurité sociale",
+    }
+)
+
 #: Contrôles de cohérence du phasage avec la transaction, tels qu'une comparaison les nomme.
 CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -169,14 +190,15 @@ ETATS_ANALYSE: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
-#: Écarts entre un résultat d'analyse et la transaction, avant toute application (PHA-04).
+#: Écarts entre un résultat d'analyse et la transaction, avant toute application (PHA-04) :
+#: titre de l'écart. Ceux qui ne comparent pas deux valeurs disent ce qui ne va pas.
 ECARTS_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "aucun_intervenant": "Intervenants de l'étude",
-        "repartition_a_saisir": "Répartition des JEH entre les intervenants",
-        "prix_jeh_indetermine": "Prix du JEH",
+        "aucun_intervenant": "Aucun intervenant sur la transaction",
+        "repartition_a_saisir": "Répartition des JEH à saisir",
+        "prix_jeh_indetermine": "Prix du JEH introuvable",
         "total_jeh": "Nombre total de JEH",
-        "repartition_jeh_phase": "Répartition des JEH d'une phase",
+        "repartition_jeh_phase": "JEH mal répartis entre les intervenants",
         "prix_total": "Prix total",
     }
 )

@@ -116,8 +116,9 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # et les provenances d'une donnée manquante (§5.5, §8.3), l'origine d'un document (GEN-03,
     # GEN-06), le format d'un template du Drive (ADM-03). Dix-huit depuis la v4 du JSON
     # d'étude : la provenance d'une synchronisation n'existe plus. Dix-neuf depuis le référentiel
-    # des balises (§15.15) : la provenance d'une balise.
-    assert len(tables) == 19
+    # des balises (§15.15) : la provenance d'une balise. Vingt depuis que les consignes citent
+    # les propriétés de la transaction (`PROPRIETES_HUBSPOT`, venue de la correspondance).
+    assert len(tables) == 20
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

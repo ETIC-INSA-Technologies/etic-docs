@@ -8,7 +8,8 @@
  *   • rien ne pousse : une analyse `en_cours` est INTERROGÉE, et l'interrogation
  *     s'arrête dès que l'état n'attend plus le serveur ;
  *   • ce qui manque et ce qui s'écarte se lit tel que le serveur le rédige —
- *     jamais un chemin de champ brut, et un écart montre ses deux valeurs ;
+ *     jamais un chemin de champ brut ; seul un écart qui compare deux valeurs
+ *     les montre côte à côte, et chacun dit quoi faire ;
  *   • un contrôle de cohérence qui n'a PAS pu avoir lieu ne se confond pas avec
  *     un contrôle sans écart ;
  *   • les issues de l'attente sont des actions distinctes, et seule la reprise
@@ -40,6 +41,7 @@ import {
 import type {
   AnalysePhasage,
   ApercuPhasage,
+  EcartPhasage,
   EtatPhasage,
   RepartitionPhasage,
 } from "../types/api";
@@ -106,10 +108,10 @@ const REPARTITION = {
 
 const ECART_REPARTITION = {
   ecart: "repartition_a_saisir",
-  ecart_libelle: "Répartition des JEH entre les intervenants",
-  etic_docs: "Non saisie",
-  hubspot: "2 intervenants",
-} as const;
+  ecart_libelle: "Répartition des JEH à saisir",
+  comparaison: [],
+  consigne: "La transaction compte 2 intervenants : saisissez les JEH de chacun, phase par phase.",
+} satisfies EcartPhasage;
 
 function analyse(modifications: Partial<AnalysePhasage> = {}): AnalysePhasage {
   return { ...ANALYSE, ...modifications };
@@ -293,7 +295,9 @@ describe("phasage d'une étude", () => {
     expect(screen.queryByText(/phases\[0\]/)).toBeNull();
   });
 
-  it("montre les deux valeurs d'un écart côte à côte", async () => {
+  it("ne met côte à côte que deux valeurs comparables, et dit quoi faire de chaque écart", async () => {
+    const consigneIntervenant =
+      "Associez chaque intervenant à la transaction dans HubSpot avec le libellé « Intervenant.e », puis revérifiez.";
     simulerPhasage([
       etat({
         analyse: analyse({
@@ -302,30 +306,31 @@ describe("phasage d'une étude", () => {
           ecarts: [
             {
               ecart: "aucun_intervenant",
-              ecart_libelle: "Intervenants de l'étude",
-              etic_docs: "Phases à réaliser",
-              hubspot: "Aucun contact associé avec le libellé « Intervenant.e »",
+              ecart_libelle: "Aucun intervenant sur la transaction",
+              comparaison: [],
+              consigne: consigneIntervenant,
             },
             {
               ecart: "total_jeh",
               ecart_libelle: "Nombre total de JEH",
-              etic_docs: "12",
-              hubspot: "10",
+              comparaison: [{ libelle: "Nombre total de JEH", etic_docs: "12", hubspot: "10" }],
+              consigne: "Le phasage compte 2 JEH de plus que la transaction : corrigez « Nombre de JEH ».",
             },
           ],
+          issues: ["reverifier", "completer"],
         }),
       }),
     ]);
     rendre();
 
-    await screen.findByText("2 écarts avec la transaction");
-    expect(screen.getByText("Intervenants de l'étude")).toBeTruthy();
-    expect(screen.getByText("Phases à réaliser")).toBeTruthy();
-    expect(
-      screen.getByText("Aucun contact associé avec le libellé « Intervenant.e »"),
-    ).toBeTruthy();
+    await screen.findByText("À régler avant d'appliquer le phasage");
+    expect(screen.getByText("Aucun intervenant sur la transaction")).toBeTruthy();
+    expect(screen.getByText(consigneIntervenant)).toBeTruthy();
+    // Un seul tableau : celui du total, le seul écart qui compare deux valeurs.
+    expect(screen.getAllByRole("table")).toHaveLength(1);
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getByText("10")).toBeTruthy();
+    expect(screen.getByText(/2 JEH de plus que la transaction/)).toBeTruthy();
   });
 
   it("distingue un contrôle sans écart d'un contrôle qui n'a pas pu avoir lieu", async () => {
@@ -346,7 +351,7 @@ describe("phasage d'une étude", () => {
 
     await screen.findByText(/HubSpot n'a pas répondu/);
     expect(screen.getByText(/n'a pas pu avoir lieu/)).toBeTruthy();
-    expect(screen.queryByText(/écarts avec la transaction/)).toBeNull();
+    expect(screen.queryByText("À régler avant d'appliquer le phasage")).toBeNull();
   });
 
   it("propose les issues de l'attente, et chacune agit distinctement", async () => {
@@ -355,8 +360,14 @@ describe("phasage d'une étude", () => {
         etat: "en_attente",
         etat_libelle: "En attente de correction",
         ecarts: [
-          { ecart: "total_jeh", ecart_libelle: "Nombre total de JEH", etic_docs: "12", hubspot: "10" },
+          {
+            ecart: "total_jeh",
+            ecart_libelle: "Nombre total de JEH",
+            comparaison: [{ libelle: "Nombre total de JEH", etic_docs: "12", hubspot: "10" }],
+            consigne: "Corrigez « Nombre de JEH » dans HubSpot puis revérifiez.",
+          },
         ],
+        issues: ["reverifier", "completer"],
       }),
     });
     const { actions } = simulerPhasage([enAttente]);
@@ -527,6 +538,7 @@ describe("phasage d'une étude", () => {
           etat: "en_attente",
           etat_libelle: "En attente de correction",
           ecarts: [ECART_REPARTITION],
+          issues: ["repartir"],
           repartition: REPARTITION,
         }),
       }),
@@ -580,6 +592,7 @@ describe("phasage d'une étude", () => {
             etat: "en_attente",
             etat_libelle: "En attente de correction",
             ecarts: [ECART_REPARTITION],
+            issues: ["repartir"],
             repartition: {
               ...REPARTITION,
               phases: [

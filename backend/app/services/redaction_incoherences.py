@@ -2,8 +2,13 @@
 
 Une incohérence se lit en deux temps, et c'est tout ce qu'elle affiche :
 
-- une **comparaison**, ligne à ligne : ce que porte ETIC Docs, ce que porte HubSpot ;
-- un **message** d'une phrase : quoi faire.
+- une **comparaison**, ligne à ligne : ce que porte ETIC Docs, ce que porte HubSpot — rien
+  d'autre. Un fait qui n'a qu'un côté (une phase mal répartie, un nom de transaction, des
+  contacts non associés) ne s'y met pas avec un tiret en face : il se dit en phrase ;
+- un **message** : ces constats, puis quoi faire, en nommant la propriété de la transaction à
+  corriger sous le libellé que HubSpot affiche.
+
+Les écarts d'une analyse de phasage (PHA-04) suivent la même règle (`rediger_ecart`).
 
 Rédigée à la lecture, depuis la nature et les détails consignés, pour pouvoir évoluer sans
 reprendre les épisodes déjà ouverts. Une incohérence déjà consignée et un écart seulement
@@ -13,7 +18,7 @@ annoncé avant confirmation est mot pour mot ce que l'écran des incohérences a
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -26,15 +31,24 @@ from app.core.constants import (
     ECART_AUCUN_INTERVENANT,
     ECART_PRIX_JEH_INDETERMINE,
     ECART_REPARTITION_A_SAISIR,
+    ETAT_ANALYSE_EN_ATTENTE,
+    ETAT_ANALYSE_INCOMPLETE,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
+    ISSUE_COMPLETER,
+    ISSUE_REPARTIR,
+    ISSUE_REVERIFIER,
+    ISSUES_ECART,
+    PROPRIETE_NB_JEH,
+    PROPRIETE_PRIX_TOTAL,
 )
 from app.core.errors import CODE_INVALID_CONTRACT_TYPE
-from app.core.typographie import montant_francais
+from app.core.typographie import INSECABLE, montant_francais
 from app.schemas.incoherence import LigneComparaison
+from app.services import roles_hubspot
 
 #: Côté sur lequel la donnée n'existe pas (ETIC Docs ne stocke pas le nom de la transaction).
 SANS_OBJET: Final[str] = "—"
@@ -101,6 +115,30 @@ def _contacts(valeur: object) -> str:
     return f"{nombre} contact" + ("s" if nombre > 1 else "")
 
 
+def _cite(nom: object) -> str:
+    """` « 2392 - Cartographie »`, à accoler au mot qu'il précise ; rien si le nom manque."""
+    return f" « {nom} »" if nom else ""
+
+
+def _propriete(nom: str) -> str:
+    """Propriété de la transaction citée sous le libellé que HubSpot affiche."""
+    return f"« {libelles.libelle(libelles.PROPRIETES_HUBSPOT, nom)} »"
+
+
+def _et(elements: list[str]) -> str:
+    """`a`, `a et b`, `a, b et c`."""
+    return elements[0] if len(elements) == 1 else f"{', '.join(elements[:-1])} et {elements[-1]}"
+
+
+def _phrase(texte: str) -> str:
+    """Majuscule initiale et point final, sans toucher au reste."""
+    return f"{texte[:1].upper()}{texte[1:].rstrip('.')}."
+
+
+def _libelle_intervenant() -> str:
+    return roles_hubspot.libelle_hubspot(roles_hubspot.ROLE_INTERVENANT)
+
+
 def _type(code: object) -> str | None:
     return libelles.TYPES_CONTRAT.get(str(code)) if code else None
 
@@ -164,13 +202,22 @@ def _transaction_introuvable(details: Mapping[str, Any], hubspot_deal_id: str | 
     return Redaction(comparaison, message)
 
 
+def _sans_valeurs(libelles_champs: list[str]) -> list[str]:
+    """Constat des champs d'un épisode consigné sans leurs valeurs : rien à mettre côte à côte,
+    donc une phrase plutôt qu'une ligne de tirets."""
+    if not libelles_champs:
+        return []
+    return [_phrase(f"diffère aussi de HubSpot : {_et(libelles_champs)}")]
+
+
 def _json_divergent(details: Mapping[str, Any]) -> Redaction:
     comparaison = []
+    sans_valeurs = []
     for chemin in _cles(details, "champs"):
         libelle = libelles.libelle(libelles.CHAMPS_JSON_ETUDE, chemin)
         paire = _valeurs(details, chemin)
         if paire is None:
-            comparaison.append(_ligne(libelle, SANS_OBJET, SANS_OBJET))
+            sans_valeurs.append(libelle)
             continue
         etic_docs, hubspot = paire.get("etic_docs"), paire.get("hubspot")
         if chemin.startswith("personnes."):
@@ -182,10 +229,10 @@ def _json_divergent(details: Mapping[str, Any]) -> Redaction:
         else:
             docs_affiche, hubspot_affiche = _montant(etic_docs), _montant(hubspot)
         comparaison.append(_ligne(libelle, docs_affiche, hubspot_affiche))
-    return Redaction(
-        comparaison,
-        "Resynchronisez l'étude pour reprendre HubSpot, ou corrigez la transaction dans HubSpot.",
+    consigne = (
+        "Resynchronisez l'étude pour reprendre HubSpot, ou corrigez la transaction dans HubSpot."
     )
+    return Redaction(comparaison, " ".join([*_sans_valeurs(sans_valeurs), consigne]))
 
 
 def phrase_repartition(phase: Mapping[str, Any]) -> str:
@@ -204,58 +251,81 @@ def phrase_repartition(phase: Mapping[str, Any]) -> str:
             if len(doublons) == 1
             else "intervenants cités plusieurs fois"
         )
-    # « et », pas une virgule : `rediger_ecart` joint déjà les phases par des virgules.
+    # « et », pas une virgule : chaque phase fait déjà une phrase.
     return f"Phase {phase.get('numero')} : " + " et ".join(fautes)
 
 
-def _repartition(libelle: str, paire: Mapping[str, Any]) -> list[LigneComparaison]:
-    """Une ligne par phase mal répartie : le contrôle est interne au JSON, et HubSpot n'en porte
-    aucune contrepartie — d'où `SANS_OBJET` de ce côté, et non « Non renseigné »."""
+def _phrases_repartition(paire: Mapping[str, Any]) -> list[str]:
+    """Une phrase par phase mal répartie, depuis le détail chiffré (`phases`) que porte le
+    contrôle. Il est interne au JSON : HubSpot n'en porte aucune contrepartie, il n'y a donc
+    rien à mettre en regard dans une comparaison."""
     phases = paire.get("phases")
-    if not isinstance(phases, list) or not phases:
-        return [_ligne(libelle, SANS_OBJET, SANS_OBJET)]
-    return [
-        _ligne(
-            libelle,
-            phrase_repartition(phase) if isinstance(phase, dict) else SANS_OBJET,
-            SANS_OBJET,
-        )
-        for phase in phases
-    ]
+    if not isinstance(phases, list):
+        return []
+    return [_phrase(phrase_repartition(phase)) for phase in phases if isinstance(phase, dict)]
 
 
 def _totaux(controle: str, etic_docs: object, hubspot: object) -> tuple[object, object]:
     """Les deux côtés d'un contrôle de totaux : JEH en nombre, prix en euros."""
     if controle == CONTROLE_TOTAL_JEH:
         return _nombre(etic_docs), _nombre(hubspot)
-    if controle == CONTROLE_PRIX_TOTAL:
-        return _montant(etic_docs), _montant(hubspot)
-    return SANS_OBJET, SANS_OBJET
+    return _montant(etic_docs), _montant(hubspot)
+
+
+#: Propriété de la transaction que corrige chaque contrôle de totaux (`coherence_json`).
+_PROPRIETE_DU_TOTAL: Final[Mapping[str, str]] = {
+    CONTROLE_TOTAL_JEH: PROPRIETE_NB_JEH,
+    CONTROLE_PRIX_TOTAL: PROPRIETE_PRIX_TOTAL,
+}
+
+
+def _non_associes(etic_docs: object) -> str:
+    nombre = len(etic_docs) if isinstance(etic_docs, list) else 0
+    if nombre == 1:
+        return "Un contact cité dans les phases n'est pas associé à la transaction."
+    sujet = f"{nombre} contacts" if nombre else "Des contacts"
+    return f"{sujet} cités dans les phases ne sont pas associés à la transaction."
 
 
 def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
+    """Seuls les totaux se comparent ; le reste se dit en phrases, avant la consigne, qui nomme
+    ce qu'il faut corriger dans HubSpot."""
     comparaison: list[LigneComparaison] = []
+    constats: list[str] = []
+    sans_valeurs: list[str] = []
+    a_corriger: list[str] = []
     controles = _cles(details, "controles")
     for controle in controles:
         libelle = libelles.libelle(libelles.CONTROLES_PHASAGE, controle)
         paire = _valeurs(details, controle) or {}
-        etic_docs, hubspot = paire.get("etic_docs"), paire.get("hubspot")
-        if paire and controle == CONTROLE_REPARTITION_JEH_PHASE:
-            comparaison.extend(_repartition(libelle, paire))
-            continue
-        if not paire:
-            ligne = _ligne(libelle, SANS_OBJET, SANS_OBJET)
+        if controle == CONTROLE_REPARTITION_JEH_PHASE:
+            constats.extend(_phrases_repartition(paire) or [_phrase(libelle + " incohérente")])
         elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
-            ligne = _ligne(libelle, _contacts(etic_docs), "Non associés à la transaction")
-        else:
-            ligne = _ligne(libelle, *_totaux(controle, etic_docs, hubspot))
-        comparaison.append(ligne)
-    if controles and set(controles) <= {CONTROLE_REPARTITION_JEH_PHASE}:
+            constats.append(_non_associes(paire.get("etic_docs")))
+        elif controle in _PROPRIETE_DU_TOTAL:
+            a_corriger.append(_propriete(_PROPRIETE_DU_TOTAL[controle]))
+            if paire:
+                totaux = _totaux(controle, paire.get("etic_docs"), paire.get("hubspot"))
+                comparaison.append(_ligne(libelle, *totaux))
+            else:
+                sans_valeurs.append(libelle)
+    actions = []
+    if a_corriger:
+        actions.append(f"corrigez {_et(a_corriger)} de la transaction dans HubSpot")
+    if CONTROLE_INTERVENANT_NON_ASSOCIE in controles:
+        actions.append(
+            "associez à la transaction les contacts cités dans les phases, avec le libellé "
+            f"« {_libelle_intervenant()} »"
+        )
+    if actions:
+        consigne = _phrase(" et ".join(actions) + ", ou reprenez le phasage de l'étude")
+    elif CONTROLE_REPARTITION_JEH_PHASE in controles:
         # Écart interne au phasage : HubSpot n'y est pour rien, le corriger n'y changerait rien.
-        return Redaction(comparaison, "Reprenez le phasage de l'étude.")
-    return Redaction(
-        comparaison, "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
-    )
+        consigne = "Reprenez la répartition des JEH dans le phasage de l'étude."
+    else:
+        # Épisode consigné sans ses contrôles : rien ne dit où est l'écart.
+        consigne = "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
+    return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), consigne]))
 
 
 def _numero_divergent(details: Mapping[str, Any]) -> Redaction:
@@ -269,12 +339,10 @@ def _numero_divergent(details: Mapping[str, Any]) -> Redaction:
             ),
         )
     return Redaction(
-        [
-            _ligne("Identifiant", en_base, "Illisible dans le nom"),
-            _ligne("Nom de la transaction", SANS_OBJET, details.get("dealname")),
-        ],
-        "Le nom doit commencer par l'identifiant (« NNNN - libellé », ou « NNNN - BC n » pour "
-        "un bon de commande) : corrigez-le dans HubSpot.",
+        [_ligne("Identifiant", en_base, "Illisible dans le nom")],
+        f"Le nom de la transaction{_cite(details.get('dealname'))} doit commencer par "
+        "l'identifiant (« NNNN - libellé », ou « NNNN - BC n » pour un bon de commande) : "
+        "corrigez-le dans HubSpot.",
     )
 
 
@@ -289,12 +357,9 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
         )
     if raison:
         return Redaction(
-            [
-                _ligne("Type de contrat", en_base, _type(brut) or brut),
-                _ligne("Nom de la transaction", SANS_OBJET, details.get("dealname")),
-            ],
-            "Le type de contrat ne correspond pas à la forme du nom : corrigez l'un ou l'autre "
-            "dans HubSpot.",
+            [_ligne("Type de contrat", en_base, _type(brut) or brut)],
+            "Le type de contrat de la transaction ne correspond pas à la forme de son nom"
+            f"{_cite(details.get('dealname'))} : corrigez l'un ou l'autre dans HubSpot.",
         )
     return Redaction(
         [_ligne("Type de contrat", en_base, _type(brut))],
@@ -304,56 +369,157 @@ def _type_contradictoire(details: Mapping[str, Any]) -> Redaction:
     )
 
 
-def _ecart_du_complement(ecart: str, etic_docs: object, hubspot: object) -> tuple[str, str]:
-    """Les deux côtés d'un écart du complément de l'analyse (PHA-04, amendé le 2026-10-05).
+# --- Écarts d'une analyse de phasage -------------------------------------------------------
 
-    Ils ne comparent pas deux valeurs : ils disent ce qui manque pour compléter le phasage, et
-    où. Valeurs brutes posées par `phasage_resultat.completer` : pour la répartition, son motif
-    et le nombre d'intervenants.
-    """
-    if ecart == ECART_AUCUN_INTERVENANT:
-        return "Phases sans intervenant", "Aucun contact associé avec le libellé « Intervenant.e »"
-    if ecart == ECART_PRIX_JEH_INDETERMINE:
-        return "Absent du phasage", "Nombre de JEH, montant ou frais non renseignés"
-    return (
-        _MOTIFS_REPARTITION.get(str(etic_docs), "À saisir"),
-        f"{hubspot} intervenants" if isinstance(hubspot, int) else SANS_OBJET,
-    )
+
+@dataclass(frozen=True, slots=True)
+class RedactionEcart:
+    """Un écart d'analyse tel qu'il se lit, sur le modèle d'une incohérence : son titre, la
+    comparaison — une ligne pour un total, vide sinon —, la consigne, et les issues qui le
+    lèvent (`constants.ISSUES_ECART`), la principale d'abord."""
+
+    libelle: str
+    comparaison: list[LigneComparaison]
+    consigne: str
+    issues: tuple[str, ...]
 
 
 #: Pourquoi une répartition saisie est à revoir (`phasage_resultat.REPARTITION_*`).
 _MOTIFS_REPARTITION: Final[Mapping[str, str]] = {
-    "phases_modifiees": "À revoir : les JEH des phases ont changé depuis la saisie",
-    "contact_desassocie": "À revoir : elle donne des JEH à un contact qui n'est plus intervenant",
+    "phases_modifiees": "Les JEH des phases ont changé depuis la saisie : reprenez la répartition.",
+    "contact_desassocie": (
+        "Elle donne des JEH à un contact qui n'est plus intervenant de la transaction : "
+        "reprenez la répartition."
+    ),
 }
 
-
-_ECARTS_DU_COMPLEMENT: Final[frozenset[str]] = frozenset(
-    {ECART_AUCUN_INTERVENANT, ECART_REPARTITION_A_SAISIR, ECART_PRIX_JEH_INDETERMINE}
+#: Consigne d'un écart de totaux, après le constat de la différence.
+_SI_MAL_LU: Final[str] = (
+    "corrigez {propriete} dans HubSpot puis revérifiez, ou complétez l'analyse si le document "
+    "a été mal lu."
 )
 
 
-def _liste(valeur: object) -> str | None:
-    """Phrases de répartition, jointes par des virgules."""
-    if not isinstance(valeur, list):
+def _repartition_a_saisir(libelle: str, motif: object, intervenants: object) -> RedactionEcart:
+    """Valeurs posées par `phasage_resultat.completer` : le motif, le nombre d'intervenants."""
+    revoir = _MOTIFS_REPARTITION.get(str(motif))
+    if revoir:
+        return RedactionEcart("Répartition des JEH à revoir", [], revoir, (ISSUE_REPARTIR,))
+    consigne = (
+        f"La transaction compte {intervenants} intervenants : saisissez les JEH de chacun, "
+        "phase par phase."
+        if isinstance(intervenants, int)
+        else "Saisissez les JEH de chaque intervenant, phase par phase."
+    )
+    return RedactionEcart(libelle, [], consigne, (ISSUE_REPARTIR,))
+
+
+def _prix_jeh_indetermine(libelle: str, manquantes: object) -> RedactionEcart:
+    """`manquantes` : les propriétés à renseigner (`coherence_json.proprietes_prix_jeh_
+    manquantes`). Absentes — une analyse mise en attente avant qu'on les consigne —, la
+    consigne cite les deux qui suffisent."""
+    noms = [str(nom) for nom in manquantes] if isinstance(manquantes, list) else []
+    citees = _et([_propriete(nom) for nom in noms or (PROPRIETE_NB_JEH, PROPRIETE_PRIX_TOTAL)])
+    return RedactionEcart(
+        libelle,
+        [],
+        # « ou corrigez » : un nombre de JEH à 0 est renseigné, mais ne divise rien.
+        "Le phasage ne donne pas le prix du JEH, et la transaction ne permet pas de le calculer : "
+        f"renseignez ou corrigez {citees} dans HubSpot, puis revérifiez.",
+        (ISSUE_REVERIFIER, ISSUE_COMPLETER),
+    )
+
+
+def _difference(controle: str, etic_docs: object, hubspot: object) -> str | None:
+    """`Le phasage compte 2 JEH de plus que la transaction`, ou `None` sans deux nombres."""
+    if not all(
+        isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+        for valeur in (etic_docs, hubspot)
+    ):
         return None
-    return ", ".join(str(element) for element in valeur) or None
+    ecart = float(etic_docs) - float(hubspot)  # type: ignore[arg-type]
+    sens = "de plus" if ecart > 0 else "de moins"
+    if controle == CONTROLE_TOTAL_JEH:
+        return f"Le phasage compte {_nombre(abs(ecart))}{INSECABLE}JEH {sens} que la transaction"
+    return f"Les phases totalisent {_montant(abs(ecart))} {sens} que la transaction"
 
 
-def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> LigneComparaison:
-    """Un écart d'analyse (PHA-04) rédigé pour l'affichage, comme une ligne d'incohérence.
+def _ecart_de_total(
+    controle: str, libelle: str, etic_docs: object, hubspot: object
+) -> RedactionEcart:
+    consigne = _SI_MAL_LU.format(propriete=_propriete(_PROPRIETE_DU_TOTAL[controle]))
+    difference = _difference(controle, etic_docs, hubspot)
+    return RedactionEcart(
+        libelle,
+        [_ligne(libelle, *_totaux(controle, etic_docs, hubspot))],
+        f"{difference} : {consigne}" if difference else _phrase(consigne),
+        (ISSUE_REVERIFIER, ISSUE_COMPLETER),
+    )
 
-    Les écarts de totaux sont les contrôles mêmes de `phasage_incoherent` (MET-17) : mis en
-    forme ici par les mêmes fonctions, ils se lisent mot pour mot comme l'incohérence qu'ils
-    ouvriraient. L'admin et la carte affichent la ligne telle quelle.
+
+def rediger_ecart(ecart: str, valeurs: Mapping[str, Any]) -> RedactionEcart:
+    """Un écart d'analyse (PHA-04) rédigé pour l'affichage : un tableau seulement quand il
+    compare deux valeurs, une consigne toujours.
+
+    Les écarts de totaux sont les contrôles mêmes de `phasage_incoherent` (MET-17) : leurs
+    valeurs se mettent en forme par les mêmes fonctions que la comparaison de l'incohérence
+    qu'ils ouvriraient. Les autres disent ce qui manque pour compléter le phasage, et où le
+    régler. L'admin et la carte affichent le tout tel quel.
     """
     libelle = libelles.libelle(libelles.ECARTS_PHASAGE, ecart)
     etic_docs, hubspot = valeurs.get("etic_docs"), valeurs.get("hubspot")
-    if ecart in _ECARTS_DU_COMPLEMENT:
-        return _ligne(libelle, *_ecart_du_complement(ecart, etic_docs, hubspot))
+    if ecart in _PROPRIETE_DU_TOTAL:
+        return _ecart_de_total(ecart, libelle, etic_docs, hubspot)
+    if ecart == ECART_REPARTITION_A_SAISIR:
+        return _repartition_a_saisir(libelle, etic_docs, hubspot)
+    if ecart == ECART_PRIX_JEH_INDETERMINE:
+        return _prix_jeh_indetermine(libelle, hubspot)
     if ecart == CONTROLE_REPARTITION_JEH_PHASE:
-        return _ligne(libelle, _liste(etic_docs), SANS_OBJET)
-    return _ligne(libelle, *_totaux(ecart, etic_docs, hubspot))
+        # Même rédaction que l'incohérence qu'il ouvrirait : depuis le détail chiffré.
+        consigne = " ".join([*_phrases_repartition(valeurs), "Reprenez la répartition des JEH."])
+        return RedactionEcart(libelle, [], consigne, (ISSUE_REPARTIR,))
+    if ecart == ECART_AUCUN_INTERVENANT:
+        return RedactionEcart(
+            libelle,
+            [],
+            "Associez chaque intervenant à la transaction dans HubSpot avec le libellé "
+            f"« {_libelle_intervenant()} », puis revérifiez.",
+            (ISSUE_REVERIFIER,),
+        )
+    # Un contrôle que cette rédaction ne connaît pas encore : une consigne générale plutôt
+    # qu'une consigne précise et fausse.
+    return RedactionEcart(
+        libelle, [], "Corrigez la transaction dans HubSpot, puis revérifiez.", (ISSUE_REVERIFIER,)
+    )
+
+
+def issues_analyse(
+    etat: str, ecarts: Sequence[RedactionEcart], *, repartition_possible: bool
+) -> list[str]:
+    """Issues qui lèvent l'attente d'une analyse, la principale d'abord (PHA-05).
+
+    La principale est celle qui lève un écart, dans l'ordre de `constants.ISSUES_ECART` : la
+    répartition d'abord — c'est la saisie qu'on attend, et elle revérifie aussi —, puis la
+    revérification. Sans écart, compléter pour une analyse `incomplete` (le document ne dit pas
+    tout), revérifier pour une attente sans confrontation (HubSpot n'a pas répondu). Vide hors
+    de ces deux états : il n'y a rien à lever. Répartir n'en est une que si la saisie est
+    proposée (`repartition_possible`) : un bouton mis en avant doit être à l'écran.
+    """
+    if etat not in (ETAT_ANALYSE_INCOMPLETE, ETAT_ANALYSE_EN_ATTENTE):
+        return []
+    proposees = [
+        [issue for issue in redaction.issues if repartition_possible or issue != ISSUE_REPARTIR]
+        for redaction in ecarts
+    ]
+    premieres = {issues[0] for issues in proposees if issues}
+    principale = next(
+        (issue for issue in ISSUES_ECART if issue in premieres),
+        ISSUE_COMPLETER if etat == ETAT_ANALYSE_INCOMPLETE else ISSUE_REVERIFIER,
+    )
+    autres = [issue for issues in proposees for issue in issues]
+    if etat == ETAT_ANALYSE_INCOMPLETE:
+        autres.append(ISSUE_COMPLETER)
+    return list(dict.fromkeys([principale, *autres]))
 
 
 def rediger(

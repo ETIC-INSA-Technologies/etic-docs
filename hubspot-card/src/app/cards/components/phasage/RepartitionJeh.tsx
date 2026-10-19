@@ -38,6 +38,8 @@ interface ProprietesRepartitionJeh {
   nomsIntervenants: ReadonlyMap<string, string>;
   actionEnCours: ActionPhasage | null;
   onRepartir: (repartition: JehIntervenant[][]) => void;
+  /** Faux quand une autre issue lève l'attente : le bouton n'est alors pas mis en avant. */
+  principale?: boolean;
 }
 
 /** JEH pré-remplis, par phase puis par intervenant : le serveur sert une valeur par colonne. */
@@ -68,6 +70,7 @@ export function RepartitionJeh({
   nomsIntervenants,
   actionEnCours,
   onRepartir,
+  principale = true,
 }: ProprietesRepartitionJeh) {
   const [saisie, setSaisie] = useState(() => saisieInitiale(repartition));
   const occupe = actionEnCours !== null;
@@ -138,7 +141,7 @@ export function RepartitionJeh({
       })}
 
       <LoadingButton
-        variant="primary"
+        variant={principale ? 'primary' : 'secondary'}
         size="sm"
         disabled={occupe || !juste}
         loading={actionEnCours === 'repartition'}

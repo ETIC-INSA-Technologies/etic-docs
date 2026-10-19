@@ -103,6 +103,7 @@ export const ANALYSE = {
   lien_drive: "https://drive.google.com/open?id=drive-phasage",
   manques: [],
   ecarts: [],
+  issues: [],
   erreur: null,
   contextes: [],
   repartition: null,

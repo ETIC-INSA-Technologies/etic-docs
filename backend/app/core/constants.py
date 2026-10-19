@@ -145,6 +145,22 @@ ECARTS_PHASAGE: Final[tuple[str, ...]] = (
     CONTROLE_PRIX_TOTAL,
 )
 
+# Issues d'une analyse en attente (PHA-05) que designent ses ecarts : l'admin et la carte
+# mettent en avant la premiere de `issues` (`schemas/phasage.py`). Reprendre de zero n'en est
+# jamais une : elle jette le travail fait.
+ISSUE_REPARTIR: Final[str] = "repartir"
+ISSUE_REVERIFIER: Final[str] = "reverifier"
+ISSUE_COMPLETER: Final[str] = "completer"
+ISSUES_ECART: Final[tuple[str, ...]] = (ISSUE_REPARTIR, ISSUE_REVERIFIER, ISSUE_COMPLETER)
+
+# Proprietes de la transaction que comparent les controles de totaux du phasage (§5.6) :
+# le nombre de JEH vendus, et le total signe sans frais — le prix des phases, la ou `amount`
+# y ajoute les frais (decision du 2026-09-23). Ce sont aussi les deux qui suffisent a deduire
+# le prix du JEH (PHA-04). Ici plutot que dans `coherence_json` : la redaction les cite, et
+# `coherence_json` importe deja la redaction.
+PROPRIETE_NB_JEH: Final[str] = "nombre_de_jeh"
+PROPRIETE_PRIX_TOTAL: Final[str] = "total_signe_sans_frais"
+
 # Code d'erreur d'une analyse restee `en_attente` sans confrontation : HubSpot n'a pas repondu,
 # la liste d'ecarts est vide sans que rien ait ete controle (PHA-04). L'admin et la carte le
 # lisent pour ne pas presenter ce vide comme « aucun ecart ».

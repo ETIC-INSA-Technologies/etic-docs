@@ -111,6 +111,28 @@ def test_pha04_un_prix_du_jeh_indeductible_n_est_pas_invente(proprietes):
     assert coherence_json.prix_jeh_transaction(proprietes) is None
 
 
+@pytest.mark.parametrize(
+    ("proprietes", "manquantes"),
+    [
+        pytest.param({"total_signe_sans_frais": "6400"}, ["nombre_de_jeh"], id="jeh"),
+        pytest.param(
+            {"nombre_de_jeh": "0", "amount": "abc"},
+            ["nombre_de_jeh", "total_signe_sans_frais"],
+            id="les_deux",
+        ),
+        pytest.param(
+            {"nombre_de_jeh": "14", "amount": "7140", "frais_de_gestion": "700"},
+            ["total_signe_sans_frais"],
+            id="eco_participation_absente",
+        ),
+        pytest.param({"nombre_de_jeh": "20", "total_signe_sans_frais": "6400"}, [], id="aucune"),
+    ],
+)
+def test_pha04_l_ecart_de_prix_nomme_les_proprietes_a_renseigner(proprietes, manquantes):
+    """La consigne de l'écart cite ce qu'il faut renseigner, pas « JEH, montant ou frais »."""
+    assert coherence_json.proprietes_prix_jeh_manquantes(proprietes) == manquantes
+
+
 # --- Complément : intervenants et répartition ----------------------------------------------
 
 
@@ -219,6 +241,7 @@ def test_pha04_un_prix_absent_partout_est_un_ecart():
     _, ecarts = phasage_resultat.completer(_extraction(), {"nombre_de_jeh": "20"}, [JEANNE], None)
 
     assert _codes(ecarts) == [ECART_PRIX_JEH_INDETERMINE]
+    assert ecarts[0]["valeurs"]["hubspot"] == ["total_signe_sans_frais"]
 
 
 def test_pha04_le_prix_ecrit_par_le_document_suffit():

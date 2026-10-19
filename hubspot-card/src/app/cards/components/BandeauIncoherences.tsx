@@ -2,8 +2,9 @@
  * Bandeau des incohérences entre l'étude et sa transaction HubSpot (cahier §5.1.1).
  *
  * Affiché tant qu'une incohérence est ouverte : identifiant en double, transaction renommée,
- * type de contrat contradictoire. Chacune montre l'écart côte à côte (ETIC Docs / HubSpot) puis,
- * en une phrase, quoi corriger ; tout est rédigé par le serveur. Quand HubSpot
+ * type de contrat contradictoire. Chacune montre côte à côte ce qui se compare (ETIC Docs /
+ * HubSpot) puis le message : ce qui n'a qu'un côté (le nom de la transaction, une phase mal
+ * répartie), et quoi corriger ; tout est rédigé par le serveur. Quand HubSpot
  * est déjà juste, le serveur propose aussi une **correction** — faire suivre l'étude (identifiant,
  * type de contrat) ou la rattacher à cette transaction — dont il rédige le libellé : la carte se
  * contente d'afficher le bouton. Sinon, l'incohérence disparaît au rechargement qui suit la
@@ -87,7 +88,7 @@ export function BandeauIncoherences({
                 </TableBody>
               </Table>
             ) : null}
-            <Text variant="microcopy">{incoherence.message}</Text>
+            <Text>{incoherence.message}</Text>
           </Flex>
         </Alert>
       ))}

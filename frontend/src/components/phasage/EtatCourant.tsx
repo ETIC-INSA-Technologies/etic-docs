@@ -1,6 +1,7 @@
 import { formaterDateHeure } from "../../lib/format";
 import { grouperManques } from "../../lib/phasage";
 import type { AnalysePhasage, EcartPhasage, ManquePhasage } from "../../types/api";
+import { EcartIncoherence } from "../EcartIncoherence";
 
 /** Ce que l'état courant veut dire, et ce qu'il appelle — une phrase par état,
  *  jamais le code machine. */
@@ -51,8 +52,8 @@ export function EtatCourant({ analyse }: { analyse: AnalysePhasage }) {
             </p>
           ) : (
             <p className="max-w-prose text-sm text-ink">
-              Le résultat est complet, mais il s'écarte de la transaction HubSpot. Rien n'est
-              appliqué tant que l'écart demeure.
+              Le résultat est complet, mais des points restent à régler. Rien n'est appliqué
+              d'ici là.
             </p>
           )}
           {ecarts.length > 0 && <Ecarts ecarts={ecarts} />}
@@ -127,40 +128,31 @@ function Manques({ manques }: { manques: ManquePhasage[] }) {
   );
 }
 
-/** PHA-04 — les écarts, chacun avec ses deux valeurs côte à côte : ce que le
- *  phasage dit, ce que la transaction dit. Libellé et valeurs sont rédigés par
- *  le serveur, comme pour une incohérence. */
+/** PHA-04 — ce qui reste à régler, chacun avec sa consigne, lu comme une
+ *  incohérence : seul un écart qui oppose deux valeurs (totaux) les montre côte à
+ *  côte, sa ligne portant alors son nom ; les autres disent ce qui manque. */
 function Ecarts({ ecarts }: { ecarts: EcartPhasage[] }) {
   return (
     <div>
       <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
-        {ecarts.length === 1 ? "Écart avec la transaction" : `${ecarts.length} écarts avec la transaction`}
+        À régler avant d'appliquer le phasage
       </h3>
       <ul className="space-y-3">
         {ecarts.map((ecart, index) => (
           <li key={`${ecart.ecart}-${index}`} className="rounded-md border border-line px-3 py-2">
-            <p className="text-sm font-medium text-ink">{ecart.ecart_libelle}</p>
-            <table className="mt-1 text-sm">
-              <thead>
-                <tr className="text-xs text-muted">
-                  <th scope="col" className="pr-4 text-left font-medium">
-                    Phasage analysé
-                  </th>
-                  <th scope="col" className="text-left font-medium">
-                    Transaction HubSpot
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="align-baseline">
-                  <td className="pr-4 text-ink">{ecart.etic_docs}</td>
-                  <td className="text-ink">{ecart.hubspot}</td>
-                </tr>
-              </tbody>
-            </table>
+            {ecart.comparaison.length === 0 && (
+              <p className="text-sm font-medium text-ink">{ecart.ecart_libelle}</p>
+            )}
+            <EcartIncoherence
+              comparaison={ecart.comparaison}
+              message={ecart.consigne}
+              entetes={ENTETES_ECART}
+            />
           </li>
         ))}
       </ul>
     </div>
   );
 }
+
+const ENTETES_ECART = ["Phasage déposé", "Transaction HubSpot"] as const;

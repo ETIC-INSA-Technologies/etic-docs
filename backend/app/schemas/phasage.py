@@ -28,6 +28,7 @@ from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
 from app.schemas.etude_json import EtudeJsonV4, IntervenantPhase
+from app.schemas.incoherence import LigneComparaison
 
 #: États d'une analyse (PHA-03) — miroir de `constants.ETATS_ANALYSE`, et donc du `CHECK` de
 #: `analyses_phasage.etat` (`test_analyse_phasage.py` les confronte). Déclarés en `Literal` pour
@@ -60,19 +61,25 @@ class ManqueOut(BaseModel):
     raison: str
 
 
-class EcartOut(BaseModel):
-    """Un écart entre le résultat et la transaction HubSpot (PHA-04).
+#: Issues d'une analyse en attente (PHA-05) — miroir de `constants.ISSUES_ECART`.
+IssueAnalyse = Literal["repartir", "reverifier", "completer"]
 
-    Les deux côtés de la comparaison arrivent **rédigés**, comme ceux d'une incohérence
-    (`redaction_incoherences.rediger_ecart`) : `etic_docs`, ce que l'analyse dit ; `hubspot`,
-    ce que la transaction dit — ou pourquoi elle n'a pas de contrepartie. Montants, nombres et
-    noms sont mis en forme une fois, ici, pour l'admin comme pour la carte.
+
+class EcartOut(BaseModel):
+    """Un écart entre le résultat et la transaction HubSpot (PHA-04), **rédigé** par
+    `redaction_incoherences.rediger_ecart` pour l'admin comme pour la carte, sur le modèle
+    d'une incohérence.
+
+    `ecart_libelle` le nomme. `comparaison` n'a de ligne que pour un écart qui oppose deux
+    valeurs (totaux de JEH et de prix) : `etic_docs`, ce que dit le phasage ; `hubspot`, ce que
+    dit la transaction ; son `libelle` reprend `ecart_libelle`. Les autres disent ce qui manque,
+    et ne se mettent pas en tableau. `consigne` dit quoi faire.
     """
 
     ecart: CodeEcart
     ecart_libelle: str
-    etic_docs: str
-    hubspot: str
+    comparaison: list[LigneComparaison]
+    consigne: str
 
 
 class ErreurAnalyseOut(BaseModel):
@@ -178,6 +185,10 @@ class AnalyseBaseOut(BaseModel):
     #: Écarts avec la transaction ; vide hors de l'état `en_attente`, et vide aussi en attente
     #: d'un HubSpot indisponible (rien n'a pu être confronté, voir `erreur`).
     ecarts: list[EcartOut] = Field(default_factory=list)
+    #: Issues qui lèvent l'attente, la principale d'abord — celle que l'admin et la carte
+    #: mettent en avant (`redaction_incoherences.issues_analyse`). Vide hors des états
+    #: `incomplete` et `en_attente`.
+    issues: list[IssueAnalyse] = Field(default_factory=list)
     #: Ce qui bloque, quand quelque chose bloque : panne du fournisseur, CRM injoignable.
     erreur: ErreurAnalyseOut | None = None
     contextes: list[ContexteOut] = Field(default_factory=list)
@@ -276,8 +287,16 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
     l'inverse au niveau du module ferait un cycle.
     """
     from app.services import analyse_phasage
+    from app.services.redaction_incoherences import issues_analyse, rediger_ecart
 
     extraction = analyse_phasage.resultat_valide(analyse)
+    redactions = [
+        (brut["ecart"], rediger_ecart(brut["ecart"], brut["valeurs"]))
+        for brut in analyse.ecarts or []
+    ]
+    repartition = _repartition_out(
+        analyse_phasage.repartition_proposee(analyse, extraction), extraction
+    )
     return {
         "id": analyse.id,
         "etude_id": analyse.etude_id,
@@ -286,35 +305,29 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         "fichier": analyse.nom_fichier,
         "lien_drive": lien_fichier(analyse.drive_file_id) if analyse.drive_file_id else None,
         "manques": _manques_out(extraction),
-        "ecarts": [_ecart_out(ecart) for ecart in analyse.ecarts or []],
+        "ecarts": [
+            EcartOut(
+                ecart=code,
+                ecart_libelle=redaction.libelle,
+                comparaison=redaction.comparaison,
+                consigne=redaction.consigne,
+            )
+            for code, redaction in redactions
+        ],
+        "issues": issues_analyse(
+            analyse.etat,
+            [redaction for _, redaction in redactions],
+            repartition_possible=repartition is not None,
+        ),
         "erreur": ErreurAnalyseOut.model_validate(analyse.erreur) if analyse.erreur else None,
         "contextes": [_contexte_out(contexte) for contexte in analyse.contextes or []],
-        "repartition": _repartition_out(
-            analyse_phasage.repartition_proposee(analyse, extraction), extraction
-        ),
+        "repartition": repartition,
         "modele": analyse.modele,
         "nb_appels_ia": analyse.nb_appels_ia,
         "applique_le": analyse.applique_le,
         "created_at": analyse.created_at,
         "updated_at": analyse.updated_at,
     }
-
-
-def _ecart_out(brut: dict[str, Any]) -> EcartOut:
-    """Un écart tel que l'analyse l'écrit (`analyse_phasage.controler`) : code et valeurs.
-
-    Import local, comme dans `_manques_out` : les schémas ne dépendent pas des services au
-    chargement du module.
-    """
-    from app.services.redaction_incoherences import rediger_ecart
-
-    ligne = rediger_ecart(brut["ecart"], brut["valeurs"])
-    return EcartOut(
-        ecart=brut["ecart"],
-        ecart_libelle=ligne.libelle,
-        etic_docs=ligne.etic_docs,
-        hubspot=ligne.hubspot,
-    )
 
 
 def _contexte_out(brut: dict[str, Any]) -> ContexteOut:

@@ -2,9 +2,9 @@
  * Mise en forme propre à l'analyse du phasage technique (HUB-07, §5.6).
  *
  * Même règle qu'ailleurs dans la carte : **rien de rédigeable n'est rédigé ici**. L'état et
- * l'écart arrivent avec leur texte (`etat_libelle`, `ecart_libelle`), les deux côtés d'un écart
- * et le champ d'un manque arrivent rédigés (`etic_docs`, `hubspot`, `champ_libelle`), et la
- * raison d'un manque est écrite par le serveur.
+ * l'écart arrivent avec leur texte (`etat_libelle`, `ecart_libelle`), la comparaison et la
+ * consigne d'un écart et le champ d'un manque arrivent rédigés (`comparaison`, `consigne`,
+ * `champ_libelle`), et la raison d'un manque est écrite par le serveur.
  *
  * Reste le **choix d'une couleur** pour l'étiquette d'état, affaire de rendu. Les montants et
  * les dates de l'aperçu se mettent en forme dans `format.ts`, comme le reste de la carte.

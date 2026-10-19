@@ -21,6 +21,8 @@ import { FormulaireRepartition } from "./FormulaireRepartition";
  * intervenants (`analyse.repartition` non nul) : avec un seul, il fait tout.
  */
 export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: AnalysePhasage }) {
+  // Le serveur désigne l'issue qui lève l'attente : seul son bouton est mis en avant.
+  const principale = analyse.issues[0];
   return (
     <Card>
       <CardHeader titre="Sortir de l'attente" />
@@ -36,15 +38,20 @@ export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: 
                 key={analyse.updated_at}
                 etudeId={etudeId}
                 repartition={analyse.repartition}
+                principale={principale === "repartir"}
               />
             </Issue>
           </li>
         )}
         <li className="px-4 py-4">
-          <Reverifier etudeId={etudeId} etat={analyse.etat} />
+          <Reverifier
+            etudeId={etudeId}
+            etat={analyse.etat}
+            principale={principale === "reverifier"}
+          />
         </li>
         <li className="px-4 py-4">
-          <Completer etudeId={etudeId} />
+          <Completer etudeId={etudeId} principale={principale === "completer"} />
         </li>
         <li className="px-4 py-4">
           <ReprendreDeZero etudeId={etudeId} />
@@ -64,7 +71,15 @@ export function IssuesAttente({ etudeId, analyse }: { etudeId: string; analyse: 
  *     rien y ajouter. Le serveur l'accepte, mais l'intitulé ne doit pas faire
  *     croire le contraire — c'est le complément qui lève un manque.
  */
-function Reverifier({ etudeId, etat }: { etudeId: string; etat: EtatAnalyse }) {
+function Reverifier({
+  etudeId,
+  etat,
+  principale,
+}: {
+  etudeId: string;
+  etat: EtatAnalyse;
+  principale: boolean;
+}) {
   const reverification = useReverifierPhasage(etudeId);
   const ecartAvecLeCrm = etat === "en_attente";
   return (
@@ -74,13 +89,13 @@ function Reverifier({ etudeId, etat }: { etudeId: string; etat: EtatAnalyse }) {
       }
       description={
         ecartAvecLeCrm
-          ? "Une fois la transaction corrigée (contacts associés avec le libellé « Intervenant.e », prix du JEH, nombre de JEH, montant), le résultat conservé est recontrôlé tel quel."
+          ? "Une fois la transaction corrigée comme l'indique chaque écart, le résultat conservé est recontrôlé tel quel."
           : "Ce qui manque vient du document : pour le lever, complétez par un contexte."
       }
       erreur={reverification.error}
     >
       <Button
-        variante="primaire"
+        variante={principale ? "primaire" : "secondaire"}
         taille="sm"
         occupe={reverification.isPending}
         onClick={() => reverification.mutate()}
@@ -91,7 +106,7 @@ function Reverifier({ etudeId, etat }: { etudeId: string; etat: EtatAnalyse }) {
   );
 }
 
-function Completer({ etudeId }: { etudeId: string }) {
+function Completer({ etudeId, principale }: { etudeId: string; principale: boolean }) {
   const complement = useCompleterPhasage(etudeId);
   const [texte, setTexte] = useState("");
   const contexte = texte.trim();
@@ -120,7 +135,7 @@ function Completer({ etudeId }: { etudeId: string }) {
           )}
         </Field>
         <Button
-          variante="primaire"
+          variante={principale ? "primaire" : "secondaire"}
           taille="sm"
           disabled={contexte === ""}
           occupe={complement.isPending}

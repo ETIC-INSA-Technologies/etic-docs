@@ -114,8 +114,9 @@ export interface IntervenantCarte {
 /**
  * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceCarteOut`, §5.1.1) :
  * identifiant en double, transaction renommee, type de contrat contradictoire. Titre, ecart
- * (`comparaison`, ETIC Docs / HubSpot) et `message` (quoi faire, en une phrase) sont rediges par
- * le serveur — ETIC Docs ne renumerote jamais de lui-meme.
+ * (`comparaison`, ETIC Docs / HubSpot, seulement ce qui se compare) et `message` (ce qui n'a
+ * qu'un cote, puis quoi faire) sont rediges par le serveur — ETIC Docs ne renumerote jamais de
+ * lui-meme.
  */
 /** Une ligne de l'ecart (`LigneComparaison`) : ce que porte chaque cote, redige par le serveur. */
 export interface LigneComparaison {
@@ -521,17 +522,20 @@ export interface ManquePhasage {
   raison: string;
 }
 
+/** Issue qui lève l'attente d'une analyse (`IssueAnalyse`, PHA-05). */
+export type IssueAnalyse = 'repartir' | 'reverifier' | 'completer';
+
 /**
- * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04). Les deux côtés de la
- * comparaison arrivent rédigés par le serveur, comme ceux d'une incohérence : `etic_docs` (ce
- * que dit l'analyse) et `hubspot` (ce que dit la transaction, ou pourquoi elle n'a pas de
- * contrepartie). `ecart` est un code machine, qui ne sert que de clé.
+ * Un écart entre le résultat et la transaction (`EcartOut`, PHA-04), rédigé par le serveur.
+ * `comparaison` n'a de ligne que pour un écart qui oppose deux valeurs (totaux) : `etic_docs`,
+ * ce que dit le phasage ; `hubspot`, ce que dit la transaction. `consigne` dit quoi faire.
+ * `ecart` est un code machine, qui ne sert que de clé.
  */
 export interface EcartPhasage {
   ecart: string;
   ecart_libelle: string;
-  etic_docs: string;
-  hubspot: string;
+  comparaison: LigneComparaison[];
+  consigne: string;
 }
 
 /** Ce qui empêche l'analyse d'avancer (`ErreurAnalyseOut`) : message déjà rédigé (NFR-06). */
@@ -683,6 +687,11 @@ export interface AnalysePhasage {
   manques: ManquePhasage[];
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
   ecarts: EcartPhasage[];
+  /**
+   * Issues qui lèvent l'attente, la principale d'abord : celle que la carte met en avant. Vide
+   * hors des états `incomplete` et `en_attente`.
+   */
+  issues: IssueAnalyse[];
   erreur: ErreurAnalyse | null;
   contextes: ContextePhasage[];
   /**

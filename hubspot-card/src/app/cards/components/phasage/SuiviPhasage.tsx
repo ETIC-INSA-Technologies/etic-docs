@@ -173,6 +173,7 @@ export function SuiviPhasage({
         (analyse.etat === ETAT_ANALYSE_INCOMPLETE ||
           analyse.etat === ETAT_ANALYSE_EN_ATTENTE) ? (
           <IssuesAttente
+            issues={analyse.issues}
             contextes={analyse.contextes}
             repartition={analyse.repartition}
             versionAnalyse={versionAnalyse}

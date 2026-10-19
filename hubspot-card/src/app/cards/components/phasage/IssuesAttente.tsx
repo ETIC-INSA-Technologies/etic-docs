@@ -12,15 +12,20 @@
  *    saisit les JEH de chaque phase pour chacun (`RepartitionJeh`), puis la cohérence est
  *    recontrôlée sans appel à l'IA. Proposée en tête : c'est la saisie qu'on attend de lui.
  *
- * Aucune n'est cachée selon l'état : c'est l'utilisateur qui sait ce qui bloque, et le serveur
- * refuse ce qui n'a pas lieu d'être. Toutes sont des écritures (AUTH-06) : un `eticdocs.read`
- * ne voit pas ce bloc, et une incohérence ouverte le désactive (§5.1.1).
+ * Aucune n'est retirée selon l'état : c'est l'utilisateur qui sait ce qui bloque, et le serveur
+ * refuse ce qui n'a pas lieu d'être. Mais le serveur désigne celles qui lèvent l'attente
+ * (`issues`, la principale d'abord) : la principale porte le seul bouton mis en avant, et le
+ * champ de contexte, quand rien ne l'appelle (un intervenant à associer dans HubSpot, par
+ * exemple), se replie derrière un bouton secondaire plutôt que d'occuper le panneau. Toutes
+ * sont des écritures (AUTH-06) : un `eticdocs.read` ne voit pas ce bloc, et une incohérence
+ * ouverte le désactive (§5.1.1).
  *
  * Le texte déjà envoyé n'est pas perdu : les contextes précédents sont relus au-dessus du champ,
  * pour qu'on sache ce qui a déjà été demandé (PHA-07).
  */
 
 import {
+  Button,
   Divider,
   Flex,
   LoadingButton,
@@ -32,6 +37,7 @@ import { useState } from 'react';
 import {
   TAILLE_MAX_CONTEXTE,
   type ContextePhasage,
+  type IssueAnalyse,
   type JehIntervenant,
   type RepartitionPhasage,
 } from '../../api/types.ts';
@@ -41,6 +47,8 @@ import { BoutonReprise } from './BoutonReprise.tsx';
 import { RepartitionJeh } from './RepartitionJeh.tsx';
 
 interface ProprietesIssuesAttente {
+  /** Issues qui lèvent l'attente, la principale d'abord — choisies par le serveur. */
+  issues: IssueAnalyse[];
   contextes: ContextePhasage[];
   /** Saisie de la répartition des JEH ; `null` : un seul intervenant, rien à saisir. */
   repartition: RepartitionPhasage | null;
@@ -56,6 +64,7 @@ interface ProprietesIssuesAttente {
 }
 
 export function IssuesAttente({
+  issues,
   contextes,
   repartition,
   versionAnalyse,
@@ -67,11 +76,17 @@ export function IssuesAttente({
   onReprendre,
 }: ProprietesIssuesAttente) {
   const [texte, setTexte] = useState('');
+  const [contexteDeplie, setContexteDeplie] = useState(false);
+  // Le champ s'ouvre de lui-même quand le document est en cause, ou pour relire un contexte
+  // déjà transmis.
+  const contexteOuvert =
+    contexteDeplie || contextes.length > 0 || issues.includes('completer');
 
   const longueur = texte.length;
   const envoyable = texte.trim().length > 0 && longueur <= TAILLE_MAX_CONTEXTE;
   // Une action en vol fige les autres : elles porteraient sur un état en train de changer.
   const occupe = actionEnCours !== null;
+  const principale = issues[0];
 
   return (
     <Flex direction="column" gap="small">
@@ -88,12 +103,12 @@ export function IssuesAttente({
           nomsIntervenants={nomsIntervenants}
           actionEnCours={actionEnCours}
           onRepartir={onRepartir}
+          principale={principale === 'repartir'}
         />
       ) : null}
 
       <LoadingButton
-        // Un seul bouton principal : la répartition, quand elle est à saisir.
-        variant={repartition ? 'secondary' : 'primary'}
+        variant={principale === 'reverifier' ? 'primary' : 'secondary'}
         size="sm"
         disabled={occupe}
         loading={actionEnCours === 'reverification'}
@@ -102,54 +117,67 @@ export function IssuesAttente({
         Revérifier après correction dans HubSpot
       </LoadingButton>
 
-      <Flex direction="column" gap="extra-small">
-        {contextes.length > 0 ? (
-          <Flex direction="column" gap="flush">
-            <Text variant="microcopy" format={{ fontWeight: 'demibold' }}>
-              Déjà transmis à l’analyse
-            </Text>
-            {contextes.map((contexte, rang) => (
-              <Text
-                key={`${rang}-${contexte.texte.slice(0, 16)}`}
-                variant="microcopy"
-              >
-                {`${formaterHorodatage(contexte.ajoute_le)} — ${contexte.texte}`}
+      {contexteOuvert ? (
+        <Flex direction="column" gap="extra-small">
+          {contextes.length > 0 ? (
+            <Flex direction="column" gap="flush">
+              <Text variant="microcopy" format={{ fontWeight: 'demibold' }}>
+                Déjà transmis à l’analyse
               </Text>
-            ))}
-          </Flex>
-        ) : null}
+              {contextes.map((contexte, rang) => (
+                <Text
+                  key={`${rang}-${contexte.texte.slice(0, 16)}`}
+                  variant="microcopy"
+                >
+                  {`${formaterHorodatage(contexte.ajoute_le)} — ${contexte.texte}`}
+                </Text>
+              ))}
+            </Flex>
+          ) : null}
 
-        <TextArea
-          label="Contexte complémentaire"
-          name="contexte-phasage"
-          rows={4}
-          resize="vertical"
-          maxLength={TAILLE_MAX_CONTEXTE}
-          placeholder="Ce que le document ne dit pas, ou ce qu’il faut corriger dans ce qui en a été lu."
-          description={`${longueur} / ${TAILLE_MAX_CONTEXTE} caractères`}
-          error={longueur > TAILLE_MAX_CONTEXTE}
-          validationMessage={
-            longueur > TAILLE_MAX_CONTEXTE
-              ? `Le contexte est limité à ${TAILLE_MAX_CONTEXTE} caractères.`
-              : undefined
-          }
-          // `onInput` tient le compteur à jour à la frappe ; `onChange` rattrape un collage ou
-          // une validation au clavier, que le SDK ne remonte qu'à la sortie du champ.
-          onInput={setTexte}
-          onChange={setTexte}
-        />
-        <LoadingButton
+          <TextArea
+            label="Contexte complémentaire"
+            name="contexte-phasage"
+            rows={4}
+            resize="vertical"
+            maxLength={TAILLE_MAX_CONTEXTE}
+            placeholder="Ce que le document ne dit pas, ou ce qu’il faut corriger dans ce qui en a été lu."
+            description={`${longueur} / ${TAILLE_MAX_CONTEXTE} caractères`}
+            error={longueur > TAILLE_MAX_CONTEXTE}
+            validationMessage={
+              longueur > TAILLE_MAX_CONTEXTE
+                ? `Le contexte est limité à ${TAILLE_MAX_CONTEXTE} caractères.`
+                : undefined
+            }
+            // `onInput` tient le compteur à jour à la frappe ; `onChange` rattrape un collage ou
+            // une validation au clavier, que le SDK ne remonte qu'à la sortie du champ.
+            onInput={setTexte}
+            onChange={setTexte}
+          />
+          <LoadingButton
+            variant={principale === 'completer' ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={occupe || !envoyable}
+            loading={actionEnCours === 'completion'}
+            onClick={() => {
+              onCompleter(texte.trim());
+            }}
+          >
+            Relancer l’analyse avec ce contexte
+          </LoadingButton>
+        </Flex>
+      ) : (
+        <Button
           variant="secondary"
           size="sm"
-          disabled={occupe || !envoyable}
-          loading={actionEnCours === 'completion'}
+          disabled={occupe}
           onClick={() => {
-            onCompleter(texte.trim());
+            setContexteDeplie(true);
           }}
         >
-          Relancer l’analyse avec ce contexte
-        </LoadingButton>
-      </Flex>
+          Corriger ce que l’analyse a lu du document
+        </Button>
+      )}
 
       <BoutonReprise actionEnCours={actionEnCours} onReprendre={onReprendre} />
     </Flex>

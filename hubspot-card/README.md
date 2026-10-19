@@ -317,8 +317,8 @@ hubspot-card/
           SuiviPhasage.tsx              # HUB-07 — le parcours complet, contenu du panneau
           FichierPhasage.tsx            # lien vers le PDF déposé (barre latérale et panneau)
           ManquesPhasage.tsx            # manques traduits en langage métier (PHA-02)
-          EcartsPhasage.tsx             # écarts avec HubSpot, côte à côte (PHA-04)
-          IssuesAttente.tsx             # les issues de l'attente (PHA-05)
+          EcartsPhasage.tsx             # écarts avec HubSpot : consigne, totaux côte à côte (PHA-04)
+          IssuesAttente.tsx             # les issues de l'attente, celle de l'écart en avant (PHA-05)
           RepartitionJeh.tsx            # saisie de la répartition des JEH entre intervenants
           BoutonReprise.tsx             # « reprendre de zéro », en deux temps (PHA-05)
           ApercuPhasage.tsx             # aperçu avant confirmation (PHA-06)
@@ -461,7 +461,7 @@ servent `frame-ancestors 'none'`.
 
 | Surface | Où | Pourquoi celle-là |
 |---|---|---|
-| `Panel` `lg`, `variant="modal"` | phasage technique (`components/phasage/AccesPhasage.tsx`) | De la consultation : fichier, manques, écarts côte à côte, aperçu des phases. Le panneau se referme sans rien perdre — l'état vit dans `usePhasage`, au niveau de la carte, et le suivi continue d'interroger le serveur panneau fermé |
+| `Panel` `lg`, `variant="modal"` | phasage technique (`components/phasage/AccesPhasage.tsx`) | De la consultation : fichier, manques, écarts et leurs consignes, aperçu des phases. Le panneau se referme sans rien perdre — l'état vit dans `usePhasage`, au niveau de la carte, et le suivi continue d'interroger le serveur panneau fermé |
 | `Modal` `lg` | création d'un document (`components/generation/ActionGeneration.tsx`), HUB-08 et HUB-09 | Une action que l'on mène jusqu'au bout : choix du type, simulation, manques, rétribution, confirmation. Modale parce qu'elle se termine ou s'annule |
 | `Modal` `md` | frais de gestion (`components/frais/ActionFrais.tsx`) | Deux champs : la largeur n'y ajouterait rien |
 | `openIframeModal` 720 × 640 | dépôt du phasage (`EticDocsCard.tsx`), AUTH-09 | Le PDF dépasse le plafond de 1 Mo de `hubspot.fetch()` : il se dépose sur la page `/phasage/depot` de l'admin, affichée dans la fenêtre. Le panneau du phasage est refermé avant — « reprendre de zéro » s'y déclenche — et la fermeture de la fenêtre fait relire l'état. HubSpot accole sa query string (`?userId=…&portalId=…`) au fragment du lien, `#jeton=…?userId=…` : la page coupe le fragment au premier `?` avant d'y lire le jeton |

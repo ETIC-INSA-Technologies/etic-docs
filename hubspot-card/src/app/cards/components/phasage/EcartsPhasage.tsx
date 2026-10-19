@@ -1,10 +1,12 @@
 /**
- * Écarts entre le résultat d'une analyse et la transaction HubSpot (PHA-04).
+ * Ce qui reste à régler entre le résultat d'une analyse et la transaction HubSpot (PHA-04).
  *
  * Deux situations que rien ne doit confondre :
  *
- * - **des écarts ont été constatés** : chacun s'affiche avec les deux valeurs côte à côte,
- *   ETIC Docs et HubSpot, comme le bandeau d'incohérence de la carte (§5.1.1) ;
+ * - **des écarts ont été constatés** : chacun s'affiche avec sa consigne. Seuls ceux qui
+ *   opposent deux valeurs (totaux de JEH et de prix) se mettent en tableau, phasage d'un côté,
+ *   transaction de l'autre ; les autres disent ce qui manque — deux colonnes à rapprocher n'y
+ *   apprendraient rien ;
  * - **le contrôle n'a pas pu avoir lieu** : HubSpot était injoignable, l'analyse reste en
  *   attente et sa liste d'écarts est **vide**. Ce n'est surtout pas « aucun écart » — afficher
  *   un résultat comme vérifié alors que personne ne l'a vérifié mènerait à l'appliquer.
@@ -56,40 +58,38 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
   }
 
   return (
-    <Flex direction="column" gap="extra-small">
+    <Flex direction="column" gap="small">
       <Text format={{ fontWeight: 'demibold' }}>
-        {ecarts.length === 1
-          ? 'Un écart avec la transaction'
-          : `${ecarts.length} écarts avec la transaction`}
+        À régler avant d’appliquer le phasage
       </Text>
-      <Table bordered={false} density="compact" flush>
-        <TableHead>
-          <TableRow>
-            <TableHeader>Écart</TableHeader>
-            <TableHeader>Phasage</TableHeader>
-            <TableHeader>HubSpot</TableHeader>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {ecarts.map((ecart) => (
-            <TableRow key={ecart.ecart}>
-              <TableCell>
-                {/* Libellé rédigé par le serveur : aucune table de traduction dans la carte. */}
-                <Text format={{ fontWeight: 'demibold' }}>
-                  {ecart.ecart_libelle}
-                </Text>
-              </TableCell>
-              {/* Valeurs rédigées par le serveur, comme celles d'une incohérence. */}
-              <TableCell>{ecart.etic_docs}</TableCell>
-              <TableCell>{ecart.hubspot}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      {/* Titre, valeurs et consigne rédigés par le serveur : aucune table de libellés ici. */}
+      {ecarts.map((ecart) => (
+        <Flex key={ecart.ecart} direction="column" gap="extra-small">
+          <Text format={{ fontWeight: 'demibold' }}>{ecart.ecart_libelle}</Text>
+          {ecart.comparaison.length > 0 ? (
+            <Table bordered={false} density="compact" flush>
+              <TableHead>
+                <TableRow>
+                  <TableHeader>Phasage déposé</TableHeader>
+                  <TableHeader>Transaction HubSpot</TableHeader>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {/* Le titre nomme déjà la donnée : pas de colonne pour `libelle`. */}
+                {ecart.comparaison.map((ligne) => (
+                  <TableRow key={ligne.libelle}>
+                    <TableCell>{ligne.etic_docs}</TableCell>
+                    <TableCell>{ligne.hubspot}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : null}
+          <Text>{ecart.consigne}</Text>
+        </Flex>
+      ))}
       <Text variant="microcopy">
-        {ecarts.every((ecart) => ecart.ecart === 'repartition_a_saisir')
-          ? 'Rien n’est écrit dans ETIC Docs tant que la répartition des JEH n’est pas saisie.'
-          : 'Rien n’est écrit dans ETIC Docs tant qu’un écart subsiste. Corrigez la transaction dans HubSpot, puis revérifiez.'}
+        Rien n’est écrit dans ETIC Docs tant que ces points ne sont pas réglés.
       </Text>
     </Flex>
   );

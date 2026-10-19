@@ -40,6 +40,8 @@ from app.core.constants import (
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
+    PROPRIETE_NB_JEH,
+    PROPRIETE_PRIX_TOTAL,
 )
 from app.integrations.hubspot import ContactAssocie
 from app.models import Etude
@@ -76,16 +78,9 @@ PROPRIETES_DATES: Final[dict[str, str]] = {
     "fin_etude": "date_de_fin",
 }
 
-#: Nombre de JEH vendus, porté par la transaction : la somme des JEH des phases doit l'égaler
-#: (contrôle de cohérence du phasage, §5.6).
-PROPRIETE_NB_JEH: Final[str] = "nombre_de_jeh"
-
-#: Propriété à laquelle le **prix total des phases** est comparé (§5.6, décision du
-#: 2026-09-23) : `total_signe_sans_frais`, et non `amount`. `amount` porte les honoraires
-#: **plus** les frais de gestion et l'éco-participation (§5.4.1), quand `totaux.prix_total` ne
-#: somme que les phases : les comparer déclencherait le contrôle sur toute étude qui a des
-#: frais. `total_signe_sans_frais` vaut nombre de JEH × prix du JEH — le prix des phases.
-PROPRIETE_PRIX_TOTAL: Final[str] = PROPRIETES_MONTANTS["total_signe_sans_frais"]
+# `PROPRIETE_NB_JEH` (nombre de JEH vendus) et `PROPRIETE_PRIX_TOTAL` (prix des phases,
+# `total_signe_sans_frais` et non `amount`, qui y ajoute les frais : décision du 2026-09-23)
+# vivent dans `core/constants.py` : la rédaction des écarts les cite aussi.
 
 #: Écart toléré **par JEH** entre le prix des phases et le total signé (§5.6).
 #:
@@ -154,9 +149,34 @@ def prix_jeh_transaction(proprietes: Mapping[str, Any]) -> float | None:
     montant négocié, pas une absence. `None` quand il ne se déduit pas : une propriété manque,
     le nombre de JEH est nul, ou le prix des phases serait négatif.
     """
-    nb_jeh = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
-    if nb_jeh is None or nb_jeh <= 0:
+    nb_jeh = _nb_jeh_diviseur(proprietes)
+    prix_phases = _prix_phases_transaction(proprietes)
+    if nb_jeh is None or prix_phases is None:
         return None
+    return arrondir_montant(prix_phases / nb_jeh)
+
+
+def proprietes_prix_jeh_manquantes(proprietes: Mapping[str, Any]) -> list[str]:
+    """Propriétés à renseigner pour que `prix_jeh_transaction` aboutisse, dans l'ordre où une
+    consigne les cite : le nombre de JEH, puis le prix des phases — sous le nom de
+    `total_signe_sans_frais`, le plus direct à remplir, même quand `amount` et les frais
+    auraient suffi. Vide quand le prix se déduit."""
+    manquantes = []
+    if _nb_jeh_diviseur(proprietes) is None:
+        manquantes.append(PROPRIETE_NB_JEH)
+    if _prix_phases_transaction(proprietes) is None:
+        manquantes.append(PROPRIETE_PRIX_TOTAL)
+    return manquantes
+
+
+def _nb_jeh_diviseur(proprietes: Mapping[str, Any]) -> float | None:
+    """Nombre de JEH de la transaction, s'il peut diviser un prix (renseigné et positif)."""
+    nb_jeh = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
+    return nb_jeh if nb_jeh is not None and nb_jeh > 0 else None
+
+
+def _prix_phases_transaction(proprietes: Mapping[str, Any]) -> float | None:
+    """Prix des phases porté par la transaction (`prix_jeh_transaction`), ou `None`."""
     prix_phases = montant_hubspot(proprietes, PROPRIETE_PRIX_TOTAL)
     if prix_phases is None:
         montant, frais_gestion, eco_participation = (
@@ -166,9 +186,7 @@ def prix_jeh_transaction(proprietes: Mapping[str, Any]) -> float | None:
         if montant is None or frais_gestion is None or eco_participation is None:
             return None
         prix_phases = montant - frais_gestion - eco_participation
-    if prix_phases < 0:
-        return None
-    return arrondir_montant(prix_phases / nb_jeh)
+    return None if prix_phases < 0 else prix_phases
 
 
 def texte_hubspot(proprietes: Mapping[str, Any], nom: str) -> str | None:
@@ -558,10 +576,10 @@ def _repartitions_en_echec(phases: Sequence[Any]) -> dict[str, Any] | None:
     reste vide tant qu'aucune analyse n'a été appliquée (schéma v2), et une phase posée à la
     main ne dit pas encore qui fait quoi.
 
-    Les valeurs suivent la forme commune des écarts (`etic_docs`, `hubspot`), rédigée pour
-    l'affichage par `redaction_incoherences.rediger_ecart` : une phrase par phase côté ETIC
-    Docs, rien côté HubSpot, qui ne porte pas la répartition. `phases` garde le détail chiffré
-    pour la rédaction de l'incohérence (`services/redaction_incoherences.py`).
+    Les valeurs gardent la forme commune des contrôles (`etic_docs` : une phrase par phase ;
+    `hubspot` : rien, HubSpot ne porte pas la répartition), lisible dans les détails consignés.
+    L'affichage, lui, se rédige depuis `phases`, le détail chiffré — pour l'écart d'analyse
+    comme pour l'incohérence (`redaction_incoherences._phrases_repartition`).
     """
     fautives: list[dict[str, Any]] = []
     for index, phase in enumerate(phases):

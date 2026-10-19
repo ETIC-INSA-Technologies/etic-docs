@@ -85,23 +85,6 @@ parametres.reserver_prefixe(
     _PREFIXE, message="Ce réglage se modifie dans la page Correspondance HubSpot."
 )
 
-#: Libellés des propriétés personnalisées, tels que la page les affiche.
-_LIBELLES_PROPRIETES: Final[Mapping[str, str]] = {
-    PROPRIETE_TYPE_CONTRAT: "Type de contrat",
-    "total_signe_sans_frais": "Total signé sans frais",
-    "frais_de_gestion": "Frais de gestion",
-    "eco_participation": "Éco-participation",
-    "nombre_de_jeh": "Nombre de JEH",
-    "date_signature": "Date de signature",
-    "date_de_fin": "Date de fin d'étude",
-    "civilite": "Civilité",
-    "adresse": "Adresse",
-    "code_postal": "Code postal",
-    "date_of_birth": "Date de naissance",
-    "nationalite": "Nationalité",
-    "n__de_securite_social": "Numéro de sécurité sociale",
-}
-
 #: Objet HubSpot de chaque catégorie de propriété, pour l'API properties.
 _OBJET_HUBSPOT: Final[Mapping[str, str]] = {
     CATEGORIE_PROPRIETE_TRANSACTION: OBJET_HUBSPOT_TRANSACTION,
@@ -156,7 +139,7 @@ class Correspondance:
 
 def _entrees() -> tuple[Entree, ...]:
     proprietes = [
-        Entree(f"{_PREFIXE}{categorie}.{nom}", categorie, _LIBELLES_PROPRIETES[nom], nom)
+        Entree(f"{_PREFIXE}{categorie}.{nom}", categorie, libelles.PROPRIETES_HUBSPOT[nom], nom)
         for categorie, noms in (
             (CATEGORIE_PROPRIETE_TRANSACTION, PROPRIETES_TRANSACTION_PARAMETRABLES),
             (CATEGORIE_PROPRIETE_CONTACT, PROPRIETES_CONTACT_PARAMETRABLES),
