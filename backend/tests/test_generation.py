@@ -19,6 +19,7 @@ la génération : un échec silencieux y laisserait une convention à trous dans
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -1968,6 +1969,26 @@ def test_avenant_genere_depuis_une_ce_signee_porte_son_rang(
     assert parent["types_avenant_possibles"] == [
         {"id": type_av.id, "code": "AV", "libelle": "Avenant AV"}
     ]
+
+
+def test_avenant_cite_la_date_de_signature_de_son_document_d_origine(
+    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule, db: Session
+):
+    """§15.16 : `avenant.date_origine` imprime `signe_le` du document complété."""
+    ce = _ce_signee(client, entetes_manage, etude, type_ce)
+    db.get(Document, ce["id"]).signe_le = date(2026, 9, 1)  # type: ignore[union-attr]
+    type_av.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle AV daté", racine=RACINE_DRIVE, texte="Avenant {{rang}} du {{date_ce}}."
+    )
+    db.commit()
+    rattacher_balise(db, type_av, "date_ce", "avenant.date_origine", "date")
+
+    av = _generer(client, entetes_manage, etude, type_av, document_parent_id=ce["id"])
+
+    assert av.status_code == 201, av.text
+    assert docs_slides_simule.texte(av.json()["drive_file_id"]) == (
+        "Avenant 1 du 1er septembre 2026."
+    )
 
 
 def test_avenant_un_brouillon_genere_se_remplace_et_garde_son_rang(

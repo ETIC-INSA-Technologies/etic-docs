@@ -21,7 +21,7 @@ absences ont leur section, en fin de fichier.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -594,8 +594,10 @@ def test_un_avenant_lit_son_rang_et_son_document_d_origine() -> None:
         code_origine="CE",
         type_origine="Convention d'étude",
         fichier_origine="0421 - CE - Convention d'étude",
+        date_origine=date(2026, 9, 1),
     )
     assert valeur("avenant.numero", FORMAT_BALISE_TEXTE, avenant=av) == "2"
+    assert valeur("avenant.date_origine", FORMAT_BALISE_DATE, avenant=av) == "1er septembre 2026"
     assert valeur("avenant.type_origine", FORMAT_BALISE_TEXTE, avenant=av) == "Convention d'étude"
     assert valeur("avenant.code_origine", FORMAT_BALISE_TEXTE, avenant=av) == "CE"
     assert valeur("avenant.fichier_origine", FORMAT_BALISE_TEXTE, avenant=av).startswith("0421")

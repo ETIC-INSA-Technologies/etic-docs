@@ -3,7 +3,8 @@
 Répartition des responsabilités, volontaire et stricte :
 
 - **la base garantit le domaine de valeurs** (`CHECK (statut IN (...))` sur `documents`) ;
-- **l'application garantit les transitions** — c'est ce module, et lui seul.
+- **l'application garantit les transitions** — c'est ce module, et lui seul ;
+- la base lie aussi le statut `signe` à sa date (`ck_documents_signe_le`), que pose `signe_le`.
 
 ```
 brouillon ──► envoye ──► signe
@@ -27,10 +28,12 @@ oublié : une machine à états désynchronisée du `CHECK` produirait des 500 e
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Final
 
 from app.core.constants import STATUTS_DOCUMENT
 from app.core.errors import CODE_INVALID_STATUS_TRANSITION, AppError, invalid_request
+from app.core.horloge import maintenant
 from app.core.libelles import STATUTS_DOCUMENT as STATUTS_DOCUMENT_LIBELLES
 
 STATUT_BROUILLON: Final[str] = "brouillon"
@@ -82,6 +85,17 @@ def statut_connu(statut: object) -> bool:
 def statut_initial() -> str:
     """Statut d'un document créé par ETIC Docs (`brouillon`)."""
     return STATUT_INITIAL
+
+
+def signe_le(statut: str) -> date | None:
+    """Date de signature d'un document qui **arrive** au statut `statut` (§15.16) : `None`
+    hors `signe`, sinon la date du jour (UTC) — une date **présumée**, celle où ETIC Docs
+    apprend la signature, pas celle que porte le document.
+
+    TODO(Lot 3 — DATA-03, INT-06, §3.4) : la date du fournisseur de signature
+    (`DossierSignature.horodatage`) remplacera cette présomption.
+    """
+    return maintenant().date() if statut == STATUT_SIGNE else None
 
 
 def transitions_possibles(depuis: str) -> tuple[str, ...]:

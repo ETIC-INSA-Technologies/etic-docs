@@ -693,6 +693,12 @@ Quand le Lot 3 commencera, ce document accueillera la section LiveConsent : endp
 webhooks de retour de statut, et la façon dont un statut externe met à jour `documents.statut`
 (automatisation des statuts, DATA-03). Aux Lots 1 et 2, le statut change à la main, depuis l'admin.
 
+**Date de signature** (cahier §15.16) : `documents.signe_le` existe déjà, mais **présumée** — date
+du passage à `signe` ou de l'import déjà signé (`services/statuts_document.py::signe_le`,
+`DATABASE.md` §4.5) —, et c'est elle qu'impriment les avenants (`avenant.date_origine`). Le Lot 3
+l'écrira depuis `DossierSignature.horodatage` à la place de cette présomption, dans le même
+`UPDATE` que le statut. Les documents signés avant restent datés par présomption.
+
 ---
 
 ## 5. Pennylane
@@ -880,3 +886,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-06 | Décision §15.15 du cahier — balises centralisées. §1.2 : définitions des propriétés d'entreprise (`GET /crm/v3/properties/companies`) et lectures groupées `batch/read` des trois objets pour les balises, sans nouveau scope ; ligne `crm.schemas.*` : une option de liste s'imprime désormais sous son libellé, `403` → valeur interne. §1.5 : propriétés désignées par les balises, lues à la génération sous leur nom du portail, hors correspondance, jamais persistées ni journalisées. §7 : point 14 ajouté (entreprises sous `crm.objects.companies.read`, propriétés sensibles) |
 | 2026-10-14 | §1.1 : les fenêtres de la carte se referment par `closeOverlay` — `reactions.closeModal` est sans effet sur la plateforme 2026.03 ; §7 : point 15 ajouté |
 | 2026-10-14 | §1.5 : `associationTypes[].label` est le libellé **affiché** ; le mapping des rôles le compare tel quel (« Intervenant.e »), et non plus le nom interne, qui ne reconnaissait aucun contact. La correspondance HubSpot affiche ces libellés pour défauts |
+| 2026-10-19 | §4 : décision §15.16 du cahier — `documents.signe_le`, date de signature présumée que le fournisseur de signature remplacera au Lot 3 |

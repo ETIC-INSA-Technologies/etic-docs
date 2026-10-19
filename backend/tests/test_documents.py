@@ -7,9 +7,13 @@ au niveau de l'API : la machine à états n'a d'intérêt que si le endpoint la 
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.services import statuts_document
 from tests.aides import erreur, evenements_audit
 
 #: Intervenants du catalogue, par leur seul identifiant de contact HubSpot (MET-18) : la base
@@ -288,6 +292,42 @@ def test_data03_statut_hors_contrat_refuse_par_le_schema(client, entetes_manage,
 
     assert reponse.status_code == 422
     assert erreur(reponse)["code"] == "validation_error"
+
+
+def test_le_passage_a_signe_pose_la_date_de_signature_presumee(
+    client, entetes_manage, make_document, db: Session, monkeypatch
+):
+    """§15.16 : le document signé est daté du jour où il passe à `signe`, et lui seul."""
+    aujourd_hui = date(2026, 10, 19)
+    monkeypatch.setattr(
+        statuts_document, "maintenant", lambda: datetime(2026, 10, 19, 23, 59, tzinfo=UTC)
+    )
+    document = make_document(statut="brouillon")
+    chemin = f"/api/v1/documents/{document.id}/statut"
+
+    client.patch(chemin, json={"statut": "envoye"}, headers=entetes_manage).raise_for_status()
+    db.refresh(document)
+    assert document.signe_le is None
+
+    client.patch(chemin, json={"statut": "signe"}, headers=entetes_manage).raise_for_status()
+    db.refresh(document)
+    assert document.signe_le == aujourd_hui
+    assert [e.details["signe_le"] for e in evenements_audit(db)] == [None, str(aujourd_hui)]
+
+
+def test_un_document_signe_sans_date_est_refuse_par_la_base(make_document, db: Session):
+    """`ck_documents_signe_le` : signé et daté vont ensemble, dans les deux sens."""
+    signe = make_document(statut="signe")
+    signe.signe_le = None
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+    brouillon = make_document(statut="brouillon")
+    brouillon.signe_le = date(2026, 9, 1)
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
 
 
 def test_document_inexistant_donne_404(client, entetes_manage) -> None:

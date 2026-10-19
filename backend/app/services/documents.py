@@ -318,7 +318,7 @@ def changer_statut(
     Séquence : permission (garde du routeur) → transition vérifiée puis appliquée dans la
     transaction → audit `document.statut` (NFR-04). La transition est vérifiée **avant**
     toute écriture : un refus ne laisse aucune trace, une acceptation en laisse exactement
-    une.
+    une. Le passage à `signe` pose la date de signature présumée (`statuts_document.signe_le`).
 
     **Concurrence** : l'écriture est une mise à jour **conditionnelle**
     (`UPDATE … WHERE id = :id AND statut = :lu`), pas une affectation. Deux `brouillon → envoye`
@@ -336,7 +336,7 @@ def changer_statut(
     resultat = db.execute(
         update(Document)
         .where(Document.id == document_id, Document.statut == ancien)
-        .values(statut=nouveau)
+        .values(statut=nouveau, signe_le=statuts_document.signe_le(nouveau))
     )
     if resultat.rowcount != 1:  # type: ignore[attr-defined]
         # Perdu la course : le statut a changé depuis la lecture. Refus sur le statut réel.
@@ -361,6 +361,7 @@ def changer_statut(
             "etude_id": document.etude_id,
             "statut_avant": ancien,
             "statut_apres": document.statut,
+            "signe_le": document.signe_le,
         },
         request=request,
     )
@@ -722,6 +723,7 @@ def _referencer(
         drive_file_id=fichier.id,
         nom_fichier=fichier.nom or nom,
         statut=statut,
+        signe_le=statuts_document.signe_le(statut),
         hubspot_contact_id=hubspot_contact_id,
         origine=ORIGINE_DOCUMENT_IMPORTE,
         document_parent_id=document_parent_id,
@@ -752,6 +754,7 @@ def _referencer(
             "nom_fichier": document.nom_fichier,
             "drive_file_id": document.drive_file_id,
             "statut": document.statut,
+            "signe_le": document.signe_le,
             "hubspot_contact_id": document.hubspot_contact_id,
             "document_parent_id": document.document_parent_id,
         },

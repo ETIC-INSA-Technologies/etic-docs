@@ -437,9 +437,6 @@ def _pourcentage(fraction: float | None) -> str | None:
 class ContexteAvenant:
     """Ce qu'un **avenant** lit de son document d'origine (§5.3, §15.14) : son rang et ce qui
     désigne le document complété. Construit par la génération, depuis la base.
-
-    Pas de date de signature : un document n'en porte aucune en base (`DATABASE.md` §4.5) —
-    celle de l'étude (`dates.signature`, HubSpot) reste disponible.
     """
 
     #: Rang de l'avenant parmi ceux du même document d'origine : 1 pour AV1.
@@ -447,6 +444,8 @@ class ContexteAvenant:
     code_origine: str
     type_origine: str
     fichier_origine: str
+    #: `documents.signe_le` du document d'origine (§15.16).
+    date_origine: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -879,6 +878,11 @@ CHAMPS: Final[dict[str, _Champ]] = {
         "Avenant — nom du document complété",
         ORIGINE_DONNEE_CONFIGURATION,
         _avenant(lambda av: av.fichier_origine),
+    ),
+    "avenant.date_origine": _date_champ(
+        "Avenant — date de signature du document complété",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.date_origine),
     ),
     **_champs_contact(roles_hubspot.ROLE_CLIENT),
     **_champs_contact(roles_hubspot.ROLE_SIGNATAIRE),

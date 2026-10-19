@@ -14,6 +14,7 @@ choisi — jamais une valeur devinée.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import Document
+from app.services import statuts_document
 from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 from tests.faux_drive import CLE_PRIVEE_CORROMPUE, erreur_http
@@ -170,18 +172,24 @@ def test_nfr04_l_import_est_journalise(
 
 @pytest.mark.parametrize("statut", ["brouillon", "envoye", "signe"])
 def test_adm02_le_document_porte_le_statut_choisi(
-    client, entetes_manage, etude_et_type, drive_simule, statut: str
+    client, entetes_manage, etude_et_type, drive_simule, db: Session, monkeypatch, statut: str
 ):
     """« Le document importé porte le statut choisi » : les trois statuts sont recevables.
 
     Une facture déjà signée ne doit pas apparaître comme une action en attente, et une
     convention à envoyer ne doit pas être comptée comme signée.
     """
+    monkeypatch.setattr(
+        statuts_document, "maintenant", lambda: datetime(2026, 10, 19, 23, 59, tzinfo=UTC)
+    )
     etude, type_document = etude_et_type
 
     corps = _importer(client, entetes_manage, etude, type_document, statut=statut).json()
 
     assert corps["statut"] == statut
+    # §15.16 : un document importé déjà signé est daté, par présomption, du jour de l'import.
+    signe_le = db.get(Document, corps["id"]).signe_le  # type: ignore[union-attr]
+    assert signe_le == (date(2026, 10, 19) if statut == "signe" else None)
 
 
 def test_adm02_un_import_sans_statut_est_refuse_sans_rien_deposer(

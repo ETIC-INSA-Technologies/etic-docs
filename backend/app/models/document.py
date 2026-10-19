@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -41,6 +42,8 @@ class Document(TimestampMixin, Base):
         # Un fichier du Drive n'est le PDF que d'un seul document : un second export met
         # l'ancien à la corbeille (GEN-05), il ne le laisse pas référencé deux fois.
         sa.UniqueConstraint("pdf_drive_file_id", name="uq_documents_pdf_drive_file_id"),
+        # Un document signé a une date de signature, et lui seul (§15.16).
+        sa.CheckConstraint("(statut = 'signe') = (signe_le IS NOT NULL)", name="signe_le"),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -100,6 +103,13 @@ class Document(TimestampMixin, Base):
     origine: Mapped[str] = mapped_column(
         sa.Text, nullable=False, server_default=sa.text(f"'{ORIGINE_DOCUMENT_IMPORTE}'")
     )
+
+    #: Date de signature (§15.16) : renseignée exactement pour un document `signe`, ce que la
+    #: base garantit. **Présumée** aux Lots 1 et 2 — date du passage à `signe`, ou de l'import
+    #: d'un document déjà signé (`services/documents.py`) —, pas celle portée par le document ;
+    #: le fournisseur de signature la donnera au Lot 3. Citée par les avenants
+    #: (`avenant.date_origine`).
+    signe_le: Mapped[date | None] = mapped_column(sa.Date, nullable=True)
 
     #: Document d'origine qu'un **avenant** complète (§5.3, décision §15.14) : toujours le
     #: document d'origine, jamais un autre avenant. `ON DELETE NO ACTION` : un document qui a des

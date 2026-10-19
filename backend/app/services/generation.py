@@ -488,6 +488,7 @@ def _controles_base(
             code_origine=parent.type_document.code,
             type_origine=parent.type_document.libelle,
             fichier_origine=parent.nom_fichier,
+            date_origine=parent.signe_le,
         ),
     )
 

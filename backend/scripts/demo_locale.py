@@ -312,7 +312,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
     )
     from app.models.base import Base
-    from app.services import audit, generation
+    from app.services import audit, generation, statuts_document
     from seeds.seed import executer_seed
 
     Base.metadata.create_all(engine)
@@ -396,6 +396,7 @@ def peupler(base: Path) -> dict[str, int]:
                 drive_file_id=f"demo-drive-{rang:03d}",
                 nom_fichier=nom_fichier,
                 statut=statut,
+                signe_le=statuts_document.signe_le(statut),
                 origine=origine,
                 hubspot_contact_id=contact,
                 pdf_drive_file_id=f"demo-pdf-{rang:03d}" if pdf else None,

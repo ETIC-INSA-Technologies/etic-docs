@@ -58,7 +58,7 @@ from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, LiaisonCompte, TypeDocument
-from app.services import analyse_phasage, parametres
+from app.services import analyse_phasage, parametres, statuts_document
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
 from tests.faux_drive import FauxServiceDocsSlides, FauxServiceDrive
@@ -939,6 +939,7 @@ def make_document(
             drive_file_id=drive_file_id or f"drive-file-{rang}",
             nom_fichier=nom_fichier or f"document-{rang}.pdf",
             statut=statut,
+            signe_le=statuts_document.signe_le(statut),
             hubspot_contact_id=hubspot_contact_id,
         )
         db.add(document)

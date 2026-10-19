@@ -155,6 +155,11 @@ CONTRAINTES_0024: dict[str, str] = {
     "fk_types_document_balises_balise_id": "f",
 }
 
+#: Contraintes de `0025` : un document signé est daté, et lui seul (§15.16).
+CONTRAINTES_0025: dict[str, str] = {
+    "ck_documents_signe_le": "c",
+}
+
 #: Comportement `ON DELETE` des clés étrangères du Lot 2 et de `0024`
 #: (`pg_constraint.confdeltype`) : `c` = `CASCADE`, `n` = `SET NULL`, `a` = `NO ACTION`.
 SUPPRESSIONS_LOT2: dict[str, str] = {
@@ -508,7 +513,8 @@ def _supprimer_des_avenants(applicatif: psycopg.Connection, echecs: list[str]) -
         ).fetchone()
         (parent_id,) = applicatif.execute(
             "INSERT INTO documents (etude_id, type_document_id, drive_file_id, nom_fichier, "
-            "statut) VALUES (%s, %s, 'ci-parent', 'ci-parent', 'signe') RETURNING id",
+            "statut, signe_le) VALUES (%s, %s, 'ci-parent', 'ci-parent', 'signe', "
+            "current_date) RETURNING id",
             (etude_id, type_id),
         ).fetchone()
         applicatif.execute(
@@ -593,6 +599,7 @@ def verifier_tete() -> None:
             **CONTRAINTES_0006,
             **CONTRAINTES_LOT2,
             **CONTRAINTES_0024,
+            **CONTRAINTES_0025,
         }
         for nom, attendu in attendues.items():
             trouve = contraintes.get(nom)
