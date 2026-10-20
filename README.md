@@ -304,8 +304,9 @@ cd backend && alembic upgrade head --sql > migration.sql
 ## Tests
 
 ```bash
-# Backend — SQLite en mémoire, AUTH_MODE=mock : aucun PostgreSQL nécessaire
-cd backend && pytest -n auto
+# Backend — SQLite en mémoire, AUTH_MODE=mock : aucun PostgreSQL nécessaire. Quatre workers :
+# au-delà, rien n'est gagné et la mémoire monte (`scripts/verifier.sh`, calcul de `workers`)
+cd backend && pytest -n 4
 
 # Front admin
 cd frontend && npm test && npx oxlint && npx tsc -b

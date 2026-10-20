@@ -94,11 +94,12 @@ export PATH="$racine/backend/.venv/bin:$PATH"
 # Workers pytest-xdist : `-n auto` en lance un par thread logique (16 sur le poste de Lino, dont
 # la moitié en hyperthreading), alors que chaque test mobilise déjà 2 ou 3 threads (portail
 # anyio du TestClient, pool des routes synchrones). Mesuré : 4 à 8 workers donnent 8 à 9 s,
-# 16 en donnent 12 — les tests ralentissent plus vite qu'ils ne se répartissent. Moitié des
-# threads logiques, entre 2 et 8.
+# 16 en donnent 12 — les tests ralentissent plus vite qu'ils ne se répartissent. En mémoire,
+# 8 workers prennent 1,5 Go, 4 en prennent 0,9 (2026-10-20, même durée de 12 s) : la VM WSL
+# a gelé sous ce pic. Moitié des threads logiques, entre 2 et 4.
 workers=$(($(nproc) / 2))
 ((workers < 2)) && workers=2
-((workers > 8)) && workers=8
+((workers > 4)) && workers=4
 
 # Une seule vérification à la fois par worktree.
 exec 9> "$etat/verrou"
