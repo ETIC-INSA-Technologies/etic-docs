@@ -53,7 +53,8 @@ hubspot.extend<EmplacementCarte>(({ context, actions }) => (
   <CarteEticDocs context={context} actions={actions} />
 ));
 
-function CarteEticDocs({ context, actions }: ProprietesExtension) {
+/** Exportée pour les tests (`EticDocsCard.test.tsx`) ; HubSpot ne monte que `hubspot.extend`. */
+export function CarteEticDocs({ context, actions }: ProprietesExtension) {
   // La transaction affichée. `objectTypes` du fichier de configuration garantit que la carte
   // n'est montée que sur une fiche Transaction.
   const hubspotDealId = String(context.crm.objectId);

@@ -353,7 +353,7 @@ qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14
 | `1 · Backend (ruff + pytest)` | `ruff check`, `ruff format --check`, `pytest -n auto` |
 | `2 · Contrat d'API (openapi.gen.ts + tsc)` | `openapi.gen.ts` régénéré identique au fichier commité ; le front est compilé contre lui par le `tsc -b` du job 4 (le nom du contrôle est resté) |
 | `3 · Vulnérabilités (pip-audit + npm audit)` | `pip-audit --strict` sur l'arbre résolu, `npm audit --audit-level=high` (front et carte) |
-| `3 bis · Carte HubSpot (eslint + tsc)` | lint, types et format de la carte |
+| `3 bis · Carte HubSpot (eslint + tsc)` | lint, types, format et tests vitest de la carte (le nom du contrôle est resté) |
 | `4 · Frontend (oxlint + vitest + build)` | `oxlint`, `vitest`, `npm run build` (`tsc -b` + `vite build`, comme l'image) |
 | `5 · Migrations PostgreSQL (upgrade + downgrade)` | sur `postgres:18` provisionné comme ETIC Data : `upgrade head`, contraintes et index de `0001`, refus d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` pour `eticdocs_app`, seed idempotent, `downgrade base`, `upgrade head` |
 | `6 · Images Docker (build)` | `docker build` de `backend/Dockerfile` et de `frontend/Dockerfile`, aux contextes de `docker-compose.yml`, puis démarrage du conteneur frontend et appel de `/healthz`. Seul contrôle qui exerce les images : les autres installent Python et Node par `setup-python` / `setup-node`, donc une montée d'image de base leur est invisible |

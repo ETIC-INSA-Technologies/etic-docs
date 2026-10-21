@@ -1,0 +1,192 @@
+import { hubspot, logger } from '@hubspot/ui-extensions';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
+
+import { BASE_API_CARTE } from '../config.ts';
+import {
+  contexteCarte,
+  erreurApi,
+  reponseErreur,
+  reponseJson,
+} from '../test-utils/fabriques.ts';
+import {
+  ErreurApi,
+  chargerContexte,
+  genererDocument,
+  normaliserErreur,
+  refusPourIncoherence,
+} from './client.ts';
+import {
+  CODE_ACCOUNT_LINK_REQUIRED,
+  CODE_CONFLICT,
+  CODE_CONTRACT_TYPE_MISMATCH,
+  CODE_INTERNAL_ERROR,
+  CODE_REPONSE_ILLISIBLE,
+  CODE_STUDY_NUMBER_MISMATCH,
+  RAISON_ETUDE_INCOHERENTE,
+} from './types.ts';
+
+// Hors de HubSpot, `hubspot.fetch` appelle un `self.hsFetch` absent et le `logger` écrit sur la
+// console : les deux sont espionnés, à chaque test (`restoreMocks` défait les espions avant le
+// suivant).
+let fetchSimule: MockInstance<typeof hubspot.fetch>;
+let journalWarn: MockInstance<typeof logger.warn>;
+let journalError: MockInstance<typeof logger.error>;
+/** URLs appelées sans réponse simulée : le client les prendrait pour un service injoignable. */
+let fetchNonSimules: string[];
+
+beforeEach(() => {
+  fetchNonSimules = [];
+  fetchSimule = vi.spyOn(hubspot, 'fetch').mockImplementation(async (url) => {
+    fetchNonSimules.push(String(url));
+    throw new Error('hubspot.fetch non simulé');
+  });
+  journalWarn = vi.spyOn(logger, 'warn').mockReturnValue(undefined);
+  journalError = vi.spyOn(logger, 'error').mockReturnValue(undefined);
+});
+
+afterEach(() => {
+  expect(fetchNonSimules).toEqual([]);
+});
+
+describe('appel de l’API (AUTH-03)', () => {
+  it('passe par hubspot.fetch, paramètres encodés et timeout par défaut', async () => {
+    const contexte = contexteCarte();
+    fetchSimule.mockResolvedValue(reponseJson(contexte));
+
+    await expect(chargerContexte('12 34')).resolves.toEqual(contexte);
+
+    expect(fetchSimule).toHaveBeenCalledWith(
+      `${BASE_API_CARTE}/contexte?hubspot_deal_id=12%2034`,
+      { method: 'GET', timeout: 15_000 },
+    );
+  });
+
+  it('accorde aux générations le timeout long de NFR-10', async () => {
+    fetchSimule.mockResolvedValue(reponseJson(contexteCarte()));
+
+    await genererDocument('42', 7, null, null, false);
+
+    expect(fetchSimule).toHaveBeenCalledWith(`${BASE_API_CARTE}/generation`, {
+      method: 'POST',
+      timeout: 90_000,
+      body: {
+        hubspot_deal_id: '42',
+        type_document_id: 7,
+        hubspot_contact_id: null,
+        document_parent_id: null,
+        confirmation: false,
+      },
+    });
+  });
+});
+
+describe('erreurs de l’API (NFR-06)', () => {
+  it('lit l’enveloppe d’erreur du backend, un 4xx journalisé en avertissement', async () => {
+    fetchSimule.mockResolvedValue(
+      reponseErreur(CODE_ACCOUNT_LINK_REQUIRED, 401, {
+        message: 'Compte à lier.',
+        details: { url_liage: 'https://members.example/liage' },
+      }),
+    );
+
+    await expect(chargerContexte('42')).rejects.toMatchObject({
+      statut: 401,
+      code: CODE_ACCOUNT_LINK_REQUIRED,
+      message: 'Compte à lier.',
+      details: { url_liage: 'https://members.example/liage' },
+    });
+    expect(journalWarn).toHaveBeenCalledOnce();
+    expect(journalError).not.toHaveBeenCalled();
+  });
+
+  it('journalise un 5xx comme une panne', async () => {
+    fetchSimule.mockResolvedValue(reponseErreur(CODE_INTERNAL_ERROR, 500));
+
+    await expect(chargerContexte('42')).rejects.toBeInstanceOf(ErreurApi);
+
+    expect(journalError).toHaveBeenCalledOnce();
+  });
+
+  it('retombe sur un code local quand le corps d’erreur est illisible', async () => {
+    fetchSimule.mockResolvedValue(
+      new Response('<html>502 Bad Gateway</html>', { status: 502 }),
+    );
+
+    await expect(chargerContexte('42')).rejects.toMatchObject({
+      statut: 502,
+      code: CODE_REPONSE_ILLISIBLE,
+      message: expect.not.stringContaining('Bad Gateway'),
+    });
+  });
+
+  it('réserve au journal la cause d’un service injoignable', async () => {
+    fetchSimule.mockRejectedValue(
+      new Error('URL https://docs.etic-insa.com absente de permittedUrls'),
+    );
+
+    await expect(chargerContexte('42')).rejects.toMatchObject({
+      statut: 0,
+      code: CODE_REPONSE_ILLISIBLE,
+      message: expect.not.stringContaining('permittedUrls'),
+    });
+    expect(journalError).toHaveBeenCalledWith(
+      expect.stringContaining('permittedUrls'),
+    );
+  });
+
+  it('refuse un succès dont le corps n’est pas du JSON', async () => {
+    fetchSimule.mockResolvedValue(new Response('pas du JSON', { status: 200 }));
+
+    await expect(chargerContexte('42')).rejects.toMatchObject({
+      code: CODE_REPONSE_ILLISIBLE,
+    });
+  });
+});
+
+describe('normaliserErreur', () => {
+  it('garde une ErreurApi telle quelle', () => {
+    const erreur = erreurApi(CODE_CONFLICT);
+
+    expect(normaliserErreur(erreur)).toBe(erreur);
+  });
+
+  it('masque une exception de la carte derrière un code local', () => {
+    const erreur = normaliserErreur(new TypeError('x is undefined'));
+
+    expect(erreur.code).toBe(CODE_REPONSE_ILLISIBLE);
+    expect(erreur.message).not.toContain('undefined');
+    expect(journalError).toHaveBeenCalledOnce();
+  });
+});
+
+describe('refusPourIncoherence (MET-10, MET-15)', () => {
+  it.each([
+    ['transaction renommée', erreurApi(CODE_STUDY_NUMBER_MISMATCH)],
+    ['type de contrat contradictoire', erreurApi(CODE_CONTRACT_TYPE_MISMATCH)],
+    [
+      'action refusée sur une étude incohérente',
+      erreurApi(CODE_CONFLICT, {
+        statut: 409,
+        details: { raison: RAISON_ETUDE_INCOHERENTE },
+      }),
+    ],
+  ])('vrai pour un refus de type %s', (_cas, erreur) => {
+    expect(refusPourIncoherence(erreur)).toBe(true);
+  });
+
+  it('faux pour un autre conflit', () => {
+    expect(
+      refusPourIncoherence(
+        erreurApi(CODE_CONFLICT, { details: { raison: 'analyse_en_cours' } }),
+      ),
+    ).toBe(false);
+  });
+});

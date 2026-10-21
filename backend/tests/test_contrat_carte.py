@@ -57,6 +57,7 @@ from app.core import constants, errors
 from app.integrations import base as integrations_base
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.services import synchronisation_action
+from tests.aides import sources_front
 
 pytestmark = pytest.mark.croise
 
@@ -527,12 +528,13 @@ def test_chaque_champ_declare_est_lu_par_la_carte(types_carte) -> None:
     """Un champ déclaré mais jamais lu est un contrat mort — `lien_admin` l'a été.
 
     Servi, déclaré, testé côté backend, il n'était lu par aucun composant : la carte reconstruisait
-    le lien depuis un domaine en dur. Ce test l'aurait signalé.
+    le lien depuis un domaine en dur. Ce test l'aurait signalé. Les tests de la carte et leurs
+    fabriques ne comptent pas : un champ que seul un test lit reste mort.
     """
     lecteurs = "\n".join(
         chemin.read_text(encoding="utf-8")
-        for chemin in sorted((RACINE_CARTE / "cards").rglob("*.ts*"))
-        if "node_modules" not in chemin.parts and chemin.name != "types.ts"
+        for chemin in sources_front(RACINE_CARTE / "cards", "*.ts*", sans_tests=True)
+        if chemin.name != "types.ts"
     )
     lecteurs = _sans_commentaires(lecteurs)
     morts = sorted(

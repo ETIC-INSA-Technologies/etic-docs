@@ -67,8 +67,8 @@ Procédure complète, avec ses garde-fous (checkout principal sur `main`, `hubsp
 modification non commitée, contrat backend déjà poussé) : skill `/deployer-carte`.
 
 ```bash
-scripts/verifier.sh backend carte   # depuis la racine : tsc, eslint, prettier --check de la carte,
-                                    # et test_contrat_carte (client de la carte confronté à l'API)
+scripts/verifier.sh backend carte   # depuis la racine : tsc, eslint, prettier --check et vitest de
+                                    # la carte, et test_contrat_carte (client confronté à l'API)
 
 cd hubspot-card
 hs project lint --install-missing-deps=false   # linter officiel HubSpot, n'installe rien
@@ -336,7 +336,10 @@ hubspot-card/
         SectionDocumentsEtude.tsx       # HUB-01 + phasage technique (HUB-07)
         SectionTresorerie.tsx           # HUB-02
         SectionIntervenants.tsx         # HUB-03 — intervenants, JEH et documents rattachés
-      package.json, tsconfig.json, eslint.config.js, .prettierrc.json
+      test-utils/
+        fabriques.ts                    # réponses et erreurs de l'API pour les tests
+      *.test.ts(x)                      # tests vitest, à côté du code testé (voir « Tests de la carte »)
+      package.json, tsconfig.json, eslint.config.js, vitest.config.ts, .prettierrc.json
 ```
 
 Cette arborescence suit le gabarit officiel `private-app-get-started-template` de
@@ -393,7 +396,7 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 | **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
 | **AUTH-03** — appels réseau (`api/client.ts`) | `legacy-card-converter/utils/fetchFromTargetUrl.ts` | Le même contrat : `hubspot.fetch(url, { method, timeout })`, `response.ok` testé, corps JSON. Notre client ajoute l'enveloppe d'erreur métier du backend, que l'exemple n'a pas. |
-| **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit à suivre si l'on outille les tests (voir « Écarts assumés »). |
+| **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit des tests de la carte (voir « Tests de la carte »). |
 | **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule du suivi du phasage (HUB-07), de la création d'un document d'étude ou intervenant avec aperçu des manques (HUB-08, HUB-09), des fenêtres des frais et de la rétribution (HUB-11, HUB-12) et de l'export PDF (HUB-10). L'envoi en signature relève du Lot 3 (§7.4). |
 
 ### Documentation de référence
@@ -417,7 +420,7 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 | `package-lock.json` | ignoré par `.gitignore` | **commité** | Même raison : deux installations doivent produire le même arbre de dépendances. |
 | `tsconfig.json` | absent de la plupart des exemples | présent, `strict` | Une carte non typée qui lit un JSON d'API se casse silencieusement en production. |
 | Extensions dans les imports | `from './components/X'` | `from './components/X.tsx'` | Cohérent avec `moduleResolution: Node16` et avec les déclarations livrées par le SDK lui-même, qui importent en `.ts`. |
-| Tests | `legacy-card-converter` embarque `vitest` | **aucun test** | Écart **non résolu**, pas un choix esthétique : voir la note en fin de document. |
+| Emplacement des tests | dossiers `__test__/` | `X.test.tsx` à côté de `X.tsx` | Convention de l'admin (`frontend/src/`) : un seul usage dans le dépôt. |
 | Bloc `support` de l'app | 4 champs, tous renseignés | **`supportEmail` seul** | Les trois autres (`documentationUrl`, `supportUrl`, `supportPhone`) sont facultatifs et ETIC n'a rien à y mettre aujourd'hui. Un champ vide ou pointant vers une page inexistante vaut moins que pas de champ. |
 
 ---
@@ -625,6 +628,7 @@ La carte ne détient **aucune clé d'API** — c'est tout l'intérêt de `hubspo
 | `npx tsc --noEmit` | ✅ aucune erreur |
 | `npx eslint .` | ✅ aucune erreur |
 | `npx prettier --check .` | ✅ conforme |
+| `npm test` (vitest) | ✅ suite verte — voir « Tests de la carte » |
 | `hs project lint` (CLI 8.13.0, config officielle 2026.03) | ✅ `No linting issues found` |
 | Parsing du projet par `@hubspot/project-parsing-lib` | ✅ app `etic_docs_app` (`APPLICATION`) + carte `etic_docs_carte_transaction` (`CARD`) reconnues, aucun `*-hsmeta.json` ignoré |
 | `hs project upload` sur le portail ETIC | ✅ **réussi** — app privée et carte créées |
@@ -727,25 +731,46 @@ la marge de NFR-10 sous le plafond de 120 s du SDK.
 l'OpenAPI généré par FastAPI. Tous les champs y sont lus **défensivement** : un champ absent
 dégrade l'affichage, il ne casse jamais le rendu (NFR-06).
 
-## Ce qui manque encore : les tests de la carte
+## Tests de la carte
 
-**Il n'y a aucun test dans ce dossier.** C'est le seul écart avec les exemples officiels qui ne
-soit pas un choix : `legacy-card-converter`, le seul exemple d'ampleur comparable, embarque une
-suite `vitest` + `@testing-library/react` couvrant ses composants, ses hooks et ses utilitaires.
+`vitest`, sur le modèle de `legacy-card-converter` (exemple officiel, plateforme 2026.03) :
 
-Ce que des tests attraperaient ici, et que ni `tsc` ni `eslint` n'attrapent :
+```bash
+cd hubspot-card/src/app/cards
+npx vitest run EticDocsCard.test.tsx   # un fichier, en itération
+npm test                               # toute la suite (scripts/verifier.sh carte la joue)
+```
 
-- l'aiguillage d'états de `EticDocsCard.tsx` — chargement, liage requis, erreur, étude absente,
-  cas nominal — dont dépendent HUB-06, AUTH-05 et NFR-06 ;
-- la table de traduction des codes d'erreur de `components/erreurs.tsx` : un code backend renommé
-  ne casse rien à la compilation, il fait juste disparaître un message métier (MET-14, MET-15) ;
-- la lecture défensive des réponses de `api/types.ts` : un champ absent doit dégrader l'affichage,
-  jamais casser le rendu — c'est une promesse qu'aucun type ne garantit à l'exécution.
+**Rendu sans navigateur.** `createRenderer('crm.record.sidebar')` de
+`@hubspot/ui-extensions/testing`, livré avec le SDK, rend les composants dans son propre arbre :
+ni jsdom ni react-dom, d'où l'environnement `node`. On y cherche un composant du SDK (`find(Button,
+…)`, `findByTestId`), on lit `.text` et `.props`, on déclenche un événement par
+`.trigger('onClick')`. `mocks.context` (transaction `123`) et `mocks.actions` (espions
+`openIframeModal`, `closeOverlay`…) se passent à `CarteEticDocs`, exportée pour cela ;
+`useExtensionActions` et `useExtensionContext` sont simulés d'office. Hors de HubSpot,
+`hubspot.extend` ne fait rien : importer le point d'entrée est sans effet.
 
-Le gabarit à reprendre est celui de l'exemple : `vitest.config.ts`, `jsdom`, et les fichiers
-`__test__/` à côté du code testé. La CI couvre déjà la carte (job « 3 bis · Carte HubSpot » :
-eslint, prettier, tsc) et sa jonction avec l'API (`backend/tests/test_contrat_carte.py`), mais
-aucun test de rendu n'existe encore.
+**Le réseau n'est pas simulé par le SDK** : `hubspot.fetch` y appelle un `self.hsFetch` qui
+n'existe pas. Deux niveaux, donc :
+
+- `api/client.test.ts` teste le client contre `vi.spyOn(hubspot, 'fetch')` : URL, timeout,
+  enveloppe d'erreur, réponse illisible, service injoignable, journalisation ;
+- les tests de composants simulent les fonctions de `api/client.ts` par `vi.mock` (en gardant les
+  vraies par `importOriginal`) ; les hooks, eux, tournent pour de vrai.
+
+**Deux attentes.** `rendu.waitFor` n'est revérifié qu'à un changement de l'arbre rendu : il sert à
+attendre un rendu. Un appel simulé s'attend par `vi.waitFor`, revérifié à intervalle.
+
+**Couvert** : l'aiguillage d'états de `EticDocsCard.tsx` (chargement, liage requis, erreur
+bloquante, étude absente, cas nominal, incohérence ouverte, resynchronisation en échec), les
+messages de `components/erreurs.tsx`, l'écran de liage. **Pas encore** : le suivi du phasage
+(`usePhasage`, sa cadence se teste avec `vi.useFakeTimers`), les fenêtres de génération, des frais
+et de la rétribution, et la tenue de la carte face à une réponse incomplète — un champ absent doit
+dégrader l'affichage sans casser le rendu, ce qu'aucun type ne garantit à l'exécution.
+
+Ce que ces tests ne voient pas : le rendu réel dans HubSpot (`permittedUrls`, signature,
+fenêtres iframe, mise en page), vérifié à la main par `hs project dev` ou sur le portail. La
+jonction avec l'API, elle, est gardée par `backend/tests/test_contrat_carte.py`.
 
 ---
 

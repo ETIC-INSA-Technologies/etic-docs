@@ -30,7 +30,7 @@
 #   cibles   backend  ruff check + ruff format --check, pytest -n <workers>   (job 1)
 #            contrat  gen:api — régénère openapi.gen.ts s'il est périmé       (job 2)
 #            admin    oxlint, vitest, build (tsc -b + vite build)             (job 4)
-#            carte    eslint, tsc, prettier --check                           (job 3 bis)
+#            carte    eslint, tsc, prettier --check, vitest                   (job 3 bis)
 #            migrations  cycle PostgreSQL complet (Docker)                    (job 5)
 #            tout     toutes les cibles ci-dessus (défaut)
 #   `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
@@ -353,6 +353,8 @@ if veut carte; then
   etape carte "carte : lint/tsc/prettier" 'All matched|Code style issues|error' \
     "cd $carte && npm run -s lint && npm run -s typecheck && npm run -s format:check" \
     -- "$carte" @node-carte
+  etape --lourd carte-tests "carte : vitest" '^ +Tests ' \
+    "cd $carte && npm test" -- "$carte" @node-carte
 fi
 
 if veut migrations; then

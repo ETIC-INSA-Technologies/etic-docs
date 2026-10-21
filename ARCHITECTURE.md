@@ -80,7 +80,7 @@ d'incohérence à la confirmation (MET-17).
 | `auth/origine.py` — anti-CSRF des écritures par cookie | **Réel + testé** — `ControleOrigineMiddleware` : une méthode non sûre qui porte le cookie de session exige `Sec-Fetch-Site: same-origin` ou un `Origin` admis, sinon `403 forbidden` (`raison: origine_non_admise`) ; carte et page de dépôt exemptées |
 | `services/generation.py` — génération des documents (§5.5) | **Réel + testé** — resynchronisation à l'action (MET-10), template retenu — celui du type de contrat de l'étude s'il en a un, sinon celui du type (MET-04 amendée, `types_document.template_pour` ; `types_generables(db, type_contrat)` ne propose que les types dont un template s'applique) — lu et ses balises relevées, propriétés du portail désignées par les balises du type lues en lot (`contexte_etude.proprietes_portail`, §15.15), refus à données manquantes (GEN-04, dont une clé du template que le type n'emploie pas), refus des factures (§3.3, `types_document.est_proposable`, chaque condition manquée refusée en détail par `_verifier_type`), copie, remplissage et référencement (GEN-03), refus d'une balise relevée et restée en clair, export PDF (GEN-05), régénération et corbeille (GEN-06, brouillon remplacé par un `UPDATE` conditionnel sur son statut), compensation de chaque échec après la copie (NFR-06). **Limite connue, non fermée** : deux générations **simultanées** du même type sur la même étude créeraient deux brouillons — ni verrou, ni contrainte d'unicité ne les départage (`DATABASE.md` §4.5) |
 | `services/retribution.py` — rétribution des intervenants (GEN-08) | **Réel + testé** — sur le modèle des frais : lecture (`lire`) et confirmation (`confirmer`) précédées de la resynchronisation (MET-10), `fenetre_out` (un taux par intervenant, seuils servis), taux inhabituel accepté et journalisé. La génération ne règle pas le taux : elle le lit, et un taux absent est une donnée manquante (GEN-04) |
-| Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. Seul l'**admin** a des tests d'écran (vitest) ; la **carte n'en a aucun** : elle n'est vérifiée que par lint, typage et Prettier (`scripts/verifier.sh carte`), et son contrat par `tests/test_contrat_carte.py`, qui exige qu'une route de carte servie soit appelée et qu'un champ servi soit lu |
+| Front admin, carte HubSpot | **Réels** sur les parcours des deux lots, phasage (§5.6) et génération (§5.5) compris — côté admin depuis la vue d'une étude (ADM-06) et par la page de dépôt `/phasage/depot` (AUTH-09), côté carte par `components/phasage` et `components/generation`. L'admin et la carte ont leurs tests vitest — la carte par l'exécuteur du SDK (`@hubspot/ui-extensions/testing`, `hubspot-card/README.md` § « Tests de la carte ») : aiguillage d'états, erreurs, client ; son contrat est gardé par `tests/test_contrat_carte.py`, qui exige qu'une route de carte servie soit appelée et qu'un champ servi soit lu |
 
 ### 1.1 Convention de marquage
 
@@ -944,7 +944,8 @@ un test lisible ne construit pas ses lignes à la main. Les appels externes sont
 `lecture_groupee_hubspot` sa lecture groupée (`POST /crm/v3/objects/{objet}/batch/read`).
 `tests/aides.py` porte les aides partagées : `rattacher_balise` (balise du référentiel, créée au
 besoin, rattachée à un type) et `appels` (appels reçus par un service simulé, par méthode et
-préfixe de chemin). Le référentiel des balises a sa suite, `tests/test_balises.py`. Les tests visent la **couche service et l'API**, pas les détails
+préfixe de chemin) et `sources_front` (sources du front ou de la carte lues par les tests croisés,
+`node_modules` élagué, tests écartés sur demande). Le référentiel des balises a sa suite, `tests/test_balises.py`. Les tests visent la **couche service et l'API**, pas les détails
 d'implémentation.
 
 Couverture minimale du squelette : MET-13/14 (extraction du numéro), MET-03 (mapping des rôles),
@@ -960,6 +961,9 @@ schéma rejeté), `/health`.
 logique pure (`*.test.ts`), `jsdom` pour les composants et les rares utilitaires qui lisent le
 navigateur —, `oxlint`, `tsc -b`.
 
+**Carte HubSpot** — `vitest` et l'exécuteur du SDK : `hubspot-card/README.md` § « Tests de la
+carte ».
+
 **CI (GitHub Actions)** — sept jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
 obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
@@ -969,7 +973,7 @@ obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) 
    paquet local n'est pas sur PyPI et faisait échouer `--strict` à chaque commit) + `npm audit
    --audit-level=high` sur les deux arbres front — toute exception documentée en commentaire avec
    sa justification d'atteignabilité ;
-   3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check` ;
+   3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check`, `vitest` ;
 4. **front admin** : `oxlint`, `vitest`, puis `npm run build` (`tsc -b` + `vite build`, la commande
    même du `Dockerfile`) ;
 5. **migrations** : sur un service `postgres:18` (majeure d'ETIC Data) provisionné comme ETIC Data

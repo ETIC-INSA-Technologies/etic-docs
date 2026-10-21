@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import fnmatch
 import functools
 import hashlib
 import hmac
@@ -237,6 +238,30 @@ def litteraux_operants(chemin: Path) -> list[str]:
 def modules_applicatifs() -> tuple[Path, ...]:
     """Tous les modules Python de `app/`, triés — l'ordre rend les échecs reproductibles."""
     return tuple(sorted(RACINE_APP.rglob("*.py")))
+
+
+#: Dossiers des tests du front et de la carte, et de leurs aides (`src/test/`, `test-utils/`).
+DOSSIERS_DE_TEST = frozenset({"test", "test-utils"})
+
+
+def sources_front(dossier: Path, motif: str, *, sans_tests: bool = False) -> list[Path]:
+    """Fichiers de `dossier` (front ou carte) qui répondent à `motif`, triés.
+
+    `node_modules` est élagué avant la descente : les dépendances de la carte sont installées
+    **sous** `hubspot-card/src`, et un `rglob` y lisait des milliers de fichiers tiers.
+    `sans_tests` écarte aussi les tests (`*.test.*`) et leurs aides : ce qu'un test lit ne dit
+    rien de ce que lit le code livré.
+    """
+    exclus = {"node_modules"} | (DOSSIERS_DE_TEST if sans_tests else set())
+    trouves = []
+    for parent, sous_dossiers, fichiers in dossier.walk():
+        sous_dossiers[:] = [nom for nom in sous_dossiers if nom not in exclus]
+        trouves += [
+            parent / nom
+            for nom in fichiers
+            if fnmatch.fnmatch(nom, motif) and not (sans_tests and ".test." in nom)
+        ]
+    return sorted(trouves)
 
 
 # --- Coût en requêtes -------------------------------------------------------------------

@@ -50,7 +50,7 @@ Jamais `hs project delete` ni suppression de build.
 ## 2. Contrôles
 
 ```bash
-scripts/verifier.sh backend carte   # eslint + tsc + prettier --check de la carte ; pytest, dont
+scripts/verifier.sh backend carte   # eslint, tsc, prettier --check, vitest de la carte ; pytest, dont
                                     # test_contrat_carte qui confronte le client de la carte à l'API
 cd hubspot-card
 hs project lint --install-missing-deps=false   # linter officiel HubSpot, n'installe rien

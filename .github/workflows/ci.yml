@@ -12,7 +12,7 @@
 #                         au runtime.
 #   3.     security     — pip-audit (arbre résolu figé, pas de lockfile côté backend)
 #                         + npm audit --audit-level=high sur les lockfiles (front et carte)
-#   3 bis. carte        — eslint + tsc + prettier de la carte HubSpot
+#   3 bis. carte        — eslint + tsc + prettier + vitest de la carte HubSpot
 #   4.     frontend     — oxlint + vitest + `npm run build` (tsc -b + vite build)
 #   5.     migrations   — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
 #                         contraintes, index et immuabilité de l'audit vérifiés
@@ -209,13 +209,12 @@ jobs:
         run: npm audit --audit-level=high --package-lock-only
 
   # ---------------------------------------------------------------------------
-  # 3 bis. Carte HubSpot — lint, format et types (DEP-02)
+  # 3 bis. Carte HubSpot — lint, format, types et tests (DEP-02)
   # ---------------------------------------------------------------------------
   # Troisième composant du dépôt, longtemps absent de la CI : la condition qui
   # gardait l'étape d'audit visait un lockfile inexistant, donc rien ne tournait.
-  # Une UI Extension n'a pas de suite de tests (aucun exécuteur officiel côté
-  # HubSpot) ; lint et types sont donc les seuls garde-fous automatiques dont elle
-  # dispose, et ils sont désormais bloquants.
+  # Le nom du job garde « (eslint + tsc) » malgré prettier et vitest : c'est celui
+  # du contrôle obligatoire déclaré sur `main` (voir l'en-tête).
   carte:
     name: 3 bis · Carte HubSpot (eslint + tsc)
     runs-on: ubuntu-latest
@@ -242,6 +241,9 @@ jobs:
 
       - name: prettier --check
         run: npm run format:check
+
+      - name: vitest
+        run: npm test
 
   # ---------------------------------------------------------------------------
   # 4. Frontend — lint, tests et build de production
