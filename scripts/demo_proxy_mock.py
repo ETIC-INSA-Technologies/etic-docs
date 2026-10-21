@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 #: En-têtes du mode mock — doivent rester ceux de `app/auth/deps.py`.
@@ -40,7 +41,15 @@ NON_TRANSMIS = {
 }
 
 
-def fabriquer_gestionnaire(hote: str, port: int) -> type[BaseHTTPRequestHandler]:
+#: Réécrit une requête avant son relais : `(méthode, chemin, en-têtes, corps)` → `(chemin,
+#: en-têtes)`. Le relais de la carte locale (`backend/scripts/carte_locale.py`) y ajoute
+#: l'identité HubSpot et la signature.
+Preparation = Callable[[str, str, dict[str, str], bytes | None], tuple[str, dict[str, str]]]
+
+
+def fabriquer_gestionnaire(
+    hote: str, port: int, preparer: Preparation | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Gestionnaire(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -53,9 +62,16 @@ def fabriquer_gestionnaire(hote: str, port: int) -> type[BaseHTTPRequestHandler]
                 if cle.lower() not in NON_TRANSMIS and not cle.lower().startswith("x-mock-")
             }
             entetes.update(ENTETES_MOCK)
+            chemin = self.path
+            if preparer is not None:
+                chemin, entetes = preparer(self.command, chemin, entetes, corps)
             connexion = http.client.HTTPConnection(hote, port, timeout=120)
             try:
-                connexion.putrequest(self.command, self.path, skip_accept_encoding=True)
+                # `skip_host` : le `Host` reçu est relayé tel quel (il fait partie des en-têtes
+                # copiés), au lieu d'être précédé de celui de l'API.
+                connexion.putrequest(
+                    self.command, chemin, skip_host=True, skip_accept_encoding=True
+                )
                 # Valeurs non ASCII (nom d'affichage) en latin-1 : Starlette relit
                 # les en-têtes dans ce même encodage.
                 for cle, valeur in entetes.items():
@@ -92,17 +108,22 @@ def fabriquer_gestionnaire(hote: str, port: int) -> type[BaseHTTPRequestHandler]
     return Gestionnaire
 
 
+def servir(port: int, amont: str, preparer: Preparation | None = None) -> None:
+    """Relaie `127.0.0.1:port` vers `amont` (`hôte:port`), jusqu'à l'arrêt du processus."""
+    hote, _, port_amont = amont.rpartition(":")
+    serveur = ThreadingHTTPServer(
+        ("127.0.0.1", port), fabriquer_gestionnaire(hote, int(port_amont), preparer)
+    )
+    print(f"Proxy mock : 127.0.0.1:{port} -> {amont}", flush=True)
+    serveur.serve_forever()
+
+
 def main() -> None:
     parseur = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parseur.add_argument("--port", type=int, default=8012)
     parseur.add_argument("--amont", default="127.0.0.1:8011", help="hôte:port de l'API")
     arguments = parseur.parse_args()
-    hote, _, port = arguments.amont.rpartition(":")
-    serveur = ThreadingHTTPServer(
-        ("127.0.0.1", arguments.port), fabriquer_gestionnaire(hote, int(port))
-    )
-    print(f"Proxy mock : 127.0.0.1:{arguments.port} -> {arguments.amont}", flush=True)
-    serveur.serve_forever()
+    servir(arguments.port, arguments.amont)
 
 
 if __name__ == "__main__":

@@ -52,8 +52,10 @@ qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'a
 ### 4. Développement local
 
 ```bash
+scripts/carte-locale.sh start          # depuis la racine : backend local + local.json
 cd hubspot-card
 hs project dev --account <compte de test>
+scripts/carte-locale.sh stop           # à la fin (retire aussi local.json)
 ```
 
 Sert la carte depuis le poste local dans un portail — le **compte de test développeur**
@@ -61,19 +63,34 @@ Sert la carte depuis le poste local dans un portail — le **compte de test dév
 compte avant : `/deployer-carte dev`. Au premier upload, l'app y est créée : l'installer et poser
 la carte comme en production (§ 6 et 7).
 
-Le backend appelé reste celui de `config.ts`, la production, qui refuse les requêtes signées par
-l'app du compte de test : sans redirection, la carte s'y affiche en erreur. D'après la
-documentation HubSpot ([Fetching data][fetch-local]), un fichier `local.json` à côté de
-`app-hsmeta.json` redirige `hubspot.fetch()` pendant `hs project dev`, par origine (pas par
-chemin) :
+**Backend local.** Sans redirection, la carte appelle le backend de `config.ts`, la production,
+qui refuse les requêtes signées par l'app du compte de test. `scripts/carte-locale.sh start`
+écrit `src/app/local.json` (ignoré par git), que le serveur de `hs project dev` lit
+([Fetching data][fetch-local]) pour rediriger `hubspot.fetch()`, par origine :
 
-```json
-{ "proxy": { "https://docs.etic-insa.com": "http://localhost:8000" } }
+```
+carte → local.json → relais :8022 → API :8021 (SQLite, AUTH_MODE=mock, API HubSpot du compte de test)
 ```
 
-Les requêtes redirigées ne sont pas signées, sauf `CLIENT_SECRET=<secret de l'app du compte de
-test> hs project dev`, le même secret étant donné au backend local. **Pas encore essayé ici** : à
-défaut, un tunnel HTTPS public déclaré dans `permittedUrls.fetch`.
+Le relais tient le rôle de HubSpot : le serveur de dev n'ajoute ni `portalId` ni `userId` et ne
+signe pas la requête, le relais ajoute l'identité d'un utilisateur local et signe avec le secret
+de l'app du compte de test. La signature est donc vérifiée comme en production (le portail, lui,
+est celui que déclare le relais) ; ETIC Members n'est jamais appelé (liaison posée à l'initialisation, droits du membre
+de démo par `X-Mock-*`). Détail : `backend/scripts/carte_locale.py`.
+
+Secrets : `.env.carte-test.local` à la racine du checkout principal (ignoré par git, `chmod 600`),
+pris dans le compte de test → Development → Projects → `etic-docs` → app ETIC Docs → Auth :
+
+```
+HUBSPOT_PORTAL_ID=<identifiant du compte de test>
+HUBSPOT_APP_SECRET=<Client secret>
+HUBSPOT_PRIVATE_APP_TOKEN=<Access token>
+```
+
+La base locale (`$TMPDIR/etic-docs-carte/carte.db`) est gardée d'un `start` à l'autre ;
+`start --reinit` la recrée vide. Les études s'y créent depuis la carte (« Créer l'étude ») sur
+des transactions du compte de test aux noms conformes ; Google Drive n'y est pas branché : la
+génération de documents y échoue.
 
 [fetch-local]: https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data
 

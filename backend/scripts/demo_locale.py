@@ -277,21 +277,55 @@ def _payload(spec: dict[str, Any]) -> dict[str, Any]:
     return payload_normalise(valider_payload(brut, version=SCHEMA_VERSION_COURANTE))
 
 
-def peupler(base: Path) -> dict[str, int]:
-    """Recrée le schéma et insère le jeu de démo ; rend le nombre de lignes par table.
+def creer_base(base: Path) -> None:
+    """Recrée la base : schéma et seed (paramètres, types de référence), sans donnée de démo.
 
     La base est **effacée**, pas vidée : `drop_all` ne connaît que les tables du modèle courant,
     et échouait sur une base laissée par un schéma antérieur (clés étrangères de tables qu'il
-    ne sait plus nommer). Rien d'autre que la démo ne lit ce fichier.
+    ne sait plus nommer). Rien d'autre que la démo (ou la carte locale) ne lit ce fichier.
     """
     base.unlink(missing_ok=True)
+    from app.core.db import engine
+    from app.models.base import Base
+    from seeds.seed import executer_seed
+
+    Base.metadata.create_all(engine)
+    with engine.begin() as connexion:
+        executer_seed(connexion)
+
+
+def lancer_api(base: Path, port: int) -> int:
+    """Remplace le processus par l'API (`uvicorn --factory`) sur `base` ; `1` si elle manque."""
+    if not base.is_file():
+        print(f"Base absente : {base} — lancer d'abord `init`.", file=sys.stderr)
+        return 1
+    os.chdir(RACINE_BACKEND)
+    commande = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "--factory",
+        "app.main:create_app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+    ]
+    os.execvp(commande[0], commande)
+    return 0  # pragma: no cover - execvp ne revient pas
+
+
+def peupler(base: Path) -> dict[str, int]:
+    """Recrée la base (`creer_base`) et insère le jeu de démo ; rend le nombre de lignes par
+    table."""
+    creer_base(base)
     from sqlalchemy import func, select
 
     from app.core.constants import (
         INCOHERENCE_NUMERO_DIVERGENT,
         INCOHERENCE_TRANSACTION_INTROUVABLE,
     )
-    from app.core.db import SessionLocal, engine
+    from app.core.db import SessionLocal
     from app.models import (
         Balise,
         Document,
@@ -302,13 +336,7 @@ def peupler(base: Path) -> dict[str, int]:
         TypeDocument,
         TypeDocumentTemplate,
     )
-    from app.models.base import Base
     from app.services import audit, generation, statuts_document
-    from seeds.seed import executer_seed
-
-    Base.metadata.create_all(engine)
-    with engine.begin() as connexion:
-        executer_seed(connexion)
 
     with SessionLocal() as db:
         db.add_all(
@@ -475,23 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         print(", ".join(f"{table} {n}" for table, n in comptes.items()))
         return 0
 
-    if not base.is_file():
-        print(f"Base absente : {base} — lancer d'abord `init`.", file=sys.stderr)
-        return 1
-    os.chdir(RACINE_BACKEND)
-    commande = [
-        sys.executable,
-        "-m",
-        "uvicorn",
-        "--factory",
-        "app.main:create_app",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(arguments.port),
-    ]
-    os.execvp(commande[0], commande)
-    return 0  # pragma: no cover - execvp ne revient pas
+    return lancer_api(base, arguments.port)
 
 
 if __name__ == "__main__":
