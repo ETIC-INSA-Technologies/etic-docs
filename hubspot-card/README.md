@@ -53,13 +53,29 @@ qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'a
 
 ```bash
 cd hubspot-card
-hs project dev
+hs project dev --account <compte de test>
 ```
 
-Sert la carte depuis le poste local dans le portail (compte de test de développeur recommandé).
-Le backend appelé reste celui de `config.ts` : `hubspot.fetch()` interdit `localhost`, donc le
-développement contre un backend local suppose un tunnel HTTPS public déclaré dans
-`permittedUrls.fetch`.
+Sert la carte depuis le poste local dans un portail — le **compte de test développeur**
+(`hs account list` le marque `[test account]`), jamais 8632125. HubSpot exige un upload sur ce
+compte avant : `/deployer-carte dev`. Au premier upload, l'app y est créée : l'installer et poser
+la carte comme en production (§ 6 et 7).
+
+Le backend appelé reste celui de `config.ts`, la production, qui refuse les requêtes signées par
+l'app du compte de test : sans redirection, la carte s'y affiche en erreur. D'après la
+documentation HubSpot ([Fetching data][fetch-local]), un fichier `local.json` à côté de
+`app-hsmeta.json` redirige `hubspot.fetch()` pendant `hs project dev`, par origine (pas par
+chemin) :
+
+```json
+{ "proxy": { "https://docs.etic-insa.com": "http://localhost:8000" } }
+```
+
+Les requêtes redirigées ne sont pas signées, sauf `CLIENT_SECRET=<secret de l'app du compte de
+test> hs project dev`, le même secret étant donné au backend local. **Pas encore essayé ici** : à
+défaut, un tunnel HTTPS public déclaré dans `permittedUrls.fetch`.
+
+[fetch-local]: https://developers.hubspot.com/docs/apps/developer-platform/add-features/ui-extensions/fetching-data
 
 ### 5. Contrôles avant upload
 
