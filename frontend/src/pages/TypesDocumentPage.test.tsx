@@ -14,32 +14,18 @@ import {
   reponseErreur,
   reponseJson,
   simulerApi,
+  typeDocument,
 } from "../test/rendu";
 import type { TemplateDrive, TypeDocument } from "../types/api";
 
+/** Ici, un type sans template : ni générable ni rattaché au Drive, sauf précision. */
 function type(modifications: Partial<TypeDocument> & { id: number; code: string }): TypeDocument {
-  return {
-    libelle: "Convention d'étude",
-    famille: "contractuel",
-    role_destinataire: "signataire",
-    famille_libelle: "Contractuel",
-    role_destinataire_libelle: "Signataire des documents légaux",
+  return typeDocument({
     template_drive_file_id: null,
     generable: false,
     contrats_generables: [],
-    archive: false,
-    accepte_avenants: false,
-    types_parents_ids: [],
-    types_avenant_ids: [],
-    balises_ids: [],
-    nature: null,
-    reference: false,
-    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
-    templates_contrat: {},
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
     ...modifications,
-  };
+  });
 }
 
 const CE = type({ id: 1, code: "CE", accepte_avenants: true, balises_ids: [1, 2, 3] });
@@ -130,6 +116,31 @@ describe("liste des types de documents", () => {
     expect(screen.queryByText("Convention d'étude 2026")).toBeNull();
   });
 
+  it("nomme en infobulle le template de chaque contrat", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes(
+        [{ ...CE, template_drive_file_id: "DRIVE-DOC-CE", templates_contrat: { BC: "DRIVE-DOC-BC" } }],
+        {
+          templates: () =>
+            reponseJson([
+              ...TEMPLATES,
+              {
+                drive_file_id: "DRIVE-DOC-BC",
+                nom: "Bon de commande 2026",
+                mime_type: "application/vnd.google-apps.document",
+                type_libelle: "Google Docs",
+              },
+            ]),
+        },
+      ),
+    );
+    rendrePage(<TypesDocumentPage />, "/types-document");
+
+    const badge = await screen.findByText("Rattaché");
+    expect(badge.getAttribute("title")).toBe("Convention d'étude 2026 · BC : Bon de commande 2026");
+  });
+
   it("ne prétend pas un template introuvable quand le Drive ne répond pas", async () => {
     simulerApi(
       MEMBRE_MANAGE,
@@ -157,6 +168,15 @@ describe("liste des types de documents", () => {
     rendrePage(<TypesDocumentPage />, "/types-document?recherche=mission");
 
     expect(await screen.findByText("RM")).toBeDefined();
+    expect(screen.queryByText("CE")).toBeNull();
+  });
+
+  it("cherche aussi par le code affiché", async () => {
+    const CEAV = type({ id: 3, code: "CEAV", code_affiche: "CE AV", libelle: "Avenant" });
+    simulerApi(MEMBRE_MANAGE, routes([CE, CEAV]));
+    rendrePage(<TypesDocumentPage />, "/types-document?recherche=ce%20av");
+
+    expect(await screen.findByText("CE AV")).toBeDefined();
     expect(screen.queryByText("CE")).toBeNull();
   });
 

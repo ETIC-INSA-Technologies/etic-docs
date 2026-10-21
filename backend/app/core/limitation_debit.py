@@ -5,6 +5,13 @@ Reprise du `RateLimitMiddleware` d'ETIC Members (`backend/app/main.py`) : même 
 enveloppe `429 rate_limited` avec `Retry-After` et `details.retry_after_seconds`. Un modèle
 divergent entre les deux dépôts serait un bug, pas un choix.
 
+**Écart d'ordre de décompte, à reporter dans ETIC Members** (audit sécurité du 2026-10-21, M1) :
+une requête refusée par son plafond d'IP n'est **plus** décomptée dans le global. L'ancien ordre
+(le global d'abord, même pour une IP bloquée) laissait une seule IP saturer le global et rendre
+`429` à tout le monde. Il faut désormais `par_chemin / par_ip` sources distinctes pour bloquer
+un chemin. Et pour la carte, le global ne compte que les requêtes à signature HubSpot valide
+(`RegleDebit.global_apres_signature`) : il se décompte dans `get_principal_carte`, pas ici.
+
 **Hypothèse explicite : un seul processus** (`ARCHITECTURE.md` §12). Les compteurs vivent en
 mémoire ; avec `--workers N`, chaque processus a les siens et chaque plafond est multiplié par N.
 Compromis assumé : pas de Redis pour une association, et un limiteur imparfait vaut mieux que
@@ -23,6 +30,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Final
 
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.errors import CODE_RATE_LIMITED, reponse_erreur
@@ -37,11 +45,18 @@ class RegleDebit:
     `par_ip` protège les utilisateurs les uns des autres ; `par_chemin` est le garde-fou global
     qui protège le **serveur** et les services amont — il tient même quand la clé par IP est
     contournée (IP falsifiée par un voisin du réseau Docker, voir `_ip_client`).
+
+    `global_apres_signature` : le middleware n'applique que le plafond par IP, et le global
+    n'est décompté qu'une fois la signature HubSpot vérifiée (`decompter_global`, appelé par
+    `get_principal_carte`). Le global protège ETIC Members et HubSpot, qu'une requête non
+    signée n'atteint jamais : la compter ne protégeait rien et laissait un anonyme saturer la
+    carte de tout le monde.
     """
 
     par_ip: int
     par_chemin: int
     fenetre_secondes: float = 60.0
+    global_apres_signature: bool = False
 
 
 # Chemins limités : ce qui est joignable sans compte, ou coûteux en appels amont. Une clé qui se
@@ -61,13 +76,13 @@ class RegleDebit:
 #   l'usage d'une association (60/min = une ouverture par seconde, soutenue). Le global (120/min)
 #   s'aligne sur le plafond par IP qu'ETIC Members applique à `/authz/permissions` (120/min) :
 #   tout notre trafic en sort depuis la seule IP du VPS, et le dépasser changerait nos 429 en
-#   leurs 429, rendus en 502.
+#   leurs 429, rendus en 502. Il ne compte que les requêtes signées (`global_apres_signature`).
 # /api/v1/incoherences/verifier : route d'administration authentifiée, mais qui relit dans
 #   HubSpot la transaction de **chaque** étude. C'est un bouton : quelques clics par minute
 #   suffisent largement ; au-delà, c'est un double-clic répété ou un script.
 REGLES_DEBIT: Final[dict[str, RegleDebit]] = {
     "/api/v1/auth/login": RegleDebit(par_ip=30, par_chemin=300),
-    "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120),
+    "/api/v1/carte/": RegleDebit(par_ip=60, par_chemin=120, global_apres_signature=True),
     "/api/v1/incoherences/verifier": RegleDebit(par_ip=5, par_chemin=10),
     # Page de dépôt du phasage (AUTH-09) : la seule route **anonyme** hors `/auth/login`, et
     # la seule qui reçoive un fichier sans session ni signature. Le plafond par IP borne les
@@ -112,16 +127,25 @@ def regle_du_chemin(chemin: str) -> tuple[str, RegleDebit] | None:
 
 
 def _consommer(
-    cle: tuple[str, str], plafond: int, fenetre: float, maintenant: float
+    cle: tuple[str, str],
+    plafond: int,
+    fenetre: float,
+    maintenant: float,
+    *,
+    enregistrer: bool = True,
 ) -> float | None:
-    """Enregistre un appel. Rend le délai d'attente si le plafond est atteint."""
+    """Enregistre un appel. Rend le délai d'attente si le plafond est atteint.
+
+    `enregistrer=False` mesure seulement le délai, sans décompter l'appel.
+    """
     appels = _appels[cle]
     limite_basse = maintenant - fenetre
     while appels and appels[0] <= limite_basse:
         appels.popleft()
     if len(appels) >= plafond:
         return max(0.0, appels[0] + fenetre - maintenant)
-    appels.append(maintenant)
+    if enregistrer:
+        appels.append(maintenant)
     return None
 
 
@@ -139,15 +163,66 @@ def _verifier(chemin: str, ip: str) -> float | None:
         _appels.clear()
         _appels.update(globaux)
 
-    # Le global d'abord : il est décompté même quand l'IP est déjà bloquée…
-    attente_globale = _consommer(
-        (_GLOBAL, cle), regle.par_chemin, regle.fenetre_secondes, maintenant
-    )
+    # L'IP d'abord : une requête qu'elle refuse n'est pas décomptée dans le global — sinon une
+    # seule source saturait le global et rendait `429` à toutes les autres (audit M1).
     attente_ip = _consommer((ip, cle), regle.par_ip, regle.fenetre_secondes, maintenant)
-    # …et c'est le plus long des deux délais qui est rendu.
+    if regle.global_apres_signature:
+        return attente_ip
+    attente_globale = _consommer(
+        (_GLOBAL, cle),
+        regle.par_chemin,
+        regle.fenetre_secondes,
+        maintenant,
+        enregistrer=attente_ip is None,
+    )
+    # Le plus long des deux délais est rendu.
     if attente_globale is None and attente_ip is None:
         return None
     return max(attente_globale or 0.0, attente_ip or 0.0)
+
+
+def decompter_global(chemin: str) -> None:
+    """Décompte une requête **authentifiée** dans le global de sa règle (`DebitDepasseError`).
+
+    Pour les règles à `global_apres_signature` seulement (sans effet sur les autres, dont le
+    middleware décompte déjà le global) : `get_principal_carte` l'appelle juste après la
+    vérification de signature. Le plafond par IP, lui, est déjà passé dans le middleware.
+    """
+    trouvee = regle_du_chemin(chemin)
+    if trouvee is None or not trouvee[1].global_apres_signature:
+        return
+    cle, regle = trouvee
+    attente = _consommer((_GLOBAL, cle), regle.par_chemin, regle.fenetre_secondes, time.monotonic())
+    if attente is not None:
+        raise DebitDepasseError(chemin, attente)
+
+
+class DebitDepasseError(Exception):
+    """Plafond global dépassé après authentification : rendu par `reponse_debit_depasse`.
+
+    Pas une `AppError` : la réponse porte l'en-tête `Retry-After`, que le handler commun des
+    `AppError` n'émet pas. `main.py` lui pose un handler dédié, qui rend la même réponse que le
+    middleware.
+    """
+
+    def __init__(self, chemin: str, attente: float) -> None:
+        super().__init__(chemin)
+        self.chemin = chemin
+        self.attente = attente
+
+
+def reponse_debit_depasse(chemin: str, attente: float) -> JSONResponse:
+    """La réponse `429 rate_limited` du limiteur — une seule forme, middleware ou dépendance."""
+    secondes = max(1, int(attente) + 1)
+    # Chemin seul : l'IP est une donnée personnelle, et le chemin suffit à voir l'attaque.
+    logger.warning("debit_limite", extra={"path": chemin, "retry_after_seconds": secondes})
+    return reponse_erreur(
+        CODE_RATE_LIMITED,
+        MESSAGE_LIMITE,
+        429,
+        {"retry_after_seconds": secondes},
+        headers={"Retry-After": str(secondes)},
+    )
 
 
 class LimitationDebitMiddleware:
@@ -178,15 +253,4 @@ class LimitationDebitMiddleware:
         if attente is None:
             await self.app(scope, receive, send)
             return
-
-        secondes = max(1, int(attente) + 1)
-        # Chemin seul : l'IP est une donnée personnelle, et le chemin suffit à voir l'attaque.
-        logger.warning("debit_limite", extra={"path": chemin, "retry_after_seconds": secondes})
-        reponse = reponse_erreur(
-            CODE_RATE_LIMITED,
-            MESSAGE_LIMITE,
-            429,
-            {"retry_after_seconds": secondes},
-            headers={"Retry-After": str(secondes)},
-        )
-        await reponse(scope, receive, send)
+        await reponse_debit_depasse(chemin, attente)(scope, receive, send)

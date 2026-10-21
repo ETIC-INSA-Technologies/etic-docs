@@ -9,6 +9,8 @@ façons.
 Le module vit dans `core` parce que `core` ne dépend d'aucun service : c'est le seul endroit d'où
 les deux services peuvent lire la même fonction sans import croisé.
 
+Il fixe aussi le guillemet des textes générés (`entre_guillemets`) : droit, jamais français.
+
 **Ce qui n'est pas ici** : le rendu des nombres nus. Les deux services n'en attendent pas la même
 chose — un écran d'incohérence écrit `4` là où un document écrit `4,00` —, et les unifier
 changerait le texte de documents déjà générés.
@@ -16,6 +18,7 @@ changerait le texte de documents déjà générés.
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
 #: Séparateur des milliers : espace fine insécable (U+202F), comme l'usage typographique français.
@@ -29,11 +32,47 @@ INSECABLE: Final[str] = " "
 #: **après** le montant, contrairement à l'anglaise.
 SYMBOLE_EURO: Final[str] = "€"
 
+#: Le guillemet de tout texte que la génération écrit dans un document : droit, celui que tape
+#: un commercial qui retouche le document (Lino, 2026-10-20). Jamais de guillemets français.
+GUILLEMET: Final[str] = '"'
+
+
+def entre_guillemets(texte: str) -> str:
+    """`Rapport` → `"Rapport"` : la seule façon dont la génération cite un nom dans un document.
+
+    Les écrans de l'admin et de la carte, eux, gardent leurs propres conventions."""
+    return f"{GUILLEMET}{texte}{GUILLEMET}"
+
 
 def nombre_francais(valeur: float, *, decimales: int) -> str:
-    """`1800.0` → `1 800,00` : virgule décimale, milliers séparés d'une fine insécable."""
-    brut = f"{valeur:,.{decimales}f}"
+    """`1800.0` → `1 800,00` : virgule décimale, milliers séparés d'une fine insécable.
+
+    Arrondi au plus proche, la moitié vers le haut, sur l'écriture décimale du nombre — la règle
+    de `montant_en_lettres` : un même montant s'écrit au même centime en chiffres et en lettres
+    (`0.125` → `0,13`, et non `0,12` comme le ferait l'arrondi binaire de `float`).
+    """
+    arrondi = Decimal(str(valeur)).quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
+    brut = f"{arrondi:,.{decimales}f}"
     return brut.replace(",", FINE_INSECABLE).replace(".", ",")
+
+
+#: Un centime : le pas de `au_centime`.
+_CENTIME: Final[Decimal] = Decimal("0.01")
+
+
+def au_centime(valeur: Decimal | float) -> Decimal:
+    """Un montant arrondi au centime, **demi vers le haut** : 1 234,125 € donne 1 234,13 €, comme
+    l'impression de tout montant (`nombre_francais`), et non l'arrondi au pair de `round`. Même
+    passage par l'écriture décimale (`Decimal(str(…))`) : le flottant `1234.125` n'est pas
+    exactement un demi-centime en binaire."""
+    decimal = valeur if isinstance(valeur, Decimal) else Decimal(str(valeur))
+    return decimal.quantize(_CENTIME, rounding=ROUND_HALF_UP)
+
+
+def pourcentage_francais(valeur: float) -> str:
+    """`30` → `30 %`, `12.5` → `12,5 %` : virgule décimale, sans zéro inutile, et l'insécable
+    avant le signe. `valeur` est déjà un pourcentage (`core/taux.en_pourcent` pour un taux)."""
+    return f"{valeur:g}".replace(".", ",") + f"{INSECABLE}%"
 
 
 def montant_francais(valeur: float) -> str:
@@ -43,3 +82,142 @@ def montant_francais(valeur: float) -> str:
     un montant tronqué à l'euro dans une convention se lirait comme un arrondi consenti.
     """
     return f"{nombre_francais(float(valeur), decimales=2)}{INSECABLE}{SYMBOLE_EURO}"
+
+
+_UNITES: Final[tuple[str, ...]] = (
+    "zéro",
+    "un",
+    "deux",
+    "trois",
+    "quatre",
+    "cinq",
+    "six",
+    "sept",
+    "huit",
+    "neuf",
+    "dix",
+    "onze",
+    "douze",
+    "treize",
+    "quatorze",
+    "quinze",
+    "seize",
+    "dix-sept",
+    "dix-huit",
+    "dix-neuf",
+)
+
+_DIZAINES: Final[tuple[str, ...]] = (
+    "",
+    "",
+    "vingt",
+    "trente",
+    "quarante",
+    "cinquante",
+    "soixante",
+)
+
+#: Plafond du montant en lettres : mille milliards exclus, au-delà d'un contrat d'étude.
+_PLAFOND_LETTRES: Final[int] = 10**12
+
+
+def _dizaines_en_lettres(n: int, *, final: bool) -> str:
+    """De 1 à 99 ; `final` : le nombre termine le groupe (« quatre-vingts », sinon « -vingt »)."""
+    if n < 20:
+        return _UNITES[n]
+    dizaine, unite = divmod(n, 10)
+    if dizaine in (7, 9):  # soixante-dix, quatre-vingt-dix : la base est 60 ou 80 + 10 à 19
+        base = "soixante" if dizaine == 7 else "quatre-vingt"
+        reste = 10 + unite
+        if dizaine == 7 and unite == 1:
+            return "soixante et onze"
+        return f"{base}-{_UNITES[reste]}"
+    if dizaine == 8:
+        if unite == 0:
+            return "quatre-vingts" if final else "quatre-vingt"
+        return f"quatre-vingt-{_UNITES[unite]}"
+    nom = _DIZAINES[dizaine]
+    if unite == 0:
+        return nom
+    return f"{nom} et un" if unite == 1 else f"{nom}-{_UNITES[unite]}"
+
+
+def _groupe_en_lettres(n: int, *, final: bool) -> str:
+    """De 1 à 999. `final` : le groupe peut prendre le pluriel de « cent » et « vingt »."""
+    centaines, reste = divmod(n, 100)
+    morceaux: list[str] = []
+    if centaines:
+        mot = "cent" if centaines == 1 else f"{_UNITES[centaines]} cent"
+        morceaux.append(mot + ("s" if centaines > 1 and reste == 0 and final else ""))
+    if reste:
+        morceaux.append(_dizaines_en_lettres(reste, final=final))
+    return " ".join(morceaux)
+
+
+def _entier_en_lettres(n: int) -> str:
+    """Un entier de 0 à 999 999 999 999 en toutes lettres (orthographe traditionnelle)."""
+    if n == 0:
+        return _UNITES[0]
+    milliards, reste = divmod(n, 10**9)
+    millions, reste = divmod(reste, 10**6)
+    milliers, unites = divmod(reste, 1000)
+    morceaux: list[str] = []
+    for valeur, nom in ((milliards, "milliard"), (millions, "million")):
+        if valeur:
+            # Milliard et million sont des noms : « deux cents millions », « quatre-vingts
+            # millions » prennent leur s même suivis d'autre chose.
+            pluriel = "s" if valeur > 1 else ""
+            morceaux.append(f"{_groupe_en_lettres(valeur, final=True)} {nom}{pluriel}")
+    if milliers:
+        # « mille » est invariable : « deux cent mille », « quatre-vingt mille » sans s.
+        tete = "" if milliers == 1 else f"{_groupe_en_lettres(milliers, final=False)} "
+        morceaux.append(f"{tete}mille")
+    if unites:
+        morceaux.append(_groupe_en_lettres(unites, final=True))
+    return " ".join(morceaux)
+
+
+def montant_en_lettres(montant: Decimal | float | int) -> str:
+    """Montant en euros en toutes lettres : `3900` → `trois mille neuf cents euros`.
+
+    Usage des contrats français, orthographe traditionnelle :
+
+    - trait d'union seulement sous cent (`quatre-vingt-un`, `dix-sept`), jamais entre les
+      centaines et le reste (`deux cent un`, `mille deux cents`) ; « et » devant un, sauf
+      quatre-vingt-un (`vingt et un`, `soixante et onze`, `cent un`) ;
+    - « vingt » (dans quatre-vingts) et « cent » prennent le s quand ils terminent le nombre et
+      sont multipliés : `quatre-vingts`, `deux cents`, mais `quatre-vingt-un`, `deux cent un`,
+      `deux cent mille` ;
+    - « mille » est invariable et ne prend pas de « un » (`mille`, `deux mille`) ; « million » et
+      « milliard » s'accordent, et leur multiplicande garde son s (`deux cents millions`) ;
+    - « euro » est singulier jusqu'à 1 inclus (`zéro euro`, `un euro`, `deux euros`), et
+      s'écrit « d'euros » après un million ou un milliard entier (`deux millions d'euros`) ;
+    - les centimes suivent : `douze euros et trente centimes`, `un centime` ; sans euros, le
+      montant se réduit aux centimes (`cinquante centimes`) ;
+    - le montant est arrondi au centime (demi vers le haut).
+
+    Raises:
+        ValueError: montant négatif, non fini, ou supérieur ou égal à mille milliards.
+    """
+    try:
+        valeur = Decimal(str(montant)) if not isinstance(montant, Decimal) else montant
+    except InvalidOperation as exc:
+        raise ValueError(f"Montant illisible : {montant!r}.") from exc
+    if not valeur.is_finite():
+        raise ValueError(f"Montant non fini : {montant!r}.")
+    if valeur < 0:
+        raise ValueError(f"Montant négatif : {montant!r}.")
+    centimes_totaux = int((valeur * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    euros, centimes = divmod(centimes_totaux, 100)
+    if euros >= _PLAFOND_LETTRES:
+        raise ValueError(f"Montant trop grand pour être écrit en lettres : {montant!r}.")
+    morceaux: list[str] = []
+    if euros or not centimes:
+        nom = "euro" if euros < 2 else "euros"
+        if euros and euros % 10**6 == 0:
+            nom = "d'euros"
+        morceaux.append(f"{_entier_en_lettres(euros)} {nom}")
+    if centimes:
+        nom = "centime" if centimes == 1 else "centimes"
+        morceaux.append(f"{_entier_en_lettres(centimes)} {nom}")
+    return " et ".join(morceaux)

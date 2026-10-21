@@ -26,8 +26,8 @@ portail » qu'on lui donne.
 - `crm.objects.deals.read` — lecture de la transaction et de ses associations sortantes ;
 - `crm.objects.contacts.read` — lecture des contacts associés (batch read) ;
 - `crm.objects.companies.read` — lecture de l'entreprise associée ;
-- `crm.objects.owners.read` — demandé d'avance pour les contacts ETIC (GEN-19, à livrer) :
-  propriétaire désigné sur la transaction → utilisateur HubSpot. Aucun appel ne l'exerce encore.
+- `crm.objects.owners.read` — contacts ETIC (GEN-19) : le propriétaire désigné sur la
+  transaction est traduit en utilisateur HubSpot (`proprietaire`).
 
 Aucun scope d'écriture (`*.write`), aucun scope de schéma (`crm.schemas.*.read` : inutile, les
 libellés d'association sont servis en ligne par l'API v4, et la lecture des définitions de
@@ -54,10 +54,19 @@ from typing import Any, Final
 import httpx
 
 from app.core.config import get_settings
-from app.core.constants import TYPES_CONTRAT
+
+# Contacts ETIC (GEN-19) et civilité d'un contact : déclarées dans `core/constants.py`, que la
+# résolution des balises lit sans charger ce client ; réexportées ici.
+from app.core.constants import (
+    PROPRIETE_CHEF_PROJET,
+    PROPRIETE_CIVILITE_CONTACT,
+    PROPRIETE_RESPONSABLE_SUIVI,
+    TYPES_CONTRAT,
+)
 from app.integrations.base import (
     BUDGET_APPEL_INTERACTIF_SECONDES,
     SERVICE_HUBSPOT,
+    CacheCourt,
     IntegrationError,
     appeler_json,
     client_http_partage,
@@ -89,13 +98,17 @@ PROPRIETES_TRANSACTION: Final[tuple[str, ...]] = (
     "nombre_de_jeh",
     "date_signature",
     "date_de_fin",
+    # Contacts ETIC (GEN-19) : identifiants de propriétaire, traduits à la génération seulement.
+    PROPRIETE_CHEF_PROJET,
+    PROPRIETE_RESPONSABLE_SUIVI,
     "closedate",
     "createdate",
     "hs_lastmodifieddate",
 )
 
-#: Propriétés de contact : strictement ce qu'exigent l'acheminement des documents (§5.3) et
-#: l'affichage de la carte (HUB-03). Pas d'adresse, pas de champ marketing (NFR-05).
+#: Propriétés de contact du contexte d'étude (GEN-01) : strictement ce qu'exigent l'acheminement
+#: des documents (§5.3), leurs destinataires — civilité comprise — et l'affichage de la carte
+#: (HUB-03). Pas d'adresse, pas de champ marketing (NFR-05).
 PROPRIETES_CONTACT: Final[tuple[str, ...]] = (
     "hs_object_id",
     "firstname",
@@ -103,11 +116,13 @@ PROPRIETES_CONTACT: Final[tuple[str, ...]] = (
     "email",
     "phone",
     "jobtitle",
+    PROPRIETE_CIVILITE_CONTACT,
 )
 
 #: Propriétés de contact lues **uniquement à la génération d'un document intervenant**
-#: (GEN-07). Ce sont les données personnelles que le récapitulatif de mission imprime :
-#: civilité, adresse, date de naissance, nationalité, numéro de sécurité sociale. Elles sont
+#: (GEN-07). Ce sont les données personnelles que le récapitulatif de mission imprime en plus
+#: du nom et de la civilité : adresse, date de naissance, nationalité, numéro de sécurité
+#: sociale. Elles sont
 #: lues au moment de la génération, portées en mémoire jusqu'au document, et **jamais
 #: persistées** (MET-18, NFR-05) — c'est pourquoi elles forment un tuple **distinct** de
 #: `PROPRIETES_CONTACT` : la resynchronisation du JSON d'étude, la carte et l'agrégation du
@@ -120,7 +135,6 @@ PROPRIETES_CONTACT: Final[tuple[str, ...]] = (
 #: format.
 PROPRIETES_CONTACT_GENERATION: Final[tuple[str, ...]] = (
     *PROPRIETES_CONTACT,
-    "civilite",
     "adresse",
     "code_postal",
     "date_of_birth",
@@ -150,11 +164,13 @@ PROPRIETES_TRANSACTION_PARAMETRABLES: Final[tuple[str, ...]] = (
     "nombre_de_jeh",
     "date_signature",
     "date_de_fin",
+    PROPRIETE_CHEF_PROJET,
+    PROPRIETE_RESPONSABLE_SUIVI,
 )
 
 #: Propriétés **personnalisées** de contact, lues à la génération (même règle).
 PROPRIETES_CONTACT_PARAMETRABLES: Final[tuple[str, ...]] = (
-    "civilite",
+    PROPRIETE_CIVILITE_CONTACT,
     "adresse",
     "code_postal",
     "date_of_birth",
@@ -269,6 +285,39 @@ def _valeur_canonique(brut: str, table: Mapping[str, str]) -> str | None:
     return None if brut in table else brut
 
 
+#: Cache court des **définitions de propriétés** du portail (`definitions_proprietes`), lues à
+#: chaque génération qui imprime le libellé d'une option (§15.15). Elles ne changent que lorsqu'un
+#: administrateur HubSpot crée une propriété ou une option : 5 minutes bornent le délai avant
+#: qu'une nouvelle option s'imprime sous son libellé, et épargnent un appel par objet aux
+#: générations qui se suivent. Même modèle que le cache des dirigeants (`integrations/annuaire`).
+TTL_CACHE_DEFINITIONS_SECONDES: Final[float] = 300.0
+
+#: Cache module (et non instance) : le client est recréé à chaque action. Clé : base d'URL et
+#: objet HubSpot.
+_cache_definitions: CacheCourt[dict[str, dict[str, Any]]] = CacheCourt()
+
+
+def vider_cache_definitions() -> None:
+    """Purge le cache des définitions de propriétés — à appeler entre deux tests."""
+    _cache_definitions.vider()
+
+
+#: Cache court propriétaire → utilisateur HubSpot (`proprietaire`, GEN-19). La correspondance ne
+#: change qu'à la création ou à la désactivation d'un utilisateur du portail : 5 minutes bornent
+#: le délai avant qu'une désactivation se voie, et épargnent un appel par contact ETIC aux
+#: générations qui se suivent. Seul un utilisateur trouvé est gardé — un refus se relit.
+TTL_CACHE_PROPRIETAIRES_SECONDES: Final[float] = 300.0
+
+#: Clé : base d'URL et identifiant de propriétaire. Valeur : identifiant d'utilisateur, seul
+#: champ retenu de la réponse (ni nom ni e-mail, NFR-05).
+_cache_proprietaires: CacheCourt[str] = CacheCourt()
+
+
+def vider_cache_proprietaires() -> None:
+    """Purge le cache des propriétaires — à appeler entre deux tests."""
+    _cache_proprietaires.vider()
+
+
 _LIMITE_ASSOCIATIONS: Final[int] = 500  # maximum accepté par l'API v4
 _LIMITE_RECHERCHE: Final[int] = 100  # maximum accepté par l'API de recherche v3
 _TAILLE_LOT_OBJETS: Final[int] = 100  # maximum accepté par le batch read v3, tout objet
@@ -287,6 +336,18 @@ class ContactAssocie:
     contact_id: str
     libelles: tuple[str, ...]
     proprietes: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Proprietaire:
+    """Un propriétaire HubSpot (`GET /crm/v3/owners/{id}`), réduit à son utilisateur (GEN-19).
+
+    `user_id` : l'identifiant d'**utilisateur** du portail, celui que l'annuaire ETIC Members
+    connaît sous `hubspot_id` ; `None` si l'utilisateur est désactivé.
+    """
+
+    owner_id: str
+    user_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +451,12 @@ class HubSpotClient:
         canonique (`CorrespondanceHubSpot`).
 
         Lue une fois par instance et par jeu de propriétés ; une erreur n'est pas mémorisée.
+
+        La même lecture rapporte les **entreprises associées** (`associations=companies`) : leurs
+        identifiants, sans libellé — `entreprise_associee` n'en lit pas. Gardées comme les
+        associations de l'instance, elles épargnent à `entreprise_associee` la lecture v4 qui
+        précédait celle de l'entreprise, quand la transaction a été lue avant (une action après
+        sa resynchronisation).
         """
         cle = (deal_id, proprietes)
         if cle not in self._transactions:
@@ -397,10 +464,36 @@ class HubSpotClient:
             objet = await self._appeler(
                 "GET",
                 f"/crm/v3/objects/deals/{deal_id}",
-                params={"properties": ",".join(noms), "archived": "false"},
+                params={
+                    "properties": ",".join(noms),
+                    "associations": "companies",
+                    "archived": "false",
+                },
             )
+            self._garder_entreprises(deal_id, objet)
             self._transactions[cle] = self._transaction_canonique(objet, inverse)
         return self._transactions[cle]
+
+    def _garder_entreprises(self, deal_id: str, objet: Any) -> None:
+        """Garde les entreprises associées que la lecture de la transaction rapporte, sous la
+        forme des associations v4 (`toObjectId`), dans l'ordre servi et sans doublon.
+
+        HubSpot omet `associations` quand la transaction n'a aucune entreprise : c'est alors une
+        liste vide, pas une lecture manquante. Il peut citer deux fois la même entreprise — une
+        par type d'association (principale, sans libellé). Une transaction rendue sous un **autre**
+        identifiant (fusionnée) n'est pas gardée : ses associations sont celles de la survivante.
+        """
+        if not isinstance(objet, dict) or str(objet.get("id")) != deal_id:
+            return
+        entreprises = (objet.get("associations") or {}).get("companies") or {}
+        identifiants = dict.fromkeys(
+            str(entree["id"])
+            for entree in entreprises.get("results") or []
+            if isinstance(entree, dict) and entree.get("id")
+        )
+        self._associations_lues.setdefault(
+            (deal_id, "companies"), [{"toObjectId": identifiant} for identifiant in identifiants]
+        )
 
     def _transaction_canonique(self, objet: Any, inverse: dict[str, str]) -> Any:
         """La transaction HubSpot sous sa forme canonique : propriétés sous leur nom, type de
@@ -565,6 +658,10 @@ class HubSpotClient:
         Une transaction sans entreprise est un cas **normal** (HUB-06) : on renvoie `None`, pas
         une erreur. Si plusieurs entreprises sont associées, la première est retenue — HubSpot
         n'en désigne qu'une comme entreprise principale de la transaction.
+
+        Un appel si la transaction a déjà été lue par cette instance, qui en a gardé les
+        entreprises associées (`transaction`) ; sinon deux, en série — l'association v4, puis
+        l'entreprise.
         """
         associations = await self._associations(deal_id, "companies")
         if not associations:
@@ -589,9 +686,42 @@ class HubSpotClient:
         """
         return await self._lire_contacts(ids, proprietes) if ids else {}
 
+    async def contacts_et_portail(
+        self, ids: list[str], *, proprietes: tuple[str, ...], noms_portail: tuple[str, ...]
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        """Deux jeux de propriétés des **mêmes** contacts, en une seule lecture groupée.
+
+        `proprietes` sont rendues sous leur nom canonique, comme par `contacts` ; `noms_portail`
+        sous leur nom du portail, comme par `proprietes_portail` (§15.15). La lecture demande
+        l'union des deux, et chaque moitié ne rend que les siennes : un nom du portail homonyme
+        d'un nom canonique traduit ne se mélange pas à lui. Rien n'est demandé de plus que ce que
+        deux lectures séparées demanderaient (NFR-05).
+        """
+        if not ids:
+            return {}, {}
+        noms, inverse = _traduire_noms(proprietes, self._correspondance.proprietes_contact)
+        bruts = await self.proprietes_portail(
+            "contacts", ids, tuple(dict.fromkeys((*noms, *noms_portail)))
+        )
+        demandes, du_portail = set(noms), set(noms_portail)
+        return (
+            {
+                identifiant: _canoniques(
+                    {nom: valeur for nom, valeur in valeurs.items() if nom in demandes}, inverse
+                )
+                for identifiant, valeurs in bruts.items()
+            },
+            {
+                identifiant: {nom: valeur for nom, valeur in valeurs.items() if nom in du_portail}
+                for identifiant, valeurs in bruts.items()
+            },
+        )
+
     # ------------------------------------------------------------------ définitions du portail
 
-    async def definitions_proprietes(self, objet: str) -> dict[str, dict[str, Any]]:
+    async def definitions_proprietes(
+        self, objet: str, *, depuis_cache: bool = False
+    ) -> dict[str, dict[str, Any]]:
         """Définitions des propriétés du portail pour `objet` (`deals`, `companies` ou
         `contacts`), par nom interne : `name`, `label`, `type`, `options`…
 
@@ -602,15 +732,26 @@ class HubSpotClient:
         par les scopes de lecture des objets (`crm.objects.deals.read`,
         `crm.objects.companies.read`, `crm.objects.contacts.read`), que l'API properties accepte
         (INT-02).
+
+        `depuis_cache` : servi par le cache court du processus (`TTL_CACHE_DEFINITIONS_SECONDES`)
+        — la génération, qui n'y lit que des libellés d'option. La vérification d'une
+        correspondance ou d'une balise, qui suit une modification du portail, lit toujours le
+        portail. Seule une lecture réussie est mise en cache ; le résultat est partagé, et ne se
+        modifie pas.
         """
+        cle = f"{self._base_url}|{objet}"
+        if depuis_cache and (en_cache := _cache_definitions.lire(cle)) is not None:
+            return en_cache
         reponse = await self._appeler(
             "GET", f"/crm/v3/properties/{objet}", params={"archived": "false"}
         )
-        return {
+        definitions = {
             str(definition["name"]): dict(definition)
             for definition in (reponse or {}).get("results") or []
             if isinstance(definition, dict) and definition.get("name")
         }
+        _cache_definitions.ecrire(cle, definitions, TTL_CACHE_DEFINITIONS_SECONDES)
+        return definitions
 
     async def proprietes_portail(
         self, objet: str, ids: list[str], noms: tuple[str, ...]
@@ -641,6 +782,42 @@ class HubSpotClient:
             for element in (reponse or {}).get("results") or []:
                 par_id[str(element.get("id"))] = dict(element.get("properties") or {})
         return par_id
+
+    # ------------------------------------------------------------------ propriétaires (GEN-19)
+
+    async def proprietaire(self, owner_id: str) -> Proprietaire | None:
+        """Le propriétaire HubSpot `owner_id` et son utilisateur, ou `None` s'il est inconnu —
+        supprimé, archivé (`404`), ou désigné par un identifiant qui n'est pas numérique, auquel
+        cas rien n'est appelé.
+
+        `GET /crm/v3/owners/{ownerId}` (scope `crm.objects.owners.read`) : un appel par
+        propriétaire, plutôt que la liste paginée de tous les propriétaires, qui servirait le nom
+        et l'e-mail de chacun pour en garder un ou deux (NFR-05). Le `userId` est le seul champ
+        lu de la réponse ; HubSpot l'omet pour un utilisateur **désactivé** (`user_id` à `None`).
+        Un utilisateur trouvé est gardé 5 minutes (`TTL_CACHE_PROPRIETAIRES_SECONDES`). Toute
+        erreur autre que `404` est levée (`IntegrationError`).
+        """
+        if not owner_id.isdigit():
+            return None
+        cle = f"{self._base_url}|{owner_id}"
+        if (en_cache := _cache_proprietaires.lire(cle)) is not None:
+            return Proprietaire(owner_id=owner_id, user_id=en_cache)
+        try:
+            objet = await self._appeler(
+                "GET",
+                f"/crm/v3/owners/{owner_id}",
+                params={"idProperty": "id", "archived": "false"},
+            )
+        except IntegrationError as erreur:
+            if erreur.status == 404:
+                return None
+            raise
+        brut = objet.get("userId") if isinstance(objet, dict) else None
+        if isinstance(brut, bool) or brut is None or not str(brut).strip():
+            return Proprietaire(owner_id=owner_id, user_id=None)
+        utilisateur = str(brut).strip()
+        _cache_proprietaires.ecrire(cle, utilisateur, TTL_CACHE_PROPRIETAIRES_SECONDES)
+        return Proprietaire(owner_id=owner_id, user_id=utilisateur)
 
     async def libelles_association_contacts(self) -> list[str]:
         """Libellés d'association transaction → contact définis sur le portail.

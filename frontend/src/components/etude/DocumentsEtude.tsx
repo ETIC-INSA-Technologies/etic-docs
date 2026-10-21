@@ -5,9 +5,11 @@ import { Card, CardHeader } from "../Card";
 import { COLONNE_STATUT, COLONNE_TYPE } from "../documents/colonnesDocument";
 import { LigneDocument } from "../documents/LigneDocument";
 import { MenuAvenant } from "../documents/MenuAvenant";
+import { ModaleLivrable } from "../documents/ModaleLivrable";
 import { ModaleStatut, type DemandeStatut } from "../documents/ModaleStatut";
 import { EtatRequete } from "../EtatRequete";
 import { Table, Th } from "../Table";
+import type { Document } from "../../types/api";
 
 const COLONNES = [COLONNE_TYPE, COLONNE_STATUT];
 
@@ -27,6 +29,7 @@ export function DocumentsEtude({
 }) {
   const documents = useDocumentsEtude(actif ? Number(etudeId) : null);
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
+  const [aRattacher, setARattacher] = useState<Document | null>(null);
   const lignes = useMemo(
     () => ordonnerAvecAvenants(documents.data?.items ?? []),
     [documents.data],
@@ -61,6 +64,7 @@ export function DocumentsEtude({
                 colonnes={COLONNES}
                 rang={rang}
                 onChangerStatut={(vers) => setDemandeStatut({ document, vers })}
+                onRattacherLivrable={() => setARattacher(document)}
                 actions={
                   <MenuAvenant
                     document={document}
@@ -79,6 +83,14 @@ export function DocumentsEtude({
           demande={demandeStatut}
           onFermer={() => setDemandeStatut(null)}
           onApplique={() => setDemandeStatut(null)}
+        />
+      )}
+
+      {aRattacher && (
+        <ModaleLivrable
+          key={aRattacher.id}
+          document={aRattacher}
+          onFermer={() => setARattacher(null)}
         />
       )}
     </Card>

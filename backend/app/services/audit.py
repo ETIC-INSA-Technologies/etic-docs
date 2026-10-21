@@ -67,17 +67,26 @@ ACTION_DOCUMENT_STATUT: Final[str] = "document.statut"
 #: une : `remplacement` d'un brouillon, `nouveau` document après confirmation (GEN-06, NFR-04).
 ACTION_DOCUMENT_GENERATION: Final[str] = "document.generation"
 ACTION_DOCUMENT_EXPORT_PDF: Final[str] = "document.export_pdf"
+#: Document de livrable rattaché à un autre livrable de son étude (MET-20).
+ACTION_DOCUMENT_LIVRABLE: Final[str] = "document.livrable"
 #: Confirmation des taux de rétribution des intervenants (GEN-08).
 ACTION_RETRIBUTION_CONFIRMATION: Final[str] = "retribution.confirmation"
 #: Frais de gestion et éco-participation fixés depuis la carte (§5.4.4).
 ACTION_FRAIS_FIXATION: Final[str] = "frais.fixation"
+#: Acompte enregistré dans la fenêtre de génération d'une PC, CE ou BC (GEN-18).
+ACTION_ACOMPTE_CONFIRMATION: Final[str] = "acompte.confirmation"
+#: Type de client enregistré dans la fenêtre de génération (GEN-14).
+ACTION_TYPE_CLIENT_CONFIRMATION: Final[str] = "type_client.confirmation"
 ACTION_JSON_EDITION: Final[str] = "json.edition"
 ACTION_JSON_RESYNCHRONISATION: Final[str] = "json.resynchronisation"
+#: Phases ou livrables corrigés dans la fenêtre de génération (GEN-17).
+ACTION_JSON_CORRECTION: Final[str] = "json.correction"
 ACTION_TYPE_MODIFICATION: Final[str] = "type.modification"
 #: Suppression d'un type de document que plus aucun document n'utilise (ADM-03).
 ACTION_TYPE_SUPPRESSION: Final[str] = "type.suppression"
 #: Référentiel des balises, partagé par les types de documents (ADM-03, §15.15). Le rattachement
-#: d'une balise à un type est une `type.modification` (`details.operation = "balises"`).
+#: d'une balise à un type est une `type.modification` (`details.operation = "balises"`). L'import
+#: des balises de référence écrit les mêmes, par l'acteur système (`details.origine = "import"`).
 ACTION_BALISE_CREATION: Final[str] = "balise.creation"
 ACTION_BALISE_MODIFICATION: Final[str] = "balise.modification"
 ACTION_BALISE_SUPPRESSION: Final[str] = "balise.suppression"
@@ -103,6 +112,8 @@ ACTION_PHASAGE_ANALYSE: Final[str] = "phasage.analyse"
 ACTION_PHASAGE_CONTEXTE: Final[str] = "phasage.contexte"
 ACTION_PHASAGE_REVERIFICATION: Final[str] = "phasage.reverification"
 ACTION_PHASAGE_REPARTITION: Final[str] = "phasage.repartition"
+#: Phases ou livrables d'une analyse prête corrigés dans son aperçu (PHA-06, GEN-17).
+ACTION_PHASAGE_CORRECTION: Final[str] = "phasage.correction"
 ACTION_PHASAGE_APPLICATION: Final[str] = "phasage.application"
 ACTION_PHASAGE_ABANDON: Final[str] = "phasage.abandon"
 
@@ -116,10 +127,14 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_DOCUMENT_STATUT,
     ACTION_DOCUMENT_GENERATION,
     ACTION_DOCUMENT_EXPORT_PDF,
+    ACTION_DOCUMENT_LIVRABLE,
     ACTION_RETRIBUTION_CONFIRMATION,
     ACTION_FRAIS_FIXATION,
+    ACTION_ACOMPTE_CONFIRMATION,
+    ACTION_TYPE_CLIENT_CONFIRMATION,
     ACTION_JSON_EDITION,
     ACTION_JSON_RESYNCHRONISATION,
+    ACTION_JSON_CORRECTION,
     ACTION_TYPE_MODIFICATION,
     ACTION_TYPE_SUPPRESSION,
     ACTION_BALISE_CREATION,
@@ -138,6 +153,7 @@ ACTIONS_CONNUES: Final[tuple[str, ...]] = (
     ACTION_PHASAGE_CONTEXTE,
     ACTION_PHASAGE_REVERIFICATION,
     ACTION_PHASAGE_REPARTITION,
+    ACTION_PHASAGE_CORRECTION,
     ACTION_PHASAGE_APPLICATION,
     ACTION_PHASAGE_ABANDON,
 )

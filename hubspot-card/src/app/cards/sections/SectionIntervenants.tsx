@@ -2,7 +2,7 @@
  * HUB-03 — « Gestion intervenants ».
  *
  * Affiche les intervenants de l'étude, chacun avec un lien vers sa fiche contact HubSpot, ses
- * **JEH** et ses **documents rattachés** (RM, ARM — MET-16). Le serveur sert la section déjà
+ * **JEH** et ses **documents rattachés** (RM, RMAV — MET-16). Le serveur sert la section déjà
  * assemblée : la carte ne recoupe ni le JSON d'étude ni la liste des documents.
  *
  * **Chaque intervenant est nommé** (HUB-03) : le JSON d'étude ne porte que l'identifiant de
@@ -16,7 +16,7 @@
  * endroit — un « 0 JEH » se lirait comme une répartition connue et nulle.
  *
  * **HUB-09** ajoute, sur la ligne de chaque intervenant, la création d'un document pré-rempli (RM)
- * pour cette personne, et **HUB-10** l'export PDF de chaque document généré. L'ARM, avenant du RM
+ * pour cette personne, et **HUB-10** l'export PDF de chaque document généré. L'RMAV, avenant du RM
  * (§15.14), se range sous ce RM et ne se crée que depuis lui, une fois signé.
  *
  * **GEN-08** place dans l'emplacement d'actions de la section la fenêtre « Rétribution » : le taux
@@ -39,7 +39,7 @@ import {
 import { useMemo } from 'react';
 
 import {
-  FAMILLE_INTERVENANT,
+  CIBLE_INTERVENANT,
   type ContexteCarte,
   type IntervenantCarte,
   type TypeGenerable,
@@ -63,13 +63,18 @@ interface ProprietesSectionIntervenants {
   portalId: number;
   /**
    * AUTH-06 et §5.1.1 — le compte détient `eticdocs.write` et aucune incohérence n'est ouverte :
-   * la rétribution (GEN-08), la création d'un document intervenant (HUB-09) et l'export PDF
-   * (HUB-10) sont alors proposés.
+   * la rétribution (GEN-08) et l'export PDF (HUB-10) sont alors proposés.
    */
   peutEcrire: boolean;
+  /**
+   * Les fenêtres de génération s'ouvrent (`useCarte.generationOuverte`) : un phasage incohérent
+   * les laisse ouvertes, leur aperçu dit la génération refusée (MET-10, GEN-17) : création d'un
+   * document intervenant (HUB-09) et RMAV.
+   */
+  generationOuverte: boolean;
   /** Transaction affichée : la génération ne connaît que HubSpot (HUB-09). */
   hubspotDealId: string;
-  /** Types générables servis avec le contexte ; seuls ceux de la famille intervenant sont ici. */
+  /** Types générables servis avec le contexte ; seuls ceux qui ont l'intervenant pour cible sont ici. */
   typesGenerables: TypeGenerable[];
   /** Applique le contexte rendu par une génération : l'entrée apparaît sous son intervenant. */
   onContexte: (contexte: ContexteCarte) => void;
@@ -107,7 +112,7 @@ function LigneDocumentIntervenant({
       gap="small"
       wrap="wrap"
     >
-      {/* HUB-10 — le PDF s'ouvre, ou s'exporte, à côté du document ; l'ARM part du RM signé. */}
+      {/* HUB-10 — le PDF s'ouvre, ou s'exporte, à côté du document ; l'RMAV part du RM signé. */}
       <IdentiteDocument
         ligne={ligne}
         onExporterPdf={onExporterPdf}
@@ -125,6 +130,7 @@ export function SectionIntervenants({
   intervenants,
   portalId,
   peutEcrire,
+  generationOuverte,
   hubspotDealId,
   typesGenerables,
   onContexte,
@@ -139,12 +145,12 @@ export function SectionIntervenants({
    * d'actions de la section (§7.1) porte, lui, ce qui vaut pour tous : la rétribution (GEN-08).
    */
   const typesProposables = typesGenerables.filter(
-    (type) => type.famille === FAMILLE_INTERVENANT,
+    (type) => type.cible === CIBLE_INTERVENANT,
   );
   // Aucun type intervenant non archivé doté d'un template : aucune action sur les lignes.
-  const peutCreer = peutEcrire && typesProposables.length > 0;
-  // §15.14 — un ARM ne se crée que depuis le RM signé qu'il complète, sur la ligne de ce RM.
-  const avenant = useContexteAvenant(peutEcrire, {
+  const peutCreer = generationOuverte && typesProposables.length > 0;
+  // §15.14 — un RMAV ne se crée que depuis le RM signé qu'il complète, sur la ligne de ce RM.
+  const avenant = useContexteAvenant(generationOuverte, {
     hubspotDealId,
     onContexte,
     onRafraichirContexte,
@@ -221,6 +227,7 @@ export function SectionIntervenants({
                       idFenetre={`etic-docs-generation-intervenant-${intervenant.hubspot_contact_id}`}
                       titreFenetre={`Créer un document pour ${nom}`}
                       libelleBouton="Créer un document"
+                      nomsIntervenants={nomsIntervenants}
                       onContexte={onContexte}
                       onRafraichirContexte={onRafraichirContexte}
                     />

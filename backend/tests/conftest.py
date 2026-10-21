@@ -54,12 +54,18 @@ from app.core.natures import NATURES
 from app.integrations.annuaire import vider_cache_officiers
 from app.integrations.docs_slides import DocsSlidesClient, reinitialiser_client_docs_slides
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
-from app.integrations.hubspot import CorrespondanceHubSpot, installer_correspondance
+from app.integrations.hubspot import (
+    CorrespondanceHubSpot,
+    installer_correspondance,
+    vider_cache_definitions,
+    vider_cache_proprietaires,
+)
 from app.integrations.ia.factice import FournisseurIAFactice
 from app.integrations.signature.factice import FournisseurSignatureFactice
 from app.main import create_app
 from app.models import Base, Document, Etude, EvenementAudit, LiaisonCompte, TypeDocument
 from app.services import analyse_phasage, parametres, statuts_document
+from app.services.types_document import vider_cache_templates
 from seeds.seed import semer_types_reference
 from tests import BASE_TEST, HOTE_ETIC_MEMBERS, HOTE_HUBSPOT, PORTAIL_HUBSPOT, SECRET_HUBSPOT
 from tests.aides import chemin_avec_params, signer_v3
@@ -86,6 +92,9 @@ def _purger_etats_globaux() -> None:
     vider_cache_introspection()
     vider_cache_droits()
     vider_cache_officiers()
+    vider_cache_definitions()
+    vider_cache_proprietaires()
+    vider_cache_templates()
     reinitialiser_limitation_debit()
     reinitialiser_client_drive()
     reinitialiser_client_docs_slides()
@@ -378,7 +387,16 @@ CHEMIN_TRANSACTION_HUBSPOT = "/crm/v3/objects/deals/"
 
 
 @pytest.fixture
-def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
+def entreprises_associees_hubspot() -> dict[str, str]:
+    """Entreprise associée aux transactions, partagée par `entreprise_hubspot`, qui la déclare,
+    et `transaction_hubspot`, qui la rapporte avec la transaction (`associations=companies`)."""
+    return {}
+
+
+@pytest.fixture
+def transaction_hubspot(
+    respx_router: respx.MockRouter, entreprises_associees_hubspot: dict[str, str]
+) -> Callable[..., respx.Route]:
     """Déclare `GET /crm/v3/objects/deals/{id}` — relu par la carte, la création et la synchro.
 
     Sans `dealname` explicite, la réponse **dérive le nom du numéro contenu dans l'identifiant
@@ -388,6 +406,10 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
     distinctes dans un même test (`{deal_id: (dealname, type_contrat)}`). Mocké au niveau HTTP,
     comme le reste : c'est le vrai client HubSpot qui est exercé. `proprietes` complète ou
     remplace les autres propriétés rendues (montants, dates).
+
+    L'entreprise déclarée par `entreprise_hubspot` est rapportée comme HubSpot le fait quand la
+    lecture demande `associations=companies` : deux fois, une par type d'association
+    (principale, sans libellé) ; sans entreprise, la clé `associations` est omise.
     """
 
     def _installer(
@@ -416,7 +438,20 @@ def transaction_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.R
                 type_deal = type_contrat
             rendues = {"dealname": nom, "type_de_contrat": type_deal, "amount": "1600"}
             rendues.update(proprietes or {})
-            return httpx.Response(200, json={"id": deal_id, "properties": rendues})
+            corps: dict[str, Any] = {"id": deal_id, "properties": rendues}
+            entreprise_id = entreprises_associees_hubspot.get("id")
+            if entreprise_id is not None and "companies" in requete.url.params.get(
+                "associations", ""
+            ):
+                corps["associations"] = {
+                    "companies": {
+                        "results": [
+                            {"id": entreprise_id, "type": "deal_to_company"},
+                            {"id": entreprise_id, "type": "deal_to_company_unlabeled"},
+                        ]
+                    }
+                }
+            return httpx.Response(200, json=corps)
 
         return route.mock(side_effect=_repondre)
 
@@ -526,12 +561,20 @@ def contacts_hubspot(respx_router: respx.MockRouter) -> Callable[..., respx.Rout
 
 
 @pytest.fixture
-def entreprise_hubspot(respx_router: respx.MockRouter) -> Callable[..., None]:
-    """Déclare l'entreprise associée à une transaction (GEN-01). Aucune par défaut (HUB-06)."""
+def entreprise_hubspot(
+    respx_router: respx.MockRouter, entreprises_associees_hubspot: dict[str, str]
+) -> Callable[..., None]:
+    """Déclare l'entreprise associée à une transaction (GEN-01). Aucune par défaut (HUB-06).
+
+    Servie par les deux chemins du client : l'association v4, et la lecture de la transaction
+    qui la rapporte (`transaction_hubspot`)."""
 
     def _installer(
         entreprise_id: str | None = None, *, proprietes: dict[str, Any] | None = None
     ) -> None:
+        entreprises_associees_hubspot.pop("id", None)
+        if entreprise_id is not None:
+            entreprises_associees_hubspot["id"] = entreprise_id
         resultats = [] if entreprise_id is None else [{"toObjectId": entreprise_id}]
         respx_router.route(
             method="GET", host=HOTE_HUBSPOT, path__regex=MOTIF_ASSOCIATIONS_ENTREPRISES
@@ -619,7 +662,11 @@ CHEMIN_OFFICIERS = "/api/ext/v1/directory/officers"
 
 @pytest.fixture
 def officiers_annuaire(respx_router: respx.MockRouter) -> Callable[..., respx.Route]:
-    """Déclare `GET /directory/officers` — les trois sièges d'AUTH-07."""
+    """Déclare `GET /directory/officers` — les sièges d'AUTH-07.
+
+    Honore `seats=` comme l'annuaire (`DIRECTORY_API.md` §3.1) : sans lui, les trois sièges ;
+    avec lui, les seuls sièges demandés, les autres **absents** de la réponse.
+    """
 
     def _installer(
         president: dict[str, Any] | None = None,
@@ -631,17 +678,14 @@ def officiers_annuaire(respx_router: respx.MockRouter) -> Callable[..., respx.Ro
         route = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS, path=CHEMIN_OFFICIERS)
         if statut_http is not None:
             return route.mock(return_value=httpx.Response(statut_http))
-        return route.mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "president": president,
-                    "secretary_general": secretaire,
-                    "treasurer": tresorier,
-                    "mandate_year": "2026",
-                },
-            )
-        )
+        sieges = {"president": president, "secretary_general": secretaire, "treasurer": tresorier}
+
+        def _repondre(request: httpx.Request) -> httpx.Response:
+            demandes = {s for s in request.url.params.get("seats", "").split(",") if s}
+            servis = {s: m for s, m in sieges.items() if not demandes or s in demandes}
+            return httpx.Response(200, json={**servis, "mandate_year": "2026"})
+
+        return route.mock(side_effect=_repondre)
 
     return _installer
 
@@ -777,7 +821,7 @@ def drive_simule(monkeypatch: pytest.MonkeyPatch) -> FauxServiceDrive:
     partagé (INT-05).
     """
     service = FauxServiceDrive()
-    monkeypatch.setattr(DriveClient, "_service", lambda self: service)
+    monkeypatch.setattr(DriveClient, "_service", lambda self, delai=None: service)
     return service
 
 
@@ -803,7 +847,7 @@ def docs_slides_simule(
     service, une seule simulation à régler.
     """
     service = FauxServiceDocsSlides(drive_simule)
-    monkeypatch.setattr(DocsSlidesClient, "_service", lambda self, mime_type: service)
+    monkeypatch.setattr(DocsSlidesClient, "_service", lambda self, mime_type, delai=None: service)
     return service
 
 
@@ -910,7 +954,7 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
 
 @pytest.fixture
 def types_reference(db: Session) -> dict[str, TypeDocument]:
-    """Les quinze types de référence et leurs liens d'avenant de départ, semés comme au
+    """Les seize types de référence et leurs liens d'avenant de départ, semés comme au
     démarrage (`seeds/seed.py::semer_types_reference`), par code.
 
     Le schéma de test vient de `create_all`, vidé entre deux tests : sans cette fixture, la base
@@ -937,9 +981,9 @@ def type_reference(
     `type_reference("CE", template_drive_file_id="T-CE", archive=True)`.
 
     **La** façon de fabriquer un type de référence : tel que le seed le crée — libellé, famille,
-    rôle destinataire, `accepte_avenants` et liens d'avenant de départ de sa nature (AVCE et CER
+    rôle destinataire, `accepte_avenants` et liens d'avenant de départ de sa nature (CEAV et CERU
     → CE…) —, puis chaque modification posée par attribut, relations comprises
-    (`types_avenant=[]` retire les liens semés). Les quinze sont semés dès que le test demande
+    (`types_avenant=[]` retire les liens semés). Les seize sont semés dès que le test demande
     la fixture.
     """
 

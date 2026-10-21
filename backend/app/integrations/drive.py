@@ -9,12 +9,16 @@ INT-03/04/05, NFR-03, NFR-07. Ce module :
   les écritures dans « ETIC Docs TEMPORARY ») et à la racine du Drive partagé sinon ;
 - téléverse **en flux** (`resumable`, par blocs) : aucun fichier n'est matérialisé en RAM, et
   **aucun contenu binaire ne transite vers PostgreSQL** (INT-04) ;
-- borne chaque appel par le timeout et les retries communs (`EXTERNAL_TIMEOUT_SECONDS`,
-  `EXTERNAL_MAX_RETRIES`) — les quotas Drive sont un risque identifié (§14.3) ;
+- borne chaque appel par un délai **propre à sa sorte** : `EXTERNAL_TIMEOUT_SECONDS` pour une
+  lecture, `GOOGLE_TIMEOUT_COPIE_SECONDS` et `GOOGLE_TIMEOUT_EXPORT_SECONDS` pour la copie et
+  l'export, deux appels lourds qui ne sont **jamais rejoués** ; les autres sont rejoués
+  `EXTERNAL_MAX_RETRIES` fois — les quotas Drive sont un risque identifié (§14.3) ;
 - **minimise les appels** : les identifiants de dossiers résolus sont mis en cache mémoire, et les
   métadonnées de documents sont servies depuis PostgreSQL, pas depuis Drive (INT-04). Ce cache et
   le verrou de création de dossiers n'ont d'effet que sur un client **partagé par le processus** :
-  `client_drive_partage()`, et non un `DriveClient()` neuf par requête.
+  `client_drive_partage()`, et non un `DriveClient()` neuf par requête. `fichier()` rend en plus
+  la `version` du fichier : c'est la clé du cache de l'analyse des templates
+  (`services/types_document.examiner_template`), qui épargne la relecture d'un template inchangé.
 
 **Moindre privilège (INT-05, NFR-03) — configuration humaine à faire côté Google :**
 
@@ -43,11 +47,14 @@ parcours de « My Drive ».
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import io
 import json
 import logging
 import threading
-from collections.abc import Sequence
+import uuid
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Final
@@ -104,6 +111,36 @@ TAILLE_BLOC_OCTETS: Final[int] = 5 * 1024 * 1024
 #: Champs demandés à Drive — le strict nécessaire (moins de données, réponses plus légères).
 _CHAMPS_FICHIER: Final[str] = "id, name, mimeType, parents"
 
+#: Champs du `files.get` d'un fichier (`DriveClient.fichier`) : ceux d'un fichier, la corbeille,
+#: et la **version** — « a monotonically increasing version number for the file. This reflects
+#: every change made to the file on the server, even those not visible to the user » (référence
+#: Drive v3, `files`). Elle change donc à chaque modification d'un Google Docs ou Slides, et ne
+#: revient jamais en arrière : c'est elle qui indexe le cache de l'analyse des templates. Ni
+#: `modifiedTime`, qu'un client peut **réécrire** (`files.update`) et qui n'est donc pas
+#: monotone, ni `headRevisionId` ou les sommes de contrôle, absents des fichiers Google natifs.
+_CHAMPS_FICHIER_LU: Final[str] = f"{_CHAMPS_FICHIER}, trashed, version"
+
+#: Propriété privée (`appProperties`) posée sur chaque copie, avec une valeur tirée au hasard
+#: pour **cette** copie : c'est elle, et non le nom, qui retrouve une copie dont l'appel a
+#: échoué sans dire si Google l'avait faite (`DriveClient.copier`). Un nom ne suffirait pas : le
+#: brouillon qu'une régénération remplace porte le même, dans le même dossier.
+CLE_MARQUE_COPIE: Final[str] = "eticdocs_copie"
+
+#: Attentes avant chaque recherche d'une copie incertaine : la recherche Drive peut ne pas voir
+#: tout de suite un fichier qui vient d'être créé. Trois recherches, 7 s au plus en tout.
+ATTENTES_RECHERCHE_COPIE_SECONDES: Final[tuple[float, ...]] = (0.0, 2.0, 5.0)
+
+#: Threads de l'exécuteur **réservé** aux appels Google. Un appel bloquant y tient son thread
+#: jusqu'à son délai (40 s pour un export) : dans l'exécuteur par défaut de la boucle, celui de
+#: `asyncio.to_thread` et de la résolution DNS des clients httpx, quelques appels lents
+#: retarderaient tout le reste. Borné, il borne aussi le nombre de services construits
+#: (un par thread et par délai, voir `ClientGoogle._service_du_thread`).
+TAILLE_EXECUTEUR_GOOGLE: Final[int] = 8
+
+_executeur_google: Final[ThreadPoolExecutor] = ThreadPoolExecutor(
+    max_workers=TAILLE_EXECUTEUR_GOOGLE, thread_name_prefix="google"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class FichierDrive:
@@ -115,15 +152,20 @@ class FichierDrive:
     parents: tuple[str, ...] = ()
     #: Fichier mis à la corbeille : toujours lisible par son identifiant, mais plus utilisable.
     corbeille: bool = False
+    #: Version Drive du fichier (chaîne, `int64` de l'API) — lue par `DriveClient.fichier`
+    #: seul, `None` ailleurs : sans elle, l'analyse d'un template n'est pas mise en cache.
+    version: str | None = None
 
     @classmethod
     def depuis_api(cls, brut: dict[str, Any]) -> FichierDrive:
+        version = brut.get("version")
         return cls(
             id=str(brut.get("id", "")),
             nom=str(brut.get("name", "")),
             mime_type=str(brut.get("mimeType", "")),
             parents=tuple(brut.get("parents") or ()),
             corbeille=bool(brut.get("trashed", False)),
+            version=str(version) if version else None,
         )
 
 
@@ -196,9 +238,22 @@ class ClientGoogle:
 
     - la **lecture de la clé de compte de service** et ses messages d'erreur, qui disent *que* le
       JSON est illisible sans jamais en citer un fragment (NFR-02) ;
-    - la construction d'un service `googleapiclient` **par thread**, avec le timeout posé sur le
-      transport (NFR-07) ;
-    - la **traduction de toute panne** en `IntegrationError(service=drive)` (NFR-06).
+    - la construction d'un service `googleapiclient` **par thread et par délai**, le délai posé
+      sur le transport (NFR-07), **dans** le thread qui l'exécute
+      (`_service_du_thread`) ;
+    - l'exécution hors de la boucle, sur un exécuteur réservé (`_executeur_google`), et la
+      **traduction de toute panne** en `IntegrationError(service=drive)` (NFR-06).
+
+    **Un service se construit dans la fermeture qu'exécute `_appeler`, jamais avant** :
+    construit sur la boucle, il serait celui du thread de la boucle, et un seul `httplib2.Http`,
+    qui n'est pas sûr entre threads, servirait alors tous les threads de l'exécuteur.
+
+    **Délais par sorte d'appel** : `EXTERNAL_TIMEOUT_SECONDS` pour une lecture (et la création
+    d'un dossier, la corbeille, un bloc de téléversement), `GOOGLE_TIMEOUT_COPIE_SECONDS`,
+    `GOOGLE_TIMEOUT_LOT_SECONDS` et `GOOGLE_TIMEOUT_EXPORT_SECONDS` pour les trois appels lourds,
+    qui ne sont jamais rejoués (`INTEGRATIONS.md` §3.3). `httplib2` fixe le délai d'une
+    connexion à son ouverture : un délai par requête ne se règle pas sur un `Http` existant, d'où
+    un service par délai.
 
     Un seul compte de service, un seul jeu de scopes (`SCOPES`, qu'une sous-classe redéclare pour
     exposer le sien — la génération le fait, à l'identique et en le justifiant), un seul nom de
@@ -223,15 +278,35 @@ class ClientGoogle:
     ) -> None:
         settings = get_settings()
         self._identifiants_bruts = service_account_json or settings.GOOGLE_SERVICE_ACCOUNT_JSON
+        #: Délai d'une lecture ; `timeout` ne règle que lui.
         self._timeout = timeout_externe() if timeout is None else float(timeout)
+        self._delai_copie = settings.GOOGLE_TIMEOUT_COPIE_SECONDS
+        self._delai_lot = settings.GOOGLE_TIMEOUT_LOT_SECONDS
+        self._delai_export = settings.GOOGLE_TIMEOUT_EXPORT_SECONDS
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
         self._local = threading.local()
 
-    def _construire_service(self, api: str, version: str) -> Any:
-        import google_auth_httplib2
-        import httplib2
+    def _service_du_thread(self, api: str, version: str, delai: float) -> Any:
+        """Service `api`/`version` au délai `delai`, **propre au thread courant**, construit au
+        premier usage. À n'appeler que depuis une fonction exécutée par `_appeler`."""
+        services: dict[tuple[str, str, float], Any] | None = getattr(self._local, "services", None)
+        if services is None:
+            services = {}
+            self._local.services = services
+        cle = (api, version, delai)
+        service = services.get(cle)
+        if service is None:
+            service = self._construire_service(api, version, delai=delai)
+            services[cle] = service
+        return service
+
+    def _identifiants_du_thread(self) -> Any:
+        """Identifiants du compte de service, **un jeu par thread** : les services d'un même
+        thread partagent leur jeton, que deux threads ne rafraîchissent jamais ensemble."""
+        identifiants = getattr(self._local, "identifiants", None)
+        if identifiants is not None:
+            return identifiants
         from google.oauth2 import service_account
-        from googleapiclient.discovery import build
 
         try:
             identifiants = service_account.Credentials.from_service_account_info(
@@ -248,11 +323,19 @@ class ClientGoogle:
                 "GOOGLE_SERVICE_ACCOUNT_JSON ne décrit pas une clé de compte de service "
                 f"exploitable ({type(exc).__name__}).",
             ) from exc
+        self._local.identifiants = identifiants
+        return identifiants
+
+    def _construire_service(self, api: str, version: str, *, delai: float) -> Any:
+        import google_auth_httplib2
+        import httplib2
+        from googleapiclient.discovery import build
+
         # Le timeout est posé sur le transport : `googleapiclient` n'en propose pas d'autre point
         # d'entrée, et un appel Google sans timeout violerait NFR-07 au même titre qu'un appel
         # HTTP.
         transport = google_auth_httplib2.AuthorizedHttp(
-            identifiants, http=httplib2.Http(timeout=self._timeout)
+            self._identifiants_du_thread(), http=httplib2.Http(timeout=delai)
         )
         return build(api, version, http=transport, cache_discovery=False)
 
@@ -303,14 +386,22 @@ class ClientGoogle:
             )
         return charge
 
-    async def _appeler(self, fonction: Any, http_error: Any, libelle: str) -> Any:
+    async def _appeler(self, fonction: Callable[[], Any], http_error: Any, libelle: str) -> Any:
         """Exécute un appel Google bloquant hors de la boucle et traduit toute panne (NFR-06).
+
+        `fonction` construit son service **et** sa requête, puis l'exécute : tout se passe dans
+        le thread de l'exécuteur réservé (`_executeur_google`), avec le contexte de l'appelant
+        (identifiant de corrélation des journaux), comme le ferait `asyncio.to_thread`.
 
         `googleapiclient` rejoue lui-même `429` et `5xx` avec backoff + jitter via `num_retries` :
         la politique de NFR-07 est donc respectée sans réimplémenter un second étage de retries.
+        Ses attentes (au plus 2 s puis 4 s) n'absorbent pas un quota compté à la minute : c'est
+        une dette connue (`INTEGRATIONS.md` §3.3), sans effet au volume actuel.
         """
+        boucle = asyncio.get_running_loop()
+        contexte = contextvars.copy_context()
         try:
-            return await asyncio.to_thread(fonction)
+            return await boucle.run_in_executor(_executeur_google, contexte.run, fonction)
         except http_error as exc:  # googleapiclient.errors.HttpError
             status = getattr(getattr(exc, "resp", None), "status", None)
             raise IntegrationError(
@@ -339,7 +430,7 @@ class DriveClient(ClientGoogle):
 
     Le client est réutilisable et sûr vis-à-vis des threads : `googleapiclient` s'appuie sur
     `httplib2`, dont les objets `Http` ne sont **pas** thread-safe ; un service est donc construit
-    **par thread** de l'exécuteur (`asyncio.to_thread`).
+    **par thread** de l'exécuteur réservé (`_executeur_google`), et par délai.
 
     En production, passer par `client_drive_partage()` : le cache de dossiers et le verrou sont
     portés par l'instance, et un client neuf par requête n'en garderait aucun effet. Instancier
@@ -560,13 +651,25 @@ class DriveClient(ClientGoogle):
         seconde copie au rejeu, et la première resterait orpheline dans le dossier de l'étude,
         hors de portée de la compensation, qui ne connaît que la dernière. Une copie en échec
         fait échouer la génération (`502`), que l'utilisateur relance.
+
+        **Une copie incertaine est retrouvée et mise à la corbeille.** Un délai dépassé
+        (`GOOGLE_TIMEOUT_COPIE_SECONDS`), une erreur réseau ou un `5xx` ne disent pas si Google a
+        fait la copie : l'appelant n'en a pas l'identifiant, et sa compensation ne peut rien.
+        Chaque copie porte donc une marque tirée au hasard (`CLE_MARQUE_COPIE`), que
+        `_jeter_copie_incertaine` cherche dans `dossier_id` avant de relever l'erreur d'origine.
+        Un refus `4xx` (template introuvable, droits, quota) n'a rien créé : rien n'est cherché.
         """
         _, http_error = _charger_google()
-        corps: dict[str, Any] = {"name": nom, "parents": [dossier_id]}
+        marque = uuid.uuid4().hex
+        corps: dict[str, Any] = {
+            "name": nom,
+            "parents": [dossier_id],
+            "appProperties": {CLE_MARQUE_COPIE: marque},
+        }
 
         def _copier() -> dict[str, Any]:
             return (
-                self._service()
+                self._service(self._delai_copie)
                 .files()
                 .copy(
                     fileId=file_id,
@@ -577,8 +680,69 @@ class DriveClient(ClientGoogle):
                 .execute(num_retries=0)
             )
 
-        brut = await self._appeler(_copier, http_error, "copier un fichier")
+        try:
+            brut = await self._appeler(_copier, http_error, "copier un fichier")
+        except IntegrationError as exc:
+            if exc.code in {"timeout", "network_error"} or (exc.status or 0) >= 500:
+                await self._jeter_copie_incertaine(dossier_id=dossier_id, marque=marque)
+            raise
         return FichierDrive.depuis_api(brut)
+
+    async def _jeter_copie_incertaine(self, *, dossier_id: str, marque: str) -> None:
+        """Met à la corbeille la copie de marque `marque`, si Google l'a faite malgré l'échec.
+
+        Jamais d'erreur : cette recherche accompagne une panne qu'elle ne doit pas masquer.
+        Introuvable après les trois recherches (`ATTENTES_RECHERCHE_COPIE_SECONDES`) — la copie
+        n'a pas eu lieu, ou la recherche ne la voit pas encore —, ou recherche impossible : un
+        avertissement donne le dossier et la marque, qui la retrouvent à la main (recherche
+        Drive `appProperties has { key='eticdocs_copie' and value='<marque>' }`). Ni le nom du
+        fichier, qui peut porter celui d'un intervenant (NFR-05), ni rien d'autre.
+        """
+        _, http_error = _charger_google()
+        requete = (
+            f"'{_echapper_q(dossier_id)}' in parents and appProperties has "
+            f"{{ key='{CLE_MARQUE_COPIE}' and value='{_echapper_q(marque)}' }} "
+            "and trashed = false"
+        )
+
+        def _chercher() -> dict[str, Any]:
+            return (
+                self._service()
+                .files()
+                .list(
+                    q=requete,
+                    corpora="drive",
+                    driveId=self._drive_id,
+                    includeItemsFromAllDrives=True,
+                    supportsAllDrives=True,
+                    pageSize=10,
+                    fields="files(id)",
+                )
+                .execute(num_retries=self._max_retries)
+            )
+
+        journal = {"dossier_id": dossier_id, "marque_copie": marque}
+        for attente in ATTENTES_RECHERCHE_COPIE_SECONDES:
+            if attente:
+                await asyncio.sleep(attente)
+            try:
+                page = await self._appeler(_chercher, http_error, "retrouver une copie")
+                trouvees = [str(f["id"]) for f in page.get("files") or [] if f.get("id")]
+                for identifiant in trouvees:
+                    await self.supprimer(identifiant)
+            except IntegrationError as exc:
+                logger.warning(
+                    "copie incertaine non traitée : recherche ou corbeille en échec",
+                    extra={**journal, "code": exc.code, "status": exc.status},
+                )
+                return
+            if trouvees:
+                logger.info(
+                    "copie faite malgré l'échec de files.copy, mise à la corbeille",
+                    extra={**journal, "drive_file_ids": trouvees},
+                )
+                return
+        logger.warning("copie peut-être orpheline : introuvable après un échec", extra=journal)
 
     async def exporter_pdf(self, *, file_id: str, nom: str) -> FichierDrive:
         """Exporte un document en PDF **à côté de lui**, dans le même dossier (GEN-05).
@@ -599,6 +763,10 @@ class DriveClient(ClientGoogle):
         (§5.3). `ValueError` si le document n'est plus dans le Drive partagé **ou s'il est à la
         corbeille** — un membre l'a jeté à la main, et y déposer un PDF à côté le ferait vivre
         dans un dossier que personne ne regarde. L'appelant traduit ce refus en erreur métier.
+
+        **`files.export` n'est pas rejoué**, bien qu'il ne modifie rien : son délai
+        (`GOOGLE_TIMEOUT_EXPORT_SECONDS`, 40 s) est le plus long de tous, et trois tentatives
+        dépasseraient les 90 s après lesquels la carte abandonne. Un export en échec se relance.
         """
         source = await self.fichier(file_id)
         if source is None or source.corbeille or not source.parents:
@@ -611,10 +779,10 @@ class DriveClient(ClientGoogle):
             # `files.export` n'a pas de `supportsAllDrives` : le paramètre n'existe pas sur cette
             # méthode, et l'export fonctionne sur un Drive partagé sans lui.
             return (
-                self._service()
+                self._service(self._delai_export)
                 .files()
                 .export_media(fileId=file_id, mimeType=MIME_PDF)
-                .execute(num_retries=self._max_retries)
+                .execute(num_retries=0)
             )
 
         contenu = await self._appeler(_exporter, http_error, "exporter un document en PDF")
@@ -731,7 +899,7 @@ class DriveClient(ClientGoogle):
                 .files()
                 .get(
                     fileId=file_id,
-                    fields=f"{_CHAMPS_FICHIER}, trashed",
+                    fields=_CHAMPS_FICHIER_LU,
                     supportsAllDrives=True,
                 )
                 .execute(num_retries=self._max_retries)
@@ -871,13 +1039,10 @@ class DriveClient(ClientGoogle):
         self._cache_dossiers[cle] = identifiant
         return identifiant
 
-    def _service(self) -> Any:
-        """Service Drive **propre au thread courant** (`httplib2` n'est pas thread-safe)."""
-        service = getattr(self._local, "service", None)
-        if service is None:
-            service = self._construire_service("drive", "v3")
-            self._local.service = service
-        return service
+    def _service(self, delai: float | None = None) -> Any:
+        """Service Drive **propre au thread courant** (`httplib2` n'est pas thread-safe), au
+        délai d'une lecture par défaut. À n'appeler que dans une fonction passée à `_appeler`."""
+        return self._service_du_thread("drive", "v3", self._timeout if delai is None else delai)
 
 
 #: Client partagé par le processus — voir `client_drive_partage`.

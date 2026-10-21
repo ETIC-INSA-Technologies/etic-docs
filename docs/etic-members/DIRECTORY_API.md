@@ -1,6 +1,17 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **v1.0.1** — 2026-09-14 · toute `1.0.x` décrit le même contrat
+> **v1.1.0** — 2026-10-21 · toute `1.1.x` décrit le même contrat
+>
+> `1.1.0` : ajout **non cassant** du paramètre `seats` sur `GET /directory/officers` (§3.1),
+> pour ne récupérer que certains sièges. Sans lui, la réponse est inchangée (les trois sièges).
+>
+> `1.0.2` : documentation alignée sur le code, **contrat inchangé**. Précisions : exemples de
+> `code` d'application en snake_case (`mon_app`) ; `display_name` fait partie des champs par
+> défaut ; aucun filtre ne déclenche de `403` (`search` ignore l'e-mail sans le scope contact) et
+> forme des `403` (scope manquant / champ hors scope) ; format de `mandate_year` ; héritage du
+> filtre `group` toujours évalué sur l'année courante ; erreurs de `GET /directory/members/{id}`
+> (chemin non soumis au limiteur de débit) ; messages des `401` ; trace d'audit plafonnée par
+> 24 h glissantes (depuis le 2026-09-16).
 >
 > `1.0.1` : correction des renvois vers `AUTHENTICATION.md` (même dossier) et précision de la
 > forme du `429` — le contrat de l'annuaire est inchangé.
@@ -24,11 +35,12 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
   l'app et obtention des identifiants : `AUTHENTICATION.md` §2.
 - **Deux scopes** gouvernent ce qui est lisible ; par défaut on ne voit que le socle, et
   **jamais** l'e-mail ni le téléphone sans les demander explicitement (§2).
-- **Lecture seule, rate-limitée, journalisée.** Paginez, mettez en cache ce qui change
-  rarement, et demandez uniquement les champs nécessaires.
+- **Lecture seule, rate-limitée (sauf `GET /directory/members/{id}`, §3.3), journalisée.**
+  Paginez, mettez en cache ce qui change rarement, et demandez uniquement les champs
+  nécessaires.
 - **Arbre de décision rapide :**
   - besoin des dirigeants actuels (président / secrétaire général / trésorier) →
-    `GET /directory/officers`
+    `GET /directory/officers` (`seats=` pour n'en demander que certains)
   - besoin d'une liste filtrée de membres → `GET /directory/members`
   - un membre précis par son id → `GET /directory/members/{id}`
   - les valeurs de filtres disponibles (pôles, postes, catégories, statuts) →
@@ -45,7 +57,7 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
 
 ```
 ETIC_MEMBERS_API=https://auth.etic-insa.com
-ETIC_APP_CODE=mon-app
+ETIC_APP_CODE=mon_app
 ETIC_APP_SECRET=<secret affiché à la création>
 ```
 
@@ -54,8 +66,9 @@ ETIC_APP_SECRET=<secret affiché à la création>
 ## 2. Scopes et champs
 
 L'accès est découpé en deux **scopes**, à rattacher à l'application depuis l'admin (carte
-« Droits rattachés » de la fiche de l'application ; ce rattachement exige `eticmembers.access.manage` **et**
-`eticmembers.critical.manage`) :
+« Droits rattachés » de la fiche de l'application). Le rattachement d'une permission à une
+application exige `eticmembers.access.manage` ; ces deux scopes étant des permissions cœur
+(`is_system`), leur rattachement exige en plus `eticmembers.critical.manage` :
 
 | Scope | Champs ouverts |
 |---|---|
@@ -67,18 +80,21 @@ Le paramètre `fields=` (liste CSV) choisit les champs retournés :
 - **Sans `fields`** : seuls les champs de `directory.read` sont servis — **même si** l'app
   détient le scope contact. L'e-mail et le téléphone ne sont renvoyés que **demandés
   explicitement** (le contact reste opt-in).
-- **Champ inconnu** → `422`. **Champ hors scope** → `403` explicite (jamais d'omission
-  silencieuse ; le détail liste la permission requise).
+- **Champ inconnu** → `422` (`details.unknown_fields`, `details.allowed_fields`). **Champ hors
+  scope** → `403 forbidden` explicite (jamais d'omission silencieuse ; `details.fields` liste les
+  champs refusés, `details.required_permissions` les scopes manquants).
 - Dans la réponse, une **clé absente** = « non demandé » ; un champ **demandé mais vide** =
   `null` explicite. Les deux se distinguent volontairement.
 
 > Les champs sensibles (`google_sub`, jetons, date de naissance, URLs média, horodatages
-> admin…) ne sont **jamais** atteignables par cette API, quels que soient les scopes : la
-> liste ci-dessus est exhaustive.
+> admin…) ne sont **jamais** atteignables par l'annuaire, quels que soient les scopes : la
+> liste ci-dessus est exhaustive. (Hors annuaire, `GET /api/ext/v1/me`, sous jeton du membre,
+> expose sa propre `profile_picture_url` : `AUTHENTICATION.md` §5.)
 
-> **Pour afficher un membre, demandez `display_name`** : le libellé prêt à afficher calculé
+> **Pour afficher un membre, utilisez `display_name`** : le libellé prêt à afficher calculé
 > par ETIC Members (personne : « Prénom Nom » ; compte fonctionnel : son `role` ; sinon
-> l'e-mail), jamais vide dès lors qu'il est demandé. Même règle et même champ que dans le
+> l'e-mail), servi par défaut (sans `fields`) et jamais vide ; si vous passez `fields`,
+> incluez-le. Même règle et même champ que dans le
 > SSO (`AUTHENTICATION.md` §3.5) — concaténer `first_name` + `last_name` afficherait une
 > chaîne vide sur un compte fonctionnel, qui n'a ni prénom ni nom.
 
@@ -101,13 +117,24 @@ Tous en lecture seule, préfixe `/api/ext/v1`, scope minimal `eticmembers.direct
 
 ### 3.1 `GET /directory/officers`
 
-Renvoie **exactement trois sièges** — `president`, `secretary_general`, `treasurer` — plus
-`mandate_year`. Chaque siège est un membre (mis en forme par `fields`) ou `null` s'il est
-vacant.
+Renvoie `mandate_year` et les **sièges demandés** parmi `president`, `secretary_general`,
+`treasurer` — les trois par défaut. Chaque siège demandé est un membre (mis en forme par
+`fields`) ou `null` s'il est vacant ; un siège **non demandé est absent** de la réponse (même
+convention que `fields` : clé absente = non demandée, `null` = demandée mais vide).
+
+| Param | Valeurs | Défaut | Note |
+|---|---|---|---|
+| `seats` | liste séparée par des virgules de `president`, `secretary_general`, `treasurer` | les trois | ordre et doublons indifférents ; valeur vide = défaut ; siège inconnu → `422` (`details.unknown_seats`, `details.allowed_seats`) |
+| `fields` | voir §2 | voir §2 | s'applique à chaque siège renvoyé |
 
 ```bash
-curl -H "X-Application-Code: mon-app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/officers?fields=first_name,last_name,gender,position"
+
+# Seulement le président et le secrétaire général :
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/directory/officers?seats=president,secretary_general&fields=first_name,last_name"
+# → {"mandate_year": "2026-2027", "president": {...}, "secretary_general": {...}}
 ```
 
 > **Attention — « dirigeants » ≠ « tout le CA ».** Cet endpoint ne couvre que les trois
@@ -129,10 +156,10 @@ Filtres (query params) :
 | `pole` | code de pôle | — | voir `/directory/reference` |
 | `position_category` | `president`, `secretary_general`, `treasurer`, `board`, `member`, `other` | — | une seule valeur |
 | `position_code` | code de poste | — | voir `/directory/reference` |
-| `group` | code de groupe | — | appartenance **effective** (directe + héritée) |
-| `mandate_year` | `current` ou une année | `current` | année-contexte des filtres de poste et des champs `position`/`pole`/`mandate_year` |
+| `group` | code de groupe | — | appartenance **effective** (directe + héritée d'un poste). L'héritage est toujours évalué sur l'année de mandat **courante**, quel que soit `mandate_year` |
+| `mandate_year` | `current` ou `YYYY-YYYY` (seconde année = première + 1, ex. `2025-2026`) | `current` | année-contexte des filtres de poste et des champs `position`/`pole`/`mandate_year` ; autre format ou années incohérentes → `422` |
 | `slack_id` / `hubspot_id` | identifiant exact | — | lookup inverse. `hubspot_id` est l'**identifiant d'utilisateur HubSpot** (siège CRM, numérique — le `userId` des requêtes signées HubSpot), **jamais un identifiant de contact** ; unique par membre. Un satellite peut l'inscrire au nom du membre juste après le SSO : `AUTHENTICATION.md` §3.10 |
-| `search` | texte | — | ne couvre l'e-mail **qu'avec** le scope contact |
+| `search` | texte | — | prénom, nom, `role` ; l'e-mail **seulement avec** le scope contact — sans lui, l'e-mail est ignoré en silence (pas de `403`) |
 | `sort_by` | `name`, `first_name`, `last_name`, `email`, `status` | `name` | |
 | `sort_dir` | `asc`, `desc` | `asc` | |
 | `limit` | 1–200 | 50 | |
@@ -140,18 +167,21 @@ Filtres (query params) :
 
 ```bash
 # Membres d'une catégorie de poste, avec quelques champs seulement
-curl -H "X-Application-Code: mon-app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/members?position_category=board&fields=first_name,last_name,position,pole"
 
 # Lookup inverse depuis un identifiant Slack (le champ email requiert le scope contact)
-curl -H "X-Application-Code: mon-app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/members?slack_id=U0XXXX&fields=first_name,last_name,email"
 ```
 
 ### 3.3 `GET /directory/members/{id}`
 
 Un membre par son UUID (mêmes `fields` / `mandate_year` que la liste). Utile pour enrichir
-un `member_id` obtenu à l'introspection SSO.
+un `member_id` obtenu à l'introspection SSO. Le membre est servi **quel que soit son statut**
+(`active`, `alumni` ou `disabled` : pas de filtre actif-seul sur un id précis) ; id inconnu →
+`404 not_found`, id qui n'est pas un UUID → `422`. Ce chemin n'est **pas** soumis au limiteur
+de débit (le limiteur compare le chemin exact, qui varie ici avec l'id).
 
 ### 3.4 `GET /directory/reference`
 
@@ -165,11 +195,14 @@ mettre en cache.
 
 | Situation | Réponse |
 |---|---|
-| Identifiants d'app absents, `code` inconnu ou secret faux (indistinguables) | `401` |
+| En-têtes d'identifiants d'app absents | `401 unauthenticated` « Identification application requise. » |
+| `code` inconnu ou secret faux (indistinguables) | `401 unauthenticated` « Identifiants d'application invalides. » |
 | App révoquée (secret valide) | `403 application_revoked` |
-| Scope manquant, champ ou filtre hors scope | `403 forbidden` (le détail liste la permission requise) |
-| Champ inconnu, filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `mandate_year`…) | `422` |
-| Trop de requêtes (`/members` : 60/min par IP, 300 global ; `/officers`, `/reference` : 30/min par IP, 120 global) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
+| Scope `eticmembers.directory.read` manquant | `403 forbidden`, `details.required_permission` |
+| Champ demandé hors scope (`fields=email` sans le scope contact…) | `403 forbidden`, `details.fields` + `details.required_permissions`. Aucun **filtre** ne déclenche de `403` : `search` ignore simplement l'e-mail sans le scope contact |
+| Champ inconnu, siège inconnu (`seats`), filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
+| `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
+| Trop de requêtes (`/members` : 60/min par IP, 300 global ; `/officers`, `/reference` : 30/min par IP, 120 global ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
 Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`.
 
@@ -178,6 +211,7 @@ Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details
 - **Paginez** avec `limit`/`offset` plutôt que de multiplier les appels.
 - **Demandez le minimum de champs** via `fields=` (moins de données, moins de scope requis).
 - **Mettez en cache** côté satellite ce qui change rarement (dirigeants, référentiels).
-- Ces lectures sont **rate-limitées** et **journalisées** dans l'audit d'ETIC Members (une
-  trace par jour par application, endpoint et jeu de champs) : évitez les boucles serrées.
+- Ces lectures sont **rate-limitées** (sauf `/members/{id}`) et **journalisées** dans l'audit
+  d'ETIC Members (une trace par application, endpoint et jeu de champs, par fenêtre glissante
+  de 24 h et par processus API) : évitez les boucles serrées.
 

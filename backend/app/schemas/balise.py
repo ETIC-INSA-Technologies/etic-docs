@@ -17,7 +17,7 @@ from app.services import resolution_balises
 
 #: Formats de rendu d'une balise (GEN-02, cahier §8.3). Miroir de
 #: `core/constants.FORMATS_BALISE`, lui-même miroir du `CHECK` de `balises.format`.
-FormatBalise = Literal["texte", "montant", "date", "liste"]
+FormatBalise = Literal["texte", "montant", "montant_lettres", "date", "liste"]
 
 #: Provenances d'une balise (`core/constants.PROVENANCES_BALISE`).
 ProvenanceBalise = Literal[
@@ -30,7 +30,9 @@ ProvenanceBalise = Literal[
     "etude",
     "phasage",
     "annuaire",
+    "contacts_etic",
     "avenant",
+    "livrable",
 ]
 
 #: Provenances dont une balise peut lire une propriété du portail HubSpot.
@@ -114,6 +116,12 @@ class BaliseOut(BaseModel):
         """Ne se remplit que sur un avenant : la donnée lit son document d'origine (§15.14)."""
         return resolution_balises.source_avenant(self.source)
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def livrable(self) -> bool:
+        """Ne se remplit que sur un document de livrable : la donnée lit le livrable désigné."""
+        return resolution_balises.source_livrable(self.source)
+
 
 class ProvenanceOut(BaseModel):
     """Une provenance proposée à la création d'une balise."""
@@ -189,11 +197,26 @@ class CleTemplateOut(BaseModel):
     balise_id: int | None
 
 
+class ConstatTemplateOut(BaseModel):
+    """Ce qui manque ou est mal formé dans les marqueurs de rendu d'un template (GEN-09)."""
+
+    #: Code machine stable (`bloc_non_ferme`, `condition_inconnue`, `zone_absente`…).
+    code: str
+    #: Phrase pour qui prépare le template : ce qui ne va pas, et où.
+    message: str
+
+
 class BalisesTemplateOut(BaseModel):
     """Balises écrites dans le template d'un type, dans l'ordre du texte. Ce que le type en
-    emploie se lit sur `TypeDocumentOut.balises_ids` : l'écran confronte les deux."""
+    emploie se lit sur `TypeDocumentOut.balises_ids` : l'écran confronte les deux.
+
+    Seules les balises **ordinaires** y figurent : ni les balises de bloc (`{{#if …}}`), ni les
+    balises d'élément d'une ligne modèle (`{{livrable.nom}}`), qui ne sont pas au référentiel."""
 
     cles: list[CleTemplateOut]
+    #: Marqueurs de rendu mal formés ou incomplets ; vide pour un template sans rendu. Un
+    #: template qui en porte s'associe, mais sa génération est refusée tant qu'ils restent.
+    constats: list[ConstatTemplateOut] = []
 
 
 class BalisesTypeIn(BaseModel):

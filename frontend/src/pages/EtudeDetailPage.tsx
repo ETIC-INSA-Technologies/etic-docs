@@ -116,8 +116,7 @@ export function EtudeDetailPage() {
               // cours continue pendant qu'on lit le JSON de l'onglet voisin.
               { libelle: "Phasage technique", contenu: <PhasageEtude etudeId={id} /> },
               // ADM-06 — documents de l'étude avec leurs avenants, génération, export PDF.
-              // Les intervenants proposés sont ceux du bloc Personnes du JSON : un
-              // document intervenant ne peut désigner que ceux de CETTE étude (MET-16).
+              // Ce que la génération demande (intervenant, livrable) vient de son aperçu.
               // Les documents ne sont lus qu'à l'affichage de l'onglet.
               {
                 libelle: "Documents",
@@ -128,7 +127,6 @@ export function EtudeDetailPage() {
                     // Le type de contrat de l'étude elle-même, celui que le serveur lit pour
                     // choisir le template — pas sa copie dans le JSON.
                     typeContrat={etude.data?.type_contrat}
-                    intervenants={json.data.payload.personnes?.intervenants ?? []}
                   />
                 ),
               },

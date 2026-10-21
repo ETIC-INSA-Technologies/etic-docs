@@ -50,13 +50,48 @@ export const CLE_POURCENTAGE_FRAIS_GESTION = "pourcentage.frais_gestion_defaut";
 export const CLE_POURCENTAGE_ECO_PARTICIPATION = "pourcentage.eco_participation_defaut";
 export const CLE_IA_CLE_API = "ia.cle_api";
 export const CLE_IA_MODELE = "ia.modele";
+export const CLE_POURCENTAGE_ACOMPTE = "pourcentage.acompte_defaut";
+export const CLE_DUREE_RECETTE_INTERMEDIAIRE = "duree_recette_intermediaire_semaines";
+export const CLE_DUREE_RECETTE_FINALE = "duree_recette_finale_semaines";
+export const CLE_DELAI_VALIDITE_PROPOSITION = "delai_validite_proposition_jours";
 
 export const CLES_REGLAGES: readonly string[] = [
   CLE_POURCENTAGE_FRAIS_GESTION,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
+  CLE_POURCENTAGE_ACOMPTE,
+  CLE_DUREE_RECETTE_INTERMEDIAIRE,
+  CLE_DUREE_RECETTE_FINALE,
+  CLE_DELAI_VALIDITE_PROPOSITION,
 ];
+
+/** Copie de `DUREE_RECETTE_SEMAINES_MAX` : une recette dure de 1 à 52 semaines entières. */
+export const DUREE_RECETTE_MAX_SEMAINES = 52;
+
+/** Copie de `DELAI_VALIDITE_PROPOSITION_JOURS_MAX` : une proposition vaut de 1 à 365 jours. */
+export const DELAI_VALIDITE_MAX_JOURS = 365;
+
+/** Nombre lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
+ *  Tolère la virgule décimale et les espaces ; avec `pourcentage`, un « % » final. */
+export function analyserNombre(texte: string, pourcentage = false): number | null {
+  let saisie = texte.trim().replace(/\s/g, "");
+  if (pourcentage) saisie = saisie.replace(/%$/, "");
+  saisie = saisie.replace(",", ".");
+  if (saisie === "") return null;
+  const nombre = Number(saisie);
+  return Number.isFinite(nombre) ? nombre : null;
+}
+
+/** Copie de `duree_recette_valide` : un entier de 1 à 52. */
+export function dureeRecetteValide(semaines: number): boolean {
+  return Number.isInteger(semaines) && semaines >= 1 && semaines <= DUREE_RECETTE_MAX_SEMAINES;
+}
+
+/** Copie de `delai_validite_valide` : un entier de 1 à 365. */
+export function delaiValiditeValide(jours: number): boolean {
+  return Number.isInteger(jours) && jours >= 1 && jours <= DELAI_VALIDITE_MAX_JOURS;
+}
 
 /**
  * Aperçu d'un secret servi par l'API, ou `null` si la valeur n'en est pas un.
@@ -112,19 +147,16 @@ export function modeleIaValide(texte: string): boolean {
  */
 const DECIMALES_POURCENTAGE = 2;
 
-/** Pourcentage lu dans une saisie libre, ou `null` si ce n'est pas un nombre.
- *  Tolère la virgule décimale, les espaces et un « % » final. */
-export function analyserPourcentage(texte: string): number | null {
-  const saisie = texte.trim().replace(/\s/g, "").replace(/%$/, "").replace(",", ".");
-  if (saisie === "") return null;
-  const nombre = Number(saisie);
-  return Number.isFinite(nombre) ? nombre : null;
-}
-
 /** Copie de `pourcentage_valide` : de 0 inclus à 100 exclu. Des frais négatifs
  *  allégeraient le devis, et 100 % ne laisserait rien aux phases. */
 export function pourcentageValide(pourcentage: number): boolean {
   return Number.isFinite(pourcentage) && pourcentage >= 0 && pourcentage < 100;
+}
+
+/** Acompte par défaut : de 1 à 99 inclus — ce que le serveur accepte pour
+ *  `pourcentage.acompte_defaut`, au centième (la saisie est arrondie avant l'envoi). */
+export function pourcentageAcompteValide(pourcentage: number): boolean {
+  return Number.isFinite(pourcentage) && pourcentage >= 1 && pourcentage <= 99;
 }
 
 /** Pourcentage à envoyer au serveur : arrondi au centième, pour qu'une décimale

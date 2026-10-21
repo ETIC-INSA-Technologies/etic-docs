@@ -22,7 +22,13 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.schemas.balise import BaliseOut, BalisesTemplateOut, BalisesTypeIn, CleTemplateOut
+from app.schemas.balise import (
+    BaliseOut,
+    BalisesTemplateOut,
+    BalisesTypeIn,
+    CleTemplateOut,
+    ConstatTemplateOut,
+)
 from app.schemas.type_document import (
     AvenantsTypeIn,
     TemplateDriveOut,
@@ -222,11 +228,19 @@ async def lire_balises_template(
 
     Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
     (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
-    Les notes du présentateur d'un Slides ne sont pas lues : une balise qui n'y figure que là
-    n'est pas relevée."""
+    Une balise ordinaire qui ne figure que dans les notes du présentateur d'un Slides n'est pas
+    relevée ; les directives de rendu qui y sont écrites, elles, sont contrôlées.
+
+    `constats` : ce qui manque ou est mal formé dans les marqueurs de rendu du template (GEN-09)
+    — ligne modèle ambiguë, bloc non fermé, condition ou liste inconnue, zone ou légende
+    absente. Rien n'est refusé : la génération, elle, refusera ce template tant qu'ils
+    restent."""
     type_document = await run_in_threadpool(types_document.obtenir, db, type_document_id)
-    cles = await types_document.cles_du_template(type_document, type_contrat=type_contrat)
+    cles, constats = await types_document.controler_template(
+        type_document, type_contrat=type_contrat
+    )
     par_cle = await run_in_threadpool(balises.identifiants_par_cle, db, cles)
     return BalisesTemplateOut(
-        cles=[CleTemplateOut(cle=cle, balise_id=par_cle.get(cle)) for cle in cles]
+        cles=[CleTemplateOut(cle=cle, balise_id=par_cle.get(cle)) for cle in cles],
+        constats=[ConstatTemplateOut(code=c.code.value, message=c.message) for c in constats],
     )

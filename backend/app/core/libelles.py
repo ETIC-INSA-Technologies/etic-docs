@@ -47,6 +47,19 @@ TYPES_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 
+#: Le contrat d'une étude tel qu'un document le désigne devant sa référence (« convention d'étude
+#: 3732/CE », « bon de commande rectificatif 3985/BC1/RE1 », §5.7, §15.29) : en minuscules, au
+#: fil d'une phrase, et « convention-cadre » avec son trait d'union, comme le nom entier du CCAV.
+DESIGNATIONS_CONTRAT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "CE": "convention d'étude",
+        "CC": "convention-cadre",
+        "BC": "bon de commande",
+    }
+)
+#: Désignation du bon de commande rectificatif qui remplace le BC (§15.27).
+DESIGNATION_RECTIFICATIF: Final[str] = "bon de commande rectificatif"
+
 #: Familles du référentiel des types de document (cahier §5.3).
 FAMILLES_DOCUMENT: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -75,6 +88,7 @@ FORMATS_BALISE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "texte": "Texte",
         "montant": "Montant en euros",
+        "montant_lettres": "Montant en lettres",
         "date": "Date",
         "liste": "Liste",
     }
@@ -102,7 +116,9 @@ PROVENANCES_BALISE: Final[Mapping[str, str]] = MappingProxyType(
         "etude": "Étude",
         "phasage": "Phasage technique",
         "annuaire": "Bureau",
+        "contacts_etic": "Contacts ETIC",
         "avenant": "Avenant",
+        "livrable": "Livrable désigné",
     }
 )
 
@@ -115,6 +131,41 @@ ORIGINES_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
         "retribution": "Rétribution des intervenants",
         "annuaire": "Annuaire ETIC",
         "configuration": "Configuration du type de document",
+        "acompte": "Acompte",
+    }
+)
+
+#: Phrase d'action d'une donnée manquante, par provenance : « où corriger », en une phrase que
+#: l'utilisateur suit sans connaître le fonctionnement interne. Ici plutôt que dans la résolution
+#: des balises, module pur qui n'a pas à connaître les écrans : ces phrases nomment la carte, ses
+#: sections et ses fenêtres, et se réécrivent quand l'interface change.
+ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "hubspot": "Renseignez cette donnée dans HubSpot, puis rafraîchissez la synchronisation.",
+        "phasage": (
+            "Cette donnée vient du phasage technique : déposez-le, ou appliquez une analyse "
+            "qui la renseigne."
+        ),
+        # Le taux se règle dans une seule fenêtre, celle de la carte (GEN-08) : la phrase est
+        # lue aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et l'édition du
+        # JSON d'étude (MET-17) que l'admin garde.
+        "retribution": (
+            "Le taux de rétribution n'est pas fixé : réglez-le avec le bouton « Rétribution » de "
+            "la section « Gestion intervenants » de la carte HubSpot (ou dans le JSON d'étude "
+            "depuis l'admin), puis relancez la génération."
+        ),
+        "annuaire": (
+            "Ce poste n'est pas pourvu dans l'annuaire ETIC : complétez-le, puis relancez la "
+            "génération."
+        ),
+        "configuration": (
+            "Complétez la configuration des balises de ce type de document, puis relancez la "
+            "génération."
+        ),
+        "acompte": (
+            "L'acompte n'est pas encore enregistré : choisissez-le dans la fenêtre de génération, "
+            "enregistrez-le, puis générez."
+        ),
     }
 )
 
@@ -127,7 +178,8 @@ NATURES_INCOHERENCE: Final[Mapping[str, str]] = MappingProxyType(
         "type_contradictoire": "Type de contrat incohérent",
         "transaction_introuvable": "Transaction supprimée de HubSpot",
         "json_divergent": "JSON d'étude corrigé, divergent de HubSpot",
-        "phasage_incoherent": "Phasage incohérent avec la transaction",
+        "phasage_incoherent": "Phasage incohérent",
+        "livrables_a_rattacher": "Livrables à rattacher",
     }
 )
 
@@ -158,7 +210,9 @@ PROPRIETES_HUBSPOT: Final[Mapping[str, str]] = MappingProxyType(
         "nombre_de_jeh": "Nombre de JEH",
         "date_signature": "Date de signature",
         "date_de_fin": "Date de fin d'étude",
-        "civilite": "Civilité",
+        "charge_de_qualite": "Chef de projet",
+        "responsable_ua": "Responsable suivi d'étude",
+        "civilite_contact": "Civilité contact",
         "adresse": "Adresse",
         "code_postal": "Code postal",
         "date_of_birth": "Date de naissance",
@@ -174,6 +228,8 @@ CONTROLES_PHASAGE: Final[Mapping[str, str]] = MappingProxyType(
         "total_jeh": "Nombre total de JEH",
         "repartition_jeh_phase": "Répartition des JEH d'une phase",
         "prix_total": "Prix total",
+        "livrable_sans_phase": "Phase des livrables",
+        "element_client_sans_phase": "Phases des éléments à fournir par le client",
     }
 )
 
@@ -281,10 +337,14 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "document.statut": "Changement de statut",
         "document.generation": "Génération de document",
         "document.export_pdf": "Export PDF d'un document",
+        "document.livrable": "Rattachement d'un document à un livrable",
         "retribution.confirmation": "Confirmation des taux de rétribution",
         "frais.fixation": "Frais de l'étude fixés",
+        "acompte.confirmation": "Acompte enregistré",
+        "type_client.confirmation": "Type de client enregistré",
         "json.edition": "Édition du JSON d'étude",
         "json.resynchronisation": "Resynchronisation du JSON",
+        "json.correction": "Correction des phases et des livrables",
         "type.modification": "Modification du référentiel",
         "type.suppression": "Suppression d'un type de document",
         "balise.creation": "Création d'une balise",
@@ -303,6 +363,7 @@ ACTIONS_AUDIT: Final[Mapping[str, str]] = MappingProxyType(
         "phasage.contexte": "Contexte complémentaire de phasage",
         "phasage.reverification": "Revérification d'une analyse",
         "phasage.repartition": "Répartition des JEH d'une analyse",
+        "phasage.correction": "Correction d'une analyse avant application",
         "phasage.application": "Application d'une analyse",
         "phasage.abandon": "Abandon d'une analyse",
     }

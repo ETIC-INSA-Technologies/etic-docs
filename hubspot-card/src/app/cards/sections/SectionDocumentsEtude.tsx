@@ -26,7 +26,7 @@ import { useContexteAvenant } from '../components/generation/ActionAvenant.tsx';
 import { ActionGeneration } from '../components/generation/ActionGeneration.tsx';
 import { AccesPhasage } from '../components/phasage/AccesPhasage.tsx';
 import {
-  FAMILLES_DOCUMENT_ETUDE,
+  CIBLE_ETUDE,
   type ContexteCarte,
   type DocumentCarte,
   type TypeGenerable,
@@ -40,6 +40,16 @@ interface ProprietesSectionDocumentsEtude {
    * Masque les actions d'écriture de la section ; la consultation, elle, reste entière.
    */
   peutEcrire: boolean;
+  /**
+   * Les fenêtres de génération s'ouvrent (`useCarte.generationOuverte`) : un phasage incohérent
+   * les laisse ouvertes, puisque leur correction le répare (MET-10, GEN-17).
+   */
+  generationOuverte: boolean;
+  /**
+   * Les actions de phasage sont proposées (`useCarte.phasageOuvert`) : un phasage incohérent
+   * les laisse ouvertes, c'est en le reprenant qu'on le corrige (MET-10).
+   */
+  phasageOuvert: boolean;
   /** État de l'analyse du phasage et ses actions (HUB-07). */
   phasage: EtatPhasageCarte;
   /** Identifiant du portail, pour les liens vers les fiches contact de l'aperçu (HUB-03). */
@@ -62,6 +72,8 @@ interface ProprietesSectionDocumentsEtude {
 export function SectionDocumentsEtude({
   documents,
   peutEcrire,
+  generationOuverte,
+  phasageOuvert,
   phasage,
   portalId,
   hubspotDealId,
@@ -89,14 +101,14 @@ export function SectionDocumentsEtude({
    * TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
    * (`signataire_decideur`, INT-06, après synchronisation MET-10).
    */
-  const avenant = useContexteAvenant(peutEcrire, {
+  const avenant = useContexteAvenant(generationOuverte, {
     hubspotDealId,
     onContexte,
     onRafraichirContexte,
   });
 
   const depotPhasage =
-    phasage.affichable && peutEcrire && phasage.depotPossible ? (
+    phasage.affichable && phasageOuvert && phasage.depotPossible ? (
       <LoadingButton
         variant="secondary"
         size="sm"
@@ -109,18 +121,18 @@ export function SectionDocumentsEtude({
     ) : null;
 
   /*
-   * HUB-08 — la section ne propose que les familles commerciale et contractuelle : les factures
-   * viennent de Pennylane (§6.5), les documents intervenants s'affichent sous leur intervenant
-   * (HUB-09) et un fichier « autre » ne se génère pas.
+   * HUB-08 — la section propose les types dont la cible est l'étude seule : un document
+   * intervenant se crée sur la ligne de son intervenant (HUB-09), un document de livrable avec
+   * les livrables (MET-20). Les factures ne sont jamais servies : le serveur ne les génère pas.
    */
-  const typesProposables = typesGenerables.filter((type) =>
-    FAMILLES_DOCUMENT_ETUDE.includes(type.famille),
+  const typesProposables = typesGenerables.filter(
+    (type) => type.cible === CIBLE_ETUDE,
   );
 
   // Aucun type proposable : aucune action, et surtout pas une rangée de boutons vide sous le titre
   // (`ActionGeneration` ne rendrait rien).
   const creation =
-    peutEcrire && typesProposables.length > 0 ? (
+    generationOuverte && typesProposables.length > 0 ? (
       <ActionGeneration
         hubspotDealId={hubspotDealId}
         hubspotContactId={null}
@@ -128,6 +140,7 @@ export function SectionDocumentsEtude({
         idFenetre="etic-docs-generation-etude"
         titreFenetre="Créer un document d’étude"
         libelleBouton="Créer un document"
+        nomsIntervenants={nomsIntervenants}
         onContexte={onContexte}
         onRafraichirContexte={onRafraichirContexte}
       />
@@ -166,7 +179,7 @@ export function SectionDocumentsEtude({
       />
       <AccesPhasage
         phasage={phasage}
-        ecritureOuverte={peutEcrire}
+        ecritureOuverte={phasageOuvert}
         portalId={portalId}
         nomsIntervenants={nomsIntervenants}
       />

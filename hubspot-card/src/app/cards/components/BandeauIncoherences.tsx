@@ -15,18 +15,9 @@
  * déclenchée — dans l'état vide comme sur une étude existante.
  */
 
-import {
-  Alert,
-  Flex,
-  LoadingButton,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Text,
-} from '@hubspot/ui-extensions';
+import { Alert, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
+
+import { TableauEcart } from './TableauEcart.tsx';
 
 import type { ErreurApi } from '../api/client.ts';
 import type { CorrectionCarte, Incoherence } from '../api/types.ts';
@@ -61,33 +52,10 @@ export function BandeauIncoherences({
         <Alert
           key={incoherence.id}
           title={incoherence.nature_libelle}
-          variant="error"
+          variant={incoherence.actions_fermees.length > 0 ? 'error' : 'warning'}
         >
           <Flex direction="column" gap="extra-small">
-            {incoherence.comparaison.length > 0 ? (
-              <Table bordered={false} density="compact" flush>
-                <TableHead>
-                  <TableRow>
-                    <TableHeader>Donnée</TableHeader>
-                    <TableHeader>ETIC Docs</TableHeader>
-                    <TableHeader>HubSpot</TableHeader>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {incoherence.comparaison.map((ligne) => (
-                    <TableRow key={ligne.libelle}>
-                      <TableCell>
-                        <Text format={{ fontWeight: 'demibold' }}>
-                          {ligne.libelle}
-                        </Text>
-                      </TableCell>
-                      <TableCell>{ligne.etic_docs}</TableCell>
-                      <TableCell>{ligne.hubspot}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : null}
+            <TableauEcart lignes={incoherence.comparaison} />
             <Text>{incoherence.message}</Text>
           </Flex>
         </Alert>

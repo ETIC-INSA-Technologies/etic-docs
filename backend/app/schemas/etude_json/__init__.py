@@ -70,7 +70,9 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.errors import CODE_JSON_SCHEMA_INVALID, AppError
 from app.schemas.etude_json.v4 import (
+    MOTIF_ID_LIVRABLE,
     SCHEMA_VERSION,
+    Acompte,
     DateISO,
     Dates,
     ElementClient,
@@ -90,6 +92,8 @@ from app.schemas.etude_json.v4 import (
     Totaux,
     Transaction,
     arrondir_montant,
+    repartition_juste,
+    sans_intervenant_a_zero,
 )
 
 #: Version utilisée pour **écrire** tout nouveau document (MET-07) : celle du seul schéma
@@ -106,8 +110,16 @@ SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANT
 _ERREURS_MAX: Final[int] = 20
 
 
-def _erreur_schema(message: str, **details: Any) -> AppError:
-    """`json_schema_invalid` (422) — MET-07 : tout rejet est explicite."""
+#: Message d'un JSON d'étude refusé champ par champ (`details.erreurs`), que l'admin détaille.
+MESSAGE_JSON_INVALIDE: Final[str] = (
+    "Le JSON d'étude est invalide : corrigez les champs signalés et réessayez."
+)
+
+
+def erreur_schema(message: str, **details: Any) -> AppError:
+    """`json_schema_invalid` (422) — MET-07 : tout rejet est explicite. Seul fabricant de ce
+    refus : la validation du schéma, et l'écriture qui refuse un identifiant de livrable
+    (`services/etudes_json.py`)."""
     return AppError(CODE_JSON_SCHEMA_INVALID, message, 422, details=details)
 
 
@@ -146,7 +158,7 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
       qui sort d'ici est cohérent, quoi qu'ait envoyé l'appelant.
     """
     if not isinstance(payload, dict):
-        raise _erreur_schema(
+        raise erreur_schema(
             "Le JSON d'étude doit être un objet.",
             type_recu=type(payload).__name__,
         )
@@ -154,7 +166,7 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     version_cible = version
     modele = SCHEMAS_PAR_VERSION.get(version_cible)
     if modele is None:
-        raise _erreur_schema(
+        raise erreur_schema(
             f"Version de schéma de JSON d'étude inconnue : {version_cible}.",
             schema_version=version_cible,
             versions_supportees=sorted(SCHEMAS_PAR_VERSION),
@@ -163,8 +175,8 @@ def valider_payload(payload: Any, *, version: int = SCHEMA_VERSION_COURANTE) -> 
     try:
         valide = modele.model_validate(payload)
     except ValidationError as exc:
-        raise _erreur_schema(
-            "Le JSON d'étude est invalide : corrigez les champs signalés et réessayez.",
+        raise erreur_schema(
+            MESSAGE_JSON_INVALIDE,
             schema_version=version_cible,
             erreurs=_assainir_erreurs(exc),
         ) from exc
@@ -185,8 +197,11 @@ def payload_normalise(modele: EtudeJsonV4) -> dict[str, Any]:
 
 
 __all__ = [
+    "MESSAGE_JSON_INVALIDE",
+    "MOTIF_ID_LIVRABLE",
     "SCHEMAS_PAR_VERSION",
     "SCHEMA_VERSION_COURANTE",
+    "Acompte",
     "DateISO",
     "Dates",
     "ElementClient",
@@ -206,6 +221,9 @@ __all__ = [
     "Totaux",
     "Transaction",
     "arrondir_montant",
+    "erreur_schema",
     "payload_normalise",
+    "repartition_juste",
+    "sans_intervenant_a_zero",
     "valider_payload",
 ]

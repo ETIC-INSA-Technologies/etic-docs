@@ -8,12 +8,22 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.constants import ORIGINE_DOCUMENT_IMPORTE, ORIGINES_DOCUMENT, STATUTS_DOCUMENT
+from app.core.constants import (
+    ORIGINE_DOCUMENT_GENERE,
+    ORIGINE_DOCUMENT_IMPORTE,
+    ORIGINES_DOCUMENT,
+    STATUTS_DOCUMENT,
+)
 from app.models.base import Base, TimestampMixin, bigint_pk, check_in
 
 if TYPE_CHECKING:
     from app.models.etude import Etude
     from app.models.type_document import TypeDocument
+
+#: Index unique partiel d'un brouillon généré par cible (GEN-06) ; nommé dans le `409` qu'il
+#: fait lever (`details.contrainte`).
+INDEX_BROUILLON_GENERE = "uq_documents_brouillon_genere"
+_BROUILLON_GENERE = f"statut = 'brouillon' AND origine = '{ORIGINE_DOCUMENT_GENERE}'"
 
 
 class Document(TimestampMixin, Base):
@@ -34,6 +44,8 @@ class Document(TimestampMixin, Base):
         sa.CheckConstraint(
             "hubspot_contact_id IS NULL OR hubspot_contact_id <> ''", name="hubspot_contact_id"
         ),
+        # Même raison pour le livrable désigné (MET-20) : « aucun livrable » vaut `NULL`.
+        sa.CheckConstraint("livrable_id IS NULL OR livrable_id <> ''", name="livrable_id"),
         sa.CheckConstraint(check_in("origine", ORIGINES_DOCUMENT), name="origine"),
         # Même raison que ci-dessus : « pas de PDF exporté » n'a qu'une forme, `NULL`.
         sa.CheckConstraint(
@@ -44,6 +56,25 @@ class Document(TimestampMixin, Base):
         sa.UniqueConstraint("pdf_drive_file_id", name="uq_documents_pdf_drive_file_id"),
         # Un document signé a une date de signature, et lui seul (§15.16).
         sa.CheckConstraint("(statut = 'signe') = (signe_le IS NOT NULL)", name="signe_le"),
+        # Un numéro d'intervenant commence à 1 (§15.29).
+        sa.CheckConstraint(
+            "numero_intervenant IS NULL OR numero_intervenant >= 1", name="numero_intervenant"
+        ),
+        # Au plus un brouillon **généré** par étude, type et cible (GEN-06) : la régénération
+        # le remplace, et la base tranche entre deux premières générations simultanées. Les
+        # `coalesce` rendent « aucune cible » comparable (deux `NULL` ne se valent pas dans un
+        # index unique). Index partiel, porté par les deux dialectes (`0035`).
+        sa.Index(
+            INDEX_BROUILLON_GENERE,
+            "etude_id",
+            "type_document_id",
+            sa.text("coalesce(hubspot_contact_id, '')"),
+            sa.text("coalesce(livrable_id, '')"),
+            sa.text("coalesce(document_parent_id, 0)"),
+            unique=True,
+            postgresql_where=sa.text(_BROUILLON_GENERE),
+            sqlite_where=sa.text(_BROUILLON_GENERE),
+        ),
     )
 
     id: Mapped[int] = bigint_pk()
@@ -85,6 +116,18 @@ class Document(TimestampMixin, Base):
     #: et un `CHECK` ne franchit pas la table ; elle garantit seulement que la valeur, quand
     #: elle existe, n'est pas vide.
     hubspot_contact_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True, index=True)
+
+    #: Livrable désigné par un **document de livrable** (MET-20, le PVFR) : l'identifiant que
+    #: porte le livrable dans le JSON d'étude (`livrables[].id`), stable au renommage comme au
+    #: déplacement. Son numéro (L1, L2… : sa position) et son nom se lisent dans le JSON au
+    #: moment où ils servent.
+    #:
+    #: **Invariant applicatif** (`services/documents.py::verifier_livrable`), tenu à l'import et
+    #: à la génération : renseigné exactement pour les documents dont le type a le livrable pour
+    #: cible (`core/natures.py`), avec un livrable présent dans le JSON à ce moment ; nul pour
+    #: tous les autres. Un livrable qui disparaît ensuite du JSON laisse le document **orphelin** :
+    #: signalé (`livrable_pvfr_orphelin`), pas effacé.
+    livrable_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True, index=True)
 
     #: Identifiant Drive du **PDF exporté** du document (GEN-05), produit à la demande, à côté
     #: de lui et rattaché à lui. Une colonne plutôt qu'une seconde ligne : le PDF n'est pas un
@@ -129,13 +172,21 @@ class Document(TimestampMixin, Base):
         index=True,
     )
 
+    #: **Numéro d'intervenant** que porte un RM (§15.29) : le rang du premier RM de son
+    #: intervenant dans l'étude, repris par les RM suivants de la même personne et lu par ses
+    #: avenants (référence `3732/RM2/AV1`, nom `3732 - RM2 AV1 - …`). Posé à la création du
+    #: RM, généré ou importé (`services/nommage.py::attribuer`), jamais changé ensuite : une
+    #: régénération garde la ligne (GEN-06). Nul pour tout autre document.
+    numero_intervenant: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+
     etude: Mapped[Etude] = relationship("Etude", back_populates="documents")
     type_document: Mapped[TypeDocument] = relationship("TypeDocument", back_populates="documents")
 
     document_parent: Mapped[Document | None] = relationship(
         "Document", remote_side="Document.id", back_populates="avenants"
     )
-    #: Avenants de ce document, dans l'ordre de leur création : AV1, AV2…
+    #: Avenants de ce document, dans l'ordre de leur création ; chaque type se numérote à part
+    #: (`services/avenants.py::rang`).
     avenants: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="document_parent",

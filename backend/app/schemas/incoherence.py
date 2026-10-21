@@ -17,6 +17,21 @@ NatureIncoherence = Literal[
     "transaction_introuvable",
     "json_divergent",
     "phasage_incoherent",
+    "livrables_a_rattacher",
+]
+
+#: Actions couvertes par MET-10, qu'une incohérence ouverte peut refuser. Miroir de
+#: `services.synchronisation_action.ACTIONS`.
+ActionMet10 = Literal[
+    "generation_document",
+    "analyse_phasage",
+    "retribution",
+    "import_document",
+    "frais_etude",
+    "acompte_generation",
+    "correction_generation",
+    "apercu_generation",
+    "type_client_generation",
 ]
 
 #: Clés de tri de l'écran des incohérences (`?tri=`). Miroir de `services.incoherences.TRIS`.

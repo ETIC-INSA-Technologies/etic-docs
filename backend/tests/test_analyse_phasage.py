@@ -655,6 +655,26 @@ def test_pha05_une_repartition_citant_un_contact_desassocie_est_a_revoir(
     assert corps["repartition"]["intervenants"] == ["C-1", "C-3"]
 
 
+def test_pha05_une_repartition_qui_omet_un_intervenant_ajoute_refuse_l_application(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Lou est associé après la saisie de Jeanne et Paul : la saisie, qui ne le cite pas, ne lui
+    donne pas 0 en silence — l'application est refusée et l'analyse attend une nouvelle
+    répartition, comme la même omission en correction de l'aperçu (décision du 2026-10-21)."""
+    _amener_a_la_repartition(client, entetes_manage, etude, hubspot, ia_factice)
+    assert _repartir(client, entetes_manage, etude).json()["etat"] == "prete"
+    lou = ("C-3", ("Intervenant.e",), {"firstname": "Lou", "lastname": "Garnier"})
+
+    hubspot(contacts=(JEANNE, PAUL, lou))
+    reponse = client.post(f"{RACINE}/{etude.id}/appliquer", headers=entetes_manage)
+
+    assert reponse.status_code == 409, reponse.text
+    analyse = _analyse(db, etude)
+    assert analyse.etat == "en_attente"
+    assert [ecart["valeurs"]["etic_docs"] for ecart in analyse.ecarts] == ["intervenant_omis"]
+    assert _json_etude(db, etude)["phases"] == []
+
+
 def test_pha05_completer_reprend_le_resultat_conserve_et_le_document(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):

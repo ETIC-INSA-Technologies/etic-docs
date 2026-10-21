@@ -121,6 +121,7 @@ def test_met06_champs_calcules_recalcules(client, entetes_manage, make_etude, db
     assert persiste["totaux"] == {
         "prix_total": 1600.0,
         "nb_jeh_total": 15,
+        "nb_jeh_factures": 15,
         "jeh_par_intervenant": [],
     }
 
@@ -668,6 +669,7 @@ def test_met06_une_valeur_calculee_de_type_invalide_est_ignoree_et_non_rejetee(
     assert charge["totaux"] == {
         "prix_total": 1600.0,
         "nb_jeh_total": 4,
+        "nb_jeh_factures": 4,
         "jeh_par_intervenant": [],
     }
     assert charge["phases"][0]["prix_phase"] == 1600.0
@@ -836,6 +838,49 @@ def test_met06_les_jeh_par_intervenant_somment_toutes_les_phases(
         {"hubspot_contact_id": "C-2", "nb_jeh": 1},
     ]
     assert _ligne(db, etude.id).payload["totaux"]["jeh_par_intervenant"][0]["nb_jeh"] == 5
+
+
+def test_met17_l_edition_n_ecrit_pas_un_intervenant_a_zero_d_une_repartition_juste(
+    client, entetes_manage, make_etude
+) -> None:
+    """Décision du 2026-10-21 : un intervenant à 0 JEH ne s'écrit pas dans le JSON, édition
+    comprise — sauf dans une répartition fausse, gardée telle quelle pour que le contrôle
+    `repartition_jeh_phase` la signale (phase 2 : somme 0 sur 2 JEH). Ce zéro gardé ne compte
+    pas dans les JEH par intervenant (MET-06) : C-2 n'en a aucun, il n'y figure pas."""
+    etude = make_etude()
+    a_zero = {"hubspot_contact_id": "C-2", "nb_jeh": 0}
+
+    reponse = _mettre(
+        client,
+        entetes_manage,
+        etude.id,
+        {
+            "phases": [
+                {
+                    "numero": 1,
+                    "titre": "Cadrage",
+                    "nb_jeh": 4,
+                    "prix_jeh": 400.0,
+                    "intervenants": [{"hubspot_contact_id": "C-1", "nb_jeh": 4}, a_zero],
+                },
+                {
+                    "numero": 2,
+                    "titre": "Réalisation",
+                    "nb_jeh": 2,
+                    "prix_jeh": 400.0,
+                    "intervenants": [a_zero],
+                },
+            ],
+        },
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    phases = reponse.json()["payload"]["phases"]
+    assert phases[0]["intervenants"] == [{"hubspot_contact_id": "C-1", "nb_jeh": 4}]
+    assert phases[1]["intervenants"] == [a_zero]
+    assert reponse.json()["payload"]["totaux"]["jeh_par_intervenant"] == [
+        {"hubspot_contact_id": "C-1", "nb_jeh": 4}
+    ]
 
 
 def test_met06_une_liste_calculee_de_type_invalide_est_ignoree_et_non_rejetee(

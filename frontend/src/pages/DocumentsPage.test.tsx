@@ -50,6 +50,7 @@ const TYPES = [
   {
     id: 1,
     code: "CE",
+    code_affiche: "CE",
     libelle: "Convention d'étude",
     famille: "contractuel",
     role_destinataire: "signataire",
@@ -70,6 +71,7 @@ const TYPE_RM = {
   ...TYPES[0],
   id: 3,
   code: "RM",
+  code_affiche: "RM",
   libelle: "Récapitulatif de mission",
   cible: "intervenant",
   famille: "intervenant",
@@ -434,6 +436,7 @@ const TYPE_ARCHIVE = {
   ...TYPES[0],
   id: 2,
   code: "FA",
+  code_affiche: "FA",
   libelle: "Facture",
   famille: "tresorerie",
   famille_libelle: "Trésorerie",
@@ -1051,6 +1054,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
     ...TYPES[0],
     id: 5,
     code: "AV",
+    code_affiche: "AV",
     libelle: "Avenant",
     types_parents_ids: [1],
   };
@@ -1058,6 +1062,7 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
     ...TYPE_RM,
     id: 6,
     code: "ARM",
+    code_affiche: "ARM",
     libelle: "Avenant de récapitulatif de mission",
     types_parents_ids: [3],
   };
@@ -1066,13 +1071,15 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
     document(40, {
       statut: "signe",
       nom_fichier: "0421_CE.pdf",
-      types_avenant_acceptes: [{ id: 5, code: "AV", libelle: "Avenant" }],
+      types_avenant_acceptes: [{ id: 5, code: "AV", code_affiche: "AV", libelle: "Avenant" }],
     }),
     document(41, {
       statut: "signe",
       nom_fichier: "0421_RM_Martin.pdf",
       type_document_id: 3,
-      types_avenant_acceptes: [{ id: 6, code: "ARM", libelle: "Avenant de récapitulatif" }],
+      types_avenant_acceptes: [
+        { id: 6, code: "ARM", code_affiche: "ARM", libelle: "Avenant de récapitulatif" },
+      ],
     }),
     // Un avenant signé ne reçoit pas d'avenant : il n'est jamais proposé.
     document(42, {
@@ -1201,5 +1208,117 @@ describe("import d'un avenant : rattaché à un document signé de l'étude (§5
 
     const refus = await modale.findByText("Refus : conflict.");
     expect(refus.getAttribute("role")).toBe("alert");
+  });
+});
+
+/* -- Documents de livrable (MET-20) --------------------------------------------------- */
+
+/** Le PVFR : sa cible est le livrable, ce qui fait demander le livrable à l'import. */
+const TYPE_PVFR = {
+  ...TYPES[0],
+  id: 4,
+  code: "PVFR",
+  code_affiche: "PVFR",
+  libelle: "Procès-verbal de fin de recette",
+  cible: "livrable",
+};
+
+/** JSON de l'étude 7 : deux livrables identifiés, L1 et L2. */
+function jsonEtude() {
+  return reponseJson({
+    etude_id: 7,
+    payload: {
+      livrables: [
+        { id: "0000aaaa", nom: "Maquettes" },
+        { id: "0000bbbb", nom: "Site" },
+      ],
+    },
+  });
+}
+
+describe("documents de livrable (MET-20)", () => {
+  const PVFR = document(5, {
+    nom_fichier: "pvfr.pdf",
+    type_code: "PVFR",
+    livrable: { id: "0000bbbb", numero: 2, nom: "Site" },
+  });
+  const ORPHELIN = document(6, {
+    nom_fichier: "orphelin.pdf",
+    type_code: "PVFR",
+    livrable: { id: "0000cccc", numero: null, nom: null },
+  });
+
+  function simuler(appels: AppelStatut[] = [], corps: FormData[] = []) {
+    return simulerApi(MEMBRE_MANAGE, [
+      ["/types-document", () => reponseJson([...TYPES, TYPE_PVFR])],
+      ["/json", jsonEtude],
+      ["/api/v1/etudes", etudesParNumero],
+      [
+        "/api/v1/documents",
+        (url, init) => {
+          if (init?.method === "PATCH") {
+            appels.push({ url, corps: JSON.parse(String(init.body)) });
+            return reponseJson({ ...ORPHELIN, livrable: { id: "0000aaaa", numero: 1, nom: "Maquettes" } });
+          }
+          if (init?.method === "POST") {
+            corps.push(init.body as FormData);
+            return reponseJson(PVFR, 201);
+          }
+          return reponseJson({ items: [PVFR, ORPHELIN, document(1)], total: 3, limit: 25, offset: 0 });
+        },
+      ],
+    ]);
+  }
+
+  it("dit quel livrable chaque PVFR désigne, et lequel a disparu", async () => {
+    simuler();
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("pvfr.pdf");
+    expect(ligneDe("pvfr.pdf").getByText("L2 · Site")).toBeDefined();
+    expect(ligneDe("orphelin.pdf").getByText("Livrable retiré")).toBeDefined();
+    expect(
+      ligneDe("document-1.pdf").queryByRole("button", { name: "Rattacher à un autre livrable" }),
+    ).toBeNull();
+  });
+
+  it("rattache un PVFR à un autre livrable de son étude", async () => {
+    const appels: AppelStatut[] = [];
+    simuler(appels);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    await screen.findByText("orphelin.pdf");
+    fireEvent.click(
+      ligneDe("orphelin.pdf").getByRole("button", { name: "Rattacher à un autre livrable" }),
+    );
+    const modale = within(screen.getByRole("dialog"));
+    await modale.findByRole("option", { name: "L1 · Maquettes" });
+    fireEvent.change(modale.getByLabelText("Livrable"), { target: { value: "0000aaaa" } });
+    fireEvent.click(modale.getByRole("button", { name: "Rattacher" }));
+
+    await waitFor(() => expect(appels).toHaveLength(1));
+    expect(appels[0]?.url).toContain("/api/v1/documents/6/livrable");
+    expect(appels[0]?.corps).toEqual({ livrable_id: "0000aaaa" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("demande le livrable à l'import d'un PVFR, et l'envoie", async () => {
+    const corps: FormData[] = [];
+    simuler([], corps);
+    rendrePage(<DocumentsPage />, "/documents");
+
+    const modale = await ouvrirImport();
+    await choisirType(modale, "4", /Procès-verbal de fin de recette/);
+    await remplirResteImport(modale);
+
+    const champ = await modale.findByLabelText("Livrable");
+    await modale.findByRole("option", { name: "L2 · Site" });
+    expect(boutonImporter(modale).disabled).toBe(true);
+    fireEvent.change(champ, { target: { value: "0000bbbb" } });
+    fireEvent.click(boutonImporter(modale));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]?.get("livrable_id")).toBe("0000bbbb");
+    expect(corps[0]?.has("hubspot_contact_id")).toBe(false);
   });
 });

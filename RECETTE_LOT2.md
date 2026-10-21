@@ -3,11 +3,11 @@
 > Écrit pour celui qui joue la recette sur le portail, le Drive et l'API réels.
 
 Fiche de passage du scénario `CAHIER_DES_CHARGES.md` §13.4, à jouer **sur l'environnement de
-recette avec le vrai portail HubSpot, le vrai Drive partagé et l'API Anthropic**. Les onze étapes
+recette avec le vrai portail HubSpot, le vrai Drive partagé et l'API Anthropic**. Les douze étapes
 sont celles du cahier, dans son ordre ; ce document leur ajoute ce qu'il faut préparer, ce qu'on
 doit voir exactement, et où le vérifier.
 
-Le Lot 2 est accepté quand les onze étapes passent sans régression du Lot 1 (§13.3). Une étape qui
+Le Lot 2 est accepté quand les douze étapes passent sans régression du Lot 1 (§13.3). Une étape qui
 échoue se consigne dans sa colonne **Constaté** : la fiche sert de trace, pas de formalité.
 
 ## 0. À préparer avant de commencer
@@ -23,12 +23,14 @@ ou 2, et pas toujours avec un message qui désigne la bonne cause.
 | 0.4 | Enregistrer une **clé API Claude** dans les paramètres de l'admin | Admin → Paramètres | La suite de tests tourne sur l'implémentation factice, sans réseau : aucun appel réel n'a encore eu lieu. Sans clé, l'analyse est refusée avec un message invitant à la renseigner — c'est le comportement attendu, pas la recette |
 | 0.5 | Choisir une **transaction CE de test** et une **transaction de type différent**. La CE porte son nombre de JEH et son montant (total signé sans frais, ou montant, frais de gestion et éco-participation), **aucun contact « Intervenant.e »** au départ, et deux contacts intervenants prêts à être associés | Portail HubSpot 8632125 | L'étape 2 attend l'écart « aucun intervenant » ; l'étape 3 associe les deux contacts, ce qui exige la saisie de la répartition. Sans nombre de JEH ni montant, le prix du JEH ne se déduit pas : écart « Prix du JEH » |
 | 0.6 | Préparer un **PDF de phasage technique** rédigé sur le modèle de l'association : phases planifiées en semaines (`Start_week`, `Last_week`), JEH par phase, livrables — **sans** noms d'intervenants ni prix du JEH, comme un vrai phasage | — | C'est ce que l'analyse doit savoir lire depuis l'amendement du 2026-10-05 : ce qu'un phasage n'écrit pas est repris de la transaction |
-| 0.7 | Créer les **types de documents** (PC, CE, RM et AV au moins) ; sur la page de la CE, onglet Avenants, indiquer qu'elle **reçoit des avenants** et choisir AV (ou, depuis AV, choisir la CE) — sans ce lien, l'étape 8 ne suggère aucun avenant. Puis les **balises** de leurs templates : Admin → Balises pour les définir, puis, sur la page de chaque type, onglet Balises, « Comparer au template » et ajouter celles qui manquent. Parmi elles, une balise de la CE sur une **propriété du portail HubSpot** hors catalogue — de préférence une **liste de choix** de la transaction ou de l'entreprise, renseignée sur la transaction de test, et **pas** `type_de_contrat` ni une propriété que la resynchronisation lit (l'étape 6 la vide) —, choisie dans la liste que l'écran propose. Le RM compte une balise de source `intervenant.taux_retribution` : c'est elle qui fait attendre au RM le taux fixé à l'étape 5 | Admin → Types de documents, Admin → Balises | Aucune balise n'est créée d'office (cahier §15.15) : sans elles, la génération des étapes 5 et 6 est refusée, chaque clé du template étant une balise que le type n'emploie pas. Si la liste des propriétés d'**entreprise** ne s'affiche pas alors que celles de la transaction s'affichent, c'est le point 14 de `INTEGRATIONS.md` §7 |
+| 0.7 | Les **types de documents** de référence (PC, CE, RM, CEAV…) et leurs liens d'avenant sont créés au démarrage (seed, cahier §15.19) : leur associer un **template** chacun — un par type de contrat pour ceux qui en ont plusieurs (MET-04). Puis les **balises** de leurs templates : les **importer** (`python scripts/importer_balises.py --simulation`, puis sans l'option, dans le terminal du conteneur `api` de Dokploy — `README.md` § « Importer les balises de référence »), puis, sur la page de chaque type, onglet Balises, « Comparer au template » et définir dans Admin → Balises celles qui manqueraient encore. Parmi elles, une balise de la CE sur une **propriété du portail HubSpot** hors catalogue — de préférence une **liste de choix** de la transaction ou de l'entreprise, renseignée sur la transaction de test, et **pas** `type_de_contrat` ni une propriété que la resynchronisation lit (l'étape 6 la vide) —, choisie dans la liste que l'écran propose. Le RM compte une balise de source `intervenant.taux_retribution` : c'est elle qui fait attendre au RM le taux fixé à l'étape 5 | Terminal du conteneur `api`, Admin → Types de documents, Admin → Balises | Le seed ne crée aucune balise (cahier §15.15), l'import seulement : sans elles, la génération des étapes 5 et 6 est refusée, chaque clé du template étant une balise que le type n'emploie pas. Si la liste des propriétés d'**entreprise** ne s'affiche pas alors que celles de la transaction s'affichent, c'est le point 14 de `INTEGRATIONS.md` §7 |
+| 0.8 | Déployer la carte HubSpot qui déclare le scope **`crm.objects.owners.read`**, et faire **réapprouver** l'installation de l'app si le portail le demande | Portail HubSpot 8632125, `hubspot-card/README.md` ; `INTEGRATIONS.md` §1.2 et §7 n° 16 | GEN-19 convertit l'identifiant de propriétaire du chef de projet et du responsable suivi d'étude en identifiant d'utilisateur. Sans le scope, `403` : toute génération qui imprime un contact ETIC est refusée, avec une donnée manquante qui renvoie à un administrateur |
+| 0.9 | Rattacher le scope **`eticmembers.directory.contact`** à l'application `eticdocs` | ETIC Members, admin, Applications ; `INTEGRATIONS.md` §2.4 | L'annuaire sert alors l'e-mail et le téléphone des contacts ETIC et du président. Sans lui, `403` de l'annuaire : la même génération est refusée |
 
-Aucun scope OAuth supplémentaire, aucune nouvelle variable d'environnement : `GOOGLE_*`,
-`HUBSPOT_*` et le reste sont ceux du Lot 1.
+Aucune nouvelle variable d'environnement : `GOOGLE_*`, `HUBSPOT_*` et le reste sont ceux du
+Lot 1. Deux scopes OAuth s'ajoutent (0.8 et 0.9).
 
-## 1 à 11 — Le scénario
+## 1 à 12 — Le scénario
 
 ### 1. Paramètres et clé API — ADM-04, NFR-02
 
@@ -124,7 +126,9 @@ pré-remplis. L'audit porte `retribution.confirmation`.
 **Faire** — Générer la proposition commerciale.
 
 **Attendu** — Aucun taux n'est demandé : la PC affiche le prix, pas la part de chaque JEH qui
-revient à l'intervenant (GEN-08, amendé le 2026-10-19). L'audit porte `document.generation`.
+revient à l'intervenant (GEN-08, amendé le 2026-10-19). La PC ouvre la **fenêtre d'acompte**
+(GEN-18, §15.25) : la laisser sur son choix par défaut ici, elle se joue à l'étape 12.1. L'audit
+porte `document.generation`.
 
 **Constaté** —
 
@@ -239,9 +243,208 @@ consultation, elle, reste possible. Aucune donnée corrompue, aucun document à 
 
 **Constaté** —
 
+### 12. Génération composée — GEN-09 à GEN-19
+
+Treize sous-étapes, à jouer dans l'ordre : chacune prépare la suivante (l'acompte fixé à la PC
+pré-remplit la CE, la CE signée sert au RM, etc.). Cocher ce qui est vu ; consigner l'écart dans
+**Constaté**.
+
+**Préparer** — Les templates PC, CE, BC et leurs avenants (Google Slides), PVF, PVFR, RM et leurs
+avenants (Google Docs), préparés selon `docs/templates/GUIDE_MARQUEURS.md` (syntaxe **anglaise**
+des marqueurs, §15.30) et associés à leur type : l'onglet du type ne signale aucun marqueur
+manquant ni mal formé (ligne modèle, variantes, zone, légende des jalons). Une étude de
+**12 phases** dont une **offerte** et une **optionnelle**, des phases à 0, 1 et 2 livrables,
+chaque livrable rattaché à sa phase, **aucun élément à fournir par le client** ; une transaction
+sans entreprise associée (client particulier) et une avec entreprise ; les propriétés « chef de
+projet » et « responsable suivi d'étude » renseignées, et leurs utilisateurs rattachés à un
+membre ETIC Members qui a un téléphone et une civilité. Les contacts HubSpot portent la liste de
+choix « Civilité contact ».
+
+#### 12.1 Proposition commerciale — GEN-10 à GEN-13, GEN-18
+
+**Faire** — Générer la PC de l'étude avec entreprise. Dans la fenêtre d'acompte, activer 30 %,
+enregistrer, puis générer.
+
+**Attendu** —
+- [ ] La fenêtre d'acompte s'ouvre **avant** la génération de la PC (§15.25) ; l'audit porte le
+  choix.
+- [ ] Les cartes des phases tiennent sur deux diapositives (variante retenue selon le nombre) ;
+  une diapositive par phase ; l'échéancier est paginé, avec ses recettes et ses jalons.
+- [ ] La phase optionnelle garde sa place, au style « option », sa recette aussi ; elle reste
+  hors total.
+- [ ] Les modalités de paiement disent « 2 factures » et le pourcentage du solde (70 %) ; sans
+  acompte (à vérifier en le désactivant), « 1 facture » et 100 %. Aucune facture intermédiaire.
+- [ ] La diapositive des éléments à fournir par le Client est **supprimée** (aucun élément) ; le
+  sommaire et le nombre de pages sont exacts.
+- [ ] La référence imprimée est `<étude>/PC` (`3732/PC`, `3985/BC1/PC` sur l'étude d'un BC), la
+  date de validité est la date du jour plus 30 jours, le fichier du Drive s'appelle
+  `3732 - PC - …`.
+
+#### 12.2 Type de client — GEN-14, §15.24
+
+**Faire** — Dans la fenêtre de génération, relever le type de client proposé, puis générer la PC
+d'abord avec **particulier**, ensuite avec **entreprise**, sur l'étude avec entreprise.
+
+**Attendu** —
+- [ ] Le choix est pré-rempli à **particulier** sans entreprise associée, à **entreprise**
+  sinon ; il s'enregistre dans le JSON d'étude.
+- [ ] Particulier : la ligne du tableau réservée aux entreprises (SIRET) **disparaît**, et la
+  génération n'est pas refusée faute de SIRET. Entreprise : la ligne est là, SIRET imprimé.
+- [ ] La ligne retirée ne laisse ni ligne vide ni marqueur `{{…}}` visible.
+
+#### 12.3 Phase offerte — GEN-12, GEN-16, §15.26
+
+**Faire** — Sur la PC (ou la CE), repérer la phase offerte sur sa diapositive et au budget.
+
+**Attendu** —
+- [ ] La diapositive porte « OFFERT » pour estimation, à la place de « N JEH », puis sa durée
+  (« 1 semaine » ou « 2 semaines »).
+- [ ] Au budget, les cases du coût et du nombre de JEH de cette phase sont **vides** (voulu, pas
+  un refus) et son montant porte « OFFERT ». Le total n'en tient pas compte.
+
+#### 12.4 Phrase de recette par phase — GEN-14, §15.28
+
+**Faire** — Sur la même PC, relire les diapositives d'une phase sans livrable, d'une phase à un
+livrable et d'une phase à deux livrables ou plus.
+
+**Attendu** —
+- [ ] Sans livrable : **aucune** phrase de recette, ni blanc à sa place.
+- [ ] Un livrable : phrase au singulier (le livrable "…", nommé par la suite "Livrable L1").
+- [ ] Plusieurs : phrase au pluriel (les livrables "A" et "B", nommés par la suite "Livrable L2"
+  et "Livrable L3" respectivement).
+- [ ] Tous les guillemets écrits par la génération sont **droits** ("…"), aucun « » ; même
+  chose dans les noms de livrables et dans la ligne de tableau d'un Docs.
+
+#### 12.5 Convention d'étude, acompte et solde — GEN-18, GEN-19, GEN-13
+
+**Faire** — Générer la CE. La fenêtre d'acompte doit être **pré-remplie** par le choix de la PC
+(30 %). La passer à 40 %, renommer un livrable dans la fenêtre de correction, enregistrer, puis
+générer. Rouvrir ensuite la fenêtre de la PC.
+
+**Attendu** —
+- [ ] L'acompte et le solde en chiffres et en lettres (40 % du total hors taxe, frais compris),
+  le solde rémunérant les **JEH facturés** (phases ni offertes ni optionnelles).
+- [ ] La fenêtre de la PC est pré-remplie à 40 % : les deux natures lisent le même bloc.
+- [ ] Les contacts ETIC (nom, civilité, poste, e-mail, téléphone, sans photo) ; le livrable
+  renommé ; le JSON porte l'acompte et le nouveau nom ; l'enregistrement est au journal.
+- [ ] Les **deux durées de recette** : 2 semaines pour le livrable final (rattaché à la dernière
+  phase non optionnelle), 1 semaine pour un livrable intermédiaire, au tableau et dans
+  l'échéancier.
+- [ ] Une CE sans acompte (désactivé) porte le solde égal au total, sans le paragraphe d'acompte.
+
+#### 12.6 Livrables, PVF et PVFR — GEN-14, MET-20, §15.29
+
+**Faire** — Générer le PVF, puis le PVFR d'un livrable intermédiaire depuis la section
+« Livrables » de la carte.
+
+**Attendu** —
+- [ ] Le PVF porte un tableau des livrables, une ligne par livrable ; sa référence est
+  `3732/PVF`, le fichier `3732 - PVF - …`.
+- [ ] Le PVFR est **par livrable** : référence `3732/PVFR2` (livrable L2), fichier
+  `3732 - PVFR L2 - …`, sous un BC `3985/BC1/PVFR1`.
+- [ ] Un livrable final n'a pas de PVFR propre : sa pièce de validation est le PVF.
+- [ ] Supprimer un livrable du JSON alors que son PVFR existe : l'incohérence
+  « livrables à rattacher » est signalée, seule la régénération de ce PVFR est refusée.
+
+#### 12.7 Livrable sans phase — GEN-16, §15.23
+
+**Faire** — Dans la fenêtre de correction, détacher un livrable de sa phase (ou le rattacher à une
+phase qui n'existe pas), puis tenter de générer la PC.
+
+**Attendu** —
+- [ ] **Toute** génération est refusée avec l'incohérence de phasage, l'aperçu restant ouvert.
+- [ ] Rattacher le livrable dans la même fenêtre rend la génération possible.
+
+#### 12.8 Récapitulatif de mission et numéro d'intervenant — GEN-07, §15.29
+
+**Faire** — Générer le RM du deuxième intervenant (taux fixé à l'étape 5), puis celui du premier,
+puis régénérer le premier.
+
+**Attendu** —
+- [ ] Le numéro est le **rang du premier RM** de l'intervenant : le premier qui en reçoit un est
+  le n° 1. Le RM du deuxième intervenant devenu premier est `3732/RM1`, l'autre `3732/RM2`.
+- [ ] Régénérer un RM, ou ajouter ou retirer un intervenant, ne change aucun numéro.
+- [ ] Le fichier est rangé sous `Intervenants/<nom>/` et s'appelle `3732 - RM2 - …`.
+- [ ] Les phases de l'intervenant, ses JEH et sa rétribution brute par phase et au total sont
+  composés ; un RM sans taux reste refusé.
+
+#### 12.9 Avenants, nomenclature et noms du Drive — MET-04, §15.29
+
+**Faire** — Passer la CE à `signé`, puis générer un avenant à la convention d'étude. Passer
+l'avenant à `signé` et régénérer un RM.
+
+**Attendu** —
+- [ ] La référence de l'avenant est `3732/CE/AV1`, son fichier `3732 - CE AV1 - Avenant à la
+  convention d'étude` ; le type s'affiche « CE AV » (code compact `CEAV`) dans l'admin et la
+  carte.
+- [ ] Un second avenant est `3732/CE/AV2`. Un avenant de RM est `3732/RM2/AV1`
+  (`3732 - RM2 AV1 - …`) : le contrat n'apparaît pas.
+- [ ] Le RM généré ensuite cite la CE **modifiée par l'avenant** `3732/CE/AV1`.
+- [ ] Un document déjà produit garde son nom et sa référence.
+
+#### 12.10 Bon de commande, rectificatif et rupture — MET-04, GEN-18, §15.27, §15.29
+
+**Faire** — Sur l'étude d'un **BC** (identifiant à cinq chiffres, `39851`) : générer le BC avec
+sa fenêtre d'acompte, le passer à `signé`, générer un **BC rectificatif**, le passer à `signé`,
+puis générer un avenant au BC antérieur, puis le RM d'un intervenant.
+
+**Attendu** —
+- [ ] Le BC porte la référence `3985/BC1` (CC 3985, BC n° 1) et le nom `39851 - BC - …` ; la
+  convention-cadre est `3985/CC` (`etude.reference_cc`), imprimée dans le BC.
+- [ ] L'acompte du BC reprend le choix de la PC ; le BC rectificatif en demande un aussi, et la
+  correction des phases, des livrables et des éléments à fournir (exigences du BC).
+- [ ] Le rectificatif est `3985/BC1/RE1`, fichier `39851 - BC RE1 - Bon de commande
+  rectificatif`.
+- [ ] Après le rectificatif signé, le RM cite `3985/BC1/RE1` **à la place** du BC ; un avenant
+  créé avant ce rectificatif n'est plus cité.
+- [ ] Un avenant au BC **ajouté** après lui est cité en plus : « modifié par l'avenant
+  `3985/BC1/AV1` ».
+- [ ] Le RM sous BC est `3985/BC1/RM1`, et son PVFR `3985/BC1/PVFR1`.
+
+#### 12.11 Rupture unique — MET-04, GEN-06, §15.29
+
+**Faire** — Générer l'avenant de rupture de la CE (ou du BC), le passer à `envoyé`. Tenter d'en
+générer une seconde, puis d'en importer une. Régénérer le brouillon de la première, dans un autre
+essai, avant son envoi.
+
+**Attendu** —
+- [ ] La rupture n'a **pas de numéro** : `3732/CE/RU`, fichier `3732 - CE RU - Avenant de rupture
+  de la convention d'étude` (`3985/BC1/RU` pour un BC).
+- [ ] La seconde, générée ou importée, est refusée (`409`) tant que la première est envoyée ou
+  signée ; la régénération du brouillon reste permise.
+- [ ] Une rupture ne compte ni comme avenant ni comme rectificatif dans la citation du contrat.
+
+#### 12.12 Civilité et syntaxe des marqueurs — §15.21, §15.30
+
+**Faire** — Lire les civilités des documents générés. Retirer la civilité d'un contact HubSpot
+(ou d'un membre ETIC Members), puis générer. Associer ensuite à un type un template resté en
+syntaxe française (`{{#si …}}`, `vaut`).
+
+**Attendu** —
+- [ ] « M. » / « Mme » et « Monsieur » / « Madame » suivent la personne (client, signataire,
+  payeur, intervenants, dirigeants, deux contacts ETIC).
+- [ ] Une civilité vide refuse la génération en disant **où** la renseigner (liste « Civilité
+  contact » de HubSpot, ou fiche ETIC Members).
+- [ ] Le template en ancienne syntaxe est signalé à l'association, avec la forme anglaise à
+  écrire (`{{#if …}}`, `is`, `{{#repeat …}}`) ; la génération est refusée tant qu'il reste.
+
+#### 12.13 Variante, retouche et durée — GEN-09, GEN-17, NFR-10
+
+**Faire** — Passer une phase à 5 JEH dans la fenêtre de correction, générer ; la corriger dans la
+même fenêtre. Retoucher à la main une carte, une ligne de l'échéancier et une cellule de la CE.
+
+**Attendu** —
+- [ ] La correction est enregistrée, l'incohérence annoncée, la génération **refusée** tant que le
+  JSON et la transaction ne concordent pas ; la corriger dans la même fenêtre rend la génération
+  possible.
+- [ ] Chaque élément composé est un objet natif, modifiable dans Slides ou Docs.
+- [ ] Une génération ne dépasse pas 60 s (NFR-10).
+
+**Constaté** —
+
 ## Ce que la recette doit constater, sans que ce soit un verdict
 
-Cinq points que seuls les services réels peuvent dire. Ils n'entrent pas dans l'acceptation,
+Six points que seuls les services réels peuvent dire. Ils n'entrent pas dans l'acceptation,
 mais leur réponse peut changer du code.
 
 | # | Point | Où on le voit |
@@ -251,6 +454,7 @@ mais leur réponse peut changer du code.
 | 3 | **Lecture de la planification** d'un vrai phasage : les colonnes `Start_week` / `Last_week` du récapitulatif deviennent-elles les semaines de chaque phase, sans conversion en dates ni manque déclaré ? | Étapes 2 et 4. Des semaines manquées laissent la phase « Informations manquantes » ; à corriger par un contexte complémentaire, puis dans le prompt si cela se répète |
 | 4 | **Balise coupée par la mise en forme** : `replaceAllText` ne remplace que ce qui est contigu, et la génération refuse plutôt que de livrer un document à trous. Reste à voir si de vrais templates déclenchent ce refus | Étape 6 |
 | 5 | **Propriétés du portail sous les scopes accordés** : définitions et lecture groupée des **entreprises** sous le seul `crm.objects.companies.read`, et comportement d'une propriété **sensible** choisie pour une balise (absente de la liste, ou vide à la lecture) — `INTEGRATIONS.md` §7, point 14 | Préparation 0.7 et étape 6 |
+| 6 | **Composition d'un Google Slides** : identifiants imposés aux copies, hauteur rendue des lignes, style du texte et des colonnes insérés, marges, largeur minimale d'une colonne, ordre des jalons — la liste complète est `INTEGRATIONS.md` §7, point 20 | Étape 12, première PC et première CE composées |
 
 ## Limites connues, à ne pas confondre avec un échec
 

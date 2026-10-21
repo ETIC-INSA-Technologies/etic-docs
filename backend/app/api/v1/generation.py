@@ -5,7 +5,7 @@ La rétribution des intervenants (GEN-08) ne se règle que depuis la carte (`api
 (MET-17) reste sa voie d'écriture.
 
 Routeur mince : chemin, permission, schémas, appel de service. Toute la règle vit dans
-`services/generation.py`. Les actions de la carte, elles, sont dans `api/v1/carte.py` : leur
+`services/generation/`. Les actions de la carte, elles, sont dans `api/v1/carte.py` : leur
 garde est la signature v3 et l'anti-rejeu (NFR-09), pas la session — mais elles appellent, à
 l'identique, les mêmes services et rendent les mêmes formes (ADM-06 : « les mêmes actions que
 la carte »).
@@ -33,43 +33,169 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Gestion
 from app.core.db import SessionDb
-from app.schemas.document import DocumentGestionOut
 from app.schemas.generation import (
+    AcompteGenerationIn,
     ApercuGenerationOut,
+    AvertissementGenerationOut,
+    CorrectionGenerationIn,
+    CorrectionGenerationOut,
+    DocumentGenereOut,
     GenerationConfirmeeIn,
     GenerationIn,
+    TypeClientGenerationIn,
 )
 from app.services import documents, generation
+from app.services.generation import correction
 
 router = APIRouter(prefix="/generation", tags=["generation"])
+
+
+@router.post(
+    "/correction",
+    summary="Enregistre la correction des phases et des livrables, avant la génération (GEN-17)",
+)
+async def corriger_avant_generation(
+    db: SessionDb, principal: Gestion, request: Request, donnees: CorrectionGenerationIn
+) -> CorrectionGenerationOut:
+    """Écrit dans le JSON d'étude les phases ou les livrables corrigés dans la fenêtre de
+    génération, puis rend l'aperçu recalculé (§5.7 : une fenêtre qui écrit le JSON s'enregistre
+    à part, avant la génération).
+
+    Les phases se corrigent à leur place (autant que le JSON en porte) ; les livrables sont
+    remplacés dans leur nouvel ordre, chacun avec l'identifiant servi par l'aperçu — un
+    livrable ajouté n'en a pas, ETIC Docs l'attribue (MET-20). Les champs calculés sont
+    recalculés (MET-06) et l'écriture est journalisée (`json.correction`).
+
+    Les incohérences créées sont enregistrées avec la correction et **annoncées**
+    (`incoherences_creees`) ; un phasage incohérent rend ensuite l'aperçu non générable, avec
+    son motif, et la génération le refuse (MET-10) tant que JSON et transaction ne concordent
+    pas. Une correction qui rétablit la concordance le lève.
+
+    Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404`, `400`,
+    `409` du type comme à la génération ; `422` sur une liste que la nature du type ne corrige
+    pas (`liste_non_corrigee`) ; ceux du document d'origine d'un avenant
+    (`document_parent_id`, le BC d'un BC rectificatif) comme à la génération — type et document
+    d'origine sont contrôlés avant HubSpot ; `502` / `409
+    etude_incoherente` (MET-10 — un phasage incohérent seul n'en est pas : c'est la correction
+    qui le répare) ; `422` sur `phases` si leur nombre a changé (`nombre_de_phases`) ; `409
+    correction_incoherente` (`ecarts = ["repartition_a_saisir"]`) si, à plusieurs
+    intervenants, la répartition en omet un de la transaction relue — seule incohérence
+    refusée avant d'écrire : à relancer l'aperçu, qui sert les intervenants actuels ; des JEH
+    donnés à un contact qui n'est plus intervenant sont enregistrés puis signalés ; `422
+    json_schema_invalid` pour un identifiant de livrable inconnu.
+    """
+    enregistrement = await correction.enregistrer(
+        db,
+        etude_id=donnees.etude_id,
+        type_document_id=donnees.type_document_id,
+        phases=donnees.phases,
+        livrables=donnees.livrables,
+        elements_client=donnees.elements_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(correction.sortie, enregistrement)
 
 
 @router.post("/simulation", summary="Aperçu d'une génération, sans rien créer (GEN-04, GEN-06)")
 async def simuler_generation(
     db: SessionDb, principal: Gestion, request: Request, donnees: GenerationIn
 ) -> ApercuGenerationOut:
-    """Ce que la génération produirait : données manquantes et régénération.
+    """Ce que la génération produirait : demandes de la fenêtre, données manquantes et
+    régénération.
 
     À appeler **avant** de générer : les refus de la génération sont ceux de cette route, à
-    ceci près qu'elle les **rend** au lieu de les lever. Une donnée manquante arrive avec sa
+    ceci près qu'elle les **rend** au lieu de les lever. Les `demandes` disent ce que la
+    fenêtre doit demander, dans l'ordre (§5.7) : un intervenant ou un livrable à désigner —
+    l'aperçu s'arrête alors là, sans rien lire d'autre —, puis la confirmation d'une
+    régénération. Une donnée manquante arrive avec sa
     provenance et la phrase qui dit où la corriger (GEN-04) — un taux de rétribution manquant
     renvoie à la fenêtre « Rétribution » de la carte (GEN-08) ; un document de même type déjà
     présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06).
 
     Aucun fichier n'est créé, aucun document référencé. La **resynchronisation a lieu**
     (MET-10) : l'aperçu annonce ce que la génération ferait maintenant, pas ce qu'elle aurait
-    fait sur un JSON périmé — d'où les mêmes `502` et `409 etude_incoherente` qu'elle.
+    fait sur un JSON périmé — d'où les mêmes `502` et `409 etude_incoherente` qu'elle, sauf
+    pour un phasage incohérent seul : l'aperçu sert alors la correction qui le répare (GEN-17)
+    et le rend dans `incoherences_ouvertes`, génération impossible. `cible` est ce que la
+    génération renvoie, telle quelle.
     """
-    preparation = await generation.apercu(
+    apercu = await generation.apercu(
         db,
         etude_id=donnees.etude_id,
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
         document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
-    return await run_in_threadpool(generation.apercu_out, preparation)
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post("/acompte", summary="Enregistre l'acompte d'une PC, CE ou BC (GEN-18)")
+async def enregistrer_acompte(
+    db: SessionDb, principal: Gestion, request: Request, donnees: AcompteGenerationIn
+) -> ApercuGenerationOut:
+    """Écrit dans le JSON d'étude le choix de la fenêtre d'acompte — actif ou non, et son
+    pourcentage du montant total HT de l'étude, frais compris — et rend **l'aperçu recalculé**
+    de la même cible : l'écran remplace le sien par celui-là.
+
+    S'enregistre avant la génération, qui n'en porte rien : un échec de la génération ne perd
+    pas le choix. Journalisé (`acompte.confirmation`), précédé d'une resynchronisation (MET-10).
+
+    Refus, avant toute écriture : `422` sur `pourcentage` (`pourcentage_hors_plage`, hors de 1
+    à 99 ; `pourcentage_au_centieme`) ;
+    `404`, `400`, `409` du type comme la génération, et `422` sur `type_document_id`
+    (`acompte_non_attendu` : ni PC, ni CE, ni BC), avant HubSpot ; `502` / `409 etude_incoherente`
+    (MET-10). Puis ceux de la simulation.
+    """
+    apercu = await generation.enregistrer_acompte(
+        db,
+        etude_id=donnees.etude_id,
+        type_document_id=donnees.type_document_id,
+        actif=donnees.actif,
+        pourcentage=donnees.pourcentage,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post("/type-client", summary="Enregistre le type de client de l'étude (GEN-14)")
+async def enregistrer_type_client(
+    db: SessionDb, principal: Gestion, request: Request, donnees: TypeClientGenerationIn
+) -> ApercuGenerationOut:
+    """Écrit dans le JSON d'étude le type de client choisi dans la fenêtre — particulier ou
+    entreprise — et rend **l'aperçu recalculé** de la même cible : l'écran remplace le sien
+    par celui-là, blocs conditionnels et données manquantes compris.
+
+    S'enregistre avant la génération, qui n'en porte rien. Journalisé
+    (`type_client.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+    écriture : `422` sur `type_client` ; `404`, `400`, `409` du type comme la génération,
+    `409 template_mal_forme`, et `422` sur `type_document_id` (`type_client_non_attendu` : le
+    template du type n'interroge pas le type de client, l'aperçu ne le demande pas), avant
+    HubSpot ; `502` / `409 etude_incoherente` (MET-10). Puis ceux de la simulation.
+    """
+    apercu = await generation.enregistrer_type_client(
+        db,
+        etude_id=donnees.etude_id,
+        type_document_id=donnees.type_document_id,
+        type_client=donnees.type_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
 
 
 @router.post(
@@ -79,7 +205,7 @@ async def simuler_generation(
 )
 async def generer_document(
     db: SessionDb, principal: Gestion, request: Request, donnees: GenerationConfirmeeIn
-) -> DocumentGestionOut:
+) -> DocumentGenereOut:
     """Copie le template dans le dossier de l'étude — ou de l'intervenant (INT-03) —, remplace
     ses balises et référence le document (GEN-03, MET-16).
 
@@ -87,16 +213,19 @@ async def generer_document(
     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
     type archivé ; `409` (`details.raison` : `type_non_generable` pour une facture,
     `template_absent`, `template_introuvable`,
-    `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
+    `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ; `422` sur
+    `livrable_id` (MET-20 : `livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`,
+    `livrable_disparu` — la régénération d'un document dont le livrable a quitté le JSON) ;
     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
     document envoyé ou signé (GEN-06).
 
     Un **avenant** (§5.3, §15.14) se génère avec `document_parent_id`, le document signé qu'il
     complète — l'un des `types_avenant_possibles` de ce document pour type. Son fichier porte
-    son rang (`3732 - AV2 - Avenant`) ; un ARM reprend l'intervenant de son RM. Refus propres :
-    `422` sur `document_parent_id`, `404` si le document n'est pas de l'étude, `409
-    document_parent_non_signe`. Un avenant n'attend jamais de confirmation : seul son
+    son rang (`3732 - CE AV2 - …`), sauf une rupture (`3732 - CE RU - …`) ; un RMAV reprend
+    l'intervenant de son RM. Refus propres : `422` sur `document_parent_id`, `404` si le
+    document n'est pas de l'étude, `409 document_parent_non_signe`, `409 rupture_deja_engagee`
+    (une seule rupture par document, §15.29). Un avenant n'attend jamais de confirmation : seul son
     brouillon généré se remplace, sinon c'est l'avenant suivant.
 
     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
@@ -106,15 +235,25 @@ async def generer_document(
     coupée par la mise en forme, nommée dans `details.balises`) et `409 brouillon_modifie` (le
     brouillon à remplacer a changé entre-temps) — et des pannes : chacun met la copie à la
     corbeille du Drive et annule l'écriture (NFR-06).
+
+    `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
+    diapositive dont le texte déborde de son cadre (GEN-12) ; vide le plus souvent.
     """
-    document = await generation.generer(
+    generee = await generation.generer(
         db,
         etude_id=donnees.etude_id,
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
         confirmation=donnees.confirmation,
         document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
-    return await run_in_threadpool(documents.document_gestion_out, document)
+    sortie = await run_in_threadpool(documents.document_gestion_out, generee.document)
+    return DocumentGenereOut(
+        **sortie.model_dump(),
+        avertissements=[
+            AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
+        ],
+    )

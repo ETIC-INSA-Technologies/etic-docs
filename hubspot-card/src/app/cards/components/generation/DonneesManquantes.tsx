@@ -33,8 +33,8 @@ export function DonneesManquantes({
       variant="warning"
     >
       <Flex direction="column" gap="extra-small">
-        {manquantes.map((manquante) => (
-          <Flex key={manquante.cle} direction="column" gap="flush">
+        {manquantes.map((manquante, rang) => (
+          <Flex key={`${rang}-${manquante.cle}`} direction="column" gap="flush">
             <Text format={{ fontWeight: 'demibold' }}>{manquante.libelle}</Text>
             <Text>{manquante.message}</Text>
             <Text variant="microcopy">{manquante.origine_libelle}</Text>

@@ -64,10 +64,20 @@ const APERCU = {
         semaine_debut: 1,
         semaine_fin: 2,
         intervenants: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
+        offerte: false,
+        optionnelle: false,
       },
     ],
     livrables: [
-      { nom: "Maquettes Figma", fonctionnalites: null, utilisation: null, ressources: null, format: "Figma" },
+      {
+        nom: "Maquettes Figma",
+        fonctionnalites: null,
+        utilisation: null,
+        ressources: null,
+        format: "Figma",
+        phase: 1,
+        id: "0a1b2c3d",
+      },
     ],
     elements_client: [
       { nom: "Chartes graphiques", fonctionnalites: null, utilisation: null, ressources: null, format: null },
@@ -75,6 +85,7 @@ const APERCU = {
     totaux: {
       prix_total: 1800,
       nb_jeh_total: 4,
+      nb_jeh_factures: 4,
       jeh_par_intervenant: [{ hubspot_contact_id: "101", nb_jeh: 4 }],
     },
   },
@@ -152,6 +163,7 @@ function simulerPhasage(etats: EtatPhasage[], echec?: { url: string; reponse: Re
     ["/api/v1/phasage/42/reverifier", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/completer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/repartir", (url, init) => action(url, init)],
+    ["/api/v1/phasage/42/corriger", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/appliquer", (url, init) => action(url, init)],
     ["/api/v1/phasage/42/abandonner", (url, init) => action(url, init)],
     [
@@ -633,7 +645,7 @@ describe("phasage d'une étude", () => {
     expect(await screen.findByText(message)).toBeTruthy();
   });
 
-  it("laisse modifier la répartition d'une analyse prête", async () => {
+  it("corrige l'aperçu d'une analyse prête, répartition des JEH comprise (PHA-06, GEN-17)", async () => {
     const { actions } = simulerPhasage([
       etat({
         analyse: analyse({
@@ -650,14 +662,122 @@ describe("phasage d'une étude", () => {
     rendre();
 
     await screen.findByText("Cadrage et maquettes");
-    expect(screen.queryByRole("button", { name: "Enregistrer la répartition" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Modifier la répartition des JEH" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
 
-    const envoi = screen.getByRole("button", { name: "Enregistrer la répartition" });
+    fireEvent.change(screen.getAllByLabelText("Titre")[0]!, { target: { value: "Cadrage" } });
+    const camille = await screen.findByLabelText("Camille Martin (HubSpot)");
+    fireEvent.change(camille, { target: { value: "3" } });
+    // 3 JEH répartis sur 4 : l'analyse refuse une phase qui ne tombe pas juste (PHA-05).
+    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    expect(screen.getByText("Reste 1 JEH à répartir.")).toBeTruthy();
+    expect(envoi.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Contact HubSpot 102"), { target: { value: "1" } });
+
+    fireEvent.change(screen.getAllByLabelText("Nom")[0]!, { target: { value: "Maquettes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un livrable" }));
+    fireEvent.change(screen.getAllByLabelText("Nom")[1]!, { target: { value: "Guide" } });
+    // GEN-16 : un élément client ajouté, rattaché à la phase 1 par sa case.
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un élément" }));
+    const noms = screen.getAllByLabelText("Nom");
+    fireEvent.change(noms[noms.length - 1]!, { target: { value: "Accès" } });
+    // Celui de l'aperçu n'a pas de phase non plus : les deux le disent.
+    expect(screen.getAllByText("Rattachez-le à au moins une phase.")).toHaveLength(2);
+    const cases = screen.getAllByRole("checkbox", { name: "1. Cadrage" });
+    fireEvent.click(cases[cases.length - 1]!);
+    expect(screen.getAllByText("Rattachez-le à au moins une phase.")).toHaveLength(1);
+
     expect(envoi.hasAttribute("disabled")).toBe(false);
     fireEvent.click(envoi);
     await waitFor(() => expect(actions).toHaveLength(1));
-    expect(actions[0]?.url).toContain("/phasage/42/repartir");
+    expect(actions[0]?.url).toContain("/phasage/42/corriger");
+    const corps = actions[0]?.corps as {
+      phases: { titre: string; intervenants: unknown[] }[];
+      livrables: { id: string | null; nom: string; phase: number | null }[];
+      elements_client: { nom: string; phases: number[] }[];
+    };
+    expect(corps.phases[0]?.titre).toBe("Cadrage");
+    expect(corps.phases[0]?.intervenants).toEqual([
+      { hubspot_contact_id: "101", nb_jeh: 3 },
+      { hubspot_contact_id: "102", nb_jeh: 1 },
+    ]);
+    // L'identifiant du livrable repart tel quel, jamais affiché ; l'ajouté n'en a pas.
+    expect(corps.livrables).toMatchObject([
+      { id: "0a1b2c3d", nom: "Maquettes", phase: 1 },
+      { id: null, nom: "Guide", phase: null },
+    ]);
+    expect(screen.queryByText("0a1b2c3d")).toBeNull();
+    expect(corps.elements_client[corps.elements_client.length - 1]).toEqual(
+      expect.objectContaining({ nom: "Accès", phases: [1] }),
+    );
+  });
+
+  it("envoie l'intervenant à 0 JEH : la correction cite chaque intervenant", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({
+          etat: "prete",
+          etat_libelle: "Prête à appliquer",
+          apercu: APERCU,
+          repartition: { ...REPARTITION, phases: [REPARTITION.phases[0]] },
+        }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
+    // Tout à Camille : l'autre intervenant reste cité, à 0 JEH (décision du 2026-10-21).
+    fireEvent.change(await screen.findByLabelText("Camille Martin (HubSpot)"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByLabelText("Contact HubSpot 102"), { target: { value: "0" } });
+    const noms = screen.getAllByLabelText("Nom");
+    fireEvent.change(noms[0]!, { target: { value: "Maquettes" } });
+    const cases = screen.getAllByRole("checkbox", { name: /^1\. / });
+    fireEvent.click(cases[cases.length - 1]!);
+
+    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as { phases: { intervenants: unknown[] }[] };
+    expect(corps.phases[0]?.intervenants).toEqual([
+      { hubspot_contact_id: "101", nb_jeh: 4 },
+      { hubspot_contact_id: "102", nb_jeh: 0 },
+    ]);
+  });
+
+  it("ne confirme pas sous une correction ouverte : elle serait perdue", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({ etat: "prete", etat_libelle: "Prête à appliquer", apercu: APERCU }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    const confirmer = () =>
+      screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" });
+    expect(confirmer().hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
+    expect(confirmer().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(confirmer().hasAttribute("disabled")).toBe(false);
   });
 
   it("abandonne une analyse ouverte après confirmation", async () => {

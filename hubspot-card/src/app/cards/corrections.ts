@@ -1,0 +1,361 @@
+/**
+ * Éditeur des phases, des livrables et des éléments client — GEN-17, GEN-16, PHA-06, MET-20 : la
+ * saisie, sans React.
+ *
+ * Un même éditeur (`components/corrections/EditeurCorrections.tsx`) sert la fenêtre de génération,
+ * qui corrige le JSON d'étude, et l'aperçu d'une analyse de phasage prête, qui corrige son résultat
+ * avant confirmation. Les règles sont celles du serveur :
+ *
+ * - une phase se corrige **à sa place** (ni ajout ni retrait) ; elle est facturée, offerte ou en
+ *   option — jamais offerte et optionnelle à la fois (GEN-16) ;
+ * - la répartition de ses JEH fait partie de la phase (PHA-05) : à plusieurs, chacun a son
+ *   `StepperInput`, et seule cette saisie part ; un intervenant seul réalise tous les JEH, que le
+ *   serveur lui donne. Une somme qui ne tombe pas juste est annoncée à la génération, refusée sur
+ *   une analyse ;
+ * - un livrable garde l'identifiant que le serveur a servi, **jamais affiché** ; un livrable ajouté
+ *   n'en a pas, le serveur l'attribue (MET-20) ;
+ * - un élément à fournir par le client est rattaché aux phases où il est nécessaire, au moins une
+ *   (GEN-16). Sans phase, il s'enregistre, et la génération est refusée tant qu'il n'est pas
+ *   rattaché — comme un livrable sans phase.
+ */
+
+import type {
+  CorrectionsEnvoyees,
+  ElementClientCorrige,
+  LivrableCorrige,
+  PhaseCorrigee,
+} from './api/client.ts';
+import type { JehIntervenant } from './api/types.ts';
+
+export type StatutPhase = 'facturee' | 'offerte' | 'optionnelle';
+
+export const OPTIONS_STATUT_PHASE: { label: string; value: StatutPhase }[] = [
+  { label: 'Facturée', value: 'facturee' },
+  { label: 'Offerte', value: 'offerte' },
+  { label: 'En option', value: 'optionnelle' },
+];
+
+/** Une phase servie : celle d'une demande de génération, ou celle de l'aperçu d'une analyse. */
+export interface PhaseServie {
+  numero: number;
+  titre: string;
+  description: string | null;
+  offerte: boolean;
+  optionnelle: boolean;
+  nb_jeh: number;
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  intervenants: JehIntervenant[];
+}
+
+/** Un livrable servi ; l'aperçu d'une analyse n'en sert pas l'identifiant. */
+export interface LivrableServi {
+  id?: string | null;
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phase: number | null;
+}
+
+export interface PhaseSaisie {
+  numero: number;
+  titre: string;
+  description: string;
+  statut: StatutPhase;
+  /** `null` : champ vidé, à remplir avant l'envoi. */
+  nbJeh: number | null;
+  semaineDebut: number | null;
+  semaineFin: number | null;
+  /** JEH par intervenant, quand plusieurs se partagent la phase. */
+  repartition: Record<string, number>;
+}
+
+export interface LivrableSaisi {
+  /** Clé d'affichage stable : un livrable ajouté n'a pas d'identifiant. */
+  cle: string;
+  id: string | null;
+  nom: string;
+  format: string;
+  fonctionnalites: string;
+  utilisation: string;
+  ressources: string;
+  phase: number | null;
+}
+
+/** Un élément à fournir par le client servi (GEN-16). */
+export interface ElementClientServi {
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phases: number[];
+}
+
+export interface ElementClientSaisi {
+  /** Clé d'affichage stable : un élément n'a pas d'identifiant. */
+  cle: string;
+  nom: string;
+  format: string;
+  fonctionnalites: string;
+  utilisation: string;
+  ressources: string;
+  /** Numéros des phases où l'élément est nécessaire, dans l'ordre des phases. */
+  phases: number[];
+}
+
+function statutDe(phase: PhaseServie): StatutPhase {
+  if (phase.offerte) {
+    return 'offerte';
+  }
+  return phase.optionnelle ? 'optionnelle' : 'facturee';
+}
+
+/** Un nombre saisi ramené à un entier positif ou nul ; `null` pour un champ vidé ou illisible.
+ *  Seule lecture d'un champ de JEH, ici comme dans la saisie de la répartition. */
+export function entierOuNul(valeur: number | null | undefined): number | null {
+  return typeof valeur === 'number' && Number.isFinite(valeur)
+    ? Math.max(0, Math.round(valeur))
+    : null;
+}
+
+export function phasesInitiales(
+  phases: readonly PhaseServie[],
+  intervenants: readonly string[],
+): PhaseSaisie[] {
+  return phases.map((phase) => {
+    const repartition: Record<string, number> = {};
+    for (const contact of intervenants) {
+      repartition[contact] =
+        phase.intervenants.find(
+          (entree) => entree.hubspot_contact_id === contact,
+        )?.nb_jeh ?? 0;
+    }
+    return {
+      numero: phase.numero,
+      titre: phase.titre,
+      description: phase.description ?? '',
+      statut: statutDe(phase),
+      nbJeh: phase.nb_jeh,
+      semaineDebut: phase.semaine_debut,
+      semaineFin: phase.semaine_fin,
+      repartition,
+    };
+  });
+}
+
+export function livrablesInitiaux(
+  livrables: readonly LivrableServi[],
+): LivrableSaisi[] {
+  return livrables.map((livrable, rang) => ({
+    cle: livrable.id ?? `servi-${rang}`,
+    id: livrable.id ?? null,
+    nom: livrable.nom,
+    format: livrable.format ?? '',
+    fonctionnalites: livrable.fonctionnalites ?? '',
+    utilisation: livrable.utilisation ?? '',
+    ressources: livrable.ressources ?? '',
+    phase: livrable.phase,
+  }));
+}
+
+let compteurNouveaux = 0;
+
+/** Un livrable ajouté : sans identifiant, le serveur l'attribue (MET-20). */
+export function nouveauLivrable(): LivrableSaisi {
+  compteurNouveaux += 1;
+  return {
+    cle: `nouveau-${compteurNouveaux}`,
+    id: null,
+    nom: '',
+    format: '',
+    fonctionnalites: '',
+    utilisation: '',
+    ressources: '',
+    phase: null,
+  };
+}
+
+export function elementsClientInitiaux(
+  elements: readonly ElementClientServi[],
+): ElementClientSaisi[] {
+  return elements.map((element, rang) => ({
+    cle: `servi-${rang}`,
+    nom: element.nom,
+    format: element.format ?? '',
+    fonctionnalites: element.fonctionnalites ?? '',
+    utilisation: element.utilisation ?? '',
+    ressources: element.ressources ?? '',
+    phases: [...element.phases],
+  }));
+}
+
+export function nouvelElementClient(): ElementClientSaisi {
+  compteurNouveaux += 1;
+  return {
+    cle: `nouveau-${compteurNouveaux}`,
+    nom: '',
+    format: '',
+    fonctionnalites: '',
+    utilisation: '',
+    ressources: '',
+    phases: [],
+  };
+}
+
+/** Les phases cochées (valeurs de cases, en texte), dans l'ordre des phases `ordre`. */
+export function phasesCochees(
+  valeurs: readonly string[],
+  ordre: readonly number[],
+): number[] {
+  const cochees = new Set(valeurs.map(Number));
+  return ordre.filter((numero) => cochees.has(numero));
+}
+
+/** La liste, l'élément de rang `rang` déplacé d'un cran (`-1` : vers le haut). */
+export function deplacer<T>(
+  liste: readonly T[],
+  rang: number,
+  sens: -1 | 1,
+): T[] {
+  const cible = rang + sens;
+  const copie = [...liste];
+  if (cible < 0 || cible >= liste.length) {
+    return copie;
+  }
+  [copie[rang], copie[cible]] = [copie[cible], copie[rang]];
+  return copie;
+}
+
+/** Ce qu'il reste à répartir des JEH d'une phase, dit en une ligne ; `null` quand le compte est
+ *  juste. */
+export function resteDePhase(attendu: number, reparti: number): string | null {
+  if (reparti < attendu) {
+    return `Reste ${attendu - reparti} JEH à répartir.`;
+  }
+  if (reparti > attendu) {
+    return `${reparti - attendu} JEH de trop.`;
+  }
+  return null;
+}
+
+/** Ce qu'il reste à répartir sur une phase de l'éditeur ; `null` quand elle tombe juste ou
+ *  qu'il n'y a rien à départager (moins de deux intervenants). */
+export function resteARepartir(
+  phase: PhaseSaisie,
+  intervenants: readonly string[],
+): string | null {
+  if (intervenants.length < 2 || phase.nbJeh === null) {
+    return null;
+  }
+  const reparti = intervenants.reduce(
+    (total, contact) => total + (phase.repartition[contact] ?? 0),
+    0,
+  );
+  return resteDePhase(phase.nbJeh, reparti);
+}
+
+/** Ce qui empêche d'envoyer une phase : les règles du schéma, dites avant le serveur. */
+export function erreursPhase(phase: PhaseSaisie): string[] {
+  const erreurs: string[] = [];
+  if (phase.titre.trim() === '') {
+    erreurs.push('Le titre est obligatoire.');
+  }
+  if (phase.nbJeh === null) {
+    erreurs.push('Le nombre de JEH est un entier.');
+  }
+  const debut = phase.semaineDebut;
+  const fin = phase.semaineFin;
+  if ((debut === null) !== (fin === null)) {
+    erreurs.push('Donnez la semaine de début et la semaine de fin, ou aucune.');
+  } else if (debut !== null && fin !== null && (debut < 1 || fin < debut)) {
+    erreurs.push(
+      'La semaine de fin suit la semaine de début, à partir de la semaine 1.',
+    );
+  }
+  return erreurs;
+}
+
+export function erreursLivrable(
+  livrable: LivrableSaisi | ElementClientSaisi,
+): string[] {
+  return livrable.nom.trim() === '' ? ['Le nom est obligatoire.'] : [];
+}
+
+function texteOuNul(valeur: string): string | null {
+  const nettoye = valeur.trim();
+  return nettoye === '' ? null : nettoye;
+}
+
+/** La phase telle que le serveur l'attend : la répartition saisie, chaque intervenant cité, 0 JEH
+ *  compris — le serveur refuse une répartition qui en omet un —, quand plusieurs se partagent la
+ *  phase ; vide sinon — le serveur donne alors tous les JEH à l'intervenant seul (PHA-05). */
+export function phaseCorrigee(
+  phase: PhaseSaisie,
+  intervenants: readonly string[],
+): PhaseCorrigee {
+  const repartition: JehIntervenant[] =
+    intervenants.length < 2
+      ? []
+      : intervenants.map((contact) => ({
+          hubspot_contact_id: contact,
+          nb_jeh: phase.repartition[contact] ?? 0,
+        }));
+  return {
+    titre: phase.titre.trim(),
+    description: texteOuNul(phase.description),
+    offerte: phase.statut === 'offerte',
+    optionnelle: phase.statut === 'optionnelle',
+    nb_jeh: phase.nbJeh ?? 0,
+    semaine_debut: phase.semaineDebut,
+    semaine_fin: phase.semaineFin,
+    intervenants: repartition,
+  };
+}
+
+export function livrableCorrige(livrable: LivrableSaisi): LivrableCorrige {
+  return {
+    id: livrable.id,
+    nom: livrable.nom.trim(),
+    format: texteOuNul(livrable.format),
+    fonctionnalites: texteOuNul(livrable.fonctionnalites),
+    utilisation: texteOuNul(livrable.utilisation),
+    ressources: texteOuNul(livrable.ressources),
+    phase: livrable.phase,
+  };
+}
+
+export function elementClientCorrige(
+  element: ElementClientSaisi,
+): ElementClientCorrige {
+  return {
+    nom: element.nom.trim(),
+    format: texteOuNul(element.format),
+    fonctionnalites: texteOuNul(element.fonctionnalites),
+    utilisation: texteOuNul(element.utilisation),
+    ressources: texteOuNul(element.ressources),
+    phases: [...element.phases],
+  };
+}
+
+/** Le corps renvoyé : seules les listes que l'éditeur corrige (`null` : liste non éditée). */
+export function corrections(
+  phases: readonly PhaseSaisie[] | null,
+  livrables: readonly LivrableSaisi[] | null,
+  intervenants: readonly string[],
+  elementsClient: readonly ElementClientSaisi[] | null = null,
+): CorrectionsEnvoyees {
+  const corps: CorrectionsEnvoyees = {};
+  if (phases !== null) {
+    corps.phases = phases.map((phase) => phaseCorrigee(phase, intervenants));
+  }
+  if (livrables !== null) {
+    corps.livrables = livrables.map(livrableCorrige);
+  }
+  if (elementsClient !== null) {
+    corps.elements_client = elementsClient.map(elementClientCorrige);
+  }
+  return corps;
+}

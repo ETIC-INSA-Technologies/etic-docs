@@ -21,7 +21,9 @@ import {
   chargerContexte,
   genererDocument,
   normaliserErreur,
+  refusARevoir,
   refusPourIncoherence,
+  refusRepartitionASaisir,
 } from './client.ts';
 import {
   CODE_ACCOUNT_LINK_REQUIRED,
@@ -30,6 +32,8 @@ import {
   CODE_INTERNAL_ERROR,
   CODE_REPONSE_ILLISIBLE,
   CODE_STUDY_NUMBER_MISMATCH,
+  ECART_REPARTITION_A_SAISIR,
+  RAISON_CORRECTION_INCOHERENTE,
   RAISON_ETUDE_INCOHERENTE,
 } from './types.ts';
 
@@ -72,7 +76,16 @@ describe('appel de l’API (AUTH-03)', () => {
   it('accorde aux générations le timeout long de NFR-10', async () => {
     fetchSimule.mockResolvedValue(reponseJson(contexteCarte()));
 
-    await genererDocument('42', 7, null, null, false);
+    await genererDocument(
+      '42',
+      {
+        type_document_id: 7,
+        hubspot_contact_id: null,
+        livrable_id: null,
+        document_parent_id: null,
+      },
+      false,
+    );
 
     expect(fetchSimule).toHaveBeenCalledWith(`${BASE_API_CARTE}/generation`, {
       method: 'POST',
@@ -81,6 +94,7 @@ describe('appel de l’API (AUTH-03)', () => {
         hubspot_deal_id: '42',
         type_document_id: 7,
         hubspot_contact_id: null,
+        livrable_id: null,
         document_parent_id: null,
         confirmation: false,
       },
@@ -188,5 +202,39 @@ describe('refusPourIncoherence (MET-10, MET-15)', () => {
         erreurApi(CODE_CONFLICT, { details: { raison: 'analyse_en_cours' } }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('refusRepartitionASaisir (GEN-17)', () => {
+  const omission = {
+    raison: RAISON_CORRECTION_INCOHERENTE,
+    ecarts: [ECART_REPARTITION_A_SAISIR],
+  };
+
+  it('vrai pour une correction qui omet un intervenant ajouté dans HubSpot', () => {
+    expect(
+      refusRepartitionASaisir(
+        erreurApi(CODE_CONFLICT, { statut: 409, details: omission }),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['une étude incohérente', { raison: RAISON_ETUDE_INCOHERENTE }],
+    [
+      'un autre écart',
+      { raison: RAISON_CORRECTION_INCOHERENTE, ecarts: ['x'] },
+    ],
+    ['un refus sans écart', { raison: RAISON_CORRECTION_INCOHERENTE }],
+  ])('faux pour %s', (_cas, details) => {
+    expect(refusRepartitionASaisir(erreurApi(CODE_CONFLICT, { details }))).toBe(
+      false,
+    );
+  });
+
+  it('ne rend pas l’aperçu périmé pour la génération', () => {
+    expect(refusARevoir(erreurApi(CODE_CONFLICT, { details: omission }))).toBe(
+      false,
+    );
   });
 });

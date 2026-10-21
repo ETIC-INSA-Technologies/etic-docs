@@ -28,6 +28,14 @@ from app.models import Balise, TypeDocument, TypeDocumentBalise, TypeDocumentTem
 from app.schemas.type_document import FamilleDocument, RoleMetier
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
+from tests.faux_docs_slides_structure import (
+    diapositive,
+    document,
+    forme,
+    paragraphe,
+    presentation,
+    tableau_docs,
+)
 from tests.faux_drive import MIME_DOCUMENT, MIME_PRESENTATION, erreur_http
 from tests.test_messages_utilisateur import MOTIF_INTERDIT
 
@@ -810,9 +818,87 @@ def test_adm03_les_balises_du_template_sont_confrontees_au_referentiel(
             {"cle": "signature", "balise_id": signature.id},
             {"cle": "inconnue", "balise_id": None},
         ],
+        "constats": [],
     }
     assert drive_simule.parametres("copy") == []
     assert list(evenements_audit(db)) == []
+
+
+def test_gen09_le_controle_du_template_nomme_ses_marqueurs_mal_formes(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    """Ni balise de bloc ni balise d'élément d'une ligne modèle ne sont proposées à l'ajout : ce
+    ne sont pas des balises du référentiel. Une condition hors catalogue est nommée, sans
+    empêcher la lecture du reste — l'association reste libre."""
+    type_document = make_type_document(code="CX")
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle PVF",
+        racine=RACINE_DRIVE,
+        structure=document(
+            paragraphe("PVF {{numero}}"),
+            paragraphe("{{#if livrables plein}}"),
+            tableau_docs([["Livrable"], ["{{livrable.nom}}"]], entete=1),
+            paragraphe("{{/if}}"),
+            paragraphe("{{#if type_client is Entreprise}}"),
+            paragraphe("{{/if}}"),
+        ),
+    )
+    db.commit()
+
+    reponse = client.get(f"{RACINE}/{type_document.id}/balises-template", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [cle["cle"] for cle in corps["cles"]] == ["numero", "type_client"]
+    assert [constat["code"] for constat in corps["constats"]] == ["condition_inconnue"]
+    assert not MOTIF_INTERDIT.search(corps["constats"][0]["message"])
+
+
+def test_gen09_dans_un_rm_les_balises_de_l_intervenant_d_un_tableau_restent_proposees(
+    client, entetes_manage, type_reference, drive_simule, docs_slides_simule
+):
+    """Un RM désigne son intervenant : `{{intervenant.nom}}` dans un tableau est la balise du
+    référentiel qui le nomme, proposée à l'ajout, et la ligne n'est pas une ligne modèle de
+    l'équipe. Une ligne des phases du même tableau reste, elle, une ligne modèle."""
+    type_document = type_reference(
+        "RM",
+        template_drive_file_id=drive_simule.deposer_template(
+            "Modèle RM",
+            racine=RACINE_DRIVE,
+            structure=document(
+                tableau_docs([["Intervenant"], ["{{intervenant.nom}}"]], entete=1),
+                tableau_docs([["Phase"], ["{{phase.titre}} ({{intervenant.prenom}})"]], entete=1),
+                paragraphe("Fin"),
+            ),
+        ),
+    )
+
+    reponse = client.get(f"{RACINE}/{type_document.id}/balises-template", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert [cle["cle"] for cle in corps["cles"]] == ["intervenant.nom", "intervenant.prenom"]
+    assert corps["constats"] == []
+
+
+def test_gen09_le_controle_d_un_slides_lit_les_directives_de_ses_notes(
+    client, entetes_manage, make_type_document, drive_simule, docs_slides_simule, db: Session
+):
+    type_document = make_type_document(code="CX")
+    type_document.template_drive_file_id = drive_simule.deposer_template(
+        "Modèle PC",
+        racine=RACINE_DRIVE,
+        mime_type=MIME_PRESENTATION,
+        structure=presentation(
+            diapositive("phase", forme("titre", "{{numero}}"), notes="{{#repeat bidules}}")
+        ),
+    )
+    db.commit()
+
+    reponse = client.get(f"{RACINE}/{type_document.id}/balises-template", headers=entetes_manage)
+
+    assert reponse.status_code == 200, reponse.text
+    assert [constat["code"] for constat in reponse.json()["constats"]] == ["liste_inconnue"]
 
 
 @pytest.mark.parametrize(
@@ -1232,7 +1318,7 @@ def test_met05_libelle_et_destinataire_d_un_type_de_reference_se_reglent(
     assert reponse.json()["role_destinataire"] == "signataire"
 
 
-@pytest.mark.parametrize("code", ["PC", " rm ", "AVCE"])
+@pytest.mark.parametrize("code", ["PC", " rm ", "CEAV"])
 def test_met04_le_code_d_une_nature_est_refuse_a_un_type_libre(
     client, entetes_manage, db: Session, code: str
 ):
@@ -1247,6 +1333,33 @@ def test_met04_le_code_d_une_nature_est_refuse_a_un_type_libre(
     assert db.query(TypeDocument).count() == 0
 
 
+@pytest.mark.parametrize("code", ["X", "TROPLONG", "C-R", "C R", "CRÉ", "C_R"])
+def test_adm03_le_code_d_un_type_libre_a_2_a_6_lettres_ou_chiffres(
+    client, entetes_manage, db: Session, code: str
+):
+    """§15.29 : le code entre tel quel dans les références (`3732/CR`) et les noms de fichier —
+    2 à 6 lettres ou chiffres, sans espace ni tiret ; refusé avec un message rédigé."""
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=code))
+
+    assert reponse.status_code == 422, reponse.text
+    (detail,) = erreur(reponse)["details"]["errors"]
+    assert (detail["loc"][-1], detail["type"]) == ("code", "code_invalide")
+    assert detail["msg"].startswith("Le code compte de 2 à 6 caractères")
+    assert db.query(TypeDocument).count() == 0
+
+
+@pytest.mark.parametrize(
+    ("code", "enregistre"), [("cr", "CR"), (" X12 ", "X12"), ("ABC123", "ABC123")]
+)
+def test_adm03_un_code_libre_valide_est_mis_en_majuscules(
+    client, entetes_manage, code: str, enregistre: str
+):
+    reponse = client.post(RACINE, headers=entetes_manage, json=_creation(code=code))
+
+    assert reponse.status_code == 201, reponse.text
+    assert (reponse.json()["code"], reponse.json()["code_affiche"]) == (enregistre, enregistre)
+
+
 def test_met04_le_referentiel_sert_nature_et_cible(client, entetes_manage, types_reference):
     """Un type de référence porte sa nature ; la cible vient d'elle, ou de la famille d'un type
     libre : un RM désigne un intervenant, un PVFR un livrable, une facture rien."""
@@ -1259,7 +1372,7 @@ def test_met04_le_referentiel_sert_nature_et_cible(client, entetes_manage, types
 
     corps = {ligne["code"]: ligne for ligne in client.get(RACINE, headers=entetes_manage).json()}
 
-    assert len(corps) == 17
+    assert len(corps) == 18
     assert (corps["RM"]["nature"], corps["RM"]["reference"], corps["RM"]["cible"]) == (
         "RM",
         True,

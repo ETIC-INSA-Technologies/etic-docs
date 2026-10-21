@@ -1,6 +1,11 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
-import { changerStatutDocument, importerDocument, listerDocuments } from "../api/documents";
+import {
+  changerStatutDocument,
+  importerDocument,
+  listerDocuments,
+  rattacherLivrable,
+} from "../api/documents";
 import { invaliderCles } from "../lib/queryClient";
 import type { Document, Paginated, ParamsDocuments, StatutDocument } from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
@@ -56,6 +61,23 @@ export function useChangerStatutDocument() {
   return useMutation<Document, ApiError, { id: number; statut: StatutDocument }>({
     mutationFn: ({ id, statut }) => changerStatutDocument(id, statut),
     onSuccess: () => invaliderDocuments(queryClient),
+  });
+}
+
+/** MET-20 — rattachement d'un document de livrable à un autre livrable. Succès : les documents
+ *  sont relus, et l'étude avec ses incohérences — le signalement d'un orphelin se lève. */
+export function useRattacherLivrable() {
+  const queryClient = useQueryClient();
+  return useMutation<Document, ApiError, { id: number; livrableId: string }>({
+    mutationFn: ({ id, livrableId }) => rattacherLivrable(id, livrableId),
+    onSuccess: (document) => {
+      invaliderDocuments(queryClient);
+      // Aucune resynchronisation : le JSON et les intervenants ne bougent pas.
+      invaliderApresSynchro(queryClient, String(document.etude_id), {
+        jsonAJour: true,
+        intervenants: false,
+      });
+    },
   });
 }
 

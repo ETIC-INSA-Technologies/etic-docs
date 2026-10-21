@@ -5,7 +5,7 @@
  * Le taux d'un intervenant est la part du prix du JEH facturé au client qui lui revient. La
  * fenêtre le relit à chaque ouverture (la liste des intervenants a pu changer dans HubSpot),
  * pré-remplit chaque contrôle avec le taux enregistré, et n'envoie que les taux **modifiés** : un
- * intervenant laissé tel quel garde le sien. Un document qui imprime le taux (RM, ARM) ne le règle
+ * intervenant laissé tel quel garde le sien. Un document qui imprime le taux (RM, RMAV) ne le règle
  * pas : sa génération est refusée tant qu'il n'est pas fixé ici (GEN-04).
  */
 

@@ -1,5 +1,6 @@
 import type { ElementEtude, EtudeJsonPayload } from "../types/api";
 import { formaterDate, formaterEuros, formaterNombre } from "../lib/format";
+import { Badge } from "./Badge";
 import { Card, CardBody, CardHeader, Donnee } from "./Card";
 import { Table, Td, Th, Tr } from "./Table";
 
@@ -75,6 +76,16 @@ export function TableauPhases({
                 <Td className="font-mono">{formaterNombre(phase.numero)}</Td>
                 <Td className="font-medium text-ink">
                   {phase.titre || "—"}
+                  {phase.offerte && (
+                    <span className="ml-2">
+                      <Badge ton="ok">Offerte</Badge>
+                    </span>
+                  )}
+                  {phase.optionnelle && (
+                    <span className="ml-2">
+                      <Badge ton="info">Option</Badge>
+                    </span>
+                  )}
                   <IntervenantsPhase
                     intervenants={phase.intervenants}
                     nomContact={nomContact}
@@ -166,6 +177,13 @@ export function CarteElements({ payload }: { payload: EtudeJsonPayload }) {
   );
 }
 
+/** Phases d'un élément à fournir par le client (GEN-16) : « Phases 1, 3 », ou l'absence dite. */
+function phasesDeRattachement(phases: readonly number[] | undefined): string {
+  if (!phases || phases.length === 0) return "Aucune phase de rattachement.";
+  const numeros = phases.map(formaterNombre).join(", ");
+  return phases.length === 1 ? `Phase ${numeros}` : `Phases ${numeros}`;
+}
+
 function ListeElements({
   titre,
   elements,
@@ -193,6 +211,16 @@ function ListeElements({
                 <p className="text-xs text-muted">Ressources : {element.ressources}</p>
               )}
               {element.format && <p className="text-xs text-muted">Format : {element.format}</p>}
+              {"phase" in element && (
+                <p className="text-xs text-muted">
+                  {element.phase == null
+                    ? "Aucune phase de rattachement."
+                    : `Phase ${formaterNombre(element.phase)}`}
+                </p>
+              )}
+              {"phases" in element && (
+                <p className="text-xs text-muted">{phasesDeRattachement(element.phases)}</p>
+              )}
             </li>
           ))}
         </ul>

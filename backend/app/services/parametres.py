@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from sqlalchemy import not_, or_, select
@@ -36,10 +36,21 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import Principal
 from app.core.chiffrement import Chiffreur, dechiffrer_enveloppe, enveloppe, est_enveloppe
+from app.core.constants import (
+    DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
+    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
+)
 from app.core.db import conflit_si_doublon
 from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.integrations.ia.base import ModeleDisponible
 from app.models import Parametre
+from app.schemas.etude_json.v4 import (
+    MESSAGE_PLAGE_ACOMPTE,
+    POURCENTAGE_ACOMPTE_MAXIMUM,
+    POURCENTAGE_ACOMPTE_MINIMUM,
+    pourcentage_acompte_admis,
+)
 from app.services import audit
 
 logger = logging.getLogger(__name__)
@@ -58,6 +69,41 @@ CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[str] = "pourcentage.frais_gestion_de
 CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[str] = "pourcentage.eco_participation_defaut"
 POURCENTAGE_FRAIS_GESTION_DEFAUT: Final[float] = 15.0
 POURCENTAGE_ECO_PARTICIPATION_DEFAUT: Final[float] = 3.0
+
+#: Durées de la recette d'un livrable, en semaines (ADM-04, GEN-13, décision du 2026-10-20) :
+#: celle d'un livrable **intermédiaire**, 1 semaine, et celle d'un livrable **final** — rattaché à
+#: la dernière phase non optionnelle de l'étude —, 2 semaines. Lues par
+#: `duree_recette_intermediaire_semaines` et `duree_recette_finale_semaines`, avec les replis
+#: de `core/constants.py` (`DUREE_RECETTE_*_SEMAINES_DEFAUT`, réexportés ici).
+#: Elles remplacent la durée unique `duree_recette_semaines` (migration `0031`).
+CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: Final[str] = "duree_recette_intermediaire_semaines"
+CLE_DUREE_RECETTE_FINALE_SEMAINES: Final[str] = "duree_recette_finale_semaines"
+#: Bornes d'une durée de recette : une semaine au moins, un an au plus.
+DUREE_RECETTE_SEMAINES_MAX: Final[int] = 52
+
+#: Délai de validité d'une proposition commerciale, en jours depuis sa génération (ADM-04) — lu
+#: par `delai_validite_proposition_jours`, repli sur 30 jours
+#: (`core/constants.py::DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT`, réexporté ici). La balise
+#: `etude.date_validite_proposition` imprime la date de génération plus ce délai.
+CLE_DELAI_VALIDITE_PROPOSITION_JOURS: Final[str] = "delai_validite_proposition_jours"
+#: Bornes du délai de validité : un jour au moins, un an au plus.
+DELAI_VALIDITE_PROPOSITION_JOURS_MAX: Final[int] = 365
+
+#: Pourcentage d'acompte proposé par défaut à la génération d'une PC, CE ou BC (ADM-04, GEN-18),
+#: du montant total hors taxe de l'étude, frais compris : 30 pour 30 %. Toujours proposé actif,
+#: de 1 à 99, au centième (`pourcentage_acompte_valide`). Lu par `pourcentage_acompte_defaut`,
+#: repli sur 30 %.
+CLE_POURCENTAGE_ACOMPTE_DEFAUT: Final[str] = "pourcentage.acompte_defaut"
+POURCENTAGE_ACOMPTE_DEFAUT: Final[float] = 30.0
+
+#: Réglages que lit la préparation d'une génération, en **une** lecture (`valeurs`) : durées de
+#: recette, délai de validité (`contexte_etude.lire_contexte_generation`) et acompte proposé.
+CLES_GENERATION: Final[tuple[str, ...]] = (
+    CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
+    CLE_DUREE_RECETTE_FINALE_SEMAINES,
+    CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
+    CLE_POURCENTAGE_ACOMPTE_DEFAUT,
+)
 
 #: Clé API du fournisseur d'IA (ADM-04, INT-09) : **secret**, chiffré au repos, en écriture
 #: seule (NFR-02). Lue par `cle_api_ia`, jamais par `valeur`.
@@ -151,6 +197,73 @@ def _valider_pourcentage(cle: str, valeur: Any) -> None:
         )
 
 
+def pourcentage_acompte_valide(valeur: Any) -> bool:
+    """Pourcentage (`pourcentage_valide`) dans la plage unique de l'acompte, de 1 à 99 inclus, au
+    centième (`schemas/etude_json/v4.py::pourcentage_acompte_admis`, GEN-18)."""
+    return pourcentage_valide(valeur) and pourcentage_acompte_admis(valeur)
+
+
+def _valider_pourcentage_acompte(cle: str, valeur: Any) -> None:
+    """L'acompte par défaut est proposé **actif** (GEN-18) : hors de la plage de l'acompte, la
+    fenêtre d'acompte refuserait ce qu'elle propose."""
+    if not pourcentage_acompte_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            MESSAGE_PLAGE_ACOMPTE,
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+            minimum=POURCENTAGE_ACOMPTE_MINIMUM,
+            maximum=POURCENTAGE_ACOMPTE_MAXIMUM,
+        )
+
+
+def duree_recette_valide(valeur: Any) -> bool:
+    """Nombre entier de semaines, de 1 à `DUREE_RECETTE_SEMAINES_MAX`. `True` n'en est pas un."""
+    return (
+        isinstance(valeur, int)
+        and not isinstance(valeur, bool)
+        and 1 <= valeur <= DUREE_RECETTE_SEMAINES_MAX
+    )
+
+
+def _valider_duree_recette(cle: str, valeur: Any) -> None:
+    """Une recette se compte en semaines entières (GEN-13) : l'échéancier en dessine les cases."""
+    if not duree_recette_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            f"La durée de recette est un nombre entier de semaines, de 1 à "
+            f"{DUREE_RECETTE_SEMAINES_MAX} : 2 pour 2 semaines.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+            minimum=1,
+            maximum=DUREE_RECETTE_SEMAINES_MAX,
+        )
+
+
+def delai_validite_valide(valeur: Any) -> bool:
+    """Nombre entier de jours, de 1 à `DELAI_VALIDITE_PROPOSITION_JOURS_MAX`. `True` n'en est
+    pas un."""
+    return (
+        isinstance(valeur, int)
+        and not isinstance(valeur, bool)
+        and 1 <= valeur <= DELAI_VALIDITE_PROPOSITION_JOURS_MAX
+    )
+
+
+def _valider_delai_validite(cle: str, valeur: Any) -> None:
+    """Une proposition est valable un nombre entier de jours : sa date de validité est une date."""
+    if not delai_validite_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            f"Le délai de validité est un nombre entier de jours, de 1 à "
+            f"{DELAI_VALIDITE_PROPOSITION_JOURS_MAX} : 30 pour 30 jours.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+            minimum=1,
+            maximum=DELAI_VALIDITE_PROPOSITION_JOURS_MAX,
+        )
+
+
 #: Bornes d'une clé API : assez longue pour en être une, assez courte pour qu'un fichier collé
 #: par mégarde dans le champ soit refusé plutôt que chiffré et stocké.
 _LONGUEUR_MIN_CLE_API: Final[int] = 16
@@ -200,6 +313,10 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_SEUIL_FRAICHEUR_HEURES: _valider_seuil_fraicheur,
     CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT: _valider_pourcentage,
     CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT: _valider_pourcentage,
+    CLE_POURCENTAGE_ACOMPTE_DEFAUT: _valider_pourcentage_acompte,
+    CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES: _valider_duree_recette,
+    CLE_DUREE_RECETTE_FINALE_SEMAINES: _valider_duree_recette,
+    CLE_DELAI_VALIDITE_PROPOSITION_JOURS: _valider_delai_validite,
     CLE_IA_CLE_API: _valider_cle_api,
     CLE_IA_MODELE: _valider_modele_ia,
 }
@@ -272,35 +389,122 @@ def valeur(db: Session, cle: str, defaut: Any = None) -> Any:
     return defaut if parametre is None else parametre.valeur
 
 
+def valeurs(db: Session, cles: Iterable[str]) -> dict[str, Any]:
+    """Valeurs de plusieurs paramètres en **une** lecture (`WHERE cle IN`) ; une clé absente
+    n'y figure pas. Relues en base à chaque appel, comme par `valeur` (ADM-04) : un traitement
+    qui lit plusieurs réglages les passe ensuite aux accès typés (`lus=`), au lieu d'une
+    lecture par clé."""
+    demandees = sorted({_valider_cle(cle) for cle in cles})
+    lignes = db.scalars(select(Parametre).where(Parametre.cle.in_(demandees)))
+    return {parametre.cle: parametre.valeur for parametre in lignes}
+
+
 # --- Accès typés des paramètres que le code consomme (ADM-04) -------------------------------
+#
+# Chacun lit sa clé en base, ou dans `lus` quand l'appelant a lu ses réglages ensemble
+# (`valeurs`) : une clé absente de `lus` n'est pas réglée.
+
+#: Réglages déjà lus par `valeurs`, ou `None` pour une lecture par clé.
+Lus = Mapping[str, Any] | None
 
 
-def _pourcentage_defaut(db: Session, cle: str, repli: float) -> float:
+def _reglage(db: Session, cle: str, lus: Lus) -> Any:
+    return valeur(db, cle) if lus is None else lus.get(cle)
+
+
+def _pourcentage_defaut(
+    db: Session,
+    cle: str,
+    repli: float,
+    lus: Lus = None,
+    *,
+    admis: Callable[[Any], bool] = pourcentage_valide,
+) -> float:
     """Pourcentage réglé pour `cle`, ou `repli` s'il n'est pas réglé.
 
-    Une valeur non admise est refusée à l'écriture ; il ne peut en subsister qu'une écrite
-    hors API. Elle est ignorée et journalisée plutôt qu'appliquée à un devis.
+    Une valeur non admise (`admis`, la règle que valide l'écriture) est refusée à l'écriture ;
+    il ne peut en subsister qu'une écrite hors API. Elle est ignorée et journalisée plutôt
+    qu'appliquée à un devis.
     """
-    reglage = valeur(db, cle)
+    reglage = _reglage(db, cle, lus)
     if reglage is None:
         return repli
-    if not pourcentage_valide(reglage):
+    if not admis(reglage):
         logger.warning("pourcentage par défaut non admis, repli", extra={"cle": cle})
         return repli
     return float(reglage)
 
 
-def pourcentage_frais_gestion_defaut(db: Session) -> float:
+def pourcentage_frais_gestion_defaut(db: Session, *, lus: Lus = None) -> float:
     """Frais de gestion par défaut, en % du prix total signé (15.0 = 15 %) — §5.4.4."""
     return _pourcentage_defaut(
-        db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, POURCENTAGE_FRAIS_GESTION_DEFAUT
+        db, CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT, POURCENTAGE_FRAIS_GESTION_DEFAUT, lus
     )
 
 
-def pourcentage_eco_participation_defaut(db: Session) -> float:
+def pourcentage_eco_participation_defaut(db: Session, *, lus: Lus = None) -> float:
     """Éco-participation par défaut, en % du prix total signé (3.0 = 3 %) — §5.4.4."""
     return _pourcentage_defaut(
-        db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, POURCENTAGE_ECO_PARTICIPATION_DEFAUT
+        db, CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT, POURCENTAGE_ECO_PARTICIPATION_DEFAUT, lus
+    )
+
+
+def pourcentage_acompte_defaut(db: Session, *, lus: Lus = None) -> float:
+    """Acompte proposé par défaut, en % du montant total HT de l'étude (30.0 = 30 %) — GEN-18 :
+    de 1 à 99, au centième (`pourcentage_acompte_valide`)."""
+    return _pourcentage_defaut(
+        db,
+        CLE_POURCENTAGE_ACOMPTE_DEFAUT,
+        POURCENTAGE_ACOMPTE_DEFAUT,
+        lus,
+        admis=pourcentage_acompte_valide,
+    )
+
+
+def _entier_regle(
+    db: Session, cle: str, defaut: int, valide: Callable[[Any], bool], lus: Lus = None
+) -> int:
+    """Un réglage entier, ou `defaut`. Une valeur non admise, écrite hors API, est ignorée et
+    journalisée, comme un pourcentage."""
+    reglage = _reglage(db, cle, lus)
+    if reglage is None:
+        return defaut
+    if not valide(reglage):
+        logger.warning("réglage entier non admis, repli", extra={"cle": cle})
+        return defaut
+    return int(reglage)
+
+
+def duree_recette_intermediaire_semaines(db: Session, *, lus: Lus = None) -> int:
+    """Durée de la recette d'un livrable intermédiaire, en semaines (GEN-13), repli sur 1."""
+    return _entier_regle(
+        db,
+        CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
+        DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
+        duree_recette_valide,
+        lus,
+    )
+
+
+def duree_recette_finale_semaines(db: Session, *, lus: Lus = None) -> int:
+    """Durée de la recette d'un livrable final, en semaines (GEN-13), repli sur 2."""
+    return _entier_regle(
+        db,
+        CLE_DUREE_RECETTE_FINALE_SEMAINES,
+        DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+        duree_recette_valide,
+        lus,
+    )
+
+
+def delai_validite_proposition_jours(db: Session, *, lus: Lus = None) -> int:
+    """Délai de validité d'une proposition commerciale, en jours, repli sur 30."""
+    return _entier_regle(
+        db,
+        CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
+        DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
+        delai_validite_valide,
+        lus,
     )
 
 

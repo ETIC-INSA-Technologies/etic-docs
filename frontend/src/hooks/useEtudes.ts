@@ -49,14 +49,14 @@ export const clesEtudes = {
 export function invaliderApresSynchro(
   queryClient: QueryClient,
   etudeId: string,
-  { jsonAJour = false }: { jsonAJour?: boolean } = {},
+  { jsonAJour = false, intervenants = true }: { jsonAJour?: boolean; intervenants?: boolean } = {},
 ) {
   invaliderCles(
     queryClient,
     ...(jsonAJour ? [] : [clesEtudes.json(etudeId)]),
     clesEtudes.detail(etudeId),
     clesEtudes.liste(),
-    clesEtudes.intervenants(),
+    ...(intervenants ? [clesEtudes.intervenants()] : []),
     clesIncoherences.tout(),
   );
 }

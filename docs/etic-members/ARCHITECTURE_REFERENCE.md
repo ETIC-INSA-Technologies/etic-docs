@@ -1,6 +1,14 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.1.0** — 2026-09-14 · toute `1.1.x` décrit les mêmes conventions
+> **v1.1.1** — 2026-10-19 · toute `1.1.x` décrit les mêmes conventions
+>
+> `1.1.1` : documentation alignée sur le code, **conventions inchangées**. Précisions : CORS
+> global restreint aux origines du SPA d'administration ; limiteur de débit par chemin exact
+> (`/api/ext/v1/me*` et `/directory/members/{id}` non plafonnés) ; `record_deduped` vs
+> `record_throttled` et déduplication des échecs SSO ; `Cache-Control: no-store` par défaut
+> (dérogation des téléchargements de médias) et HSTS en production ; `audit.reset_throttle()`
+> dans les tests. Mises à jour intermédiaires déjà intégrées : sessions inter-onglets
+> (2026-09-16), PyJWT et CI en deux jobs (2026-10-12).
 >
 > Depuis `1.1.0` : le SSO est décrit tel qu'il est servi par l'API (`GET
 > /api/v1/auth/sso/authorize`, PKCE optionnel), et §7 reflète les en-têtes et le limiteur de
@@ -29,7 +37,7 @@ les *consomme* par HTTP, elle ne les réimplémente ni ne les recopie en base.
 |---|---|
 | Backend | Python 3.12, **FastAPI**, **SQLAlchemy 2.x** (`Mapped`/`mapped_column`), **Alembic**, **Pydantic v2** + `pydantic-settings` |
 | Base | PostgreSQL 18 (`psycopg` v3) — instance mutualisée **ETIC Data**, externe au compose ; SQLite en mémoire pour les tests |
-| Jetons | `python-jose[cryptography]` ≥ 3.4.0 (borne basse = garde de sécurité, cf. CVE-2024-33663) |
+| Jetons | `PyJWT[crypto]` ≥ 2.10.1 (borne basse = garde de sécurité ; remplace python-jose depuis 2026-10, cf. CVE-2026-85394 sans correctif) |
 | Frontend | **React 19 + TypeScript + Vite**, `react-router-dom` v7 (data router), **TanStack Query v5** |
 | Outillage front | `vitest`, `oxlint`, `tsc -b`, `openapi-typescript` |
 | Outillage back | `pytest` (+ `pytest-xdist`), `ruff` (lint + format, ligne à 100) |
@@ -157,7 +165,8 @@ mots de passe, ni RBAC**. Rappel du modèle (détail complet dans les deux docs 
 
 - L'application s'authentifie sur chaque appel serveur-à-serveur par deux en-têtes
   (`X-Application-Code` / `X-Application-Secret`) ; ce secret ne doit **jamais** atteindre un
-  navigateur, et il n'y a volontairement **aucun CORS** sur `/api/ext/v1`.
+  navigateur. Aucune origine satellite n'est autorisée en CORS ; seules les origines du SPA
+  d'administration le sont, sur toute l'API. N'ajoutez jamais l'origine d'un satellite.
 - L'utilisateur s'authentifie par le **SSO** : redirection du navigateur vers
   `GET https://auth…/api/v1/auth/sso/authorize` (un endpoint de l'API, pas une page de
   l'admin ; `state` obligatoire, PKCE S256 optionnel) → code à usage unique (TTL 60 s) →
@@ -239,20 +248,34 @@ l'état final.
   Append-only, valeurs **rédigées** (secrets/jetons masqués), IP et user-agent capturés,
   `flush` sans commit pour rejoindre la transaction de l'appelant. Toute mutation sensible
   suit la séquence : **(1) contrôle de permission → (2) travail en transaction → (3) `audit.record`**.
-  `audit.record_deduped` (fenêtre de 30 min) est réservé aux **lectures** répétitives ; une
-  mutation n'est jamais dédupliquée.
+  Deux variantes pour les traces qu'un client répète de lui-même :
+  `audit.record_deduped` (fenêtre de 30 min par défaut) relit `logs` et n'écrit pas si le même
+  acteur a déjà produit la même trace (même action, même ressource, même valeur) dans la
+  fenêtre — refus d'autorisation (`authz.denied`), consultations de bulletins et de fichiers
+  stockés, introspections en échec, et échecs d'échange et de rafraîchissement SSO sur 2 min,
+  **y compris quand l'échec révoque la chaîne de rafraîchissement** ; `audit.record_throttled`
+  (fenêtre de 24 h par défaut) ne lit rien : clé exacte, horodatage en mémoire **par
+  processus** (perdu au redémarrage : au pire une trace de plus, jamais une de moins), pour les
+  chemins satellites chauds — `directory.read`, `sso.token_refreshed`,
+  `application.previous_secret_used` (fenêtre de 1 h). Tout le reste (mutations ordinaires,
+  rejeu détecté, révocation) passe par `audit.record`, une trace par événement.
 - **Incidents techniques** : table `server_events` distincte du journal d'actions, écrite sur
   **sa propre transaction** pour survivre au rollback de la requête. Alimentée par le handler
   d'exception non gérée et par les tâches de fond.
 - **Middlewares** (`main.py`, du plus interne au plus externe) : limite de taille du corps
-  (413, plafond relu dans `app_settings`), rate limiting en mémoire à fenêtre glissante sur les
-  chemins non authentifiés ou protégés par le seul secret d'application (**deux plafonds : par
-  IP *et* global par endpoint** ; réponse `429` dans l'enveloppe standard, `code:
-  rate_limited`, `details.retry_after_seconds` et en-tête `Retry-After`), CORS restreint aux
-  origines du front, en-têtes de sécurité (`nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, CSP `default-src 'none'` pour une API, **`Cache-Control:
-  no-store` sur toute réponse** — RFC 6749 §5.1, posé globalement pour qu'aucune route à jetons
-  ne puisse l'oublier).
+  (413, plafond relu dans `app_settings`), rate limiting en mémoire à fenêtre glissante sur une
+  liste de chemins non authentifiés ou protégés par le seul secret d'application (**deux
+  plafonds : par IP *et* global par endpoint** ; réponse `429` dans l'enveloppe standard,
+  `code: rate_limited`, `details.retry_after_seconds` et en-tête `Retry-After`). La règle est
+  cherchée par **chemin exact** : un chemin paramétré (`/api/ext/v1/directory/members/{id}`) ou
+  absent de la liste (`/api/ext/v1/me`, `/api/ext/v1/me/permissions`) n'est pas plafonné.
+  Puis CORS **global**, restreint aux origines du SPA d'administration (`ALLOWED_ORIGINS`), et
+  en-têtes de sécurité (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  CSP `default-src 'none'` pour une API, **`Cache-Control: no-store` par défaut sur toute
+  réponse** — RFC 6749 §5.1, posé globalement (`setdefault`) pour qu'aucune route à jetons ne
+  puisse l'oublier ; seuls les téléchargements de photo et de bulletin de l'admin dérogent, en
+  `private, no-cache` revalidé par `ETag` — et, en production, `Strict-Transport-Security:
+  max-age=31536000`).
 - **IP cliente derrière le proxy** : le limiteur ne parse pas `X-Forwarded-For` lui-même ; c'est
   uvicorn (`--proxy-headers --forwarded-allow-ips $FORWARDED_ALLOW_IPS`) qui réécrit l'IP
   cliente, et seulement quand la connexion vient d'un proxy déclaré de confiance. Un client
@@ -307,20 +330,25 @@ Backend :
 - `conftest.py` configure l'environnement **avant** d'importer l'application (le singleton de
   settings est capturé à l'import), construit l'app **une fois par session** (compiler les
   schémas Pydantic de chaque route coûte un tiers du temps de suite), vide les tables entre
-  chaque test, et purge les états globaux (cache de settings, compteurs du rate limiter).
+  chaque test, et purge les états globaux (cache de settings, compteurs du rate limiter,
+  horodatages des traces plafonnées via `audit.reset_throttle()`).
 - Des **fabriques** en fixtures (`make_member`, `make_pole`, `make_position`, `make_app`,
   `grant_permission`, `auth_headers`) : un test lisible ne construit pas ses lignes à la main.
 - Les tests visent la **couche service et l'API**, pas les détails d'implémentation.
 
 Frontend : `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
-CI (GitHub Actions), quatre jobs qui **bloquent** :
-1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
-2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` + `tsc -b` ;
-3. **vulnérabilités** : `pip-audit` sur l'arbre résolu (le backend n'a pas de lockfile) +
-   `npm audit --audit-level=high`. Un scan qu'on peut ignorer n'est pas un scan ; toute
-   exception est documentée en commentaire avec sa justification d'atteignabilité ;
-4. `oxlint` + `tsc -b`.
+CI (GitHub Actions), deux jobs — un par écosystème, pour n'installer les dépendances qu'une
+fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent a échoué) :
+1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur l'arbre
+   résolu (le backend n'a pas de lockfile) ;
+2. **frontend** : `oxlint` + **contrat d'API** (régénération de `openapi.gen.ts` +
+   `git diff --exit-code`) + `tsc -b` + `vitest` + `vite build` + `npm audit --omit=dev
+   --audit-level=high`.
+
+Un scan qu'on peut ignorer n'est pas un scan : toute exception est documentée en commentaire
+avec sa justification d'atteignabilité (aucune à ce jour). `scripts/test-all.sh` rejoue les
+deux jobs en local.
 
 Dependabot est branché sur les deux écosystèmes.
 

@@ -17,10 +17,15 @@
  * carte HubSpot. L'admin l'affiche, et l'éditeur du JSON (MET-17) reste sa voie d'écriture.
  */
 import type {
+  AcompteGeneration,
   ApercuGeneration,
+  CorrectionGeneration,
+  CorrectionGenerationEcriture,
   Document,
+  DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  TypeClientGeneration,
 } from "../types/api";
 import { api } from "./client";
 
@@ -38,6 +43,33 @@ export function simulerGeneration(corps: GenerationSimulation) {
 }
 
 /**
+ * GEN-17 — enregistre la correction des phases et des livrables, À PART et AVANT la
+ * génération : le JSON d'étude est écrit, la réponse porte l'aperçu recalculé et les
+ * incohérences que la correction crée, annoncées (MET-17) ; l'aperçu dit si la génération
+ * reste possible (MET-10).
+ */
+export function corrigerAvantGeneration(corps: CorrectionGenerationEcriture) {
+  return api.post<CorrectionGeneration>("/api/v1/generation/correction", corps);
+}
+
+/**
+ * GEN-18 — enregistre l'acompte d'une PC, CE ou BC (actif ou non, et son pourcentage) AVANT
+ * la génération, et rend l'aperçu recalculé de la même cible : l'écran remplace le sien par
+ * celui-là, sans seconde vérification. Précédé d'une resynchronisation, comme l'aperçu.
+ */
+export function enregistrerAcompte(corps: AcompteGeneration) {
+  return api.post<ApercuGeneration>("/api/v1/generation/acompte", corps);
+}
+
+/**
+ * GEN-14 — enregistre le type de client de l'étude (particulier ou entreprise) AVANT la
+ * génération, et rend l'aperçu recalculé de la même cible, comme l'acompte.
+ */
+export function enregistrerTypeClient(corps: TypeClientGeneration) {
+  return api.post<ApercuGeneration>("/api/v1/generation/type-client", corps);
+}
+
+/**
  * GEN-03 — copie le template, remplace les balises et référence le document en brouillon.
  *
  * `confirmation: true` ne sert qu'à **un** cas : régénérer un document envoyé ou signé
@@ -45,7 +77,7 @@ export function simulerGeneration(corps: GenerationSimulation) {
  * qu'elle soit due ne change rien — l'écran ne la pose donc que lorsque l'aperçu l'annonce.
  */
 export function genererDocument(corps: GenerationEcriture) {
-  return api.post<Document>("/api/v1/generation", corps);
+  return api.post<DocumentGenere>("/api/v1/generation", corps);
 }
 
 /**

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core import natures
+from app.core import natures, references
 from app.core.constants import FAMILLES_DOCUMENT, ROLES_METIER
 from app.core.natures import CODES_NATURE
 from app.models.base import Base, TimestampMixin, bigint_pk, check_in
@@ -22,9 +22,10 @@ class TypeDocument(TimestampMixin, Base):
     """Type de document — MET-04, MET-05, §8.3. Le phasage technique n'en est pas un (§15.11).
 
     Deux sortes de types (MET-04 amendée) : les **types de référence**, un par nature
-    (`core/natures.py` : PC, NDA, CE, CC, BC, AVCE, AVCC, AVBC, CER, BCR, PVFR, PVF, RM, ARM,
-    RMR), semés au démarrage, dont la nature fixe le code, la famille et la cible ; et les
-    **types libres** (FA, FI, FS…), créés dans l'admin, dont la famille décide de la cible.
+    (`core/natures.py` : PC, NDA, CE, CC, BC, CEAV, CCAV, BCAV, CERU, BCRE, BCRU, PVFR, PVF,
+    RM, RMAV, RMRU), semés au démarrage, dont la nature fixe le code, la famille et la
+    cible ; et les **types libres** (FA, FI, FS…), créés dans l'admin, dont la famille décide de
+    la cible.
 
     La **cible** (`cible`) décide du comportement : un document d'un type qui a l'intervenant
     pour cible désigne un intervenant (MET-16). La `famille` ne fait plus que classer le type à
@@ -99,7 +100,7 @@ class TypeDocument(TimestampMixin, Base):
     )
 
     #: Types que ce type **complète** (`types_document_avenants`, §5.3) : non vide, c'est un
-    #: type d'avenant — AVCE → CE ; ARM, RMR → RM. Triés par code.
+    #: type d'avenant — CEAV → CE ; RMAV, RMRU → RM. Triés par code.
     types_parents: Mapped[list[TypeDocument]] = relationship(
         "TypeDocument",
         secondary="types_document_avenants",
@@ -127,11 +128,24 @@ class TypeDocument(TimestampMixin, Base):
         return self.nature is not None
 
     @property
+    def code_affiche(self) -> str:
+        """Code tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV, l'origine et la sorte
+        séparées d'une espace ; tout autre code tel quel (`core/references.py::code_affiche`).
+        Lu par les schémas de sortie : l'admin et la carte ne le recalculent pas."""
+        return references.code_affiche(self.code, self.nature)
+
+    @property
     def cible(self) -> str:
         """Ce que ses documents désignent en plus de l'étude : rien (`etude`), un intervenant
         (MET-16) ou un livrable (MET-20) — par sa nature, ou par sa famille pour un type libre
         (`core/natures.py::cible`). Lu par `TypeDocumentOut`."""
         return natures.cible(nature=self.nature, famille=self.famille)
+
+    @property
+    def demande_acompte(self) -> bool:
+        """Sa génération ouvre la fenêtre d'acompte (GEN-18) — par sa nature seule
+        (`core/natures.py::demande_acompte`) : la PC, la CE et le BC."""
+        return natures.demande_acompte(self.nature)
 
     @property
     def templates_contrat(self) -> dict[str, str]:

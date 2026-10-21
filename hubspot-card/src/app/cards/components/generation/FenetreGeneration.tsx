@@ -1,6 +1,7 @@
 /**
- * Fenêtre de génération d'un document (HUB-08, HUB-09, §15.14) : choix du type, aperçu, données
- * manquantes, confirmation, puis « Générer ». Le parcours est décrit dans `ActionGeneration.tsx`.
+ * Fenêtre de génération d'un document (HUB-08, HUB-09, §15.14) : choix du type, aperçu, demandes
+ * du serveur (`Demandes.tsx` : désignation, confirmation), données manquantes, puis « Générer ».
+ * Le parcours est décrit dans `ActionGeneration.tsx`.
  * Le taux de rétribution ne se règle pas ici : un taux manquant est une donnée manquante, qui
  * renvoie à la fenêtre « Rétribution » de « Gestion intervenants » (GEN-08).
  *
@@ -11,6 +12,7 @@
  */
 
 import {
+  Alert,
   Button,
   Flex,
   LoadingButton,
@@ -26,9 +28,18 @@ import {
 import type { TypeGenerable } from '../../api/types.ts';
 import type { EmplacementCarte } from '../../extension.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
+import {
+  MOTIF_SAISIE_EN_COURS,
+  SaisiesContext,
+  useSaisies,
+} from '../../hooks/useSaisies.ts';
 import { AlerteErreur } from '../erreurs.tsx';
-import { ConfirmationRegeneration } from './ConfirmationRegeneration.tsx';
+import { Demandes, DocumentExistant } from './Demandes.tsx';
 import { DonneesManquantes } from './DonneesManquantes.tsx';
+import { IncoherencesOuvertes } from './IncoherencesOuvertes.tsx';
+
+/** Aucun nom connu : les intervenants sont désignés par leur identifiant (MET-18). */
+const SANS_NOMS: ReadonlyMap<string, string> = new Map();
 
 interface ProprietesFenetreGeneration {
   generation: EtatGeneration;
@@ -45,6 +56,8 @@ interface ProprietesFenetreGeneration {
    * ouverture, sans liste à parcourir.
    */
   typeImpose?: number;
+  /** Noms des intervenants, pour une demande d'intervenant (MET-16) ; à défaut, leur identifiant. */
+  nomsIntervenants?: ReadonlyMap<string, string>;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
   onRafraichirContexte: () => void;
 }
@@ -55,6 +68,7 @@ export function FenetreGeneration({
   titreFenetre,
   typesProposables,
   typeImpose,
+  nomsIntervenants = SANS_NOMS,
   onRafraichirContexte,
 }: ProprietesFenetreGeneration) {
   // Seul `closeOverlay` referme la fenêtre : le second argument des `onClick`
@@ -62,10 +76,18 @@ export function FenetreGeneration({
   const { closeOverlay } = useExtensionActions<EmplacementCarte>();
   const { apercu, actionEnCours } = generation;
   const occupe = actionEnCours !== null;
-  const manquantes = apercu?.donnees_manquantes ?? [];
+  // Une correction ouverte ou un acompte modifié retient « Générer » : la génération partirait
+  // sans eux, et la fenêtre, refermée au succès, emporterait la saisie.
+  const saisies = useSaisies();
+  // Le refus d'une génération fait foi sur l'aperçu : il est plus récent que lui.
+  const manquantes =
+    generation.manquantesDuRefus.length > 0
+      ? generation.manquantesDuRefus
+      : (apercu?.donnees_manquantes ?? []);
+  const incoherences = apercu?.incoherences_ouvertes ?? [];
   const sourcesIndisponibles = apercu?.sources_indisponibles ?? [];
   const regeneration = apercu?.regeneration ?? null;
-  // Après « Créer plutôt un avenant », le type choisi n'est pas dans la liste : elle reste vide,
+  // Après « Générer plutôt un … », le type choisi n'est pas dans la liste : elle reste vide,
   // et y reprendre un type revient au document d'origine.
   const typeDansLaListe = typesProposables.some(
     (type) => type.id === generation.typeChoisiId,
@@ -88,8 +110,12 @@ export function FenetreGeneration({
       }}
       onClose={() => {
         // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
-        // avec lui la fenêtre encore ouverte qui affiche le refus.
-        if (generation.refusIncoherence) {
+        // avec lui la fenêtre encore ouverte qui affiche le refus. Une correction enregistrée
+        // aussi : elle a pu ouvrir ou lever un phasage incohérent, que le bandeau doit suivre.
+        if (
+          generation.refusIncoherence ||
+          generation.incoherencesCreees !== null
+        ) {
           onRafraichirContexte();
         }
         generation.reinitialiser();
@@ -109,7 +135,7 @@ export function FenetreGeneration({
               }
               readOnly={occupe}
               options={typesProposables.map((type) => ({
-                label: `${type.libelle} (${type.code})`,
+                label: `${type.libelle} (${type.code_affiche})`,
                 value: type.id,
               }))}
               onChange={(valeur) => {
@@ -129,12 +155,12 @@ export function FenetreGeneration({
           {apercu ? (
             <Flex direction="column" gap="small">
               {/* Le type n'est redit que si la liste déroulante ne le montre pas : avenant
-                  imposé, ou avenant choisi par « Créer plutôt un … », absent de la liste. Le nom
+                  imposé, ou avenant choisi par « Générer plutôt un … », absent de la liste. Le nom
                   du fichier, lui, n'est dit nulle part ailleurs. */}
               <Flex direction="column" gap="flush">
                 {typeImpose === undefined && typeDansLaListe ? null : (
                   <Text format={{ fontWeight: 'demibold' }}>
-                    {apercu.type_libelle} ({apercu.type_code})
+                    {apercu.type_libelle} ({apercu.type_code_affiche})
                   </Text>
                 )}
                 <Text variant="microcopy">Fichier : {apercu.nom_fichier}</Text>
@@ -149,9 +175,20 @@ export function FenetreGeneration({
                 </Text>
               ) : null}
 
+              {/* Ce que le serveur demande, dans son ordre : désignation, puis confirmation. */}
+              <SaisiesContext.Provider value={saisies.signaler}>
+                <Demandes
+                  generation={generation}
+                  nomsIntervenants={nomsIntervenants}
+                  occupe={occupe}
+                />
+              </SaisiesContext.Provider>
+
+              <IncoherencesOuvertes incoherences={incoherences} />
+
               <DonneesManquantes manquantes={manquantes} />
 
-              {manquantes.length > 0 ? (
+              {manquantes.length > 0 || incoherences.length > 0 ? (
                 <LoadingButton
                   variant="secondary"
                   size="sm"
@@ -163,26 +200,23 @@ export function FenetreGeneration({
                 </LoadingButton>
               ) : null}
 
-              {regeneration ? (
-                <ConfirmationRegeneration
-                  regeneration={regeneration}
-                  accepte={generation.outrepasserConfirmation}
-                  onChoisirAvenant={(avenant) => {
-                    // L'avenant suggéré complète le document existant : il en est l'origine.
-                    generation.choisirType(
-                      avenant.id,
-                      regeneration.document.id,
-                    );
-                  }}
-                  onAccepter={generation.accepterRegeneration}
-                  occupe={occupe}
-                />
+              {/* GEN-06 — un brouillon généré cède sa place sans rien demander, mais c'est un
+                  fichier qui bouge : il faut le dire. Un document envoyé ou signé, lui, fait
+                  l'objet d'une demande de confirmation, rendue ci-dessus. */}
+              {regeneration?.issue === 'remplacement' ? (
+                <Alert title="Un brouillon sera remplacé" variant="info">
+                  <Flex direction="column" gap="extra-small">
+                    <Text>{regeneration.message}</Text>
+                    <DocumentExistant regeneration={regeneration} />
+                  </Flex>
+                </Alert>
               ) : null}
             </Flex>
           ) : null}
 
           {/* Refus de la dernière action, sans rien effacer de la fenêtre (NFR-06). */}
-          {generation.erreur ? (
+          {/* Un refus pour données manquantes se lit dans leur liste, ci-dessus. */}
+          {generation.erreur && generation.manquantesDuRefus.length === 0 ? (
             <AlerteErreur erreur={generation.erreur} />
           ) : null}
 
@@ -201,12 +235,16 @@ export function FenetreGeneration({
               Réessayer
             </LoadingButton>
           ) : null}
+
+          {saisies.enCours ? (
+            <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
+          ) : null}
         </Flex>
       </ModalBody>
       <ModalFooter>
         <LoadingButton
           variant="primary"
-          disabled={!generation.generable}
+          disabled={!generation.generable || saisies.enCours}
           loading={actionEnCours === 'generation'}
           onClick={async () => {
             // La fenêtre ne se referme que sur un succès : un refus doit rester lisible, avec

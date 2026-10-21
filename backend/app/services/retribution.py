@@ -6,7 +6,7 @@ dans la fenêtre « Frais » (`services/frais.py`) : lecture à l'ouverture, éc
 confirmation, chacune précédée d'une resynchronisation (MET-10) — la liste des intervenants est
 celle du CRM à l'instant, et une étude incohérente avec sa transaction est refusée.
 
-Un document qui imprime le taux (RM, ARM) ne le règle pas : il le lit dans le JSON d'étude, et
+Un document qui imprime le taux (RM, RMAV) ne le règle pas : il le lit dans le JSON d'étude, et
 sa génération est refusée tant qu'il n'est pas fixé (GEN-04, `resolution_balises`).
 """
 
@@ -25,6 +25,7 @@ from app.core.constants import (
     TAUX_RETRIBUTION_USUEL_MIN_POURCENT,
 )
 from app.core.errors import TYPE_CONFIRMATION_REQUISE, champ_refuse
+from app.core.taux import en_fraction, en_pourcent
 from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.retribution import FenetreRetributionOut, TauxRetributionOut
 from app.services import etudes_json, synchronisation_action
@@ -37,16 +38,6 @@ def taux_inhabituel(taux_pourcent: int) -> bool:
     return not (
         TAUX_RETRIBUTION_USUEL_MIN_POURCENT <= taux_pourcent <= TAUX_RETRIBUTION_USUEL_MAX_POURCENT
     )
-
-
-def pourcentage(taux: float | None) -> int | None:
-    """Fraction du JSON d'étude (`0.55`) → pourcentage de la fenêtre (`55`).
-
-    Arrondi : la fenêtre se règle par pas de 1 %, et un taux corrigé à la main dans le JSON
-    (MET-17) peut porter une fraction plus fine. C'est le contrôle qui arrondit, pas le JSON —
-    la valeur persistée reste celle qui a été écrite.
-    """
-    return None if taux is None else round(taux * 100)
 
 
 def fenetre_out(etude_id: int, modele: EtudeJsonV4) -> FenetreRetributionOut:
@@ -70,7 +61,11 @@ def fenetre_out(etude_id: int, modele: EtudeJsonV4) -> FenetreRetributionOut:
                 inhabituel=taux is not None and taux_inhabituel(taux),
             )
             for intervenant in modele.personnes.intervenants
-            for taux in [pourcentage(intervenant.taux_retribution)]
+            for taux in [
+                None
+                if intervenant.taux_retribution is None
+                else en_pourcent(intervenant.taux_retribution)
+            ]
         ],
     )
 
@@ -182,7 +177,7 @@ def _ecrire(
     _, modele = etudes_json.appliquer_retribution(
         db,
         etude_id=etude_id,
-        taux={contact: pourcent / 100 for contact, pourcent in demandes.items()},
+        taux={contact: en_fraction(pourcent) for contact, pourcent in demandes.items()},
         inhabituels=inhabituels,
         principal=principal,
         request=request,

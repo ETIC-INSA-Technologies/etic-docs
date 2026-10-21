@@ -61,6 +61,18 @@ PLANIFICATION DES PHASES
 l'étude (colonnes « Start_week » et « Last_week », « semaines 2 à 4 ») : recopie ces numéros \
 de semaine tels qu'ils sont écrits.
 - Une phase dont le document ne donne ni les semaines ni les dates fait l'objet d'un manque.
+- Une phase n'est offerte, ou optionnelle, que si le document le dit (« offerte », « gratuite », \
+« en option ») ; sinon, elle ne l'est pas, et ce n'est pas un manque. Jamais les deux à la fois.
+
+LIVRABLES
+- Le numéro de phase d'un livrable est celui de la phase qui le produit, quand le document la \
+désigne (livrable cité dans une phase, ou remis à sa fin). Sinon, laisse-le nul sans le déclarer \
+manquant.
+
+ÉLÉMENTS À FOURNIR PAR LE CLIENT
+- Les numéros de phase d'un élément à fournir par le client sont ceux des phases pendant \
+lesquelles il est nécessaire, quand le document les désigne (élément cité dans une phase, ou \
+attendu à son début). Sinon, laisse la liste vide sans la déclarer manquante.
 
 CE QUI N'EST PAS DEMANDÉ AU DOCUMENT
 - Le prix du JEH est souvent laissé vide : s'il n'est pas écrit, laisse-le nul sans le \

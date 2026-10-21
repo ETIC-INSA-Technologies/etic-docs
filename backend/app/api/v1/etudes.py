@@ -28,7 +28,6 @@ from app.schemas.etude import (
     EtudeJsonOut,
     EtudeListeOut,
     EtudeOut,
-    IncoherencePrevue,
     IntervenantsConnus,
     SimulationEditionJsonOut,
     TransactionHubSpotIn,
@@ -227,16 +226,7 @@ async def simuler_edition_json(
     )
     return SimulationEditionJsonOut(
         payload=simulation.modele,
-        incoherences_prevues=[
-            IncoherencePrevue(
-                nature=constat.nature,  # type: ignore[arg-type]
-                comparaison=texte.comparaison,
-                message=texte.message,
-                details=dict(constat.details),
-            )
-            for constat in simulation.constats
-            for texte in [incoherences.redaction_constat(constat)]
-        ],
+        incoherences_prevues=[incoherences.annonce(constat) for constat in simulation.constats],
         sources_indisponibles=simulation.sources_indisponibles,
     )
 

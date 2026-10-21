@@ -23,20 +23,13 @@ from app.core.errors import AppError, champ_refuse
 from app.schemas.etude_json import EtudeJsonV4
 from app.schemas.frais import FraisOut, LigneFraisOut, SaisieFraisIn
 from app.services import coherence_json, etudes_json, synchronisation_action
+from app.services.acompte import prix_sans_frais
 
 #: Champ du corps de la requête → champ des blocs `transaction` et `frais_saisis`.
 CHAMPS_SAISIE: Final[dict[str, str]] = {
     "frais_gestion": "montant_frais_gestion",
     "eco_participation": "montant_eco_participation",
 }
-
-
-def prix_sans_frais(modele: EtudeJsonV4) -> float | None:
-    """Prix de l'étude sans les frais : le total signé de la transaction, à défaut le prix des
-    phases — la même base que le défaut (`coherence_json.transaction_hubspot`)."""
-    if modele.transaction.total_signe_sans_frais is not None:
-        return modele.transaction.total_signe_sans_frais
-    return modele.totaux.prix_total if modele.phases else None
 
 
 def montants_saisis(modele: EtudeJsonV4, saisies: Mapping[str, SaisieFraisIn]) -> dict[str, float]:

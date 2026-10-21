@@ -14,8 +14,11 @@ journalisé (NFR-08). Lecture seule : l'annuaire n'expose aucune écriture.
 - `eticmembers.directory.read` — socle : `id`, `first_name`, `last_name`, `display_name`,
   `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year`, `slack_id`,
   `hubspot_id`. C'est tout ce qu'exige AUTH-07 (dirigeants) et le lookup inverse `hubspot_id`.
-- `eticmembers.directory.contact` — `email`, `phone`. **Non requis** : aucune méthode ne lit de
-  donnée de contact, l'email n'étant plus un critère de rapprochement (AUTH-04).
+- `eticmembers.directory.contact` — `email`, `phone`. **Requis** par les contacts ETIC de la
+  génération (GEN-19, `CHAMPS_CONTACT_ETIC`) et par les coordonnées du président (`officiers`
+  avec ces champs, qui ne demande alors que le siège du président, `seats=president`), et par
+  eux seuls : le rapprochement de compte (AUTH-04) ne lit aucune donnée de contact, l'email
+  n'y étant plus un critère.
 
 **Minimisation (NFR-05, §4 « bonnes pratiques »)** : chaque méthode demande le minimum de champs
 via `fields=`. Moins de données transférées, moins de scope requis, moins de traces dans l'audit
@@ -55,8 +58,8 @@ CHEMIN_ANNUAIRE: Final[str] = "/api/ext/v1/directory"
 #: et journalisées côté ETIC Members (§4). 5 minutes bornent la fraîcheur sans marteler l'API.
 TTL_CACHE_OFFICIERS_SECONDES: Final[float] = 300.0
 
-#: Champs des dirigeants (AUTH-07). `gender` sert aux accords en français à la génération (Lot 2 :
-#: « le président » / « la présidente »). Aucun champ de contact : pas de scope contact requis.
+#: Champs des dirigeants (AUTH-07). `gender` donne leur civilité à la génération
+#: (`president.civilite`). Aucun champ de contact : pas de scope contact requis.
 CHAMPS_OFFICIERS: Final[tuple[str, ...]] = (
     "id",
     "first_name",
@@ -69,19 +72,47 @@ CHAMPS_OFFICIERS: Final[tuple[str, ...]] = (
 #: Champs du rapprochement AUTH-04 par identifiant HubSpot — scope `directory.read` seul.
 CHAMPS_RAPPROCHEMENT: Final[tuple[str, ...]] = ("id", "first_name", "last_name", "hubspot_id")
 
+#: Champs d'un **contact ETIC** de la génération (GEN-19) : ce que le document imprime — nom,
+#: civilité (`gender`), poste, e-mail et téléphone. `email` et `phone` exigent le scope
+#: `directory.contact` ; sans lui, l'annuaire répond `403` (jamais d'omission silencieuse,
+#: `DIRECTORY_API.md` §2).
+CHAMPS_CONTACT_ETIC: Final[tuple[str, ...]] = (
+    "id",
+    "first_name",
+    "last_name",
+    "display_name",
+    "gender",
+    "position",
+    "email",
+    "phone",
+)
+
+#: Champs **de contact** (scope `directory.contact`) : avec eux, `officiers` ne demande que le
+#: siège du président (`seats=president`) — le seul dont la génération imprime les coordonnées.
+#: Ni l'annuaire ne les sert, ni le cache ne les garde, pour les deux autres sièges.
+CHAMPS_DE_CONTACT: Final[frozenset[str]] = frozenset({"email", "phone"})
+
+#: Les sièges de `GET /directory/officers` (§3.1 du contrat), valeurs du paramètre `seats`.
+SIEGES: Final[tuple[str, ...]] = ("president", "secretary_general", "treasurer")
+
 
 @dataclass(frozen=True, slots=True)
 class Officiers:
-    """Les **trois** sièges servis par `GET /directory/officers` (§3.1 du contrat).
+    """Les sièges servis par `GET /directory/officers` (§3.1 du contrat).
 
     Un siège vacant vaut `None` : c'est une valeur **normale**, pas une erreur (AUTH-07). Les
     membres sont restitués tels que l'API les met en forme selon `fields=`.
+
+    `sieges_lus` : les sièges demandés, tous présents dans la réponse (un absent la rend hors
+    contrat). Un siège non demandé (`seats=`) en est **absent** : son attribut vaut aussi
+    `None`, mais ne dit **pas** qu'il est vacant.
     """
 
     president: dict[str, Any] | None = None
     secretary_general: dict[str, Any] | None = None
     treasurer: dict[str, Any] | None = None
     mandate_year: Any | None = None
+    sieges_lus: frozenset[str] = frozenset(SIEGES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,8 +181,19 @@ class AnnuaireClient:
     ) -> Officiers:
         """Président, secrétaire général et trésorier en poste (AUTH-07), avec cache court.
 
-        Renvoie **exactement trois sièges**, chacun membre ou `None` s'il est vacant. Voir
-        l'avertissement du module : ce n'est pas « tout le CA ».
+        Sans champ de contact, renvoie les **trois sièges**, chacun membre ou `None` s'il est
+        vacant. Voir l'avertissement du module : ce n'est pas « tout le CA ».
+
+        **Champs de contact : le président seul** (NFR-05, minimisation). `GET /officers`
+        applique ses `fields` à chaque siège renvoyé ; avec un `email` ou un `phone`, il n'est
+        donc demandé que le siège du président (`seats=president`), en **un** appel. Le
+        secrétaire général et le trésorier sont alors rendus **non demandés** (hors de
+        `sieges_lus`) : aucun appelant de cette forme ne les lit — le contexte d'étude les lit
+        sans contact, sous sa propre clé de cache.
+
+        Un siège demandé est servi, membre ou `null` s'il est vacant (§3.1 du contrat) : absent
+        de la réponse, la réponse est hors contrat (`IntegrationError` `invalid_response`),
+        jamais lue comme un siège vacant. Un siège non demandé, lui, n'est jamais servi.
         """
         cle = "|".join(
             (self._base_url, self._code, ",".join(champs), str(mandate_year or "current"))
@@ -161,15 +203,23 @@ class AnnuaireClient:
             return en_cache
 
         params: dict[str, Any] = {"fields": ",".join(champs)}
+        demandes = frozenset(SIEGES)
+        if CHAMPS_DE_CONTACT.intersection(champs):
+            demandes = frozenset({"president"})
+            params["seats"] = "president"
         if mandate_year is not None:
             params["mandate_year"] = str(mandate_year)
         brut = await self._get("/officers", params)
+        manquants = [siege for siege in SIEGES if siege in demandes and siege not in brut]
+        if manquants:
+            raise _hors_contrat("/officers", f"siège demandé absent : {', '.join(manquants)}")
 
         officiers = Officiers(
             president=brut.get("president"),
             secretary_general=brut.get("secretary_general"),
             treasurer=brut.get("treasurer"),
             mandate_year=brut.get("mandate_year"),
+            sieges_lus=demandes,
         )
         _cache_officiers.ecrire(cle, officiers, TTL_CACHE_OFFICIERS_SECONDES)
         return officiers
@@ -238,15 +288,17 @@ class AnnuaireClient:
     # correspondant » à un ancien membre — un message faux, qui l'enverrait demander un liage
     # impossible au lieu de comprendre que son compte n'est plus actif.
 
-    async def chercher_par_hubspot_id(self, hubspot_id: str) -> dict[str, Any] | None:
-        """Lookup inverse par identifiant HubSpot (AUTH-04) — **sans** scope contact.
+    async def chercher_par_hubspot_id(
+        self, hubspot_id: str, *, champs: tuple[str, ...] = CHAMPS_RAPPROCHEMENT
+    ) -> dict[str, Any] | None:
+        """Lookup inverse par identifiant d'utilisateur HubSpot, ou `None` sans membre unique.
 
-        Seul critère de rapprochement : c'est une correspondance exacte, elle ne lit aucune donnée
-        de contact et elle est insensible aux emails discordants (§14.2).
+        Seul critère du rapprochement de compte (AUTH-04), avec ses champs par défaut — **sans**
+        scope contact : correspondance exacte, aucune donnée de contact lue, insensible aux
+        emails discordants (§14.2). Les contacts ETIC de la génération (GEN-19) demandent
+        `CHAMPS_CONTACT_ETIC`, e-mail et téléphone compris.
         """
-        page = await self.membres(
-            champs=CHAMPS_RAPPROCHEMENT, hubspot_id=hubspot_id, status="all", limit=2
-        )
+        page = await self.membres(champs=champs, hubspot_id=hubspot_id, status="all", limit=2)
         return page.items[0] if len(page.items) == 1 else None
 
     # ------------------------------------------------------------------ interne
@@ -297,7 +349,7 @@ _MESSAGES_ANNUAIRE: Final[dict[int, str]] = {
     403: (
         "Application révoquée ou scope annuaire manquant (eticmembers.directory.read / .contact)."
     ),
-    422: "Champ ou filtre d'annuaire invalide : voir DIRECTORY_API.md §2 et §3.2.",
+    422: "Champ, siège ou filtre d'annuaire invalide : voir DIRECTORY_API.md §2, §3.1 et §3.2.",
 }
 
 

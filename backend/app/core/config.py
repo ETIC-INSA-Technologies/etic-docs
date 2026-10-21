@@ -149,6 +149,11 @@ class Settings(BaseSettings):
     # --- Appels externes (NFR-07) ---------------------------------------------------------
     EXTERNAL_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
     EXTERNAL_MAX_RETRIES: int = Field(default=2, ge=0, le=10)
+    # Delais Google des trois appels lourds, jamais rejoues (`INTEGRATIONS.md` §3.3). Les
+    # lectures Google gardent `EXTERNAL_TIMEOUT_SECONDS`. Bornes sous les 90 s de la carte.
+    GOOGLE_TIMEOUT_COPIE_SECONDS: float = Field(default=20.0, gt=0, lt=90)
+    GOOGLE_TIMEOUT_LOT_SECONDS: float = Field(default=20.0, gt=0, lt=90)
+    GOOGLE_TIMEOUT_EXPORT_SECONDS: float = Field(default=40.0, gt=0, lt=90)
 
     # --- Mode d'authentification -----------------------------------------------------------
     # `mock` est reserve aux tests et au poste de developpement : refuse hors `APP_ENV=dev` par

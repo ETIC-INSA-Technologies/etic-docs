@@ -13,6 +13,7 @@ schéma ne garantit dans le temps.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -23,20 +24,24 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.constants import FORMAT_BALISE_LISTE
 from app.core.errors import CODE_VALIDATION_ERROR, AppError
 from app.integrations.base import IntegrationError
 from app.integrations.hubspot import (
     PROPRIETES_CONTACT,
     PROPRIETES_CONTACT_GENERATION,
+    CorrespondanceHubSpot,
     HubSpotClient,
+    installer_correspondance,
 )
 from app.models import Base, EtudeJson
 from app.schemas.contexte import ContexteEtude
 from app.schemas.etude import EtudeOut
 from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
-from app.services import contexte_etude, etudes_json
+from app.services import contexte_etude, etudes_json, resolution_balises
 from tests import HOTE_HUBSPOT
 from tests.conftest import CHEMIN_BATCH_CONTACTS
+from tests.test_resolution_balises import Balise
 
 INTERVENANT = "C-INT"
 
@@ -44,7 +49,7 @@ INTERVENANT = "C-INT"
 #: journaux. Aucune n'est une donnée réelle, et aucune ne ressemble à une valeur de test
 #: susceptible d'apparaître ailleurs par hasard.
 TEMOINS: dict[str, str] = {
-    "civilite": "Madame",
+    "civilite_contact": "Mme.",
     "firstname": "Zephyrine",
     "lastname": "Quilloux",
     "email": "zephyrine.quilloux@temoin.test",
@@ -57,7 +62,6 @@ TEMOINS: dict[str, str] = {
 
 #: Propriétés de contact **personnelles**, lues à la seule génération (MET-18, NFR-05).
 PROPRIETES_PERSONNELLES = (
-    "civilite",
     "adresse",
     "code_postal",
     "date_of_birth",
@@ -149,14 +153,33 @@ def contact_hubspot(respx_router: respx.MockRouter):
     return _installer
 
 
+def _phases(contexte: ContexteEtude, intervenant: Any) -> list[tuple[int, int]]:
+    """Les phases de l'intervenant et ses JEH sur chacune, telles que la résolution les calcule
+    depuis le JSON d'étude (liste `intervenant.phases`) — le contexte intervenant ne les porte
+    pas."""
+    resolution = resolution_balises.resoudre(
+        contexte,
+        [
+            Balise("n", "intervenant.phases[].numero", FORMAT_BALISE_LISTE),
+            Balise("j", "intervenant.phases[].jeh_intervenant", FORMAT_BALISE_LISTE),
+        ],
+        intervenant=intervenant,
+    )
+    if resolution.manquantes:
+        return []
+    numeros, jeh = resolution.valeurs["n"].split("\n"), resolution.valeurs["j"].split("\n")
+    return [(int(n), int(j)) for n, j in zip(numeros, jeh, strict=True)]
+
+
 def _agreger(contexte: ContexteEtude, *, contact_id: str = INTERVENANT):
     import asyncio
 
+    modele = None if contexte.json_etude is None else contexte.json_etude.payload
     return asyncio.run(
         contexte_etude.agreger_intervenant(
-            contexte, hubspot_contact_id=contact_id, hubspot=HubSpotClient()
+            modele, hubspot_contact_id=contact_id, hubspot=HubSpotClient()
         )
-    )
+    ).contexte
 
 
 # --------------------------------------------------------------------------------------
@@ -171,19 +194,73 @@ def test_gen07_le_contexte_porte_identite_phases_jeh_et_retribution(contexte, co
     intervenant = _agreger(contexte)
 
     assert intervenant.hubspot_contact_id == INTERVENANT
-    assert intervenant.civilite == "Madame"
+    assert intervenant.civilite == "Mme."
     assert (intervenant.prenom, intervenant.nom) == ("Zephyrine", "Quilloux")
     assert intervenant.email == TEMOINS["email"]
     assert intervenant.adresse == TEMOINS["adresse"]
     assert intervenant.nationalite == "Temoinienne"
     assert intervenant.date_naissance == "2004-03-07"
     # Ses phases, et elles seules : la phase 3 ne le cite pas.
-    assert [(phase.numero, phase.nb_jeh) for phase in intervenant.phases] == [(1, 4), (2, 5)]
-    assert intervenant.phases[0].titre == "Étude de l'existant"
-    assert intervenant.phases[0].date_fin is not None
+    assert _phases(contexte, intervenant) == [(1, 4), (2, 5)]
     # Son total de JEH, calculé par le JSON (MET-06), pas celui des phases.
     assert intervenant.nb_jeh == 9
     assert intervenant.taux_retribution == 0.55
+
+
+def test_gen16_une_phase_optionnelle_n_entre_ni_dans_les_phases_ni_dans_les_jeh(
+    contexte, contact_hubspot
+):
+    """Proposée sans être commandée, une phase optionnelle n'apparaît pas dans le RM : sa liste
+    de phases et son total de JEH disent la même chose."""
+    contact_hubspot()
+    payload = contexte.json_etude.payload
+    payload.phases[1].optionnelle = True
+    payload = type(payload).model_validate(payload.model_dump())
+
+    intervenant = asyncio.run(
+        contexte_etude.agreger_intervenant(
+            payload, hubspot_contact_id=INTERVENANT, hubspot=HubSpotClient()
+        )
+    ).contexte
+
+    assert contexte.json_etude is not None
+    modifie = contexte.model_copy(
+        update={"json_etude": contexte.json_etude.model_copy(update={"payload": payload})}
+    )
+    phases = _phases(modifie, intervenant)
+    assert [numero for numero, _ in phases] == [1]
+    assert intervenant.nb_jeh == sum(jeh for _, jeh in phases)
+
+
+def test_gen07_les_proprietes_du_portail_se_lisent_avec_l_identite_sans_s_y_meler(
+    contexte, contact_hubspot
+):
+    """§15.15 : les propriétés que les balises désignent sur le contact de l'intervenant sont
+    lues **dans la même lecture groupée** que son identité, sans rien demander de plus que les
+    deux lectures séparées. Un nom du portail homonyme d'un nom canonique traduit — ici
+    `adresse`, que la correspondance fait lire sous `adresse_perso` — ne se confond pas avec lui."""
+    installer_correspondance(CorrespondanceHubSpot(proprietes_contact={"adresse": "adresse_perso"}))
+    route = contact_hubspot(
+        {**TEMOINS, "adresse_perso": "Adresse de l'identité", "adresse": "Propriété du portail"}
+    )
+
+    lu = asyncio.run(
+        contexte_etude.agreger_intervenant(
+            contexte.json_etude.payload,
+            hubspot_contact_id=INTERVENANT,
+            hubspot=HubSpotClient(),
+            noms_portail=("adresse", "secteur_libre"),
+        )
+    )
+
+    (appel,) = route.calls
+    demandees = json.loads(appel.request.content)["properties"]
+    assert sorted(demandees) == sorted(
+        {"adresse_perso", "adresse", "secteur_libre"}
+        | (set(PROPRIETES_CONTACT_GENERATION) - {"adresse"})
+    )
+    assert lu.contexte.adresse == "Adresse de l'identité"
+    assert lu.portail == {"adresse": "Propriété du portail"}
 
 
 def test_gen07_le_code_postal_et_le_numero_de_securite_sociale_gardent_leurs_zeros(
@@ -223,7 +300,7 @@ def test_gen07_un_intervenant_sans_taux_ni_phase_est_servi_sans_rien_inventer(
     intervenant = _agreger(contexte, contact_id="C-AUTRE")
 
     assert intervenant.taux_retribution is None
-    assert [(phase.numero, phase.nb_jeh) for phase in intervenant.phases] == [(2, 1)]
+    assert _phases(contexte, intervenant) == [(2, 1)]
     assert intervenant.nb_jeh == 1
 
 
@@ -238,18 +315,22 @@ def test_met16_un_contact_qui_n_est_pas_intervenant_de_l_etude_est_refuse(
 
     assert leve.value.code == CODE_VALIDATION_ERROR
     assert leve.value.details["errors"][0]["loc"] == ["body", "hubspot_contact_id"]
+    # Le refus de l'import, sous le même code : un seul contrôle de MET-16.
+    assert leve.value.details["errors"][0]["type"] == "intervenant_hors_etude"
     # Refusé **avant** toute lecture de données personnelles.
     assert not route.called
 
 
 def test_gen07_une_etude_sans_fiche_de_suivi_est_refusee(contexte, contact_hubspot):
-    contact_hubspot()
+    route = contact_hubspot()
     sans_json = contexte.model_copy(update={"json_etude": None})
 
     with pytest.raises(AppError) as leve:
         _agreger(sans_json)
 
     assert leve.value.code == CODE_VALIDATION_ERROR
+    assert leve.value.details["errors"][0]["type"] == "intervenant_hors_etude"
+    assert not route.called
 
 
 def test_nfr06_hubspot_indisponible_ne_produit_pas_un_contexte_a_trous(contexte, contact_hubspot):
@@ -363,4 +444,3 @@ def test_met18_le_contexte_intervenant_n_est_expose_par_aucune_route(client, ent
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
     assert "ContexteEtude" in schemas
     assert "ContexteIntervenant" not in schemas
-    assert "PhaseIntervenant" not in schemas

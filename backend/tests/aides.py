@@ -287,6 +287,15 @@ def requetes_sql() -> Iterator[list[str]]:
         event.remove(engine, "before_cursor_execute", _noter)
 
 
+def lectures_etudes_json(requetes: list[str]) -> list[str]:
+    """Lectures de la table `etudes_json` parmi les requêtes relevées par `requetes_sql`."""
+    return [
+        requete
+        for requete in requetes
+        if requete.lstrip().upper().startswith("SELECT") and "FROM etudes_json" in requete
+    ]
+
+
 # --- Confort ----------------------------------------------------------------------------
 
 

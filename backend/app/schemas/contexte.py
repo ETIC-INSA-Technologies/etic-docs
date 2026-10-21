@@ -15,7 +15,7 @@ possible, et le catalogue des sources de balises nomme déjà celles qu'il lit.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -75,9 +75,8 @@ class Officier(BaseModel):
 
     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
-    servi tel que l'annuaire le rend ; aucune balise du catalogue ne le lit aujourd'hui
-    (`services/resolution_balises.CHAMPS`) — un accord « le président » / « la présidente »
-    s'écrit dans le template, ou via l'intitulé du poste (`president.poste`) ; `nom_affiche`
+    servi tel que l'annuaire le rend ; les balises de civilité le lisent (`president.civilite`,
+    `services/resolution_balises.py`, section « Civilité des personnes ») ; `nom_affiche`
     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
     """
 
@@ -120,20 +119,6 @@ class ContexteEtude(BaseModel):
 # --- Contexte intervenant (GEN-07) -----------------------------------------------------
 
 
-class PhaseIntervenant(BaseModel):
-    """Une phase sur laquelle l'intervenant travaille, et **ses** JEH sur cette phase.
-
-    Reprise du JSON d'étude (bloc Phases) : rien n'est recalculé ici, et `nb_jeh` est le
-    nombre de JEH **de cet intervenant** sur la phase, jamais le total de la phase.
-    """
-
-    numero: int
-    titre: str
-    nb_jeh: int
-    date_debut: date | None = None
-    date_fin: date | None = None
-
-
 class ContexteIntervenant(BaseModel):
     """Ce qu'ajoute au contexte d'étude un document intervenant (GEN-07, cahier §5.5).
 
@@ -145,7 +130,7 @@ class ContexteIntervenant(BaseModel):
 
     Trois provenances s'y rejoignent, et c'est ce qui permet de dire **où corriger** une
     donnée manquante (GEN-04) : les champs d'identité viennent des propriétés du contact
-    HubSpot, `phases` et `nb_jeh` du JSON d'étude écrit par l'analyse du phasage, et
+    HubSpot, `nb_jeh` du JSON d'étude écrit par l'analyse du phasage, et
     `taux_retribution` de la fenêtre « Rétribution » de la carte (GEN-08).
 
     `code_postal` et `numero_securite_sociale` sont des **chaînes**, recopiées telles que
@@ -158,6 +143,8 @@ class ContexteIntervenant(BaseModel):
     #: Seule donnée que le JSON d'étude conserve de cette personne (MET-11, MET-18).
     hubspot_contact_id: str
 
+    #: Valeur brute de la liste de choix `civilite_contact` (`M.`, `Mme.`), que la résolution
+    #: imprime « M. » ou « Mme » (`resolution_balises`, section « Civilité des personnes »).
     civilite: str | None = None
     prenom: str | None = None
     nom: str | None = None
@@ -171,9 +158,9 @@ class ContexteIntervenant(BaseModel):
     #: Chaîne, zéros de tête compris — jamais un entier.
     numero_securite_sociale: str | None = None
 
-    #: Phases de l'intervenant, dans l'ordre du JSON d'étude.
-    phases: list[PhaseIntervenant] = Field(default_factory=list)
-    #: Total de ses JEH sur l'étude, tel que le calcule le JSON (MET-06).
+    #: Total de ses JEH sur l'étude, tel que le calcule le JSON (MET-06). Ses **phases** n'y sont
+    #: pas : la résolution les calcule depuis le JSON d'étude à chaque génération
+    #: (`resolution_balises`, liste `intervenant.phases`), avec ses JEH sur chacune.
     nb_jeh: int = 0
     #: Fraction du prix du JEH qui lui revient (`0.55` = 55 %) ; `null` tant que la fenêtre
     #: de rétribution n'a pas été confirmée, et la génération le refuse alors (GEN-04).

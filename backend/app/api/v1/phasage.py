@@ -21,6 +21,7 @@ sait afficher l'état après un dépôt sait l'afficher après une revérificati
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Body, File, Form, Path, Request, UploadFile
@@ -28,8 +29,11 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import depot_phasage
-from app.auth.deps import Gestion, Principal
+from app.auth.deps import Gestion, Principal, resoudre_droits_carte
+from app.core.constants import PERMISSION_WRITE
 from app.core.db import SessionDb
+from app.core.errors import forbidden
+from app.schemas.corrections import CorrectionsIn
 from app.schemas.phasage import (
     AnalyseOut,
     ContexteIn,
@@ -62,20 +66,35 @@ async def deposer_depuis_lien(
     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
     redemande un depuis la carte.
 
-    Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
-    (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
-    `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
-    ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est rangé dans le dossier
-    Drive de l'étude, sans devenir un document d'étude : l'analyse le désigne (`lien_drive`).
+    **Les droits du membre sont relus au dépôt** (audit sécurité du 2026-10-21, m1) : le lien
+    a été émis pour un `write`, mais un droit retiré, ou un compte passé `disabled` ou
+    `alumni`, dans ETIC Members entre l'émission et le dépôt doit refuser le dépôt — comme la
+    carte le refuse au plus tard 30 s après le retrait (cache des droits). La relecture suit
+    la consommation : un lien refusé pour droit retiré ne reste pas utilisable, et un refus
+    pour panne d'ETIC Members (`502`) se règle en redemandant un lien.
+
+    Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `403`
+    (`forbidden` avec `required_permission`, `account_disabled`, `account_alumni`), `502`
+    (ETIC Members indisponible), `400` (`format_non_accepte`, `fichier_trop_volumineux`), `409`
+    (`analyse_deja_ouverte`, `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA
+    non enregistrée), plus ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est
+    rangé dans le dossier Drive de l'étude, sans devenir un document d'étude : l'analyse le
+    désigne (`lien_drive`).
     """
     autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
+    permissions, is_superadmin = await resoudre_droits_carte(autorisation.membre_id)
+    principal = replace(
+        autorisation.principal, permissions=permissions, is_superadmin=is_superadmin
+    )
+    if not principal.a_permission(PERMISSION_WRITE):
+        raise forbidden(required_permission=PERMISSION_WRITE)
     return await _deposer(
         db,
         request=request,
         taches=taches,
         etude_id=autorisation.etude_id,
         fichier=fichier,
-        principal=autorisation.principal,
+        principal=principal,
     )
 
 
@@ -186,6 +205,34 @@ async def repartir(
         repartition=corps.phases,
         principal=principal,
         request=request,
+    )
+    return await etat_phasage.analyse_servie(db, ligne)
+
+
+@router.post(
+    "/{etude_id}/corriger",
+    summary="Corrige les phases et les livrables d'une analyse prête, avant confirmation (PHA-06)",
+)
+async def corriger(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    etude_id: IdEtude,
+    corps: Annotated[CorrectionsIn, Body()],
+) -> AnalyseOut:
+    """Corrige le résultat de l'analyse prête — l'aperçu servi en retour est recalculé.
+
+    Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
+    a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
+    remplacés dans leur nouvel ordre, ces derniers avec leurs phases. Rien n'est écrit au JSON
+    d'étude : la confirmation reste celle de PHA-06.
+
+    Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
+    phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la
+    correction (PHA-04, écarts nommés) ; `502` / `409` de MET-10.
+    """
+    ligne = await analyse_phasage.corriger(
+        db, etude_id=etude_id, corrections=corps, principal=principal, request=request
     )
     return await etat_phasage.analyse_servie(db, ligne)
 

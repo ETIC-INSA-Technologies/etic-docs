@@ -3,7 +3,7 @@ import { useBalises, useSourcesBalises } from "../../hooks/useBalises";
 import { useLibelleDonnee, useLibellesProvenance } from "../../hooks/useLibellesBalises";
 import { filtrerBalises } from "../../lib/balises";
 import { grouperPar } from "../../lib/grouper";
-import { estTypeAvenant, estTypeIntervenant } from "../../lib/typesDocument";
+import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
 import type { ProvenanceBalise, TypeDocument } from "../../types/api";
 import { ResumeSource } from "../balises/SourceBalise";
 import { Button } from "../Button";
@@ -15,7 +15,8 @@ import { Modal } from "../Modal";
  * Ajout de balises à un type, plusieurs d'un coup : la liste du référentiel, privée de celles
  * que le type emploie déjà, cherchable et rangée par provenance. Ne sont pas proposées celles
  * que le type ne remplirait jamais : l'intervenant hors d'un document intervenant, le document
- * d'origine hors d'un avenant (le serveur les refuse de toute façon).
+ * d'origine hors d'un avenant, le livrable désigné hors d'un PVFR (le serveur les refuse de
+ * toute façon).
  *
  * « Nouvelle balise » ouvre la création sans quitter le type : `onCreer` s'en charge, et la
  * balise créée lui est ajoutée.
@@ -47,6 +48,7 @@ export function ModaleAjoutBalises({
     const employees = new Set(type.balises_ids);
     const intervenant = estTypeIntervenant(type);
     const avenant = estTypeAvenant(type);
+    const livrable = estTypeLivrable(type);
     const rangs = new Map((sources.data?.provenances ?? []).map((p, rang) => [p.cle, rang]));
     const rang = (provenance: ProvenanceBalise | null) =>
       (provenance === null ? undefined : rangs.get(provenance)) ?? Number.MAX_SAFE_INTEGER;
@@ -55,7 +57,8 @@ export function ModaleAjoutBalises({
         (balise) =>
           !employees.has(balise.id) &&
           (intervenant || !balise.intervenant) &&
-          (avenant || !balise.avenant),
+          (avenant || !balise.avenant) &&
+          (livrable || !balise.livrable),
       )
       .sort((a, b) => rang(a.provenance) - rang(b.provenance) || a.cle.localeCompare(b.cle, "fr-FR"));
   }, [balises.data, sources.data, type]);
@@ -75,7 +78,7 @@ export function ModaleAjoutBalises({
 
   return (
     <Modal
-      titre={`Ajouter des balises à ${type.code}`}
+      titre={`Ajouter des balises à ${type.code_affiche}`}
       onFermer={onFermer}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">

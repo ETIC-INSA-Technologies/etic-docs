@@ -51,7 +51,7 @@ _MESSAGE_EN_PREMIER = frozenset(
         "not_implemented",
         "external_service_unavailable",
         "conflit_si_doublon",
-        "_erreur_schema",
+        "erreur_schema",
     }
 )
 #: Constructeurs dont le message est le **second** argument positionnel (après le code).

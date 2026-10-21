@@ -400,6 +400,77 @@ describe("frais par défaut en pourcentage (ADM-04, §5.4.4)", () => {
     expect(simulation.appels.some((appel) => appel.methode === "PUT")).toBe(false);
   });
 
+  it("règle l'acompte et les deux durées de recette, chacun avec son champ propre", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const acompte = (await screen.findByLabelText("Acompte")) as HTMLInputElement;
+    const intermediaire = screen.getByLabelText(
+      "Recette d'un livrable intermédiaire",
+    ) as HTMLInputElement;
+    const finale = screen.getByLabelText("Recette du livrable final") as HTMLInputElement;
+    expect([acompte.placeholder, intermediaire.placeholder, finale.placeholder]).toEqual([
+      "30",
+      "1",
+      "2",
+    ]);
+
+    fireEvent.change(finale, { target: { value: "1,5" } });
+    expect(screen.getByText(/nombre entier de semaines/)).toBeDefined();
+    fireEvent.change(finale, { target: { value: "3" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enregistrer la durée « Recette du livrable final »" }),
+    );
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "duree_recette_finale_semaines", valeur: 3 });
+  });
+
+  it.each(["0", "0,5", "99,5", "100"])("refuse un acompte par défaut à %s", async (saisie) => {
+    simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const acompte = await screen.findByLabelText("Acompte");
+    const enregistrer = screen.getByRole("button", {
+      name: /Enregistrer le pourcentage « Acompte »/,
+    }) as HTMLButtonElement;
+
+    fireEvent.change(acompte, { target: { value: saisie } });
+    expect(screen.getByText("De 1 % à 99 %, au centième.")).toBeDefined();
+    expect(enregistrer.disabled).toBe(true);
+  });
+
+  it.each([
+    ["1", 1],
+    ["30,25", 30.25],
+    ["99", 99],
+  ])("enregistre un acompte par défaut à %s", async (saisie, valeur) => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    fireEvent.change(await screen.findByLabelText("Acompte"), { target: { value: saisie } });
+    fireEvent.click(screen.getByRole("button", { name: /Enregistrer le pourcentage « Acompte »/ }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "pourcentage.acompte_defaut", valeur });
+  });
+
+  it("règle le délai de validité d'une proposition avec son champ propre", async () => {
+    const { ecritures } = simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const delai = (await screen.findByLabelText("Validité d'une proposition")) as HTMLInputElement;
+    expect(delai.placeholder).toBe("30");
+
+    fireEvent.change(delai, { target: { value: "400" } });
+    expect(screen.getByText(/nombre entier de jours/)).toBeDefined();
+    fireEvent.change(delai, { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer le délai de validité" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "delai_validite_proposition_jours", valeur: 45 });
+  });
+
   it("propose la valeur usuelle de chaque frais quand rien n'est réglé", async () => {
     simulerReglages([]);
     rendrePage(<ParametresPage />, "/parametres");

@@ -20,6 +20,7 @@ from app.integrations.drive import (
     SOUS_DOSSIER_ETUDES,
     SOUS_DOSSIER_TEMPLATES,
     DriveClient,
+    FichierDrive,
     client_drive_partage,
     lien_fichier,
     nom_dossier_etude,
@@ -378,7 +379,17 @@ async def test_adm03_un_fichier_est_lu_par_son_identifiant(client_drive, drive_s
     assert fichier.nom == "Convention"
     assert fichier.parents == (drive_simule.dossiers[("RACINE", SOUS_DOSSIER_TEMPLATES)],)
     assert fichier.corbeille is False
-    assert drive_simule.parametres("get")[0]["supportsAllDrives"] is True
+    assert fichier.version == drive_simule.version(identifiant)
+    (lecture,) = drive_simule.parametres("get")
+    assert lecture["supportsAllDrives"] is True
+    assert {champ.strip() for champ in lecture["fields"].split(",")} >= {"trashed", "version"}
+
+
+def test_la_version_d_un_fichier_lu_ailleurs_que_par_son_identifiant_est_inconnue():
+    """Seul `files.get` demande la version : une copie ou un listage n'en a pas, et un examen
+    de template sans version n'est pas mis en cache."""
+    assert FichierDrive.depuis_api({"id": "F", "version": "12"}).version == "12"
+    assert FichierDrive.depuis_api({"id": "F"}).version is None
 
 
 async def test_adm03_un_fichier_inconnu_du_drive_vaut_none(client_drive, drive_simule):

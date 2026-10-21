@@ -23,7 +23,7 @@ export function ModaleSuppressionType({
       titre="Supprimer le type"
       message={
         <>
-          Supprimer le type {type.code} — {type.libelle} ? Cette action est définitive.
+          Supprimer le type {type.code_affiche} — {type.libelle} ? Cette action est définitive.
         </>
       }
       details={

@@ -1,11 +1,21 @@
-"""Clients Google Docs et Google Slides — **remplacement des balises d'un template** (GEN-03).
+"""Clients Google Docs et Google Slides — **remplissage et composition d'un document** (GEN-03).
 
-§5.5, INT-05, NFR-03, NFR-06, NFR-07. Deux gestes de la génération, dans cet ordre :
+§5.5, §5.7, INT-05, NFR-03, NFR-06, NFR-07. Deux gestes de la génération, dans cet ordre :
 
-- `texte()` lit le **template** pour relever les balises qu'il porte réellement. Avant la copie,
+- `lire_entier()` lit le **template** pour relever les balises qu'il porte réellement (son
+  `texte`) et, s'il en a, ses marqueurs (sa `structure()`), en un seul `get`. Avant la copie,
   parce que GEN-04 refuse une génération incomplète et qu'un refus après la copie laisserait le
-  fichier orphelin qu'interdit NFR-06 ;
+  fichier orphelin qu'interdit NFR-06 ; `texte()` en est le relevé seul ;
 - `remplacer_balises()` remplit la **copie** déposée par `drive.copier`.
+
+Et deux de plus pour la **génération composée** (§5.7, GEN-09 à GEN-15), branchées par les
+exécuteurs des rendus (`services/rendus/executeur_docs.py`, `executeur_slides.py`) :
+
+- `lire_structure()` lit un template ou sa copie avec ses identifiants d'objets, indices et
+  tailles (`docs_slides_structure`) — ce qu'un rendu doit savoir pour dupliquer, insérer ou
+  supprimer, et ce que le contrôle des marqueurs lit (`services/rendus/marqueurs.py`) ;
+- `appliquer()` envoie un lot de requêtes quelconques (`docs_slides_requetes`) en un seul
+  `batchUpdate`, atomique côté Google.
 
 La copie garde le type de sa source, et c'est ce type qui désigne l'API :
 `application/vnd.google-apps.document` → API Google Docs, `…presentation` → API Google Slides.
@@ -34,10 +44,21 @@ lisible, mais dont la cause est une case à cocher dans la console.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from app.integrations.base import SERVICE_DRIVE, IntegrationError
+from app.integrations.docs_slides_requetes import remplacer_tout_texte
+from app.integrations.docs_slides_structure import (
+    MASQUE_DOCUMENT,
+    MASQUE_PRESENTATION,
+    StructureDocument,
+    StructurePresentation,
+    iterer_onglets,
+    lire_document,
+    lire_presentation,
+)
 from app.integrations.drive import (
     MIME_DOCUMENT,
     MIME_PRESENTATION,
@@ -61,16 +82,48 @@ def est_template_supporte(mime_type: str) -> bool:
     return mime_type in MIMES_TEMPLATE_SUPPORTES
 
 
+@dataclass(frozen=True, slots=True)
+class LectureEntiere:
+    """La réponse entière d'un `documents.get` ou `presentations.get` (`lire_entier`)."""
+
+    mime_type: str
+    reponse: Mapping[str, Any]
+
+    @property
+    def texte(self) -> str:
+        """Le texte relevé, paragraphe par paragraphe — celui de `DocsSlidesClient.texte()`."""
+        paragraphes = (
+            _paragraphes_document(self.reponse)
+            if self.mime_type == MIME_DOCUMENT
+            else _paragraphes_presentation(self.reponse)
+        )
+        return "\n".join(paragraphes)
+
+    def structure(self) -> StructurePresentation | StructureDocument:
+        """La structure — celle de `DocsSlidesClient.lire_structure()`, lue sans masque."""
+        if self.mime_type == MIME_DOCUMENT:
+            return lire_document(self.reponse)
+        return lire_presentation(self.reponse)
+
+
+def occurrences_remplacees(reponse: Mapping[str, Any] | None) -> int:
+    """`occurrencesChanged` de la réponse d'un `replaceAllText` (Docs ou Slides) ; `0` pour une
+    réponse absente, vide ou d'une autre requête."""
+    remplacement = (reponse or {}).get("replaceAllText") or {}
+    return int(remplacement.get("occurrencesChanged") or 0)
+
+
 class DocsSlidesClient(ClientGoogle):
     """Remplissage des balises d'un document ou d'une présentation Google (GEN-03, §5.5).
 
     Même socle que `DriveClient` : même compte de service, même traduction des pannes (NFR-06),
-    mêmes rejeux `num_retries` de `googleapiclient` (NFR-07), même nom de service dans les erreurs
-    — les trois API parlent du même Drive partagé.
+    même nom de service dans les erreurs — les trois API parlent du même Drive partagé. Les
+    lectures sont rejouées par `num_retries` de `googleapiclient` (NFR-07) ; un `batchUpdate`,
+    **jamais** (`_batch_update`).
 
-    Deux services `googleapiclient` au lieu d'un, `docs` et `slides`, construits **par thread** et
-    **à la demande** : une association qui n'a que des templates Docs ne construira jamais le
-    service Slides.
+    Deux services `googleapiclient` au lieu d'un, `docs` et `slides`, construits **par thread**,
+    **dans** la fonction que l'exécuteur joue, et **à la demande** : une association qui n'a que
+    des templates Docs ne construira jamais le service Slides.
 
     En production, passer par `client_docs_slides_partage()` : un client par processus garde ses
     services construits d'une génération à l'autre, là où un client neuf par requête repaierait la
@@ -142,35 +195,116 @@ class DocsSlidesClient(ClientGoogle):
             return {}
 
         cherches = sorted(remplacements)
-        requetes = [
-            {
-                "replaceAllText": {
-                    # `matchCase` : `{{Client}}` et `{{client}}` sont deux balises, pas une.
-                    "containsText": {"text": cherche, "matchCase": True},
-                    "replaceText": str(remplacements[cherche]),
-                }
-            }
-            for cherche in cherches
-        ]
-        http_error = _erreur_http_google()
-        service = self._service(mime_type)
-        corps = {"requests": requetes}
+        # Sans critère de page ni d'onglet, `replaceAllText` a le même corps dans les deux API :
+        # `matchCase` y est posé — `{{Client}}` et `{{client}}` sont deux balises, pas une.
+        requetes = [remplacer_tout_texte(cherche, remplacements[cherche]) for cherche in cherches]
+        reponses = await self._batch_update(file_id, mime_type, requetes, "remplacer les balises")
+        return self._occurrences(cherches, reponses)
 
-        # `batchUpdate` ne fait que **construire** la requête (`googleapiclient` sépare
-        # construction et exécution) : rien ne part du fil de la boucle, seul `execute` part
-        # dans l'exécuteur. Les deux API diffèrent par le nom de la collection et celui du
-        # paramètre d'identifiant ; le corps, lui, est le même.
-        requete = (
-            service.documents().batchUpdate(documentId=file_id, body=corps)
-            if mime_type == MIME_DOCUMENT
-            else service.presentations().batchUpdate(presentationId=file_id, body=corps)
+    async def appliquer(
+        self, *, file_id: str, mime_type: str, requetes: Sequence[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Applique un lot de requêtes quelconques en **un seul** `batchUpdate` (§5.7).
+
+        Les requêtes viennent des constructeurs de `docs_slides_requetes` ; Google les valide
+        toutes avant d'en appliquer une, puis les applique **dans l'ordre** et **atomiquement** :
+        un lot refusé ne laisse rien (même garantie que `remplacer_balises`, NFR-06).
+
+        Rend une réponse **par requête**, dans l'ordre — `{}` pour une requête sans réponse
+        (`deleteObject`, `insertTableRows`…), `{"duplicateObject": {"objectId": …}}` pour une
+        duplication, `{"replaceAllText": {"occurrencesChanged": …}}` pour un remplacement
+        (`occurrences_remplacees`). Une réponse plus courte que le lot est complétée par des
+        `{}` plutôt que de lever au milieu d'une génération.
+
+        Même traduction des pannes que les autres appels, mais **aucun rejeu** (`_batch_update`) :
+        un `batchUpdate` refusé est une `IntegrationError` `http_400`, sans rien du document dans
+        le message (NFR-05). Un lot vide n'appelle pas l'API, que Google refuserait en `400`.
+
+        `ValueError` si le fichier n'est ni un Google Docs ni un Google Slides.
+
+        Appelé par les exécuteurs des rendus (`services/rendus/executeur_docs.py`,
+        `services/rendus/executeur_slides.py`).
+        """
+        if mime_type not in self._APIS:
+            raise ValueError(f"Type de document non modifiable : {mime_type!r}")
+        if not requetes:
+            return []
+        reponses = await self._batch_update(
+            file_id, mime_type, [dict(r) for r in requetes], "composer un document"
+        )
+        return [
+            dict(reponses[rang]) if rang < len(reponses) else {} for rang in range(len(requetes))
+        ]
+
+    async def lire_structure(
+        self, *, file_id: str, mime_type: str
+    ) -> StructurePresentation | StructureDocument:
+        """Structure d'un Google Slides ou d'un Google Docs, pour composer (§5.7).
+
+        À la différence de `texte()`, garde ce qu'un rendu doit viser : identifiants d'objets,
+        rang des diapositives, tailles et transformations (Slides, en EMU), indices de début et
+        de fin (Docs, en unités UTF-16), lignes et cellules des tableaux, taille de police de
+        chaque fragment. Voir `docs_slides_structure` pour le modèle.
+
+        **Un masque `fields`** ne demande que l'utile (`MASQUE_PRESENTATION`, `MASQUE_DOCUMENT`) :
+        ni masters, ni layouts, ni la plupart des styles. Le choix inverse de `texte()`, et pour
+        une raison inverse : là, un masque incomplet ferait manquer une balise ; ici, un élément
+        non décrit reste visible (`SorteElement.AUTRE`) et un sous-arbre trop profond est demandé
+        entier.
+
+        Ce qui est lu, et qui diffère de `texte()` :
+
+        - **Slides** — les notes du présentateur **sont** lues (`Diapositive.notes`) : un rendu
+          peut y trouver une consigne ; ce n'est pas un relevé de balises ;
+        - **Docs** — tous les onglets (`includeTabsContent=True`), à plat ; le corps en éléments
+          structurels, et les en-têtes et pieds par identifiant de segment. Les notes de bas de
+          page et le contenu d'un sommaire ne sont pas détaillés.
+
+        `ValueError` si le fichier n'est ni un Google Docs ni un Google Slides ;
+        `IntegrationError` `reponse_inexploitable` pour un document sans onglet.
+        """
+        if mime_type not in self._APIS:
+            raise ValueError(f"Type de document non lisible : {mime_type!r}")
+        masque = MASQUE_DOCUMENT if mime_type == MIME_DOCUMENT else MASQUE_PRESENTATION
+        return await self._get(
+            file_id,
+            mime_type,
+            LectureEntiere.structure,
+            libelle="lire la structure d'un document",
+            fields=masque,
         )
 
-        def _executer() -> dict[str, Any]:
-            return requete.execute(num_retries=self._max_retries)
+    async def _batch_update(
+        self, file_id: str, mime_type: str, requetes: list[dict[str, Any]], libelle: str
+    ) -> list[Any]:
+        """Un `batchUpdate`, une requête HTTP ; rend la liste `replies`.
 
-        reponse = await self._appeler(_executer, http_error, "remplacer les balises")
-        return self._occurrences(cherches, reponse)
+        Service et requête sont construits **dans** `_executer`, donc dans le thread qui
+        l'exécute (voir `ClientGoogle`). Les deux API diffèrent par le nom de la collection et
+        celui du paramètre d'identifiant ; le corps, lui, a la même forme.
+
+        **Aucun rejeu** (`num_retries=0`), comme `DriveClient.copier` : un lot n'est pas
+        idempotent. `googleapiclient` rejouerait après un délai dépassé ou un `5xx`, alors que
+        Google a pu appliquer le lot : une composition Slides échouerait en `400` (identifiants
+        déjà pris), une composition Docs insérerait ou supprimerait **une seconde fois** à des
+        indices décalés, et un remplacement rendrait `occurrencesChanged = 0`, donc un faux
+        `409 balise_non_remplacee`. Un lot en échec fait échouer la génération, compensée
+        (NFR-06), que l'utilisateur relance. Son délai est `GOOGLE_TIMEOUT_LOT_SECONDS`.
+        """
+        http_error = _erreur_http_google()
+        corps = {"requests": requetes}
+
+        def _executer() -> dict[str, Any]:
+            service = self._service(mime_type, self._delai_lot)
+            requete = (
+                service.documents().batchUpdate(documentId=file_id, body=corps)
+                if mime_type == MIME_DOCUMENT
+                else service.presentations().batchUpdate(presentationId=file_id, body=corps)
+            )
+            return requete.execute(num_retries=0)
+
+        reponse = await self._appeler(_executer, http_error, libelle)
+        return list((reponse or {}).get("replies") or [])
 
     async def texte(self, *, file_id: str, mime_type: str) -> str:
         """Texte d'un template Google Docs ou Slides, **paragraphe par paragraphe** (GEN-04).
@@ -220,62 +354,78 @@ class DocsSlidesClient(ClientGoogle):
 
         `ValueError` si le fichier n'est ni un Google Docs ni un Google Slides.
         """
+        return (await self.lire_entier(file_id=file_id, mime_type=mime_type)).texte
+
+    async def lire_entier(self, *, file_id: str, mime_type: str) -> LectureEntiere:
+        """Un Google Docs ou Slides lu **en un `get`, sans masque** : son texte (`texte()`) et,
+        à la demande, sa structure (`lire_structure()`), tirés de la même réponse.
+
+        C'est la lecture d'un template avant la génération (`types_document.examiner_template`) :
+        le relevé des balises et l'analyse des marqueurs portent sur un seul et même état du
+        fichier, en un appel au lieu de deux. Le masque de `lire_structure` ne fait que
+        restreindre la réponse (« fields » de la référence) : la structure lue sur la réponse
+        entière est la même.
+
+        `ValueError` si le fichier n'est ni un Google Docs ni un Google Slides.
+        """
         if mime_type not in self._APIS:
             raise ValueError(f"Type de template non lisible : {mime_type!r}")
+        return await self._get(
+            file_id, mime_type, lambda lu: lu, libelle="lire le texte d'un template"
+        )
 
+    async def _get[T](
+        self,
+        file_id: str,
+        mime_type: str,
+        lire: Callable[[LectureEntiere], T],
+        *,
+        libelle: str,
+        fields: str | None = None,
+    ) -> T:
+        """Un `documents.get` (tous onglets) ou `presentations.get`, sous masque `fields` s'il
+        est donné, rejoué par `num_retries` comme toute lecture.
+
+        `lire` tire de la réponse ce que l'appelant en garde ; il tourne **dans** le thread de
+        l'exécuteur, avec la requête : le parcours d'une réponse de plusieurs centaines de
+        kilo-octets ne bloque pas la boucle d'événements.
+        """
         http_error = _erreur_http_google()
-        service = self._service(mime_type)
-        requete = (
-            service.documents().get(documentId=file_id, includeTabsContent=True)
-            if mime_type == MIME_DOCUMENT
-            else service.presentations().get(presentationId=file_id)
-        )
+        masque = {} if fields is None else {"fields": fields}
 
-        def _executer() -> dict[str, Any]:
-            return requete.execute(num_retries=self._max_retries)
+        def _executer() -> T:
+            service = self._service(mime_type)
+            requete = (
+                service.documents().get(documentId=file_id, includeTabsContent=True, **masque)
+                if mime_type == MIME_DOCUMENT
+                else service.presentations().get(presentationId=file_id, **masque)
+            )
+            reponse = requete.execute(num_retries=self._max_retries)
+            return lire(LectureEntiere(mime_type=mime_type, reponse=reponse or {}))
 
-        reponse = await self._appeler(_executer, http_error, "lire le texte d'un template")
-        paragraphes = (
-            _paragraphes_document(reponse or {})
-            if mime_type == MIME_DOCUMENT
-            else _paragraphes_presentation(reponse or {})
-        )
-        return "\n".join(paragraphes)
+        return await self._appeler(_executer, http_error, libelle)
 
     @staticmethod
-    def _occurrences(cherches: list[str], reponse: Any) -> dict[str, int]:
+    def _occurrences(cherches: list[str], reponses: list[Any]) -> dict[str, int]:
         """Apparie les réponses aux requêtes — « The order of replies matches that of the
         requests. »
 
         Une réponse plus courte que la liste des requêtes ne devrait pas exister ; si elle
         arrivait, mieux vaut un `0` explicite qu'une `IndexError` au milieu d'une génération.
         """
-        reponses = list((reponse or {}).get("replies") or [])
-        occurrences: dict[str, int] = {}
-        for rang, cherche in enumerate(cherches):
-            reponse_requete = reponses[rang] if rang < len(reponses) else {}
-            remplacement = (reponse_requete or {}).get("replaceAllText") or {}
-            occurrences[cherche] = int(remplacement.get("occurrencesChanged") or 0)
-        return occurrences
+        return {
+            cherche: occurrences_remplacees(reponses[rang] if rang < len(reponses) else None)
+            for rang, cherche in enumerate(cherches)
+        }
 
     # ------------------------------------------------------------------ interne
 
-    def _service(self, mime_type: str) -> Any:
-        """Service Docs **ou** Slides, propre au thread courant (`httplib2` n'est pas thread-safe).
-
-        Deux services pour un client, contre un seul pour `DriveClient` : d'où un dictionnaire par
-        thread plutôt qu'un attribut.
-        """
-        services: dict[str, Any] | None = getattr(self._local, "services", None)
-        if services is None:
-            services = {}
-            self._local.services = services
-        service = services.get(mime_type)
-        if service is None:
-            api, version = self._APIS[mime_type]
-            service = self._construire_service(api, version)
-            services[mime_type] = service
-        return service
+    def _service(self, mime_type: str, delai: float | None = None) -> Any:
+        """Service Docs **ou** Slides, propre au thread courant (`httplib2` n'est pas thread-safe),
+        au délai d'une lecture par défaut. À n'appeler que dans une fonction passée à `_appeler`
+        — construit sur la boucle, il serait partagé par tous les threads de l'exécuteur."""
+        api, version = self._APIS[mime_type]
+        return self._service_du_thread(api, version, self._timeout if delai is None else delai)
 
 
 # --------------------------------------------------------------------------------------
@@ -292,7 +442,11 @@ def _paragraphes_document(document: Mapping[str, Any]) -> list[str]:
     un texte vide, donc un template « sans balise », donc un refus de génération incompréhensible.
     Mieux vaut nommer la panne.
     """
-    onglets = list(_onglets(document.get("tabs") or []))
+    onglets = [
+        onglet["documentTab"]
+        for onglet in iterer_onglets(document.get("tabs") or [])
+        if isinstance(onglet.get("documentTab"), Mapping)
+    ]
     if not onglets:
         raise IntegrationError(
             SERVICE_DRIVE,
@@ -304,17 +458,6 @@ def _paragraphes_document(document: Mapping[str, Any]) -> list[str]:
         for conteneur in _conteneurs_onglet(onglet):
             paragraphes.extend(_paragraphes_structurels(conteneur.get("content") or []))
     return paragraphes
-
-
-def _onglets(tabs: Iterable[Any]) -> Iterator[Mapping[str, Any]]:
-    """Chaque `documentTab`, onglets enfants compris — la portée de `replaceAllText`."""
-    for onglet in tabs:
-        if not isinstance(onglet, Mapping):
-            continue
-        contenu = onglet.get("documentTab")
-        if isinstance(contenu, Mapping):
-            yield contenu
-        yield from _onglets(onglet.get("childTabs") or [])
 
 
 def _conteneurs_onglet(onglet: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:

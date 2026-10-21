@@ -10,6 +10,16 @@ date de synchronisation (celle de sa création). Seule une lecture de HubSpot po
 bloc, `source` n'avait plus qu'une valeur : il disparaît. Les payloads en version 3 ont été
 convertis une fois par la migration `0020` ; plus aucun code ne les relit.
 
+Ajouts facultatifs du 2026-10-19, restés dans la version 4 (règle du paquet) : phases
+**offertes** et **optionnelles**, **phase de rattachement** d'un livrable (GEN-16), **identifiant**
+de livrable (MET-20), total des **JEH facturés** et bloc **acompte** (GEN-18). Les éléments à
+fournir par le client ne prennent pas d'identifiant : ils ne dérivent plus de `Livrable`. Ajouts
+facultatifs du 2026-10-20 : les **phases** d'un élément à fournir par le client (GEN-16), le
+**type de client** (GEN-14).
+Deux invariants de liste s'y ajoutent — numéros de phase et identifiants de livrable uniques — :
+un resserrement, admis sans nouvelle version parce que la base est remise à zéro au déploiement
+des types de référence (§15.19).
+
 Depuis la version 3 : `etude.type_contrat` et `etude.titre` sont **requis** (le titre reste
 nullable : une transaction dont le nom ne porte que l'identifiant n'en a pas), et l'horodatage
 du bloc `sync` s'appelle `synchronise_le`.
@@ -46,10 +56,12 @@ filtres par plage.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 #: Version de ce schéma — seule déclaration du littéral : `SCHEMA_VERSION_COURANTE` (paquet)
 #: la reprend, le paquet ne connaissant qu'une version relisible.
@@ -64,8 +76,10 @@ _MOTIF_DATE_ISO: Final[re.Pattern[str]] = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 #: Identifiant d'étude, tous types de contrat confondus (§5.1.1) : `3732`, `4117`, `41171`.
 _MOTIF_NUMERO_ETUDE: Final[str] = r"^[0-9]{4}(?:[1-9][0-9]*)?$"
 
-_LONGUEUR_MAX_COURTE: Final[int] = 300
-_LONGUEUR_MAX_TEXTE: Final[int] = 20_000
+#: Bornes des textes du JSON d'étude, que reprennent les saisies refusées en amont : correction
+#: de la génération (`schemas/corrections.py`) et extraction du phasage.
+LONGUEUR_MAX_COURTE: Final[int] = 300
+LONGUEUR_MAX_TEXTE: Final[int] = 20_000
 _LONGUEUR_MAX_ID_EXTERNE: Final[int] = 128
 
 
@@ -186,9 +200,9 @@ class Synthese(_Bloc):
     """Description courte, objectifs et limites — les deux derniers cadrent le périmètre
     contractuel de l'étude (cahier §5.4.1)."""
 
-    description: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
-    objectifs: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
-    limites: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
+    description: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    objectifs: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    limites: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
 
 
 class Dates(_Bloc):
@@ -274,8 +288,8 @@ class Phase(_Bloc):
     """Phase de l'étude. `prix_phase` est **calculé** (MET-06)."""
 
     numero: int = Field(ge=1)
-    titre: str = Field(min_length=1, max_length=_LONGUEUR_MAX_COURTE)
-    description: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
+    titre: str = Field(min_length=1, max_length=LONGUEUR_MAX_COURTE)
+    description: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
 
     #: Journées Étude Homme (glossaire §16), comptées en unités entières.
     nb_jeh: int = Field(ge=0)
@@ -303,39 +317,140 @@ class Phase(_Bloc):
     #: qui fait quoi.
     intervenants: list[IntervenantPhase] = Field(default_factory=list)
 
+    #: Phase **offerte** (GEN-16, §15.17) : réalisée et comptée dans les JEH, les JEH par
+    #: intervenant et la rétribution, mais facturée 0 € — son prix n'entre pas dans le prix
+    #: total, et le budget l'affiche « OFFERT ». Son `prix_phase` reste calculé.
+    offerte: bool = False
+    #: Phase **optionnelle** (GEN-16, §15.17) : proposée en plus de la prestation de base, elle
+    #: n'entre dans aucun total. Une phase n'est jamais offerte et optionnelle à la fois.
+    optionnelle: bool = False
+
     @property
     def planifiee_en_semaines(self) -> bool:
         return self.semaine_debut is not None
 
+    @property
+    def facturee(self) -> bool:
+        """Phase facturée ordinaire : ni offerte ni optionnelle (GEN-16). C'est sur elles seules
+        que portent le prix total et la cohérence avec la transaction (PHA-04)."""
+        return not (self.offerte or self.optionnelle)
+
     @model_validator(mode="after")
     def _coherence(self) -> Phase:
-        if (self.semaine_debut is None) != (self.semaine_fin is None):
-            raise ValueError("une phase planifiée en semaines porte sa semaine de début et de fin")
+        verifier_phase(
+            offerte=self.offerte,
+            optionnelle=self.optionnelle,
+            semaine_debut=self.semaine_debut,
+            semaine_fin=self.semaine_fin,
+        )
+        self.intervenants = intervenants_ecrits(self.nb_jeh, self.intervenants)
         if self.planifiee_en_semaines:
-            if self.semaine_fin < self.semaine_debut:  # type: ignore[operator]
-                raise ValueError("la semaine de fin de phase précède sa semaine de début")
-        elif self.date_debut and self.date_fin and self.date_fin < self.date_debut:
+            return self
+        if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
             raise ValueError("la date de fin de phase précède sa date de début")
         return self
 
 
-class Livrable(_Bloc):
-    """Livrable fourni au client (champs texte libres, cahier §5.4.1)."""
-
-    nom: str = Field(min_length=1, max_length=_LONGUEUR_MAX_COURTE)
-    fonctionnalites: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
-    utilisation: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
-    ressources: str | None = Field(default=None, max_length=_LONGUEUR_MAX_TEXTE)
-    format: str | None = Field(default=None, max_length=_LONGUEUR_MAX_COURTE)
+def sans_intervenant_a_zero(intervenants: Sequence[IntervenantPhase]) -> list[IntervenantPhase]:
+    """Les intervenants d'une phase qui y réalisent des JEH : un intervenant à 0 n'y travaille
+    pas."""
+    return [jeh for jeh in intervenants if jeh.nb_jeh > 0]
 
 
-class ElementClient(Livrable):
-    """Élément à fournir **par le client** — prérequis, même forme qu'un livrable.
+def repartition_juste(nb_jeh: int, intervenants: Sequence[IntervenantPhase]) -> bool:
+    """La répartition des JEH d'une phase tombe juste (PHA-05, MET-17) : aucun intervenant cité
+    deux fois, et la somme de leurs JEH égale ceux de la phase. **Le** prédicat, lu par
+    `intervenants_ecrits` et par le refus d'une saisie (`phasage_resultat.erreurs_repartition`).
+    """
+    identifiants = [jeh.hubspot_contact_id for jeh in intervenants]
+    sans_doublon = len(set(identifiants)) == len(identifiants)
+    return sans_doublon and sum(jeh.nb_jeh for jeh in intervenants) == nb_jeh
+
+
+def intervenants_ecrits(
+    nb_jeh: int, intervenants: Sequence[IntervenantPhase]
+) -> list[IntervenantPhase]:
+    """Les intervenants d'une phase tels que le JSON d'étude les écrit (décision du
+    2026-10-21) : sans intervenant à 0 JEH — l'éditeur de la génération et la saisie de la
+    répartition les citent, pour dire « rien sur cette phase » —, quel que soit le chemin
+    d'écriture, édition du JSON comprise.
+
+    Le retrait ne vaut que pour une répartition **juste** (`repartition_juste`, le prédicat
+    même du refus d'une saisie — l'alignement des deux est garanti par ce partage) : il ne
+    change alors rien à ce que contrôle `repartition_jeh_phase` (MET-17). Une répartition fausse
+    reste telle qu'écrite, pour que ce contrôle la signale : `[{C, 5}, {C, 0}]` y reste un
+    doublon, et `[{A, 0}]` sur une phase de 5 JEH une somme fausse, au lieu d'une liste vidée
+    que le contrôle ne lirait plus.
+    """
+    if repartition_juste(nb_jeh, intervenants):
+        return sans_intervenant_a_zero(intervenants)
+    return list(intervenants)
+
+
+def verifier_phase(
+    *, offerte: bool, optionnelle: bool, semaine_debut: int | None, semaine_fin: int | None
+) -> None:
+    """Les invariants d'une phase qui ne tiennent pas à ses dates : jamais offerte et optionnelle
+    à la fois, semaines de début et de fin données ensemble, dans l'ordre. Lus par `Phase` et par
+    la correction de la génération (`schemas/corrections.py`), qui les refuse au bord.
+
+    Raises:
+        ValueError: un invariant n'est pas tenu (422 sur le champ, sous Pydantic).
+    """
+    if offerte and optionnelle:
+        raise ValueError("une phase ne peut pas être à la fois offerte et optionnelle")
+    if (semaine_debut is None) != (semaine_fin is None):
+        raise ValueError("une phase planifiée en semaines porte sa semaine de début et de fin")
+    if semaine_debut is not None and semaine_fin is not None and semaine_fin < semaine_debut:
+        raise ValueError("la semaine de fin de phase précède sa semaine de début")
+
+
+class _Element(_Bloc):
+    """Champs texte communs à un livrable et à un élément à fournir par le client (§5.4.1)."""
+
+    nom: str = Field(min_length=1, max_length=LONGUEUR_MAX_COURTE)
+    fonctionnalites: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    utilisation: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    ressources: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
+    format: str | None = Field(default=None, max_length=LONGUEUR_MAX_COURTE)
+
+
+#: Forme d'un identifiant de livrable (MET-20) : celle que `services/etudes_json.py` attribue.
+MOTIF_ID_LIVRABLE: Final[str] = r"^[0-9a-f]{8}$"
+
+
+class Livrable(_Element):
+    """Livrable fourni au client (champs texte libres, cahier §5.4.1).
+
+    `id` (MET-20) désigne le livrable pour un document de livrable (le PVFR) : il ne change ni
+    au renommage ni au déplacement. Il est **attribué à l'écriture** par
+    `services/etudes_json.py`, jamais ici : la validation tourne aussi à chaque lecture, et une
+    fabrique en attribuerait un nouveau à chaque fois. `None` jusqu'à la première écriture
+    d'un livrable ; jamais affiché.
+    """
+
+    id: str | None = Field(default=None, pattern=MOTIF_ID_LIVRABLE)
+    #: Numéro de la phase qui produit le livrable (GEN-16) : il fixe les recettes et les jalons
+    #: de l'échéancier. `None`, ou un numéro qu'aucune phase ne porte, est un livrable **sans
+    #: phase** : incohérence bloquante du JSON
+    #: (`services/coherence_json.py::controles_rattachement_en_echec`), pas un refus d'écriture.
+    phase: int | None = Field(default=None, ge=1)
+
+
+class ElementClient(_Element):
+    """Élément à fournir **par le client** — prérequis, mêmes champs texte qu'un livrable.
 
     Type distinct plutôt qu'un alias : les deux listes ont des sémantiques opposées
     (ce qu'ETIC doit produire / ce que le client doit fournir) et le contrat OpenAPI dont le
-    front dérive ses types (§8) doit les nommer séparément.
+    front dérive ses types (§8) doit les nommer séparément. Un élément client n'est désigné par
+    aucun document : il n'a pas d'identifiant.
     """
+
+    #: Numéros des phases pendant lesquelles l'élément est nécessaire (GEN-16, 2026-10-20) — au
+    #: moins une. Vide, ou un numéro qu'aucune phase ne porte, est une incohérence bloquante du
+    #: JSON (`services/coherence_json.py::controles_rattachement_en_echec`), pas un refus
+    #: d'écriture : un JSON enregistré avant ce champ reste lisible.
+    phases: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
 
 
 class JehIntervenant(_Bloc):
@@ -357,13 +472,19 @@ JehParIntervenant = Annotated[list[JehIntervenant], BeforeValidator(_ignorer_lis
 class Totaux(_Bloc):
     """Totaux **calculés** de l'étude (MET-06). Aucune valeur fournie n'est conservée."""
 
-    #: CALCULÉ = somme des `prix_phase`.
+    #: CALCULÉ = somme des `prix_phase` des phases **facturées** (ni offertes ni optionnelles,
+    #: GEN-16).
     prix_total: MontantCalcule = 0.0
-    #: CALCULÉ = somme des `nb_jeh` des phases.
+    #: CALCULÉ = somme des `nb_jeh` des phases réalisées : facturées et offertes, pas les
+    #: optionnelles (GEN-16).
     nb_jeh_total: EntierCalcule = 0
-    #: CALCULÉ = pour chaque intervenant cité par une phase, la somme de ses JEH sur toutes
-    #: les phases. Ordre de première apparition dans les phases : le JSON persisté ne doit
-    #: pas changer d'une écriture à l'autre sans que rien n'ait changé.
+    #: CALCULÉ = somme des `nb_jeh` des seules phases **facturées** : ce que la transaction
+    #: vend, donc ce que la cohérence lui compare (PHA-04, GEN-16).
+    nb_jeh_factures: EntierCalcule = 0
+    #: CALCULÉ = pour chaque intervenant cité par une phase réalisée (facturée ou offerte), la
+    #: somme de ses JEH sur ces phases ; absent si elle est nulle. Ordre de première apparition
+    #: dans les phases : le JSON persisté ne doit pas changer d'une écriture à l'autre sans que
+    #: rien n'ait changé.
     jeh_par_intervenant: JehParIntervenant = Field(default_factory=list)
 
 
@@ -416,7 +537,72 @@ class Phasage(_Bloc):
     applique_le: datetime | None = None
     #: Fichier source de l'analyse — le phasage technique déposé (PHA-01), désigné par son
     #: identifiant Drive ou son nom de fichier.
-    fichier: str | None = Field(default=None, max_length=_LONGUEUR_MAX_COURTE)
+    fichier: str | None = Field(default=None, max_length=LONGUEUR_MAX_COURTE)
+
+
+#: Plage **unique** d'un pourcentage d'acompte (GEN-18, décision du 2026-10-21) : de 1 % à
+#: 99 % inclus, au centième, que l'acompte soit actif ou non, pour le bloc `acompte`, la
+#: fenêtre d'acompte et le pourcentage par défaut des Paramètres (ADM-04). Sous 1 %, l'acompte
+#: d'une CE « 2 factures » s'arrondirait à quelques centimes, voire à 0,00 €.
+POURCENTAGE_ACOMPTE_MINIMUM: Final[float] = 1.0
+POURCENTAGE_ACOMPTE_MAXIMUM: Final[float] = 99.0
+#: Message du refus, le même pour l'admin, la carte et les Paramètres.
+MESSAGE_PLAGE_ACOMPTE: Final[str] = "De 1 % à 99 %, au centième."
+#: Raisons d'un refus (`details.errors[0].type`) : hors de la plage, ou plus fin que le centième.
+TYPE_POURCENTAGE_HORS_PLAGE: Final[str] = "pourcentage_hors_plage"
+TYPE_POURCENTAGE_AU_CENTIEME: Final[str] = "pourcentage_au_centieme"
+
+
+def au_centieme(pourcentage: float) -> bool:
+    """Vrai si le pourcentage ne va pas plus loin que le centième (30,25 %)."""
+    return round(pourcentage, 2) == pourcentage
+
+
+def pourcentage_acompte_admis(pourcentage: float) -> bool:
+    """Vrai si le pourcentage tient dans la plage de l'acompte, au centième."""
+    return (
+        POURCENTAGE_ACOMPTE_MINIMUM <= pourcentage <= POURCENTAGE_ACOMPTE_MAXIMUM
+        and au_centieme(pourcentage)
+    )
+
+
+def _verifier_pourcentage_acompte(pourcentage: float) -> float:
+    if not POURCENTAGE_ACOMPTE_MINIMUM <= pourcentage <= POURCENTAGE_ACOMPTE_MAXIMUM:
+        raise PydanticCustomError(TYPE_POURCENTAGE_HORS_PLAGE, MESSAGE_PLAGE_ACOMPTE)
+    if not au_centieme(pourcentage):
+        raise PydanticCustomError(TYPE_POURCENTAGE_AU_CENTIEME, MESSAGE_PLAGE_ACOMPTE)
+    return pourcentage
+
+
+#: Pourcentage d'acompte : part du montant total hors taxe de l'étude, frais compris (30 pour
+#: 30 %), dans la plage unique. Le type du bloc `acompte` et des entrées de la fenêtre.
+PourcentageAcompte = Annotated[
+    float,
+    AfterValidator(_verifier_pourcentage_acompte),
+    Field(
+        json_schema_extra={
+            "minimum": POURCENTAGE_ACOMPTE_MINIMUM,
+            "maximum": POURCENTAGE_ACOMPTE_MAXIMUM,
+        }
+    ),
+]
+
+
+class Acompte(_Bloc):
+    """Acompte d'une PC, CE ou BC (GEN-18) : le dernier choix confirmé dans la fenêtre
+    d'acompte de leur génération, seule provenance du bloc (§5.4) — un seul bloc pour les
+    trois : un choix fait à la PC pré-remplit la CE, et inversement (§15.25).
+
+    `pourcentage` est conservé même quand l'acompte est désactivé, pour pré-remplir la fenêtre
+    suivante avec le dernier choix ; actif ou non, il tient dans la même plage.
+    """
+
+    actif: bool
+    pourcentage: PourcentageAcompte
+
+
+#: Type de client d'une étude (GEN-14) : les valeurs de `core/constants.TYPES_CLIENT`.
+TypeClient = Literal["particulier", "entreprise"]
 
 
 class SyncMeta(_Bloc):
@@ -452,27 +638,56 @@ class EtudeJsonV4(_Bloc):
     totaux: Totaux = Field(default_factory=Totaux)
     personnes: Personnes = Field(default_factory=Personnes)
     phasage: Phasage = Field(default_factory=Phasage)
+    #: Acompte choisi à la génération de la PC, CE ou BC (GEN-18) ; `None` tant qu'aucun choix
+    #: n'a été confirmé.
+    acompte: Acompte | None = None
+    #: Type de client choisi dans la fenêtre de génération (GEN-14) ; `None` tant qu'aucun choix
+    #: n'est enregistré — il se déduit alors de l'entreprise associée (`services/type_client`).
+    type_client: TypeClient | None = None
     #: Absent tant qu'aucune synchronisation HubSpot n'a eu lieu (MET-08). `payload_normalise`
     #: omet la clé plutôt que d'écrire `null`.
     sync: SyncMeta | None = None
 
     @model_validator(mode="after")
     def _appliquer_champs_calcules(self) -> EtudeJsonV4:
-        """MET-06 : recalcul systématique, quel que soit le chemin de construction."""
+        """Invariants des listes, puis MET-06 : recalcul systématique, quel que soit le chemin
+        de construction."""
+        _refuser_doublons(
+            [phase.numero for phase in self.phases], "deux phases portent le même numéro"
+        )
+        _refuser_doublons(
+            [livrable.id for livrable in self.livrables if livrable.id is not None],
+            "deux livrables portent le même identifiant",
+        )
         appliquer_calculs(self)
         return self
+
+
+def _refuser_doublons(valeurs: list[Any], message: str) -> None:
+    """Refuse une liste dont une valeur revient (MET-07) : un numéro de phase désigne une seule
+    phase (rattachement d'un livrable, GEN-16), un identifiant un seul livrable (MET-20)."""
+    if len(set(valeurs)) != len(valeurs):
+        raise ValueError(message)
 
 
 def appliquer_calculs(modele: EtudeJsonV4) -> None:
     """Recalcule sur place tous les champs calculés (MET-06).
 
-    `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` ·
-    `nb_jeh_total = Σ nb_jeh` · `jeh_par_intervenant = Σ des JEH de chacun sur les phases` ·
-    dates d'une phase planifiée en semaines, depuis `dates.signature` (`dates_des_semaines`).
+    `prix_phase = nb_jeh × prix_jeh` · `prix_total = Σ prix_phase` des phases facturées ·
+    `nb_jeh_total = Σ nb_jeh` des phases réalisées · `nb_jeh_factures = Σ nb_jeh` des phases
+    facturées · `jeh_par_intervenant = Σ des JEH de chacun sur les phases réalisées` · dates
+    d'une phase planifiée en semaines, depuis `dates.signature` (`dates_des_semaines`).
+
+    Offertes et optionnelles (GEN-16, §15.17) : une phase **optionnelle** n'entre dans aucun
+    total — elle n'est que proposée ; une phase **offerte** est réalisée, donc comptée dans les
+    JEH et les JEH par intervenant (la rétribution en dépend), mais facturée 0 € : son prix
+    n'entre pas dans `prix_total`. Le `prix_phase` de l'une et de l'autre reste calculé.
 
     Les JEH par intervenant se déduisent des **intervenants des phases**, jamais du bloc
     Personnes : une personne associée à la transaction sans phase n'a pas de JEH, et l'y
-    faire figurer à zéro laisserait croire que la répartition est connue.
+    faire figurer à zéro laisserait croire que la répartition est connue. Pour la même raison,
+    un intervenant n'y figure que s'il a des JEH : cité à 0 seulement — une répartition fausse
+    est écrite telle qu'envoyée, zéros compris (`intervenants_ecrits`) —, il n'y est pas.
 
     L'affectation directe des attributs est sûre ici : `validate_assignment` est désactivé
     (défaut Pydantic v2), donc écrire dans un `model_validator(mode="after")` ne relance pas
@@ -480,6 +695,7 @@ def appliquer_calculs(modele: EtudeJsonV4) -> None:
     """
     prix_total = 0.0
     nb_jeh_total = 0
+    nb_jeh_factures = 0
     #: `dict` et non `Counter` : l'ordre d'insertion est celui de la première apparition, et
     #: c'est lui qui rend le payload persisté stable d'une écriture à l'autre.
     jeh_par_intervenant: dict[str, int] = {}
@@ -492,8 +708,12 @@ def appliquer_calculs(modele: EtudeJsonV4) -> None:
                 phase.semaine_fin,  # type: ignore[arg-type]
             )
         phase.prix_phase = arrondir_montant(phase.nb_jeh * phase.prix_jeh)
-        prix_total += phase.prix_phase
+        if phase.optionnelle:
+            continue
         nb_jeh_total += phase.nb_jeh
+        if phase.facturee:
+            prix_total += phase.prix_phase
+            nb_jeh_factures += phase.nb_jeh
         for intervenant in phase.intervenants:
             identifiant = intervenant.hubspot_contact_id
             jeh_par_intervenant[identifiant] = (
@@ -502,7 +722,9 @@ def appliquer_calculs(modele: EtudeJsonV4) -> None:
 
     modele.totaux.prix_total = arrondir_montant(prix_total)
     modele.totaux.nb_jeh_total = nb_jeh_total
+    modele.totaux.nb_jeh_factures = nb_jeh_factures
     modele.totaux.jeh_par_intervenant = [
         JehIntervenant(hubspot_contact_id=identifiant, nb_jeh=nb_jeh)
         for identifiant, nb_jeh in jeh_par_intervenant.items()
+        if nb_jeh > 0
     ]

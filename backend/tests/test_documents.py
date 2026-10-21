@@ -326,6 +326,39 @@ def test_un_document_signe_sans_date_est_refuse_par_la_base(make_document, db: S
     db.rollback()
 
 
+def test_gen06_un_seul_brouillon_genere_par_cible(make_document, db: Session):
+    """`uq_documents_brouillon_genere` : un brouillon **généré** par étude, type et cible —
+    intervenant, livrable, document d'origine, `NULL` compris. Un brouillon importé, un document
+    envoyé, une autre cible n'y comptent pas."""
+    premier = make_document(statut="brouillon")
+    premier.origine = "genere"
+    db.commit()
+
+    def _autre(*, statut: str = "brouillon", origine: str = "genere", **cible: object):
+        document = make_document(
+            etude=premier.etude, type_document=premier.type_document, statut=statut
+        )
+        document.origine = origine
+        for champ, valeur in cible.items():
+            setattr(document, champ, valeur)
+        return document
+
+    _autre(origine="importe")
+    _autre(statut="envoye")
+    _autre(hubspot_contact_id="C-1")
+    _autre(livrable_id="L-1")
+    db.commit()
+
+    _autre()
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    _autre(hubspot_contact_id="C-1")
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+
 def test_document_inexistant_donne_404(client, entetes_manage) -> None:
     """Un identifiant inconnu produit un 404 explicite, pas un 500."""
     reponse = client.patch(

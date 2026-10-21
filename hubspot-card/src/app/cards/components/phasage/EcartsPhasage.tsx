@@ -12,23 +12,14 @@
  *   un résultat comme vérifié alors que personne ne l'a vérifié mènerait à l'appliquer.
  */
 
-import {
-  Alert,
-  Flex,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Text,
-} from '@hubspot/ui-extensions';
+import { Alert, Flex, Text } from '@hubspot/ui-extensions';
 
 import {
   ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
   type EcartPhasage,
   type ErreurAnalyse,
 } from '../../api/types.ts';
+import { TableauEcart } from '../TableauEcart.tsx';
 
 interface ProprietesEcartsPhasage {
   ecarts: EcartPhasage[];
@@ -66,25 +57,12 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
       {ecarts.map((ecart) => (
         <Flex key={ecart.ecart} direction="column" gap="extra-small">
           <Text format={{ fontWeight: 'demibold' }}>{ecart.ecart_libelle}</Text>
-          {ecart.comparaison.length > 0 ? (
-            <Table bordered={false} density="compact" flush>
-              <TableHead>
-                <TableRow>
-                  <TableHeader>Phasage déposé</TableHeader>
-                  <TableHeader>Transaction HubSpot</TableHeader>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {/* Le titre nomme déjà la donnée : pas de colonne pour `libelle`. */}
-                {ecart.comparaison.map((ligne) => (
-                  <TableRow key={ligne.libelle}>
-                    <TableCell>{ligne.etic_docs}</TableCell>
-                    <TableCell>{ligne.hubspot}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : null}
+          {/* Le titre nomme déjà la donnée : pas de colonne pour `libelle`. */}
+          <TableauEcart
+            lignes={ecart.comparaison}
+            colonneDonnee={false}
+            entetes={['Phasage déposé', 'Transaction HubSpot']}
+          />
           <Text>{ecart.consigne}</Text>
         </Flex>
       ))}

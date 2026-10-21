@@ -33,7 +33,7 @@ export function ChampTypeDocument({
           <option value="">Choisir un type…</option>
           {types.map((type) => (
             <option key={type.id} value={String(type.id)}>
-              {type.code} — {type.libelle}
+              {type.code_affiche} — {type.libelle}
             </option>
           ))}
         </Select>

@@ -32,17 +32,18 @@ def _liens(db: Session) -> set[tuple[str, str]]:
 
 #: Liens d'avenant de départ (MET-04 amendée, §5.3).
 LIENS_DE_DEPART = {
-    ("AVCE", "CE"),
-    ("CER", "CE"),
-    ("AVCC", "CC"),
-    ("AVBC", "BC"),
-    ("BCR", "BC"),
-    ("ARM", "RM"),
-    ("RMR", "RM"),
+    ("CEAV", "CE"),
+    ("CERU", "CE"),
+    ("CCAV", "CC"),
+    ("BCAV", "BC"),
+    ("BCRE", "BC"),
+    ("BCRU", "BC"),
+    ("RMAV", "RM"),
+    ("RMRU", "RM"),
 }
 
 
-def test_met04_une_base_neuve_demarre_avec_les_quinze_types_de_reference(db: Session) -> None:
+def test_met04_une_base_neuve_demarre_avec_les_seize_types_de_reference(db: Session) -> None:
     """MET-04 amendée, §15.19 : un type par nature, avec la famille, la cible, le destinataire
     et les liens d'avenant de sa nature — sans template ni balise, que l'admin associe."""
     resultat = _seeder()
@@ -84,7 +85,7 @@ def test_met04_le_seed_des_types_est_idempotent_et_ne_reecrit_pas_l_admin(db: Se
     rm = db.query(TypeDocument).filter_by(code="RM").one()
     rm.libelle = "Récap"
     rm.archive = True
-    rm.types_avenant = [t for t in rm.types_avenant if t.code != "RMR"]
+    rm.types_avenant = [t for t in rm.types_avenant if t.code != "RMRU"]
     db.commit()
 
     second = _seeder()
@@ -98,7 +99,7 @@ def test_met04_le_seed_des_types_est_idempotent_et_ne_reecrit_pas_l_admin(db: Se
     db.expire_all()
     rm = db.query(TypeDocument).filter_by(code="RM").one()
     assert (rm.libelle, rm.archive) == ("Récap", True)
-    assert _liens(db) == LIENS_DE_DEPART - {("RMR", "RM")}
+    assert _liens(db) == LIENS_DE_DEPART - {("RMRU", "RM")}
 
 
 def test_met04_un_type_de_reference_manquant_est_recree_avec_ses_liens(db: Session) -> None:
@@ -106,13 +107,13 @@ def test_met04_un_type_de_reference_manquant_est_recree_avec_ses_liens(db: Sessi
     départ avec lui — ceux des autres types ne sont pas touchés."""
     _seeder()
     db.expire_all()
-    db.delete(db.query(TypeDocument).filter_by(code="CER").one())
+    db.delete(db.query(TypeDocument).filter_by(code="CERU").one())
     db.commit()
 
     resultat = _seeder()
 
-    assert resultat["types_crees"] == ["CER"]
-    assert resultat["liens_crees"] == ["CER → CE"]
+    assert resultat["types_crees"] == ["CERU"]
+    assert resultat["liens_crees"] == ["CERU → CE"]
     db.expire_all()
     assert _liens(db) == LIENS_DE_DEPART
 
@@ -122,7 +123,7 @@ def test_met04_un_type_libre_qui_porte_le_code_d_une_nature_est_adopte(
 ) -> None:
     """Base de développement d'avant les natures : un « RM » libre classé `contractuel` devient
     le type de référence RM — sa nature, sa famille, donc sa cible —, et garde le reste. Ses
-    liens ne sont pas inventés : il ne recevait pas d'avenants, ARM et RMR restent sans lien."""
+    liens ne sont pas inventés : il ne recevait pas d'avenants, RMAV et RMRU restent sans lien."""
     libre = make_type_document(code="T01", libelle="Récap maison", famille="contractuel")
     db.execute(update(TypeDocument).where(TypeDocument.id == libre.id).values(code="RM"))
     db.commit()
@@ -135,7 +136,7 @@ def test_met04_un_type_libre_qui_porte_le_code_d_une_nature_est_adopte(
     rm = db.get(TypeDocument, libre.id)
     assert (rm.nature, rm.famille, rm.cible) == ("RM", "intervenant", "intervenant")
     assert rm.libelle == "Récap maison"
-    assert _liens(db) == LIENS_DE_DEPART - {("ARM", "RM"), ("RMR", "RM")}
+    assert _liens(db) == LIENS_DE_DEPART - {("RMAV", "RM"), ("RMRU", "RM")}
     adoption = db.query(EvenementAudit).filter(EvenementAudit.cible_id == str(libre.id)).one()
     assert adoption.details["operation"] == "adoption"
 
@@ -152,7 +153,7 @@ def test_met04_le_seed_journalise_chaque_type_cree_par_l_acteur_systeme(db: Sess
     ce = entrees["CE"]
     assert (ce.acteur_type, ce.acteur_id, ce.cible_type) == ("systeme", None, "type_document")
     assert ce.details["operation"] == "creation"
-    assert entrees["AVCE"].details["liens"] == ["AVCE → CE"]
+    assert entrees["CEAV"].details["liens"] == ["CEAV → CE"]
     _seeder()
     assert db.query(EvenementAudit).count() == len(entrees)
 
@@ -180,11 +181,31 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
     )
     assert db.get(Parametre, parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT).valeur == 15
     assert db.get(Parametre, parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT).valeur == 3
+    # Génération composée (GEN-13, GEN-18) : 30 % d'acompte, 2 semaines de recette.
+    assert parametres.pourcentage_acompte_defaut(db) == parametres.POURCENTAGE_ACOMPTE_DEFAUT
+    assert db.get(Parametre, parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT).valeur == 30
+    assert parametres.duree_recette_intermediaire_semaines(db) == (
+        parametres.DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
+    )
+    assert db.get(Parametre, parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES).valeur == 1
+    assert parametres.duree_recette_finale_semaines(db) == (
+        parametres.DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    )
+    assert db.get(Parametre, parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES).valeur == 2
+    # Proposition commerciale : valable 30 jours après sa génération.
+    assert parametres.delai_validite_proposition_jours(db) == (
+        parametres.DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
+    )
+    assert db.get(Parametre, parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS).valeur == 30
     assert resultat["parametres_crees"] == [
         parametres.CLE_SEUIL_FRAICHEUR_HEURES,
         parametres.CLE_IA_MODELE,
         parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
         parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
+        parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT,
+        parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES,
+        parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES,
+        parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS,
     ]
 
 

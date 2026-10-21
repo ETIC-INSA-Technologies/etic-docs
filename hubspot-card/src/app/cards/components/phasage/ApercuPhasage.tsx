@@ -23,6 +23,7 @@ import {
 
 import type {
   ApercuPhasage as Apercu,
+  ElementClientApercu,
   LivrableApercu,
   PhaseApercu,
 } from '../../api/types.ts';
@@ -58,11 +59,45 @@ function LigneFacultative({
   );
 }
 
-/** Un livrable ou un élément à fournir par le client : mêmes champs, mêmes règles d'affichage. */
-function BlocLivrable({ livrable }: { livrable: LivrableApercu }) {
+/** Phase de rattachement d'un livrable : « Phase 2 », ou l'absence dite. */
+function phaseDuLivrable(livrable: LivrableApercu): string {
+  return livrable.phase === null
+    ? 'Aucune phase de rattachement.'
+    : `Phase ${livrable.phase}`;
+}
+
+/** Phases d'un élément à fournir par le client (GEN-16) : « Phases 1, 3 », ou l'absence dite. */
+function phasesDeLElement(element: ElementClientApercu): string {
+  if (element.phases.length === 0) {
+    return 'Aucune phase de rattachement.';
+  }
+  const numeros = element.phases.join(', ');
+  return element.phases.length === 1 ? `Phase ${numeros}` : `Phases ${numeros}`;
+}
+
+/** Marque d'une phase hors des phases facturées : offerte, ou en option. */
+function marqueDePhase(phase: PhaseApercu): string | null {
+  if (phase.offerte) {
+    return 'Offerte';
+  }
+  return phase.optionnelle ? 'Option' : null;
+}
+
+/**
+ * Un livrable ou un élément à fournir par le client : mêmes champs, mêmes règles d'affichage ;
+ * chacun dit en plus sa ou ses phases de rattachement.
+ */
+function BlocLivrable({
+  livrable,
+  phase = null,
+}: {
+  livrable: LivrableApercu | ElementClientApercu;
+  phase?: string | null;
+}) {
   return (
     <Flex direction="column" gap="flush">
       <Text>{livrable.nom}</Text>
+      {phase ? <Text variant="microcopy">{phase}</Text> : null}
       <LigneFacultative
         libelle="Fonctionnalités"
         valeur={livrable.fonctionnalites}
@@ -172,9 +207,19 @@ export function ApercuPhasage({
           {phases.map((phase, rang) => (
             <Flex key={phase.numero} direction="column" gap="flush">
               {rang > 0 ? <Divider size="extra-small" /> : null}
-              <Text format={{ fontWeight: 'demibold' }}>
-                {phase.numero}. {phase.titre}
-              </Text>
+              <Flex
+                direction="row"
+                gap="extra-small"
+                align="center"
+                wrap="wrap"
+              >
+                <Text format={{ fontWeight: 'demibold' }}>
+                  {phase.numero}. {phase.titre}
+                </Text>
+                {marqueDePhase(phase) ? (
+                  <Tag inline>{marqueDePhase(phase)}</Tag>
+                ) : null}
+              </Flex>
               <Text variant="microcopy">
                 {phase.nb_jeh} JEH × {formaterMontant(phase.prix_jeh)} ={' '}
                 {formaterMontant(phase.prix_phase)}
@@ -205,7 +250,11 @@ export function ApercuPhasage({
       <Accordion title={`Livrables (${livrables.length})`} size="extra-small">
         <Flex direction="column" gap="extra-small">
           {livrables.map((livrable, rang) => (
-            <BlocLivrable key={`${livrable.nom}-${rang}`} livrable={livrable} />
+            <BlocLivrable
+              key={`${livrable.nom}-${rang}`}
+              livrable={livrable}
+              phase={phaseDuLivrable(livrable)}
+            />
           ))}
         </Flex>
       </Accordion>
@@ -216,7 +265,11 @@ export function ApercuPhasage({
       >
         <Flex direction="column" gap="extra-small">
           {elementsClient.map((element, rang) => (
-            <BlocLivrable key={`${element.nom}-${rang}`} livrable={element} />
+            <BlocLivrable
+              key={`${element.nom}-${rang}`}
+              livrable={element}
+              phase={phasesDeLElement(element)}
+            />
           ))}
         </Flex>
       </Accordion>

@@ -23,6 +23,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.auth import depot_phasage, jeton_usage_unique
+from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.models import AnalysePhasage, JetonDepot
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import audit
@@ -45,6 +46,16 @@ CHEMIN_CARTE_PHASAGE = "/api/v1/carte/phasage"
 def _liaison(liaison_carte):
     """La carte parle au nom d'un compte lié (AUTH-04) : `HS-1` ↔ membre `M-1`."""
     return liaison_carte
+
+
+@pytest.fixture(autouse=True)
+def _droits_au_depot(droits_carte):
+    """Droits de `M-1` relus dans ETIC Members au dépôt : `write` par défaut.
+
+    La demande de lien passe par le mode `mock` (`entetes_write`), qui ne touche ni
+    `/authz/permissions` ni son cache : la relecture du dépôt voit ce que le test déclare.
+    """
+    return droits_carte("M-1", permissions=(PERMISSION_READ, PERMISSION_WRITE))
 
 
 @pytest.fixture
@@ -184,6 +195,83 @@ def test_auth09_un_lien_deja_utilise_est_refuse(
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "jeton_depot_deja_utilise"
     assert db.query(AnalysePhasage).count() == 1
+
+
+def test_auth09_un_droit_retire_apres_l_emission_refuse_le_depot(
+    client,
+    requete_carte,
+    entetes_write,
+    etude,
+    hubspot,
+    drive_simule,
+    ia_factice,
+    db: Session,
+    droits_carte,
+):
+    """Audit sécurité m1 : les droits sont relus au dépôt, pas seulement à l'émission du lien.
+
+    Rien n'est déposé ni analysé, et le lien est brûlé : redemandé depuis la carte, il sera
+    refusé dès l'émission.
+    """
+    hubspot()
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    droits_carte("M-1", permissions=(PERMISSION_READ,))
+
+    reponse = _deposer(client, jeton)
+
+    assert reponse.status_code == 403, reponse.text
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_WRITE
+    assert db.query(AnalysePhasage).count() == 0
+    assert drive_simule.fichiers == []
+    assert len(ia_factice.appels) == 0
+    assert db.query(JetonDepot).one().consomme_at is not None
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_DEPOT) == []
+
+
+def test_auth09_un_compte_desactive_apres_l_emission_ne_depose_rien(
+    client,
+    requete_carte,
+    entetes_write,
+    etude,
+    drive_simule,
+    ia_factice,
+    db: Session,
+    droits_carte,
+):
+    """Un membre passé `disabled` dans ETIC Members : même refus que sur la carte."""
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    droits_carte("M-1", permissions=(PERMISSION_WRITE,), status="disabled")
+
+    reponse = _deposer(client, jeton)
+
+    assert reponse.status_code == 403, reponse.text
+    assert erreur(reponse)["code"] == "account_disabled"
+    assert db.query(AnalysePhasage).count() == 0
+    assert drive_simule.fichiers == []
+    assert len(ia_factice.appels) == 0
+
+
+def test_auth09_etic_members_indisponible_au_depot_est_un_502_sans_depot(
+    client,
+    requete_carte,
+    entetes_write,
+    etude,
+    drive_simule,
+    ia_factice,
+    db: Session,
+    droits_carte,
+):
+    """NFR-06 : une panne n'est pas « aucun droit » — `502`, et l'utilisateur redemande un lien."""
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+    droits_carte("M-1", statut_http=503)
+
+    reponse = _deposer(client, jeton)
+
+    assert reponse.status_code == 502, reponse.text
+    assert erreur(reponse)["code"] == "external_service_unavailable"
+    assert db.query(AnalysePhasage).count() == 0
+    assert drive_simule.fichiers == []
+    assert len(ia_factice.appels) == 0
 
 
 def test_auth09_un_lien_altere_est_refuse(

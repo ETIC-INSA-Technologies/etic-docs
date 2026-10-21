@@ -32,10 +32,14 @@ export function LigneDocument({
   onChangerStatut,
   rang = null,
   actions,
+  onRattacherLivrable,
 }: {
   document: Document;
   colonnes: Colonne<Document>[];
   onChangerStatut: (vers: StatutDocument) => void;
+  /** MET-20 — ouvre le rattachement d'un document de livrable à un autre livrable ; la
+   *  fenêtre est rendue par l'écran, hors du tableau. */
+  onRattacherLivrable?: () => void;
   /** Rang d'un avenant affiché sous son document d'origine (`AV1`) : la ligne est en retrait. */
   rang?: string | null;
   /** Actions propres à l'écran qui affiche la ligne, après les siennes. */
@@ -106,6 +110,17 @@ export function LigneDocument({
               Passer à « {libelleStatut(vers)} »
             </Button>
           ))}
+          {/* MET-20 — un document de livrable se rattache à un autre livrable de son étude. */}
+          {document.livrable && onRattacherLivrable && (
+            <Button
+              taille="sm"
+              variante="discret"
+              className="whitespace-nowrap"
+              onClick={onRattacherLivrable}
+            >
+              Rattacher à un autre livrable
+            </Button>
+          )}
           {actions}
         </div>
       </Td>

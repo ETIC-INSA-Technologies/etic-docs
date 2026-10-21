@@ -1,11 +1,24 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../api/client";
-import { exporterPdf, genererDocument, simulerGeneration } from "../api/generation";
+import {
+  corrigerAvantGeneration,
+  enregistrerAcompte,
+  enregistrerTypeClient,
+  exporterPdf,
+  genererDocument,
+  simulerGeneration,
+} from "../api/generation";
 import type {
+  AcompteGeneration,
   ApercuGeneration,
+  CorrectionGeneration,
+  CorrectionGenerationEcriture,
   Document,
+  DocumentGenere,
   GenerationEcriture,
   GenerationSimulation,
+  TypeClient,
+  TypeClientGeneration,
 } from "../types/api";
 import { invaliderDocuments } from "./useDocuments";
 import { invaliderApresSynchro } from "./useEtudes";
@@ -13,25 +26,45 @@ import { invaliderApresSynchro } from "./useEtudes";
 /**
  * Génération des documents depuis l'admin — ADM-06, GEN-03 à GEN-08.
  *
- * Les quatre actions sont des `POST` : ce sont des MUTATIONS, y compris la simulation, qui
+ * Les cinq actions sont des `POST` : ce sont des MUTATIONS, y compris la simulation, qui
  * n'écrit aucun document mais **resynchronise** l'étude au passage (MET-10). D'où
  * l'invalidation du JSON d'étude après chacune : l'onglet voisin afficherait sinon un
  * payload et une fraîcheur périmés.
  */
 
 /** Ce que toute action de génération rend caduc : ce que la resynchronisation change, et la
- *  liste des documents pour celles qui en créent. */
+ *  liste des documents pour celles qui en créent. Les options des intervenants (une lecture
+ *  HubSpot de toutes les études) ne sont relues que pour la vérification et la génération : les
+ *  fenêtres (acompte, type de client, correction) ne touchent pas aux personnes. */
 function useInvalidationEtude(etudeId: string) {
   const queryClient = useQueryClient();
-  return (documentsAussi: boolean) => {
-    invaliderApresSynchro(queryClient, etudeId);
-    if (documentsAussi) invaliderDocuments(queryClient);
+  return ({ documents = false, intervenants = true } = {}) => {
+    invaliderApresSynchro(queryClient, etudeId, { intervenants });
+    if (documents) invaliderDocuments(queryClient);
   };
 }
 
+/** Invalidation d'une fenêtre de l'aperçu : ni documents, ni options des intervenants. */
+const FENETRE = { intervenants: false } as const;
+
+/** Clé commune aux actions de génération d'une étude, suivie de celle de l'action. */
+function cleGeneration(etudeId: string, action?: string) {
+  return action === undefined ? ["generation", etudeId] : ["generation", etudeId, action];
+}
+
+/**
+ * Vrai tant qu'une action de génération de l'étude est en vol, quelle qu'elle soit :
+ * vérification, acompte, type de client, correction ou génération. Chacune remplace l'aperçu
+ * ou part de lui ; deux à la fois, la réponse arrivée en dernier ferait foi, quel que soit
+ * l'ordre des demandes.
+ */
+export function useGenerationOccupee(etudeId: string): boolean {
+  return useIsMutating({ mutationKey: cleGeneration(etudeId) }) > 0;
+}
+
 /** Corps d'une action de génération, sans l'étude : elle vient du hook, jamais de l'écran.
- *  L'intervenant (MET-16) n'est posé que pour la famille `intervenant`, refusé partout
- *  ailleurs — l'écran ne l'envoie donc que là. */
+ *  L'intervenant (MET-16) et le livrable (MET-20) ne sont posés qu'en réponse à une demande
+ *  de l'aperçu, refusés partout ailleurs — l'écran ne les envoie donc que là. */
 export type CibleGeneration = Omit<GenerationSimulation, "etude_id">;
 
 /**
@@ -43,9 +76,66 @@ export type CibleGeneration = Omit<GenerationSimulation, "etude_id">;
 export function useSimulerGeneration(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
   return useMutation<ApercuGeneration, ApiError, CibleGeneration>({
+    mutationKey: cleGeneration(etudeId, "simulation"),
     mutationFn: (cible) =>
       simulerGeneration({ etude_id: Number(etudeId), ...cible } satisfies GenerationSimulation),
-    onSettled: () => invalider(false),
+    onSettled: () => invalider(),
+  });
+}
+
+/** Choix de la fenêtre d'acompte (GEN-18). */
+export type ChoixAcompte = Pick<AcompteGeneration, "actif" | "pourcentage">;
+
+/**
+ * GEN-18 — l'acompte d'une PC, CE ou BC, enregistré avant la génération. La réponse est
+ * l'aperçu recalculé ; comme la vérification, l'enregistrement resynchronise l'étude et écrit
+ * son JSON : d'où l'invalidation, réussite ou refus.
+ */
+export function useEnregistrerAcompte(etudeId: string) {
+  const invalider = useInvalidationEtude(etudeId);
+  return useMutation<ApercuGeneration, ApiError, CibleGeneration & ChoixAcompte>({
+    mutationKey: cleGeneration(etudeId, "acompte"),
+    mutationFn: (corps) =>
+      enregistrerAcompte({ etude_id: Number(etudeId), ...corps } satisfies AcompteGeneration),
+    onSettled: () => invalider(FENETRE),
+  });
+}
+
+/**
+ * GEN-14 — le type de client de l'étude, enregistré avant la génération. La réponse est
+ * l'aperçu recalculé ; l'enregistrement resynchronise et écrit le JSON, comme l'acompte.
+ */
+export function useEnregistrerTypeClient(etudeId: string) {
+  const invalider = useInvalidationEtude(etudeId);
+  return useMutation<ApercuGeneration, ApiError, CibleGeneration & { type_client: TypeClient }>({
+    mutationKey: cleGeneration(etudeId, "type_client"),
+    mutationFn: (corps) =>
+      enregistrerTypeClient({
+        etude_id: Number(etudeId),
+        ...corps,
+      } satisfies TypeClientGeneration),
+    onSettled: () => invalider(FENETRE),
+  });
+}
+
+/**
+ * GEN-17 — la correction des phases et des livrables, enregistrée avant la génération. Elle
+ * écrit le JSON d'étude : l'onglet voisin le relit.
+ */
+export function useCorrigerAvantGeneration(etudeId: string) {
+  const invalider = useInvalidationEtude(etudeId);
+  return useMutation<
+    CorrectionGeneration,
+    ApiError,
+    Omit<CorrectionGenerationEcriture, "etude_id">
+  >({
+    mutationKey: cleGeneration(etudeId, "correction"),
+    mutationFn: (corps) =>
+      corrigerAvantGeneration({
+        etude_id: Number(etudeId),
+        ...corps,
+      } satisfies CorrectionGenerationEcriture),
+    onSettled: () => invalider(FENETRE),
   });
 }
 
@@ -57,10 +147,11 @@ export function useSimulerGeneration(etudeId: string) {
  */
 export function useGenererDocument(etudeId: string) {
   const invalider = useInvalidationEtude(etudeId);
-  return useMutation<Document, ApiError, CibleGeneration & { confirmation: boolean }>({
+  return useMutation<DocumentGenere, ApiError, CibleGeneration & { confirmation: boolean }>({
+    mutationKey: cleGeneration(etudeId, "generation"),
     mutationFn: (corps) =>
       genererDocument({ etude_id: Number(etudeId), ...corps } satisfies GenerationEcriture),
-    onSettled: () => invalider(true),
+    onSettled: () => invalider({ documents: true }),
   });
 }
 

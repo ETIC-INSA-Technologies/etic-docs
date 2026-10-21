@@ -14,6 +14,7 @@
 import type {
   AnalysePhasage,
   ContexteEcriture,
+  CorrectionsEcriture,
   EtatPhasage,
   RepartitionEcriture,
 } from "../types/api";
@@ -83,6 +84,13 @@ export function repartirPhasage(etudeId: string, phases: RepartitionEcriture["ph
     `/api/v1/phasage/${encodeURIComponent(etudeId)}/repartir`,
     corps,
   );
+}
+
+/** PHA-06, GEN-17 — corrige les phases (et leur répartition des JEH) ou les livrables d'une
+ *  analyse prête, avant confirmation. Rien n'est écrit au JSON d'étude ; refus en 409
+ *  `correction_incoherente` si la transaction contredit la correction. */
+export function corrigerPhasage(etudeId: string, corps: CorrectionsEcriture) {
+  return api.post<AnalysePhasage>(`/api/v1/phasage/${encodeURIComponent(etudeId)}/corriger`, corps);
 }
 
 /** PHA-05 — le fournisseur reprend le résultat conservé et le document à la

@@ -15,7 +15,7 @@ import type { FamilleDocument, TemplateDrive, TypeContrat, TypeDocument } from "
 export type CibleDocument = TypeDocument["cible"];
 
 /** Famille dont un type LIBRE désigne un intervenant — celle d'un type de référence est fixée
- *  par sa nature (RM, ARM, RMR), et le serveur sert la cible qui en découle. */
+ *  par sa nature (RM, RMAV, RMRU), et le serveur sert la cible qui en découle. */
 export const FAMILLE_INTERVENANT: FamilleDocument = "intervenant";
 
 /** Vrai si ce type désigne un intervenant : le seul cas où `hubspot_contact_id` est
@@ -23,6 +23,12 @@ export const FAMILLE_INTERVENANT: FamilleDocument = "intervenant";
  *  serveur la sert — jamais devinée de son code ni de sa famille. */
 export function estTypeIntervenant(type: { cible?: CibleDocument } | null | undefined): boolean {
   return type?.cible === "intervenant";
+}
+
+/** Vrai si ce type désigne un livrable (le PVFR, MET-20) : le seul cas où `livrable_id` est
+ *  attendu, et refusé partout ailleurs. */
+export function estTypeLivrable(type: { cible?: CibleDocument } | null | undefined): boolean {
+  return type?.cible === "livrable";
 }
 
 /** Vrai si ce type complète d'autres types : un avenant, qui se rattache toujours à un

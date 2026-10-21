@@ -31,7 +31,8 @@ export function ordonnerAvecAvenants(documents: readonly Document[]): LigneAvena
     const parent = avenant.document_parent_id as number;
     avenantsDe.set(parent, [...(avenantsDe.get(parent) ?? []), avenant]);
   }
-  const rang = (document: Document) => document.rang_avenant ?? 0;
+  // Une rupture n'a pas de rang (§15.29) : elle se range après les avenants numérotés.
+  const rang = (document: Document) => document.rang_avenant ?? Number.MAX_SAFE_INTEGER;
   return documents
     .filter((document) => !rattache(document))
     .flatMap((document) => [
@@ -40,7 +41,7 @@ export function ordonnerAvecAvenants(documents: readonly Document[]): LigneAvena
         .sort((a, b) => rang(a) - rang(b))
         .map((avenant) => ({
           document: avenant,
-          rang: `${avenant.type_code ?? ""}${avenant.rang_avenant ?? ""}`,
+          rang: `${avenant.type_code_affiche ?? avenant.type_code ?? ""}${avenant.rang_avenant ?? ""}`,
         })),
     ]);
 }

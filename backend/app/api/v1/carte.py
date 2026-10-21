@@ -46,7 +46,7 @@ from app.core.constants import (
 from app.core.db import SessionDb
 from app.core.errors import conflict, forbidden, not_found
 from app.core.horloge import en_utc
-from app.core.natures import CIBLE_INTERVENANT
+from app.core.natures import CIBLE_INTERVENANT, CIBLE_LIVRABLE
 from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.carte import (
     AnalyseCarteOut,
@@ -54,22 +54,29 @@ from app.schemas.carte import (
     CarteDocumentsOut,
     ContexteCarteIn,
     CorrectionOut,
+    CorrectionPhasageCarteIn,
     DocumentCarteOut,
     EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
     IncoherenceCarteOut,
     IntervenantCarteOut,
+    LivrableSectionCarteOut,
     RepartitionCarteIn,
     analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
 from app.schemas.frais import FraisCarteIn, FraisCarteLectureIn, FraisOut
 from app.schemas.generation import (
+    AcompteGenerationCarteIn,
     ApercuGenerationCarteIn,
     ApercuGenerationOut,
+    AvertissementGenerationOut,
+    CorrectionGenerationCarteIn,
+    CorrectionGenerationOut,
     ExportPdfCarteIn,
     GenerationCarteIn,
+    TypeClientGenerationCarteIn,
     TypeGenerableOut,
 )
 from app.schemas.phasage import LienDepotOut
@@ -88,7 +95,9 @@ from app.services import (
     incoherences,
     noms_intervenants,
     retribution,
+    synchronisation_action,
 )
+from app.services.generation import correction as correction_generation
 
 router = APIRouter(prefix="/carte", tags=["carte"])
 
@@ -228,6 +237,7 @@ def _document_out(document: Document) -> DocumentCarteOut:
         id=document.id,
         nom_fichier=document.nom_fichier,
         type_code=document.type_document.code,
+        type_code_affiche=document.type_document.code_affiche,
         statut=document.statut,  # type: ignore[arg-type]
         lien_drive=documents.lien_drive(document.drive_file_id),
         lien_pdf=documents.lien_pdf(document),
@@ -236,24 +246,67 @@ def _document_out(document: Document) -> DocumentCarteOut:
     )
 
 
-def _repartir(lignes: Sequence[Document]) -> tuple[list[Document], dict[str, list[Document]]]:
-    """Documents lus, répartis entre leurs intervenants et les sections d'étude.
+def _repartir(
+    lignes: Sequence[Document],
+) -> tuple[list[Document], list[Document], dict[str, list[Document]]]:
+    """Documents lus, répartis entre leurs intervenants, leurs livrables et les sections d'étude.
 
     Un document dont le type a l'intervenant pour **cible** (MET-16) se range sous son
-    intervenant ; les autres, par famille du référentiel des types (`DATABASE.md` §4.3) — ce
-    que la famille pilote encore : la section de la carte où un document s'affiche.
+    intervenant, un document de livrable (MET-20) sous son livrable ; les autres, par famille du
+    référentiel des types (`DATABASE.md` §4.3) — ce que la famille pilote encore : la section
+    de la carte où un document s'affiche.
 
     Les cinq familles sont toujours présentes, fût-ce vides : la répartition qui suit n'a pas à
     savoir laquelle a des documents. Un `CHECK` de la base ferme le domaine de `famille`.
     """
     intervenants: list[Document] = []
+    livrables: list[Document] = []
     par_famille: dict[str, list[Document]] = {famille: [] for famille in FAMILLES_DOCUMENT}
     for ligne in lignes:
-        if ligne.type_document.cible == CIBLE_INTERVENANT:
+        cible = ligne.type_document.cible
+        if cible == CIBLE_INTERVENANT:
             intervenants.append(ligne)
+        elif cible == CIBLE_LIVRABLE:
+            livrables.append(ligne)
         else:
             par_famille[ligne.type_document.famille].append(ligne)
-    return intervenants, par_famille
+    return intervenants, livrables, par_famille
+
+
+def _livrables_out(
+    payload: Any, documents_livrable: Sequence[Document]
+) -> list[LivrableSectionCarteOut]:
+    """Section « Livrables » (MET-20) : chaque livrable du JSON et ses documents de livrable.
+
+    Le JSON est lu défensivement, comme pour les intervenants : seuls les livrables qui portent
+    un identifiant lisible ont une ligne. Viennent ensuite, sans numéro ni nom, les livrables
+    que des documents désignent encore sans que le JSON les porte — l'orphelin reste visible.
+    """
+    par_livrable: dict[str, list[DocumentCarteOut]] = {}
+    for ligne in documents_livrable:
+        # MET-20 : un document de livrable en désigne un ; la base ne peut pas l'imposer, et un
+        # document qui n'en désigne aucun fait annoncer une liste incomplète (`_documents_out`).
+        if ligne.livrable_id:
+            par_livrable.setdefault(ligne.livrable_id, []).append(_document_out(ligne))
+    liste = payload.get("livrables") if isinstance(payload, dict) else None
+    sortie: list[LivrableSectionCarteOut] = []
+    for numero, livrable in enumerate(liste if isinstance(liste, list) else [], start=1):
+        if not isinstance(livrable, dict) or not isinstance(livrable.get("id"), str):
+            continue
+        nom = livrable.get("nom")
+        sortie.append(
+            LivrableSectionCarteOut(
+                id=livrable["id"],
+                numero=numero,
+                nom=nom if isinstance(nom, str) else None,
+                documents=par_livrable.pop(livrable["id"], []),
+            )
+        )
+    sortie.extend(
+        LivrableSectionCarteOut(id=identifiant, numero=None, nom=None, documents=documents)
+        for identifiant, documents in par_livrable.items()
+    )
+    return sortie
 
 
 def _documents_out(
@@ -261,6 +314,7 @@ def _documents_out(
     *,
     total: int,
     intervenants: Sequence[IntervenantCarteOut],
+    livrables: Sequence[LivrableSectionCarteOut] = (),
 ) -> CarteDocumentsOut:
     """Documents d'étude répartis par section (HUB-01, HUB-02), intervenants exclus (HUB-03).
 
@@ -279,8 +333,10 @@ def _documents_out(
             FAMILLE_AUTRE,
         )
     }
-    rendus = sum(len(liste) for liste in sections.values()) + sum(
-        len(intervenant.documents) for intervenant in intervenants
+    rendus = (
+        sum(len(liste) for liste in sections.values())
+        + sum(len(intervenant.documents) for intervenant in intervenants)
+        + sum(len(livrable.documents) for livrable in livrables)
     )
     return CarteDocumentsOut(
         commerciaux=sections[FAMILLE_COMMERCIAL],
@@ -306,6 +362,7 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
         nature_libelle=libelles.libelle(libelles.NATURES_INCOHERENCE, incoherence.nature),
         comparaison=texte.comparaison,
         message=texte.message,
+        actions_fermees=synchronisation_action.actions_fermees(incoherence.nature),  # type: ignore[arg-type]
     )
 
 
@@ -332,6 +389,7 @@ def _contexte_out(
     """
     fraicheur = None
     intervenants: list[IntervenantCarteOut] = []
+    livrables: list[LivrableSectionCarteOut] = []
     sections = _sans_document()
     types_generables: list[TypeGenerableOut] = []
     if etude is not None:
@@ -339,15 +397,19 @@ def _contexte_out(
         payload = None if ligne is None else ligne.payload
         fraicheur = _fraicheur_out(ligne)
         lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
-        documents_intervenant, par_famille = _repartir(lignes)
+        documents_intervenant, documents_livrable, par_famille = _repartir(lignes)
         intervenants = _intervenants_out(payload, documents_intervenant)
-        sections = _documents_out(par_famille, total=total, intervenants=intervenants)
+        livrables = _livrables_out(payload, documents_livrable)
+        sections = _documents_out(
+            par_famille, total=total, intervenants=intervenants, livrables=livrables
+        )
         # Lus sans étude non plus : une transaction sans étude n'a rien à générer (HUB-06).
         types_generables = generation.types_generables(db, etude.type_contrat)
     return CarteContexteOut(
         etude=None if etude is None else EtudeCarteOut.model_validate(etude),
         fraicheur=fraicheur,
         intervenants=intervenants,
+        livrables=livrables,
         lien_admin=etudes.lien_admin(etude.id)
         if etude is not None and principal.a_permission(PERMISSION_MANAGE)
         else None,
@@ -627,6 +689,26 @@ async def phasage_repartir(
     return await etat_phasage.analyse_carte_servie(db, ligne)
 
 
+@router.post(
+    "/phasage/corriger",
+    summary="Corrige les phases et les livrables d'une analyse prête, avant confirmation (PHA-06)",
+)
+async def phasage_corriger(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: CorrectionPhasageCarteIn
+) -> AnalyseCarteOut:
+    """Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé.
+
+    Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases`, `409
+    correction_incoherente` (PHA-04, rien d'enregistré), et ceux de MET-10.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    ligne = await analyse_phasage.corriger(
+        db, etude_id=etude.id, corrections=donnees, principal=principal, request=request
+    )
+    return await etat_phasage.analyse_carte_servie(db, ligne)
+
+
 @router.post("/phasage/completer", summary="Relance l'analyse avec un contexte (PHA-05)")
 async def phasage_completer(
     db: SessionDb,
@@ -690,10 +772,11 @@ async def generation_simulation(
 ) -> ApercuGenerationOut:
     """Ce que la génération produirait, **sans rien créer** : le seul aller-retour d'avant-clic.
 
-    La carte y lit les deux choses que HUB-08 lui demande d'afficher avant de générer : les
-    **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de rétribution
-    manquant renvoie à la fenêtre « Rétribution » (GEN-08) —, et la **confirmation** due si un
-    document de ce type est déjà envoyé ou signé (GEN-06).
+    La carte y lit ce que HUB-08 lui demande d'afficher avant de générer : les **demandes** de
+    la fenêtre, décidées par le serveur (§5.7) — intervenant ou livrable à désigner, puis la
+    **confirmation** due si un document de ce type est déjà envoyé ou signé (GEN-06) —, et les
+    **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de
+    rétribution manquant renvoie à la fenêtre « Rétribution » (GEN-08).
 
     `eticdocs.write` requis, et `CarteAction` comme toute écriture : l'aperçu **resynchronise**
     (MET-10) pour annoncer ce que la génération ferait maintenant. Un `read` reçoit `403` et ne
@@ -704,16 +787,105 @@ async def generation_simulation(
     """
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
-    preparation = await generation.apercu(
+    apercu = await generation.apercu(
         db,
         etude_id=etude.id,
         type_document_id=donnees.type_document_id,
         hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
         document_parent_id=donnees.document_parent_id,
         principal=principal,
         request=request,
     )
-    return await run_in_threadpool(generation.apercu_out, preparation)
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post(
+    "/generation/correction",
+    summary="Enregistre la correction des phases et des livrables, avant la génération (GEN-17)",
+)
+async def generation_correction(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: CorrectionGenerationCarteIn
+) -> CorrectionGenerationOut:
+    """La fenêtre de correction confirmée : écrit les phases ou les livrables corrigés dans le
+    JSON d'étude, journalise (`json.correction`), annonce les incohérences créées (MET-17), et
+    rend l'**aperçu recalculé** — la fenêtre de génération reste ouverte dessus, non générable
+    tant qu'un phasage incohérent reste ouvert.
+
+    Mêmes refus que `POST /generation/correction` de l'admin. `eticdocs.write` requis.
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    enregistrement = await correction_generation.enregistrer(
+        db,
+        etude_id=etude.id,
+        type_document_id=donnees.type_document_id,
+        phases=donnees.phases,
+        livrables=donnees.livrables,
+        elements_client=donnees.elements_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        confirmation=donnees.confirmation,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(correction_generation.sortie, enregistrement)
+
+
+@router.post("/generation/acompte", summary="Enregistre l'acompte d'une PC, CE ou BC (GEN-18)")
+async def generation_acompte(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: AcompteGenerationCarteIn
+) -> ApercuGenerationOut:
+    """« Enregistrer » de la fenêtre d'acompte : écrit le choix dans le JSON d'étude et rend
+    **l'aperçu recalculé** de la même cible, que la carte affiche à la place du sien.
+
+    `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/acompte`) : `422` sur
+    `pourcentage` (`pourcentage_hors_plage`, `pourcentage_au_centieme`) ou `type_document_id`
+    (`acompte_non_attendu`), refus du type, `502` / `409 etude_incoherente` (MET-10).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    apercu = await generation.enregistrer_acompte(
+        db,
+        etude_id=etude.id,
+        type_document_id=donnees.type_document_id,
+        actif=donnees.actif,
+        pourcentage=donnees.pourcentage,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
+
+
+@router.post("/generation/type-client", summary="Enregistre le type de client de l'étude (GEN-14)")
+async def generation_type_client(
+    db: SessionDb, principal: CarteAction, request: Request, donnees: TypeClientGenerationCarteIn
+) -> ApercuGenerationOut:
+    """Choix du type de client dans la fenêtre de génération : l'écrit dans le JSON d'étude et
+    rend **l'aperçu recalculé** de la même cible, que la carte affiche à la place du sien.
+
+    `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/type-client`) : `422` sur
+    `type_client`, refus du type — dont `422 type_client_non_attendu`, avant HubSpot —, `502` /
+    `409 etude_incoherente` (MET-10).
+    """
+    _exiger(principal, PERMISSION_WRITE)
+    etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
+    apercu = await generation.enregistrer_type_client(
+        db,
+        etude_id=etude.id,
+        type_document_id=donnees.type_document_id,
+        type_client=donnees.type_client,
+        hubspot_contact_id=donnees.hubspot_contact_id,
+        livrable_id=donnees.livrable_id,
+        document_parent_id=donnees.document_parent_id,
+        principal=principal,
+        request=request,
+    )
+    return await run_in_threadpool(generation.apercu_out, apercu)
 
 
 @router.post("/generation", summary="Génère un document d'étude ou d'intervenant (HUB-08, HUB-09)")
@@ -734,7 +906,8 @@ async def generation_document(
     document d'une autre étude reçoit `404`, comme un identifiant inconnu.
 
     Rend le **contexte complet**, comme les autres écritures de ce routeur : la nouvelle entrée
-    apparaît dans sa section — ou sous son intervenant — sans second aller-retour.
+    apparaît dans sa section — ou sous son intervenant — sans second aller-retour. Ses
+    `avertissements` disent ce qui reste à reprendre à la main (GEN-12).
 
     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
@@ -743,11 +916,12 @@ async def generation_document(
     _exiger(principal, PERMISSION_WRITE)
     etude = await run_in_threadpool(_etude_de, db, donnees.hubspot_deal_id)
     with chronometrage.mesurer(request, "generation"):
-        await generation.generer(
+        generee = await generation.generer(
             db,
             etude_id=etude.id,
             type_document_id=donnees.type_document_id,
             hubspot_contact_id=donnees.hubspot_contact_id,
+            livrable_id=donnees.livrable_id,
             confirmation=donnees.confirmation,
             document_parent_id=donnees.document_parent_id,
             principal=principal,
@@ -758,6 +932,9 @@ async def generation_document(
             _contexte_apres_ecriture, db, principal, donnees.hubspot_deal_id
         )
     sortie = await _nommer(request, sortie)
+    sortie.avertissements = [
+        AvertissementGenerationOut.model_validate(a) for a in generee.avertissements
+    ]
     chronometrage.publier(request, response, route="generation")
     return sortie
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.core import libelles
 from app.core.libelles import libelle
+from app.schemas.common import SORTIE_COMPLETE
 
 StatutDocument = Literal["brouillon", "envoye", "signe"]
 
@@ -34,6 +35,8 @@ class TypeAvenantOut(BaseModel):
 
     id: int
     code: str
+    #: Le code tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
+    code_affiche: str
     libelle: str
 
 
@@ -49,8 +52,9 @@ class AvenantsOut(BaseModel):
     #: les avenants référencés avant le rattachement. Le parent est un document de la même étude.
     document_parent_id: int | None = None
 
-    #: Rang de l'avenant parmi ceux de son document d'origine, dans l'ordre de leur création :
-    #: 1 pour AV1, 2 pour AV2 — celui de son nom de fichier. `null` hors avenant, ou sans parent.
+    #: Rang de l'avenant parmi ceux de son type au même document d'origine, dans l'ordre de leur
+    #: création (§15.27) : 1 pour AVBC1, 2 pour AVBC2 — celui de son nom de fichier. `null` hors
+    #: avenant, ou sans parent.
     rang_avenant: int | None = None
 
     #: Types d'avenant que ce document peut recevoir **par import** : vide s'il n'est pas signé,
@@ -63,6 +67,31 @@ class AvenantsOut(BaseModel):
     #: factures). La génération se demande avec `type_document_id` = leur `id` et
     #: `document_parent_id` = ce document.
     types_avenant_possibles: list[TypeAvenantOut] = Field(default_factory=list)
+
+
+class LivrableDesigneOut(BaseModel):
+    """Le livrable que désigne un **document de livrable** (MET-20, le PVFR), prêt à afficher :
+    son numéro L<n> et son nom, lus dans le JSON d'étude au moment de servir.
+
+    L'identifiant n'est servi que pour agir (générer, rattacher) : il ne s'affiche jamais.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    id: str
+    #: Numéro du livrable (L1, L2…) : sa position dans le JSON d'étude. `null` quand le livrable
+    #: a quitté le JSON — le document est alors orphelin, signalé et non régénérable.
+    numero: int | None = None
+    #: Nom du livrable ; `null` pour un livrable disparu, ou sans nom.
+    nom: str | None = None
+
+
+class DocumentLivrableIn(BaseModel):
+    """Rattachement d'un document de livrable à un autre livrable de son étude (MET-20)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    livrable_id: str = Field(min_length=1, max_length=64)
 
 
 class DocumentGestionOut(AvenantsOut):
@@ -95,6 +124,8 @@ class DocumentGestionOut(AvenantsOut):
     #: Code du type (`CE`, `FA`, …), résolu quand la relation est chargée — confort
     #: d'affichage pour l'explorateur.
     type_code: str | None = None
+    #: Le même, tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
+    type_code_affiche: str | None = None
 
     #: Identifiant d'étude (MET-13, §5.1.1), dénormalisé comme `type_code`. Les membres
     #: identifient une étude par « 0421 », jamais par sa clé technique : sans ce champ,
@@ -107,6 +138,10 @@ class DocumentGestionOut(AvenantsOut):
     #: liste des études (`GET /etudes/intervenants`), et ETIC Docs n'en persiste aucun
     #: (MET-18, NFR-05).
     hubspot_contact_id: str | None = None
+
+    #: Livrable désigné par un document de livrable (MET-20, le PVFR), avec son numéro et son
+    #: nom ; `null` pour les documents des autres cibles.
+    livrable: LivrableDesigneOut | None = None
 
     #: Ce qui a fait entrer le fichier dans ETIC Docs. L'écran en déduit deux actions : seul un
     #: document `genere` s'exporte en PDF (GEN-05) et se fait remplacer par une régénération

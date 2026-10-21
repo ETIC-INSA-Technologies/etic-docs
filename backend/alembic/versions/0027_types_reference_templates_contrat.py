@@ -7,7 +7,7 @@ Create Date: 2026-10-19
 Décisions du 2026-10-19 (cahier MET-04 amendée, §15.13 révisée, §15.19) :
 
 - **`types_document.nature`** (`text`, nullable, `UNIQUE`) : la nature d'un **type de
-  référence** — l'une des quinze que le code connaît (`core/natures.py`) —, nulle pour un type
+  référence** — l'une des seize que le code connaît (`core/natures.py`) —, nulle pour un type
   libre. `CHECK (nature IN (…))` ferme la liste ; `CHECK (nature IS NULL OR nature = code)` dit
   que le code d'un type de référence est celui de sa nature. `UNIQUE` : un type par nature. Les
   types eux-mêmes ne sont pas posés ici : le seed (`seeds/seed.py::semer_types_reference`) les

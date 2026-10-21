@@ -3,8 +3,8 @@ import { useFermetureDehors } from "../../hooks/useFermetureDehors";
 import type { Document, TypeAvenant } from "../../types/api";
 
 /**
- * « + » d'un document, puis « Faire un avenant » — une entrée par type d'avenant possible
- * quand il y en a plusieurs.
+ * « + » d'un document, puis « Faire un avenant à la convention d'étude », « Faire un bon de
+ * commande rectificatif »… — une entrée par type d'avenant possible, nommée par son libellé.
  *
  * Les entrées sont `types_avenant_possibles`, calculé par le serveur (document signé, type
  * d'avenant lié, générable) : l'écran ne refait pas ce calcul. Liste vide : pas de menu.
@@ -35,15 +35,16 @@ export function MenuAvenant({
       >
         +
       </summary>
-      <div className="absolute top-full right-0 z-20 mt-1 flex min-w-44 flex-col rounded-md border border-line bg-surface p-1 shadow-lg">
+      <div className="absolute top-full right-0 z-20 mt-1 flex w-max max-w-72 min-w-44 flex-col rounded-md border border-line bg-surface p-1 shadow-lg">
         {types.map((type) => (
           <button
             key={type.id}
             type="button"
-            className="rounded-sm px-3 py-1.5 text-left text-sm whitespace-nowrap text-ink hover:bg-canvas"
+            className="rounded-sm px-3 py-1.5 text-left text-sm text-ink hover:bg-canvas"
             onClick={() => choisir(type)}
           >
-            {types.length > 1 ? `Faire un avenant ${type.code}` : "Faire un avenant"}
+            {/* Le libellé, pas « avenant » : un bon de commande rectificatif n'en est pas un. */}
+            Faire un {type.libelle.toLocaleLowerCase("fr-FR")}
           </button>
         ))}
       </div>

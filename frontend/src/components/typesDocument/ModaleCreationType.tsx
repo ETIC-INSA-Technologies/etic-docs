@@ -33,7 +33,8 @@ export function ModaleCreationType({ onFermer }: { onFermer: () => void }) {
   const proposables = parentsPossibles({ id: null, famille }, types.data ?? []);
   const parentsRetenus =
     avenants === "avenant" ? parents.filter((id) => proposables.some((t) => t.id === id)) : [];
-  // Le code d'un type de référence est refusé à un type libre : dit sous le champ.
+  // Le code d'un type de référence est refusé à un type libre, comme un code hors format
+  // (2 à 6 lettres ou chiffres) : dit sous le champ, avec le message du serveur.
   const refusCode = refusChamp(creation.error, "code", ["code_reserve"]);
   const complet =
     code.trim() !== "" &&
@@ -86,7 +87,7 @@ export function ModaleCreationType({ onFermer }: { onFermer: () => void }) {
               <Input
                 id={id}
                 value={code}
-                maxLength={20}
+                maxLength={6}
                 autoFocus
                 className="font-mono uppercase"
                 onChange={(e) => setCode(e.target.value)}

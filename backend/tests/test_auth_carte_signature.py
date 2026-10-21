@@ -19,6 +19,7 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
@@ -41,7 +42,7 @@ from app.core.db import SessionLocal
 from app.core.empreinte import empreinte_sha256
 from app.core.errors import AppError
 from app.core.horloge import en_utc
-from app.models import EmpreinteRequeteCarte, LiaisonCompte
+from app.models import EmpreinteRequeteCarte, JetonLiage, LiaisonCompte
 from tests import BASE_TEST, PORTAIL_HUBSPOT, SECRET_HUBSPOT, SECRET_HUBSPOT_ETRANGER
 from tests.aides import chemin_avec_params, erreur, evenements_audit, signer_v3
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
@@ -349,6 +350,81 @@ def test_auth03_portail_etranger_sans_liaison_n_obtient_pas_de_lien_de_liage(
     assert erreur(reponse)["details"]["raison"] == "portail_inattendu"
     db.expire_all()
     assert db.query(LiaisonCompte).count() == 0
+
+
+# --- Unicité : l'extension choisit sa query string, HubSpot y ajoute l'identité ----------
+
+
+@pytest.mark.parametrize(
+    "paires",
+    [
+        pytest.param(
+            [("userId", "HS-INCONNU"), ("portalId", PORTAIL_HUBSPOT), ("userId", "HS-1")],
+            id="userId_etranger_puis_reel",
+        ),
+        pytest.param(
+            [("userId", "HS-1"), ("portalId", PORTAIL_HUBSPOT), ("userId", "HS-INCONNU")],
+            id="userId_reel_puis_etranger",
+        ),
+        pytest.param(
+            [("userId", "HS-1"), ("userId", "HS-1"), ("portalId", PORTAIL_HUBSPOT)],
+            id="userId_identiques",
+        ),
+        pytest.param(
+            [("userId", "HS-1"), ("portalId", "999999"), ("portalId", PORTAIL_HUBSPOT)],
+            id="portalId_etranger_puis_etic",
+        ),
+        pytest.param(
+            [("userId", "HS-1"), ("portalId", PORTAIL_HUBSPOT), ("portalId", "999999")],
+            id="portalId_etic_puis_etranger",
+        ),
+        pytest.param(
+            [
+                ("userId", "HS-INCONNU"),
+                ("portalId", PORTAIL_HUBSPOT),
+                ("userEmail", "victime@etic-insa.com"),
+                ("userEmail", "inconnu@exemple.fr"),
+            ],
+            id="userEmail",
+        ),
+    ],
+)
+def test_auth03_parametre_identite_en_double_refuse(
+    client, entetes_carte, make_liaison, make_etude, db: Session, paires: list[tuple[str, str]]
+) -> None:
+    """AUTH-03 : un paramètre d'identité présent deux fois dans l'URI **signée** est refusé.
+
+    L'extension peut poser son propre `userId` (ou `portalId`, `userEmail`) dans l'URL qu'elle
+    appelle ; HubSpot signe le tout. Retenir l'une des valeurs ferait dépendre l'identité de
+    l'ordre où HubSpot ajoute les siennes. Le refus précède la garde de portail et la liaison :
+    ni jeton de liage, ni empreinte d'anti-rejeu, ni liaison, ni audit — et l'annuaire n'est pas
+    consulté (aucune route `respx` déclarée : un appel échouerait bruyamment).
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    avant = len(list(evenements_audit(db)))
+    chemin = f"{CHEMIN_CARTE_RESYNC}?{urlencode(paires)}"
+    corps = json.dumps({"hubspot_deal_id": etude.hubspot_deal_id}).encode()
+
+    reponse = client.post(
+        chemin,
+        content=corps,
+        headers={
+            **entetes_carte(chemin, methode="POST", corps=corps),
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert reponse.status_code == 401, reponse.text
+    corps_erreur = erreur(reponse)
+    assert corps_erreur["code"] == "unauthenticated"
+    assert corps_erreur["details"]["raison"] == "identite_hubspot_ambigue"
+    assert "url_liage" not in corps_erreur["details"]
+    db.expire_all()
+    assert db.query(JetonLiage).count() == 0
+    assert db.query(EmpreinteRequeteCarte).count() == 0
+    assert db.query(LiaisonCompte).count() == 1
+    assert len(list(evenements_audit(db))) == avant
 
 
 # --- Vérification unitaire de la primitive ------------------------------------------------

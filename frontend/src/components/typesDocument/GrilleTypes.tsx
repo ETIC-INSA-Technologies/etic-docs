@@ -44,7 +44,7 @@ export function GrilleTypes({
                 checked={valeur.includes(type.id)}
                 onChange={() => basculer(type.id)}
               />
-              <span className="w-12 shrink-0 font-mono text-xs font-medium">{type.code}</span>
+              <span className="w-12 shrink-0 font-mono text-xs font-medium">{type.code_affiche}</span>
               <span className="truncate">{type.libelle}</span>
             </label>
           ))}

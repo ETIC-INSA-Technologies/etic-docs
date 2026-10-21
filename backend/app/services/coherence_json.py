@@ -9,15 +9,20 @@ finirait par diverger sur un arrondi ou un format de date, et la resynchronisati
 lever l'incohérence qu'une correction avait ouverte. Ici, « resynchroniser » et « ne plus
 diverger » sont la même égalité.
 
-Deux natures d'incohérence en sortent (§5.1.1) :
+Trois natures d'incohérence en sortent (§5.1.1) :
 
 - `json_divergent` — un bloc de provenance HubSpot corrigé par un administrateur (MET-17) ne
   correspond plus à la transaction : montants, dates, personnes. Elle se lève d'elle-même dès
   que la donnée cesse de diverger — typiquement à la resynchronisation suivante, qui réécrit
   ces blocs ;
 - `phasage_incoherent` — un bloc de provenance phasage échoue aux contrôles de cohérence
-  (§5.6) : intervenant non associé à la transaction, total de JEH, répartition des JEH d'une
-  phase entre ses intervenants, prix total.
+  (§5.6) : intervenant non associé à la transaction, total de JEH, prix total — sur les seules
+  phases facturées (GEN-16) —, et contrôles internes au JSON : répartition des JEH d'une phase
+  entre ses intervenants, livrable ou élément à fournir par le client rattaché à aucune phase
+  (GEN-16, 2026-10-20) ;
+- `livrables_a_rattacher` — un document de livrable désigne un livrable que le JSON ne porte
+  plus (MET-20). Sans HubSpot, et **non bloquante** : elle ne refuse que la régénération de
+  l'orphelin.
 
 Le module est **pur** : aucun accès base, aucune écriture. Les pourcentages de frais par
 défaut des Paramètres (ADM-04) lui sont passés par l'appelant, qui seul a la session.
@@ -27,18 +32,23 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.constants import (
     CHAMPS_JSON_HUBSPOT,
+    CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
     CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_LIVRABLE_PVFR_ORPHELIN,
+    CONTROLE_LIVRABLE_SANS_PHASE,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
     INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_PHASAGE_INCOHERENT,
     PROPRIETE_NB_JEH,
     PROPRIETE_PRIX_TOTAL,
@@ -284,7 +294,11 @@ def montants_frais(
 
 
 def prix_des_phases(payload: Mapping[str, Any]) -> float | None:
-    """Σ `nb_jeh × prix_jeh` des phases du payload, ou `None` sans phase (MET-06).
+    """Σ `nb_jeh × prix_jeh` des phases **facturées** du payload, ou `None` sans phase (MET-06).
+
+    C'est le « prix total des phases » de MET-19, base des frais par défaut quand la transaction
+    ne porte pas de total signé : le `prix_total` du JSON, dont une phase offerte ou
+    optionnelle est exclue (GEN-16, §15.17) — ni l'une ni l'autre n'est vendue.
 
     Recalculé ici plutôt que lu dans `totaux` : le payload n'est pas encore validé, et un
     phasage tout juste appliqué n'y a pas encore recalculé ses totaux.
@@ -294,7 +308,11 @@ def prix_des_phases(payload: Mapping[str, Any]) -> float | None:
         return None
     try:
         return arrondir_montant(
-            sum(float(phase["nb_jeh"]) * float(phase["prix_jeh"]) for phase in phases)
+            sum(
+                float(phase["nb_jeh"]) * float(phase["prix_jeh"])
+                for phase in phases
+                if not (phase.get("offerte") or phase.get("optionnelle"))
+            )
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -548,11 +566,15 @@ def controles_phasage_en_echec(
     if repartition:
         echecs[CONTROLE_REPARTITION_JEH_PHASE] = repartition
 
+    # Totaux des seules phases **facturées** (GEN-16, §15.17) : une phase offerte est réalisée
+    # mais pas vendue, une optionnelle n'est que proposée — la transaction ne porte ni l'une ni
+    # l'autre. `prix_total` les exclut déjà ; `nb_jeh_total` compterait les offertes.
     totaux = payload.get("totaux") or {}
+    nb_jeh_factures = totaux.get("nb_jeh_factures")
     nb_jeh_vendus = _nombre_hubspot(proprietes, PROPRIETE_NB_JEH)
-    if nb_jeh_vendus is not None and totaux.get("nb_jeh_total") != nb_jeh_vendus:
+    if nb_jeh_vendus is not None and nb_jeh_factures != nb_jeh_vendus:
         echecs[CONTROLE_TOTAL_JEH] = {
-            "etic_docs": totaux.get("nb_jeh_total"),
+            "etic_docs": nb_jeh_factures,
             "hubspot": nb_jeh_vendus,
         }
 
@@ -561,7 +583,7 @@ def controles_phasage_en_echec(
     if (
         total_signe is not None
         and isinstance(prix_total, (int, float))
-        and abs(float(prix_total) - total_signe) > tolerance_prix_total(totaux.get("nb_jeh_total"))
+        and abs(float(prix_total) - total_signe) > tolerance_prix_total(nb_jeh_factures)
     ):
         echecs[CONTROLE_PRIX_TOTAL] = {"etic_docs": prix_total, "hubspot": total_signe}
     return echecs
@@ -622,6 +644,7 @@ def constats(
     proprietes: Mapping[str, Any],
     contacts: Sequence[ContactAssocie],
     pourcentages_defauts: Mapping[str, float],
+    documents_livrable: Sequence[DocumentLivrable] = (),
 ) -> list[Constat]:
     """Incohérences que porte (ou que porterait) ce JSON d'étude — MET-17.
 
@@ -629,6 +652,12 @@ def constats(
     modification ajoute (`constats_crees`), et l'**écriture**, qui les consigne tous. Même
     entrée, même sortie : une resynchronisation qui rétablit les blocs HubSpot rend la liste
     vide, donc lève les épisodes ouverts.
+
+    `phasage_incoherent` réunit les écarts avec la transaction (`controles_phasage_en_echec`)
+    et les contrôles du rattachement à une phase (`controles_rattachement_en_echec`).
+
+    `documents_livrable` : les documents de l'étude qui désignent un livrable (MET-20), pour le
+    contrôle de l'orphelin (`constats_livrables`).
     """
     reference = blocs_hubspot(
         proprietes, contacts, payload=payload, pourcentages_defauts=pourcentages_defauts
@@ -645,32 +674,176 @@ def constats(
             )
         )
 
-    controles = controles_phasage_en_echec(payload, proprietes, contacts)
-    if controles:
-        resultat.append(
-            Constat(
-                nature=INCOHERENCE_PHASAGE_INCOHERENT,
-                etude_id=etude.id,
-                details={
-                    "numero": etude.numero,
-                    "controles": list(controles),
-                    "valeurs": controles,
-                },
-            )
+    phasage = _constat_phasage(
+        etude,
+        {
+            **controles_phasage_en_echec(payload, proprietes, contacts),
+            **controles_rattachement_en_echec(payload),
+        },
+    )
+    if phasage is not None:
+        resultat.append(phasage)
+    return [
+        *resultat,
+        *constats_livrables(payload, etude=etude, documents_livrable=documents_livrable),
+    ]
+
+
+def _constat_phasage(etude: Etude, controles: Mapping[str, Any]) -> Constat | None:
+    """L'incohérence `phasage_incoherent` des contrôles en échec, `None` s'il n'y en a aucun."""
+    if not controles:
+        return None
+    return Constat(
+        nature=INCOHERENCE_PHASAGE_INCOHERENT,
+        etude_id=etude.id,
+        details={"numero": etude.numero, "controles": list(controles), "valeurs": dict(controles)},
+    )
+
+
+def constat_rattachement(payload: Mapping[str, Any], *, etude: Etude) -> Constat | None:
+    """`phasage_incoherent` des seuls contrôles internes du rattachement à une phase
+    (`controles_rattachement_en_echec`), `None` s'ils passent.
+
+    Pour une écriture qui n'a pas pu relire la transaction (`etudes_json._lire_pour_coherence`) :
+    les contrôles avec HubSpot sont sautés, ceux-là ne dépendent que du payload."""
+    return _constat_phasage(etude, controles_rattachement_en_echec(payload))
+
+
+# --- Rattachement à une phase (GEN-16) : contrôles internes, bloquants ----------------------
+
+
+def _elements(payload: Mapping[str, Any], liste: str) -> list[Mapping[str, Any]]:
+    return [element for element in payload.get(liste) or [] if isinstance(element, Mapping)]
+
+
+def _non_rattaches(
+    elements: Sequence[Mapping[str, Any]],
+    numeros: Collection[Any],
+    phases_citees: Callable[[Mapping[str, Any]], list[Any]],
+) -> list[dict[str, Any]]:
+    """Éléments d'une liste qui ne citent aucune phase, ou en citent une que l'étude n'a pas,
+    avec leur numéro — leur position, à partir de 1 (L1, L2… pour un livrable, MET-20) — et
+    leur nom."""
+    return [
+        {"position": rang, "nom": element.get("nom")}
+        for rang, element in enumerate(elements, start=1)
+        if not (citees := phases_citees(element)) or any(n not in numeros for n in citees)
+    ]
+
+
+def _phase_du_livrable(livrable: Mapping[str, Any]) -> list[Any]:
+    phase = livrable.get("phase")
+    return [] if phase is None else [phase]
+
+
+def _phases_de_l_element(element: Mapping[str, Any]) -> list[Any]:
+    phases = element.get("phases")
+    return list(phases) if isinstance(phases, list) else []
+
+
+def controles_rattachement_en_echec(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Contrôles internes du rattachement à une phase (GEN-16, décision du 2026-10-20) :
+    `livrable_sans_phase` — un livrable sans phase, ou qui cite une phase que l'étude n'a pas —
+    et `element_client_sans_phase` — un élément à fournir par le client qui n'en cite aucune,
+    ou en cite une absente. Chacun nomme ses éléments en `{"position": n, "nom": …}`.
+
+    Ils rejoignent l'incohérence `phasage_incoherent` du JSON (`constats`), **bloquante** comme
+    elle : la génération est refusée, la fenêtre de correction et l'aperçu restent ouverts
+    (`synchronisation_action.ACTIONS_TOLERANTES`). Sans HubSpot, et hors des écarts d'une
+    analyse (`controles_phasage_en_echec`, PHA-04) : une analyse dont un livrable n'a pas de
+    phase reste prête, son aperçu montre le rattachement absent, et on le corrige avant ou
+    après l'application.
+
+    **Sans phase, aucun contrôle**, comme pour les contrôles du phasage : il n'y a rien à quoi
+    rattacher, et le signaler sur une étude qui attend son phasage ne dirait rien d'utile.
+    """
+    phases = _elements(payload, "phases")
+    if not phases:
+        return {}
+    numeros = {phase.get("numero") for phase in phases}
+    echecs: dict[str, Any] = {}
+    livrables = _non_rattaches(_elements(payload, "livrables"), numeros, _phase_du_livrable)
+    if livrables:
+        echecs[CONTROLE_LIVRABLE_SANS_PHASE] = {"livrables": livrables}
+    elements = _non_rattaches(_elements(payload, "elements_client"), numeros, _phases_de_l_element)
+    if elements:
+        echecs[CONTROLE_ELEMENT_CLIENT_SANS_PHASE] = {"elements_client": elements}
+    return echecs
+
+
+# --- Documents de livrable orphelins (MET-20) : signalés, non bloquants ---------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentLivrable:
+    """Un document de livrable de l'étude (MET-20), tel que le contrôle de l'orphelin le lit :
+    lu en base par l'appelant, qui seul a la session."""
+
+    document_id: int
+    nom_fichier: str
+    livrable_id: str
+
+
+def _documents_orphelins(
+    payload: Mapping[str, Any], documents: Sequence[DocumentLivrable]
+) -> list[dict[str, Any]]:
+    """Documents de livrable dont le livrable n'est plus dans le JSON, nommés (MET-20)."""
+    presents = {
+        livrable.get("id")
+        for livrable in payload.get("livrables") or []
+        if isinstance(livrable, Mapping)
+    }
+    return [
+        {"document_id": document.document_id, "nom_fichier": document.nom_fichier}
+        for document in documents
+        if document.livrable_id not in presents
+    ]
+
+
+def constats_livrables(
+    payload: Mapping[str, Any],
+    *,
+    etude: Etude,
+    documents_livrable: Sequence[DocumentLivrable] = (),
+) -> list[Constat]:
+    """Incohérence `livrables_a_rattacher` du payload — sans HubSpot, qu'elle ne compare pas.
+
+    Elle porte un **contrôle nommé**, comme `phasage_incoherent` : `livrable_pvfr_orphelin`.
+    Non bloquante (`synchronisation_action.ACTIONS_TOLERANTES`) : signalée avec les autres
+    (MET-17), elle ne refuse que la régénération du document orphelin
+    (`documents.verifier_livrable`). Un livrable sans phase n'en est plus (2026-10-20) : c'est
+    un contrôle bloquant de `phasage_incoherent` (`controles_rattachement_en_echec`).
+
+    Le contrôle se vérifie **toujours** : `documents_livrable` sont les documents de l'étude
+    qui désignent un livrable ; ceux dont le livrable a quitté le JSON sont nommés. Il se lève
+    dès que le livrable réapparaît, que le document est rattaché à un autre livrable, ou qu'il
+    disparaît.
+    """
+    orphelins = _documents_orphelins(payload, documents_livrable)
+    if not orphelins:
+        return []
+    controles = {CONTROLE_LIVRABLE_PVFR_ORPHELIN: {"documents": orphelins}}
+    return [
+        Constat(
+            nature=INCOHERENCE_LIVRABLES_A_RATTACHER,
+            etude_id=etude.id,
+            details={"numero": etude.numero, "controles": list(controles), "valeurs": controles},
         )
-    return resultat
+    ]
 
 
 #: Natures que `constats` sait établir : ce que l'appelant peut lever quand la liste est vide.
 NATURES_JSON: Final[tuple[str, ...]] = (
     INCOHERENCE_JSON_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
 )
 
 #: Clé des détails d'un constat qui énumère ses écarts : champs divergents, contrôles en échec.
 _CLES_ECARTS: Final[dict[str, str]] = {
     INCOHERENCE_JSON_DIVERGENT: "champs",
     INCOHERENCE_PHASAGE_INCOHERENT: "controles",
+    INCOHERENCE_LIVRABLES_A_RATTACHER: "controles",
 }
 
 

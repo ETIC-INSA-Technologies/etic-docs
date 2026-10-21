@@ -6,7 +6,7 @@ dès le Lot 1 (INT-06). `ADM-02` dépose le fichier sur le Drive partagé (INT-0
 référence que les métadonnées (INT-04) — **aucun contenu binaire n'entre en base**.
 
 **Documents intervenants (MET-16)** : un document dont le type a l'intervenant pour **cible**
-(`core/natures.py` — RM, ARM, RMR, ou un type libre de la famille `intervenant`) désigne un
+(`core/natures.py` — RM, RMAV, RMRU, ou un type libre de la famille `intervenant`) désigne un
 intervenant de l'étude, par son identifiant de contact HubSpot, et n'est accepté que si cet
 intervenant figure dans le bloc Personnes du JSON d'étude au moment de l'import. Un document
 d'une autre cible n'en désigne aucun. La base ne peut pas porter cet invariant — la cible se
@@ -20,19 +20,19 @@ l'identifiant de contact (MET-18, NFR-05).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Final
 
 from sqlalchemy import Select, select, update
-from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
+from sqlalchemy.orm import Session, contains_eager, joinedload, object_session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import natures
 from app.core.constants import ORIGINE_DOCUMENT_IMPORTE
 from app.core.db import conflit_si_doublon
-from app.core.errors import champ_refuse, invalid_request, not_found
+from app.core.errors import champ_refuse, conflict, invalid_request, not_found
 from app.integrations.drive import (
     DriveClient,
     FichierDrive,
@@ -41,22 +41,28 @@ from app.integrations.drive import (
 )
 from app.integrations.drive import lien_fichier as drive_lien_fichier
 from app.integrations.hubspot import HubSpotClient
-from app.models import Document, Etude, TypeDocument
-from app.schemas.document import DocumentGestionOut
+from app.models import Document, Etude, EtudeJson, TypeDocument
+from app.schemas.document import DocumentGestionOut, LivrableDesigneOut
+from app.schemas.etude_json import EtudeJsonV4, Intervenant
 from app.services import (
     audit,
     avenants,
     etudes,
     etudes_json,
+    nommage,
     statuts_document,
     synchronisation_action,
     types_document,
 )
+from app.services.resolution_balises import ContexteLivrable, livrables_numerotes
 from app.services.tri import motif_recherche, ordonner, paginer
 
 logger = logging.getLogger(__name__)
 
 _LONGUEUR_MAX_NOM_FICHIER: Final[int] = 255
+
+#: `details.raison` du rattachement à un livrable qui a déjà un document du même type (MET-20).
+RAISON_LIVRABLE_DEJA_DOCUMENTE: Final[str] = "livrable_deja_documente"
 
 _SIGNATURE_PDF: Final[tuple[bytes, ...]] = (b"%PDF-",)
 #: OOXML (docx/xlsx/pptx) et OpenDocument (odt/ods/odp) sont des archives ZIP.
@@ -123,7 +129,52 @@ def lien_pdf(document: Document) -> str | None:
     return None if not document.pdf_drive_file_id else lien_drive(document.pdf_drive_file_id)
 
 
-def document_gestion_out(document: Document) -> DocumentGestionOut:
+#: `(etude_id, livrable_id)` → (numéro L<n>, nom) des livrables des JSON d'étude lus.
+LivrablesLus = Mapping[tuple[int, str], tuple[int, str | None]]
+
+
+def livrables_des_etudes(
+    db: Session, etude_ids: Iterable[int]
+) -> dict[tuple[int, str], tuple[int, str | None]]:
+    """Numéro et nom de chaque livrable identifié des JSON de ces études (MET-20), en **une**
+    lecture : l'explorateur affiche le livrable d'une page de documents sans relire un JSON par
+    ligne. Le payload est lu défensivement, sans revalidation — comme la carte le fait."""
+    ids = set(etude_ids)
+    if not ids:
+        return {}
+    lus: dict[tuple[int, str], tuple[int, str | None]] = {}
+    for etude_id, payload in db.execute(
+        select(EtudeJson.etude_id, EtudeJson.payload).where(EtudeJson.etude_id.in_(ids))
+    ):
+        livrables = payload.get("livrables") if isinstance(payload, dict) else None
+        for numero, livrable in enumerate(livrables if isinstance(livrables, list) else [], 1):
+            if isinstance(livrable, dict) and isinstance(livrable.get("id"), str):
+                nom = livrable.get("nom")
+                lus[(etude_id, livrable["id"])] = (numero, nom if isinstance(nom, str) else None)
+    return lus
+
+
+def livrable_designe_out(
+    etude_id: int, livrable_id: str | None, livrables: LivrablesLus
+) -> LivrableDesigneOut | None:
+    """Le livrable d'un document de livrable, prêt à afficher ; numéro et nom nuls s'il a
+    quitté le JSON (orphelin, MET-20)."""
+    if livrable_id is None:
+        return None
+    numero, nom = livrables.get((etude_id, livrable_id), (None, None))
+    return LivrableDesigneOut(id=livrable_id, numero=numero, nom=nom)
+
+
+def documents_gestion_out(db: Session, lignes: Sequence[Document]) -> list[DocumentGestionOut]:
+    """Une page de documents telle que la sert l'admin : les livrables désignés sont lus en une
+    fois (`livrables_des_etudes`)."""
+    livrables = livrables_des_etudes(db, (ligne.etude_id for ligne in lignes if ligne.livrable_id))
+    return [document_gestion_out(ligne, livrables=livrables) for ligne in lignes]
+
+
+def document_gestion_out(
+    document: Document, *, livrables: LivrablesLus | None = None
+) -> DocumentGestionOut:
     """Un document tel que le sert l'admin — une seule validation par ligne.
 
     Colonnes servies, et ce que l'affichage en déduit : lien Drive, code du type et numéro
@@ -131,7 +182,14 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
     depuis le sien (DATA-03), pour ne proposer que des transitions admissibles ; lien du PDF
     exporté quand il y en a un, et **origine** — seul un document généré s'exporte (GEN-05) et
     se fait remplacer par une régénération (GEN-06).
+
+    `livrables` : les livrables déjà lus pour une page (`documents_gestion_out`) ; à défaut,
+    celui d'un document de livrable est lu dans le JSON de son étude, par la session qui porte
+    le document.
     """
+    if livrables is None and document.livrable_id is not None:
+        session = object_session(document)
+        livrables = {} if session is None else livrables_des_etudes(session, [document.etude_id])
     return DocumentGestionOut(
         id=document.id,
         etude_id=document.etude_id,
@@ -140,6 +198,7 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
         nom_fichier=document.nom_fichier,
         statut=document.statut,  # type: ignore[arg-type]
         hubspot_contact_id=document.hubspot_contact_id,
+        livrable=livrable_designe_out(document.etude_id, document.livrable_id, livrables or {}),
         origine=document.origine,  # type: ignore[arg-type]
         created_at=document.created_at,
         updated_at=document.updated_at,
@@ -147,6 +206,7 @@ def document_gestion_out(document: Document) -> DocumentGestionOut:
         pdf_drive_file_id=document.pdf_drive_file_id,
         lien_pdf=lien_pdf(document),
         type_code=document.type_document.code,
+        type_code_affiche=document.type_document.code_affiche,
         etude_numero=document.etude.numero,
         transitions_possibles=list(statuts_document.transitions_possibles(document.statut)),
         **avenants.champs_sortie(document),
@@ -325,6 +385,11 @@ def changer_statut(
     toute écriture : un refus ne laisse aucune trace, une acceptation en laisse exactement
     une. Le passage à `signe` pose la date de signature présumée (`statuts_document.signe_le`).
 
+    Un avenant de **rupture** n'est envoyé ou signé que si son document d'origine n'en a pas
+    d'autre envoyée ou signée (§15.29) — sinon `409 rupture_deja_engagee`, contrôlé sous verrou
+    du document d'origine (`avenants.refuser_seconde_rupture`) : deux brouillons de rupture
+    peuvent coexister (un importé, un généré), un seul s'engage.
+
     **Concurrence** : l'écriture est une mise à jour **conditionnelle**
     (`UPDATE … WHERE id = :id AND statut = :lu`), pas une affectation. Deux `brouillon → envoye`
     simultanés lisent tous deux `brouillon` ; sous PostgreSQL (`READ COMMITTED`), le second
@@ -338,6 +403,15 @@ def changer_statut(
     ancien = document.statut
 
     nouveau = statuts_document.verifier_transition(depuis=ancien, vers=statut)
+    if document.document_parent_id is not None:
+        # Toute transition engage le document (`envoye`, `signe`) : une rupture ne l'est que si
+        # son document d'origine n'en a pas d'autre envoyée ou signée (§15.29).
+        avenants.refuser_seconde_rupture(
+            db,
+            document_parent_id=document.document_parent_id,
+            type_document=document.type_document,
+            sauf=document.id,
+        )
     resultat = db.execute(
         update(Document)
         .where(Document.id == document_id, Document.statut == ancien)
@@ -371,6 +445,118 @@ def changer_statut(
         request=request,
     )
     return document
+
+
+def rattacher_livrable(
+    db: Session,
+    *,
+    document_id: int,
+    livrable_id: str,
+    principal: Principal,
+    request: Any = None,
+) -> Document:
+    """Rattache un document de livrable à un autre livrable de son étude (MET-20), journalisé
+    `document.livrable`.
+
+    Le livrable est contrôlé comme à l'import (`verifier_livrable`) : un document d'une autre
+    cible est refusé (`livrable_non_attendu`), un livrable absent du JSON aussi. **Un document
+    vivant par livrable et par type** (décision du 2026-10-21), la règle de l'import : un
+    livrable qui a déjà un **autre** document du même type, quel qu'en soit le statut, est
+    refusé en `409` (`livrable_deja_documente`, `refuser_livrable_deja_documente`) — deux PVFR
+    ne valident pas un même livrable. Le contrôle se fait sous verrou de l'étude, et l'écriture
+    sous `conflit_si_doublon` : deux rattachements simultanés au même livrable donnent un
+    `409`, jamais deux documents ni une erreur interne. Le statut du document déplacé, lui,
+    n'est pas contrôlé — rattacher un PVFR signé orphelin est la raison d'être du geste. Puis
+    le contrôle de l'orphelin est refait pour l'étude : le signalement du document se lève.
+
+    Pas de resynchronisation (MET-10), comme pour un changement de statut : le geste ne lit que
+    le JSON en base et n'écrit que la référence du document. Le fichier du Drive n'est pas
+    renommé — son nom garde le numéro de sa génération.
+    """
+    document = obtenir(db, document_id)
+    etude = document.etude
+    avant = document.livrable_id
+    livrable = verifier_livrable(
+        db, etude=etude, type_document=document.type_document, livrable_id=livrable_id
+    )
+    assert livrable is not None  # cible livrable : `verifier_livrable` a refusé sinon
+    refuser_livrable_deja_documente(
+        db, etude=etude, type_document=document.type_document, livrable=livrable, sauf=document.id
+    )
+    document.livrable_id = livrable.livrable.id
+    with conflit_si_doublon(
+        _message_livrable_documente(livrable, document.type_document),
+        raison=RAISON_LIVRABLE_DEJA_DOCUMENTE,
+        document_id=document.id,
+        livrable_id=livrable.livrable.id,
+    ):
+        db.flush()
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_DOCUMENT_LIVRABLE,
+        cible_type=audit.CIBLE_DOCUMENT,
+        cible_id=str(document.id),
+        details={
+            "etude_id": etude.id,
+            "etude_numero": etude.numero,
+            "livrable_avant": avant,
+            "livrable_apres": document.livrable_id,
+            "numero_livrable": livrable.numero,
+        },
+        request=request,
+    )
+    etudes_json.synchroniser_livrables(db, etude=etude, request=request)
+    return document
+
+
+def refuser_livrable_deja_documente(
+    db: Session,
+    *,
+    etude: Etude,
+    type_document: TypeDocument,
+    livrable: ContexteLivrable,
+    sauf: int | None = None,
+    verrou: bool = True,
+) -> None:
+    """Un document vivant par livrable et par type (MET-20, décision du 2026-10-21) : `409
+    livrable_deja_documente` si le livrable a déjà un document de ce type, quel qu'en soit le
+    statut — `sauf` exclut le document rattaché lui-même.
+
+    **Partagé par l'import (ADM-02) et le rattachement** (`rattacher_livrable`). La génération
+    ne l'applique pas : la régénération (GEN-06) remplace le brouillon, et produit seule un
+    second document du même livrable, sur confirmation, après un document envoyé ou signé.
+
+    `verrou` : le contrôle se fait sous verrou de ligne de l'étude jusqu'au `commit`, pour que
+    deux gestes simultanés sur ses documents se sérialisent (sans effet sous SQLite, qui
+    sérialise les écritures). L'import le dit d'abord sans verrou, avant tout dépôt sur le
+    Drive, puis le refait sous verrou au référencement.
+    """
+    if verrou:
+        db.execute(select(Etude.id).where(Etude.id == etude.id).with_for_update())
+    requete = select(Document.id).where(
+        Document.etude_id == etude.id,
+        Document.type_document_id == type_document.id,
+        Document.livrable_id == livrable.livrable.id,
+    )
+    if sauf is not None:
+        requete = requete.where(Document.id != sauf)
+    existant = db.scalar(requete.order_by(Document.id).limit(1))
+    if existant is not None:
+        raise conflict(
+            _message_livrable_documente(livrable, type_document),
+            raison=RAISON_LIVRABLE_DEJA_DOCUMENTE,
+            document_existant_id=existant,
+            livrable_id=livrable.livrable.id,
+            **({} if sauf is None else {"document_id": sauf}),
+        )
+
+
+def _message_livrable_documente(livrable: ContexteLivrable, type_document: TypeDocument) -> str:
+    return (
+        f"Le livrable L{livrable.numero} « {livrable.livrable.nom} » a déjà son document "
+        f"« {type_document.code} » : choisissez un autre livrable."
+    )
 
 
 def nom_fichier_sur(nom: str | None) -> str:
@@ -426,11 +612,21 @@ async def importer(
     principal: Principal,
     hubspot_contact_id: str | None = None,
     document_parent_id: int | None = None,
+    livrable_id: str | None = None,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
 ) -> Document:
     """Importe un document non généré par ETIC Docs et le rattache à une étude (ADM-02).
+
+    `livrable_id` désigne le **livrable** d'un document de livrable (MET-20, le PVFR) :
+    obligatoire pour un type qui a le livrable pour cible, refusé pour tout autre, et cherché
+    dans le JSON d'étude resynchronisé (`verifier_livrable`). **Un document vivant par livrable
+    et par type** (décision du 2026-10-21) : un livrable qui a déjà un document de ce type,
+    quel qu'en soit le statut, est refusé en `409 livrable_deja_documente` avant tout dépôt,
+    puis recontrôlé sous verrou au référencement — la règle du rattachement
+    (`refuser_livrable_deja_documente`). Seule la régénération (GEN-06) produit un second PVFR
+    d'un même livrable.
 
     `document_parent_id` désigne le document signé qu'un **avenant** complète (§5.3, §15.14) :
     obligatoire pour un type d'avenant, refusé pour les autres, contrôlé comme à la génération
@@ -442,7 +638,7 @@ async def importer(
     en attente — ou l'inverse.
 
     `hubspot_contact_id` désigne l'**intervenant** du document (MET-16) : obligatoire pour un
-    type qui a l'intervenant pour cible (RM, ARM, RMR), refusé pour tout autre, et vérifié dans
+    type qui a l'intervenant pour cible (RM, RMAV, RMRU), refusé pour tout autre, et vérifié dans
     le bloc Personnes du JSON d'étude. Un récapitulatif de mission sans intervenant, ou au nom
     d'un contact qui n'intervient pas sur l'étude, n'a pas de destinataire : il est refusé
     (422), pas rattaché au hasard.
@@ -499,7 +695,7 @@ async def importer(
 
     # Après la resynchronisation : un intervenant que HubSpot vient d'associer à la
     # transaction est alors dans le JSON, et son document passe du premier coup. Un avenant
-    # (§15.14) est contrôlé comme à la génération ; un ARM reprend l'intervenant de son RM.
+    # (§15.14) est contrôlé comme à la génération ; un RMAV reprend l'intervenant de son RM.
     parent, intervenant = await run_in_threadpool(
         verifier_parent_et_intervenant,
         db,
@@ -508,6 +704,24 @@ async def importer(
         document_parent_id=document_parent_id,
         hubspot_contact_id=hubspot_contact_id,
     )
+    livrable = await run_in_threadpool(
+        verifier_livrable,
+        db,
+        etude=etude,
+        type_document=type_document,
+        livrable_id=livrable_id,
+    )
+    if livrable is not None:
+        # Sans verrou : le dépôt Drive qui suit ne doit pas le tenir. Refait sous verrou au
+        # référencement (`_referencer`).
+        await run_in_threadpool(
+            refuser_livrable_deja_documente,
+            db,
+            etude=etude,
+            type_document=type_document,
+            livrable=livrable,
+            verrou=False,
+        )
 
     # Client **du processus** : son cache de dossiers et son verrou évitent, dans un worker, que
     # deux imports simultanés créent deux dossiers homonymes (voir `DriveClient._dossier`). Il
@@ -539,6 +753,7 @@ async def importer(
         nom=nom,
         statut=statut_effectif,
         hubspot_contact_id=intervenant,
+        livrable=livrable,
         document_parent_id=None if parent is None else parent.id,
         principal=principal,
         request=request,
@@ -552,9 +767,13 @@ def verifier_parent_et_intervenant(
     type_document: TypeDocument,
     document_parent_id: int | None,
     hubspot_contact_id: str | None,
+    modele: EtudeJsonV4 | None = None,
 ) -> tuple[Document | None, str | None]:
     """Document d'origine d'un avenant (§15.14), puis invariant de MET-16 — dans cet ordre :
-    l'intervenant d'un ARM est celui de son RM. Partagé par l'import et la génération."""
+    l'intervenant d'un RMAV est celui de son RM. Partagé par l'import et la génération.
+
+    `modele` : le JSON d'étude que l'appelant vient de resynchroniser, repris sans relire la
+    ligne (`verifier_intervenant`)."""
     parent, contact = avenants.verifier_parent(
         db,
         etude=etude,
@@ -563,7 +782,7 @@ def verifier_parent_et_intervenant(
         hubspot_contact_id=hubspot_contact_id,
     )
     intervenant = verifier_intervenant(
-        db, etude=etude, type_document=type_document, hubspot_contact_id=contact
+        db, etude=etude, type_document=type_document, hubspot_contact_id=contact, modele=modele
     )
     return parent, intervenant
 
@@ -574,17 +793,18 @@ def verifier_intervenant(
     etude: Etude,
     type_document: TypeDocument,
     hubspot_contact_id: str | None,
+    modele: EtudeJsonV4 | None = None,
 ) -> str | None:
     """Invariant de MET-16, tenu avant tout dépôt sur le Drive.
 
     **Partagé par l'import (ADM-02) et la génération (GEN-03)** : les deux rattachent un
     document à une étude, et un RM généré sans intervenant serait aussi mal formé qu'un RM
-    importé sans intervenant. Un second contrôle dans `services/generation.py` aurait fini par
+    importé sans intervenant. Un second contrôle dans `services/generation/` aurait fini par
     diverger de celui-ci.
 
     Trois refus, chacun `422` sur le champ `hubspot_contact_id` pour que l'écran le signale :
 
-    - un type qui a l'intervenant pour cible (RM, ARM, RMR, ou type libre de la famille
+    - un type qui a l'intervenant pour cible (RM, RMAV, RMRU, ou type libre de la famille
       `intervenant`) **sans** intervenant : le document n'a pas de destinataire, et il n'y a
       pas de dossier où le déposer ;
     - un intervenant sur un type d'une **autre** cible : une convention d'étude ou une
@@ -598,6 +818,9 @@ def verifier_intervenant(
     Rend l'identifiant à référencer, ou `None` quand le document n'en désigne aucun. La
     **cible** du type fait règle (MET-04 amendée, `core/natures.py`) : celle de sa nature pour
     un type de référence, celle de sa famille pour un type libre — jamais son code.
+
+    `modele` : le JSON d'étude déjà lu et validé par l'appelant (la génération, juste après sa
+    resynchronisation) ; à défaut, la ligne est relue.
     """
     fourni = (hubspot_contact_id or "").strip() or None
     if type_document.cible != natures.CIBLE_INTERVENANT:
@@ -621,33 +844,124 @@ def verifier_intervenant(
             type_code=type_document.code,
         )
 
-    if fourni not in _intervenants_de_l_etude(db, etude_id=etude.id):
+    if modele is None:
+        # `chercher` plutôt qu'`obtenir` : un JSON absent n'est pas une ressource introuvable
+        # ici, c'est un refus motivé (`intervenant_de_l_etude`). Sur le chemin de l'import, la
+        # resynchronisation qui précède a déjà écrit le JSON — ou refusé l'import.
+        ligne = etudes_json.chercher(db, etude.id)
+        modele = None if ligne is None else etudes_json.modele_valide(ligne)
+    intervenant_de_l_etude(modele, fourni, etude_numero=etude.numero)
+    return fourni
+
+
+def intervenant_de_l_etude(
+    modele: EtudeJsonV4 | None, hubspot_contact_id: str, *, etude_numero: str | None = None
+) -> Intervenant:
+    """L'intervenant du bloc Personnes que désigne ce contact — **le** contrôle de MET-16.
+
+    Partagé par l'invariant d'un document intervenant (`verifier_intervenant`, import et
+    génération) et par le contexte de l'intervenant (`contexte_etude.agreger_intervenant`) :
+    deux contrôles avaient fini par refuser le même cas sous deux codes. Un seul refus, `422
+    intervenant_hors_etude` sur `hubspot_contact_id`, celui que l'import affiche depuis le
+    début. Une étude sans JSON n'a aucun intervenant connu : même refus.
+    """
+    intervenant = (
+        None
+        if modele is None
+        else next(
+            (
+                personne
+                for personne in modele.personnes.intervenants
+                if personne.hubspot_contact_id == hubspot_contact_id
+            ),
+            None,
+        )
+    )
+    if intervenant is None:
         raise champ_refuse(
             "hubspot_contact_id",
             "Ce contact n'est pas intervenant de l'étude : choisissez un intervenant de "
             "l'étude, ou associez-le d'abord à la transaction dans HubSpot.",
             type_="intervenant_hors_etude",
-            etude_numero=etude.numero,
-            hubspot_contact_id=fourni,
+            etude_numero=etude_numero or (None if modele is None else modele.etude.numero),
+            hubspot_contact_id=hubspot_contact_id,
         )
-    return fourni
+    return intervenant
 
 
-def _intervenants_de_l_etude(db: Session, *, etude_id: int) -> frozenset[str]:
-    """Identifiants de contact du bloc Personnes du JSON d'étude (MET-11, MET-16).
+def livrable_du_json(modele: EtudeJsonV4, livrable_id: str | None) -> ContexteLivrable | None:
+    """Le livrable du JSON qui porte cet identifiant, avec son numéro L<n> (sa position, MET-20),
+    ou `None` s'il n'y figure pas."""
+    if not livrable_id:
+        return None
+    return next((lu for lu in livrables_numerotes(modele) if lu.livrable.id == livrable_id), None)
 
-    Vide si l'étude n'a pas encore de JSON : sans JSON, aucun intervenant n'est connu, et
-    aucun document intervenant ne peut donc être rattaché. `chercher` plutôt qu'`obtenir` —
-    un JSON absent n'est pas une ressource introuvable ici, c'est un refus d'import motivé.
-    Sur le chemin de l'import, la resynchronisation qui précède a déjà écrit le JSON — ou
-    refusé l'import.
+
+def verifier_livrable(
+    db: Session,
+    *,
+    etude: Etude,
+    type_document: TypeDocument,
+    livrable_id: str | None,
+    modele: EtudeJsonV4 | None = None,
+) -> ContexteLivrable | None:
+    """Invariant de MET-20, tenu avant tout dépôt sur le Drive — pendant de `verifier_intervenant`.
+
+    **Partagé par l'import (ADM-02) et la génération (GEN-03)**. Refus, chacun `422` sur le champ
+    `livrable_id` :
+
+    - `livrable_non_attendu` — un livrable sur un type d'une autre cible : seul un document de
+      livrable (le PVFR) en désigne un ;
+    - `livrable_obligatoire` — un type qui a le livrable pour cible, sans livrable ;
+    - `livrable_disparu` — l'identifiant est celui d'un document de l'étude, mais le livrable a
+      quitté le JSON : c'est la régénération d'un document orphelin, la seule action que son
+      signalement refuse (MET-20) ;
+    - `livrable_inconnu` — tout autre identifiant absent du JSON d'étude (ou JSON inexistant).
+
+    Rend le livrable désigné, avec son numéro, ou `None` quand le document n'en désigne aucun.
+    `modele` : le JSON déjà lu par l'appelant ; à défaut, la ligne est relue.
     """
-    ligne = etudes_json.chercher(db, etude_id)
-    if ligne is None:
-        return frozenset()
-    modele = etudes_json.modele_valide(ligne)
-    return frozenset(
-        intervenant.hubspot_contact_id for intervenant in modele.personnes.intervenants
+    fourni = (livrable_id or "").strip() or None
+    if type_document.cible != natures.CIBLE_LIVRABLE:
+        if fourni is None:
+            return None
+        raise champ_refuse(
+            "livrable_id",
+            f"Un document de type « {type_document.code} » ne désigne pas de livrable.",
+            type_="livrable_non_attendu",
+            type_code=type_document.code,
+            cible=type_document.cible,
+        )
+    if fourni is None:
+        raise champ_refuse(
+            "livrable_id",
+            f"Un document de type « {type_document.code} » doit désigner un livrable de l'étude.",
+            type_="livrable_obligatoire",
+            type_code=type_document.code,
+        )
+    if modele is None:
+        ligne = etudes_json.chercher(db, etude.id)
+        modele = None if ligne is None else etudes_json.modele_valide(ligne)
+    designe = None if modele is None else livrable_du_json(modele, fourni)
+    if designe is not None:
+        return designe
+    if db.scalar(
+        select(Document.id).where(Document.etude_id == etude.id, Document.livrable_id == fourni)
+    ):
+        raise champ_refuse(
+            "livrable_id",
+            "Le livrable de ce document a été retiré du JSON d'étude : rattachez-le à un "
+            "livrable de l'étude avant de le régénérer.",
+            type_="livrable_disparu",
+            etude_numero=etude.numero,
+            livrable_id=fourni,
+        )
+    raise champ_refuse(
+        "livrable_id",
+        "Ce livrable n'est pas un livrable de l'étude : choisissez-en un dans la liste.",
+        type_="livrable_inconnu",
+        etude_numero=etude.numero,
+        livrable_id=fourni,
     )
 
 
@@ -714,6 +1028,7 @@ def _referencer(
     nom: str,
     statut: str,
     hubspot_contact_id: str | None,
+    livrable: ContexteLivrable | None,
     document_parent_id: int | None,
     principal: Principal,
     request: Any,
@@ -723,7 +1038,13 @@ def _referencer(
     De l'intervenant, seul son **identifiant de contact** est écrit — en base comme dans
     l'entrée d'audit (MET-18, NFR-05). Le nom qui vient de servir à créer son dossier Drive
     n'est repris nulle part.
+
+    Une rupture importée envoyée ou signée est recontrôlée ici, sous verrou de son document
+    d'origine (`avenants.refuser_seconde_rupture`) : une autre a pu s'engager pendant le dépôt.
+    De même pour le livrable désigné, sous verrou de l'étude
+    (`refuser_livrable_deja_documente`) : un autre document du même type a pu le prendre.
     """
+    livrable_id = None if livrable is None else livrable.livrable.id
     document = Document(
         etude_id=etude.id,
         type_document_id=type_document.id,
@@ -732,15 +1053,27 @@ def _referencer(
         statut=statut,
         signe_le=statuts_document.signe_le(statut),
         hubspot_contact_id=hubspot_contact_id,
+        livrable_id=livrable_id,
         origine=ORIGINE_DOCUMENT_IMPORTE,
         document_parent_id=document_parent_id,
     )
-    db.add(document)
     try:
+        # Avant `add` : la relecture des avenants ne doit pas compter celui-ci (autoflush).
+        if document_parent_id is not None and statut != statuts_document.STATUT_BROUILLON:
+            avenants.refuser_seconde_rupture(
+                db, document_parent_id=document_parent_id, type_document=type_document
+            )
+        if livrable is not None:
+            refuser_livrable_deja_documente(
+                db, etude=etude, type_document=type_document, livrable=livrable
+            )
+        db.add(document)
         with conflit_si_doublon(
             "Ce fichier Drive est déjà référencé dans ETIC Docs.", drive_file_id=fichier.id
         ):
             db.flush()
+        # Le premier RM d'un intervenant, importé comme généré, lui donne son numéro (§15.29).
+        nommage.attribuer(db, document, type_document)
     except Exception:
         logger.error(
             "import interrompu après le dépôt Drive : fichier orphelin à traiter",
@@ -763,6 +1096,7 @@ def _referencer(
             "statut": document.statut,
             "signe_le": document.signe_le,
             "hubspot_contact_id": document.hubspot_contact_id,
+            "livrable_id": document.livrable_id,
             "document_parent_id": document.document_parent_id,
         },
         request=request,

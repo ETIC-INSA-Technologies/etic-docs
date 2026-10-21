@@ -68,7 +68,7 @@ export function TypeDocumentPage() {
               badge={
                 <>
                   <Badge>
-                    <span className="font-mono">{type.code}</span>
+                    <span className="font-mono">{type.code_affiche}</span>
                   </Badge>
                   <BadgeReference type={type} />
                   {type.archive && <Badge ton="warn">Archivé</Badge>}
@@ -82,7 +82,7 @@ export function TypeDocumentPage() {
               }
               actions={
                 <MenuActions
-                  libelle={`Actions sur le type ${type.code}`}
+                  libelle={`Actions sur le type ${type.code_affiche}`}
                   actions={actionsType(type, {
                     archivageEnCours: archivage.isPending,
                     basculerArchive: () =>
@@ -102,7 +102,7 @@ export function TypeDocumentPage() {
                 l'autre. */}
             <Onglets
               key={type.id}
-              libelle={`Configuration du type ${type.code}`}
+              libelle={`Configuration du type ${type.code_affiche}`}
               onglets={[
                 {
                   libelle: "Informations",

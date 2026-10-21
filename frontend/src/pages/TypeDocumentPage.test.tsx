@@ -11,6 +11,7 @@ import {
   reponseErreur,
   reponseJson,
   simulerApi,
+  typeDocument as type,
 } from "../test/rendu";
 import type {
   Balise,
@@ -19,31 +20,6 @@ import type {
   TemplateDrive,
   TypeDocument,
 } from "../types/api";
-
-function type(modifications: Partial<TypeDocument> & { id: number; code: string }): TypeDocument {
-  return {
-    libelle: "Convention d'étude",
-    famille: "contractuel",
-    role_destinataire: "signataire",
-    famille_libelle: "Contractuel",
-    role_destinataire_libelle: "Signataire des documents légaux",
-    template_drive_file_id: "DRIVE-DOC-CE",
-    generable: true,
-    contrats_generables: ["CE", "CC", "BC"],
-    archive: false,
-    accepte_avenants: false,
-    types_parents_ids: [],
-    types_avenant_ids: [],
-    balises_ids: [],
-    nature: null,
-    reference: false,
-    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
-    templates_contrat: {},
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
-    ...modifications,
-  };
-}
 
 function balise(modifications: Partial<Balise> & { id: number; cle: string }): Balise {
   return {
@@ -56,6 +32,7 @@ function balise(modifications: Partial<Balise> & { id: number; cle: string }): B
     propriete_hubspot: null,
     intervenant: false,
     avenant: false,
+    livrable: false,
     types_document_ids: [],
     created_at: "2026-08-15T00:00:00Z",
     updated_at: "2026-08-15T00:00:00Z",
@@ -123,7 +100,7 @@ type Ecriture = { url: string; methode: string; corps: Record<string, unknown> }
 function routes({
   types = [CE, AV, RM],
   referentiel = [NUMERO, CLIENT, ADRESSE_INTERVENANT, RANG],
-  template = { cles: [] },
+  template = { cles: [], constats: [] },
   avenants = () => reponseJson(CE),
   ecritures,
 }: {
@@ -356,7 +333,10 @@ describe("onglet Balises", () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
-      routes({ ecritures, template: { cles: [{ cle: "client_nom", balise_id: 2 }] } }),
+      routes({
+        ecritures,
+        template: { cles: [{ cle: "client_nom", balise_id: 2 }], constats: [] },
+      }),
     );
     rendre();
 
@@ -375,6 +355,27 @@ describe("onglet Balises", () => {
     expect(ecritures[1].corps).toEqual({ balise_ids: [2] });
   });
 
+  it("compare au template : nomme ses marqueurs à corriger", async () => {
+    const message = "Un bloc « {{#if …}} » n'est jamais fermé.";
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        template: {
+          cles: [{ cle: "numero", balise_id: 1 }],
+          constats: [{ code: "bloc_non_ferme", message }],
+        },
+      }),
+    );
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(screen.getByText("Dans le template, à corriger (1)")).toBeDefined();
+    expect(screen.queryByText(/concordent/)).toBeNull();
+  });
+
   it("compare au template : ajoute ce qu'il écrit, propose de créer l'inconnu", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
@@ -387,6 +388,7 @@ describe("onglet Balises", () => {
             { cle: "client_nom", balise_id: 2 },
             { cle: "date_debut", balise_id: null },
           ],
+          constats: [],
         },
       }),
     );
@@ -431,6 +433,59 @@ describe("onglet Balises", () => {
     expect(screen.queryByRole("button", { name: "Retirer" })).toBeNull();
     expect(lus.some((url) => url.includes("type_contrat=BC"))).toBe(true);
     expect(lus.some((url) => !url.includes("type_contrat"))).toBe(true);
+  });
+
+  it("nomme les balises qu'aucun des templates n'écrit, et les retire", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(MEMBRE_MANAGE, [
+      ["/balises-template", () => reponseJson({ cles: [], constats: [] })],
+      ...routes({
+        ecritures,
+        types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM],
+      }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByText("Employées par aucun template (1)")).toBeDefined();
+    const retirer = await screen.findByRole("button", { name: "Retirer" });
+    await waitFor(() => expect((retirer as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retirer);
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0].corps).toEqual({ balise_ids: [] });
+  });
+
+  it("n'annonce aucune balise sans emploi quand un template l'écrit", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      [
+        "/balises-template",
+        (url) =>
+          reponseJson(
+            url.includes("type_contrat=BC") ? { cles: [{ cle: "numero", balise_id: 1 }] } : { cles: [] },
+          ),
+      ],
+      ...routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
+    ]);
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
+    expect(screen.queryByText(/Employées par aucun template/)).toBeNull();
+  });
+
+  it("n'annonce aucune balise sans emploi avec un seul template", async () => {
+    simulerApi(MEMBRE_MANAGE, routes({ template: { cles: [], constats: [] } }));
+    rendre();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
+
+    expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
+    expect(screen.queryByText(/Employées par aucun template/)).toBeNull();
   });
 
   it("ne lit qu'une fois un fichier repris pour plusieurs contrats", async () => {

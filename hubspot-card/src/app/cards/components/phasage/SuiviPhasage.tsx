@@ -38,6 +38,11 @@ import {
   ETAT_ANALYSE_PRETE,
 } from '../../api/types.ts';
 import type { EtatPhasageCarte } from '../../hooks/usePhasage.ts';
+import {
+  MOTIF_SAISIE_EN_COURS,
+  SaisiesContext,
+  useSaisies,
+} from '../../hooks/useSaisies.ts';
 import { formaterHorodatage } from '../../format.ts';
 import { AlerteErreur } from '../erreurs.tsx';
 import { ApercuPhasage } from './ApercuPhasage.tsx';
@@ -46,14 +51,15 @@ import { EcartsPhasage } from './EcartsPhasage.tsx';
 import { FichierPhasage } from './FichierPhasage.tsx';
 import { IssuesAttente } from './IssuesAttente.tsx';
 import { ManquesPhasage } from './ManquesPhasage.tsx';
-import { ModificationRepartition } from './RepartitionJeh.tsx';
+import { CorrectionApercu } from './CorrectionApercu.tsx';
 
 /** Partagé avec `AccesPhasage`, qui passe le même quatuor au panneau tel quel. */
 export interface ProprietesSuiviPhasage {
   phasage: EtatPhasageCarte;
   /**
-   * AUTH-06 et §5.1.1 : le compte détient `eticdocs.write` **et** aucune incohérence n'est
-   * ouverte. Faux ⇒ aucune action, la consultation reste complète.
+   * AUTH-06 et §5.1.1 : le compte détient `eticdocs.write` **et** aucune incohérence ouverte ne
+   * ferme le phasage (`useCarte.phasageOuvert` : un phasage incohérent seul le laisse ouvert,
+   * MET-10). Faux ⇒ aucune action, la consultation reste complète.
    */
   ecritureOuverte: boolean;
   /** Identifiant du portail, pour les liens vers les fiches contact de l'aperçu (HUB-03). */
@@ -69,6 +75,8 @@ export function SuiviPhasage({
   nomsIntervenants,
 }: ProprietesSuiviPhasage) {
   const { analyse } = phasage;
+  // Une correction de l'aperçu ouverte retient « Appliquer » (`CorrectionApercu`).
+  const saisies = useSaisies();
   // Le panneau ne s'ouvre que sur une analyse : sans elle, il n'y a rien à détailler, et
   // `AccesPhasage` ne propose pas de l'ouvrir. Le garde couvre la disparition de l'analyse
   // sous un panneau resté ouvert — une reprise de zéro, par exemple.
@@ -196,20 +204,30 @@ export function SuiviPhasage({
             <LoadingButton
               variant="primary"
               size="sm"
-              disabled={phasage.actionEnCours !== null || !analyse.apercu}
+              disabled={
+                phasage.actionEnCours !== null ||
+                !analyse.apercu ||
+                saisies.enCours
+              }
               loading={phasage.actionEnCours === 'application'}
               onClick={phasage.appliquer}
             >
               Appliquer au JSON d’étude
             </LoadingButton>
-            {analyse.repartition ? (
-              <ModificationRepartition
-                key={versionAnalyse}
-                repartition={analyse.repartition}
-                nomsIntervenants={nomsIntervenants}
-                actionEnCours={phasage.actionEnCours}
-                onRepartir={phasage.repartir}
-              />
+            {saisies.enCours ? (
+              <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
+            ) : null}
+            {analyse.apercu ? (
+              <SaisiesContext.Provider value={saisies.signaler}>
+                <CorrectionApercu
+                  key={versionAnalyse}
+                  analyse={analyse}
+                  apercu={analyse.apercu}
+                  nomsIntervenants={nomsIntervenants}
+                  actionEnCours={phasage.actionEnCours}
+                  onCorriger={phasage.corriger}
+                />
+              </SaisiesContext.Provider>
             ) : null}
             <BoutonReprise
               actionEnCours={phasage.actionEnCours}

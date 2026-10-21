@@ -60,6 +60,38 @@ export const CODE_REPONSE_ILLISIBLE = 'reponse_illisible';
  * bandeau d'incoherence. Confronte au backend par `tests/test_contrat_carte.py`.
  */
 export const RAISON_ETUDE_INCOHERENTE = 'etude_incoherente';
+/**
+ * `details.raison` des refus de la generation (`services/generation/ecriture.py`) : des donnees
+ * manquent (GEN-04, la liste est dans `details.donnees_manquantes`), le brouillon a remplacer a
+ * change, une generation concurrente du meme document, un autre avenant (§15.14) ou un autre
+ * numero d'intervenant a ete genere entre-temps. Les quatre dernieres disent que l'apercu est
+ * perime (`client.refusARevoir`).
+ */
+export const RAISON_DONNEES_MANQUANTES = 'donnees_manquantes';
+export const RAISON_BROUILLON_MODIFIE = 'brouillon_modifie';
+export const RAISON_BROUILLON_CONCURRENT = 'brouillon_concurrent';
+export const RAISON_AVENANT_CONCURRENT = 'avenant_concurrent';
+export const RAISON_NUMERO_INTERVENANT_CONCURRENT =
+  'numero_intervenant_concurrent';
+/**
+ * `details.raison` du refus d'une correction de la fenetre de generation (GEN-17) dont la
+ * repartition, a plusieurs intervenants, en omet un de la transaction relue — ajoute dans
+ * HubSpot pendant que la fenetre etait ouverte — : rien n'est ecrit, ecart
+ * `ECART_REPARTITION_A_SAISIR`. La correction relance alors l'apercu, et l'editeur ajoute
+ * l'intervenant sans perdre la saisie (`client.refusRepartitionASaisir`). Celle de la
+ * correction d'un apercu d'analyse (`core/errors.py`).
+ */
+export const RAISON_CORRECTION_INCOHERENTE = 'correction_incoherente';
+/**
+ * `details.ecarts[]` du refus `correction_incoherente` de la fenetre de generation : la
+ * repartition est a reprendre (`core/constants.py`).
+ */
+export const ECART_REPARTITION_A_SAISIR = 'repartition_a_saisir';
+/**
+ * `details.errors[].type` du refus d'une regeneration non confirmee (GEN-06) : le document est
+ * passe a « envoye » ou « signe » depuis l'apercu. Confronte au backend comme les raisons.
+ */
+export const TYPE_CONFIRMATION_REQUISE = 'confirmation_requise';
 
 /** Enveloppe d'erreur unique du backend (ARCHITECTURE.md §3.3). */
 export interface EnveloppeErreur {
@@ -112,6 +144,23 @@ export interface IntervenantCarte {
 }
 
 /**
+ * Une ligne de la section « Livrables » (`LivrableSectionCarteOut`, MET-20), **deja assemblee
+ * par le serveur** : un livrable du JSON d'etude et ses documents de livrable (le PVFR).
+ *
+ * `numero` et `nom` sont `null` pour un livrable que des documents designent encore mais que le
+ * JSON ne porte plus : la ligne garde ses documents, sans action de generation.
+ */
+export interface LivrableCarte {
+  /** Identifiant du livrable, envoye tel quel a la generation ; jamais affiche. */
+  id: string;
+  /** Numero L<n> : la position du livrable dans le JSON d'etude. */
+  numero: number | null;
+  nom: string | null;
+  /** Documents de livrable qui le designent, les plus recents d'abord. */
+  documents: DocumentCarte[];
+}
+
+/**
  * Incoherence ouverte entre l'etude et sa transaction (`IncoherenceCarteOut`, §5.1.1) :
  * identifiant en double, transaction renommee, type de contrat contradictoire. Titre, ecart
  * (`comparaison`, ETIC Docs / HubSpot, seulement ce qui se compare) et `message` (ce qui n'a
@@ -130,7 +179,33 @@ export interface Incoherence {
   nature_libelle: string;
   comparaison: LigneComparaison[];
   message: string;
+  /**
+   * Actions que l'incoherence refuse, calculees par le serveur (MET-10). Vide pour un livrable a
+   * rattacher : signale, il ne retire aucun bouton. Un phasage incoherent n'y met ni le phasage
+   * (c'est en le reprenant qu'on le corrige) ni l'apercu de la generation (sa correction le
+   * repare, et son apercu dit pourquoi la generation est refusee, GEN-17).
+   */
+  actions_fermees: ActionMet10[];
 }
+
+/**
+ * Actions couvertes par MET-10 (`synchronisation_action.ACTIONS`). La carte n'en lit que trois
+ * effets : une incoherence qui en ferme au moins une ferme ses ecritures ; `ACTION_APERCU` ferme
+ * la fenetre de generation, `ACTION_PHASAGE` le phasage.
+ */
+export type ActionMet10 =
+  | 'generation_document'
+  | 'analyse_phasage'
+  | 'retribution'
+  | 'import_document'
+  | 'frais_etude'
+  | 'acompte_generation'
+  | 'correction_generation'
+  | 'apercu_generation'
+  | 'type_client_generation';
+/** Confrontees au backend par `tests/test_contrat_carte.py`. */
+export const ACTION_APERCU = 'apercu_generation';
+export const ACTION_PHASAGE = 'analyse_phasage';
 
 /**
  * Correction proposee sous le bandeau d'incoherence (`CorrectionOut`, §5.1.1) : HubSpot est
@@ -159,6 +234,11 @@ export interface ContexteCarte {
    */
   intervenants: IntervenantCarte[];
   /**
+   * Section « Livrables » (MET-20) : une ligne par livrable du JSON d'etude, avec ses documents
+   * de livrable. Vide sans etude, et tant que le JSON ne porte aucun livrable.
+   */
+  livrables: LivrableCarte[];
+  /**
    * Lien profond vers l'etude dans l'admin (HUB-05), construit par le serveur depuis
    * `ADMIN_BASE_URL` : la carte ne connait pas le domaine de l'admin. Servi aux seuls comptes
    * `eticdocs.manage` (AUTH-08) ; `null` sinon, et sans etude.
@@ -170,8 +250,9 @@ export interface ContexteCarte {
    */
   permissions: string[];
   /**
-   * Incoherences ouvertes (§5.1.1). Liste non vide => bandeau d'erreur et actions d'ecriture
-   * desactivees ; la consultation reste possible.
+   * Incoherences ouvertes (§5.1.1). Une qui ferme au moins une action => bandeau d'erreur et
+   * actions d'ecriture desactivees, sauf la generation si aucune ne ferme `ACTION_APERCU`, et le
+   * phasage si aucune ne ferme `ACTION_PHASAGE` ; la consultation reste possible.
    */
   incoherences: Incoherence[];
   /**
@@ -191,6 +272,18 @@ export interface ContexteCarte {
    * menu s'ouvre sans second aller-retour relaye par HubSpot. Vide sans etude.
    */
   types_generables: TypeGenerable[];
+  /**
+   * Ce que la generation qui vient d'aboutir laisse a reprendre a la main (GEN-12) : une
+   * diapositive dont le texte deborde de son cadre. Vide pour toute autre reponse.
+   */
+  avertissements: AvertissementGeneration[];
+}
+
+/** Un avertissement d'une generation aboutie : `message` s'affiche tel quel. */
+export interface AvertissementGeneration {
+  /** Code machine stable : `texte_deborde`. */
+  code: string;
+  message: string;
 }
 
 /** Statut de document (DATA-03, valeurs stockees en ASCII sans accent). */
@@ -208,6 +301,8 @@ export interface DocumentCarte {
   nom_fichier: string;
   /** Code du type : CE, CC, BC, FA, FI, FS… (MET-04). */
   type_code: string;
+  /** Le code tel qu'il s'affiche, calcule par le serveur : `CE AV` pour CEAV (§15.29). */
+  type_code_affiche: string;
   /** Lu pour la couleur de l'etiquette ; le texte affiche est `statut_libelle`. */
   statut: StatutDocument;
   statut_libelle: string;
@@ -247,8 +342,10 @@ export interface DocumentCarte {
 /** Un type d'avenant qu'un document signe peut recevoir (`TypeAvenantOut`, §15.14). */
 export interface TypeAvenant {
   id: number;
-  /** Code du type : `AV`, `ARM`… */
+  /** Code du type : `CEAV`, `RMAV`… */
   code: string;
+  /** Le code tel qu'il s'affiche : `CE AV`, `RM AV`… (§15.29). */
+  code_affiche: string;
   libelle: string;
 }
 
@@ -283,41 +380,32 @@ export interface DocumentsCarte {
 // --------------------------------------------------------------------------------------------
 
 /**
- * Familles du referentiel des types (§5.3). Ce sont des **codes machine** : le texte affiche est
- * `famille_libelle`, redige par le serveur. La carte ne les lit que pour savoir **quelle section
- * propose quel type** — « Documents d'etude » (HUB-08) ou « Gestion intervenants » (HUB-09).
+ * Cibles d'un type de document (MET-04 amendee) : ce que ses documents designent en plus de
+ * l'etude. Ce sont des **codes machine**, et la carte ne les lit que pour savoir **quelle section
+ * propose quel type** : « Documents d'etude » pour `etude` (HUB-08), la ligne de chaque intervenant
+ * pour `intervenant` (HUB-09), la section des livrables pour `livrable` (MET-20). Le serveur decide
+ * de la cible — par la nature du type, ou par sa famille pour un type libre ; la carte ne lit plus
+ * la famille.
  *
- * `famille` est servi en `string` sans enumeration : le declarer en union de litteraux mentirait
- * sur le contrat, et une famille ajoutee cote backend ne compilerait plus alors qu'elle
- * s'afficherait tres bien avec son libelle.
+ * `cible` est servie en `string` sans enumeration : une cible ajoutee cote backend ne doit pas
+ * casser la compilation, son type n'est alors propose dans aucune section.
  */
-export const FAMILLE_COMMERCIAL = 'commercial';
-export const FAMILLE_CONTRACTUEL = 'contractuel';
-export const FAMILLE_INTERVENANT = 'intervenant';
-
-/**
- * Familles proposees par « Documents d'etude » (HUB-08) : une **liste blanche**. Les familles
- * `tresorerie` (factures Pennylane, §6.5) et `autre` (fichiers importes) n'y
- * figurent pas — un type de ces familles ne se genere depuis aucune section, meme s'il porte un
- * template.
- */
-export const FAMILLES_DOCUMENT_ETUDE: readonly string[] = [
-  FAMILLE_COMMERCIAL,
-  FAMILLE_CONTRACTUEL,
-];
+export const CIBLE_ETUDE = 'etude';
+export const CIBLE_INTERVENANT = 'intervenant';
+export const CIBLE_LIVRABLE = 'livrable';
 
 /**
  * Un type de document generable (`TypeGenerableOut`, GEN-03) : non archive et dote d'un template. Servi
- * avec le contexte de la carte ; sa `famille` dit quelle section le propose.
+ * avec le contexte de la carte ; sa `cible` dit quelle section le propose.
  */
 export interface TypeGenerable {
   id: number;
-  /** Code du type : `PC`, `CE`, `AV`, `RM`… (MET-04). */
+  /** Code du type : `PC`, `CE`, `RM`… (MET-04). */
   code: string;
+  /** Le code tel qu'il s'affiche (§15.29) : identique hors avenant. */
+  code_affiche: string;
   libelle: string;
-  /** Code de la famille (voir les constantes `FAMILLE_…`). */
-  famille: string;
-  /** Ce que ses documents designent en plus de l'etude : `etude`, `intervenant` ou `livrable`. */
+  /** Ce que ses documents designent en plus de l'etude (voir les constantes `CIBLE_…`). */
   cible: string;
 }
 
@@ -356,7 +444,8 @@ export interface DocumentConcerne {
 
 /**
  * Ce que la generation ferait d'un document de meme type deja present (`RegenerationOut`,
- * GEN-06). Pour un document intervenant, « meme type » vaut a intervenant egal.
+ * GEN-06). Pour un document intervenant, « meme type » vaut a intervenant egal. L'accord qu'exige
+ * un document envoye ou signe est une demande de l'apercu (`DemandeConfirmation`).
  */
 export interface Regeneration {
   /* Nom du champ servi par l'API : la regle « pas de DOM » du SDK ne vise pas une propriete. */
@@ -364,15 +453,204 @@ export interface Regeneration {
   document: DocumentConcerne;
   /** `remplacement` : le brouillon cede sa place. `confirmation` : un second document sera cree. */
   issue: IssueRegeneration;
-  /** Vrai pour un document `envoye` ou `signe` : la generation exige `confirmation`. */
-  confirmation_requise: boolean;
-  /**
-   * Type d'avenant suggere (GEN-06) : le premier des `types_avenant_possibles` du document — `AV`
-   * pour une CE, `ARM` pour un RM. `null` si le document n'est pas signe ou n'en recoit aucun.
-   */
-  avenant: TypeAvenant | null;
   /** Phrase deja redigee : ce qui va arriver, et la suggestion d'avenant s'il y en a une. */
   message: string;
+}
+
+/**
+ * Demandes de la fenetre de generation (§5.7) : **le serveur decide** de ce que la fenetre
+ * demande, d'apres la nature, la cible et les balises du type, et les sert dans l'ordre ou les
+ * poser. La carte rend chaque demande selon sa `sorte` (`components/generation/Demandes.tsx`),
+ * sans rien decider.
+ *
+ * Une designation (intervenant, livrable) se repond dans le corps de l'apercu et de la generation ;
+ * la confirmation par `confirmation`.
+ */
+export type DemandeGeneration =
+  | DemandeIntervenant
+  | DemandeLivrable
+  | DemandeTypeClient
+  | DemandeAcompte
+  | DemandePhases
+  | DemandeLivrables
+  | DemandeElementsClient
+  | DemandeConfirmation;
+
+/** Une phase pre-remplie dans l'editeur de correction (`PhaseACorrigerOut`, GEN-17). */
+export interface PhaseACorriger {
+  /** Affiche, jamais corrige : la phase se corrige a sa place. */
+  numero: number;
+  titre: string;
+  description: string | null;
+  offerte: boolean;
+  optionnelle: boolean;
+  nb_jeh: number;
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  /** Repartition de ses JEH entre les intervenants (`IntervenantPhaseOut`). */
+  intervenants: JehIntervenant[];
+}
+
+/** Corriger les phases (`DemandePhasesOut`, GEN-17) : PC, CE, BC. */
+export interface DemandePhases {
+  sorte: 'phases';
+  phases: PhaseACorriger[];
+  /** Intervenants entre qui repartir les JEH, identifiants seuls (MET-18) ; un seul : il fait tout. */
+  intervenants: string[];
+}
+
+/**
+ * Un livrable pre-rempli dans l'editeur (`LivrableACorrigerOut`, GEN-17). `id` (MET-20) n'est
+ * jamais affiche : il repart tel quel, pour qu'un livrable renomme reste celui d'un PVFR.
+ */
+export interface LivrableACorriger {
+  id: string | null;
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phase: number | null;
+}
+
+/** Une phase a laquelle rattacher un livrable (`OptionPhaseOut`, GEN-16). */
+export interface OptionPhase {
+  numero: number;
+  titre: string;
+}
+
+/** Corriger les livrables (`DemandeLivrablesOut`, GEN-17) : PC, CE, BC, PVF. */
+export interface DemandeLivrables {
+  sorte: 'livrables';
+  livrables: LivrableACorriger[];
+  phases: OptionPhase[];
+}
+
+/**
+ * Un element a fournir par le client pre-rempli dans l'editeur (`ElementClientACorrigerOut`,
+ * GEN-17), avec les phases ou il est necessaire (GEN-16) ; vide : rattache a aucune.
+ */
+export interface ElementClientACorriger {
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phases: number[];
+}
+
+/** Corriger les elements a fournir par le client (`DemandeElementsClientOut`, GEN-17) : PC, CE,
+ *  BC. */
+export interface DemandeElementsClient {
+  sorte: 'elements_client';
+  elements_client: ElementClientACorriger[];
+  phases: OptionPhase[];
+}
+
+/**
+ * Une incoherence annoncee (`IncoherencePrevue`) : celle que la correction vient de creer
+ * (MET-17), ou celle, ouverte, qui refuse la generation que l'apercu sert (MET-10). Redigee par
+ * le serveur comme le bandeau ; `nature` et `details` ne sont pas lus.
+ */
+export interface IncoherencePrevue {
+  nature: string;
+  nature_libelle: string;
+  comparaison: LigneComparaison[];
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+/**
+ * Reponse de l'enregistrement d'une correction (`CorrectionGenerationOut`, GEN-17) : l'apercu
+ * recalcule, que la fenetre affiche a la place du sien, et les incoherences creees (MET-17). Un
+ * phasage incoherent rend cet apercu non generable, et l'apercu le dit dans
+ * `incoherences_ouvertes` (MET-10).
+ */
+export interface CorrectionGeneration {
+  apercu: ApercuGeneration;
+  incoherences_creees: IncoherencePrevue[];
+}
+
+/** Quel intervenant le document designe (`DemandeIntervenantOut`, MET-16). */
+export interface DemandeIntervenant {
+  sorte: 'intervenant';
+  /** Intervenant retenu ; `null` tant qu'il reste a choisir. */
+  hubspot_contact_id: string | null;
+  /** Faux quand le document d'origine le fixe : un ARM reprend celui de son RM. */
+  modifiable: boolean;
+  /** Intervenants de l'etude, identifiants seuls : la carte les nomme comme ailleurs (MET-18). */
+  options: string[];
+}
+
+/** Un livrable designable (`OptionLivrableOut`, MET-20). */
+export interface OptionLivrable {
+  id: string;
+  /** `L<n>` : sa position dans la liste des livrables. */
+  numero: string;
+  nom: string;
+}
+
+/** Quel livrable le document designe (`DemandeLivrableOut`, MET-20 — le PVFR). */
+export interface DemandeLivrable {
+  sorte: 'livrable';
+  /** Livrable retenu ; `null` tant qu'il reste a choisir. */
+  livrable_id: string | null;
+  options: OptionLivrable[];
+}
+
+/**
+ * Acompte et solde du choix affiche, en euros (`MontantsAcompteOut`, GEN-18) : ceux que le document
+ * imprimera. Base : le montant total HT de l'etude, frais compris ; TTC indicatif (TVA a 20 %).
+ */
+export interface MontantsAcompte {
+  total_ht: number;
+  acompte_ht: number;
+  solde_ht: number;
+  acompte_ttc: number;
+  solde_ttc: number;
+}
+
+/**
+ * Acompte d'une PC, CE ou BC (`DemandeAcompteOut`, GEN-18) : pre-rempli avec le dernier choix
+ * enregistre, sinon actif au pourcentage par defaut. Il s'enregistre par sa route
+ * (`enregistrerAcompte`), qui rend l'apercu recalcule.
+ */
+export interface DemandeAcompte {
+  sorte: 'acompte';
+  actif: boolean;
+  /** Part du montant total HT, 30 pour 30 % ; conservee meme desactivee. */
+  pourcentage: number;
+  /** Vrai si ce choix est celui du JSON d'etude ; faux s'il n'est que propose. */
+  enregistre: boolean;
+  /** `null` quand le montant total de l'etude n'est pas connu. */
+  montants: MontantsAcompte | null;
+}
+
+/** Type de client d'une etude (GEN-14). */
+export type TypeClient = 'particulier' | 'entreprise';
+
+/**
+ * Particulier ou entreprise (`DemandeTypeClientOut`, GEN-14) : demande quand le template porte une
+ * condition sur le type de client, pre-rempli avec le dernier choix, sinon d'apres l'entreprise
+ * associee. Il s'enregistre par sa route (`enregistrerTypeClient`), qui rend l'apercu recalcule.
+ */
+export interface DemandeTypeClient {
+  sorte: 'type_client';
+  type_client: TypeClient;
+  /** Vrai si ce choix est celui du JSON d'etude ; faux s'il n'est que deduit. */
+  enregistre: boolean;
+}
+
+/** Accord explicite avant de doubler un document envoye ou signe (`DemandeConfirmationOut`, GEN-06). */
+export interface DemandeConfirmation {
+  sorte: 'confirmation';
+  /** Le document conserve, que l'avenant suggere completerait (`document_parent_id`). */
+  document_id: number;
+  /**
+   * Type d'avenant suggere : le premier des `types_avenant_possibles` du document — `AV` pour une
+   * CE, `ARM` pour un RM. `null` si le document n'est pas signe ou n'en recoit aucun.
+   */
+  avenant: TypeAvenant | null;
 }
 
 /**
@@ -436,21 +714,53 @@ export interface FraisEtude {
  * C'est le seul aller-retour d'avant-clic : la carte y lit ce qui manque et ce qui serait
  * remplace. Un taux de retribution manquant y est une donnee manquante (GEN-08).
  */
+/**
+ * Ce qu'un apercu et sa generation designent (`CibleGenerationOut`) : le type, et les reponses aux
+ * designations. Servie par l'apercu ; la carte en compose une seule, la premiere simulation.
+ */
+export interface CibleGeneration {
+  type_document_id: number;
+  /**
+   * Intervenant d'un document intervenant (HUB-09, MET-16), repris du document d'origine pour un
+   * avenant intervenant (ARM) ; `null` sinon.
+   */
+  hubspot_contact_id: string | null;
+  /** Livrable d'un document de livrable (MET-20, le PVFR) ; `null` sinon. */
+  livrable_id: string | null;
+  /** Document signe qu'un avenant complete (§15.14) ; `null` hors avenant. */
+  document_parent_id: number | null;
+}
+
 export interface ApercuGeneration {
   etude_id: number;
-  /** Type simule : c'est **lui** que la generation renvoie au serveur, jamais l'etat de l'ecran. */
+  /**
+   * Cible examinee, designations repondues comprises : c'est **elle** que la generation, une
+   * reverification ou l'enregistrement d'une fenetre renvoient au serveur, telle quelle — jamais
+   * l'etat de l'ecran.
+   */
+  cible: CibleGeneration;
   type_document_id: number;
   type_code: string;
+  /** Le code tel qu'il s'affiche : `CE AV` pour CEAV (§15.29). */
+  type_code_affiche: string;
   type_libelle: string;
   famille: string;
   famille_libelle: string;
-  /** Intervenant du document (MET-16) ; `null` pour un document d'etude. */
-  hubspot_contact_id: string | null;
   /** Nom sous lequel le fichier sera depose sur le Drive (INT-03) : aucun nom de personne. */
   nom_fichier: string;
-  /** Vrai si rien ne manque : la generation aboutirait (une confirmation pouvant rester due). */
+  /** Ce que la fenetre demande, dans l'ordre : designations, acompte, puis confirmation (§5.7). */
+  demandes: DemandeGeneration[];
+  /**
+   * Vrai si rien ne manque, que chaque designation est repondue et qu'aucune incoherence ouverte
+   * ne la refuse : la generation aboutirait (une confirmation pouvant rester due).
+   */
   generation_possible: boolean;
   donnees_manquantes: DonneeManquante[];
+  /**
+   * Incoherences ouvertes qui refusent la generation, tolerees par l'apercu (MET-10, GEN-17) : un
+   * phasage incoherent, que la correction de la fenetre peut reparer.
+   */
+  incoherences_ouvertes: IncoherencePrevue[];
   /** `null` si l'etude n'a pas encore de document de ce type (et de cet intervenant). */
   regeneration: Regeneration | null;
   /**
@@ -616,20 +926,34 @@ export interface PhaseApercu {
   date_fin: string | null;
   /** Vide tant que les JEH de la phase ne sont pas répartis. */
   intervenants: IntervenantPhaseApercu[];
+  /** Offerte : comptée dans les JEH, pas dans le prix total. */
+  offerte: boolean;
+  /** Optionnelle : hors de tout total. */
+  optionnelle: boolean;
 }
 
 /**
- * Un livrable — et, à champs identiques, un **élément à fournir par le client**
- * (`LivrableCarteOut` sert les deux listes). Le JSON d'étude les nomme séparément parce que
- * leurs sémantiques s'opposent ; la carte les affiche sous deux titres distincts, avec la même
- * mise en forme.
+ * Un **élément à fournir par le client** (`ElementClientCarteOut`) : les champs texte d'un
+ * livrable, plus les phases où il est nécessaire (GEN-16 ; vide : aucune). La carte affiche les
+ * deux listes sous deux titres distincts, avec la même mise en forme.
  */
+export interface ElementClientApercu {
+  nom: string;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  format: string | null;
+  phases: number[];
+}
+
+/** Un livrable (`LivrableCarteOut`) : un élément, plus la phase qui le produit (`null` : aucune). */
 export interface LivrableApercu {
   nom: string;
   fonctionnalites: string | null;
   utilisation: string | null;
   ressources: string | null;
   format: string | null;
+  phase: number | null;
 }
 
 /** JEH d'un intervenant, toutes phases confondues (`JehIntervenantCarteOut`, MET-06). */
@@ -662,7 +986,7 @@ export interface ApercuPhasage {
   synthese: SyntheseApercu;
   phases: PhaseApercu[];
   livrables: LivrableApercu[];
-  elements_client: LivrableApercu[];
+  elements_client: ElementClientApercu[];
   totaux: TotauxApercu;
 }
 

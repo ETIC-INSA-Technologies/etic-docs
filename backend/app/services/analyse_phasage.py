@@ -51,7 +51,9 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
+from app.core import libelles
 from app.core.constants import (
+    ECART_REPARTITION_A_SAISIR,
     ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
     ETAT_ANALYSE_ABANDONNEE,
     ETAT_ANALYSE_APPLIQUEE,
@@ -65,7 +67,14 @@ from app.core.constants import (
     TYPE_CONTRAT_CE,
 )
 from app.core.db import SessionLocal, conflit_si_doublon
-from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
+from app.core.errors import (
+    RAISON_CORRECTION_INCOHERENTE,
+    AppError,
+    champ_refuse,
+    conflict,
+    invalid_request,
+    not_found,
+)
 from app.core.horloge import en_utc
 from app.integrations.base import IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
@@ -81,6 +90,7 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Etude
+from app.schemas.corrections import CorrectionsIn
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import (
@@ -947,6 +957,8 @@ def controler(
     ligne: AnalysePhasage,
     extraction: ExtractionPhasage,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    *,
+    saisie: phasage_resultat.Repartition | None = None,
 ) -> Controle:
     """Complète un résultat **complet** depuis la transaction, puis l'y confronte (PHA-04).
 
@@ -960,10 +972,13 @@ def controler(
 
     Un complément incomplet arrête là : sans prix ni intervenants, il n'y a pas de payload à
     projeter, et les totaux seraient comparés sur des phases amputées.
+
+    `saisie` : une répartition qui n'est pas encore rangée sur la ligne — celle d'une correction
+    (`corriger`) — à la place de la saisie conservée.
     """
     proprietes, contacts = lecture
     complement, ecarts = phasage_resultat.completer(
-        extraction, proprietes, contacts, repartition_saisie(ligne)
+        extraction, proprietes, contacts, saisie or repartition_saisie(ligne)
     )
     if ecarts:
         return Controle(ecarts=ecarts, complement=complement)
@@ -1245,12 +1260,14 @@ async def repartir(
     """Range la répartition des JEH saisie, puis recontrôle **sans appeler l'IA** (PHA-05).
 
     La saisie est refusée en `422` au bord si une phase ne somme pas à ses JEH, ou cite deux
-    fois un intervenant : le message nomme la phase. Qu'elle ne cite que des intervenants de la
-    transaction, c'est l'évaluation qui le juge, sur la transaction relue — un contact
-    désassocié entre-temps remet l'analyse en attente d'une répartition.
+    fois un intervenant : le message nomme la phase. Qu'elle cite chaque intervenant de la
+    transaction (0 JEH compris) et ne donne de JEH qu'à eux, c'est l'évaluation qui le juge, sur
+    la transaction relue (`phasage_resultat.repartition_a_revoir`) — un contact
+    désassocié ou un intervenant ajouté entre-temps remet l'analyse en attente d'une
+    répartition.
     """
     ligne, extraction = await run_in_threadpool(_reprenable_avec_resultat, db, etude_id)
-    erreurs = phasage_resultat.erreurs_repartition(extraction, repartition)
+    erreurs = phasage_resultat.erreurs_repartition(extraction.phases, repartition)
     if erreurs:
         raise champ_refuse("phases", " ".join(erreurs), type_="value_error")
 
@@ -1295,6 +1312,206 @@ def _consigner_repartition(
         request=request,
     )
     db.commit()
+
+
+# --- Correction de l'aperçu avant confirmation (PHA-06, GEN-17) --------------------------
+
+MESSAGE_CORRECTION_INCOHERENTE: Final[str] = (
+    "Cette correction rend l'analyse incohérente avec la transaction HubSpot ({ecarts}) : "
+    "rien n'a été enregistré. Reprenez-la, ou corrigez la transaction."
+)
+
+
+async def corriger(
+    db: Session,
+    *,
+    etude_id: int,
+    corrections: CorrectionsIn,
+    principal: Principal,
+    hubspot: HubSpotClient | None = None,
+    request: Any = None,
+) -> AnalysePhasage:
+    """Corrige le résultat d'une analyse **prête** avant sa confirmation (PHA-06, GEN-17).
+
+    **Le résultat conservé est corrigé**, plutôt que les corrections portées par la
+    confirmation : l'aperçu recalculé est celui de la ligne, il survit à une relecture et la
+    confirmation reste inchangée — elle applique ce que l'aperçu montre. Un « compléter »
+    ultérieur repart de ce résultat corrigé : l'IA corrige au lieu de défaire. La correction
+    est journalisée (`phasage.correction`, PHA-07).
+
+    Avec plusieurs intervenants — ceux de la transaction **relue** après la resynchronisation,
+    pas ceux du dernier contrôle —, les JEH de chaque phase se répartissent dans la même
+    correction : la répartition saisie (PHA-05) est remplacée, et une phase qui ne tombe pas
+    juste est refusée en `422`, comme une saisie de répartition, sans rien écrire ; une
+    répartition juste qui ne cite pas chacun de ces intervenants (0 JEH compris), ou donne des
+    JEH à un contact retiré, l'est ensuite en `409 correction_incoherente` — le contrôle d'une
+    saisie de `repartir` (`_repartition_corrigee`).
+
+    **PHA-04 rejoué avant d'écrire** : une correction que la transaction contredit — un total
+    de JEH ou un prix qui ne lui correspond plus — est refusée en `409`
+    (`correction_incoherente`, écarts nommés), sans rien enregistrer : l'analyse reste prête et
+    l'aperçu inchangé. C'est le garde-fou de l'analyse, plus strict que la fenêtre de
+    génération, qui enregistre la correction puis refuse la génération (GEN-17).
+    """
+    phases = None if corrections.phases is None else [p.model_dump() for p in corrections.phases]
+    livrables = (
+        None
+        if corrections.livrables is None
+        else [livrable.model_dump() for livrable in corrections.livrables]
+    )
+    elements_client = (
+        None
+        if corrections.elements_client is None
+        else [element.model_dump() for element in corrections.elements_client]
+    )
+    ligne = await run_in_threadpool(obtenir_ouverte, db, etude_id)
+    if ligne.etat != ETAT_ANALYSE_PRETE:
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    extraction = resultat_valide(ligne)
+    if extraction is None:  # pragma: no cover - une analyse prête a un résultat lisible
+        raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    corrigee = phasage_resultat.extraction_corrigee(
+        extraction, phases=phases, livrables=livrables, elements_client=elements_client
+    )
+
+    client = hubspot or HubSpotClient()
+    await synchronisation_action.resynchroniser_avant(
+        db,
+        etude_id=etude_id,
+        action=synchronisation_action.ACTION_PHASAGE,
+        principal=principal,
+        hubspot=client,
+        request=request,
+    )
+    etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
+    lecture = await _lire_transaction(etude, client)
+    # Les intervenants de la transaction **relue**, pas ceux du dernier contrôle : un intervenant
+    # ajouté ou retiré dans HubSpot depuis l'analyse change ce que la correction doit porter.
+    saisie = _repartition_corrigee(corrigee, phases, lecture[1])
+    return await run_in_threadpool(
+        _consigner_correction,
+        db,
+        analyse_id=ligne.id,
+        corrigee=corrigee,
+        saisie=saisie,
+        lecture=lecture,
+        listes=[
+            nom
+            for nom, valeur in (
+                ("phases", phases),
+                ("livrables", livrables),
+                ("elements_client", elements_client),
+            )
+            if valeur is not None
+        ],
+        principal=principal,
+        request=request,
+    )
+
+
+def _repartition_corrigee(
+    corrigee: ExtractionPhasage,
+    phases: Sequence[Mapping[str, Any]] | None,
+    contacts: Sequence[ContactAssocie],
+) -> phasage_resultat.Repartition | None:
+    """La répartition portée par les phases corrigées, quand la transaction relue (`contacts`)
+    a plusieurs intervenants — sinon `None` : un seul intervenant réalise tous les JEH, sans
+    saisie, et l'absence d'intervenant est un écart du contrôle (PHA-04).
+
+    Le contrôle est celui d'une saisie de répartition relue par le contrôle — un seul verdict
+    (`phasage_resultat.repartition_a_revoir`, partagé avec `completer` et la fenêtre de
+    génération), lu une fois, dans son ordre : une phase qui ne tombe pas juste est refusée
+    d'abord, en `422` sur `phases` — le champ fautif, nommé comme le refus de `repartir` ; puis
+    la répartition doit **citer chaque intervenant** de la transaction relue, au moins une
+    fois, **0 JEH compris** (décision du 2026-10-21), et ne donner de JEH qu'à eux — un
+    intervenant omis ou un contact retiré qui réalise encore des JEH refusent la correction en
+    `409 correction_incoherente` (`repartition_a_saisir`, `phasage_resultat.couverture_refusee`),
+    le refus même que l'écart du contrôle aurait opposé. Avec un seul intervenant, il n'y a pas
+    de saisie : seul un contact retiré qui réalise encore des JEH est refusé.
+
+    La saisie rendue — rangée sur la ligne, relue par `completer` et `repartition_proposee` —
+    ne garde que les intervenants de la transaction relue : un contact retiré, cité à 0, n'y
+    survit pas, et s'il revient dans HubSpot la saisie l'omet au lieu de le reprendre à 0.
+    """
+    if phases is None:
+        return None
+    intervenants = set(coherence_json.identifiants_par_role(contacts)["intervenants"])
+    if not intervenants:  # l'écart du contrôle le dit
+        return None
+    saisie = phasage_resultat.repartition_du_payload(phases)
+    verdict = phasage_resultat.repartition_a_revoir(corrigee.phases, saisie, intervenants)
+    unique = len(intervenants) < 2
+    if verdict.erreurs and not unique:
+        raise champ_refuse("phases", " ".join(verdict.erreurs), type_="value_error")
+    if phasage_resultat.couverture_refusee(verdict, intervenants):
+        raise _repartition_non_couvrante()
+    if unique:
+        return None
+    return [[jeh for jeh in phase if jeh.hubspot_contact_id in intervenants] for phase in saisie]
+
+
+def _repartition_non_couvrante() -> AppError:
+    """Le refus d'une correction dont la répartition omet un intervenant de la transaction
+    relue, ou donne des JEH à un contact retiré : celui qu'opposerait `_consigner_correction`
+    à l'écart du contrôle."""
+    return conflict(
+        MESSAGE_CORRECTION_INCOHERENTE.format(
+            ecarts=libelles.libelle(libelles.ECARTS_PHASAGE, ECART_REPARTITION_A_SAISIR)
+        ),
+        raison=RAISON_CORRECTION_INCOHERENTE,
+        ecarts=[ECART_REPARTITION_A_SAISIR],
+    )
+
+
+def _consigner_correction(
+    db: Session,
+    *,
+    analyse_id: int,
+    corrigee: ExtractionPhasage,
+    saisie: phasage_resultat.Repartition | None,
+    lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    listes: list[str],
+    principal: Principal,
+    request: Any,
+) -> AnalysePhasage:
+    """Contrôle la correction (PHA-04), puis la range sur la ligne relue verrouillée et
+    journalise — ou refuse sans rien écrire."""
+    ligne = _verrouiller(db, analyse_id)
+    if ligne is None or ligne.etat != ETAT_ANALYSE_PRETE:
+        raise conflict(
+            MESSAGE_PAS_APPLICABLE,
+            raison="analyse_non_prete",
+            etat=None if ligne is None else ligne.etat,
+        )
+    controle = controler(db, ligne, corrigee, lecture, saisie=saisie)
+    if controle.ecarts:
+        codes = [ecart["ecart"] for ecart in controle.ecarts]
+        cites = ", ".join(libelles.libelle(libelles.ECARTS_PHASAGE, code) for code in codes)
+        raise conflict(
+            MESSAGE_CORRECTION_INCOHERENTE.format(ecarts=cites),
+            raison=RAISON_CORRECTION_INCOHERENTE,
+            ecarts=codes,
+        )
+    ligne.resultat = corrigee.model_dump(mode="json")
+    if saisie is not None:
+        ligne.repartition = phasage_resultat.repartition_persistee(saisie)
+    ligne.complement = controle.complement.persiste()
+    _journaliser_action(
+        db,
+        ligne,
+        principal=principal,
+        action=audit.ACTION_PHASAGE_CORRECTION,
+        details={
+            "listes": listes,
+            "nb_phases": len(corrigee.phases),
+            "nb_livrables": len(corrigee.livrables),
+            "nb_elements_client": len(corrigee.elements_client),
+        },
+        request=request,
+    )
+    db.commit()
+    db.refresh(ligne)
+    return ligne
 
 
 def verifier_contexte(contexte: str) -> str:

@@ -61,9 +61,12 @@ export function ordonnerAvecAvenants(
   return lignes;
 }
 
-/** Code affiché d'un document : `AV2` pour le deuxième avenant d'un document, `CE` sinon. */
+/**
+ * Code affiché d'un document, à partir de celui que sert le serveur (`type_code_affiche`) :
+ * `CE AV2` pour le deuxième avenant d'une CE, `CE RU` pour sa rupture (sans rang), `CE` sinon.
+ */
 export function codeAffiche(document: DocumentCarte): string {
   return document.rang_avenant === null
-    ? document.type_code
-    : `${document.type_code}${document.rang_avenant}`;
+    ? document.type_code_affiche
+    : `${document.type_code_affiche}${document.rang_avenant}`;
 }

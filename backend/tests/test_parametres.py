@@ -13,8 +13,11 @@ d'audit (NFR-02).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy.orm import Session
 
 from app.core.chiffrement import apercu
@@ -24,10 +27,13 @@ from app.core.errors import AppError
 from app.models import Parametre
 from app.services import parametres
 from app.services.audit import VALEUR_REDIGEE
-from tests.aides import base_contient, erreur, evenements_audit, requetes_sql
+from tests.aides import base_contient, charger_module, erreur, evenements_audit, requetes_sql
 
 _CLE_FRAIS = parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT
 _CLE_ECO = parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT
+_CLE_ACOMPTE = parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT
+_CLE_RECETTE = parametres.CLE_DUREE_RECETTE_FINALE_SEMAINES
+_CLE_RECETTE_INTERMEDIAIRE = parametres.CLE_DUREE_RECETTE_INTERMEDIAIRE_SEMAINES
 
 
 def test_adm04_valeur_relue_depuis_la_base(client, entetes_manage) -> None:
@@ -199,6 +205,215 @@ def test_adm04_un_pourcentage_ecrit_hors_api_est_ignore_plutot_qu_applique(db: S
     db.flush()
 
     assert parametres.pourcentage_frais_gestion_defaut(db) == 15.0
+
+
+# --- Génération composée : acompte et durée de recette par défaut (ADM-04, GEN-13, GEN-18) ---
+
+
+def test_adm04_acompte_et_recettes_replient_sur_30_1_et_2(client, entetes_manage, db: Session):
+    """Sans réglage, 30 % d'acompte, 1 semaine de recette d'un livrable intermédiaire et 2 d'un
+    livrable final ; réglés, relus tels quels."""
+    assert parametres.pourcentage_acompte_defaut(db) == 30.0
+    assert parametres.duree_recette_intermediaire_semaines(db) == 1
+    assert parametres.duree_recette_finale_semaines(db) == 2
+
+    for cle, valeur in ((_CLE_ACOMPTE, 40), (_CLE_RECETTE, 3), (_CLE_RECETTE_INTERMEDIAIRE, 2)):
+        reponse = client.put(
+            f"/api/v1/parametres/{cle}", json={"valeur": valeur}, headers=entetes_manage
+        )
+        assert reponse.status_code == 200, reponse.text
+
+    db.expire_all()
+    assert parametres.pourcentage_acompte_defaut(db) == 40.0
+    assert parametres.duree_recette_finale_semaines(db) == 3
+    assert parametres.duree_recette_intermediaire_semaines(db) == 2
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [0, 0.5, 0.99, 99.5, 100, 30.123, 30.001, "30", True, None, float("nan"), float("inf")],
+)
+def test_gen18_un_acompte_par_defaut_hors_plage_est_refuse(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """GEN-18 : l'acompte par défaut est toujours proposé **actif**, dans la plage unique de 1 %
+    à 99 % au centième (décision du 2026-10-21) — hors d'elle, la fenêtre d'acompte refuserait
+    ce qu'elle propose. Zéro n'est plus « aucun acompte ». Rien n'est écrit."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_ACOMPTE}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    corps = erreur(reponse)
+    assert corps["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert (corps["details"]["minimum"], corps["details"]["maximum"]) == (1, 99)
+    assert parametres.chercher(db, _CLE_ACOMPTE) is None
+    assert list(evenements_audit(db)) == []
+
+
+@pytest.mark.parametrize("valeur", [1, 30, 30.25, 99])
+def test_gen18_un_acompte_par_defaut_dans_la_plage_est_accepte(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """De 1 % à 99 % inclus, au centième : relu tel quel."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_ACOMPTE}", json={"valeur": valeur}, headers=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert parametres.pourcentage_acompte_defaut(db) == valeur
+
+
+@pytest.mark.parametrize("valeur", [0, 0.5, 99.5])
+def test_gen18_un_acompte_par_defaut_ecrit_hors_api_hors_plage_est_ignore(
+    db: Session, valeur: float
+) -> None:
+    """Hors de la plage, un réglage ne peut venir que d'une écriture hors API : ignoré, le repli
+    de 30 % s'applique plutôt qu'un acompte que la fenêtre refuserait."""
+    db.add(Parametre(cle=_CLE_ACOMPTE, valeur=valeur))
+    db.flush()
+
+    assert parametres.pourcentage_acompte_defaut(db) == parametres.POURCENTAGE_ACOMPTE_DEFAUT
+
+
+def test_adm04_les_reglages_de_la_generation_se_lisent_en_une_requete(db: Session) -> None:
+    """`valeurs` lit plusieurs clés d'un coup, en base ; les accès typés reprennent ce qu'elle a
+    lu (`lus=`) : une clé absente n'est pas réglée, une valeur non admise est ignorée."""
+    db.add(Parametre(cle=_CLE_ACOMPTE, valeur=40))
+    db.add(Parametre(cle=_CLE_RECETTE, valeur=-1))
+    db.flush()
+
+    with requetes_sql() as requetes:
+        lus = parametres.valeurs(db, parametres.CLES_GENERATION)
+        acompte = parametres.pourcentage_acompte_defaut(db, lus=lus)
+        finale = parametres.duree_recette_finale_semaines(db, lus=lus)
+        intermediaire = parametres.duree_recette_intermediaire_semaines(db, lus=lus)
+
+    assert len(requetes) == 1
+    assert lus == {_CLE_ACOMPTE: 40, _CLE_RECETTE: -1}
+    assert (acompte, finale, intermediaire) == (40.0, 2, 1)
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [0, -1, 1.5, 53, "2", True, None],
+    ids=["zero", "negatif", "decimal", "au_dela", "texte", "bool", "null"],
+)
+def test_adm04_une_duree_de_recette_hors_bornes_est_refusee(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """GEN-13 : une recette se compte en semaines entières, d'une semaine à un an."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_RECETTE}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert "semaines" in erreur(reponse)["message"]
+    assert parametres.chercher(db, _CLE_RECETTE) is None
+
+
+def test_adm04_une_duree_de_recette_ecrite_hors_api_est_ignoree(db: Session) -> None:
+    db.add(Parametre(cle=_CLE_RECETTE, valeur=0))
+    db.flush()
+
+    assert parametres.duree_recette_finale_semaines(db) == (
+        parametres.DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    )
+
+
+M0031 = charger_module(
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0031_durees_de_recette.py"
+)
+
+
+def _migrer(db: Session, sens: str) -> dict[str, object]:
+    with Operations.context(MigrationContext.configure(db.connection())):
+        getattr(M0031, sens)()
+    db.expire_all()
+    return {p.cle: p.valeur for p in db.query(Parametre).all()}
+
+
+def test_0031_la_duree_unique_devient_la_duree_finale_reglage_compris(db: Session) -> None:
+    """Un réglage d'administrateur n'est pas perdu : 3 semaines restent celles du livrable
+    final ; le retour arrière rend la durée unique et retire l'intermédiaire."""
+    db.add(Parametre(cle="duree_recette_semaines", valeur=3))
+    db.flush()
+
+    apres = _migrer(db, "upgrade")
+    assert apres.get(_CLE_RECETTE) == 3
+    assert "duree_recette_semaines" not in apres
+
+    db.add(Parametre(cle=_CLE_RECETTE_INTERMEDIAIRE, valeur=1))
+    db.flush()
+    avant = _migrer(db, "downgrade")
+    assert avant.get("duree_recette_semaines") == 3
+    assert _CLE_RECETTE not in avant
+    assert _CLE_RECETTE_INTERMEDIAIRE not in avant
+
+
+def test_0031_une_duree_finale_deja_posee_l_emporte(db: Session) -> None:
+    db.add(Parametre(cle="duree_recette_semaines", valeur=3))
+    db.add(Parametre(cle=_CLE_RECETTE, valeur=2))
+    db.flush()
+
+    apres = _migrer(db, "upgrade")
+
+    assert apres.get(_CLE_RECETTE) == 2
+    assert "duree_recette_semaines" not in apres
+
+
+# --- Délai de validité d'une proposition commerciale (ADM-04) ------------------------------
+
+_CLE_VALIDITE = parametres.CLE_DELAI_VALIDITE_PROPOSITION_JOURS
+
+
+def test_adm04_le_delai_de_validite_replie_sur_30_jours(client, entetes_manage, db: Session):
+    """Sans réglage, 30 jours ; réglé, relu tel quel."""
+    assert parametres.delai_validite_proposition_jours(db) == 30
+
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_VALIDITE}", json={"valeur": 45}, headers=entetes_manage
+    )
+    assert reponse.status_code == 200, reponse.text
+
+    db.expire_all()
+    assert parametres.delai_validite_proposition_jours(db) == 45
+
+
+@pytest.mark.parametrize(
+    "valeur",
+    [0, -1, 1.5, 366, "30", True, None],
+    ids=["zero", "negatif", "decimal", "au_dela", "texte", "bool", "null"],
+)
+def test_adm04_un_delai_de_validite_hors_bornes_est_refuse(
+    client, entetes_manage, db: Session, valeur
+) -> None:
+    """Un délai de validité se compte en jours entiers, d'un jour à un an."""
+    reponse = client.put(
+        f"/api/v1/parametres/{_CLE_VALIDITE}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+    assert "jours" in erreur(reponse)["message"]
+    assert parametres.chercher(db, _CLE_VALIDITE) is None
+
+
+def test_adm04_un_delai_de_validite_ecrit_hors_api_est_ignore(db: Session) -> None:
+    db.add(Parametre(cle=_CLE_VALIDITE, valeur=0))
+    db.flush()
+
+    assert parametres.delai_validite_proposition_jours(db) == (
+        parametres.DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
+    )
 
 
 # --- Clé API du fournisseur d'IA : écriture seule et chiffrée (ADM-04, NFR-02, INT-09) ------

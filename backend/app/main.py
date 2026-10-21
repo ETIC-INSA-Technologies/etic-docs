@@ -31,7 +31,11 @@ from app.core.errors import (
     register_exception_handlers,
     reponse_erreur,
 )
-from app.core.limitation_debit import LimitationDebitMiddleware
+from app.core.limitation_debit import (
+    DebitDepasseError,
+    LimitationDebitMiddleware,
+    reponse_debit_depasse,
+)
 from app.core.logging import CorrelationIdMiddleware, configure_logging
 from app.integrations.base import (
     IntegrationError,
@@ -265,6 +269,11 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    @app.exception_handler(DebitDepasseError)
+    async def _handler_debit(_: Request, exc: DebitDepasseError) -> JSONResponse:
+        """Global de la carte depasse apres signature : meme 429 que le middleware (audit M1)."""
+        return reponse_debit_depasse(exc.chemin, exc.attente)
 
     @app.exception_handler(IntegrationError)
     async def _handler_integration(_: Request, exc: IntegrationError) -> JSONResponse:

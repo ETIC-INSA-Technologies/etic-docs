@@ -4,9 +4,10 @@ import {
   useAppliquerPhasage,
   useEtatPhasage,
 } from "../hooks/usePhasage";
+import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../hooks/useSaisies";
 import { analyseEnAttenteDUneIssue, analyseFermee, tonEtatAnalyse } from "../lib/phasage";
 import { formaterDateHeure } from "../lib/format";
-import type { AnalysePhasage, ContextePhasage, RepartitionPhasage } from "../types/api";
+import type { AnalysePhasage, ContextePhasage } from "../types/api";
 import { ApercuPhasage } from "./ApercuPhasage";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -16,7 +17,7 @@ import { ErrorState } from "./ErrorState";
 import { LienExterne } from "./LienExterne";
 import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
-import { FormulaireRepartition } from "./phasage/FormulaireRepartition";
+import { CorrectionApercu } from "./phasage/CorrectionApercu";
 import { IssuesAttente } from "./phasage/IssuesAttente";
 
 /**
@@ -117,6 +118,7 @@ function SuiviAnalyse({
 }) {
   const enCours = analyse.etat === "en_cours";
   const fermee = analyseFermee(analyse.etat);
+  const saisies = useSaisies();
 
   return (
     <div className="space-y-4">
@@ -164,14 +166,16 @@ function SuiviAnalyse({
       {analyse.etat === "prete" && analyse.apercu && (
         <>
           <ApercuPhasage apercu={analyse.apercu} />
-          {analyse.repartition && (
-            <ModifierRepartition
+          {/* GEN-17 : l'éditeur des phases porte aussi la répartition de leurs JEH. */}
+          <SaisiesContext value={saisies.signaler}>
+            <CorrectionApercu
               key={analyse.updated_at}
               etudeId={etudeId}
-              repartition={analyse.repartition}
+              analyse={analyse}
+              apercu={analyse.apercu}
             />
-          )}
-          <Confirmation etudeId={etudeId} />
+          </SaisiesContext>
+          <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} />
         </>
       )}
 
@@ -191,52 +195,13 @@ function SuiviAnalyse({
 
 /* -- Confirmation, abandon, suivi ------------------------------------------ */
 
-/** Une analyse prête dont la transaction a plusieurs intervenants : sa répartition des JEH
- *  reste modifiable avant la confirmation, repliée tant qu'on ne la demande pas. */
-function ModifierRepartition({
-  etudeId,
-  repartition,
-}: {
-  etudeId: string;
-  repartition: RepartitionPhasage;
-}) {
-  const [ouverte, setOuverte] = useState(false);
-  if (!ouverte) {
-    return (
-      <div>
-        <Button taille="sm" variante="discret" onClick={() => setOuverte(true)}>
-          Modifier la répartition des JEH
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <Card>
-      <CardHeader
-        titre="Répartition des JEH"
-        actions={
-          <Button taille="sm" variante="discret" onClick={() => setOuverte(false)}>
-            Fermer
-          </Button>
-        }
-      />
-      <CardBody>
-        <FormulaireRepartition
-          etudeId={etudeId}
-          repartition={repartition}
-          onEnregistree={() => setOuverte(false)}
-        />
-      </CardBody>
-    </Card>
-  );
-}
-
 /**
  * PHA-06 — la confirmation, sous l'aperçu et non au-dessus : on confirme ce
  * qu'on vient de lire. Elle dit ce qu'elle REMPLACE, parce que c'est un
- * remplacement intégral et non une fusion.
+ * remplacement intégral et non une fusion. Elle attend qu'une correction ouverte soit
+ * enregistrée ou annulée : confirmer l'appliquerait sans elle.
  */
-function Confirmation({ etudeId }: { etudeId: string }) {
+function Confirmation({ etudeId, saisieEnCours }: { etudeId: string; saisieEnCours: boolean }) {
   const application = useAppliquerPhasage(etudeId);
 
   return (
@@ -258,14 +223,16 @@ function Confirmation({ etudeId }: { etudeId: string }) {
         </div>
       ) : null}
 
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           variante="primaire"
+          disabled={saisieEnCours}
           occupe={application.isPending}
           onClick={() => application.mutate()}
         >
           Confirmer et appliquer au JSON d'étude
         </Button>
+        {saisieEnCours && <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>}
       </div>
     </div>
   );

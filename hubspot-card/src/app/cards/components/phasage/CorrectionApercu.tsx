@@ -1,0 +1,80 @@
+/**
+ * PHA-06 corrigeable (GEN-17) : l'aperçu d'une analyse prête se corrige **avant** sa confirmation,
+ * avec l'éditeur de la fenêtre de génération — phases (et la répartition de leurs JEH, qui
+ * remplace ici l'ancien « Modifier la répartition des JEH »), livrables.
+ *
+ * La correction porte sur le résultat de l'analyse, pas sur le JSON d'étude : l'analyse servie en
+ * retour porte l'aperçu recalculé, et c'est lui que la confirmation applique. Une phase qui ne
+ * tombe pas juste n'est pas envoyée ; une correction que la transaction contredit est refusée par
+ * le serveur, dont le message s'affiche sous les actions du panneau — l'analyse reste prête.
+ *
+ * Le parent donne la version de l'analyse pour clé : une correction enregistrée referme l'éditeur
+ * sur l'aperçu recalculé, un refus le laisse ouvert avec la saisie.
+ */
+
+import { Button } from '@hubspot/ui-extensions';
+import { useState } from 'react';
+
+import type { AnalysePhasage, ApercuPhasage } from '../../api/types.ts';
+import type { ActionPhasage } from '../../hooks/usePhasage.ts';
+import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
+import type { CorrectionsEnvoyees } from '../../api/client.ts';
+import { EditeurCorrections } from '../corrections/EditeurCorrections.tsx';
+
+interface ProprietesCorrectionApercu {
+  analyse: AnalysePhasage;
+  apercu: ApercuPhasage;
+  nomsIntervenants: ReadonlyMap<string, string>;
+  actionEnCours: ActionPhasage | null;
+  onCorriger: (corrections: CorrectionsEnvoyees) => void;
+}
+
+export function CorrectionApercu({
+  analyse,
+  apercu,
+  nomsIntervenants,
+  actionEnCours,
+  onCorriger,
+}: ProprietesCorrectionApercu) {
+  const [ouverte, setOuverte] = useState(false);
+  // Ouverte, la correction retient « Appliquer » : la saisie serait perdue sans un mot.
+  useSaisieSignalee('correction', ouverte);
+  // Intervenants entre qui répartir les JEH : ceux de la répartition (PHA-05), servie à plusieurs
+  // seulement — seul, l'intervenant reçoit du serveur tous les JEH, sans saisie.
+  const intervenants = analyse.repartition?.intervenants ?? [];
+
+  if (!ouverte) {
+    return (
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={actionEnCours !== null}
+        onClick={() => {
+          setOuverte(true);
+        }}
+      >
+        Corriger les phases, les livrables et les éléments client
+      </Button>
+    );
+  }
+
+  return (
+    <EditeurCorrections
+      phases={apercu.phases}
+      livrables={apercu.livrables}
+      elementsClient={apercu.elements_client}
+      optionsPhases={[]}
+      intervenants={intervenants}
+      nomsIntervenants={nomsIntervenants}
+      repartitionStricte
+      avertissement="Rien n’est écrit au JSON d’étude avant la confirmation."
+      libelleEnregistrer="Corriger l’aperçu"
+      enregistrement={actionEnCours === 'correction'}
+      occupe={actionEnCours !== null}
+      onEnregistrer={onCorriger}
+      onAnnuler={() => {
+        setOuverte(false);
+      }}
+    />
+  );
+}

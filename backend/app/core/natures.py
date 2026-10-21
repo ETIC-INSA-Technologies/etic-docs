@@ -1,6 +1,7 @@
-"""Registre des **natures** de document — MET-04 amendée, décisions §15.13 révisée et §15.19.
+"""Registre des **natures** de document — MET-04 amendée, décisions §15.13 révisée, §15.19,
+§15.27, §15.29.
 
-Une nature est l'une des quinze sortes de document d'étude du cadre légal des Junior-Entreprises
+Une nature est l'une des seize sortes de document d'étude du cadre légal des Junior-Entreprises
 que le code connaît. Elle fixe le **code**, la **famille** et la **cible** de son type de
 référence, créé au démarrage par le seed (`seeds/seed.py::semer_types_reference`) ; le reste —
 libellé, rôle destinataire (MET-05), template, balises, liens d'avenant — s'administre (ADM-03).
@@ -41,6 +42,43 @@ CIBLE_INTERVENANT: Final[str] = "intervenant"
 #: Le document désigne aussi un livrable de l'étude (MET-20, PVFR).
 CIBLE_LIVRABLE: Final[str] = "livrable"
 
+# --- Listes corrigées à la génération (GEN-17) ---------------------------------------------
+
+#: Les phases du JSON d'étude : titre, description, offerte ou optionnelle, JEH, semaines et
+#: répartition des JEH entre les intervenants.
+LISTE_PHASES: Final[str] = "phases"
+#: Les livrables du JSON d'étude : champs texte et phase de rattachement ; ajout, retrait et
+#: réordonnancement.
+LISTE_LIVRABLES: Final[str] = "livrables"
+#: Les éléments à fournir par le client : champs texte et phases où chacun est nécessaire
+#: (GEN-16, 2026-10-20) ; ajout, retrait et réordonnancement.
+LISTE_ELEMENTS_CLIENT: Final[str] = "elements_client"
+
+# --- Sortes de modification d'un document d'origine (§15.27, §15.29) -----------------------
+#
+# Le code d'une nature qui en modifie une autre est `<origine><sorte>` (§15.29) : CEAV, BCRE,
+# RMRU… La sorte (`SIGLES_MODIFICATION`) revient dans la référence (`3732/CE/AV1`) et dans le
+# nom du fichier (`3732 - CE AV1 - …`) ; le code n'est jamais découpé pour la retrouver.
+
+#: Un avenant (CEAV, CCAV, BCAV, RMAV) : il modifie certains articles du document d'origine ;
+#: un document généré ensuite **ajoute** sa mention à la citation du contrat.
+MODIFICATION_AVENANT: Final[str] = "avenant"
+#: Un bon de commande rectificatif (BCRE) : il réécrit tout le document d'origine et le
+#: **remplace** ; un document généré ensuite le cite à la place du BC.
+MODIFICATION_RECTIFICATIF: Final[str] = "rectificatif"
+#: Une rupture (CERU, BCRU, RMRU) : elle termine l'étude ou la mission, n'a pas de numéro — une
+#: seule par document d'origine — et n'entre pas dans la citation du contrat.
+MODIFICATION_RUPTURE: Final[str] = "rupture"
+
+#: Sigle de chaque sorte, dans les références et les noms de fichier (§15.29).
+SIGLES_MODIFICATION: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        MODIFICATION_AVENANT: "AV",
+        MODIFICATION_RECTIFICATIF: "RE",
+        MODIFICATION_RUPTURE: "RU",
+    }
+)
+
 # Rôles destinataires par défaut (clés de rôle métier, `core/constants.ROLES_METIER`).
 _CLIENT: Final[str] = "client"
 _SIGNATAIRE: Final[str] = "signataire"
@@ -55,6 +93,9 @@ class DefinitionNature:
     `role_destinataire` ne sont que ses valeurs de départ. `accepte_avenants` et `avenant_de`
     décrivent les liens d'avenant **de départ** (§5.3), posés une fois à la création du type et
     réglables ensuite dans l'admin.
+
+    `corrections` : les listes du JSON d'étude que la fenêtre de génération fait corriger
+    (GEN-17, tableau des natures de §5.7), dans l'ordre où elle les présente.
     """
 
     code: str
@@ -65,54 +106,111 @@ class DefinitionNature:
     accepte_avenants: bool = False
     #: Codes des natures que celle-ci complète : non vide, c'est un avenant.
     avenant_de: tuple[str, ...] = ()
+    #: Sa génération ouvre la fenêtre d'acompte (GEN-18, tableau des natures de §5.7) : la PC
+    #: (§15.25), la CE, le BC et le BC Rectificatif (§15.27), qui partagent le bloc `acompte` du
+    #: JSON. Figé par la nature,
+    #: comme la cible : un type libre n'en demande jamais.
+    demande_acompte: bool = False
+    corrections: tuple[str, ...] = ()
+    #: Pour un avenant, la sorte de modification qu'il apporte à son document d'origine
+    #: (`MODIFICATION_*`, §15.27) ; `None` hors avenant.
+    modification: str | None = None
+    #: Le document porte le **numéro de son intervenant** (§15.29) : le RM, dont le premier fixe
+    #: ce numéro, cité par sa référence (`RM2`) et par son nom de fichier.
+    numero_intervenant: bool = False
 
+
+#: Phases, livrables et éléments à fournir par le client : ce que corrige la génération d'une
+#: PC, d'une CE, d'un BC ou d'un BC Rectificatif (GEN-17, tableau des natures de §5.7).
+_PHASES_ET_LIVRABLES: Final[tuple[str, ...]] = (
+    LISTE_PHASES,
+    LISTE_LIVRABLES,
+    LISTE_ELEMENTS_CLIENT,
+)
 
 _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
-    DefinitionNature("PC", "Proposition commerciale", FAMILLE_COMMERCIAL, _CLIENT),
+    DefinitionNature(
+        "PC",
+        "Proposition commerciale",
+        FAMILLE_COMMERCIAL,
+        _CLIENT,
+        demande_acompte=True,
+        corrections=_PHASES_ET_LIVRABLES,
+    ),
     DefinitionNature("NDA", "Accord de confidentialité", FAMILLE_CONTRACTUEL, _SIGNATAIRE),
     DefinitionNature(
-        "CE", "Convention d'étude", FAMILLE_CONTRACTUEL, _SIGNATAIRE, accepte_avenants=True
+        "CE",
+        "Convention d'étude",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+        accepte_avenants=True,
+        demande_acompte=True,
+        corrections=_PHASES_ET_LIVRABLES,
     ),
     DefinitionNature(
         "CC", "Convention cadre", FAMILLE_CONTRACTUEL, _SIGNATAIRE, accepte_avenants=True
     ),
     DefinitionNature(
-        "BC", "Bon de commande", FAMILLE_CONTRACTUEL, _SIGNATAIRE, accepte_avenants=True
+        "BC",
+        "Bon de commande",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+        accepte_avenants=True,
+        demande_acompte=True,
+        corrections=_PHASES_ET_LIVRABLES,
     ),
     DefinitionNature(
-        "AVCE",
+        "CEAV",
         "Avenant à la convention d'étude",
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         avenant_de=("CE",),
+        modification=MODIFICATION_AVENANT,
     ),
     DefinitionNature(
-        "AVCC",
-        "Avenant à la convention cadre",
+        "CCAV",
+        "Avenant à la convention-cadre",
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         avenant_de=("CC",),
+        modification=MODIFICATION_AVENANT,
     ),
     DefinitionNature(
-        "AVBC",
+        "BCAV",
         "Avenant au bon de commande",
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         avenant_de=("BC",),
+        modification=MODIFICATION_AVENANT,
     ),
     DefinitionNature(
-        "CER",
+        "CERU",
         "Avenant de rupture de la convention d'étude",
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         avenant_de=("CE",),
+        modification=MODIFICATION_RUPTURE,
     ),
+    # Le bon de commande rectificatif réécrit tout le BC et le remplace (§15.27) : il en porte
+    # les exigences — acompte et corrections —, mais, avenant, il ne reçoit pas d'avenant
+    # (§15.15). Les avenants CEAV et BCAV, eux, n'en portent aucune (Lino, 2026-10-20).
     DefinitionNature(
-        "BCR",
-        "Bon de commande de rupture",
+        "BCRE",
+        "Bon de commande rectificatif",
         FAMILLE_CONTRACTUEL,
         _SIGNATAIRE,
         avenant_de=("BC",),
+        demande_acompte=True,
+        corrections=_PHASES_ET_LIVRABLES,
+        modification=MODIFICATION_RECTIFICATIF,
+    ),
+    DefinitionNature(
+        "BCRU",
+        "Avenant de rupture du bon de commande",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+        avenant_de=("BC",),
+        modification=MODIFICATION_RUPTURE,
     ),
     DefinitionNature(
         "PVFR",
@@ -121,7 +219,13 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         _SIGNATAIRE,
         cible=CIBLE_LIVRABLE,
     ),
-    DefinitionNature("PVF", "Procès-verbal de fin d'étude", FAMILLE_CONTRACTUEL, _SIGNATAIRE),
+    DefinitionNature(
+        "PVF",
+        "Procès-verbal de fin d'étude",
+        FAMILLE_CONTRACTUEL,
+        _SIGNATAIRE,
+        corrections=(LISTE_LIVRABLES,),
+    ),
     DefinitionNature(
         "RM",
         "Récapitulatif de mission",
@@ -129,31 +233,40 @@ _DEFINITIONS: Final[tuple[DefinitionNature, ...]] = (
         _INTERVENANT,
         cible=CIBLE_INTERVENANT,
         accepte_avenants=True,
+        numero_intervenant=True,
     ),
     DefinitionNature(
-        "ARM",
+        "RMAV",
         "Avenant au récapitulatif de mission",
         FAMILLE_INTERVENANT,
         _INTERVENANT,
         cible=CIBLE_INTERVENANT,
         avenant_de=("RM",),
+        modification=MODIFICATION_AVENANT,
     ),
     DefinitionNature(
-        "RMR",
+        "RMRU",
         "Avenant de rupture du récapitulatif de mission",
         FAMILLE_INTERVENANT,
         _INTERVENANT,
         cible=CIBLE_INTERVENANT,
         avenant_de=("RM",),
+        modification=MODIFICATION_RUPTURE,
     ),
 )
 
-#: Les quinze natures, par code, dans l'ordre du tableau de MET-04.
+#: Les seize natures, par code, dans l'ordre du tableau de MET-04.
 NATURES: Final[Mapping[str, DefinitionNature]] = MappingProxyType(
     {definition.code: definition for definition in _DEFINITIONS}
 )
 #: Codes des natures — miroir du `CHECK` de `types_document.nature`.
 CODES_NATURE: Final[tuple[str, ...]] = tuple(NATURES)
+
+
+def definition(nature: str | None) -> DefinitionNature | None:
+    """La définition d'une nature ; `None` pour un type libre (`nature` nulle) ou un code
+    inconnu."""
+    return None if nature is None else NATURES.get(nature)
 
 
 def cible(*, nature: str | None, famille: str) -> str:
@@ -163,6 +276,36 @@ def cible(*, nature: str | None, famille: str) -> str:
     Un type libre de la famille `intervenant` désigne un intervenant ; un type libre d'une autre
     famille ne désigne que son étude — jamais un livrable, que seul le PVFR désigne (MET-20).
     """
-    if nature is not None and (definie := NATURES.get(nature)) is not None:
+    if (definie := definition(nature)) is not None:
         return definie.cible
     return CIBLE_INTERVENANT if famille == FAMILLE_INTERVENANT else CIBLE_ETUDE
+
+
+def demande_acompte(nature: str | None) -> bool:
+    """Vrai si la génération d'un type de cette nature ouvre la fenêtre d'acompte (GEN-18) —
+    lu par `TypeDocument.demande_acompte`. Un type libre (`nature` nulle) n'en demande pas."""
+    definie = definition(nature)
+    return definie is not None and definie.demande_acompte
+
+
+def listes_corrigees(nature: str | None) -> tuple[str, ...]:
+    """Listes du JSON d'étude que la génération d'un type fait corriger (GEN-17) : celles de sa
+    nature, aucune pour un type libre — sa mise en page lui appartient, pas son métier."""
+    if (definie := definition(nature)) is None:
+        return ()
+    return definie.corrections
+
+
+def modification(nature: str | None) -> str | None:
+    """Sorte de modification qu'apporte un avenant de cette nature (`MODIFICATION_*`, §15.27) ;
+    `None` hors avenant, et pour un type libre — lu par la citation du contrat
+    (`services/avenants.py::modifications_signees`)."""
+    definie = definition(nature)
+    return None if definie is None else definie.modification
+
+
+def porte_numero_intervenant(nature: str | None) -> bool:
+    """Vrai si un document de cette nature porte le numéro de son intervenant (§15.29) : le RM.
+    Ses avenants le lisent sur lui."""
+    definie = definition(nature)
+    return definie is not None and definie.numero_intervenant

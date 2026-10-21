@@ -9,6 +9,7 @@ import { CelluleIntervenant } from "../components/documents/CelluleIntervenant";
 import { COLONNE_STATUT, COLONNE_TYPE } from "../components/documents/colonnesDocument";
 import { FormulaireImport } from "../components/documents/ImportDocument";
 import { LigneDocument } from "../components/documents/LigneDocument";
+import { ModaleLivrable } from "../components/documents/ModaleLivrable";
 import { ModaleStatut, type DemandeStatut } from "../components/documents/ModaleStatut";
 import { EnTeteTriable } from "../components/EnTeteTriable";
 import { EtatRequete } from "../components/EtatRequete";
@@ -83,7 +84,7 @@ const COLONNES: Colonne<Document, TriDocuments>[] = [
   {
     cle: "intervenant",
     libelle: "Intervenant",
-    // Seuls les documents intervenants (RM, ARM) en désignent un : partout ailleurs la
+    // Seuls les documents intervenants (RM, RMAV) en désignent un : partout ailleurs la
     // colonne est vide, d'où son absence des colonnes par défaut — la liste porte surtout
     // des documents d'étude. Elle s'affiche à la demande, et le filtre par intervenant la
     // rend d'un coup utile.
@@ -136,6 +137,7 @@ export function DocumentsPage() {
   const [importOuvert, setImportOuvert] = useState(false);
   const [demandeStatut, setDemandeStatut] = useState<DemandeStatut | null>(null);
   const [statutChange, setStatutChange] = useState<Document | null>(null);
+  const [aRattacher, setARattacher] = useState<Document | null>(null);
 
   // Saisie de l'utilisateur, telle qu'elle vit dans l'URL : des chaînes.
   const saisie = {
@@ -287,7 +289,7 @@ export function DocumentsPage() {
                       <option value="">Tous les types</option>
                       {optionsTypes.map((type) => (
                         <option key={type.id} value={type.code}>
-                          {type.code} — {type.libelle}
+                          {type.code_affiche} — {type.libelle}
                           {type.archive ? " (archivé)" : ""}
                         </option>
                       ))}
@@ -408,6 +410,7 @@ export function DocumentsPage() {
                   document={document}
                   colonnes={colonnesActives}
                   onChangerStatut={(vers) => demanderStatut(document, vers)}
+                  onRattacherLivrable={() => setARattacher(document)}
                 />
               ))}
             </tbody>
@@ -442,6 +445,14 @@ export function DocumentsPage() {
             setDemandeStatut(null);
             setStatutChange(document);
           }}
+        />
+      )}
+
+      {aRattacher && (
+        <ModaleLivrable
+          key={aRattacher.id}
+          document={aRattacher}
+          onFermer={() => setARattacher(null)}
         />
       )}
     </>

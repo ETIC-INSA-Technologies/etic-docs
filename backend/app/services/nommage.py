@@ -1,0 +1,119 @@
+"""Nommage des documents en base — décision §15.29 (2026-10-20) : numéro d'intervenant et
+désignation d'un document déjà référencé.
+
+Les règles de forme (références, noms de fichier) sont pures, dans `core/references.py` ; ce
+module y apporte ce que seule la base sait.
+
+**Numéro d'intervenant** : le rang du premier RM de l'intervenant dans l'étude — le premier
+intervenant qui reçoit un RM, généré ou importé, est le n° 1. Il est **porté par le RM**
+(`documents.numero_intervenant`, nature `natures.porte_numero_intervenant`) et repris par chaque
+RM suivant de la même personne : il ne bouge ni quand un RM est régénéré (la ligne est gardée,
+GEN-06), ni quand un intervenant est ajouté ou retiré du JSON. Ses avenants (RMAV, RMRU) le
+lisent sur leur RM.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core import natures
+from app.core.errors import conflict
+from app.core.references import Designation
+from app.models import Document, Etude, TypeDocument
+
+#: `details.raison` d'un numéro d'intervenant pris par une génération concurrente (`409`).
+RAISON_NUMERO_INTERVENANT_CONCURRENT: Final[str] = "numero_intervenant_concurrent"
+
+
+def numero_existant(db: Session, etude_id: int, hubspot_contact_id: str | None) -> int | None:
+    """Le numéro déjà attribué à cet intervenant dans l'étude, `None` s'il n'a pas encore de
+    RM."""
+    if hubspot_contact_id is None:
+        return None
+    return db.execute(
+        select(func.min(Document.numero_intervenant)).where(
+            Document.etude_id == etude_id,
+            Document.hubspot_contact_id == hubspot_contact_id,
+            Document.numero_intervenant.is_not(None),
+        )
+    ).scalar_one()
+
+
+def _prochain_numero(db: Session, etude_id: int) -> int:
+    plus_haut = db.execute(
+        select(func.max(Document.numero_intervenant)).where(Document.etude_id == etude_id)
+    ).scalar_one()
+    return (plus_haut or 0) + 1
+
+
+def numero_intervenant(
+    db: Session, *, etude_id: int, type_document: TypeDocument, hubspot_contact_id: str | None
+) -> int | None:
+    """Le numéro que portera un document de ce type pour cet intervenant : le sien s'il en a
+    déjà un, sinon le suivant de l'étude pour un RM (`natures.porte_numero_intervenant`). Pour
+    tout autre type, le numéro déjà attribué — `None` s'il n'y en a pas : seul un RM en
+    attribue."""
+    existant = numero_existant(db, etude_id, hubspot_contact_id)
+    if existant is not None or hubspot_contact_id is None:
+        return existant
+    if not natures.porte_numero_intervenant(type_document.nature):
+        return None
+    return _prochain_numero(db, etude_id)
+
+
+def _verrouiller_etude(db: Session, etude_id: int) -> None:
+    """Verrou de ligne sur l'étude jusqu'au `commit` : deux RM de deux intervenants créés en
+    même temps ne prennent pas le même numéro (sans effet sous SQLite, qui sérialise)."""
+    db.execute(select(Etude.id).where(Etude.id == etude_id).with_for_update())
+
+
+def attribuer(
+    db: Session,
+    document: Document,
+    type_document: TypeDocument,
+    *,
+    attendu: int | None = None,
+) -> None:
+    """Pose le numéro d'intervenant d'un RM qui vient d'être référencé (`flush` fait), sous
+    verrou de l'étude.
+
+    `attendu` : le numéro décidé à la préparation d'une génération, déjà imprimé dans le
+    document et son nom ; s'il n'est plus le bon (un autre RM l'a pris entre-temps), `409` — le
+    refus est levé après la copie, donc compensé (NFR-06). L'import n'en a pas : il prend le
+    numéro du moment.
+    """
+    if (
+        document.numero_intervenant is not None
+        or document.hubspot_contact_id is None
+        or not natures.porte_numero_intervenant(type_document.nature)
+    ):
+        return
+    _verrouiller_etude(db, document.etude_id)
+    numero = numero_intervenant(
+        db,
+        etude_id=document.etude_id,
+        type_document=type_document,
+        hubspot_contact_id=document.hubspot_contact_id,
+    )
+    if attendu is not None and numero != attendu:
+        raise conflict(
+            "Un autre récapitulatif de mission a reçu ce numéro d'intervenant pendant la "
+            "génération : relancez-la.",
+            raison=RAISON_NUMERO_INTERVENANT_CONCURRENT,
+            etude_id=document.etude_id,
+        )
+    document.numero_intervenant = numero
+
+
+def designation(document: Document) -> Designation:
+    """La désignation d'un document d'**origine** déjà référencé — celui qu'un avenant
+    complète, qui n'est jamais lui-même un avenant (§15.14)."""
+    type_document = document.type_document
+    return Designation(
+        code=type_document.code,
+        nature=type_document.nature,
+        numero_intervenant=document.numero_intervenant,
+    )

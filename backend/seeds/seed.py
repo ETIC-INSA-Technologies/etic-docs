@@ -1,7 +1,7 @@
 """Seed idempotent d'ETIC Docs — joué au démarrage du conteneur `api` (DEP, §12).
 
 **Délibérément minimal**, et *create-only* : il pose les paramètres applicatifs dont le code
-porte déjà le repli (ADM-04) et les quinze **types de référence** (MET-04 amendée, §15.19), un par
+porte déjà le repli (ADM-04) et les seize **types de référence** (MET-04 amendée, §15.19), un par
 nature de `core/natures.py`, avec leurs liens d'avenant de départ. Rien d'autre : ni balise, ni
 template, ni donnée de démonstration, ni étude — une base d'exemple qui se réinstalle à chaque
 démarrage est une base qu'on n'ose plus nettoyer.
@@ -57,6 +57,10 @@ PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
     ("ia.modele", "claude-opus-5"),
     ("pourcentage.frais_gestion_defaut", 15.0),
     ("pourcentage.eco_participation_defaut", 3.0),
+    ("pourcentage.acompte_defaut", 30.0),
+    ("duree_recette_intermediaire_semaines", 1),
+    ("duree_recette_finale_semaines", 2),
+    ("delai_validite_proposition_jours", 30),
 )
 
 
@@ -127,11 +131,12 @@ def semer_types_reference(db: Connection | Session) -> dict[str, list[str]]:
       est **adopté** — il prend la nature, donc sa cible, et la famille de sa nature ; le reste
       est gardé, liens et `accepte_avenants` compris.
 
-    Les **liens d'avenant de départ** (AVCE et CER → CE, AVCC → CC, AVBC et BCR → BC, ARM et
-    RMR → RM) ne sont posés que pour un lien dont l'un des deux types **vient d'être créé** :
-    un lien que l'admin a retiré entre deux types existants n'est pas recréé. Un lien n'est
-    posé que si le parent reçoit des avenants et que l'avenant n'en reçoit pas (§15.15) — la
-    règle de `services/avenants.py::configurer_avenants`, qu'un type adopté peut ne pas suivre.
+    Les **liens d'avenant de départ** (CEAV et CERU → CE, CCAV → CC, BCAV, BCRE et BCRU → BC,
+    RMAV et RMRU → RM) ne sont posés que pour un lien dont l'un des deux types **vient
+    d'être créé** : un lien que l'admin a retiré entre deux types existants n'est pas recréé.
+    Un lien n'est posé que si le parent reçoit des avenants et que l'avenant n'en reçoit pas
+    (§15.15) — la règle de `services/avenants.py::configurer_avenants`, qu'un type adopté peut
+    ne pas suivre.
 
     Accepte une connexion (démarrage du conteneur) comme une session ORM (fixture de test
     `types_reference`) : seules des instructions SQLAlchemy Core y passent. La transaction est

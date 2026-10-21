@@ -9,8 +9,9 @@
  *    SDK, `FenetreGeneration.tsx`) : la liste des types, les données manquantes et la
  *    confirmation ne tiennent pas dans la colonne sans repousser les documents hors de l'écran ;
  * 2. le choix du type **simule** aussitôt (GEN-04, GEN-06) : la fenêtre dit ce que la
- *    génération ferait avant qu'on la lance. Un utilisateur ne découvre jamais un refus après
- *    avoir cliqué sur « Générer » ;
+ *    génération ferait avant qu'on la lance, et pose ce que le serveur demande (`Demandes.tsx`,
+ *    §5.7) — un intervenant ou un livrable à désigner, dont la réponse resimule. Un utilisateur
+ *    ne découvre jamais un refus après avoir cliqué sur « Générer » ;
  * 3. ce qui manque s'affiche avec l'endroit où le corriger, et « Revérifier » recontrôle après
  *    une correction dans HubSpot, sans rien générer. Un taux de rétribution manquant se règle
  *    dans la fenêtre « Rétribution » de « Gestion intervenants » (GEN-08) : la fenêtre de
@@ -43,14 +44,22 @@ interface ProprietesActionGeneration {
    */
   hubspotContactId: string | null;
   /**
-   * Types que **cette** section propose : non archivés, dotés d'un template et de la bonne famille. La
-   * liste est filtrée par l'appelant, qui sait quelle section il est.
+   * Livrable du document (PVFR, MET-20) : celui de la ligne de la section « Livrables » d'où part
+   * l'action — la demande de livrable de l'aperçu est déjà répondue. Absent pour tout autre
+   * document.
+   */
+  livrableId?: string | null;
+  /**
+   * Types que **cette** section propose : non archivés, dotés d'un template et de la cible de la
+   * section. La liste est filtrée par l'appelant, qui sait quelle section il est.
    */
   typesProposables: TypeGenerable[];
   /** Identifiant unique de la fenêtre : une par section, une par intervenant. */
   idFenetre: string;
   titreFenetre: string;
   libelleBouton: string;
+  /** Noms des intervenants, pour une demande d'intervenant que l'aperçu poserait (MET-16). */
+  nomsIntervenants: ReadonlyMap<string, string>;
   onContexte: (contexte: ContexteCarte) => void;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
   onRafraichirContexte: () => void;
@@ -59,15 +68,18 @@ interface ProprietesActionGeneration {
 export function ActionGeneration({
   hubspotDealId,
   hubspotContactId,
+  livrableId = null,
   typesProposables,
   idFenetre,
   titreFenetre,
   libelleBouton,
+  nomsIntervenants,
   onContexte,
   onRafraichirContexte,
 }: ProprietesActionGeneration) {
   const generation = useGeneration(hubspotDealId, {
     hubspotContactId,
+    livrableId,
     documentParentId: null,
     onContexte,
   });
@@ -88,6 +100,7 @@ export function ActionGeneration({
           idFenetre={idFenetre}
           titreFenetre={titreFenetre}
           typesProposables={typesProposables}
+          nomsIntervenants={nomsIntervenants}
           onRafraichirContexte={onRafraichirContexte}
         />
       }

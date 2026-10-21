@@ -14,13 +14,20 @@ intervenants (GEN-08) a son propre contrat, `schemas/retribution.py`.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import SORTIE_COMPLETE
-from app.schemas.document import StatutDocument, TypeAvenantOut
-from app.schemas.etude import IdentifiantTransaction
+from app.schemas.corrections import (
+    CorrectionsIn,
+    DemandeElementsClientOut,
+    DemandeLivrablesOut,
+    DemandePhasesOut,
+)
+from app.schemas.document import DocumentGestionOut, StatutDocument, TypeAvenantOut
+from app.schemas.etude import IdentifiantTransaction, IncoherencePrevue
+from app.schemas.etude_json.v4 import PourcentageAcompte, TypeClient
 from app.schemas.type_document import CibleDocument, FamilleDocument
 
 #: Issue d'une régénération (GEN-06). `remplacement` : le brouillon généré cède sa place, son
@@ -69,32 +76,177 @@ class RegenerationOut(BaseModel):
     """Ce que la génération ferait d'un document de même type déjà présent (GEN-06).
 
     Pour un document intervenant, « même type » vaut **à intervenant égal** : le RM de Jeanne
-    ne régénère pas celui de Paul.
+    ne régénère pas celui de Paul. L'accord qu'exige un document envoyé ou signé, et l'avenant
+    suggéré à sa place, sont une demande de l'aperçu (`DemandeConfirmationOut`).
     """
 
     model_config = SORTIE_COMPLETE
 
     document: DocumentConcerneOut
     issue: IssueRegeneration
-    #: Vrai pour un document `envoye` ou `signe` : la génération est refusée tant que
-    #: `confirmation` ne l'accompagne pas.
-    confirmation_requise: bool
-    #: Type d'avenant suggéré par la confirmation (GEN-06) : le premier, par code, des
-    #: `types_avenant_possibles` du document — `AV` pour une CE, `ARM` pour un RM. `null` si le
-    #: document n'est pas **signé** (seul un signé reçoit un avenant) ou si aucun type d'avenant
-    #: générable ne complète son type. Il se génère avec `document_parent_id` = `document.id`.
-    avenant: TypeAvenantOut | None = None
     #: Phrase déjà rédigée : ce qui va arriver, et la suggestion d'avenant s'il y en a une.
     message: str
+
+
+# --- Demandes de la fenêtre (§5.7) ----------------------------------------------------------
+#
+# Ce que la fenêtre de génération demande, **décidé par le serveur** d'après la nature, la
+# cible et les balises du type (`services/generation/demandes.py`) : l'admin et la carte
+# rendent chaque demande selon sa `sorte`, sans rien décider. Une désignation se répond dans la
+# requête de l'aperçu et de la génération (`hubspot_contact_id`, `livrable_id`), la
+# confirmation par `confirmation`. Une fenêtre qui écrit le JSON s'enregistre à part, avant
+# la génération, par sa propre route qui rend l'aperçu recalculé (décision du 2026-10-19) :
+# le type de client (`TypeClientGenerationIn`, `/generation/type-client`), l'acompte
+# (`AcompteGenerationIn`, `/generation/acompte`) et la correction des phases et des livrables
+# (GEN-17, `schemas/corrections.py`, `CorrectionGenerationIn`).
+
+
+class DemandeIntervenantOut(BaseModel):
+    """Quel intervenant le document désigne (MET-16) : RM, RMAV, ou type libre de la famille
+    `intervenant`."""
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["intervenant"] = "intervenant"
+    #: Intervenant retenu ; `null` tant qu'il reste à choisir — l'aperçu n'est alors pas allé
+    #: plus loin, et `generation_possible` est faux.
+    hubspot_contact_id: str | None = None
+    #: Faux quand le document d'origine le fixe : un RMAV reprend l'intervenant de son RM.
+    modifiable: bool
+    #: Intervenants de l'étude (bloc Personnes du JSON) : identifiants de contact seuls, que
+    #: l'écran nomme comme ailleurs (MET-18).
+    options: list[str] = Field(default_factory=list)
+
+
+class OptionLivrableOut(BaseModel):
+    """Un livrable désignable (MET-20)."""
+
+    model_config = SORTIE_COMPLETE
+
+    id: str
+    #: `L<n>`, sa position dans la liste des livrables du JSON.
+    numero: str
+    nom: str
+
+
+class DemandeLivrableOut(BaseModel):
+    """Quel livrable le document désigne (MET-20) : le PVFR."""
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["livrable"] = "livrable"
+    #: Livrable retenu ; `null` tant qu'il reste à choisir.
+    livrable_id: str | None = None
+    #: Les livrables du JSON qui portent un identifiant, dans leur ordre.
+    options: list[OptionLivrableOut] = Field(default_factory=list)
+
+
+class MontantsAcompteOut(BaseModel):
+    """Acompte et solde du choix affiché, en euros (GEN-18) : ceux que le document imprimera.
+
+    Base : le montant total hors taxe de l'étude, frais compris. Sans acompte, l'acompte vaut
+    zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
+    """
+
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
+
+    total_ht: float
+    acompte_ht: float
+    solde_ht: float
+    acompte_ttc: float
+    solde_ttc: float
+
+
+class DemandeAcompteOut(BaseModel):
+    """Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et son pourcentage du montant total
+    hors taxe de l'étude, frais compris.
+
+    Pré-remplie avec le dernier choix enregistré, sinon active au pourcentage par défaut des
+    Paramètres. Elle **s'enregistre** par sa route (`/generation/acompte`, et `/carte/generation/
+    acompte`), qui rend l'aperçu recalculé ; tant qu'elle ne l'est pas, une balise d'acompte du
+    type est une donnée manquante.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["acompte"] = "acompte"
+    actif: bool
+    #: Part du montant total hors taxe : 30 pour 30 %. Conservée même désactivée.
+    pourcentage: float
+    #: Vrai si ce choix est celui du JSON d'étude ; faux s'il n'est encore que proposé.
+    enregistre: bool
+    #: `null` quand le montant total de l'étude n'est pas connu.
+    montants: MontantsAcompteOut | None = None
+
+
+class DemandeTypeClientOut(BaseModel):
+    """Le client est-il un particulier ou une entreprise (GEN-14) ? Demandée quand le template
+    porte une condition sur le type de client.
+
+    Pré-remplie avec le dernier choix enregistré, sinon `entreprise` si une entreprise est
+    associée à la transaction, `particulier` sinon. Elle **s'enregistre** par sa route
+    (`/generation/type-client`, et `/carte/generation/type-client`), qui rend l'aperçu
+    recalculé ; non enregistrée, c'est la valeur affichée que la génération retient.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["type_client"] = "type_client"
+    type_client: TypeClient
+    #: Vrai si ce choix est celui du JSON d'étude ; faux s'il n'est que déduit.
+    enregistre: bool
+
+
+class DemandeConfirmationOut(BaseModel):
+    """Accord explicite avant de doubler un document envoyé ou signé (GEN-06) : la génération
+    est refusée tant que `confirmation` ne l'accompagne pas. Le message est celui de
+    `regeneration`."""
+
+    model_config = SORTIE_COMPLETE
+
+    sorte: Literal["confirmation"] = "confirmation"
+    #: Le document conservé (`regeneration.document`), que l'avenant suggéré compléterait.
+    document_id: int
+    #: Type d'avenant suggéré plutôt qu'une nouvelle version : le premier, par code, des
+    #: `types_avenant_possibles` du document — `CEAV` pour une CE, `RMAV` pour un RM. `null` si le
+    #: document n'est pas **signé** (seul un signé reçoit un avenant) ou si aucun type d'avenant
+    #: générable ne complète son type. Il se génère avec `document_parent_id` = `document_id`.
+    avenant: TypeAvenantOut | None = None
+
+
+DemandeOut = Annotated[
+    DemandeIntervenantOut
+    | DemandeLivrableOut
+    | DemandeTypeClientOut
+    | DemandeAcompteOut
+    | DemandePhasesOut
+    | DemandeLivrablesOut
+    | DemandeElementsClientOut
+    | DemandeConfirmationOut,
+    Field(discriminator="sorte"),
+]
+
+
+class CibleGenerationOut(BaseModel):
+    """Ce que l'aperçu a examiné : le type, ses désignations répondues — l'intervenant retenu,
+    repris du document d'origine pour un RMAV —, et le document d'origine d'un avenant. Les
+    clients la renvoient telle quelle, sans rien recalculer des demandes."""
+
+    model_config = SORTIE_COMPLETE
+
+    type_document_id: int
+    hubspot_contact_id: str | None
+    livrable_id: str | None
+    document_parent_id: int | None
 
 
 class ApercuGenerationOut(BaseModel):
     """Ce que la génération produirait, **sans rien créer** (GEN-04, GEN-06).
 
     C'est l'aperçu de HUB-08 et d'ADM-06, et le seul aller-retour dont l'écran a besoin avant
-    de générer : il y lit ce qui manque et ce qui sera remplacé. Un taux de rétribution manquant
-    y est une donnée manquante comme une autre : il se règle dans la fenêtre « Rétribution » de
-    la carte (`schemas/retribution.py`, GEN-08), pas ici.
+    de générer : il y lit ce que la fenêtre demande, ce qui manque et ce qui sera remplacé. Un
+    taux de rétribution manquant y est une donnée manquante comme une autre : il se règle dans
+    la fenêtre « Rétribution » de la carte (`schemas/retribution.py`, GEN-08), pas ici.
 
     Comme la simulation d'une édition du JSON (MET-17), l'aperçu **resynchronise** d'abord
     (MET-10) : ce qu'il annonce est ce que la génération ferait à l'instant, pas ce qu'elle
@@ -104,19 +256,31 @@ class ApercuGenerationOut(BaseModel):
     model_config = SORTIE_COMPLETE
 
     etude_id: int
+    #: La cible examinée, désignations répondues comprises : la génération, une revérification
+    #: et l'enregistrement d'une fenêtre la renvoient telle quelle, complétée de la réponse à
+    #: une désignation encore ouverte.
+    cible: CibleGenerationOut
     type_document_id: int
     type_code: str
+    #: Le code tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
+    type_code_affiche: str
     type_libelle: str
     famille: FamilleDocument
     famille_libelle: str
-    #: Intervenant du document (MET-16) ; `null` pour un document d'étude.
-    hubspot_contact_id: str | None = None
     #: Nom sous lequel le fichier sera déposé sur le Drive (INT-03). Aucun nom de personne :
     #: c'est le dossier de l'intervenant qui le porte, pas le fichier (MET-18, NFR-05).
     nom_fichier: str
-    #: Vrai si rien ne manque : la génération aboutirait (une confirmation pouvant rester due).
+    #: Ce que la fenêtre demande, dans l'ordre : désignations, type de client (GEN-14),
+    #: acompte, corrections (GEN-17), puis confirmation.
+    demandes: list[DemandeOut] = Field(default_factory=list)
+    #: Vrai si rien ne manque, que chaque désignation est répondue et qu'aucune incohérence
+    #: ouverte ne la refuse : la génération aboutirait (une confirmation pouvant rester due).
     generation_possible: bool
     donnees_manquantes: list[DonneeManquanteOut] = Field(default_factory=list)
+    #: Incohérences ouvertes qui refusent la génération et que l'aperçu tolère (MET-10, GEN-17) —
+    #: un phasage incohérent : la fenêtre s'ouvre pour servir la correction qui le répare, et
+    #: dit ici pourquoi la génération est refusée.
+    incoherences_ouvertes: list[IncoherencePrevue] = Field(default_factory=list)
     #: `null` si l'étude n'a pas encore de document de ce type (et de cet intervenant).
     regeneration: RegenerationOut | None = None
     #: Sources externes qui n'ont pas répondu, hors HubSpot — son indisponibilité refuse
@@ -136,12 +300,13 @@ class TypeGenerableOut(BaseModel):
 
     id: int
     code: str
+    #: Le code tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
+    code_affiche: str
     libelle: str
-    #: Famille du type (§5.3) : elle classe le type à l'affichage.
-    famille: FamilleDocument
     #: Ce que les documents du type désignent en plus de l'étude (MET-04 amendée) : ce par quoi
-    #: la carte doit ranger le type — sous un intervenant pour la cible `intervenant` (HUB-09),
-    #: comme document d'étude sinon (HUB-08).
+    #: la carte range le type — comme document d'étude pour la cible `etude` (HUB-08), sous un
+    #: intervenant pour la cible `intervenant` (HUB-09), avec les livrables pour la cible
+    #: `livrable` (MET-20). La famille ne décide plus rien.
     cible: CibleDocument
 
 
@@ -163,8 +328,11 @@ class GenerationIn(BaseModel):
     etude_id: int = Field(ge=1)
     type_document_id: int = Field(ge=1)
     #: Intervenant du document (MET-16) : obligatoire pour un type qui a l'intervenant pour
-    #: cible, refusé pour tout autre.
+    #: cible, refusé pour tout autre. L'aperçu le **demande** quand il manque.
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    #: Livrable du document (MET-20) : obligatoire pour un type qui a le livrable pour cible,
+    #: refusé pour tout autre. L'aperçu le **demande** quand il manque.
+    livrable_id: str | None = Field(default=None, max_length=64)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
 
@@ -178,6 +346,28 @@ class GenerationConfirmeeIn(GenerationIn):
     confirmation: bool = False
 
 
+class AvertissementGenerationOut(BaseModel):
+    """Ce qu'une génération aboutie signale sans refuser : le document est produit, mais une
+    partie est à reprendre à la main — une diapositive dont le texte déborde de son cadre, même
+    à la taille minimale (GEN-12). L'écran affiche `message` tel quel."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    #: Code machine stable : `texte_deborde`.
+    code: str
+    #: Phrase qui nomme ce qu'il faut reprendre (« Diapositive 7 (phase 3) : … »).
+    message: str
+
+
+class DocumentGenereOut(DocumentGestionOut):
+    """Le document généré depuis l'admin, et les avertissements de sa composition — vides le
+    plus souvent."""
+
+    model_config = ConfigDict(**SORTIE_COMPLETE, from_attributes=True)
+
+    avertissements: list[AvertissementGenerationOut] = []
+
+
 class ApercuGenerationCarteIn(BaseModel):
     """Aperçu demandé depuis la carte : l'étude est désignée par sa transaction."""
 
@@ -186,6 +376,7 @@ class ApercuGenerationCarteIn(BaseModel):
     hubspot_deal_id: IdentifiantTransaction
     type_document_id: int = Field(ge=1)
     hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    livrable_id: str | None = Field(default=None, max_length=64)
     document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
 
 
@@ -193,6 +384,49 @@ class GenerationCarteIn(ApercuGenerationCarteIn):
     """Génération depuis la carte (HUB-08, HUB-09)."""
 
     confirmation: bool = False
+
+
+_DESCRIPTION_POURCENTAGE_ACOMPTE = (
+    "Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 "
+    "inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON "
+    "d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, "
+    "`pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de "
+    "nouveau."
+)
+
+
+class AcompteGenerationIn(GenerationIn):
+    """Fenêtre d'acompte enregistrée depuis l'admin (GEN-18) : la cible de l'aperçu, et le choix.
+
+    La cible (type, désignations, document d'origine) est celle de l'aperçu que la route rend
+    recalculé ; le type doit être de ceux qui demandent l'acompte (PC, CE, BC).
+    """
+
+    actif: bool
+    pourcentage: PourcentageAcompte = Field(description=_DESCRIPTION_POURCENTAGE_ACOMPTE)
+
+
+class AcompteGenerationCarteIn(ApercuGenerationCarteIn):
+    """Fenêtre d'acompte enregistrée depuis la carte (GEN-18)."""
+
+    actif: bool
+    pourcentage: PourcentageAcompte = Field(description=_DESCRIPTION_POURCENTAGE_ACOMPTE)
+
+
+class TypeClientGenerationIn(GenerationIn):
+    """Type de client enregistré depuis l'admin (GEN-14) : la cible de l'aperçu, et le choix.
+
+    La cible est celle de l'aperçu que la route rend recalculé ; le choix vaut pour l'étude,
+    quel que soit le type de document.
+    """
+
+    type_client: TypeClient
+
+
+class TypeClientGenerationCarteIn(ApercuGenerationCarteIn):
+    """Type de client enregistré depuis la carte (GEN-14)."""
+
+    type_client: TypeClient
 
 
 class ExportPdfCarteIn(BaseModel):
@@ -206,3 +440,51 @@ class ExportPdfCarteIn(BaseModel):
 
     hubspot_deal_id: IdentifiantTransaction
     document_id: int = Field(ge=1)
+
+
+# --- Correction des phases et des livrables (GEN-17) ------------------------------------
+#
+# La fenêtre de correction écrit le JSON d'étude : elle s'enregistre **avant** la génération,
+# par sa route, qui rend l'aperçu recalculé. Les incohérences que la correction crée sont
+# enregistrées avec elle et annoncées (MET-17) ; un phasage incohérent refuse ensuite la
+# génération (MET-10), ce que l'aperçu recalculé dit déjà.
+
+
+class CorrectionGenerationIn(CorrectionsIn):
+    """Correction confirmée depuis l'admin : l'étude, le type dont la fenêtre est ouverte, et
+    ce qui a changé. Les listes envoyées doivent être celles que le type fait corriger."""
+
+    etude_id: int = Field(ge=1)
+    type_document_id: int = Field(ge=1)
+    #: Les désignations de l'aperçu, reprises par l'aperçu recalculé comme le document
+    #: d'origine : l'intervenant (MET-16) et le livrable (MET-20) du document.
+    hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    livrable_id: str | None = Field(default=None, max_length=64)
+    #: Le document d'origine de l'aperçu, pour un avenant qui fait corriger les listes (le BC
+    #: d'un BC rectificatif) : contrôlé avant toute écriture, repris par l'aperçu recalculé.
+    document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
+    #: Accord donné après l'avertissement : sans lui, rien n'est écrit (`422`).
+    confirmation: bool = False
+
+
+class CorrectionGenerationCarteIn(CorrectionsIn):
+    """Correction confirmée depuis la carte : l'étude est désignée par sa transaction."""
+
+    hubspot_deal_id: IdentifiantTransaction
+    type_document_id: int = Field(ge=1)
+    hubspot_contact_id: str | None = Field(default=None, max_length=128)
+    livrable_id: str | None = Field(default=None, max_length=64)
+    document_parent_id: int | None = Field(default=None, ge=1, description=_DESCRIPTION_PARENT)
+    confirmation: bool = False
+
+
+class CorrectionGenerationOut(BaseModel):
+    """Ce que rend l'enregistrement d'une correction (GEN-17) : l'aperçu recalculé, et les
+    incohérences que l'écriture a créées."""
+
+    model_config = SORTIE_COMPLETE
+
+    apercu: ApercuGenerationOut
+    #: Établies sur la transaction que la resynchronisation préalable vient de lire (MET-10) :
+    #: HubSpot muet, la correction est refusée avant toute écriture, comme la génération.
+    incoherences_creees: list[IncoherencePrevue] = Field(default_factory=list)

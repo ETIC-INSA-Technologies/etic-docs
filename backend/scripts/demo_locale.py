@@ -182,7 +182,7 @@ ETUDES: tuple[dict[str, Any], ...] = (
 )
 
 #: Types libres de démonstration : (code, libellé, famille, rôle destinataire, archivé ?). Les
-#: quinze types de référence et leurs liens d'avenant viennent du seed réel (MET-04 amendée) ;
+#: seize types de référence et leurs liens d'avenant viennent du seed réel (MET-04 amendée) ;
 #: les factures restent des types libres.
 TYPES_LIBRES: tuple[tuple[str, str, str, str, bool], ...] = (
     ("FA", "Facture d'acompte", "tresorerie", "payeur", False),
@@ -215,17 +215,17 @@ DOCUMENTS: tuple[tuple[str, str, str, str, str | None, bool], ...] = (
 #: sources `hubspot.*` désignent une propriété du portail : la démo ne joint pas HubSpot, elles
 #: s'affichent à l'écran mais ne se rempliraient pas.
 BALISES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "AVCE", "PC")),
+    ("numero_etude", "etude.numero", "texte", ("CE", "CC", "BC", "CEAV", "PC")),
     ("titre_etude", "etude.titre", "texte", ("CE", "PC")),
     ("montant_ht", "transaction.montant", "montant", ("CE", "BC")),
-    ("date_signature", "dates.signature", "date", ("CE", "AVCE")),
+    ("date_signature", "dates.signature", "date", ("CE", "CEAV")),
     ("prix_total", "totaux.prix_total", "montant", ("CE",)),
     ("phases", "phases", "liste", ("CE", "PC")),
-    ("rang_avenant", "avenant.numero", "texte", ("AVCE", "ARM")),
+    ("rang_avenant", "avenant.numero", "texte", ("CEAV", "RMAV")),
     ("raison_sociale", "hubspot.entreprise.name", "texte", ("CE", "CC", "PC")),
     ("poste_signataire", "hubspot.signataire.jobtitle", "texte", ("CE",)),
     ("date_cloture", "hubspot.transaction.closedate", "date", ()),
-    ("intervenant", "intervenant.nom_complet", "texte", ("RM", "ARM")),
+    ("intervenant", "intervenant.nom_complet", "texte", ("RM", "RMAV")),
     ("jeh_intervenant", "intervenant.nb_jeh", "texte", ("RM",)),
     ("phases_intervenant", "intervenant.phases", "liste", ("RM",)),
     ("ecole_intervenant", "hubspot.intervenant.ecole", "texte", ("RM",)),

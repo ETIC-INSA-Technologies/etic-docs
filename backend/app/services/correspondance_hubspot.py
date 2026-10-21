@@ -1,7 +1,7 @@
 """Correspondance HubSpot — noms propres au portail d'une Junior-Entreprise (ADM-04).
 
 ETIC Docs lit dans HubSpot des propriétés **personnalisées** (`type_de_contrat`,
-`total_signe_sans_frais`, `civilite`…), compare des **valeurs** de la propriété type de contrat
+`total_signe_sans_frais`, `adresse`…), compare des **valeurs** de la propriété type de contrat
 et des **libellés d'association** : autant de noms que le portail d'ETIC a choisis, et qu'un
 autre portail peut avoir choisis autrement (décision §15.12 du cahier). Ce module les rend
 paramétrables, sans rien changer au reste du code :
@@ -96,7 +96,10 @@ _OBJET_HUBSPOT: Final[Mapping[str, str]] = {
 _NOMS_STANDARD: Final[Mapping[str, frozenset[str]]] = {
     CATEGORIE_PROPRIETE_TRANSACTION: frozenset(PROPRIETES_TRANSACTION)
     - frozenset(PROPRIETES_TRANSACTION_PARAMETRABLES),
-    CATEGORIE_PROPRIETE_CONTACT: frozenset(PROPRIETES_CONTACT) | {"createdate", "lastmodifieddate"},
+    CATEGORIE_PROPRIETE_CONTACT: (
+        frozenset(PROPRIETES_CONTACT) - frozenset(PROPRIETES_CONTACT_PARAMETRABLES)
+    )
+    | {"createdate", "lastmodifieddate"},
 }
 
 #: Longueur maximale d'une valeur d'option ou d'un libellé d'association.

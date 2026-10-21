@@ -13,6 +13,8 @@ import {
   donneesManquantesDuRefus,
   grouperDonneesManquantes,
   refusConfirmation,
+  refusRendApercuPerime,
+  refusRepartitionASaisir,
 } from "./generation";
 import type { DonneeManquante } from "../types/api";
 
@@ -106,7 +108,7 @@ describe("refus qui attend une confirmation", () => {
 
     expect(refusConfirmation(erreur)).toEqual({
       message: "Ce document est signé : passez plutôt par un avenant.",
-      avenant: { id: 2, code: "AV", libelle: "Avenant" },
+      avenant: { id: 2, code: "AV", code_affiche: "AV", libelle: "Avenant" },
     });
   });
 
@@ -117,5 +119,57 @@ describe("refus qui attend une confirmation", () => {
 
     expect(refusConfirmation(erreur)).toBeNull();
     expect(refusConfirmation(new ApiError(409, "conflict", "Refus."))).toBeNull();
+  });
+});
+
+describe("refusRendApercuPerime", () => {
+  it.each([
+    "brouillon_modifie",
+    "brouillon_concurrent",
+    "avenant_concurrent",
+    "numero_intervenant_concurrent",
+  ])("reconnaît le conflit %s", (raison) => {
+    expect(refusRendApercuPerime(new ApiError(409, "conflict", "Refus.", { raison }))).toBe(true);
+  });
+
+  it("reconnaît la confirmation requise", () => {
+    const erreur = new ApiError(422, "validation_error", "Signé.", {
+      errors: [{ loc: ["body", "confirmation"], type: "confirmation_requise", msg: "Signé." }],
+    });
+    expect(refusRendApercuPerime(erreur)).toBe(true);
+  });
+
+  it("laisse l'aperçu pour un autre refus", () => {
+    expect(
+      refusRendApercuPerime(new ApiError(409, "conflict", "Refus.", { raison: "donnees_manquantes" })),
+    ).toBe(false);
+    expect(refusRendApercuPerime(new ApiError(409, "conflict", "Refus."))).toBe(false);
+    expect(refusRendApercuPerime(new Error("réseau"))).toBe(false);
+    // Une correction refusée relance l'aperçu elle-même (`refusRepartitionASaisir`).
+    expect(
+      refusRendApercuPerime(
+        new ApiError(409, "conflict", "Refus.", { raison: "correction_incoherente" }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("refusRepartitionASaisir", () => {
+  const omission = { raison: "correction_incoherente", ecarts: ["repartition_a_saisir"] };
+
+  it("reconnaît une correction qui omet un intervenant ajouté dans HubSpot", () => {
+    expect(refusRepartitionASaisir(new ApiError(409, "conflict", "Refus.", omission))).toBe(true);
+  });
+
+  it.each([
+    ["une étude incohérente", { raison: "etude_incoherente" }],
+    ["un autre écart", { raison: "correction_incoherente", ecarts: ["autre"] }],
+    ["un refus sans écart", { raison: "correction_incoherente" }],
+  ])("ignore %s", (_cas, details) => {
+    expect(refusRepartitionASaisir(new ApiError(409, "conflict", "Refus.", details))).toBe(false);
+  });
+
+  it("ignore une erreur qui n'est pas un refus de l'API", () => {
+    expect(refusRepartitionASaisir(new Error("réseau"))).toBe(false);
   });
 });

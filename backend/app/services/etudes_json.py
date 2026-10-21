@@ -33,6 +33,11 @@ chargé. Elle porte donc le `updated_at` qu'il a lu (`updated_at_lu`) ; si le JS
 depuis par une autre voie, elle est refusée (`409`, raison `json_modifie_entre_temps`) plutôt
 que d'effacer en silence un phasage appliqué ou une rétribution confirmée entre-temps.
 
+**Identifiant des livrables (MET-20).** Toute écriture passe par `_preparer`, qui attribue un
+identifiant à chaque livrable qui n'en a pas et refuse un identifiant que le JSON ne portait pas ;
+la réapplication d'un phasage reprend celui d'un livrable reconnu à son nom
+(`reprendre_identifiants`).
+
 **Fraîcheur (MET-08).** Le bloc `sync` et la colonne `sync_at` datent la **dernière lecture de
 HubSpot**, pas la dernière écriture : seule une resynchronisation les pose, toute autre écriture
 les conserve tels quels. Sans quoi une simple correction de synthèse ferait paraître « à jour »
@@ -46,6 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -56,20 +62,35 @@ from sqlalchemy.orm import Session, object_session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core.constants import INCOHERENCE_TRANSACTION_INTROUVABLE
-from app.core.errors import CODE_NOT_FOUND, AppError, champ_refuse, conflict, not_found
+from app.core.constants import (
+    ECART_REPARTITION_A_SAISIR,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
+    INCOHERENCE_PHASAGE_INCOHERENT,
+    INCOHERENCE_TRANSACTION_INTROUVABLE,
+)
+from app.core.errors import (
+    CODE_NOT_FOUND,
+    RAISON_CORRECTION_INCOHERENTE,
+    AppError,
+    champ_refuse,
+    conflict,
+    not_found,
+)
 from app.core.horloge import en_utc
+from app.core.taux import en_pourcent
 from app.integrations.base import SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
-from app.models import Etude, EtudeJson
+from app.models import Document, Etude, EtudeJson, Incoherence
 from app.schemas.etude import EtudeJsonOut, FraicheurOut
 from app.schemas.etude_json import (
+    MESSAGE_JSON_INVALIDE,
     SCHEMA_VERSION_COURANTE,
     EtudeJsonV4,
+    erreur_schema,
     payload_normalise,
     valider_payload,
 )
-from app.services import audit, coherence_json, etudes, incoherences, parametres
+from app.services import audit, coherence_json, etudes, incoherences, parametres, phasage_resultat
 
 logger = logging.getLogger(__name__)
 
@@ -218,16 +239,20 @@ class _Ecriture:
 
 
 def _preparer(
+    db: Session,
     *,
     etude: Etude,
     ligne: EtudeJson | None,
     payload: dict[str, Any],
     synchronisation: bool = False,
+    documents_livrable: Sequence[coherence_json.DocumentLivrable] | None = None,
 ) -> _Ecriture:
     """Fusionne l'identité et la fraîcheur, valide et recalcule — **sans rien écrire** (MET-07).
 
     `synchronisation` : l'écriture vient d'une lecture de HubSpot (MET-09), qui seule pose le
     bloc `sync`. Toute autre écriture conserve celui de la ligne — ou son absence.
+    `documents_livrable` : ceux de l'étude, quand l'appelant les a déjà lus pour son contrôle de
+    cohérence (`lire_referentiel`) ; relus sinon.
 
     Lève `json_schema_invalid` (422) si le payload est invalide : l'appelant n'a alors rien
     écrit, et rien n'a été demandé à HubSpot.
@@ -243,7 +268,155 @@ def _preparer(
     charge["schema_version"] = SCHEMA_VERSION_COURANTE
 
     modele = valider_payload(charge, version=SCHEMA_VERSION_COURANTE)
+    if documents_livrable is None:
+        documents_livrable = documents_de_livrable(db, etude.id)
+    _attribuer_identifiants(
+        modele, connus=identifiants_livrables(ligne) | identifiants_cites(documents_livrable)
+    )
     return _Ecriture(charge=payload_normalise(modele), modele=modele)
+
+
+# --- Identifiant des livrables (MET-20) -------------------------------------------------
+
+#: `details.errors[].type` d'un identifiant de livrable que le JSON ne portait pas.
+TYPE_IDENTIFIANT_INCONNU: Final[str] = "identifiant_livrable_inconnu"
+
+
+def identifiants_livrables(ligne: EtudeJson | None) -> set[str]:
+    """Identifiants des livrables du JSON persisté — ceux qu'une écriture peut reprendre."""
+    if ligne is None:
+        return set()
+    livrables = ligne.payload.get("livrables")
+    if not isinstance(livrables, list):
+        return set()
+    return {
+        str(livrable["id"])
+        for livrable in livrables
+        if isinstance(livrable, dict) and livrable.get("id")
+    }
+
+
+def identifiants_cites(documents_livrable: Sequence[coherence_json.DocumentLivrable]) -> set[str]:
+    """Identifiants de livrable que citent les documents de l'étude (`documents_de_livrable`).
+
+    Un livrable retiré du JSON reste cité par son PVFR (MET-20) : une écriture qui le restaure
+    avec son identifiant — une ancienne version du JSON recollée — doit être acceptée, et c'est
+    ce qui lève le signalement de l'orphelin.
+    """
+    return {document.livrable_id for document in documents_livrable}
+
+
+def synchroniser_livrables(db: Session, *, etude: Etude, request: Any = None) -> None:
+    """Ouvre, met à jour ou lève la seule incohérence `livrables_a_rattacher` de l'étude, d'après
+    son JSON en base et ses documents de livrable — sans HubSpot, qu'elle ne compare pas.
+
+    Pour un geste qui change un document sans écrire le JSON : le rattachement d'un document à
+    un autre livrable (MET-20), qui lève le signalement de l'orphelin.
+    """
+    ligne = chercher(db, etude.id)
+    payload = {} if ligne is None else ligne.payload
+    incoherences.synchroniser(
+        db,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        natures_verifiees=(INCOHERENCE_LIVRABLES_A_RATTACHER,),
+        constats=coherence_json.constats_livrables(
+            payload, etude=etude, documents_livrable=documents_de_livrable(db, etude.id)
+        ),
+        request=request,
+    )
+
+
+def documents_de_livrable(db: Session, etude_id: int) -> list[coherence_json.DocumentLivrable]:
+    """Documents de l'étude qui désignent un livrable (MET-20), pour le contrôle de l'orphelin
+    (`coherence_json.constats_livrables`) et les identifiants qu'une écriture peut reprendre."""
+    lignes = db.execute(
+        select(Document.id, Document.nom_fichier, Document.livrable_id)
+        .where(Document.etude_id == etude_id, Document.livrable_id.is_not(None))
+        .order_by(Document.id)
+    )
+    return [
+        coherence_json.DocumentLivrable(
+            document_id=document_id, nom_fichier=nom_fichier, livrable_id=livrable_id
+        )
+        for document_id, nom_fichier, livrable_id in lignes
+    ]
+
+
+def _attribuer_identifiants(modele: EtudeJsonV4, *, connus: set[str]) -> None:
+    """Attribue un identifiant à chaque livrable qui n'en a pas, et refuse un identifiant que le
+    JSON ne portait pas (MET-20).
+
+    Seul ETIC Docs attribue un identifiant : une écriture ne peut que **reprendre** ceux du JSON
+    persisté ou ceux que citent les documents de l'étude (`identifiants_cites`) — l'édition
+    libre (MET-17) qui renomme, déplace ou restaure un livrable, la réapplication d'un phasage
+    qui reconnaît un livrable à son nom (`payload_avec_phasage`). Un identifiant neuf n'est
+    jamais l'un de ceux-là : un PVFR orphelin ne se retrouve pas rattaché au hasard. Un identifiant
+    inventé désignerait un livrable qu'aucun PVFR n'a pu citer, ou en volerait un autre : il est
+    refusé, comme un doublon l'est par le schéma. Attribuer ici, et non par une fabrique du
+    schéma : la validation tourne aussi à chaque lecture, qui en tirerait un nouveau à chaque
+    fois.
+    """
+    erreurs = [
+        {
+            "champ": f"livrables.{rang}.id",
+            "type": TYPE_IDENTIFIANT_INCONNU,
+            "message": "identifiant de livrable inconnu : retirez-le, ETIC Docs l'attribue",
+        }
+        for rang, livrable in enumerate(modele.livrables)
+        if livrable.id is not None and livrable.id not in connus
+    ]
+    if erreurs:
+        raise erreur_schema(
+            MESSAGE_JSON_INVALIDE, schema_version=SCHEMA_VERSION_COURANTE, erreurs=erreurs
+        )
+    pris = {livrable.id for livrable in modele.livrables if livrable.id is not None} | connus
+    for livrable in modele.livrables:
+        if livrable.id is None:
+            livrable.id = _nouvel_identifiant(pris)
+            pris.add(livrable.id)
+
+
+def _nouvel_identifiant(pris: set[str]) -> str:
+    """Identifiant court, aléatoire, absent de `pris` (`MOTIF_ID_LIVRABLE`)."""
+    while True:
+        identifiant = secrets.token_hex(4)
+        if identifiant not in pris:
+            return identifiant
+
+
+def _cle_nom(nom: Any) -> str:
+    """Nom d'un livrable comparé sans tenir compte de la casse ni des espaces (MET-20)."""
+    return "".join(str(nom).split()).casefold()
+
+
+def reprendre_identifiants(anciens: Sequence[Any], nouveaux: Sequence[Any]) -> list[dict[str, Any]]:
+    """Livrables d'un phasage réappliqué, chacun avec l'identifiant de l'ancien livrable de même
+    nom quand ce nom est **unique des deux côtés** (MET-20, PHA-06).
+
+    Casse et espaces ignorés. Un nom reformulé, ou porté par deux livrables d'un côté, ne
+    rapproche rien : le livrable reçoit un identifiant neuf à l'écriture, plutôt que celui d'un
+    homonyme pris au hasard — un PVFR désignerait sinon un autre livrable que le sien.
+    """
+
+    def par_nom(livrables: Sequence[Any]) -> dict[str, list[Mapping[str, Any]]]:
+        groupes: dict[str, list[Mapping[str, Any]]] = {}
+        for livrable in livrables:
+            if isinstance(livrable, Mapping):
+                groupes.setdefault(_cle_nom(livrable.get("nom")), []).append(livrable)
+        return groupes
+
+    avant = par_nom(anciens)
+    apres = par_nom(nouveaux)
+    resultat: list[dict[str, Any]] = []
+    for livrable in nouveaux:
+        repris = dict(livrable) if isinstance(livrable, Mapping) else livrable
+        if isinstance(repris, dict):
+            cle = _cle_nom(repris.get("nom"))
+            homologues = avant.get(cle, [])
+            unique = len(homologues) == 1 and len(apres.get(cle, [])) == 1
+            repris["id"] = homologues[0].get("id") if unique else None
+        resultat.append(repris)
+    return resultat
 
 
 def _ecrire(
@@ -284,7 +457,9 @@ def _persister(
     l'a déjà lue. Lève **avant** toute écriture si le payload est invalide (MET-07) : pas d'état
     partiel.
     """
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=payload, synchronisation=synchronisation)
+    ecriture = _preparer(
+        db, etude=etude, ligne=ligne, payload=payload, synchronisation=synchronisation
+    )
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
     return ligne, ecriture.modele, creation
 
@@ -296,9 +471,16 @@ def pourcentages_defauts(db: Session) -> dict[str, float]:
     fixent (décision §15.8, amendée le 2026-10-04). Indexé par les **champs du bloc**, pour que
     le repli soit une simple recherche côté `services/coherence_json.py`.
     """
+    lus = parametres.valeurs(
+        db,
+        (
+            parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
+            parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
+        ),
+    )
     return {
-        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db),
-        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db),
+        "montant_frais_gestion": parametres.pourcentage_frais_gestion_defaut(db, lus=lus),
+        "montant_eco_participation": parametres.pourcentage_eco_participation_defaut(db, lus=lus),
     }
 
 
@@ -332,8 +514,8 @@ class Simulation:
 
     modele: EtudeJsonV4
     constats: list[incoherences.Constat] = field(default_factory=list)
-    #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas
-    #: pu être établies, et la liste est vide sans que cela veuille dire « aucune ».
+    #: `["hubspot"]` quand la transaction n'a pas pu être relue : seuls les contrôles internes
+    #: du rattachement (GEN-16) ont été joués, et une liste vide ne veut pas dire « aucune ».
     sources_indisponibles: list[str] = field(default_factory=list)
 
 
@@ -384,7 +566,7 @@ def _preparer_edition(
     etude = etudes.obtenir(db, etude_id)
     ligne = chercher(db, etude_id)
     _verifier_version_lue(ligne, updated_at_lu, etude_id=etude_id)
-    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=payload)
+    return etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=payload)
 
 
 async def _lire_pour_coherence(
@@ -394,8 +576,9 @@ async def _lire_pour_coherence(
 
     **Aucune lecture ratée ne refuse une édition** (MET-17) : corriger le JSON est précisément
     ce qu'on veut pouvoir faire quand le CRM est en panne ou que la transaction est fausse. Le
-    contrôle d'incohérence est alors sauté et journalisé — « je ne sais pas » ne vaut ni
-    « c'est cohérent » ni « c'est incohérent », et rien ne sera donc ni ouvert ni levé.
+    contrôle avec HubSpot est alors sauté et journalisé — « je ne sais pas » ne vaut ni
+    « c'est cohérent » ni « c'est incohérent ». Seuls les contrôles internes du rattachement à
+    une phase (GEN-16) restent joués (`_rattachement_sans_hubspot`), sans rien lever.
     """
     # `return_exceptions` : les deux lectures partent ensemble, et un échec de l'une ne doit pas
     # laisser l'autre en vol avec une exception que personne ne relit (« Task exception was never
@@ -422,12 +605,29 @@ async def _lire_pour_coherence(
     return etudes.proprietes_transaction(objet), contacts  # type: ignore[arg-type]
 
 
+@dataclass(frozen=True, slots=True)
+class ReferentielCoherence:
+    """Ce que le contrôle de cohérence du JSON lit en base : les pourcentages de frais par
+    défaut (ADM-04) et les documents de livrable de l'étude (MET-20). Lu **une fois** par
+    écriture, et passé aux contrôles du payload précédent comme du payload écrit."""
+
+    pourcentages_defauts: dict[str, float]
+    documents_livrable: list[coherence_json.DocumentLivrable]
+
+
+def lire_referentiel(db: Session, etude_id: int) -> ReferentielCoherence:
+    return ReferentielCoherence(
+        pourcentages_defauts=pourcentages_defauts(db),
+        documents_livrable=documents_de_livrable(db, etude_id),
+    )
+
+
 def _constats_coherence(
-    db: Session,
     *,
     etude: Etude,
     charge: Mapping[str, Any],
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
+    referentiel: ReferentielCoherence,
 ) -> list[incoherences.Constat]:
     """Incohérences que porte ce payload, par le module qui tient aussi la référence HubSpot."""
     proprietes, contacts = lecture
@@ -436,7 +636,8 @@ def _constats_coherence(
         etude=etude,
         proprietes=proprietes,
         contacts=contacts,
-        pourcentages_defauts=pourcentages_defauts(db),
+        pourcentages_defauts=referentiel.pourcentages_defauts,
+        documents_livrable=referentiel.documents_livrable,
     )
 
 
@@ -447,6 +648,7 @@ def synchroniser_coherence(
     charge: Mapping[str, Any],
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
     request: Any,
+    referentiel: ReferentielCoherence | None = None,
 ) -> list[incoherences.Constat]:
     """Ouvre ou lève les incohérences du JSON d'après le payload **écrit** (MET-17).
 
@@ -454,9 +656,14 @@ def synchroniser_coherence(
     constatées sont levées, ce qui suffit à faire disparaître une correction corrigée. Sert à
     l'édition et à l'application d'une analyse de phasage, sur la lecture de HubSpot qui a
     servi à leur contrôle ; la resynchronisation, qui vérifie aussi d'autres natures, a la
-    sienne. Rend les constats établis.
+    sienne. Rend les constats établis. `referentiel` : déjà lu par l'appelant, ou lu ici.
     """
-    constats = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
+    constats = _constats_coherence(
+        etude=etude,
+        charge=charge,
+        lecture=lecture,
+        referentiel=referentiel or lire_referentiel(db, etude.id),
+    )
     incoherences.synchroniser(
         db,
         hubspot_deal_id=etude.hubspot_deal_id,
@@ -487,7 +694,16 @@ async def simuler_edition(
     )
     lecture = await _lire_pour_coherence(hubspot or HubSpotClient(), etude)
     if lecture is None:
-        return Simulation(modele=ecriture.modele, sources_indisponibles=[SERVICE_HUBSPOT])
+        # Sans la transaction, les seuls contrôles internes du rattachement (GEN-16), comme
+        # l'écriture qui suivrait (`_ecrire_edition`).
+        _, crees = _rattachement_crees(
+            etude=etude,
+            precedent=None if ligne is None else ligne.payload,
+            charge=ecriture.charge,
+        )
+        return Simulation(
+            modele=ecriture.modele, constats=crees, sources_indisponibles=[SERVICE_HUBSPOT]
+        )
     constats = await run_in_threadpool(
         _constats_crees,
         db,
@@ -506,21 +722,28 @@ def _constats_crees(
     precedent: Mapping[str, Any] | None,
     charge: Mapping[str, Any],
     lecture: tuple[dict[str, Any], list[ContactAssocie]],
+    referentiel: ReferentielCoherence | None = None,
     apres: list[incoherences.Constat] | None = None,
 ) -> list[incoherences.Constat]:
     """Incohérences que l'édition **crée** (MET-17) : celles du payload édité, moins celles que
     le payload `precedent` porte déjà face à la même transaction (`constats_crees`).
 
     Commun à la simulation et à l'écriture, pour qu'elles annoncent la même chose. `apres` :
-    les constats du payload édité, quand l'appelant vient de les établir (l'écriture).
+    les constats du payload édité, quand l'appelant vient de les établir (l'écriture), avec le
+    `referentiel` qui a servi à les établir — lu ici sinon, une fois pour les deux payloads.
     """
+    referentiel = referentiel or lire_referentiel(db, etude.id)
     avant = (
         []
         if precedent is None
-        else _constats_coherence(db, etude=etude, charge=precedent, lecture=lecture)
+        else _constats_coherence(
+            etude=etude, charge=precedent, lecture=lecture, referentiel=referentiel
+        )
     )
     if apres is None:
-        apres = _constats_coherence(db, etude=etude, charge=charge, lecture=lecture)
+        apres = _constats_coherence(
+            etude=etude, charge=charge, lecture=lecture, referentiel=referentiel
+        )
     return coherence_json.constats_crees(avant, apres)
 
 
@@ -604,10 +827,15 @@ def _ecrire_edition(
     precedent = None if ligne is None else ligne.payload
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
-    natures: list[str] = []
     if lecture is not None:
+        referentiel = lire_referentiel(db, etude.id)
         constats = synchroniser_coherence(
-            db, etude=etude, charge=ecriture.charge, lecture=lecture, request=request
+            db,
+            etude=etude,
+            charge=ecriture.charge,
+            lecture=lecture,
+            request=request,
+            referentiel=referentiel,
         )
         crees = _constats_crees(
             db,
@@ -615,9 +843,16 @@ def _ecrire_edition(
             precedent=precedent,
             charge=ecriture.charge,
             lecture=lecture,
+            referentiel=referentiel,
             apres=constats,
         )
-        natures = [constat.nature for constat in crees]
+    else:
+        # Transaction illisible : les contrôles internes du rattachement restent joués, comme
+        # pour la correction de la fenêtre de génération.
+        crees = _rattachement_sans_hubspot(
+            db, etude=etude, precedent=precedent, charge=ecriture.charge, request=request
+        )
+    natures = [constat.nature for constat in crees]
 
     audit.enregistrer_membre(
         db,
@@ -648,10 +883,17 @@ class Resynchronisation:
     L'appelant qui a encore besoin de la transaction — l'analyse du phasage (PHA-04), le
     contexte d'une génération (GEN-01) — la redemande au client HubSpot passé ici, qui l'a
     gardée en mémoire (`HubSpotClient`) : rien n'est relu.
+
+    Une écriture qui suit la resynchronisation — la correction ou l'acompte de la fenêtre de
+    génération — en reconstruit une à partir de la ligne et du modèle qu'elle a écrits : l'aperçu
+    qui suit travaille sur eux, sans seconde resynchronisation.
     """
 
     ligne: EtudeJson
     modele: EtudeJsonV4
+    #: Incohérences ouvertes que l'action a tolérées (MET-10,
+    #: `synchronisation_action.resynchroniser_avant`) ; vide hors de ce contrôle.
+    incoherences_tolerees: tuple[Incoherence, ...] = ()
 
 
 async def resynchroniser(
@@ -815,18 +1057,28 @@ def _ecrire_resynchronisation(
     pas bougé et peut rester incohérent.
     """
     proprietes = etudes.proprietes_transaction(objet)
-    defauts = pourcentages_defauts(db)
+    referentiel = lire_referentiel(db, etude.id)
     # Sans écart, le nom se dérive : seul le libellé peut avoir changé, et HubSpot en fait foi.
     etude.titre = etudes.identifiant_transaction(objet).titre
     ligne_actuelle = chercher(db, etude.id)
     payload = dict(ligne_actuelle.payload) if ligne_actuelle is not None else {}
     payload.update(
         coherence_json.blocs_hubspot(
-            proprietes, contacts, payload=payload, pourcentages_defauts=defauts
+            proprietes,
+            contacts,
+            payload=payload,
+            pourcentages_defauts=referentiel.pourcentages_defauts,
         )
     )
 
-    ecriture = _preparer(etude=etude, ligne=ligne_actuelle, payload=payload, synchronisation=True)
+    ecriture = _preparer(
+        db,
+        etude=etude,
+        ligne=ligne_actuelle,
+        payload=payload,
+        synchronisation=True,
+        documents_livrable=referentiel.documents_livrable,
+    )
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne_actuelle, ecriture=ecriture)
     modele = ecriture.modele
 
@@ -838,12 +1090,11 @@ def _ecrire_resynchronisation(
             *natures_levees,
             *coherence_json.NATURES_JSON,
         ),
-        constats=coherence_json.constats(
-            ecriture.charge,
+        constats=_constats_coherence(
             etude=etude,
-            proprietes=proprietes,
-            contacts=contacts,
-            pourcentages_defauts=defauts,
+            charge=ecriture.charge,
+            lecture=(proprietes, contacts),
+            referentiel=referentiel,
         ),
         request=request,
     )
@@ -887,8 +1138,14 @@ def payload_avec_phasage(
     pas touchés — c'est la contrepartie exacte de MET-09, qui ne touche pas à ceux-ci.
     """
     charge = dict(ligne.payload) if ligne is not None else {}
+    anciens = charge.get("livrables")
     for bloc in BLOCS_PHASAGE:
         charge[bloc] = blocs[bloc]
+    # Un livrable reconnu à son nom garde son identifiant (MET-20) : un PVFR qui le désigne
+    # continue de le désigner. Les autres en reçoivent un neuf à l'écriture (`_preparer`).
+    charge["livrables"] = reprendre_identifiants(
+        anciens if isinstance(anciens, list) else [], charge["livrables"] or []
+    )
     charge["phasage"] = dict(phasage)
     return charge
 
@@ -907,7 +1164,7 @@ def projeter_phasage(
     ligne = chercher(db, etude_id)
     charge = payload_avec_phasage(ligne, blocs, phasage=phasage)
     # Une application conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
-    return etude, ligne, _preparer(etude=etude, ligne=ligne, payload=charge)
+    return etude, ligne, _preparer(db, etude=etude, ligne=ligne, payload=charge)
 
 
 def appliquer_phasage(
@@ -947,6 +1204,261 @@ def appliquer_phasage(
         request=request,
     )
     return ligne, ecriture.modele
+
+
+# --- Correction des phases et des livrables à la génération (GEN-17) --------------------
+
+
+def payload_avec_correction(
+    ligne: EtudeJson | None,
+    *,
+    phases: Sequence[Mapping[str, Any]] | None,
+    livrables: Sequence[Mapping[str, Any]] | None,
+    elements_client: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Payload courant dont les phases, les livrables et les éléments client sont corrigés
+    (GEN-17).
+
+    La fusion est celle de l'aperçu d'une analyse (`phasage_resultat.appliquer_corrections`) :
+    phases à leur place, livrables remplacés dans leur nouvel ordre. Chaque livrable garde
+    l'identifiant que l'éditeur a renvoyé, un livrable ajouté en reçoit un à l'écriture
+    (`_preparer`, MET-20). Une étude à un seul intervenant le voit recevoir tous les JEH d'une
+    phase renvoyée sans répartition (PHA-05) : l'éditeur ne la saisit qu'à plusieurs.
+    """
+    charge = dict(ligne.payload) if ligne is not None else {}
+    personnes = charge.get("personnes") or {}
+    intervenants = [
+        str(intervenant["hubspot_contact_id"])
+        for intervenant in personnes.get("intervenants") or []
+        if isinstance(intervenant, Mapping) and intervenant.get("hubspot_contact_id")
+    ]
+    return phasage_resultat.appliquer_corrections(
+        charge,
+        phases=phases,
+        livrables=livrables,
+        elements_client=elements_client,
+        intervenants=intervenants,
+    )
+
+
+#: Refus d'une correction de la fenêtre dont la répartition ne couvre pas la transaction relue.
+MESSAGE_REPARTITION_NON_COUVRANTE: Final[str] = (
+    "Les intervenants de la transaction HubSpot ont changé : rien n'a été enregistré. "
+    "Reprenez la répartition des JEH."
+)
+
+
+def refuser_repartition_non_couvrante(
+    phases: Sequence[Mapping[str, Any]], contacts: Sequence[ContactAssocie]
+) -> None:
+    """Refuse **avant d'écrire** une correction dont la répartition ne couvre pas la
+    transaction relue (`contacts`) — GEN-17, décision de Lino du 2026-10-21.
+
+    Exception assumée à « enregistrer, puis bloquer », limitée à ce cas : un intervenant ajouté
+    dans HubSpot pendant que la fenêtre était ouverte, que la répartition ne cite pas, serait
+    écrit à 0 JEH partout **en silence** — le JSON ne garde pas les zéros et ne pourrait plus
+    voir l'oubli. L'omission est celle de l'aperçu d'une analyse
+    (`phasage_resultat.intervenants_omis`), jugée sur les phases fusionnées, 0 JEH compris : à
+    plusieurs intervenants, un intervenant omis refuse en `409 correction_incoherente` (écart
+    `repartition_a_saisir`). Le reste suit la règle commune : une phase qui ne tombe pas juste,
+    ou des JEH donnés à un contact qui n'est plus intervenant, sont enregistrés puis signalés
+    (MET-17, `intervenant_non_associe`). Sans intervenant, l'incohérence de phasage le dit.
+    """
+    intervenants = set(coherence_json.identifiants_par_role(contacts)["intervenants"])
+    if len(intervenants) < 2:
+        return
+    repartition = phasage_resultat.repartition_du_payload(phases)
+    if phasage_resultat.intervenants_omis(repartition, intervenants):
+        raise conflict(
+            MESSAGE_REPARTITION_NON_COUVRANTE,
+            raison=RAISON_CORRECTION_INCOHERENTE,
+            ecarts=[ECART_REPARTITION_A_SAISIR],
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Correction:
+    """Issue d'une correction (GEN-17) : la ligne écrite, son modèle, et les incohérences que
+    l'écriture a **créées** — annoncées, jamais bloquantes (MET-17)."""
+
+    ligne: EtudeJson
+    modele: EtudeJsonV4
+    constats_crees: list[incoherences.Constat]
+
+
+async def corriger(
+    db: Session,
+    *,
+    etude: Etude,
+    phases: Sequence[Mapping[str, Any]] | None,
+    livrables: Sequence[Mapping[str, Any]] | None,
+    principal: Principal,
+    hubspot: HubSpotClient,
+    contexte_audit: Mapping[str, Any],
+    elements_client: Sequence[Mapping[str, Any]] | None = None,
+    request: Any = None,
+) -> Correction:
+    """Écrit les corrections de la fenêtre de génération (GEN-17) et journalise.
+
+    Seconde voie d'écriture des blocs de provenance phasage (exception à §5.4, 2026-10-19) :
+    une correction vaut jusqu'à la prochaine application d'un phasage. Même chemin que
+    l'édition (MET-17) — validation (MET-07), recalcul (MET-06), incohérences ouvertes ou
+    levées sur le payload écrit — à ceci près qu'elle ne touche que les listes corrigées.
+    Seule exception à « enregistrer, puis bloquer » (décision du 2026-10-21) : une répartition
+    qui ne couvre pas la transaction relue est refusée avant d'écrire
+    (`refuser_repartition_non_couvrante`, `409 correction_incoherente`) ; la transaction
+    illisible, ce contrôle est sauté comme les autres (MET-17).
+
+    L'appelant a resynchronisé avec `hubspot` (MET-10) : la transaction confrontée est celle
+    qu'il a lue, sans seconde lecture. `etude` : celle que l'appelant a lue en contrôlant le
+    type. `contexte_audit` complète l'entrée d'audit (le type de document dont la fenêtre est
+    ouverte).
+    """
+    lecture = await _lire_pour_coherence(hubspot, etude)
+    return await run_in_threadpool(
+        _ecrire_correction,
+        db,
+        etude=etude,
+        phases=phases,
+        livrables=livrables,
+        elements_client=elements_client,
+        lecture=lecture,
+        principal=principal,
+        contexte_audit=contexte_audit,
+        request=request,
+    )
+
+
+def _ecrire_correction(
+    db: Session,
+    *,
+    etude: Etude,
+    phases: Sequence[Mapping[str, Any]] | None,
+    livrables: Sequence[Mapping[str, Any]] | None,
+    elements_client: Sequence[Mapping[str, Any]] | None,
+    lecture: tuple[dict[str, Any], list[ContactAssocie]] | None,
+    principal: Principal,
+    contexte_audit: Mapping[str, Any],
+    request: Any,
+) -> Correction:
+    """Écriture d'une correction : payload, incohérences créées ou levées, audit. Synchrone."""
+    ligne = chercher(db, etude.id)
+    if ligne is not None:
+        # Une autre voie a pu écrire depuis la resynchronisation : la correction s'applique à
+        # la ligne actuelle, relue sous verrou jusqu'à la fin de la transaction.
+        db.refresh(ligne, with_for_update=True)
+    precedent = None if ligne is None else ligne.payload
+    charge = payload_avec_correction(
+        ligne, phases=phases, livrables=livrables, elements_client=elements_client
+    )
+    if phases is not None and lecture is not None:
+        refuser_repartition_non_couvrante(charge["phases"], lecture[1])
+    # Lu une fois : les identifiants repris par l'écriture, puis les contrôles du payload
+    # précédent et du payload écrit.
+    referentiel = lire_referentiel(db, etude.id)
+    # Une correction conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
+    ecriture = _preparer(
+        db,
+        etude=etude,
+        ligne=ligne,
+        payload=charge,
+        documents_livrable=referentiel.documents_livrable,
+    )
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    crees: list[incoherences.Constat] = []
+    if lecture is not None:
+        constats = synchroniser_coherence(
+            db,
+            etude=etude,
+            charge=ecriture.charge,
+            lecture=lecture,
+            request=request,
+            referentiel=referentiel,
+        )
+        crees = _constats_crees(
+            db,
+            etude=etude,
+            precedent=precedent,
+            charge=ecriture.charge,
+            lecture=lecture,
+            referentiel=referentiel,
+            apres=constats,
+        )
+    else:
+        crees = _rattachement_sans_hubspot(
+            db, etude=etude, precedent=precedent, charge=ecriture.charge, request=request
+        )
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_JSON_CORRECTION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            **dict(contexte_audit),
+            "listes": [
+                liste
+                for liste, valeur in (
+                    ("phases", phases),
+                    ("livrables", livrables),
+                    ("elements_client", elements_client),
+                )
+                if valeur is not None
+            ],
+            "incoherences": [constat.nature for constat in crees],
+            "coherence_verifiee": lecture is not None,
+            **_empreinte(ecriture.modele),
+        },
+        request=request,
+    )
+    return Correction(ligne=ligne, modele=ecriture.modele, constats_crees=crees)
+
+
+def _rattachement_sans_hubspot(
+    db: Session,
+    *,
+    etude: Etude,
+    precedent: Mapping[str, Any] | None,
+    charge: Mapping[str, Any],
+    request: Any,
+) -> list[incoherences.Constat]:
+    """Contrôles internes du rattachement à une phase (GEN-16), joués quand la transaction ne
+    s'est pas relue : ils ne dépendent pas de HubSpot. Rend les constats créés, à annoncer.
+
+    Asymétrique, comme `_lire_pour_coherence` le veut : un rattachement en échec ouvre ou met à
+    jour `phasage_incoherent` — dont les `details` ne portent alors que les contrôles internes,
+    jusqu'à la prochaine resynchronisation —, mais un rattachement réparé ne lève rien, la part
+    HubSpot du contrôle restant inconnue.
+    """
+    apres, crees = _rattachement_crees(etude=etude, precedent=precedent, charge=charge)
+    if apres is not None:
+        incoherences.synchroniser(
+            db,
+            hubspot_deal_id=etude.hubspot_deal_id,
+            natures_verifiees=(INCOHERENCE_PHASAGE_INCOHERENT,),
+            constats=[apres],
+            request=request,
+        )
+    return crees
+
+
+def _rattachement_crees(
+    *, etude: Etude, precedent: Mapping[str, Any] | None, charge: Mapping[str, Any]
+) -> tuple[incoherences.Constat | None, list[incoherences.Constat]]:
+    """Le constat de rattachement du payload écrit (`None` s'il passe), et ceux qu'il crée face
+    au `precedent` — ce que la simulation d'une édition annonce sans HubSpot, et que l'écriture
+    consigne (`_rattachement_sans_hubspot`)."""
+    apres = coherence_json.constat_rattachement(charge, etude=etude)
+    if apres is None:
+        return None, []
+    avant = (
+        None if precedent is None else coherence_json.constat_rattachement(precedent, etude=etude)
+    )
+    return apres, coherence_json.constats_crees([] if avant is None else [avant], [apres])
 
 
 # --- Confirmation des taux de rétribution (GEN-08) --------------------------------------
@@ -1010,7 +1522,7 @@ def appliquer_retribution(
     ligne = chercher(db, etude_id)
     charge = payload_avec_retribution(ligne, taux=taux)
     # Une confirmation conserve la fraîcheur HubSpot de la ligne (MET-08) : elle n'a rien relu.
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge)
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     audit.enregistrer_membre(
@@ -1024,7 +1536,7 @@ def appliquer_retribution(
             "creation": creation,
             # Identifiants de contact et taux : aucune autre donnée de personne (MET-18, NFR-05).
             "taux_pourcent": {
-                contact: round(valeur * 100) for contact, valeur in sorted(taux.items())
+                contact: en_pourcent(valeur) for contact, valeur in sorted(taux.items())
             },
             "inhabituels": list(inhabituels),
             **_empreinte(ecriture.modele),
@@ -1062,7 +1574,7 @@ def appliquer_frais(
     charge["frais_saisis"] = {**(charge.get("frais_saisis") or {}), **montants}
     charge["transaction"] = {**(charge.get("transaction") or {}), **montants}
     # La saisie conserve la fraîcheur HubSpot de la ligne (MET-08).
-    ecriture = _preparer(etude=etude, ligne=ligne, payload=charge)
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
     ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
 
     audit.enregistrer_membre(
@@ -1076,6 +1588,97 @@ def appliquer_frais(
             "creation": creation,
             "saisies": dict(saisies),
             "montants": dict(montants),
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele
+
+
+# --- Acompte choisi à la génération d'une PC, CE ou BC (GEN-18) ---------------------------
+
+
+def appliquer_acompte(
+    db: Session,
+    *,
+    etude_id: int,
+    actif: bool,
+    pourcentage: float,
+    type_code: str,
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV4]:
+    """Écrit le choix de la fenêtre d'acompte dans le bloc `acompte` et journalise (NFR-04).
+
+    Écriture chirurgicale, comme les frais : le bloc `acompte` est remplacé, rien d'autre. Sa
+    seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
+    application de phasage aussi. `type_code` (PC, CE, BC) ne sert qu'à l'audit.
+
+    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = dict(ligne.payload) if ligne is not None else {}
+    charge["acompte"] = {"actif": actif, "pourcentage": pourcentage}
+    # L'enregistrement conserve la fraîcheur HubSpot de la ligne (MET-08).
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_ACOMPTE_CONFIRMATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            "type_code": type_code,
+            "actif": actif,
+            "pourcentage": pourcentage,
+        },
+        request=request,
+    )
+    return ligne, ecriture.modele
+
+
+# --- Type de client choisi à la génération (GEN-14) ---------------------------------------
+
+
+def appliquer_type_client(
+    db: Session,
+    *,
+    etude_id: int,
+    type_client: str,
+    type_code: str,
+    principal: Principal,
+    request: Any = None,
+) -> tuple[EtudeJson, EtudeJsonV4]:
+    """Écrit le type de client choisi dans la fenêtre de génération et journalise (NFR-04).
+
+    Écriture chirurgicale, comme l'acompte : le champ `type_client` est remplacé, rien d'autre.
+    Sa seule provenance est cette fenêtre (§5.4) : une resynchronisation le conserve, une
+    application de phasage aussi. `type_code` ne sert qu'à l'audit.
+
+    Synchrone : l'appelant a déjà fait précéder l'écriture de la resynchronisation (MET-10).
+    """
+    etude = etudes.obtenir(db, etude_id)
+    ligne = chercher(db, etude_id)
+    charge = dict(ligne.payload) if ligne is not None else {}
+    charge["type_client"] = type_client
+    ecriture = _preparer(db, etude=etude, ligne=ligne, payload=charge)
+    ligne, creation = _ecrire(db, etude=etude, ligne=ligne, ecriture=ecriture)
+
+    audit.enregistrer_membre(
+        db,
+        principal,
+        action=audit.ACTION_TYPE_CLIENT_CONFIRMATION,
+        cible_type=audit.CIBLE_ETUDE,
+        cible_id=str(etude.id),
+        details={
+            "numero": etude.numero,
+            "creation": creation,
+            "type_code": type_code,
+            "type_client": type_client,
         },
         request=request,
     )

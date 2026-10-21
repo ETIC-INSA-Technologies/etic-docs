@@ -116,7 +116,7 @@ def test_adm03_les_provenances_et_le_catalogue_sont_servis_a_l_editeur(client, e
         constants.OBJETS_HUBSPOT_PAR_PROVENANCE
     )
     assert provenances["annuaire"]["libelle"] == "Bureau"
-    assert corps["formats_propriete"] == ["texte", "montant", "date"]
+    assert corps["formats_propriete"] == ["texte", "montant", "montant_lettres", "date"]
 
     par_chemin = {source["chemin"]: source for source in corps["sources"]}
     assert par_chemin["dates.signature"]["format_defaut"] == "date"
@@ -130,7 +130,10 @@ def test_adm03_les_provenances_et_le_catalogue_sont_servis_a_l_editeur(client, e
     # Un élément d'une source indexée a ses propres formats : `phases[2].prix_phase` est un
     # montant, pas une liste — l'écran le sait dès la saisie du rang.
     assert par_chemin["phases[].prix_phase"]["formats_admis"] == ["liste"]
-    assert par_chemin["phases[].prix_phase"]["formats_admis_element"] == ["montant"]
+    assert par_chemin["phases[].prix_phase"]["formats_admis_element"] == [
+        "montant",
+        "montant_lettres",
+    ]
     assert par_chemin["phases[].prix_phase"]["format_defaut_element"] == "montant"
     assert par_chemin["dates.signature"]["formats_admis_element"] == []
     assert par_chemin["dates.signature"]["format_defaut_element"] is None
@@ -318,7 +321,7 @@ def test_adm03_une_balise_modifiee_change_pour_tous_les_types_qui_l_emploient(
     """C'est l'intérêt d'une définition unique : les types suivent. Le journal garde ce qui
     a changé et sa valeur d'avant."""
     ce = type_reference("CE")
-    av = type_reference("AVCE")
+    av = type_reference("CEAV")
     balise = rattacher_balise(db, ce, "date_signature", "dates.signature", "date")
     rattacher_balise(db, av, "date_signature", "dates.signature", "date")
 
@@ -330,7 +333,7 @@ def test_adm03_une_balise_modifiee_change_pour_tous_les_types_qui_l_emploient(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["source"] == "dates.fin_etude"
-    assert reponse.json()["types_document_ids"] == [av.id, ce.id]
+    assert reponse.json()["types_document_ids"] == [ce.id, av.id]
     for type_document in (ce, av):
         lues = client.get(
             f"/api/v1/types-document/{type_document.id}/balises", headers=entetes_manage
@@ -413,9 +416,9 @@ def test_adm03_une_balise_employee_hors_avenant_ne_lit_pas_le_document_d_origine
     client, entetes_manage, type_reference, db: Session
 ):
     """Même règle pour les informations d'un avenant : employée par la CE, la balise ne passe pas
-    au rang de l'avenant ; employée par le seul AVCE, qui la complète (lien semé), si."""
+    au rang de l'avenant ; employée par le seul CEAV, qui la complète (lien semé), si."""
     ce = type_reference("CE")
-    av = type_reference("AVCE")
+    av = type_reference("CEAV")
     sur_ce = rattacher_balise(db, ce, "numero", "etude.numero")
     sur_av = rattacher_balise(db, av, "titre", "etude.titre")
 
@@ -455,7 +458,7 @@ def test_adm03_supprimer_une_balise_la_retire_des_types_et_le_journal_les_nomme(
     """Pas de refus : l'écran nomme les types concernés avant de confirmer, et l'entrée d'audit
     les garde. Les types eux-mêmes ne bougent pas."""
     ce = type_reference("CE")
-    av = type_reference("AVCE")
+    av = type_reference("CEAV")
     balise = rattacher_balise(db, av, "numero", "etude.numero")
     rattacher_balise(db, ce, "numero", "etude.numero")
     gardee = rattacher_balise(db, ce, "titre", "etude.titre")
@@ -474,7 +477,7 @@ def test_adm03_supprimer_une_balise_la_retire_des_types_et_le_journal_les_nomme(
     assert entree.details == {
         "cle": "numero",
         "source": "etude.numero",
-        "types_retires": ["AVCE", "CE"],
+        "types_retires": ["CE", "CEAV"],
     }
 
 

@@ -36,6 +36,31 @@ describe("ordonnerAvecAvenants", () => {
     ]);
   });
 
+  it("affiche le code servi, et range la rupture, sans rang, après les avenants", () => {
+    const ceav = (id: number, rang: number) =>
+      document(id, {
+        type_code: "CEAV",
+        type_code_affiche: "CE AV",
+        document_parent_id: 1,
+        rang_avenant: rang,
+      });
+    const rupture = document(4, {
+      type_code: "CERU",
+      type_code_affiche: "CE RU",
+      document_parent_id: 1,
+      rang_avenant: null,
+    });
+
+    const lignes = ordonnerAvecAvenants([rupture, ceav(3, 2), document(1), ceav(2, 1)]);
+
+    expect(lignes.map(({ document: d, rang }) => [d.id, rang])).toEqual([
+      [1, null],
+      [2, "CE AV1"],
+      [3, "CE AV2"],
+      [4, "CE RU"],
+    ]);
+  });
+
   it("laisse à sa place, sans rang, un avenant dont le document n'est pas listé", () => {
     const lignes = ordonnerAvecAvenants([document(1), avenant(5, 99, 1), document(4)]);
 

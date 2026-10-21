@@ -693,6 +693,34 @@ def test_met17_hubspot_indisponible_ne_bloque_pas_une_correction(
     assert entree.details["coherence_verifiee"] is False
 
 
+def test_gen16_hubspot_indisponible_n_empeche_pas_les_controles_de_rattachement_de_l_edition(
+    client, entetes_manage, make_etude, transaction_hubspot, contacts_hubspot, db: Session
+) -> None:
+    """Comme la correction de la fenêtre de génération : les contrôles avec HubSpot sont sautés,
+    mais un livrable sans phase — contrôle interne — est annoncé, ouvert et journalisé."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(statut_http=500)
+    contacts_hubspot(statut_http=500)
+    payload = {
+        "phases": [{"numero": 1, "titre": "Cadrage", "nb_jeh": 4, "prix_jeh": 400.0}],
+        "livrables": [{"nom": "Maquettes"}],
+    }
+
+    simulation = _simuler(client, entetes_manage, etude.id, payload)
+    ecriture = _editer(client, entetes_manage, etude.id, payload)
+
+    assert simulation.status_code == 200, simulation.text
+    assert simulation.json()["sources_indisponibles"] == ["hubspot"]
+    (prevue,) = simulation.json()["incoherences_prevues"]
+    assert prevue["nature"] == "phasage_incoherent"
+    assert ecriture.status_code == 200, ecriture.text
+    (ouverte,) = _ouvertes(client, entetes_manage, etude.id)
+    assert ouverte["nature"] == "phasage_incoherent"
+    (entree,) = evenements_audit(db, action="json.edition")
+    assert entree.details["coherence_verifiee"] is False
+    assert entree.details["incoherences"] == ["phasage_incoherent"]
+
+
 @pytest.mark.usefixtures("_transaction_vide")
 def test_met06_la_simulation_rend_les_champs_calcules_qu_elle_produirait(
     client, entetes_manage, make_etude, db: Session

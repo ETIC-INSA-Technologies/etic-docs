@@ -4,7 +4,7 @@ Le taux d'un intervenant est la part du prix du JEH facturé au client qui lui r
 règle dans la fenêtre « Rétribution » de la section « Gestion intervenants » de la carte, comme
 les frais se règlent dans la fenêtre « Frais » (HUB-11) : lecture à l'ouverture, écriture à la
 confirmation, chacune précédée d'une resynchronisation (MET-10). Un document qui imprime le taux
-(RM, ARM) ne le règle pas : il le lit, et sa génération est refusée tant qu'il n'est pas fixé
+(RM, RMAV) ne le règle pas : il le lit, et sa génération est refusée tant qu'il n'est pas fixé
 (GEN-04).
 """
 

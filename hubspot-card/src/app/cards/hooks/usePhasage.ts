@@ -23,11 +23,13 @@ import {
   appliquerPhasage,
   chargerPhasage,
   completerPhasage,
+  corrigerPhasage,
   demanderLienDepot,
   normaliserErreur,
   refusPourIncoherence,
   repartirPhasage,
   reverifierPhasage,
+  type CorrectionsEnvoyees,
 } from '../api/client.ts';
 import {
   ETATS_ANALYSE_OUVERTS,
@@ -62,6 +64,7 @@ export type ActionPhasage =
   | 'lien'
   | 'reverification'
   | 'repartition'
+  | 'correction'
   | 'completion'
   | 'application'
   | 'reprise';
@@ -100,6 +103,11 @@ export interface EtatPhasageCarte {
    * répartition des JEH saisie, une liste par phase dans l'ordre des phases servies.
    */
   repartir: (repartition: JehIntervenant[][]) => void;
+  /**
+   * PHA-06, GEN-17 : corriger l'aperçu d'une analyse prête avant sa confirmation — phases (et la
+   * répartition de leurs JEH), livrables. Rien n'est écrit au JSON d'étude.
+   */
+  corriger: (corrections: CorrectionsEnvoyees) => void;
   /** Confirmation de PHA-06 : écrire les blocs de phasage du JSON d'étude. */
   appliquer: () => void;
 }
@@ -300,6 +308,16 @@ export function usePhasage(
     [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte],
   );
 
+  const corriger = useCallback(
+    (corrections: CorrectionsEnvoyees) => {
+      executer('correction', async () => {
+        appliquerAnalyse(await corrigerPhasage(hubspotDealId, corrections));
+        rafraichirContexte();
+      });
+    },
+    [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte],
+  );
+
   const completer = useCallback(
     (texte: string) => {
       executer('completion', async () => {
@@ -344,6 +362,7 @@ export function usePhasage(
     ouvrirDepot,
     reverifier,
     repartir,
+    corriger,
     completer,
     reprendreDeZero,
     appliquer,

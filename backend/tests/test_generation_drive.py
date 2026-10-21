@@ -122,7 +122,9 @@ async def test_nfr06_une_copie_en_echec_transitoire_n_est_pas_rejouee(drive_simu
     with pytest.raises(IntegrationError):
         await client.copier(file_id=template, dossier_id=RACINE, nom="Convention 0421")
 
-    assert drive_simule.num_retries_recus == [0]
+    # Une seule copie, jamais rejouée ; la suite des appels est la recherche de la copie
+    # incertaine (`tests/test_google_appels.py`).
+    assert drive_simule.num_retries_recus[0] == 0
     assert len(drive_simule.parametres("copy")) == 1
 
 
@@ -354,20 +356,24 @@ async def test_nfr06_une_panne_laisse_le_document_intact(
     assert docs_slides_simule.texte(document) == "Étude {{numero_etude}}"
 
 
-async def test_nfr07_un_echec_transitoire_du_remplissage_est_rejoue(
+async def test_nfr07_un_echec_transitoire_du_remplissage_n_est_pas_rejoue(
     drive_simule, docs_slides_simule
 ):
-    """`num_retries` porte `EXTERNAL_MAX_RETRIES` ici comme sur le Drive."""
+    """Un `batchUpdate` n'est pas idempotent : rejoué après un `503` rendu alors que Google
+    l'avait appliqué, il ne remplacerait plus rien (`occurrencesChanged = 0`) et ferait
+    accuser le template à tort. Le document reste intact, la génération échoue et se relance."""
     document = drive_simule.ajouter_fichier("Convention", parents=(RACINE,), texte="{{a}}")
     drive_simule.erreurs_transitoires = [erreur_http(503)]
     client = DocsSlidesClient(service_account_json="{}", max_retries=2)
 
-    occurrences = await client.remplacer_balises(
-        file_id=document, mime_type=MIME_DOCUMENT, remplacements={"{{a}}": "1"}
-    )
+    with pytest.raises(IntegrationError) as capture:
+        await client.remplacer_balises(
+            file_id=document, mime_type=MIME_DOCUMENT, remplacements={"{{a}}": "1"}
+        )
 
-    assert occurrences == {"{{a}}": 1}
-    assert set(drive_simule.num_retries_recus) == {2}
+    assert capture.value.code == "http_503"
+    assert drive_simule.num_retries_recus == [0]
+    assert docs_slides_simule.texte(document) == "{{a}}"
 
 
 # --- Lecture du texte d'un template (GEN-04) -----------------------------------------------

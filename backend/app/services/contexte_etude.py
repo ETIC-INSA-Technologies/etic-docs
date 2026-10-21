@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +40,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.asynchrone import ensemble
 from app.core.constants import (
     OBJET_HUBSPOT_CONTACT,
     OBJET_HUBSPOT_ENTREPRISE,
@@ -46,10 +48,10 @@ from app.core.constants import (
     OBJETS_HUBSPOT_PAR_PROVENANCE,
     PROVENANCE_INTERVENANT,
 )
-from app.core.errors import champ_refuse
-from app.integrations.annuaire import AnnuaireClient, Officiers
+from app.integrations.annuaire import CHAMPS_CONTACT_ETIC, AnnuaireClient, Officiers
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT, IntegrationError
 from app.integrations.hubspot import (
+    PROPRIETE_CIVILITE_CONTACT,
     PROPRIETES_CONTACT_GENERATION,
     ContactAssocie,
     EntrepriseAssociee,
@@ -63,12 +65,21 @@ from app.schemas.contexte import (
     EntrepriseHubSpot,
     Officier,
     OfficiersAnnuaire,
-    PhaseIntervenant,
     PosteAnnuaire,
     TransactionHubSpot,
 )
 from app.schemas.etude import EtudeJsonOut, EtudeOut
-from app.services import coherence_json, etudes, etudes_json, resolution_balises, roles_hubspot
+from app.schemas.etude_json import EtudeJsonV4
+from app.services import (
+    avenants,
+    coherence_json,
+    documents,
+    etudes,
+    etudes_json,
+    parametres,
+    resolution_balises,
+    roles_hubspot,
+)
 from app.services.resolution_balises import ProprietesPortail
 
 logger = logging.getLogger(__name__)
@@ -169,10 +180,19 @@ def _entreprise(brute: EntrepriseAssociee | None) -> EntrepriseHubSpot | None:
     )
 
 
-def _etude_et_json(db: Session, etude: Etude) -> tuple[EtudeOut, EtudeJsonOut | None]:
-    """Part base du contexte : l'étude et son JSON, tels que les sert l'admin."""
-    ligne = etudes_json.chercher(db, etude.id)
-    return etudes.sortie(etude), None if ligne is None else etudes_json.sortie(ligne)
+def _etude_et_json(
+    db: Session, etude: Etude, resynchronisation: etudes_json.Resynchronisation | None
+) -> tuple[EtudeOut, EtudeJsonOut | None]:
+    """Part base du contexte : l'étude et son JSON, tels que les sert l'admin.
+
+    Après une resynchronisation, sa ligne et son modèle déjà validé servent tels quels : ni
+    seconde lecture de `etudes_json`, ni seconde validation du payload.
+    """
+    if resynchronisation is not None:
+        ligne, modele = resynchronisation.ligne, resynchronisation.modele
+    else:
+        ligne, modele = etudes_json.chercher(db, etude.id), None
+    return etudes.sortie(etude), None if ligne is None else etudes_json.sortie(ligne, modele)
 
 
 async def agreger(
@@ -181,6 +201,7 @@ async def agreger(
     etude_id: int,
     hubspot: HubSpotClient | None = None,
     annuaire: AnnuaireClient | None = None,
+    resynchronisation: etudes_json.Resynchronisation | None = None,
 ) -> ContexteEtude:
     """Agrège le contexte complet d'une étude (GEN-01).
 
@@ -193,7 +214,8 @@ async def agreger(
 
     `hubspot` : le client de l'action — la génération passe celui de sa resynchronisation, dont
     la transaction et les associations de contacts ne sont pas relues (`HubSpotClient`). Les
-    clients sont injectables pour les tests.
+    clients sont injectables pour les tests. `resynchronisation` : celle que l'action vient de
+    faire — son JSON est repris tel quel, sans relire la ligne (`_etude_et_json`).
     """
     etude = await run_in_threadpool(etudes.obtenir, db, etude_id)
     sources_indisponibles: list[str] = []
@@ -247,7 +269,7 @@ async def agreger(
             extra={"service": erreur.service, "code": erreur.code, "etude_id": etude.id},
         )
 
-    etude_out, json_etude = await run_in_threadpool(_etude_et_json, db, etude)
+    etude_out, json_etude = await run_in_threadpool(_etude_et_json, db, etude, resynchronisation)
     return ContexteEtude(
         etude=etude_out,
         json_etude=json_etude,
@@ -278,12 +300,31 @@ def _options(definitions: dict[str, dict[str, Any]], noms: set[str]) -> dict[str
     return options
 
 
+def _noms_par_objet(requises: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """Noms du portail à lire, par objet HubSpot : les provenances d'un même objet (client,
+    signataire, payeur et intervenant pour `contacts`) partagent une lecture, donc ses noms."""
+    noms_par_objet: dict[str, set[str]] = {}
+    for provenance, demandes in requises.items():
+        noms_par_objet.setdefault(OBJETS_HUBSPOT_PAR_PROVENANCE[provenance], set()).update(demandes)
+    return noms_par_objet
+
+
+def noms_portail_intervenant(requises: Mapping[str, set[str]]) -> tuple[str, ...]:
+    """Noms du portail que `proprietes_portail` lirait sur le contact de l'intervenant — ceux de
+    tous les contacts, qu'une même lecture groupée sert —, ou `()` si aucune balise ne désigne
+    l'intervenant. Lus avec lui par `agreger_intervenant`, en un seul appel."""
+    if PROVENANCE_INTERVENANT not in requises:
+        return ()
+    return tuple(sorted(_noms_par_objet(requises).get(OBJET_HUBSPOT_CONTACT, ())))
+
+
 async def proprietes_portail(
     contexte: ContexteEtude,
     requises: Mapping[str, set[str]],
     *,
     hubspot_contact_id: str | None = None,
     hubspot: HubSpotClient | None = None,
+    contacts_lus: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ProprietesPortail:
     """Lit sur le portail les propriétés que les balises d'un type désignent (§15.15).
 
@@ -295,6 +336,8 @@ async def proprietes_portail(
 
     Les contacts lus sont ceux qui tiennent un rôle demandé : la résolution choisit ensuite le
     contact **unique** du rôle, ou dit pourquoi il n'y en a pas (`resolution_balises._contact`).
+    `contacts_lus` : contacts dont ces propriétés ont déjà été lues — l'intervenant, avec son
+    identité (`agreger_intervenant`) —, repris tels quels et non relus.
 
     ⚠️ Comme le contexte intervenant, rien de ce qui sort d'ici n'est persisté ni journalisé
     (MET-18, NFR-05) : la structure vit le temps de la génération. HubSpot indisponible :
@@ -305,9 +348,7 @@ async def proprietes_portail(
         return ProprietesPortail()
     client = hubspot or HubSpotClient()
 
-    noms_par_objet: dict[str, set[str]] = {}
-    for provenance, demandes in requises.items():
-        noms_par_objet.setdefault(OBJETS_HUBSPOT_PAR_PROVENANCE[provenance], set()).update(demandes)
+    noms_par_objet = _noms_par_objet(requises)
     objets = sorted(noms_par_objet)
 
     def noms(objet: str) -> tuple[str, ...]:
@@ -322,10 +363,12 @@ async def proprietes_portail(
     ]
     if hubspot_contact_id is not None and PROVENANCE_INTERVENANT in requises:
         contact_ids.append(hubspot_contact_id)
+    lus = dict(contacts_lus or {})
+    a_lire = [identifiant for identifiant in dict.fromkeys(contact_ids) if identifiant not in lus]
 
     async def definitions(objet: str) -> dict[str, dict[str, Any]]:
         try:
-            return await client.definitions_proprietes(objet)
+            return await client.definitions_proprietes(objet, depuis_cache=True)
         except IntegrationError as erreur:
             if erreur.status != 403:
                 raise
@@ -344,15 +387,13 @@ async def proprietes_portail(
             [entreprise_id] if entreprise_id else [],
             noms(OBJET_HUBSPOT_ENTREPRISE),
         ),
-        client.proprietes_portail(
-            OBJET_HUBSPOT_CONTACT, list(dict.fromkeys(contact_ids)), noms(OBJET_HUBSPOT_CONTACT)
-        ),
+        client.proprietes_portail(OBJET_HUBSPOT_CONTACT, a_lire, noms(OBJET_HUBSPOT_CONTACT)),
         *(definitions(objet) for objet in objets),
     )
     return ProprietesPortail(
         transaction=lu_transaction.get(deal_id or "", {}),
         entreprise=lu_entreprise.get(entreprise_id or "", {}),
-        contacts=lu_contacts,
+        contacts={**lu_contacts, **lus},
         options={
             objet: _options(definitions_objet, noms_par_objet[objet])
             for objet, definitions_objet in zip(objets, lues, strict=True)
@@ -360,44 +401,240 @@ async def proprietes_portail(
     )
 
 
+# --- Contacts ETIC (GEN-19, MET-18) ------------------------------------------------------
+
+
+def _texte(brut: Any) -> str | None:
+    """Valeur de l'annuaire en texte, ou `None` si elle est absente ou vide."""
+    if not isinstance(brut, (str, int)) or isinstance(brut, bool):
+        return None
+    return str(brut).strip() or None
+
+
+def _membre_etic(brut: dict[str, Any]) -> resolution_balises.MembreEtic:
+    """Membre de l'annuaire (`CHAMPS_CONTACT_ETIC`) → contact ETIC. Un poste hors contrat
+    (`position` qui n'est pas un objet) vaut non renseigné : la génération le refuse comme
+    manquant, ce qui dit où regarder.
+
+    Pas `_officier` : un officier hors contrat rend l'annuaire indisponible (son poste exige
+    les quatre champs de `PosteAnnuaire`), un contact ETIC n'a besoin que du libellé du poste,
+    et chaque valeur vide y vaut absente (`_texte`). Les champs imprimés, eux, sont communs
+    (`resolution_balises._CHAMPS_MEMBRE`)."""
+    poste = brut.get("position")
+    return resolution_balises.MembreEtic(
+        prenom=_texte(brut.get("first_name")),
+        nom=_texte(brut.get("last_name")),
+        nom_affiche=_texte(brut.get("display_name")),
+        genre=_texte(brut.get("gender")),
+        poste=_texte(poste.get("name")) if isinstance(poste, dict) else None,
+        email=_texte(brut.get("email")),
+        telephone=_texte(brut.get("phone")),
+    )
+
+
+async def _lire_membre_etic(
+    owner_id: str, *, hubspot: HubSpotClient, annuaire: AnnuaireClient
+) -> resolution_balises.MembreEtic | str:
+    """Propriétaire HubSpot → utilisateur → membre ETIC Members, ou le motif du manque.
+
+    Un refus d'accès (`403`) de HubSpot ou de l'annuaire est un motif, pas une panne : il se
+    corrige dans un réglage, et le dire vaut mieux que « réessayez ». Toute autre erreur de
+    HubSpot est levée (`502`, comme pour le reste du contexte) ; celle de l'annuaire est un motif
+    d'indisponibilité, comme pour les officiers (NFR-06).
+    """
+    try:
+        proprietaire = await hubspot.proprietaire(owner_id)
+    except IntegrationError as erreur:
+        if erreur.status != 403:
+            raise
+        return resolution_balises.MOTIF_HUBSPOT_REFUSE
+    if proprietaire is None:
+        return resolution_balises.MOTIF_PROPRIETAIRE_INCONNU
+    if proprietaire.user_id is None:
+        return resolution_balises.MOTIF_UTILISATEUR_INACTIF
+    try:
+        brut = await annuaire.chercher_par_hubspot_id(
+            proprietaire.user_id, champs=CHAMPS_CONTACT_ETIC
+        )
+    except IntegrationError as erreur:
+        # Ni identifiant ni valeur au journal : seulement le service et le code (NFR-05).
+        logger.warning(
+            "contact ETIC non lu : annuaire ETIC Members en échec",
+            extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
+        )
+        if erreur.status == 403:
+            return resolution_balises.MOTIF_ANNUAIRE_REFUSE
+        return resolution_balises.MOTIF_ANNUAIRE_INDISPONIBLE
+    if brut is None:
+        return resolution_balises.MOTIF_SANS_MEMBRE
+    return _membre_etic(brut)
+
+
+async def lire_contacts_etic(
+    contexte: ContexteEtude,
+    roles: set[str],
+    *,
+    hubspot: HubSpotClient | None = None,
+    annuaire: AnnuaireClient | None = None,
+) -> resolution_balises.ContactsEtic:
+    """Les contacts ETIC que les balises d'un type emploient (GEN-19) : `roles` vient de
+    `resolution_balises.contacts_etic_requis`. Sans rôle, rien n'est lu.
+
+    Chaque contact est désigné sur la transaction par une propriété (`PROPRIETES_CONTACTS_ETIC`)
+    lue **avec elle** — aucun appel de plus —, qui contient un identifiant de propriétaire.
+    Par propriétaire distinct, en parallèle : `GET /crm/v3/owners/{id}` (son utilisateur), puis
+    le membre de l'annuaire dont `hubspot_id` est cet utilisateur, avec son e-mail et son
+    téléphone. Deux contacts tenus par la même personne ne la lisent qu'une fois.
+
+    `COORDONNEES_PRESIDENT` parmi les rôles : le président en poste est relu dans l'annuaire avec
+    son e-mail et son téléphone (`GET /directory/officers`, mêmes champs et même scope contact),
+    en même temps que les contacts ETIC.
+
+    ⚠️ Comme le contexte intervenant, rien de ce qui sort d'ici n'est persisté ni journalisé
+    (MET-18, NFR-05) : la fonction ne prend pas de `Session`, et ne journalise ni identifiant ni
+    valeur. HubSpot indisponible : `IntegrationError` (`502`).
+    """
+    client_annuaire = annuaire or AnnuaireClient()
+    president = resolution_balises.COORDONNEES_PRESIDENT in roles
+    roles = roles - {resolution_balises.COORDONNEES_PRESIDENT}
+    contacts, coordonnees = await ensemble(
+        _lire_contacts_designes(contexte, roles, hubspot=hubspot, annuaire=client_annuaire),
+        _lire_coordonnees_president(client_annuaire) if president else _rien(),
+    )
+    if coordonnees is None:
+        return contacts
+    membres, manques = dict(contacts.membres), dict(contacts.manques)
+    if isinstance(coordonnees, str):
+        manques[resolution_balises.COORDONNEES_PRESIDENT] = coordonnees
+    else:
+        membres[resolution_balises.COORDONNEES_PRESIDENT] = coordonnees
+    return resolution_balises.ContactsEtic(membres=membres, manques=manques)
+
+
+async def _rien() -> None:
+    return None
+
+
+def lire_contexte_generation(
+    db: Session, etude: Etude, *, lus: parametres.Lus = None
+) -> resolution_balises.ContexteGeneration:
+    """Ce que la génération lit en base pour les balises (`ContexteGeneration`) : les durées de
+    recette et le délai de validité d'une proposition (ADM-04), le dernier avenant et le dernier
+    bon de commande rectificatif signés au document d'origine de l'étude (§15.14, §15.27). Lu
+    avec les contrôles, avant la copie ; la préparation y ajoute ce qui tient au document
+    généré, sa référence et le numéro de son intervenant (§15.29).
+
+    `lus` : les réglages que la préparation a déjà lus ensemble (`parametres.CLES_GENERATION`) ;
+    omis, les trois sont lus ici, en une lecture."""
+    if lus is None:
+        lus = parametres.valeurs(db, parametres.CLES_GENERATION)
+    dernier_avenant, dernier_rectificatif = avenants.modifications_signees(db, etude)
+    return resolution_balises.ContexteGeneration(
+        duree_recette_intermediaire_semaines=parametres.duree_recette_intermediaire_semaines(
+            db, lus=lus
+        ),
+        duree_recette_finale_semaines=parametres.duree_recette_finale_semaines(db, lus=lus),
+        delai_validite_proposition_jours=parametres.delai_validite_proposition_jours(db, lus=lus),
+        dernier_avenant=dernier_avenant,
+        dernier_rectificatif=dernier_rectificatif,
+    )
+
+
+async def _lire_coordonnees_president(
+    annuaire: AnnuaireClient,
+) -> resolution_balises.MembreEtic | str:
+    """Le président en poste, avec ses coordonnées (`CHAMPS_CONTACT_ETIC`), ou le motif du manque
+    — siège vacant, scope contact refusé (`403`), annuaire en échec. Ni identifiant ni valeur au
+    journal (NFR-05)."""
+    try:
+        officiers = await annuaire.officiers(champs=CHAMPS_CONTACT_ETIC)
+    except IntegrationError as erreur:
+        logger.warning(
+            "coordonnées du président non lues : annuaire ETIC Members en échec",
+            extra={"service": erreur.service, "code": erreur.code, "status": erreur.status},
+        )
+        if erreur.status == 403:
+            return resolution_balises.MOTIF_ANNUAIRE_REFUSE
+        return resolution_balises.MOTIF_ANNUAIRE_INDISPONIBLE
+    if not isinstance(officiers.president, dict):
+        return resolution_balises.MOTIF_POSTE_VACANT
+    return _membre_etic(officiers.president)
+
+
+async def _lire_contacts_designes(
+    contexte: ContexteEtude,
+    roles: set[str],
+    *,
+    hubspot: HubSpotClient | None,
+    annuaire: AnnuaireClient,
+) -> resolution_balises.ContactsEtic:
+    """Les contacts ETIC désignés sur la transaction (`PROPRIETES_CONTACTS_ETIC`)."""
+    if not roles or contexte.transaction is None:
+        return resolution_balises.ContactsEtic()
+    proprietes = contexte.transaction.proprietes
+    manques: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    for role in sorted(roles):
+        owner_id = _texte(proprietes.get(resolution_balises.PROPRIETES_CONTACTS_ETIC[role]))
+        if owner_id is None:
+            manques[role] = resolution_balises.MOTIF_PROPRIETE_VIDE
+        else:
+            owners[role] = owner_id
+
+    client_hubspot = hubspot or HubSpotClient()
+    client_annuaire = annuaire or AnnuaireClient()
+    distincts = sorted(set(owners.values()))
+    lus = await ensemble(
+        *(
+            _lire_membre_etic(owner_id, hubspot=client_hubspot, annuaire=client_annuaire)
+            for owner_id in distincts
+        )
+    )
+    par_owner = dict(zip(distincts, lus, strict=True))
+    membres: dict[str, resolution_balises.MembreEtic] = {}
+    for role, owner_id in owners.items():
+        lu = par_owner[owner_id]
+        if isinstance(lu, str):
+            manques[role] = lu
+        else:
+            membres[role] = lu
+    return resolution_balises.ContactsEtic(membres=membres, manques=manques)
+
+
 # --- Contexte intervenant (GEN-07, MET-18) ---------------------------------------------
 
 
-def _phases_de(payload: Any, hubspot_contact_id: str) -> list[PhaseIntervenant]:
-    """Phases sur lesquelles l'intervenant porte des JEH, dans l'ordre du JSON d'étude."""
-    phases: list[PhaseIntervenant] = []
-    for phase in payload.phases:
-        nb_jeh = sum(
-            participation.nb_jeh
-            for participation in phase.intervenants
-            if participation.hubspot_contact_id == hubspot_contact_id
-        )
-        if nb_jeh:
-            phases.append(
-                PhaseIntervenant(
-                    numero=phase.numero,
-                    titre=phase.titre,
-                    nb_jeh=nb_jeh,
-                    date_debut=phase.date_debut,
-                    date_fin=phase.date_fin,
-                )
-            )
-    return phases
+@dataclass(frozen=True, slots=True)
+class IntervenantLu:
+    """L'intervenant d'un document (GEN-07), et les propriétés du portail que les balises
+    désignent sur son contact (§15.15), lues dans la même lecture groupée — sous leur nom du
+    portail, vides si aucune n'est demandée (`noms_portail_intervenant`)."""
+
+    contexte: ContexteIntervenant
+    portail: dict[str, Any]
 
 
 async def agreger_intervenant(
-    contexte: ContexteEtude,
+    modele: EtudeJsonV4 | None,
     *,
     hubspot_contact_id: str,
     hubspot: HubSpotClient | None = None,
-) -> ContexteIntervenant:
-    """Complète le contexte d'une étude des données de **l'intervenant** d'un document (GEN-07).
+    noms_portail: tuple[str, ...] = (),
+) -> IntervenantLu:
+    """Les données de **l'intervenant** d'un document (GEN-07), depuis le JSON d'étude `modele`.
 
     Trois provenances, et c'est ce qui permet ensuite de dire où corriger une donnée
     manquante : l'identité vient des propriétés du **contact HubSpot**
-    (`PROPRIETES_CONTACT_GENERATION`), les **phases** et les **JEH** du JSON d'étude écrit par
+    (`PROPRIETES_CONTACT_GENERATION`), le total de ses **JEH** du JSON d'étude écrit par
     l'analyse du phasage, le **taux de rétribution** de la fenêtre « Rétribution » de la carte
-    (GEN-08).
+    (GEN-08). Ses **phases**, la résolution des balises les calcule depuis le JSON d'étude
+    (`resolution_balises`, liste `intervenant.phases`).
+
+    Ne dépend que du JSON d'étude et du contact : la génération le lance en même temps que le
+    contexte d'étude. `noms_portail` : propriétés du portail que les balises désignent sur ce
+    contact (§15.15), lues **dans le même appel** que son identité — le même contact, une seule
+    lecture groupée (`HubSpotClient.contacts_et_portail`) ; rien n'est demandé de plus que ce
+    que les deux lectures séparées demandaient.
 
     ⚠️ **Rien de ce qui sort d'ici n'est persisté** (MET-18, NFR-05). La fonction ne prend pas
     de `Session` : elle ne peut pas écrire. Elle ne journalise rien — un `logger.info` qui
@@ -406,56 +643,36 @@ async def agreger_intervenant(
     trace. Aucune route d'API ne renvoie ce modèle : il n'est lisible que depuis la génération.
 
     Le contact doit être un **intervenant de l'étude** (MET-16) : un contact absent du bloc
-    Personnes est refusé en `422`, pas complété à blanc — générer un récapitulatif de mission
-    pour quelqu'un qui n'intervient pas sur l'étude n'a pas de sens.
+    Personnes, ou une étude sans JSON, est refusé avant toute lecture, par le contrôle que
+    partage l'import (`documents.intervenant_de_l_etude`, `422 intervenant_hors_etude`) — pas
+    complété à blanc : générer un récapitulatif de mission pour quelqu'un qui n'intervient pas
+    sur l'étude n'a pas de sens.
 
     HubSpot indisponible : `IntegrationError`, donc `502` (NFR-06). Contrairement à
     `agreger`, aucune dégradation partielle ici — un document intervenant sans identité ne
     doit pas être produit, et la resynchronisation préalable (MET-10) a de toute façon déjà
     exigé que HubSpot réponde.
     """
-    json_etude = contexte.json_etude
-    if json_etude is None:
-        raise champ_refuse(
-            "hubspot_contact_id",
-            "Cette étude n'a pas encore de fiche de suivi : aucun intervenant n'y figure.",
-            type_="json_etude_absent",
-            hubspot_contact_id=hubspot_contact_id,
-        )
-
-    payload = json_etude.payload
-    intervenant = next(
-        (
-            personne
-            for personne in payload.personnes.intervenants
-            if personne.hubspot_contact_id == hubspot_contact_id
-        ),
-        None,
-    )
-    if intervenant is None:
-        raise champ_refuse(
-            "hubspot_contact_id",
-            "Ce contact n'est pas intervenant de cette étude.",
-            type_="contact_non_intervenant",
-            hubspot_contact_id=hubspot_contact_id,
-        )
+    intervenant = documents.intervenant_de_l_etude(modele, hubspot_contact_id)
+    assert modele is not None  # `intervenant_de_l_etude` refuse une étude sans JSON
 
     client = hubspot or HubSpotClient()
-    proprietes = (
-        await client.contacts([hubspot_contact_id], proprietes=PROPRIETES_CONTACT_GENERATION)
-    ).get(hubspot_contact_id, {})
+    identites, portail = await client.contacts_et_portail(
+        [hubspot_contact_id], proprietes=PROPRIETES_CONTACT_GENERATION, noms_portail=noms_portail
+    )
+    proprietes = identites.get(hubspot_contact_id, {})
 
     total_jeh = next(
         (
             ligne.nb_jeh
-            for ligne in payload.totaux.jeh_par_intervenant
+            for ligne in modele.totaux.jeh_par_intervenant
             if ligne.hubspot_contact_id == hubspot_contact_id
         ),
         0,
     )
-    return ContexteIntervenant(
+    contexte = ContexteIntervenant(
         hubspot_contact_id=hubspot_contact_id,
-        civilite=coherence_json.texte_hubspot(proprietes, "civilite"),
+        civilite=coherence_json.texte_hubspot(proprietes, PROPRIETE_CIVILITE_CONTACT),
         prenom=coherence_json.texte_hubspot(proprietes, "firstname"),
         nom=coherence_json.texte_hubspot(proprietes, "lastname"),
         email=coherence_json.texte_hubspot(proprietes, "email"),
@@ -464,7 +681,7 @@ async def agreger_intervenant(
         date_naissance=coherence_json.texte_hubspot(proprietes, "date_of_birth"),
         nationalite=coherence_json.texte_hubspot(proprietes, "nationalite"),
         numero_securite_sociale=coherence_json.texte_hubspot(proprietes, "n__de_securite_social"),
-        phases=_phases_de(payload, hubspot_contact_id),
         nb_jeh=total_jeh,
         taux_retribution=intervenant.taux_retribution,
     )
+    return IntervenantLu(contexte=contexte, portail=portail.get(hubspot_contact_id, {}))

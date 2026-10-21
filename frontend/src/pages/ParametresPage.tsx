@@ -19,20 +19,29 @@ import {
 import { erreursChamps } from "../lib/erreurs";
 import {
   CLES_REGLAGES,
+  CLE_DELAI_VALIDITE_PROPOSITION,
+  CLE_DUREE_RECETTE_FINALE,
+  CLE_DUREE_RECETTE_INTERMEDIAIRE,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
+  CLE_POURCENTAGE_ACOMPTE,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_POURCENTAGE_FRAIS_GESTION,
+  DELAI_VALIDITE_MAX_JOURS,
+  DUREE_RECETTE_MAX_SEMAINES,
   LONGUEUR_MAX_CLE_API,
   LONGUEUR_MAX_CLE_PARAMETRE,
-  analyserPourcentage,
+  analyserNombre,
   apercuSecret,
   cleApiValide,
   cleParametreValide,
+  delaiValiditeValide,
+  dureeRecetteValide,
   formeCanonique,
   modeleIaValide,
   pourcentageArrondi,
   pourcentageDepuisValeur,
+  pourcentageAcompteValide,
   pourcentageValide,
   secretARessaisir,
 } from "../lib/parametres";
@@ -96,17 +105,56 @@ export function ParametresPage() {
               description="Part du prix total signé de l'étude, frais compris. S'applique quand ni la carte ni la transaction HubSpot ne fixent le montant."
             />
             <CardBody className="grid gap-4 sm:grid-cols-2">
-              <ReglagePourcentage
+              <ReglageNombre
                 cle={CLE_POURCENTAGE_FRAIS_GESTION}
                 libelle="Frais de gestion"
                 usuel={15}
                 parametre={parCle.get(CLE_POURCENTAGE_FRAIS_GESTION)}
+                config={REGLAGE_POURCENTAGE}
               />
-              <ReglagePourcentage
+              <ReglageNombre
                 cle={CLE_POURCENTAGE_ECO_PARTICIPATION}
                 libelle="Éco-participation"
                 usuel={3}
                 parametre={parCle.get(CLE_POURCENTAGE_ECO_PARTICIPATION)}
+                config={REGLAGE_POURCENTAGE}
+              />
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              titre="Génération des documents"
+              description="Acompte proposé pour une proposition commerciale, une convention d'étude ou un bon de commande, en part du montant total hors taxe, durée de la recette d'un livrable intermédiaire et du livrable final, et durée de validité d'une proposition commerciale."
+            />
+            <CardBody className="grid gap-4 sm:grid-cols-2">
+              <ReglageNombre
+                cle={CLE_POURCENTAGE_ACOMPTE}
+                libelle="Acompte"
+                usuel={30}
+                parametre={parCle.get(CLE_POURCENTAGE_ACOMPTE)}
+                config={REGLAGE_ACOMPTE}
+              />
+              <ReglageNombre
+                cle={CLE_DUREE_RECETTE_INTERMEDIAIRE}
+                libelle="Recette d'un livrable intermédiaire"
+                usuel={1}
+                parametre={parCle.get(CLE_DUREE_RECETTE_INTERMEDIAIRE)}
+                config={REGLAGE_DUREE_RECETTE}
+              />
+              <ReglageNombre
+                cle={CLE_DUREE_RECETTE_FINALE}
+                libelle="Recette du livrable final"
+                usuel={2}
+                parametre={parCle.get(CLE_DUREE_RECETTE_FINALE)}
+                config={REGLAGE_DUREE_RECETTE}
+              />
+              <ReglageNombre
+                cle={CLE_DELAI_VALIDITE_PROPOSITION}
+                libelle="Validité d'une proposition"
+                usuel={30}
+                parametre={parCle.get(CLE_DELAI_VALIDITE_PROPOSITION)}
+                config={REGLAGE_DELAI_VALIDITE}
               />
             </CardBody>
           </Card>
@@ -179,76 +227,89 @@ export function ParametresPage() {
  * d'une clé n'existe pas au contrat, et le serveur se replierait alors en
  * silence sur 15 % et 3 %.
  */
-function ReglagePourcentage({
+interface ConfigNombre {
+  unite: string;
+  inputMode: "decimal" | "numeric";
+  /** Marge droite du champ, pour que la saisie ne passe pas sous l'unité. */
+  classeSaisie: string;
+  analyser: (texte: string) => number | null;
+  valide: (nombre: number) => boolean;
+  /** Valeur envoyée au serveur. */
+  arrondir: (nombre: number) => number;
+  /** Texte initial du champ pour la valeur enregistrée. */
+  depuis: (valeur: unknown) => string;
+  /** Une valeur enregistrée que le serveur ignore : le champ doit le dire. */
+  inexploitable: (valeur: unknown) => boolean;
+  indiceInexploitable: string;
+  messageNonNombre: string;
+  messageHorsBornes: string;
+  libelleEnregistrer: (libelle: string) => string;
+}
+
+function ReglageNombre({
   cle,
   libelle,
   usuel,
   parametre,
+  config,
 }: {
   cle: string;
   libelle: string;
   /** Repli du serveur quand la clé n'est pas réglée (`POURCENTAGE_*_DEFAUT`). */
   usuel: number;
   parametre: Parametre | undefined;
+  config: ConfigNombre;
 }) {
   const enregistrement = useEnregistrerParametre();
-  const [texte, setTexte] = useState(() => pourcentageDepuisValeur(parametre?.valeur));
+  const [texte, setTexte] = useState(() => config.depuis(parametre?.valeur));
 
   const saisie = texte.trim();
-  const pourcentage = analyserPourcentage(texte);
-  const admis = pourcentage !== null && pourcentageValide(pourcentage);
+  const nombre = config.analyser(texte);
+  const admis = nombre !== null && config.valide(nombre);
 
   let erreurLocale: string | null = null;
-  if (saisie !== "" && pourcentage === null) {
-    erreurLocale = "Ce pourcentage s'écrit en chiffres : 15 pour 15 %.";
-  } else if (pourcentage !== null && !admis) {
-    // Même refus que le serveur : négatif, il allégerait le devis ; 100 % n'a pas de sens.
-    erreurLocale = "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.";
+  if (saisie !== "" && nombre === null) {
+    erreurLocale = config.messageNonNombre;
+  } else if (nombre !== null && !admis) {
+    erreurLocale = config.messageHorsBornes;
   }
 
-  const valeur = admis ? pourcentageArrondi(pourcentage) : null;
+  const valeur = admis ? config.arrondir(nombre) : null;
   const modifie = valeur !== null && formeCanonique(valeur) !== formeCanonique(parametre?.valeur);
 
-  // Une valeur enregistrée qui n'est pas un nombre laisserait le champ vide : le
-  // dire, plutôt que de faire croire à un réglage absent. Le serveur refuse cette
+  // Une valeur enregistrée inexploitable laisserait le champ vide : le dire,
+  // plutôt que de faire croire à un réglage absent. Le serveur refuse cette
   // écriture ; il n'en subsiste qu'une posée hors de l'API, qu'il ignore.
-  const valeurInexploitable = parametre !== undefined && typeof parametre.valeur !== "number";
+  const valeurInexploitable = parametre !== undefined && config.inexploitable(parametre.valeur);
 
   return (
     <div>
-      <Field
-        libelle={libelle}
-        indice={
-          valeurInexploitable
-            ? "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici."
-            : undefined
-        }
-      >
+      <Field libelle={libelle} indice={valeurInexploitable ? config.indiceInexploitable : undefined}>
         {(id) => (
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <Input
                 id={id}
                 value={texte}
-                inputMode="decimal"
+                inputMode={config.inputMode}
                 autoComplete="off"
                 placeholder={String(usuel)}
                 aria-invalid={erreurLocale !== null || undefined}
                 aria-describedby={`${id}-unite`}
-                className="pr-8"
+                className={config.classeSaisie}
                 onChange={(e) => setTexte(e.target.value)}
               />
               <span
                 id={`${id}-unite`}
                 className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted"
               >
-                %
+                {config.unite}
               </span>
             </div>
             <Button
               taille="sm"
               variante="primaire"
-              aria-label={`Enregistrer le pourcentage « ${libelle} »`}
+              aria-label={config.libelleEnregistrer(libelle)}
               disabled={!modifie}
               occupe={enregistrement.isPending}
               onClick={() => enregistrement.mutate({ cle, valeur })}
@@ -262,6 +323,73 @@ function ReglagePourcentage({
     </div>
   );
 }
+
+const REGLAGE_POURCENTAGE: ConfigNombre = {
+  unite: "%",
+  inputMode: "decimal",
+  classeSaisie: "pr-8",
+  analyser: (texte) => analyserNombre(texte, true),
+  valide: pourcentageValide,
+  arrondir: pourcentageArrondi,
+  depuis: pourcentageDepuisValeur,
+  inexploitable: (valeur) => typeof valeur !== "number",
+  indiceInexploitable:
+    "La valeur enregistrée n'est pas un pourcentage : elle est ignorée tant qu'elle n'est pas corrigée ici.",
+  messageNonNombre: "Ce pourcentage s'écrit en chiffres : 15 pour 15 %.",
+  // Même refus que le serveur : négatif, il allégerait le devis ; 100 % n'a pas de sens.
+  messageHorsBornes: "Ce pourcentage se règle de 0 à moins de 100 : 15 pour 15 %.",
+  libelleEnregistrer: (libelle) => `Enregistrer le pourcentage « ${libelle} »`,
+};
+
+/** L'acompte par défaut : de 1 % à 99 %, au centième. */
+const REGLAGE_ACOMPTE: ConfigNombre = {
+  ...REGLAGE_POURCENTAGE,
+  valide: pourcentageAcompteValide,
+  inexploitable: (valeur) => !(typeof valeur === "number" && pourcentageAcompteValide(valeur)),
+  messageHorsBornes: "De 1 % à 99 %, au centième.",
+};
+
+/**
+ * Durée de la recette d'un livrable, en semaines entières : l'échéancier la
+ * dessine après chaque phase qui livre. Même conduite que les pourcentages :
+ * un champ vidé n'efface rien, le serveur se replie sur 2 semaines.
+ */
+const REGLAGE_DUREE_RECETTE: ConfigNombre = {
+  unite: "semaines",
+  inputMode: "numeric",
+  classeSaisie: "pr-20",
+  analyser: (texte) => analyserNombre(texte),
+  valide: dureeRecetteValide,
+  arrondir: (nombre) => nombre,
+  depuis: (valeur) => (typeof valeur === "number" ? String(valeur) : ""),
+  inexploitable: (valeur) => !(typeof valeur === "number" && dureeRecetteValide(valeur)),
+  indiceInexploitable:
+    "La valeur enregistrée n'est pas une durée admise : elle est ignorée tant qu'elle n'est pas corrigée ici.",
+  messageNonNombre: `La durée de recette est un nombre entier de semaines, de 1 à ${DUREE_RECETTE_MAX_SEMAINES}.`,
+  messageHorsBornes: `La durée de recette est un nombre entier de semaines, de 1 à ${DUREE_RECETTE_MAX_SEMAINES}.`,
+  libelleEnregistrer: (libelle) => `Enregistrer la durée « ${libelle} »`,
+};
+
+/**
+ * Délai de validité d'une proposition commerciale, en jours entiers depuis sa
+ * génération. Même conduite que la durée de recette : un champ vidé n'efface
+ * rien, le serveur se replie sur 30 jours.
+ */
+const REGLAGE_DELAI_VALIDITE: ConfigNombre = {
+  unite: "jours",
+  inputMode: "numeric",
+  classeSaisie: "pr-14",
+  analyser: (texte) => analyserNombre(texte),
+  valide: delaiValiditeValide,
+  arrondir: (nombre) => nombre,
+  depuis: (valeur) => (typeof valeur === "number" ? String(valeur) : ""),
+  inexploitable: (valeur) => !(typeof valeur === "number" && delaiValiditeValide(valeur)),
+  indiceInexploitable:
+    "La valeur enregistrée n'est pas un délai admis : elle est ignorée tant qu'elle n'est pas corrigée ici.",
+  messageNonNombre: `Le délai de validité est un nombre entier de jours, de 1 à ${DELAI_VALIDITE_MAX_JOURS}.`,
+  messageHorsBornes: `Le délai de validité est un nombre entier de jours, de 1 à ${DELAI_VALIDITE_MAX_JOURS}.`,
+  libelleEnregistrer: () => "Enregistrer le délai de validité",
+};
 
 /**
  * Clé API du fournisseur d'IA — **écriture seule** (NFR-02).

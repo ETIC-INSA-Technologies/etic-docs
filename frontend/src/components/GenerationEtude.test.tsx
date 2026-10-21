@@ -14,38 +14,15 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { GenerationEtude } from "./GenerationEtude";
-import { MEMBRE_MANAGE, rendrePage, reponseErreur, reponseJson, simulerApi } from "../test/rendu";
-import type {
-  ApercuGeneration,
-  Document,
-  IntervenantEtude,
-  TypeDocument,
-} from "../types/api";
-
-function type(modifications: Partial<TypeDocument> & { id: number; code: string }): TypeDocument {
-  return {
-    libelle: "Convention d'étude",
-    famille: "contractuel",
-    famille_libelle: "Contractuel",
-    role_destinataire: "signataire",
-    role_destinataire_libelle: "Signataire des documents légaux",
-    template_drive_file_id: "template-1",
-    generable: true,
-    contrats_generables: modifications.generable === false ? [] : ["CE", "CC", "BC"],
-    archive: false,
-    accepte_avenants: false,
-    types_parents_ids: [],
-    types_avenant_ids: [],
-    balises_ids: [],
-    nature: null,
-    reference: false,
-    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
-    templates_contrat: {},
-    created_at: "2026-08-15T00:00:00Z",
-    updated_at: "2026-08-15T00:00:00Z",
-    ...modifications,
-  };
-}
+import {
+  MEMBRE_MANAGE,
+  rendrePage,
+  reponseErreur,
+  reponseJson,
+  simulerApi,
+  typeDocument as type,
+} from "../test/rendu";
+import type { ApercuGeneration, Document, TypeDocument } from "../types/api";
 
 const TYPE_CE = type({ id: 1, code: "CE" });
 const TYPE_AVENANT = type({ id: 2, code: "AV", libelle: "Avenant", types_parents_ids: [1] });
@@ -81,21 +58,49 @@ const TYPE_SANS_TEMPLATE = type({
   generable: false,
 });
 
-const INTERVENANTS: IntervenantEtude[] = [
-  { hubspot_contact_id: "101", taux_retribution: null },
-  { hubspot_contact_id: "102", taux_retribution: 0.55 },
-];
+/** Les intervenants de l'étude, tels que le serveur les propose dans sa demande. */
+const INTERVENANTS = ["101", "102"];
+
+/** L'aperçu d'un RM : la demande d'intervenant, répondue ou non. */
+function apercuRm(contact: string | null, modifications: Partial<ApercuGeneration> = {}) {
+  return apercu({
+    type_document_id: TYPE_RM.id,
+    type_code: TYPE_RM.code,
+    famille: "intervenant",
+    generation_possible: contact !== null,
+    demandes: [
+      { sorte: "intervenant", hubspot_contact_id: contact, modifiable: true, options: INTERVENANTS },
+    ],
+    ...modifications,
+  });
+}
+
+/** La cible que le serveur sert : le type, et les désignations répondues de ses demandes. */
+function cibleServie(modifications: Partial<ApercuGeneration>): ApercuGeneration["cible"] {
+  const demandes = modifications.demandes ?? [];
+  const intervenant = demandes.find((demande) => demande.sorte === "intervenant");
+  const livrable = demandes.find((demande) => demande.sorte === "livrable");
+  return {
+    type_document_id: modifications.type_document_id ?? TYPE_CE.id,
+    hubspot_contact_id: intervenant?.sorte === "intervenant" ? intervenant.hubspot_contact_id : null,
+    livrable_id: livrable?.sorte === "livrable" ? livrable.livrable_id : null,
+    document_parent_id: null,
+  };
+}
 
 function apercu(modifications: Partial<ApercuGeneration> = {}): ApercuGeneration {
   return {
     etude_id: 42,
+    cible: cibleServie(modifications),
+    incoherences_ouvertes: [],
     type_document_id: TYPE_CE.id,
     type_code: TYPE_CE.code,
+    type_code_affiche: TYPE_CE.code,
     type_libelle: TYPE_CE.libelle,
     famille: TYPE_CE.famille,
     famille_libelle: TYPE_CE.famille_libelle,
-    hubspot_contact_id: null,
     nom_fichier: "0421_CE.gdoc",
+    demandes: [],
     generation_possible: true,
     donnees_manquantes: [],
     regeneration: null,
@@ -135,11 +140,17 @@ function routes({
   types = [TYPE_CE, TYPE_AVENANT, TYPE_PC, TYPE_RM, TYPE_SANS_TEMPLATE],
   simulation = () => reponseJson(apercu()),
   generation = () => reponseJson(documentGenere(), 201),
+  correction = () => reponseJson({ apercu: apercu(), incoherences_creees: [] }),
+  acompte = () => reponseJson(apercu()),
+  typeClient = () => reponseJson(apercu()),
   pdf,
 }: {
   types?: TypeDocument[];
   simulation?: (url: string, init?: RequestInit) => Response;
   generation?: (url: string, init?: RequestInit) => Response;
+  correction?: (url: string, init?: RequestInit) => Response;
+  acompte?: (url: string, init?: RequestInit) => Response;
+  typeClient?: (url: string, init?: RequestInit) => Response;
   pdf?: (url: string, init?: RequestInit) => Response;
 } = {}): Route[] {
   return [
@@ -156,6 +167,9 @@ function routes({
         }),
     ],
     ["/generation/simulation", simulation],
+    ["/generation/correction", correction],
+    ["/generation/acompte", acompte],
+    ["/generation/type-client", typeClient],
     ["/api/v1/generation", generation],
     ["/pdf", pdf ?? (() => reponseJson(documentGenere()))],
   ];
@@ -163,7 +177,7 @@ function routes({
 
 function rendre(routesUtilisees: Route[] = routes()) {
   const simulation = simulerApi(MEMBRE_MANAGE, routesUtilisees);
-  rendrePage(<GenerationEtude etudeId="42" intervenants={INTERVENANTS} />, "/etudes/42");
+  rendrePage(<GenerationEtude etudeId="42" />, "/etudes/42");
   return simulation;
 }
 
@@ -192,16 +206,27 @@ describe("choix du document à générer", () => {
     expect(libelles.every((libelle) => !libelle.startsWith("AV"))).toBe(true);
   });
 
-  it("demande l'intervenant pour un document intervenant, et lui seul (MET-16)", async () => {
-    rendre();
-    const select = await screen.findByLabelText("Type de document");
+  it("demande l'intervenant parce que l'aperçu le demande, et lui seul (MET-16)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(
+            apercuRm(typeof envoye["hubspot_contact_id"] === "string" ? "101" : null),
+          );
+        },
+      }),
+    );
+    await verifier(String(TYPE_RM.id));
 
-    expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
-    fireEvent.change(select, { target: { value: String(TYPE_RM.id) } });
+    // Rien n'est demandé avant l'aperçu : c'est le serveur qui décide.
+    expect(corps[0]).toEqual({ etude_id: 42, type_document_id: TYPE_RM.id });
     const intervenant = (await screen.findByLabelText(
       "Intervenant de l'étude",
     )) as HTMLSelectElement;
-    // Les intervenants de CETTE étude, nommés depuis HubSpot — le nom arrive avec la
+    // Les intervenants que le serveur propose, nommés depuis HubSpot — le nom arrive avec la
     // réponse du CRM, jamais d'une liste stockée ici (MET-18).
     await waitFor(() =>
       expect([...intervenant.options].map((option) => option.text)).toEqual([
@@ -210,27 +235,88 @@ describe("choix du document à générer", () => {
         "Paul Durand",
       ]),
     );
+    expect(screen.getByText("Choix à faire ci-dessous")).toBeDefined();
+    const bouton = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
+    expect(bouton.disabled).toBe(true);
 
-    // Un autre type fait disparaître le champ, et la personne retenue part avec lui.
-    fireEvent.change(select, { target: { value: String(TYPE_CE.id) } });
-    expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
-  });
-
-  it("n'envoie l'intervenant que pour la famille qui l'attend (MET-16)", async () => {
-    const simulation = rendre();
-    fireEvent.change(await screen.findByLabelText("Type de document"), {
-      target: { value: String(TYPE_RM.id) },
+    // Répondre relance la vérification sur la cible complétée.
+    fireEvent.change(intervenant, { target: { value: "101" } });
+    await waitFor(() => expect(corps).toHaveLength(2));
+    // La cible servie par l'aperçu, complétée de la réponse.
+    expect(corps[1]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_RM.id,
+      hubspot_contact_id: "101",
+      livrable_id: null,
+      document_parent_id: null,
     });
-    fireEvent.change(await screen.findByLabelText("Intervenant de l'étude"), {
-      target: { value: "101" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Vérifier avant de générer" }));
-
     await waitFor(() =>
       expect(
-        simulation.appels.some((appel) => appel.url.includes("/generation/simulation")),
-      ).toBe(true),
+        (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
     );
+  });
+
+  it("ne demande rien quand l'aperçu ne demande rien (MET-16)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(apercu());
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
+    expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
+    expect(corps[0]).toEqual({ etude_id: 42, type_document_id: TYPE_CE.id });
+  });
+
+  it("propose le livrable que l'aperçu demande, et l'envoie (MET-20)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(
+            apercu({
+              generation_possible: envoye["livrable_id"] !== undefined,
+              demandes: [
+                {
+                  sorte: "livrable",
+                  livrable_id: (envoye["livrable_id"] as string | undefined) ?? null,
+                  options: [
+                    { id: "aaaa0001", numero: "L1", nom: "Maquettes" },
+                    { id: "aaaa0002", numero: "L2", nom: "Site" },
+                  ],
+                },
+              ],
+            }),
+          );
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    const livrable = (await screen.findByLabelText("Livrable")) as HTMLSelectElement;
+    expect([...livrable.options].map((option) => option.text)).toEqual([
+      "Choisir un livrable…",
+      "L1 · Maquettes",
+      "L2 · Site",
+    ]);
+    fireEvent.change(livrable, { target: { value: "aaaa0002" } });
+    await waitFor(() => expect(corps).toHaveLength(2));
+    expect(corps[1]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: "aaaa0002",
+      document_parent_id: null,
+    });
   });
 
   it("jette l'aperçu dès que le type change : on ne génère pas autre chose", async () => {
@@ -242,6 +328,249 @@ describe("choix du document à générer", () => {
       target: { value: String(TYPE_AVENANT.id) },
     });
     expect(screen.queryByRole("button", { name: "Générer le document" })).toBeNull();
+  });
+});
+
+describe("type de client (GEN-14)", () => {
+  function apercuTypeClient(typeClient: "particulier" | "entreprise", enregistre: boolean) {
+    return apercu({
+      generation_possible: typeClient === "particulier",
+      donnees_manquantes:
+        typeClient === "particulier"
+          ? []
+          : [
+              {
+                cle: "siret",
+                source: "hubspot.entreprise.siret",
+                libelle: "Entreprise — propriété HubSpot « siret »",
+                origine: "hubspot",
+                origine_libelle: "HubSpot",
+                message: "Aucune entreprise n'est associée à la transaction.",
+              },
+            ],
+      demandes: [{ sorte: "type_client", type_client: typeClient, enregistre }],
+    });
+  }
+
+  it("pré-remplit le choix du serveur et enregistre l'autre, aperçu recalculé", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuTypeClient("particulier", false)),
+        typeClient: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(apercuTypeClient(envoye["type_client"] as "entreprise", true));
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    const particulier = (await screen.findByRole("radio", {
+      name: "Particulier",
+    })) as HTMLInputElement;
+    expect(particulier.checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "Entreprise" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: null,
+      document_parent_id: null,
+      type_client: "entreprise",
+    });
+    // L'aperçu rendu par l'enregistrement remplace l'affiché : le SIRET manque désormais.
+    expect(await screen.findByText(/Aucune entreprise n'est associée/)).toBeDefined();
+    expect(
+      (screen.getByRole("radio", { name: "Entreprise" }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+});
+
+describe("acompte d'une PC, CE ou BC (GEN-18)", () => {
+  /** L'aperçu d'une CE : la fenêtre d'acompte, enregistrée ou seulement proposée. */
+  function apercuAcompte(actif: boolean, pourcentage: number, enregistre: boolean) {
+    const acompteHt = actif ? (13000 * pourcentage) / 100 : 0;
+    return apercu({
+      generation_possible: enregistre,
+      donnees_manquantes: enregistre
+        ? []
+        : [
+            {
+              cle: "acompte",
+              source: "acompte.montant_ht",
+              libelle: "Acompte — montant HT",
+              origine: "acompte",
+              origine_libelle: "Acompte",
+              message: "L'acompte n'est pas encore enregistré.",
+            },
+          ],
+      demandes: [
+        {
+          sorte: "acompte",
+          actif,
+          pourcentage,
+          enregistre,
+          montants: {
+            total_ht: 13000,
+            acompte_ht: acompteHt,
+            solde_ht: 13000 - acompteHt,
+            acompte_ttc: acompteHt * 1.2,
+            solde_ttc: (13000 - acompteHt) * 1.2,
+          },
+        },
+      ],
+    });
+  }
+
+  it("propose le défaut, enregistre le choix et affiche l'aperçu que rend le serveur", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuAcompte(true, 30, false)),
+        acompte: (_url, init) => {
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          return reponseJson(
+            apercuAcompte(envoye["actif"] as boolean, envoye["pourcentage"] as number, true),
+          );
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    const interrupteur = (await screen.findByRole("switch", { name: "Acompte" })) as HTMLInputElement;
+    expect(interrupteur.checked).toBe(true);
+    const champ = screen.getByLabelText("Pourcentage du montant total HT") as HTMLInputElement;
+    expect(champ.value).toBe("30");
+    expect(
+      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.change(champ, { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toEqual({
+      etude_id: 42,
+      type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: null,
+      document_parent_id: null,
+      actif: true,
+      pourcentage: 40,
+    });
+    // L'aperçu rendu par l'enregistrement remplace l'affiché, sans seconde vérification.
+    expect(await screen.findByText("Enregistré")).toBeDefined();
+    expect(screen.getByText(/Acompte : 5\s200,00\s€ HT/)).toBeDefined();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("désactivé, il n'envoie que le choix et le solde porte le total", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuAcompte(true, 30, true)),
+        acompte: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(apercuAcompte(false, 30, true));
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Acompte" }));
+    expect(screen.queryByLabelText("Pourcentage du montant total HT")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ actif: false, pourcentage: 30 });
+    expect(await screen.findByText(/Solde : 13\s000,00\s€ HT/)).toBeDefined();
+    expect(screen.queryByText(/Acompte :/)).toBeNull();
+  });
+
+  it.each([
+    ["1", 1],
+    ["30,25", 30.25],
+    ["99", 99],
+  ])("enregistre un acompte à %s", async (_libelle, pourcentage) => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuAcompte(true, 30, true)),
+        acompte: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(apercuAcompte(true, pourcentage, true));
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+      target: { value: String(pourcentage) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ actif: true, pourcentage });
+  });
+
+  it.each([["vidé"], ["à 12,345"], ["à 0"]])(
+    "décoché après un champ %s, renvoie le pourcentage enregistré",
+    async (cas) => {
+      const corps: Record<string, unknown>[] = [];
+      rendre(
+        routes({
+          simulation: () => reponseJson(apercuAcompte(true, 30, true)),
+          acompte: (_url, init) => {
+            corps.push(corpsEnvoye(init));
+            return reponseJson(apercuAcompte(false, 30, true));
+          },
+        }),
+      );
+      await verifier(String(TYPE_CE.id));
+
+      const champ = (await screen.findByLabelText(
+        "Pourcentage du montant total HT",
+      )) as HTMLInputElement;
+      const saisies: Record<string, string> = { vidé: "", "à 12,345": "12.345", "à 0": "0" };
+      fireEvent.change(champ, { target: { value: saisies[cas] } });
+      fireEvent.click(screen.getByRole("switch", { name: "Acompte" }));
+      fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+      await waitFor(() => expect(corps).toHaveLength(1));
+      expect(corps[0]).toMatchObject({ actif: false, pourcentage: 30 });
+    },
+  );
+
+  it("décoché avec une valeur valide saisie, l'envoie", async () => {
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuAcompte(true, 30, true)),
+        acompte: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson(apercuAcompte(false, 25, true));
+        },
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+      target: { value: "25" },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "Acompte" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ actif: false, pourcentage: 25 });
   });
 });
 
@@ -345,6 +674,79 @@ describe("données manquantes (GEN-04)", () => {
     const bouton = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
     expect(bouton.disabled).toBe(false);
   });
+
+  it("revérifie sur un refus de confirmation : la demande vient du serveur (GEN-06)", async () => {
+    // Le document est passé à « signé » depuis la vérification : la génération le refuse, et
+    // c'est l'aperçu rafraîchi qui porte la demande de confirmation — l'écran n'en fabrique pas.
+    const simulations: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          simulations.push(corpsEnvoye(init));
+          return reponseJson(
+            simulations.length === 1
+              ? apercu()
+              : apercu({
+                  regeneration: {
+                    document: {
+                      id: 7,
+                      nom_fichier: "0421_CE.gdoc",
+                      statut: "signe",
+                      statut_libelle: "Signé",
+                      lien_drive: "https://drive.google.com/open?id=drive-7",
+                    },
+                    issue: "confirmation",
+                    message: "Ce document est signé : il sera conservé.",
+                  },
+                  demandes: [{ sorte: "confirmation", document_id: 7, avenant: null }],
+                }),
+          );
+        },
+        generation: () =>
+          reponseErreur("validation_error", 422, {
+            errors: [
+              {
+                loc: ["body", "confirmation"],
+                type: "confirmation_requise",
+                msg: "Ce document a été signé depuis la vérification.",
+              },
+            ],
+          }),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    await waitFor(() => expect(simulations).toHaveLength(2));
+    expect(simulations[1]).toEqual({ etude_id: 42, ...apercu().cible });
+    expect(await screen.findByRole("checkbox", { name: /Régénérer quand même/ })).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it.each([
+    "brouillon_modifie",
+    "brouillon_concurrent",
+    "avenant_concurrent",
+    "numero_intervenant_concurrent",
+  ])("revérifie sur le conflit %s : l'étude a bougé depuis l'aperçu", async (raison) => {
+    const simulations: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: (_url, init) => {
+          simulations.push(corpsEnvoye(init));
+          return reponseJson(apercu());
+        },
+        generation: () => reponseErreur("conflict", 409, { raison }),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    await waitFor(() => expect(simulations).toHaveLength(2));
+    expect(simulations[1]).toEqual({ etude_id: 42, ...apercu().cible });
+  });
 });
 
 describe("régénération (GEN-06)", () => {
@@ -363,8 +765,6 @@ describe("régénération (GEN-06)", () => {
                   lien_drive: "https://drive.google.com/open?id=drive-7",
                 },
                 issue: "remplacement",
-                confirmation_requise: false,
-                avenant: null,
                 message:
                   "Le brouillon existant sera remplacé et son fichier mis à la corbeille du Drive.",
               },
@@ -406,11 +806,16 @@ describe("régénération (GEN-06)", () => {
                   lien_drive: "https://drive.google.com/open?id=drive-7",
                 },
                 issue: "confirmation",
-                confirmation_requise: true,
-                avenant: { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
                 message:
                   "Ce document est signé : il sera conservé. Passez plutôt par un avenant.",
               },
+              demandes: [
+                {
+                  sorte: "confirmation",
+                  document_id: 7,
+                  avenant: { id: TYPE_AVENANT.id, code: "AV", code_affiche: "AV", libelle: "Avenant" },
+                },
+              ],
             }),
           ),
         generation: (_url, init) => {
@@ -431,12 +836,19 @@ describe("régénération (GEN-06)", () => {
     const suggestion = screen.getByRole("button", { name: /générer plutôt un avenant/i });
     expect(suggestion).toBeDefined();
 
-    // Passer outre est le second choix, et il porte la confirmation.
-    fireEvent.click(screen.getByRole("button", { name: "Générer malgré tout" }));
+    // Passer outre est le second choix : il faut le cocher, et il porte la confirmation.
+    const generer = screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
+    expect(generer.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Régénérer quand même/ }));
+    expect(generer.disabled).toBe(false);
+    fireEvent.click(generer);
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toEqual({
       etude_id: 42,
       type_document_id: TYPE_CE.id,
+      hubspot_contact_id: null,
+      livrable_id: null,
+      document_parent_id: null,
       confirmation: true,
     });
     expect(simulation.appels.some((appel) => appel.methode === "POST")).toBe(true);
@@ -460,10 +872,15 @@ describe("régénération (GEN-06)", () => {
                       lien_drive: "https://drive.google.com/open?id=drive-7",
                     },
                     issue: "confirmation",
-                    confirmation_requise: true,
-                    avenant: { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
                     message: "Ce document est signé : il sera conservé.",
                   },
+                  demandes: [
+                    {
+                      sorte: "confirmation",
+                      document_id: 7,
+                      avenant: { id: TYPE_AVENANT.id, code: "AV", code_affiche: "AV", libelle: "Avenant" },
+                    },
+                  ],
                 })
               : apercu({ type_document_id: TYPE_AVENANT.id, type_code: "AV" }),
           );
@@ -482,7 +899,7 @@ describe("régénération (GEN-06)", () => {
     });
     expect(screen.queryByLabelText("Type de document")).toBeNull();
     expect(await screen.findByRole("button", { name: "Générer le document" })).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Générer malgré tout" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Régénérer quand même/ })).toBeNull();
   });
 
   it("n'envoie pas d'intervenant pour l'avenant d'un récapitulatif : il est repris", async () => {
@@ -498,12 +915,48 @@ describe("régénération (GEN-06)", () => {
       routes({
         types: [TYPE_RM, TYPE_ARM],
         simulation: (_url, init) => {
-          corps.push(corpsEnvoye(init));
+          const envoye = corpsEnvoye(init);
+          corps.push(envoye);
+          if (envoye["document_parent_id"] === 8) {
+            // L'ARM : le serveur reprend l'intervenant du RM, sans le laisser changer.
+            return reponseJson(
+              apercu({
+                type_document_id: TYPE_ARM.id,
+                type_code: "ARM",
+                demandes: [
+                  {
+                    sorte: "intervenant",
+                    hubspot_contact_id: "101",
+                    modifiable: false,
+                    options: INTERVENANTS,
+                  },
+                ],
+              }),
+            );
+          }
+          const repondu = typeof envoye["hubspot_contact_id"] === "string";
+          // Le document de même type ne se cherche qu'une fois l'intervenant désigné.
+          if (!repondu) return reponseJson(apercuRm(null));
           return reponseJson(
-            apercu({
-              type_document_id: TYPE_RM.id,
-              famille: "intervenant",
-              hubspot_contact_id: "101",
+            apercuRm("101", {
+              demandes: [
+                {
+                  sorte: "intervenant",
+                  hubspot_contact_id: "101",
+                  modifiable: true,
+                  options: INTERVENANTS,
+                },
+                {
+                  sorte: "confirmation",
+                  document_id: 8,
+                  avenant: {
+                    id: TYPE_ARM.id,
+                    code: "ARM",
+                    code_affiche: "ARM",
+                    libelle: TYPE_ARM.libelle,
+                  },
+                },
+              ],
               regeneration: {
                 document: {
                   id: 8,
@@ -513,8 +966,6 @@ describe("régénération (GEN-06)", () => {
                   lien_drive: "https://drive.google.com/open?id=drive-8",
                 },
                 issue: "confirmation",
-                confirmation_requise: true,
-                avenant: { id: TYPE_ARM.id, code: "ARM", libelle: TYPE_ARM.libelle },
                 message: "Ce récapitulatif est signé : il sera conservé.",
               },
             }),
@@ -522,17 +973,17 @@ describe("régénération (GEN-06)", () => {
         },
       }),
     );
-    fireEvent.change(await screen.findByLabelText("Type de document"), {
-      target: { value: String(TYPE_RM.id) },
-    });
+    await verifier(String(TYPE_RM.id));
     fireEvent.change(await screen.findByLabelText("Intervenant de l'étude"), {
       target: { value: "101" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Vérifier avant de générer" }));
+    await waitFor(() => expect(corps).toHaveLength(2));
 
     fireEvent.click(await screen.findByRole("button", { name: /générer plutôt un avenant/i }));
-    await waitFor(() => expect(corps).toHaveLength(2));
-    expect(corps[1]).toEqual({ etude_id: 42, type_document_id: TYPE_ARM.id, document_parent_id: 8 });
+    await waitFor(() => expect(corps).toHaveLength(3));
+    expect(corps[2]).toEqual({ etude_id: 42, type_document_id: TYPE_ARM.id, document_parent_id: 8 });
+    // L'intervenant repris se lit, ne se choisit pas.
+    expect(await screen.findByText("Intervenant :")).toBeDefined();
     expect(screen.queryByLabelText("Intervenant de l'étude")).toBeNull();
   });
 });
@@ -544,7 +995,7 @@ describe("documents de l'étude et avenants (§5.3)", () => {
     statut: "signe",
     statut_libelle: "Signé",
     transitions_possibles: [],
-    types_avenant_possibles: [{ id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" }],
+    types_avenant_possibles: [{ id: TYPE_AVENANT.id, code: "AV", code_affiche: "AV", libelle: "Avenant" }],
   });
   const AV_1 = documentGenere({
     id: 12,
@@ -630,8 +1081,8 @@ describe("documents de l'étude et avenants (§5.3)", () => {
             {
               ...CE_SIGNEE,
               types_avenant_possibles: [
-                { id: TYPE_AVENANT.id, code: "AV", libelle: "Avenant" },
-                { id: 20, code: "AVX", libelle: "Avenant exceptionnel" },
+                { id: TYPE_AVENANT.id, code: "AV", code_affiche: "AV", libelle: "Avenant" },
+                { id: 20, code: "AVX", code_affiche: "AVX", libelle: "Avenant exceptionnel" },
               ],
             },
           ],
@@ -643,8 +1094,8 @@ describe("documents de l'étude et avenants (§5.3)", () => {
     rendre(routesPlusieurs);
 
     fireEvent.click(await screen.findByLabelText("Actions sur 0421_CE.gdoc"));
-    expect(screen.getByRole("button", { name: "Faire un avenant AV" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant AVX" }));
+    expect(screen.getByRole("button", { name: "Faire un avenant" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Faire un avenant exceptionnel" }));
 
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toMatchObject({ type_document_id: 20, document_parent_id: 7 });
@@ -692,6 +1143,28 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
     expect(screen.getByRole("button", { name: "Vérifier avant de générer" })).toBeDefined();
   });
 
+  it("nomme la diapositive à reprendre, export compris (GEN-12)", async () => {
+    const message =
+      "Diapositive 4 (phase 2) : le texte ne tient pas dans son cadre, même à 10 pt. Il n'est " +
+      "pas coupé : reprenez cette diapositive à la main.";
+    rendre(
+      routes({
+        generation: () =>
+          reponseJson(
+            { ...documentGenere(), avertissements: [{ code: "texte_deborde", message }] },
+            201,
+          ),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+    fireEvent.click(await screen.findByRole("button", { name: "Générer le document" }));
+
+    expect(await screen.findByText(message)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Exporter en PDF" }));
+    expect(await screen.findByRole("button", { name: "Exporter en PDF" })).toBeDefined();
+    expect(screen.getByText(message)).toBeDefined();
+  });
+
   it("dit ce qui s'est passé quand l'export échoue, sans perdre le document", async () => {
     rendre(
       routes({
@@ -704,5 +1177,397 @@ describe("document généré et export PDF (GEN-03, GEN-05)", () => {
 
     expect(await screen.findByRole("alert")).toBeDefined();
     expect(screen.getByText("Document généré")).toBeDefined();
+  });
+});
+
+describe("correction des phases et des livrables (GEN-17)", () => {
+  const PHASE = {
+    numero: 1,
+    titre: "Réalisation",
+    description: null,
+    offerte: false,
+    optionnelle: false,
+    nb_jeh: 30,
+    semaine_debut: 1,
+    semaine_fin: 6,
+    intervenants: [{ hubspot_contact_id: "101", nb_jeh: 30 }],
+  };
+  const apercuPc = (nbJeh: number) =>
+    apercu({
+      type_document_id: TYPE_PC.id,
+      type_code: TYPE_PC.code,
+      demandes: [
+        { sorte: "phases", phases: [{ ...PHASE, nb_jeh: nbJeh }], intervenants: ["101"] },
+        {
+          sorte: "livrables",
+          livrables: [
+            {
+              id: "aaaa0001",
+              nom: "Site",
+              format: null,
+              fonctionnalites: null,
+              utilisation: null,
+              ressources: null,
+              phase: 1,
+            },
+          ],
+          phases: [{ numero: 1, titre: "Réalisation" }],
+        },
+      ],
+    });
+
+  it("enregistre la correction avant la génération, puis la refuse sur un phasage incohérent", async () => {
+    const motif = "Corrigez le prix dans HubSpot, ou les phases dans la fenêtre.";
+    const incoherence = {
+      nature: "phasage_incoherent" as const,
+      nature_libelle: "Phasage incohérent",
+      comparaison: [{ libelle: "Prix total", etic_docs: "2 050,00 €", hubspot: "12 300,00 €" }],
+      message: motif,
+      details: {},
+    };
+    const corps: Record<string, unknown>[] = [];
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuPc(30)),
+        correction: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson({
+            apercu: {
+              ...apercuPc(5),
+              generation_possible: false,
+              incoherences_ouvertes: [incoherence],
+            },
+            incoherences_creees: [incoherence],
+          });
+        },
+      }),
+    );
+    await verifier(String(TYPE_PC.id));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    expect(screen.getByText("Enregistrer modifie le JSON d'étude.")).toBeDefined();
+    fireEvent.change(screen.getByLabelText("JEH"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({
+      etude_id: 42,
+      type_document_id: TYPE_PC.id,
+      // Le document d'origine de l'aperçu, que l'aperçu recalculé reprend (aucun pour une PC).
+      document_parent_id: null,
+      confirmation: true,
+      // Un seul intervenant : pas de saisie, le serveur lui donne tous les JEH (PHA-05).
+      phases: [{ nb_jeh: 5, intervenants: [] }],
+      livrables: [{ id: "aaaa0001", nom: "Site", phase: 1 }],
+    });
+    // Annoncée par la correction, puis servie par l'aperçu recalculé, qui dit pourquoi la
+    // génération est refusée — jamais déguisée en donnée manquante.
+    expect(await screen.findAllByText("Phasage incohérent")).toHaveLength(2);
+    expect(screen.getByText("Incohérence à corriger")).toBeDefined();
+    expect(
+      screen.getByText("Ce document ne peut pas être généré tant que l'étude est incohérente"),
+    ).toBeDefined();
+    expect(screen.queryByText(/donnée.* à compléter/)).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("relance l'aperçu sur un intervenant ajouté dans HubSpot : l'éditeur l'ajoute, saisie gardée", async () => {
+    // Paul (102) devient intervenant pendant que la fenêtre est ouverte : le serveur refuse la
+    // correction sans rien écrire, l'aperçu relancé le sert à l'éditeur, qui garde la saisie.
+    const apresAjout = () => {
+      const base = apercuPc(30);
+      return {
+        ...base,
+        demandes: base.demandes.map((demande) =>
+          demande.sorte === "phases" ? { ...demande, intervenants: INTERVENANTS } : demande,
+        ),
+      };
+    };
+    let simulations = 0;
+    const simulation = rendre(
+      routes({
+        simulation: () => {
+          simulations += 1;
+          return reponseJson(simulations === 1 ? apercuPc(30) : apresAjout());
+        },
+        correction: () =>
+          reponseErreur("conflict", 409, {
+            raison: "correction_incoherente",
+            ecarts: ["repartition_a_saisir"],
+          }),
+      }),
+    );
+    await verifier(String(TYPE_PC.id));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    expect(screen.queryByText("Répartition des JEH")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Titre"), { target: { value: "Réalisation revue" } });
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Plus court." } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
+
+    expect(await screen.findByText("Répartition des JEH")).toBeDefined();
+    expect(((await screen.findByLabelText("Paul Durand")) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Titre") as HTMLInputElement).value).toBe("Réalisation revue");
+    expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe(
+      "Plus court.",
+    );
+    expect(
+      screen.getByText(
+        "Un intervenant a été ajouté à la transaction : saisissez sa part des JEH.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText("Refus : conflict.")).toBeDefined();
+    expect(simulation.appels.filter((a) => a.url.includes("/generation/simulation"))).toHaveLength(
+      2,
+    );
+  });
+
+  it("garde l'aperçu sur un autre refus de la correction : étude devenue incohérente", async () => {
+    const simulation = rendre(
+      routes({
+        simulation: () => reponseJson(apercuPc(30)),
+        correction: () => reponseErreur("conflict", 409, { raison: "etude_incoherente" }),
+      }),
+    );
+    await verifier(String(TYPE_PC.id));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Corriger" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
+
+    expect(await screen.findByText("Refus : conflict.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Enregistrer la correction" })).toBeDefined();
+    expect(simulation.appels.filter((a) => a.url.includes("/generation/simulation"))).toHaveLength(
+      1,
+    );
+  });
+
+  it("corrige les éléments client et leurs phases dans le même éditeur (GEN-16)", async () => {
+    const corps: Record<string, unknown>[] = [];
+    const avecElements = () => {
+      const base = apercuPc(30);
+      return {
+        ...base,
+        demandes: [
+          ...base.demandes,
+          {
+            sorte: "elements_client" as const,
+            elements_client: [
+              {
+                nom: "Charte",
+                format: null,
+                fonctionnalites: null,
+                utilisation: null,
+                ressources: null,
+                phases: [],
+              },
+            ],
+            phases: [{ numero: 1, titre: "Réalisation" }],
+          },
+        ],
+      };
+    };
+    rendre(
+      routes({
+        simulation: () => reponseJson(avecElements()),
+        correction: (_url, init) => {
+          corps.push(corpsEnvoye(init));
+          return reponseJson({ apercu: avecElements(), incoherences_creees: [] });
+        },
+      }),
+    );
+    await verifier(String(TYPE_PC.id));
+
+    expect(await screen.findByText("Phases, livrables et éléments client")).toBeDefined();
+    expect(screen.getByText("1 phase, 1 livrable, 1 élément client")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Corriger" }));
+    expect(screen.getByText("Rattachez-le à au moins une phase.")).toBeDefined();
+    fireEvent.click(screen.getByRole("checkbox", { name: "1. Réalisation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la correction" }));
+
+    await waitFor(() => expect(corps).toHaveLength(1));
+    expect(corps[0]).toMatchObject({ elements_client: [{ nom: "Charte", phases: [1] }] });
+  });
+});
+
+describe("saisies non enregistrées et actions en vol", () => {
+  /** Une réponse tenue en suspens : l'action reste en vol jusqu'à `liberer`. */
+  function reponseTenue() {
+    let liberer: (reponse: Response) => void = () => undefined;
+    const promesse = new Promise<Response>((resoudre) => {
+      liberer = resoudre;
+    });
+    return { route: () => promesse as unknown as Response, liberer: (r: Response) => liberer(r) };
+  }
+
+  const boutonGenerer = () =>
+    screen.getByRole("button", { name: "Générer le document" }) as HTMLButtonElement;
+  const boutonVerifier = () =>
+    screen.getByRole("button", { name: "Vérifier à nouveau" }) as HTMLButtonElement;
+
+  const apercuTypeClient = (typeClient: "particulier" | "entreprise") =>
+    apercu({ demandes: [{ sorte: "type_client", type_client: typeClient, enregistre: true }] });
+
+  const apercuAcompte = (pourcentage: number) =>
+    apercu({
+      demandes: [{ sorte: "acompte", actif: true, pourcentage, enregistre: true, montants: null }],
+    });
+
+  const apercuLivrables = () =>
+    apercu({
+      demandes: [
+        {
+          sorte: "livrables",
+          livrables: [
+            {
+              id: "aaaa0001",
+              nom: "Site",
+              format: null,
+              fonctionnalites: null,
+              utilisation: null,
+              ressources: null,
+              phase: null,
+            },
+          ],
+          phases: [],
+        },
+      ],
+    });
+
+  it("gèle « Générer » et « Vérifier à nouveau » pendant l'enregistrement du type de client", async () => {
+    const tenue = reponseTenue();
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuTypeClient("entreprise")),
+        typeClient: tenue.route,
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Particulier" }));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(true));
+    expect(boutonVerifier().disabled).toBe(true);
+
+    tenue.liberer(reponseJson(apercuTypeClient("particulier")));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+    expect(boutonVerifier().disabled).toBe(false);
+  });
+
+  it("gèle « Vérifier à nouveau » pendant l'enregistrement de l'acompte", async () => {
+    const tenue = reponseTenue();
+    rendre(routes({ simulation: () => reponseJson(apercuAcompte(30)), acompte: tenue.route }));
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.change(await screen.findByLabelText("Pourcentage du montant total HT"), {
+      target: { value: "40" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(boutonVerifier().disabled).toBe(true));
+
+    tenue.liberer(reponseJson(apercuAcompte(40)));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+    expect(boutonVerifier().disabled).toBe(false);
+  });
+
+  it("après un refus, le type de client revient à la valeur enregistrée", async () => {
+    rendre(
+      routes({
+        simulation: () => reponseJson(apercuTypeClient("entreprise")),
+        typeClient: () => reponseErreur("hubspot_unavailable", 502),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Particulier" }));
+    await screen.findByRole("alert");
+    expect((screen.getByRole("radio", { name: "Entreprise" }) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect((screen.getByRole("radio", { name: "Particulier" }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+  });
+
+  it("refuse de générer tant qu'un acompte modifié n'est pas enregistré", async () => {
+    rendre(routes({ simulation: () => reponseJson(apercuAcompte(30)) }));
+    await verifier(String(TYPE_CE.id));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+
+    const champ = screen.getByLabelText("Pourcentage du montant total HT");
+    fireEvent.change(champ, { target: { value: "40" } });
+    expect(boutonGenerer().disabled).toBe(true);
+    expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeDefined();
+
+    // Un pourcentage hors bornes dit pourquoi « Enregistrer » ne répond pas.
+    const enregistrer = () =>
+      screen.getByRole("button", { name: "Enregistrer" }) as HTMLButtonElement;
+    for (const hors of ["0", "0.5", "99.5", "99.99", "100", "30.123"]) {
+      fireEvent.change(champ, { target: { value: hors } });
+      expect(screen.getByText("De 1 % à 99 %, au centième.")).toBeDefined();
+      expect(enregistrer().disabled).toBe(true);
+    }
+    // La plage du serveur : de 1 % à 99 % inclus, au centième.
+    for (const dedans of ["1", "30.25", "99"]) {
+      fireEvent.change(champ, { target: { value: dedans } });
+      expect(screen.queryByText("De 1 % à 99 %, au centième.")).toBeNull();
+      expect(enregistrer().disabled).toBe(false);
+    }
+    fireEvent.change(champ, { target: { value: "0" } });
+
+    // Revenir à la valeur enregistrée lève le motif.
+    fireEvent.change(champ, { target: { value: "30" } });
+    expect(boutonGenerer().disabled).toBe(false);
+    expect(screen.queryByText("Enregistrez d'abord vos modifications.")).toBeNull();
+  });
+
+  it("refuse de générer tant qu'une correction est ouverte", async () => {
+    rendre(routes({ simulation: () => reponseJson(apercuLivrables()) }));
+    await verifier(String(TYPE_CE.id));
+    await waitFor(() => expect(boutonGenerer().disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole("button", { name: "Corriger" }));
+    expect(boutonGenerer().disabled).toBe(true);
+    expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(boutonGenerer().disabled).toBe(false);
+  });
+
+  it("l'accord de régénération ne survit pas à une nouvelle vérification", async () => {
+    rendre(
+      routes({
+        simulation: () =>
+          reponseJson(
+            apercu({
+              regeneration: {
+                document: {
+                  id: 7,
+                  nom_fichier: "0421_CE.gdoc",
+                  statut: "signe",
+                  statut_libelle: "Signé",
+                  lien_drive: "https://drive.google.com/open?id=drive-7",
+                },
+                issue: "confirmation",
+                message: "Ce document est signé : il sera conservé.",
+              },
+              demandes: [{ sorte: "confirmation", document_id: 7, avenant: null }],
+            }),
+          ),
+      }),
+    );
+    await verifier(String(TYPE_CE.id));
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Régénérer quand même/ }));
+    expect(boutonGenerer().disabled).toBe(false);
+    fireEvent.click(boutonVerifier());
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("checkbox", { name: /Régénérer quand même/ }) as HTMLInputElement)
+          .checked,
+      ).toBe(false),
+    );
+    expect(boutonGenerer().disabled).toBe(true);
   });
 });

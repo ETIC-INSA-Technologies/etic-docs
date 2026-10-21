@@ -1,7 +1,9 @@
 /** Règles de l'écran des paramètres, alignées sur le serveur (ADM-04). */
 import { describe, expect, it } from "vitest";
 import {
-  analyserPourcentage,
+  analyserNombre,
+  delaiValiditeValide,
+  dureeRecetteValide,
   apercuSecret,
   secretARessaisir,
   cleApiValide,
@@ -47,12 +49,12 @@ describe("forme canonique d'une valeur JSON", () => {
 
 describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
   it("lit une saisie française : virgule décimale, espaces, « % » final", () => {
-    expect(analyserPourcentage("15")).toBe(15);
-    expect(analyserPourcentage(" 2,5 ")).toBe(2.5);
-    expect(analyserPourcentage("2.5")).toBe(2.5);
-    expect(analyserPourcentage("15 %")).toBe(15);
+    expect(analyserNombre("15", true)).toBe(15);
+    expect(analyserNombre(" 2,5 ", true)).toBe(2.5);
+    expect(analyserNombre("2.5", true)).toBe(2.5);
+    expect(analyserNombre("15 %", true)).toBe(15);
     for (const texte of ["", "  ", "quinze", "15 €"]) {
-      expect(analyserPourcentage(texte), texte).toBeNull();
+      expect(analyserNombre(texte, true), texte).toBeNull();
     }
   });
 
@@ -77,6 +79,26 @@ describe("pourcentages de frais par défaut (ADM-04, §5.4.4)", () => {
     expect(pourcentageDepuisValeur(0)).toBe("0");
     for (const valeur of [null, undefined, "15 %", {}, Number.NaN]) {
       expect(pourcentageDepuisValeur(valeur)).toBe("");
+    }
+  });
+});
+
+describe("durée de recette par défaut (ADM-04, GEN-13)", () => {
+  it("accepte un entier de 1 à 52 semaines, comme le serveur", () => {
+    expect(analyserNombre(" 2 ")).toBe(2);
+    expect(analyserNombre("deux")).toBeNull();
+    for (const semaines of [1, 2, 52]) expect(dureeRecetteValide(semaines)).toBe(true);
+    for (const semaines of [0, -1, 1.5, 53, Number.NaN]) {
+      expect(dureeRecetteValide(semaines), String(semaines)).toBe(false);
+    }
+  });
+});
+
+describe("délai de validité d'une proposition commerciale (ADM-04)", () => {
+  it("accepte un entier de 1 à 365 jours, comme le serveur", () => {
+    for (const jours of [1, 30, 365]) expect(delaiValiditeValide(jours)).toBe(true);
+    for (const jours of [0, -1, 1.5, 366, Number.NaN]) {
+      expect(delaiValiditeValide(jours), String(jours)).toBe(false);
     }
   });
 });

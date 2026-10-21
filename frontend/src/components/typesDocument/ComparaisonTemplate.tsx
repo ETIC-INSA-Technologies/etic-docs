@@ -1,3 +1,6 @@
+import { useQueries } from "@tanstack/react-query";
+import { lireBalisesTemplate } from "../../api/typesDocument";
+import { clesTypesDocument } from "../../hooks/cles";
 import { useBalisesTemplate } from "../../hooks/useTypesDocument";
 import { templatesAComparer, type TemplateAComparer } from "../../lib/typesDocument";
 import type { Balise, TypeContrat, TypeDocument } from "../../types/api";
@@ -58,7 +61,12 @@ function ComparaisonUnTemplate({
   const inconnues = cles.filter((cle) => cle.balise_id === null);
   const ecrites = new Set(cles.map((cle) => cle.cle));
   const absentes = lecture.data ? balisesType.filter((balise) => !ecrites.has(balise.cle)) : [];
-  const aJour = aAjouter.length === 0 && inconnues.length === 0 && absentes.length === 0;
+  const constats = lecture.data?.constats ?? [];
+  const aJour =
+    aAjouter.length === 0 &&
+    inconnues.length === 0 &&
+    absentes.length === 0 &&
+    constats.length === 0;
 
   return (
     <div className="grid gap-2">
@@ -76,6 +84,15 @@ function ComparaisonUnTemplate({
           </p>
         ) : (
           <div className="grid gap-4">
+            {constats.length > 0 && (
+              <Section titre={`Dans le template, à corriger (${constats.length})`}>
+                {constats.map((constat, rang) => (
+                  <li key={`${rang}-${constat.message}`} className="px-3 py-2 text-sm text-danger">
+                    {constat.message}
+                  </li>
+                ))}
+              </Section>
+            )}
             {aAjouter.length > 0 && (
               <Section titre={`Dans le template, pas encore employées (${aAjouter.length})`}>
                 {aAjouter.map((cle) => (
@@ -142,6 +159,58 @@ function ComparaisonUnTemplate({
   );
 }
 
+/**
+ * Les balises du type qu'aucun de ses templates n'écrit : les seules qu'on peut retirer sans
+ * en priver un template. Mêmes requêtes que les blocs (mêmes clés : une seule lecture du Drive) ;
+ * tant qu'une lecture est en cours ou en erreur, on ne sait pas, et rien ne s'affiche.
+ */
+function EmployeesParAucun({
+  typeId,
+  templates,
+  balisesType,
+  occupe,
+  onRetirer,
+}: Pick<ActionsComparaison, "balisesType" | "occupe" | "onRetirer"> & {
+  typeId: number;
+  templates: TemplateAComparer[];
+}) {
+  const lectures = useQueries({
+    queries: templates.map((template) => {
+      const typeContrat = template.duType ? null : template.contrats[0];
+      return {
+        queryKey: clesTypesDocument.balisesTemplate(typeId, typeContrat),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          lireBalisesTemplate(typeId, typeContrat, signal),
+        retry: false,
+        staleTime: 0,
+      };
+    }),
+  });
+  if (lectures.some((lecture) => lecture.data === undefined)) return null;
+  const ecrites = new Set(
+    lectures.flatMap((lecture) => lecture.data?.cles ?? []).map((cle) => cle.cle),
+  );
+  const inutilisees = balisesType.filter((balise) => !ecrites.has(balise.cle));
+  if (inutilisees.length === 0) return null;
+  return (
+    <Section titre={`Employées par aucun template (${inutilisees.length})`}>
+      {inutilisees.map((balise) => (
+        <li key={balise.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
+          <Cle cle={balise.cle} />
+          <Button
+            taille="sm"
+            variante="discret"
+            disabled={occupe}
+            onClick={() => onRetirer([balise.id])}
+          >
+            Retirer
+          </Button>
+        </li>
+      ))}
+    </Section>
+  );
+}
+
 /** Titre d'un template quand le type en a plusieurs : à qui il sert. */
 function titreTemplate({ duType, contrats }: TemplateAComparer): string {
   const sous = contrats.join(", ");
@@ -179,6 +248,15 @@ export function ComparaisonTemplate({
       />
       <CardBody>
         <div className="grid gap-6">
+          {plusieurs && (
+            <EmployeesParAucun
+              typeId={type.id}
+              templates={templates}
+              balisesType={actions.balisesType}
+              occupe={actions.occupe}
+              onRetirer={actions.onRetirer}
+            />
+          )}
           {templates.map((template) => (
             <ComparaisonUnTemplate
               key={template.fichier}

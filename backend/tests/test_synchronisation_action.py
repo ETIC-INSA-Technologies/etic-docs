@@ -35,10 +35,11 @@ CONTACTS = (("C-1", ("Client.e",), {}), ("C-2", ("Intervenant.e",), {}))
 
 
 async def _preparer_action(db: Session, etude_id: int, principal: Principal):
+    """Une action sans exception de MET-10 : la rétribution, que tout refus concerne."""
     return await synchronisation_action.resynchroniser_avant(
         db,
         etude_id=etude_id,
-        action=synchronisation_action.ACTION_GENERATION,
+        action=synchronisation_action.ACTION_RETRIBUTION,
         principal=principal,
     )
 
@@ -214,9 +215,45 @@ async def test_met10_un_phasage_incoherent_seul_n_empeche_pas_de_reprendre_le_ph
 @pytest.mark.parametrize(
     "action",
     [
+        synchronisation_action.ACTION_CORRECTION,
+        synchronisation_action.ACTION_ACOMPTE,
+        synchronisation_action.ACTION_APERCU,
+        synchronisation_action.ACTION_TYPE_CLIENT,
+    ],
+)
+async def test_gen17_la_fenetre_de_generation_s_ouvre_sur_un_phasage_incoherent_seul(
+    db: Session,
+    make_etude,
+    principal_manage,
+    transaction_hubspot,
+    contacts_hubspot,
+    client,
+    entetes_manage,
+    action: str,
+) -> None:
+    """GEN-17 (décision du 2026-10-19) : la correction répare le phasage, l'aperçu la sert,
+    l'acompte s'enregistre dans la même fenêtre — les refuser enfermerait l'étude dans
+    l'incohérence qu'une correction vient d'enregistrer. L'incohérence reste ouverte, et
+    signalée ; c'est la génération qui la refuse."""
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
+    contacts_hubspot(CONTACTS)
+    _ouvrir_phasage_incoherent(client, entetes_manage, etude)
+
+    await _agir(db, etude.id, principal_manage, action)
+
+    assert [i.nature for i in incoherences.ouvertes_pour_transaction(db, "DEAL-0421")] == [
+        "phasage_incoherent"
+    ]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
         synchronisation_action.ACTION_GENERATION,
         synchronisation_action.ACTION_RETRIBUTION,
         synchronisation_action.ACTION_IMPORT,
+        synchronisation_action.ACTION_FRAIS,
     ],
 )
 async def test_met10_un_phasage_incoherent_refuse_toujours_les_autres_actions(
@@ -229,8 +266,9 @@ async def test_met10_un_phasage_incoherent_refuse_toujours_les_autres_actions(
     entetes_manage,
     action: str,
 ) -> None:
-    """La génération, la rétribution et l'import produiraient ou classeraient un document sur un
-    phasage faux : l'exception ne les couvre pas."""
+    """La génération, la rétribution, l'import et les frais produiraient ou classeraient un
+    document sur un phasage faux : l'exception ne les couvre pas. Le JSON fait foi, et un JSON
+    que la transaction contredit ne se génère pas (décision du 2026-10-19)."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
     contacts_hubspot(CONTACTS)
@@ -243,6 +281,14 @@ async def test_met10_un_phasage_incoherent_refuse_toujours_les_autres_actions(
     assert capture.value.details["natures"] == ["phasage_incoherent"]
 
 
+@pytest.mark.parametrize(
+    "action",
+    [
+        synchronisation_action.ACTION_PHASAGE,
+        synchronisation_action.ACTION_CORRECTION,
+        synchronisation_action.ACTION_APERCU,
+    ],
+)
 async def test_met10_une_autre_nature_ouverte_refuse_aussi_le_phasage(
     db: Session,
     make_etude,
@@ -251,10 +297,12 @@ async def test_met10_une_autre_nature_ouverte_refuse_aussi_le_phasage(
     contacts_hubspot,
     client,
     entetes_manage,
+    action: str,
 ) -> None:
     """L'exception vaut pour `phasage_incoherent` **seule** : un identifiant revendiqué par une
     autre transaction, ouvert en même temps et que la resynchronisation ne lève pas, refuse le
-    phasage comme le reste — et le refus cite les deux natures."""
+    phasage, la correction et l'aperçu de la génération comme le reste — et le refus cite les
+    deux natures."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
     transaction_hubspot(proprietes={"amount": "13790", "total_signe_sans_frais": "12300"})
     contacts_hubspot(CONTACTS)
@@ -268,7 +316,7 @@ async def test_met10_une_autre_nature_ouverte_refuse_aussi_le_phasage(
     db.commit()
 
     with pytest.raises(AppError) as capture:
-        await _agir(db, etude.id, principal_manage, synchronisation_action.ACTION_PHASAGE)
+        await _agir(db, etude.id, principal_manage, action)
 
     assert capture.value.details["raison"] == synchronisation_action.RAISON_ETUDE_INCOHERENTE
     assert sorted(capture.value.details["natures"]) == [

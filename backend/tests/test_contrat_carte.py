@@ -47,16 +47,17 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from urllib.parse import urlparse
 
 import pytest
 from fastapi import FastAPI
 
-from app.core import constants, errors
+from app.core import constants, errors, natures
 from app.integrations import base as integrations_base
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
-from app.services import synchronisation_action
+from app.schemas.incoherence import ActionMet10
+from app.services import generation, nommage, synchronisation_action
 from tests.aides import sources_front
 
 pytestmark = pytest.mark.croise
@@ -86,9 +87,6 @@ CHAMPS_SERVIS_NON_LUS = frozenset(
         # Avenants (`schemas/document.py::AvenantsOut`, commun à l'admin) : la carte n'importe
         # pas de document, et ne lit donc pas ce qu'un document accepte par import.
         ("DocumentCarte", "types_avenant_acceptes"),
-        # Cible d'un type générable (MET-04 amendée) : servie avant que la carte ne range par
-        # elle les types proposés, qu'elle range encore par famille.
-        ("TypeGenerable", "cible"),
     }
 )
 
@@ -152,8 +150,8 @@ class TypesCarte:
     interfaces: dict[str, list[ChampTs]] = field(default_factory=dict)
     alias: dict[str, str] = field(default_factory=dict)
     constantes: dict[str, str] = field(default_factory=dict)
-    #: Codes de famille du référentiel, recopiés par la carte (`FAMILLE_*`).
-    familles: dict[str, str] = field(default_factory=dict)
+    #: Cibles d'un type de document, recopiées par la carte (`CIBLE_*`).
+    cibles: dict[str, str] = field(default_factory=dict)
     #: Raisons de refus (`details.raison`) sur lesquelles la carte branche (`RAISON_*`).
     raisons: dict[str, str] = field(default_factory=dict)
     #: Codes de l'analyse du phasage recopiés par la carte : états, écarts, erreurs
@@ -184,10 +182,10 @@ def lire_types() -> TypesCarte:
     for trouve in re.finditer(r"export const (CODE_\w+)\s*=\s*'([^']+)'", source):
         types.constantes[trouve[1]] = trouve[2]
     # Relevées à part des codes d'erreur : `constantes` est confrontée aux `CODE_*` du backend,
-    # où une famille n'a rien à faire.
-    for trouve in re.finditer(r"export const (FAMILLE_\w+)\s*=\s*'([^']+)'", source):
-        types.familles[trouve[1]] = trouve[2]
-    for trouve in re.finditer(r"export const (RAISON_\w+)\s*=\s*'([^']+)'", source):
+    # où une cible n'a rien à faire.
+    for trouve in re.finditer(r"export const (CIBLE_\w+)\s*=\s*'([^']+)'", source):
+        types.cibles[trouve[1]] = trouve[2]
+    for trouve in re.finditer(r"export const ((?:RAISON|ACTION|TYPE)_\w+)\s*=\s*'([^']+)'", source):
         types.raisons[trouve[1]] = trouve[2]
     motif_analyse = r"export const ((?:ETAT_ANALYSE|ECART|ERREUR_ANALYSE)_\w+)\s*=\s*'([^']+)'"
     for trouve in re.finditer(motif_analyse, source):
@@ -215,9 +213,24 @@ def _cles(objet: str) -> frozenset[str]:
     return frozenset(re.findall(r"(\w+)\s*:", objet))
 
 
+def _cles_du_corps(corps: str, cles_corps_cible: frozenset[str]) -> frozenset[str]:
+    """Clés d'un corps, `...corpsCible(…)` déroulé en celles de `corpsCible`."""
+    deroule = re.sub(r"\.\.\.corpsCible\([^)]*\)", "", corps)
+    cles = _cles(deroule)
+    return cles | cles_corps_cible if "...corpsCible(" in corps else cles
+
+
 def lire_appels() -> list[AppelCarte]:
-    """Appels réseau de `client.ts` : un par `appeler<T>(…)`."""
+    """Appels réseau de `client.ts` : un par `appeler<T>(…)`.
+
+    Un corps qui déroule `...corpsCible(…)` reçoit les clés de cette fonction."""
     source = _sans_commentaires(_source("cards/api/client.ts"))
+    cles_corps_cible = frozenset()
+    if definition := re.search(r"function corpsCible\([^)]*\)[^{]*\{", source):
+        corps_definition = _bloc(source, definition.end() - 1)
+        retour = re.search(r"return\s*\{", corps_definition)
+        assert retour, "corpsCible : objet retourné introuvable"
+        cles_corps_cible = _cles(_bloc(corps_definition, retour.end() - 1))
     appels = []
     for trouve in re.finditer(r"export function (\w+)\([^)]*\)[^{]*\{", source):
         corps_fonction = _bloc(source, trouve.end() - 1)
@@ -240,7 +253,9 @@ def lire_appels() -> list[AppelCarte]:
                 parametres=_cles(_bloc(options, parametres.end() - 1))
                 if parametres
                 else frozenset(),
-                corps=_cles(_bloc(options, corps.end() - 1)) if corps else None,
+                corps=_cles_du_corps(_bloc(options, corps.end() - 1), cles_corps_cible)
+                if corps
+                else None,
             )
         )
     assert appels, "aucun appel `appeler<T>(…)` trouvé dans client.ts"
@@ -321,6 +336,13 @@ class Confrontation:
         if type_oa == "object":
             if not schema.get("properties"):
                 return any(a.startswith("Record<") for a in alternatives)
+            # Union discriminée (`Field(discriminator=…)`, ex. les demandes de l'aperçu) : chaque
+            # variante se confronte à l'interface dont le discriminant porte le même littéral,
+            # pas à la première interface de l'union.
+            discriminee = self._alternative_discriminee(alternatives, schema)
+            if discriminee is not None:
+                self._comparer_objet(discriminee, schema, chemin)
+                return True
             for alternative in alternatives:
                 if alternative in self.types.interfaces or alternative.startswith("{"):
                     self._comparer_objet(alternative, schema, chemin)
@@ -328,6 +350,22 @@ class Confrontation:
             return False
         self.ecarts.append(f"{chemin} : schéma OpenAPI sans type exploitable ({schema})")
         return True
+
+    def _alternative_discriminee(
+        self, alternatives: list[str], schema: dict[str, Any]
+    ) -> str | None:
+        """L'interface TypeScript qu'une variante d'union discriminée désigne, ou `None` si la
+        variante n'a pas de discriminant constant. Le discriminant est la propriété à valeur
+        `const` que les variantes partagent ; l'interface retenue y porte le même littéral."""
+        for nom, propriete in schema.get("properties", {}).items():
+            valeur = self._resoudre(propriete).get("const")
+            if not isinstance(valeur, str):
+                continue
+            for alternative in alternatives:
+                champs = self.types.interfaces.get(alternative, ())
+                if any(c.nom == nom and c.type_ts == f"'{valeur}'" for c in champs):
+                    return alternative
+        return None
 
     def _comparer_objet(self, type_ts: str, schema: dict[str, Any], chemin: str) -> None:
         if type_ts.startswith("{"):
@@ -600,36 +638,47 @@ def _codes_de_la_carte(types_carte: TypesCarte) -> tuple[set[str], set[str]]:
     return traites, replis
 
 
-def test_les_familles_de_la_carte_sont_celles_du_referentiel(types_carte) -> None:
-    """`famille` est servi en `string` : rien ne compile en erreur si un code est renommé.
+def test_les_cibles_de_la_carte_sont_celles_du_backend(types_carte) -> None:
+    """`cible` est servie en `string` : rien ne compile en erreur si un code est renommé.
 
-    La carte recopie les codes de famille pour décider **quelle section propose quel type**
-    (`FAMILLES_DOCUMENT_ETUDE`, HUB-08 / HUB-09). Une famille renommée d'un seul côté ferait
-    silencieusement disparaître un type de la section « Documents d'étude » — sans erreur, sans
-    trou visible. D'où les deux vérifications : le code existe dans le référentiel, et il est
-    bien celui que le backend donne à la constante du même nom (un `FAMILLE_CONTRACTUEL`
-    valant `'commercial'` passerait la première).
+    La carte recopie les codes de cible pour ranger **chaque type dans sa section** (HUB-08,
+    HUB-09, MET-20). Une cible renommée d'un seul côté ferait silencieusement disparaître un type
+    de sa section — sans erreur, sans trou visible. D'où la vérification : chaque `CIBLE_*` de la
+    carte vaut la constante du même nom de `core/natures.py`.
     """
-    assert types_carte.familles, "aucune constante FAMILLE_* relevée dans types.ts"
-    for nom, valeur in sorted(types_carte.familles.items()):
-        assert valeur in constants.FAMILLES_DOCUMENT, (
-            f"types.ts : {nom} = {valeur!r} n'est pas une famille du référentiel "
-            f"({sorted(constants.FAMILLES_DOCUMENT)})"
-        )
-        attendu = getattr(constants, nom, None)
+    assert types_carte.cibles, "aucune constante CIBLE_* relevée dans types.ts"
+    for nom, valeur in sorted(types_carte.cibles.items()):
+        attendu = getattr(natures, nom, None)
         assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
 
 
 def test_les_raisons_de_refus_de_la_carte_sont_celles_du_backend(types_carte) -> None:
     """`details.raison` est une chaîne libre : une raison renommée d'un seul côté ferait
-    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10).
+    silencieusement cesser la relecture du contexte après un refus pour incohérence (MET-10),
+    ou la revérification après un refus de génération. Même chose pour les actions de MET-10
+    (`ACTION_*`, lues dans `actions_fermees`) et le type d'un refus de confirmation (`TYPE_*`).
 
-    Confrontées aux seules raisons de `services/synchronisation_action.py` : une raison prise
-    ailleurs par la carte fera échouer ce test, qui devra alors l'aller chercher où elle vit."""
+    Confrontées aux constantes de `services/synchronisation_action.py`, de
+    `services/generation`, de `services/nommage.py` et de `core/errors.py` : une constante
+    prise ailleurs par la carte fera échouer ce test, qui devra alors l'aller chercher où
+    elle vit."""
     assert types_carte.raisons, "aucune constante RAISON_* relevée dans types.ts"
     for nom, valeur in sorted(types_carte.raisons.items()):
-        attendu = getattr(synchronisation_action, nom, None)
+        attendu = next(
+            (
+                getattr(module, nom)
+                for module in (synchronisation_action, generation, nommage, errors)
+                if hasattr(module, nom)
+            ),
+            None,
+        )
         assert attendu == valeur, f"types.ts : {nom} = {valeur!r}, backend : {attendu!r}"
+
+
+def test_les_actions_de_met10_sont_celles_du_backend() -> None:
+    """`actions_fermees` est typé par `ActionMet10`, miroir de `synchronisation_action.ACTIONS` :
+    une action ajoutée d'un seul côté sortirait de l'énumération servie."""
+    assert list(get_args(ActionMet10)) == list(synchronisation_action.ACTIONS)
 
 
 def test_les_codes_d_analyse_de_la_carte_sont_ceux_du_backend(types_carte) -> None:

@@ -30,11 +30,12 @@ from app.core.libelles import libelle
 from app.integrations.ia.base import TAILLE_MAX_CONTEXTE
 from app.models import AnalysePhasage
 from app.schemas.common import SORTIE_COMPLETE
+from app.schemas.corrections import CorrectionsIn
 from app.schemas.document import AvenantsOut, OrigineDocument, StatutDocument
 from app.schemas.etude import TransactionHubSpotIn
 from app.schemas.etude_json import EtudeJsonV4
-from app.schemas.generation import TypeGenerableOut
-from app.schemas.incoherence import LigneComparaison
+from app.schemas.generation import AvertissementGenerationOut, TypeGenerableOut
+from app.schemas.incoherence import ActionMet10, LigneComparaison
 from app.schemas.phasage import AnalyseBaseOut, RepartitionIn, champs_analyse
 
 
@@ -68,6 +69,8 @@ class DocumentCarteOut(AvenantsOut):
     nom_fichier: str
     #: Code du type : `CE`, `FA`… La famille a déjà servi à répartir le document par section.
     type_code: str
+    #: Le même, tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV — ce que la carte affiche.
+    type_code_affiche: str
     #: Code du statut, lu par la carte pour choisir la couleur de l'étiquette.
     statut: StatutDocument
     #: Lien d'ouverture Drive, déduit de l'identifiant de fichier (`services/documents.py`).
@@ -113,8 +116,28 @@ class IntervenantCarteOut(BaseModel):
     #: cite : la carte n'affiche alors **rien**, plutôt qu'un zéro qui se lirait comme une
     #: répartition connue et nulle.
     nb_jeh: int | None
-    #: Documents intervenants de cette personne (RM, ARM — MET-16), les plus récents d'abord.
+    #: Documents intervenants de cette personne (RM, RMAV — MET-16), les plus récents d'abord.
     #: Vide tant qu'elle n'en a aucun.
+    documents: list[DocumentCarteOut]
+
+
+class LivrableSectionCarteOut(BaseModel):
+    """Une ligne de la section « Livrables » (MET-20) : un livrable du JSON d'étude et ses
+    documents de livrable (le PVFR).
+
+    `numero` et `nom` sont nuls pour un livrable que des documents désignent encore mais que le
+    JSON ne porte plus : la ligne garde ses documents, et la carte n'y propose aucune
+    génération — elle serait refusée.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    #: Identifiant du livrable, envoyé tel quel à la génération (`livrable_id`) ; jamais affiché.
+    id: str
+    #: Numéro L<n> : la position du livrable dans le JSON. `null` : livrable disparu.
+    numero: int | None
+    nom: str | None
+    #: Documents de livrable qui désignent ce livrable, les plus récents d'abord.
     documents: list[DocumentCarteOut]
 
 
@@ -152,6 +175,11 @@ class IncoherenceCarteOut(BaseModel):
     nature_libelle: str
     comparaison: list[LigneComparaison]
     message: str
+    #: Actions que l'incohérence, ouverte, refuse (MET-10, `synchronisation_action.refuse`) : la
+    #: carte ferme les fenêtres correspondantes avant même de les ouvrir. Vide pour un livrable
+    #: à rattacher, qui se signale sans retirer aucun bouton ; un phasage incohérent n'y met ni
+    #: le phasage ni les fenêtres de la génération (aperçu, correction, acompte).
+    actions_fermees: list[ActionMet10]
 
 
 class CorrectionOut(BaseModel):
@@ -172,6 +200,8 @@ class CarteContexteOut(BaseModel):
     resynchronisation, correction) : la carte applique l'état rendu sans relire le contexte.
     """
 
+    model_config = SORTIE_COMPLETE
+
     #: `null` si la transaction n'est associée à aucune étude ETIC Docs (HUB-06).
     etude: EtudeCarteOut | None
 
@@ -191,6 +221,12 @@ class CarteContexteOut(BaseModel):
     #: incohérences, fraîcheur) ; la non-conformité se signale et se corrige dans l'admin, qui
     #: valide le payload à chaque lecture (MET-07).
     intervenants: list[IntervenantCarteOut]
+
+    #: Section « Livrables » (MET-20) : une ligne par livrable identifié du JSON d'étude, dans
+    #: son ordre, avec ses documents de livrable ; puis les livrables que des documents désignent
+    #: encore sans que le JSON les porte. Payload lu défensivement, comme pour `intervenants`.
+    #: Vide sans étude.
+    livrables: list[LivrableSectionCarteOut]
 
     #: Lien profond vers la vue de l'étude dans l'admin (HUB-05). Servi aux seuls comptes
     #: `eticdocs.manage` (AUTH-08) — un `read` ou un `write` n'y verrait que sa page de profil —
@@ -231,6 +267,10 @@ class CarteContexteOut(BaseModel):
     #: intervenants » (HUB-09). Vide sans étude : il n'y a alors rien à générer.
     types_generables: list[TypeGenerableOut]
 
+    #: Avertissements de la génération que cette réponse conclut (GEN-12) : une diapositive à
+    #: reprendre à la main. Vide pour toute autre réponse.
+    avertissements: list[AvertissementGenerationOut] = []
+
 
 class ContexteCarteIn(TransactionHubSpotIn):
     """Corps de « compléter » depuis la carte (PHA-05, HUB-07).
@@ -247,6 +287,11 @@ class ContexteCarteIn(TransactionHubSpotIn):
 class RepartitionCarteIn(TransactionHubSpotIn, RepartitionIn):
     """Corps de « répartir » depuis la carte (PHA-05, HUB-07) : la transaction, et la
     répartition des JEH de chaque phase entre ses intervenants — la forme de l'admin."""
+
+
+class CorrectionPhasageCarteIn(TransactionHubSpotIn, CorrectionsIn):
+    """Corps de « corriger » l'aperçu d'une analyse prête depuis la carte (PHA-06, GEN-17) : la
+    transaction, et les phases ou les livrables corrigés — la forme de l'admin."""
 
 
 # --- Aperçu de l'analyse de phasage (HUB-07, PHA-06) ----------------------------------------
@@ -300,15 +345,18 @@ class PhaseCarteOut(BaseModel):
     date_fin: date | None
     #: Répartition des JEH de la phase entre les intervenants de la transaction (PHA-04).
     intervenants: list[IntervenantPhaseCarteOut]
+    #: Offerte : comptée dans les JEH, pas dans le prix total ; optionnelle : hors de tout total
+    #: (GEN-16).
+    offerte: bool
+    optionnelle: bool
 
 
-class LivrableCarteOut(BaseModel):
-    """Un livrable — et, à champs identiques, un élément à fournir par le client.
+class ElementCarteOut(BaseModel):
+    """Un élément à fournir par le client — et les champs texte d'un livrable.
 
-    Un seul schéma pour les deux listes : la carte les affiche sous deux titres, avec la même
-    mise en forme. Le JSON d'étude les sépare (`Livrable`, `ElementClient`) parce que leurs
-    sémantiques s'opposent et que l'admin en dérive ses types ; ici, deux schémas jumeaux ne
-    diraient rien de plus.
+    La carte affiche les deux listes sous deux titres, avec la même mise en forme. Le livrable
+    y ajoute sa phase de rattachement (`LivrableCarteOut`) ; son identifiant (MET-20) n'est
+    jamais servi.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -318,6 +366,20 @@ class LivrableCarteOut(BaseModel):
     utilisation: str | None
     ressources: str | None
     format: str | None
+
+
+class LivrableCarteOut(ElementCarteOut):
+    """Un livrable de l'aperçu, avec le numéro de la phase qui le produit (GEN-16)."""
+
+    #: `null` : le livrable n'est rattaché à aucune phase — signalé après application.
+    phase: int | None
+
+
+class ElementClientCarteOut(ElementCarteOut):
+    """Un élément à fournir par le client, avec les phases où il est nécessaire (GEN-16)."""
+
+    #: Vide : l'élément n'est rattaché à aucune phase — signalé après application.
+    phases: list[int]
 
 
 class JehIntervenantCarteOut(BaseModel):
@@ -353,7 +415,7 @@ class ApercuCarteOut(BaseModel):
     synthese: SyntheseCarteOut
     phases: list[PhaseCarteOut]
     livrables: list[LivrableCarteOut]
-    elements_client: list[LivrableCarteOut]
+    elements_client: list[ElementClientCarteOut]
     totaux: TotauxCarteOut
 
 
@@ -398,7 +460,7 @@ def apercu_carte_out(modele: EtudeJsonV4) -> ApercuCarteOut:
         phases=[PhaseCarteOut.model_validate(phase) for phase in modele.phases],
         livrables=[LivrableCarteOut.model_validate(livrable) for livrable in modele.livrables],
         elements_client=[
-            LivrableCarteOut.model_validate(element) for element in modele.elements_client
+            ElementClientCarteOut.model_validate(element) for element in modele.elements_client
         ],
         totaux=TotauxCarteOut.model_validate(modele.totaux),
     )

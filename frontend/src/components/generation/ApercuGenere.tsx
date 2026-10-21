@@ -1,36 +1,67 @@
+import { useState } from "react";
+import type { ChoixAcompte } from "../../hooks/useGeneration";
+import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../../hooks/useSaisies";
 import type { AvenantDemande } from "../../lib/avenants";
 import { grouperDonneesManquantes, type RefusConfirmation } from "../../lib/generation";
 import type {
   ApercuGeneration,
   DonneeManquante,
+  IncoherencePrevue,
   Regeneration,
-  TypeAvenant,
 } from "../../types/api";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { Card, CardBody, CardHeader, Donnee } from "../Card";
+import { EcartIncoherence } from "../EcartIncoherence";
 import { ErrorState } from "../ErrorState";
-import { LienExterne } from "../LienExterne";
+import { DemandesGeneration, DocumentConcerne, type ReponseDemande } from "./DemandesGeneration";
 
 /**
  * L'aperçu : ce que la génération produirait, et rien de plus qu'elle ne produirait.
  *
+ * Ce que la fenêtre demande — un intervenant ou un livrable à désigner, une confirmation —
+ * vient du serveur (`demandes`, §5.7), et se rend par `DemandesGeneration`.
+ *
  * Il porte aussi les refus de la génération elle-même, quand les données ont changé entre la
  * vérification et le clic : ils sont rendus par les MÊMES blocs, parce qu'ils disent la même
  * chose — ce n'est pas une panne, c'est l'aperçu qui a vieilli.
+ *
+ * « Générer » attend que tout soit posé : aucune action en vol (`occupe`), aucune saisie
+ * ouverte et non enregistrée dans une fenêtre (`useSaisies`), qui serait perdue sans un mot,
+ * et, pour doubler un document envoyé ou signé, la case cochée sur CET aperçu (GEN-06).
  */
 export function ApercuGenere({
   apercu,
   onFaireAvenant,
+  onRepondre,
+  onApercu,
+  occupe,
+  verification,
   enCours,
   onGenerer,
   onRevalider,
   refusManquantes,
   refusConfirmation: refus,
   erreurGeneration,
+  enregistrementAcompte,
+  erreurAcompte,
+  onEnregistrerAcompte,
 }: {
   apercu: ApercuGeneration;
   onFaireAvenant: (demande: AvenantDemande) => void;
+  /** Réponse à une désignation : la vérification repart aussitôt. */
+  onRepondre: (reponse: ReponseDemande) => void;
+  /** Aperçu recalculé par une correction enregistrée (GEN-17) : il remplace l'actuel. */
+  onApercu: (apercu: ApercuGeneration) => void;
+  /** Vrai pendant l'enregistrement de l'acompte (GEN-18). */
+  enregistrementAcompte: boolean;
+  erreurAcompte: unknown;
+  /** Enregistre l'acompte ; l'aperçu recalculé par le serveur remplace celui-ci. */
+  onEnregistrerAcompte: (choix: ChoixAcompte) => void;
+  /** Vrai tant qu'une action de génération est en vol, quelle qu'elle soit. */
+  occupe: boolean;
+  /** Vrai pendant une vérification : l'aperçu affiché est en passe d'être remplacé. */
+  verification: boolean;
   enCours: boolean;
   onGenerer: (confirmation: boolean) => void;
   onRevalider: () => void;
@@ -43,13 +74,29 @@ export function ApercuGenere({
     refusManquantes.length > 0 ? refusManquantes : apercu.donnees_manquantes;
   const sourcesIndisponibles = apercu.sources_indisponibles;
   const perime = refusManquantes.length > 0;
-  const confirmationDue = apercu.regeneration?.confirmation_requise === true || refus !== null;
-  const generationPossible = !perime && apercu.generation_possible;
+  const incoherences = apercu.incoherences_ouvertes;
+  // Celles du serveur : un refus de confirmation fait revérifier, et l'aperçu rafraîchi porte
+  // la demande de confirmation (`GenerationEtude`).
+  const demandes = apercu.demandes;
+  const confirmationDue = demandes.some((demande) => demande.sorte === "confirmation");
+  // L'accord ne vaut que pour l'aperçu sur lequel il a été donné : un aperçu recalculé le retire.
+  const [accordDonnePour, setAccordDonnePour] = useState<ApercuGeneration | null>(null);
+  const accordDonne = accordDonnePour === apercu;
+  const saisies = useSaisies();
+  const pret = !perime && !occupe && apercu.generation_possible;
+  const generationPossible = pret && (!confirmationDue || accordDonne) && !saisies.enCours;
+  const designationAttendue =
+    demandes.some(
+      (demande) =>
+        (demande.sorte === "intervenant" && demande.hubspot_contact_id === null) ||
+        (demande.sorte === "livrable" && demande.livrable_id === null),
+    ) ||
+    (pret && confirmationDue && !accordDonne);
 
   return (
     <Card>
       <CardHeader
-        titre={`${apercu.type_code} — ${apercu.type_libelle}`}
+        titre={`${apercu.type_code_affiche} — ${apercu.type_libelle}`}
         actions={<Badge ton="neutre">{apercu.famille_libelle}</Badge>}
       />
       <CardBody className="space-y-4">
@@ -58,15 +105,40 @@ export function ApercuGenere({
             <span className="break-words">{apercu.nom_fichier}</span>
           </Donnee>
           <Donnee libelle="Prêt à générer">
-            {generationPossible ? (
+            {pret && !designationAttendue ? (
               <Badge ton="ok">Oui</Badge>
-            ) : (
+            ) : designationAttendue ? (
+              <Badge ton="warn">Choix à faire ci-dessous</Badge>
+            ) : incoherences.length > 0 ? (
+              <Badge ton="warn">Incohérence à corriger</Badge>
+            ) : manquantes.length > 0 ? (
               <Badge ton="warn">
                 {manquantes.length} donnée{manquantes.length > 1 ? "s" : ""} à compléter
               </Badge>
+            ) : (
+              <Badge ton="neutre">Vérification…</Badge>
             )}
           </Donnee>
         </dl>
+
+        <SaisiesContext value={saisies.signaler}>
+          <DemandesGeneration
+            apercu={apercu}
+            onApercu={onApercu}
+            onRevalider={onRevalider}
+            demandes={demandes}
+            regeneration={apercu.regeneration}
+            refus={refus}
+            occupe={occupe || verification || enCours || enregistrementAcompte}
+            onRepondre={onRepondre}
+            onFaireAvenant={onFaireAvenant}
+            enregistrementAcompte={enregistrementAcompte}
+            erreurAcompte={erreurAcompte}
+            onEnregistrerAcompte={onEnregistrerAcompte}
+            accordRegeneration={accordDonne}
+            onAccorderRegeneration={(accorde) => setAccordDonnePour(accorde ? apercu : null)}
+          />
+        </SaisiesContext>
 
         {sourcesIndisponibles.length > 0 && (
           <p className="rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-sm text-ink">
@@ -76,17 +148,14 @@ export function ApercuGenere({
           </p>
         )}
 
+        {incoherences.length > 0 && <IncoherencesOuvertes incoherences={incoherences} />}
+
         {manquantes.length > 0 && (
           <DonneesManquantes donnees={manquantes} perime={perime} onRevalider={onRevalider} />
         )}
 
-        {apercu.regeneration && (
-          <BlocRegeneration
-            regeneration={apercu.regeneration}
-            message={refus?.message ?? apercu.regeneration.message}
-            avenant={refus?.avenant ?? apercu.regeneration.avenant}
-            onFaireAvenant={onFaireAvenant}
-          />
+        {apercu.regeneration?.issue === "remplacement" && !confirmationDue && (
+          <BlocRemplacement regeneration={apercu.regeneration} />
         )}
 
         {erreurGeneration ? <ErrorState erreur={erreurGeneration} compact /> : null}
@@ -100,12 +169,17 @@ export function ApercuGenere({
             // qu'elle soit due ne change rien, mais laisserait croire qu'elle a été demandée.
             onClick={() => onGenerer(confirmationDue)}
           >
-            {confirmationDue ? "Générer malgré tout" : "Générer le document"}
+            Générer le document
           </Button>
-          {!generationPossible && (
-            <span className="text-xs text-muted">
-              Corrigez les données ci-dessus, puis relancez la vérification.
-            </span>
+          {saisies.enCours ? (
+            <span className="text-xs text-muted">{MOTIF_SAISIE_EN_COURS}</span>
+          ) : (
+            !generationPossible &&
+            (manquantes.length > 0 || incoherences.length > 0) && (
+              <span className="text-xs text-muted">
+                Corrigez les données ci-dessus, puis relancez la vérification.
+              </span>
+            )
           )}
         </div>
       </CardBody>
@@ -171,54 +245,42 @@ function DonneesManquantes({
 }
 
 /**
- * GEN-06 — ce que la génération ferait d'un document de même type déjà présent.
- *
- * Deux issues, et elles ne se ressemblent pas : un brouillon généré CÈDE SA PLACE, son
- * fichier partant à la corbeille du Drive, sans rien demander ; un document envoyé ou signé
- * est CONSERVÉ, et la confirmation commence par suggérer l'avenant plutôt que le doublon.
- * La suggestion est un bouton qui lance l'avenant sur le document conservé — la formuler sans
- * l'outiller reviendrait à demander à l'utilisateur de retrouver lui-même le bon type.
+ * GEN-06 — un brouillon généré de ce type existe déjà : il CÈDE SA PLACE, son fichier partant
+ * à la corbeille du Drive, sans rien demander. Un document envoyé ou signé, lui, est une
+ * demande de confirmation (`DemandesGeneration`).
  */
-function BlocRegeneration({
-  regeneration,
-  message,
-  avenant,
-  onFaireAvenant,
-}: {
-  regeneration: Regeneration;
-  message: string;
-  avenant: TypeAvenant | null;
-  onFaireAvenant: (demande: AvenantDemande) => void;
-}) {
-  const remplacement = regeneration.issue === "remplacement";
-  const bordure = remplacement ? "border-info/30 bg-info/5" : "border-warn/30 bg-warn/5";
-  const couleur = remplacement ? "text-info" : "text-warn";
-
+function BlocRemplacement({ regeneration }: { regeneration: Regeneration }) {
   return (
-    <div className={`rounded-lg border px-4 py-3 ${bordure}`}>
-      <p className={`text-sm font-semibold ${couleur}`}>
-        {remplacement
-          ? "Un brouillon de ce type existe déjà : il sera remplacé"
-          : "Un document de ce type a déjà été envoyé ou signé"}
+    <div className="rounded-lg border border-info/30 bg-info/5 px-4 py-3">
+      <p className="text-sm font-semibold text-info">
+        Un brouillon de ce type existe déjà : il sera remplacé
       </p>
-      <p className="mt-1 max-w-prose text-sm text-ink">{message}</p>
-      <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <LienExterne href={regeneration.document.lien_drive}>
-          {regeneration.document.nom_fichier}
-        </LienExterne>
-        <Badge ton="neutre">{regeneration.document.statut_libelle}</Badge>
-      </p>
-      {avenant && (
-        <div className="mt-3">
-          <Button
-            taille="sm"
-            variante="secondaire"
-            onClick={() => onFaireAvenant({ parent: regeneration.document, type: avenant })}
-          >
-            Générer plutôt un {avenant.libelle.toLocaleLowerCase("fr-FR")}
-          </Button>
-        </div>
-      )}
+      <p className="mt-1 max-w-prose text-sm text-ink">{regeneration.message}</p>
+      <DocumentConcerne regeneration={regeneration} />
     </div>
   );
 }
+
+/**
+ * MET-10 — une incohérence ouverte refuse la génération : le JSON ne concorde pas avec la
+ * transaction. L'aperçu s'ouvre quand même, pour servir la correction qui la répare ; il la
+ * rédige comme l'écran des incohérences.
+ */
+function IncoherencesOuvertes({ incoherences }: { incoherences: IncoherencePrevue[] }) {
+  return (
+    <div role="alert" className="rounded-lg border border-warn/30 bg-warn/5 px-4 py-3">
+      <p className="text-sm font-semibold text-warn">
+        Ce document ne peut pas être généré tant que l'étude est incohérente
+      </p>
+      <ul className="mt-2 space-y-3">
+        {incoherences.map((incoherence, index) => (
+          <li key={`${incoherence.nature}-${index}`}>
+            <p className="text-sm font-medium text-ink">{incoherence.nature_libelle}</p>
+            <EcartIncoherence comparaison={incoherence.comparaison} message={incoherence.message} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+

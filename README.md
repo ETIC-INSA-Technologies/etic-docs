@@ -172,6 +172,14 @@ Règles :
   **avant** le déploiement.
 - **Un secret ne quitte jamais le serveur.** Ni `ETIC_APP_SECRET`, ni `HUBSPOT_PRIVATE_APP_TOKEN`,
   ni `GOOGLE_SERVICE_ACCOUNT_JSON` n'apparaissent dans un bundle frontend ou dans un log.
+- **Délais des appels Google** (`INTEGRATIONS.md` §3.3) : une lecture prend
+  `EXTERNAL_TIMEOUT_SECONDS` (10 s) ; les trois appels lourds ont chacun le leur, et ne sont
+  jamais rejoués — `GOOGLE_TIMEOUT_COPIE_SECONDS` (copie du template, 20 s),
+  `GOOGLE_TIMEOUT_LOT_SECONDS` (lot `batchUpdate` de composition ou de remplacement, 20 s),
+  `GOOGLE_TIMEOUT_EXPORT_SECONDS` (export PDF, 40 s). Chacun doit rester **sous 90 s**, le délai
+  après lequel la carte abandonne une génération (`hubspot-card/README.md`) : la garde de
+  configuration refuse une valeur de 90 ou plus. Les défauts sont à ajuster d'après les durées
+  mesurées en recette (`INTEGRATIONS.md` §7, point 22).
 
 ---
 
@@ -281,10 +289,11 @@ PostgreSQL** (`pg_advisory_lock` — plusieurs répliques ne migrent jamais en c
 `alembic upgrade head` puis `python -m seeds.seed`, et n'`exec` le serveur qu'en cas de succès :
 l'API ne sert jamais sur un schéma en retard, et un échec de migration empêche le démarrage au lieu
 de le dégrader. Le seed est *create-only* : **un redéploiement n'écrase jamais ce qu'un
-administrateur a modifié**. Il pose les paramètres applicatifs et les quinze **types de
+administrateur a modifié**. Il pose les paramètres applicatifs et les seize **types de
 référence** (PC, CE, RM…) avec leurs liens d'avenant de départ, et recrée un type de référence
 manquant ; les types libres (factures…), templates et balises se règlent dans l'admin
-(`DATABASE.md` §7).
+(`DATABASE.md` §7), les balises des templates d'ETIC s'importent à la demande (« Importer les
+balises de référence »).
 
 Pour ouvrir un shell de maintenance **sans** migrer, court-circuiter l'entrypoint :
 
@@ -520,17 +529,62 @@ curl -s http://127.0.0.1:8001/health  # port de diagnostic, boucle locale
 > cycle de vie propre. Seules les migrations Alembic modifient la base, avec le rôle
 > `eticdocs_owner`.
 
+#### Importer les balises de référence
+
+Le seed ne crée aucune balise (cahier §15.15). Celles qu'emploient les templates d'ETIC sont
+listées, avec les types de référence qui les emploient, dans `backend/seeds/balises_reference.json`
+(dans l'image), et s'importent **à la demande** — après le push qui a apporté la liste ou une
+nouvelle version, une fois le déploiement terminé. L'import **complète** : il crée les balises
+absentes et rattache celles qui manquent à leurs types, sans jamais modifier, détacher ni supprimer
+une balise. Une balise retirée d'un type de la liste dans l'admin y est donc remise au prochain
+import.
+
+**Où** : Dokploy → projet ETIC Docs → conteneur `api` → terminal (le répertoire courant est
+`/srv/eticdocs`). En SSH, la même commande précédée de `docker compose exec api`.
+
+```bash
+python scripts/importer_balises.py --simulation   # d'abord : ce que l'import ferait, rien d'écrit
+python scripts/importer_balises.py                # puis l'import
+```
+
+La simulation joue tout, vérification des propriétés sur le portail HubSpot comprise (en lecture),
+puis annule : son rapport est celui de l'import. **Attendu**, sur une base sans balise : toutes les
+balises de la liste créées et leurs rattachements ajoutés, type par type, puis
+`Bilan : … 0 écart(s), 0 refus.` Le rapport liste aussi :
+
+- les **écarts** — une balise déjà en base dont la source ou le format diffère de la liste : elle
+  est laissée telle quelle (et rattachée quand même) ; à trancher dans Admin → Balises ;
+- les **libellés différents** — description changée dans l'admin : laissée telle quelle ;
+- les **refus** — par exemple une propriété HubSpot absente du portail : la balise n'est pas créée,
+  le reste de l'import passe ;
+- les **types absents** de la base — leurs balises sont créées pour les autres types.
+
+Une balise que l'admin avait retirée d'un type de la liste y est rattachée de nouveau : le rapport
+la liste à part (« rattachées de nouveau après un retrait par l'admin ») ; à retirer encore dans
+Admin → Types de documents si le retrait était voulu. Un second import ne crée ni ne rattache rien
+(`rien à écrire`). L'import se journalise comme l'admin, par l'acteur système : une
+`balise.creation` par balise créée, une `type.modification` par type complété
+(`details.origine = "import"`). Les avertissements (HubSpot qui n'a pas répondu, avec sa cause)
+sortent en JSON sur la sortie d'erreur, à côté du rapport. Code de sortie non nul : une erreur a
+empêché l'import, et rien n'a été écrit.
+
 #### Remise à zéro des types de référence (`0026`, une fois)
 
 Le déploiement qui apporte les types de référence (cahier §15.19) **vide la base de
 production**, sauf les paramètres : la migration `0026` efface documents, types, balises, études,
 JSON, analyses, incohérences, journal d'audit, liaisons de comptes, sessions et jetons ; les
-fichiers du Drive ne sont pas touchés. Le seed sème ensuite les quinze types de référence. Après
-ce déploiement :
+fichiers du Drive ne sont pas touchés. Le seed sème ensuite les seize types de référence.
+`0026` est irréversible (son `downgrade` ne restaure rien).
+
+**Avant le push**, prendre une sauvegarde fraîche de la base `eticdocs` : en production, lancer
+une exécution du service de sauvegarde d'ETIC Members (`docs/etic-data/README.md` §
+« Sauvegardes ») et en vérifier l'artefact (`pg_restore --list`, section A ci-dessous). C'est le
+seul moyen de retrouver l'état d'avant. Après ce déploiement :
 
 1. se reconnecter à l'admin (sessions effacées) ;
-2. dans **Types de documents**, associer templates et balises aux types de référence, et recréer
-   les types libres utiles (factures FA, FI, FS) ; recréer les balises ;
+2. importer les balises de référence (ci-dessus) ; dans **Types de documents**, associer les
+   templates aux types de référence, et recréer les types libres utiles (factures FA, FI, FS) et
+   leurs balises ;
 3. refaire la liaison de la carte HubSpot pour chaque membre (liaisons effacées) ;
 4. rouvrir la carte sur chaque transaction en cours : l'étude s'y recrée.
 
@@ -724,7 +778,7 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 1 | Déclarer l'application satellite `eticdocs` | Admin ETIC Members → Applications (`eticmembers.access.manage`) | `ETIC_APP_CODE`, `ETIC_APP_SECRET` **(affiché une seule fois)** |
 | 2 | Activer le SSO et déclarer la `redirect_uri` **`https://docs.etic-insa.com/api/v1/auth/callback`** — c'est exactement `{ADMIN_BASE_URL}/api/v1/auth/callback`, la valeur construite par `app/api/v1/auth.py` | Idem — comparaison **octet pour octet**, HTTPS obligatoire, ni slash final, ni query, ni fragment | Flux SSO fonctionnel |
 | 3 | Créer les permissions `eticdocs.read`, `eticdocs.write` et `eticdocs.manage` et les attribuer — cumulatives, un seul niveau par groupe suffit : `read` aux membres qui consultent, `write` aux chargés et responsables commerciaux, `manage` au DSI seul (seul droit qui ouvre l'admin) | Admin ETIC Members | AUTH-02, AUTH-08 |
-| 4 | Rattacher les scopes `eticmembers.directory.read` (`eticmembers.directory.contact` n'est **plus** requis depuis le retrait du repli par email, `INTEGRATIONS.md` §2.4), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06 |
+| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis** depuis le 2026-10-19 par les contacts ETIC de la génération, e-mail et téléphone, `INTEGRATIONS.md` §2.4 — sans lui, une génération qui les emploie est refusée), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06, GEN-19 |
 | 5 | Créer le projet développeur et l'**app privée** HubSpot, avec les **scopes de lecture seule** listés dans `INTEGRATIONS.md` §1.2 | Compte développeur HubSpot | `HUBSPOT_PRIVATE_APP_TOKEN`, `HUBSPOT_APP_SECRET` |
 | 6 | ~~**Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature~~ — **établi** (2026-09-06) : query string signée (`userId`, `portalId`, `userEmail`) | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
 | 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
@@ -738,6 +792,7 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 15 | Mettre à jour **`ETIC_MEMBERS_AUTHORIZE_URL`** dans l'environnement déployé : `https://auth.etic-insa.com/api/v1/auth/sso/authorize`, **avant** le déploiement d'ETIC Members 2.0 (contrat `AUTHENTICATION.md` 2.0.0 : l'ancienne page `https://admin.etic-insa.com/authorize` est supprimée, la connexion est cassée sans cette mise à jour) | Dokploy → variables d'environnement de `api` | SSO fonctionnel avec ETIC Members 2.0 |
 | 16 | Après toute **rotation du secret** de `eticdocs` dans ETIC Members : reporter le nouveau `ETIC_APP_SECRET` et redéployer **sous 24 h** (l'ancien secret cesse d'être accepté ensuite) — **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » | Dokploy → variables d'environnement de `api` | Aucune coupure à la rotation |
 | 17 | Ajouter **`ENCRYPTION_KEY`** (`openssl rand -hex 32`, distincte de `SESSION_SECRET`) **avant** le déploiement qui l'introduit, puis ressaisir la clé API Claude dans Paramètres — ordre détaillé dans « Déployer et mettre à jour » | Dokploy → variables d'environnement de `api` ; admin → Paramètres | Démarrage de l'API, analyse du phasage |
+| 18 | **Importer les balises de référence** après le déploiement qui apporte `backend/seeds/balises_reference.json` (et après chaque nouvelle version de la liste) : `python scripts/importer_balises.py --simulation`, puis sans l'option — détail dans « Déployer et mettre à jour » | Dokploy → conteneur `api` → terminal | Balises des templates d'ETIC déclarées et rattachées à leurs types |
 
 ---
 

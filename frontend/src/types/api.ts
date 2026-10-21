@@ -64,8 +64,9 @@ export type EtudeJsonEcriture = S["EtudeJsonEditionIn"];
  *  recalculé, les incohérences qu'il créerait, et les sources dont le contrôle n'a pas
  *  pu être fait — une liste d'incohérences vide n'y a pas le même sens. */
 export type SimulationEtudeJson = S["SimulationEditionJsonOut"];
-/** Incohérence qu'une édition créerait : même vocabulaire qu'une incohérence ouverte,
- *  message déjà rédigé par le serveur. */
+/** Incohérence annoncée — qu'une édition créerait, qu'une correction de la génération vient
+ *  de créer, ou ouverte et refusant la génération d'un aperçu : même vocabulaire qu'une
+ *  incohérence ouverte, message déjà rédigé par le serveur. */
 export type IncoherencePrevue = S["IncoherencePrevue"];
 /** Intervenant du bloc Personnes : identifiant de contact et taux de rétribution (§5.4.5). */
 export type IntervenantEtude = S["Intervenant"];
@@ -99,6 +100,9 @@ export type VerificationTransactions = S["VerificationTransactionsOut"];
 export type Document = S["DocumentGestionOut"];
 export type StatutDocument = Document["statut"];
 export type DocumentStatutEcriture = S["DocumentStatutIn"];
+/** Livrable que désigne un document de livrable (PVFR, MET-20) : numéro L<n> et nom, servis. */
+export type LivrableDesigne = S["LivrableDesigneOut"];
+export type DocumentLivrableEcriture = S["DocumentLivrableIn"];
 export type ParamsDocuments = Query<"lister_documents_api_v1_documents_get">;
 export type TriDocuments = NonNullable<ParamsDocuments["tri"]>;
 /** Type d'avenant générable sur un document signé : la seule source de « + → Faire un
@@ -115,11 +119,54 @@ export type ApercuGeneration = S["ApercuGenerationOut"];
 export type DonneeManquante = S["DonneeManquanteOut"];
 /** Ce que la génération ferait d'un document de même type déjà présent (GEN-06). */
 export type Regeneration = S["RegenerationOut"];
+/** Ce que la fenêtre de génération demande, décidé par le serveur (§5.7) : l'écran rend
+ *  chaque demande selon sa `sorte`, sans rien décider. */
+export type DemandeGeneration = ApercuGeneration["demandes"][number];
+export type DemandeIntervenant = S["DemandeIntervenantOut"];
+export type DemandeLivrable = S["DemandeLivrableOut"];
+export type DemandeConfirmation = S["DemandeConfirmationOut"];
+/** GEN-17 — les phases à corriger, pré-remplies du JSON, et les intervenants entre qui
+ *  répartir leurs JEH. */
+export type DemandePhases = S["DemandePhasesOut"];
+/** GEN-17 — les livrables à corriger (ajouter, retirer, réordonner), pré-remplis du JSON. */
+export type DemandeLivrables = S["DemandeLivrablesOut"];
+export type PhaseACorriger = S["PhaseACorrigerOut"];
+/** Un livrable de l'éditeur : son `id` (MET-20) se renvoie tel quel, jamais affiché. */
+export type LivrableACorriger = S["LivrableACorrigerOut"];
+export type OptionPhase = S["OptionPhaseOut"];
+/** GEN-17 — les éléments à fournir par le client à corriger, avec leurs phases (GEN-16). */
+export type DemandeElementsClient = S["DemandeElementsClientOut"];
+export type ElementClientACorriger = S["ElementClientACorrigerOut"];
+/** Ce que l'éditeur des phases, des livrables et des éléments client renvoie — fenêtre de
+ *  génération (GEN-17) comme aperçu de l'analyse de phasage (PHA-06). Une liste omise n'est
+ *  pas touchée. */
+export type CorrectionsEcriture = S["CorrectionsIn"];
+export type PhaseCorrigee = S["PhaseCorrigeeIn"];
+export type LivrableCorrige = S["LivrableCorrigeIn"];
+export type ElementClientCorrige = S["ElementClientCorrigeIn"];
+export type CorrectionGenerationEcriture = S["CorrectionGenerationIn"];
+/** Réponse de l'enregistrement d'une correction : l'aperçu recalculé et les incohérences
+ *  créées, annoncées (MET-17). */
+export type CorrectionGeneration = S["CorrectionGenerationOut"];
+/** Acompte d'une PC, CE ou BC (GEN-18) : il s'enregistre à part, avant la génération. */
+export type DemandeAcompte = S["DemandeAcompteOut"];
+/** Corps de l'enregistrement de l'acompte : la cible de l'aperçu, plus le choix. */
+export type AcompteGeneration = S["AcompteGenerationIn"];
+/** Type de client, particulier ou entreprise (GEN-14) : il s'enregistre à part, avant la
+ *  génération. */
+export type DemandeTypeClient = S["DemandeTypeClientOut"];
+export type TypeClient = DemandeTypeClient["type_client"];
+/** Corps de l'enregistrement du type de client : la cible de l'aperçu, plus le choix. */
+export type TypeClientGeneration = S["TypeClientGenerationIn"];
 /** Corps de la simulation : l'étude, le type et, pour un document intervenant, la personne. */
 export type GenerationSimulation = S["GenerationIn"];
 /** Corps de la génération : la simulation, plus la confirmation qu'exige la régénération
  *  d'un document envoyé ou signé (GEN-06). */
 export type GenerationEcriture = S["GenerationConfirmeeIn"];
+/** Le document généré, et ce qu'une génération aboutie laisse à reprendre à la main. */
+export type DocumentGenere = S["DocumentGenereOut"];
+/** Une diapositive à reprendre (GEN-12) : le message, rédigé par le serveur, s'affiche tel quel. */
+export type AvertissementGeneration = S["AvertissementGenerationOut"];
 
 /* -- Analyse du phasage technique ----------------------------------------- */
 

@@ -103,6 +103,7 @@ def extraction_complete() -> dict[str, Any]:
                 "utilisation": "Administré par le client depuis l'interface du CMS.",
                 "ressources": "Hébergement mutualisé fourni par le client.",
                 "format": "Site en ligne + code source",
+                "phase": 2,
             }
         ],
         "elements_client": [
@@ -112,6 +113,7 @@ def extraction_complete() -> dict[str, Any]:
                 "utilisation": "Sert de base aux maquettes de la phase 1.",
                 "ressources": None,
                 "format": "PDF",
+                "phases": [1],
             }
         ],
     }

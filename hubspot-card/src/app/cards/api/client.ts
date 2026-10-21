@@ -21,16 +21,29 @@ import {
   CODE_CONTRACT_TYPE_MISMATCH,
   CODE_REPONSE_ILLISIBLE,
   CODE_STUDY_NUMBER_MISMATCH,
+  CODE_VALIDATION_ERROR,
+  ECART_REPARTITION_A_SAISIR,
+  RAISON_AVENANT_CONCURRENT,
+  RAISON_BROUILLON_CONCURRENT,
+  RAISON_BROUILLON_MODIFIE,
+  RAISON_CORRECTION_INCOHERENTE,
+  RAISON_DONNEES_MANQUANTES,
   RAISON_ETUDE_INCOHERENTE,
+  RAISON_NUMERO_INTERVENANT_CONCURRENT,
+  TYPE_CONFIRMATION_REQUISE,
   type AnalysePhasage,
   type ApercuGeneration,
+  type CibleGeneration,
   type ContexteCarte,
+  type CorrectionGeneration,
+  type DonneeManquante,
   type EnveloppeErreur,
   type EtatPhasage,
   type FenetreRetribution,
   type FraisEtude,
   type JehIntervenant,
   type LienDepot,
+  type TypeClient,
 } from './types.ts';
 
 /**
@@ -94,6 +107,81 @@ export function refusPourIncoherence(erreur: ErreurApi): boolean {
     erreur.code === CODE_CONTRACT_TYPE_MISMATCH ||
     (erreur.code === CODE_CONFLICT &&
       erreur.details?.raison === RAISON_ETUDE_INCOHERENTE)
+  );
+}
+
+/**
+ * Vrai si le refus d'une generation dit que l'etude a bouge depuis l'apercu : le brouillon a
+ * remplacer a change, une generation concurrente (meme document, avenant, numero
+ * d'intervenant), l'etude est devenue incoherente, ou le document est passe a « envoye » ou
+ * « signe » (confirmation requise, GEN-06). La fenetre resimule alors, pour montrer l'apercu a
+ * jour — sa demande de confirmation comprise. Un autre refus garde l'apercu : il ne dit rien de
+ * plus que lui.
+ */
+export function refusARevoir(erreur: ErreurApi): boolean {
+  const raison = erreur.details?.raison;
+  if (
+    erreur.code === CODE_CONFLICT &&
+    (raison === RAISON_BROUILLON_MODIFIE ||
+      raison === RAISON_BROUILLON_CONCURRENT ||
+      raison === RAISON_AVENANT_CONCURRENT ||
+      raison === RAISON_NUMERO_INTERVENANT_CONCURRENT ||
+      raison === RAISON_ETUDE_INCOHERENTE)
+  ) {
+    return true;
+  }
+  const erreurs = erreur.details?.errors;
+  return (
+    erreur.code === CODE_VALIDATION_ERROR &&
+    Array.isArray(erreurs) &&
+    erreurs.some(
+      (entree) =>
+        typeof entree === 'object' &&
+        entree !== null &&
+        (entree as Record<string, unknown>).type === TYPE_CONFIRMATION_REQUISE,
+    )
+  );
+}
+
+/**
+ * Vrai si le refus d'une correction de la fenetre de generation (GEN-17) dit que sa repartition
+ * omet un intervenant ajoute dans HubSpot pendant que la fenetre etait ouverte
+ * (`correction_incoherente`, ecart `repartition_a_saisir`) : rien n'est ecrit, et la correction
+ * relance l'apercu, qui ajoute l'intervenant a l'editeur. Lu par `useGeneration.corriger`
+ * seulement — tout autre refus de la correction garde l'apercu.
+ */
+export function refusRepartitionASaisir(erreur: ErreurApi): boolean {
+  const ecarts = erreur.details?.ecarts;
+  return (
+    erreur.code === CODE_CONFLICT &&
+    erreur.details?.raison === RAISON_CORRECTION_INCOHERENTE &&
+    Array.isArray(ecarts) &&
+    ecarts.includes(ECART_REPARTITION_A_SAISIR)
+  );
+}
+
+/**
+ * Donnees manquantes portees par un refus de generation (`409 donnees_manquantes`), ou une liste
+ * vide. Le refus porte exactement ce que porte l'apercu : la fenetre les affiche de la meme
+ * facon. Une entree mal formee est ignoree plutot que de faire echouer l'affichage (NFR-06).
+ */
+export function donneesManquantesDuRefus(erreur: ErreurApi): DonneeManquante[] {
+  if (
+    erreur.code !== CODE_CONFLICT ||
+    erreur.details?.raison !== RAISON_DONNEES_MANQUANTES
+  ) {
+    return [];
+  }
+  const entrees = erreur.details.donnees_manquantes;
+  if (!Array.isArray(entrees)) {
+    return [];
+  }
+  return entrees.filter(
+    (entree): entree is DonneeManquante =>
+      typeof entree === 'object' &&
+      entree !== null &&
+      typeof (entree as Record<string, unknown>).libelle === 'string' &&
+      typeof (entree as Record<string, unknown>).message === 'string',
   );
 }
 
@@ -371,6 +459,26 @@ export function repartirPhasage(
 }
 
 /**
+ * Correction de l'aperçu d'une analyse prête, avant confirmation (PHA-06, GEN-17) : phases (et la
+ * répartition de leurs JEH) ou livrables. Rien n'est écrit au JSON d'étude ; une correction que la
+ * transaction contredit est refusée (409), l'analyse restant prête.
+ */
+export function corrigerPhasage(
+  hubspotDealId: string,
+  corrections: CorrectionsEnvoyees,
+): Promise<AnalysePhasage> {
+  return appeler<AnalysePhasage>('/phasage/corriger', {
+    methode: 'POST',
+    corps: {
+      hubspot_deal_id: hubspotDealId,
+      phases: corrections.phases,
+      livrables: corrections.livrables,
+      elements_client: corrections.elements_client,
+    },
+  });
+}
+
+/**
  * Deuxième issue de l'attente (PHA-05) : rendre au fournisseur le résultat conservé et le
  * document, éclairés par un contexte complémentaire de 1000 caractères au plus. L'analyse
  * repasse `en_cours` ; un texte plus long est refusé par le serveur (422) avant tout appel.
@@ -428,32 +536,146 @@ export function abandonnerPhasage(
  * generation, la copie d'un template Google et l'export PDF passant par les API Google.
  */
 
+/** Le corps commun des actions de generation : la transaction et la cible de l'apercu. */
+function corpsCible(hubspotDealId: string, cible: CibleGeneration) {
+  return {
+    hubspot_deal_id: hubspotDealId,
+    type_document_id: cible.type_document_id,
+    hubspot_contact_id: cible.hubspot_contact_id,
+    livrable_id: cible.livrable_id,
+    document_parent_id: cible.document_parent_id,
+  };
+}
+
 /**
  * Aperçu d'une generation, **sans rien creer** (GEN-04, GEN-06) : le seul aller-retour
  * d'avant-clic. Rien ne doit etre genere avant d'etre passe par ici — c'est la simulation qui dit
  * si la generation est possible, ce qui manque, et si un document existant serait remplace.
  *
- * `hubspotContactId` designe l'intervenant d'un document intervenant (HUB-09, MET-16) ; `null`
- * pour un document d'etude (HUB-08). `documentParentId` designe le document signe qu'un avenant
- * complete (§15.14) ; `null` hors avenant. Un avenant intervenant (ARM) reprend l'intervenant de
- * son document d'origine : `hubspotContactId` reste alors `null`.
+ * La reponse dit aussi ce que la fenetre doit demander (`demandes`, §5.7) : les designations s'y
+ * repondent par la `cible` envoyee ici, la confirmation par celle de la generation.
  */
 export function simulerGeneration(
   hubspotDealId: string,
-  typeDocumentId: number,
-  hubspotContactId: string | null,
-  documentParentId: number | null,
+  cible: CibleGeneration,
 ): Promise<ApercuGeneration> {
   return appeler<ApercuGeneration>('/generation/simulation', {
     methode: 'POST',
     timeout: TIMEOUT_GENERATION_MS,
     corps: {
-      hubspot_deal_id: hubspotDealId,
-      type_document_id: typeDocumentId,
-      hubspot_contact_id: hubspotContactId,
-      document_parent_id: documentParentId,
+      ...corpsCible(hubspotDealId, cible),
     },
   });
+}
+
+/**
+ * Enregistre la fenetre d'acompte d'une PC, CE ou BC (GEN-18) — actif ou non, et son pourcentage
+ * — avant la generation, et rend l'**apercu recalcule** de la meme cible : la carte remplace le
+ * sien par celui-la, sans seconde simulation.
+ */
+export function enregistrerAcompte(
+  hubspotDealId: string,
+  cible: CibleGeneration,
+  choix: ChoixAcompte,
+): Promise<ApercuGeneration> {
+  return appeler<ApercuGeneration>('/generation/acompte', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      ...corpsCible(hubspotDealId, cible),
+      actif: choix.actif,
+      pourcentage: choix.pourcentage,
+    },
+  });
+}
+
+/**
+ * Enregistre la correction des phases et des livrables (GEN-17) avant la generation : le JSON
+ * d'etude est ecrit, la reponse porte l'**apercu recalcule** et les incoherences creees, annoncees
+ * (MET-17) ; l'apercu dit si la generation reste possible. Une liste absente n'est pas touchee.
+ * La cible entiere accompagne le type (document d'origine, intervenant, livrable).
+ */
+export function corrigerAvantGeneration(
+  hubspotDealId: string,
+  cible: CibleGeneration,
+  corrections: CorrectionsEnvoyees,
+): Promise<CorrectionGeneration> {
+  return appeler<CorrectionGeneration>('/generation/correction', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      ...corpsCible(hubspotDealId, cible),
+      phases: corrections.phases,
+      livrables: corrections.livrables,
+      elements_client: corrections.elements_client,
+      confirmation: true,
+    },
+  });
+}
+
+/** Une phase corrigee, a sa place (`PhaseCorrigeeIn`, GEN-17). */
+export interface PhaseCorrigee {
+  titre: string;
+  description: string | null;
+  offerte: boolean;
+  optionnelle: boolean;
+  nb_jeh: number;
+  semaine_debut: number | null;
+  semaine_fin: number | null;
+  intervenants: JehIntervenant[];
+}
+
+/** Un livrable corrige (`LivrableCorrigeIn`) : `id` absent d'un livrable ajoute (MET-20). */
+export interface LivrableCorrige {
+  id: string | null;
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phase: number | null;
+}
+
+/** Un element a fournir par le client corrige (`ElementClientCorrigeIn`), avec ses phases (GEN-16). */
+export interface ElementClientCorrige {
+  nom: string;
+  format: string | null;
+  fonctionnalites: string | null;
+  utilisation: string | null;
+  ressources: string | null;
+  phases: number[];
+}
+
+/** Ce que l'editeur renvoie (`CorrectionsIn`) : seules les listes qu'il corrige. */
+export interface CorrectionsEnvoyees {
+  phases?: PhaseCorrigee[];
+  livrables?: LivrableCorrige[];
+  elements_client?: ElementClientCorrige[];
+}
+
+/**
+ * Enregistre le type de client de l'etude (GEN-14) — particulier ou entreprise — avant la
+ * generation, et rend l'**apercu recalcule** de la meme cible, comme l'acompte.
+ */
+export function enregistrerTypeClient(
+  hubspotDealId: string,
+  cible: CibleGeneration,
+  typeClient: TypeClient,
+): Promise<ApercuGeneration> {
+  return appeler<ApercuGeneration>('/generation/type-client', {
+    methode: 'POST',
+    timeout: TIMEOUT_GENERATION_MS,
+    corps: {
+      ...corpsCible(hubspotDealId, cible),
+      type_client: typeClient,
+    },
+  });
+}
+
+/** Le choix de la fenetre d'acompte (GEN-18) : un pourcentage du montant total HT, par pas de 1. */
+export interface ChoixAcompte {
+  actif: boolean;
+  pourcentage: number;
 }
 
 /**
@@ -466,19 +688,14 @@ export function simulerGeneration(
  */
 export function genererDocument(
   hubspotDealId: string,
-  typeDocumentId: number,
-  hubspotContactId: string | null,
-  documentParentId: number | null,
+  cible: CibleGeneration,
   confirmation: boolean,
 ): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/generation', {
     methode: 'POST',
     timeout: TIMEOUT_GENERATION_MS,
     corps: {
-      hubspot_deal_id: hubspotDealId,
-      type_document_id: typeDocumentId,
-      hubspot_contact_id: hubspotContactId,
-      document_parent_id: documentParentId,
+      ...corpsCible(hubspotDealId, cible),
       confirmation,
     },
   });

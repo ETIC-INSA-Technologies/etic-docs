@@ -1,11 +1,14 @@
 """Incohérences entre une étude et sa transaction HubSpot — cahier §5.1.1.
 
-Six natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
+Sept natures (`core/constants.py`) : un identifiant **en double** (une transaction désigne
 l'identifiant déjà pris par l'étude d'une autre), un numéro **divergent** (transaction renommée,
 MET-15), un type de contrat **contradictoire**, une transaction **introuvable** (supprimée ou
 fusionnée dans HubSpot : l'étude ne désigne plus rien), un JSON d'étude **divergent** et un
 phasage **incohérent** (les deux nés d'une correction d'administrateur, MET-17 —
-`services/coherence_json.py`). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
+`services/coherence_json.py`), plus des livrables **à rattacher** (2026-10-19, MET-20 : un
+PVFR dont le livrable a disparu du JSON ; un livrable sans phase relève, lui, de
+`phasage_incoherent`), seule nature non bloquante — elle ne refuse aucune action de MET-10
+(`synchronisation_action`). Elles se corrigent **dans HubSpot** — ou, quand HubSpot est déjà
 juste, en faisant **suivre l'étude** sur une action explicite de la carte
 (`services/alignement_hubspot.py`) : l'étude s'aligne sur le CRM, elle ne le contredit jamais.
 Les deux dernières se corrigent en outre depuis l'éditeur JSON, ou par une resynchronisation,
@@ -36,7 +39,7 @@ Deux façons d'écrire, selon que l'opération appelante réussit ou échoue :
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -53,6 +56,7 @@ from app.core.constants import (
 )
 from app.core.horloge import en_utc
 from app.models import Etude, Incoherence
+from app.schemas.etude import IncoherencePrevue
 from app.schemas.incoherence import IncoherenceOut
 from app.services import audit, redaction_incoherences
 from app.services.numero_etude import Ecart
@@ -181,6 +185,29 @@ def redaction_constat(constat: Constat) -> redaction_incoherences.Redaction:
     mot ce que l'écran des incohérences affichera ensuite.
     """
     return redaction_incoherences.rediger(constat.nature, constat.details)
+
+
+def _annonce(
+    nature: str, details: Mapping[str, Any], texte: redaction_incoherences.Redaction
+) -> IncoherencePrevue:
+    return IncoherencePrevue(
+        nature=nature,  # type: ignore[arg-type]
+        comparaison=texte.comparaison,
+        message=texte.message,
+        details=dict(details),
+    )
+
+
+def annonce(constat: Constat) -> IncoherencePrevue:
+    """Un écart pas encore consigné, tel qu'il s'annonce : ce qu'une édition du JSON créerait
+    (MET-17), ce qu'une correction de la fenêtre de génération vient de créer (GEN-17)."""
+    return _annonce(constat.nature, constat.details, redaction_constat(constat))
+
+
+def annonce_ouverte(incoherence: Incoherence) -> IncoherencePrevue:
+    """Une incohérence consignée, dans la même forme et rédigée comme l'écran des incohérences
+    la rédige : celle qu'un aperçu de génération a tolérée, et qui refuse la génération."""
+    return _annonce(incoherence.nature, incoherence.details or {}, redaction(incoherence))
 
 
 def incoherences_out(db: Session, lignes: Sequence[Incoherence]) -> list[IncoherenceOut]:

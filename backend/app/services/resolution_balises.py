@@ -41,7 +41,8 @@ en Python.
 Les formats
 ------------------------------------------------------------------------------------------
 
-Les quatre formats du cahier, et rien d'autre : `texte`, `montant`, `date`, `liste`. Chaque
+Les cinq formats, et rien d'autre : `texte`, `montant`, `montant_lettres` (GEN-18), `date`,
+`liste`. Chaque
 entrée du catalogue déclare ceux qu'elle **admet** et celui qu'elle prend par défaut : un
 format qui ne convient pas à la source (une date sur une liste de phases) est refusé à
 l'enregistrement, comme une source inconnue.
@@ -80,46 +81,92 @@ Est manquante une donnée absente, mais aussi une chaîne vide (HubSpot rend une
 renseignée en chaîne vide, pas en `null`), une liste vide, un rôle que **personne** ne tient
 sur la transaction — et un rôle que **plusieurs** contacts tiennent, cas où choisir le
 premier enverrait une convention au mauvais destinataire.
+
+La phrase qui dit où corriger vient de la provenance (`libelles.ACTIONS_ORIGINE_DONNEE`) : ce
+module ne nomme aucun écran, aucune section de la carte.
+
+------------------------------------------------------------------------------------------
+Les balises d'élément (GEN-09)
+------------------------------------------------------------------------------------------
+
+Un rendu de la génération composée (tableau à lignes répétées, diapositive répétée, grille)
+reproduit un modèle pour chaque élément d'une liste ; ce modèle porte des **balises
+d'élément**, `{{phase.titre}}`, `{{livrable.format}}`, qui ne sont pas des balises du
+référentiel. Leur grammaire est `<élément>.<champ>` : l'élément est le singulier d'une liste
+du catalogue (`LISTES_PAR_ELEMENT`), le champ l'un de ceux que la liste déclare
+(`COLLECTIONS[liste].champs`, ceux-là mêmes que sert `phases[2].titre`), rendu dans son
+format par défaut. Voir la section « Balises d'élément », en fin de module, et son contrat
+`ElementsResolus` que l'exécuteur des rendus consomme.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from functools import lru_cache
+from types import MappingProxyType
 from typing import Any, Final, Protocol
+from zoneinfo import ZoneInfo
 
-from app.core import libelles
+from app.core import libelles, references
 from app.core.constants import (
+    DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT,
+    DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+    DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_LETTRES,
     FORMAT_BALISE_TEXTE,
     MOTIF_NOM_PROPRIETE_HUBSPOT,
     OBJETS_HUBSPOT_PAR_PROVENANCE,
+    ORIGINE_DONNEE_ACOMPTE,
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
     ORIGINE_DONNEE_HUBSPOT,
     ORIGINE_DONNEE_PHASAGE,
     ORIGINE_DONNEE_RETRIBUTION,
+    PROPRIETE_CHEF_PROJET,
+    PROPRIETE_CIVILITE_CONTACT,
+    PROPRIETE_RESPONSABLE_SUIVI,
     PROVENANCE_ANNUAIRE,
     PROVENANCE_AVENANT,
     PROVENANCE_CLIENT,
+    PROVENANCE_CONTACTS_ETIC,
     PROVENANCE_ENTREPRISE,
     PROVENANCE_ETUDE,
     PROVENANCE_INTERVENANT,
+    PROVENANCE_LIVRABLE,
     PROVENANCE_PAYEUR,
     PROVENANCE_PHASAGE,
     PROVENANCE_SIGNATAIRE,
     PROVENANCE_TRANSACTION,
 )
+from app.core.horloge import en_utc
 from app.core.libelles import libelle
-from app.core.typographie import INSECABLE, montant_francais, nombre_francais
+from app.core.taux import en_pourcent
+from app.core.typographie import (
+    INSECABLE,
+    au_centime,
+    entre_guillemets,
+    montant_en_lettres,
+    montant_francais,
+    nombre_francais,
+    pourcentage_francais,
+)
 from app.integrations.base import SERVICE_ANNUAIRE, SERVICE_HUBSPOT
-from app.schemas.contexte import ContexteEtude, ContexteIntervenant
-from app.services import roles_hubspot
+from app.schemas.contexte import ContexteEtude, ContexteIntervenant, Officier
+from app.schemas.etude_json import ElementClient, EtudeJsonV4, Livrable, Phase
+from app.services import roles_hubspot, type_client
+from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
+from app.services.acompte import montants as montants_acompte
+from app.services.rendus.echeancier import phase_finale  # pur : pas de cycle
+from app.services.rendus.elements import ElementManquantError  # sans dépendance : pas de cycle
 
 # --------------------------------------------------------------------------------------
 # Écriture d'une balise dans un template
@@ -137,6 +184,29 @@ MOTIF_BALISE: Final[re.Pattern[str]] = re.compile(r"\{\{[^\S\n]*([^{}\n]+?)[^\S\
 def marqueur(cle: str) -> str:
     """Balise telle qu'elle s'écrit dans un template : `{{cle}}`."""
     return f"{{{{{cle}}}}}"
+
+
+#: Glissé entre deux accolades d'une valeur (U+2060, WORD JOINER) : invisible, sans largeur ni
+#: coupure de ligne, il fait de `{{` deux accolades qui ne forment plus une balise.
+SEPARATEUR_ACCOLADES: Final[str] = "⁠"
+_ACCOLADES_DOUBLEES: Final[re.Pattern[str]] = re.compile(r"([{}])(?=\1)")
+
+
+def neutraliser_balises(texte: str) -> str:
+    """Le texte d'une **valeur**, ses accolades doubles neutralisées (S2).
+
+    Une valeur venue de HubSpot, du JSON d'étude ou du phasage peut contenir `{{…}}` : un
+    livrable nommé `Rapport {{numero}}`. Insérée telle quelle, elle serait réécrite par le
+    remplacement des balises qui suit (`replaceAllText`), ou resterait en clair, une balise
+    inconnue dans une pièce contractuelle, sans que le contrôle des balises non remplacées la
+    voie. Un `SEPARATEUR_ACCOLADES` entre deux accolades qui se suivent la rend inerte : le
+    document imprime ce que l'utilisateur a saisi, à l'identique pour l'œil, et ni le relevé
+    (`MOTIF_BALISE`) ni la recherche de Google ne la prennent plus pour une balise.
+
+    Appliqué en **un seul** point, la fin de la résolution d'une balise (`_resoudre_une`) :
+    balises ordinaires, propriétés du portail et champs d'élément des rendus y passent tous.
+    """
+    return _ACCOLADES_DOUBLEES.sub(rf"\1{SEPARATEUR_ACCOLADES}", texte)
 
 
 def cles_du_texte(texte: str) -> list[str]:
@@ -209,14 +279,20 @@ class DonneeManquante:
 
 @dataclass(frozen=True, slots=True)
 class Resolution:
-    """Ce que la génération reçoit : les remplacements faits, et ce qui manque.
+    """Ce que la génération reçoit : les remplacements faits, ce qui manque, et de quoi résoudre
+    les balises d'élément des rendus.
 
-    Les deux ensembles sont disjoints : une balise est résolue ou manquante, jamais
+    `valeurs` et `manquantes` sont disjoints : une balise est résolue ou manquante, jamais
     remplacée par une valeur de repli. `complete` est le feu vert de GEN-04.
+
+    `vue` : ce dans quoi les balises ont été résolues (contexte d'étude, intervenant, avenant,
+    propriétés du portail). Les rendus en tirent leurs éléments (`fournisseur`) sans relire le
+    contexte ; `None` pour une résolution construite à la main.
     """
 
     valeurs: dict[str, str] = field(default_factory=dict)
     manquantes: tuple[DonneeManquante, ...] = ()
+    vue: _Vue | None = None
 
     @property
     def complete(self) -> bool:
@@ -226,6 +302,17 @@ class Resolution:
     def remplacements(self) -> dict[str, str]:
         """Remplacements prêts pour l'API Google : `{{cle}}` → texte."""
         return {marqueur(cle): valeur for cle, valeur in self.valeurs.items()}
+
+    def avec_manquantes(self, *manquantes: DonneeManquante) -> Resolution:
+        """La même résolution, des données manquantes en plus — la vue comprise : reconstruire
+        une `Resolution` champ par champ la perdrait sans bruit."""
+        return dataclasses.replace(self, manquantes=(*self.manquantes, *manquantes))
+
+    def fournisseur(self) -> ElementsResolus:
+        """Les éléments des listes, pour l'exécuteur des rendus (GEN-09)."""
+        if self.vue is None:
+            raise ValueError("Cette résolution n'a pas de vue : aucun élément à fournir.")
+        return ElementsResolus(self.vue)
 
 
 # --------------------------------------------------------------------------------------
@@ -253,34 +340,6 @@ _HUBSPOT_INDISPONIBLE: Final[str] = (
 _ANNUAIRE_INDISPONIBLE: Final[str] = (
     "L'annuaire ETIC n'a pas répondu : réessayez dans un instant, puis relancez la génération."
 )
-
-#: Phrase d'action par provenance — « où corriger », en une phrase que l'utilisateur peut
-#: suivre sans connaître le fonctionnement interne.
-_MESSAGE_PAR_ORIGINE: Final[dict[str, str]] = {
-    ORIGINE_DONNEE_HUBSPOT: (
-        "Renseignez cette donnée dans HubSpot, puis rafraîchissez la synchronisation."
-    ),
-    ORIGINE_DONNEE_PHASAGE: (
-        "Cette donnée vient du phasage technique : déposez-le, ou appliquez une analyse "
-        "qui la renseigne."
-    ),
-    # Le taux se règle dans une seule fenêtre, celle de la carte (GEN-08) : la phrase est lue
-    # aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et l'édition du JSON
-    # d'étude (MET-17) que l'admin garde.
-    ORIGINE_DONNEE_RETRIBUTION: (
-        "Le taux de rétribution n'est pas fixé : réglez-le avec le bouton « Rétribution » de la "
-        "section « Gestion intervenants » de la carte HubSpot (ou dans le JSON d'étude depuis "
-        "l'admin), puis relancez la génération."
-    ),
-    ORIGINE_DONNEE_ANNUAIRE: (
-        "Ce poste n'est pas pourvu dans l'annuaire ETIC : complétez-le, puis relancez la "
-        "génération."
-    ),
-    ORIGINE_DONNEE_CONFIGURATION: (
-        "Complétez la configuration des balises de ce type de document, puis relancez la "
-        "génération."
-    ),
-}
 
 
 # --------------------------------------------------------------------------------------
@@ -310,13 +369,52 @@ _FORMATS_DATE_LUS: Final[tuple[str, ...]] = ("%Y-%m-%d", "%d/%m/%Y")
 #: Nombre minimal de chiffres d'un horodatage HubSpot en millisecondes (10¹⁰ ms : avril 1970).
 _CHIFFRES_MIN_MILLISECONDES: Final[int] = 11
 
+#: Prix d'une phase **offerte** tel que le budget l'imprime (GEN-16), dans tout format de
+#: montant, en lettres compris : réalisée, la phase est facturée 0 €.
+LIBELLE_OFFERT: Final[str] = "OFFERT"
+
+
+@dataclass(frozen=True, slots=True)
+class _Mention:
+    """Un montant qu'un mot remplace : imprimé tel quel dans tout format de montant, là où un
+    nombre serait mis en forme (`_rendre_montant`, `_rendre_montant_lettres`)."""
+
+    texte: str
+
+
+_PRIX_OFFERT: Final[_Mention] = _Mention(LIBELLE_OFFERT)
+
+#: Une donnée **sans objet**, pas manquante : la référence du dernier avenant d'une étude qui
+#: n'en a pas, le numéro de l'avenant précédent d'un premier avenant. Elle s'imprime vide, et
+#: ne s'emploie que dans un bloc que la donnée « Oui / Non » correspondante garde ou retire
+#: (`etude.avenant_signe`, `avenant.a_un_precedent`) : une balise d'un bloc retiré est résolue
+#: quand même, et manquante, elle refuserait la génération que le bloc devait permettre.
+_SANS_OBJET: Final[_Mention] = _Mention("")
+
+#: Une case du budget **vide par choix** : le coût par JEH et le nombre de JEH d'une phase
+#: offerte, dont le montant porte « OFFERT » (§15.26). Comme `_SANS_OBJET`, elle s'imprime
+#: vide sans être manquante ; elle n'a pas besoin, elle, d'un bloc conditionnel.
+_VIDE_OFFERT: Final[_Mention] = _Mention("")
+
+#: Valeurs d'une donnée « Oui / Non », qu'une condition interroge (`{{#if acompte.actif is
+#: Oui}}`) : le catalogue des conditions reste celui de `rendus/conditions.py`.
+OUI: Final[str] = "Oui"
+NON: Final[str] = "Non"
+
+
+def _oui_non(vrai: bool) -> str:
+    return OUI if vrai else NON
+
 
 def _rendre_texte(valeur: Any) -> str | None:
     """Rend une valeur en texte brut, sans jamais laisser passer une forme technique.
 
     `None` rend `None`, pas `"None"` : c'est ce qui fait qu'une description de phase absente
-    devient une donnée manquante au lieu d'imprimer le mot dans une convention.
+    devient une donnée manquante au lieu d'imprimer le mot dans une convention. Une `_Mention`
+    s'imprime telle quelle — `_SANS_OBJET`, le vide voulu, compris.
     """
+    if isinstance(valeur, _Mention):
+        return valeur.texte
     if valeur is None:
         return None
     if isinstance(valeur, bool):  # pragma: no cover - aucune entrée du catalogue n'est booléenne
@@ -337,8 +435,17 @@ def _rendre_montant(valeur: Any) -> str | None:
     La forme vient de `core/typographie.py`, partagée avec les écrans d'incohérence : le prix
     d'une phase s'écrit pareil dans la convention qui l'engage et dans l'écran qui la compare
     à HubSpot. Une propriété numérique du portail arrive en **chaîne** (`"1800.5"`) : elle est
-    lue comme un nombre, et toute autre chaîne reste manquante.
+    lue comme un nombre, et toute autre chaîne reste manquante. Une `_Mention` s'imprime telle
+    quelle.
     """
+    if isinstance(valeur, _Mention):
+        return valeur.texte
+    nombre = _lire_montant(valeur)
+    return None if nombre is None else montant_francais(nombre)
+
+
+def _lire_montant(valeur: Any) -> float | None:
+    """Le nombre fini d'une valeur de montant (nombre ou chaîne du portail), sinon `None`."""
     if isinstance(valeur, bool):  # pragma: no cover - aucun montant n'est booléen
         return None
     if isinstance(valeur, str):
@@ -347,8 +454,26 @@ def _rendre_montant(valeur: Any) -> str | None:
         except ValueError:
             return None
     if isinstance(valeur, (int, float)) and math.isfinite(valeur):
-        return montant_francais(valeur)
+        return float(valeur)
     return None
+
+
+def _rendre_montant_lettres(valeur: Any) -> str | None:
+    """Montant en euros en toutes lettres (GEN-18) : `3900` → `trois mille neuf cents euros`.
+
+    Mêmes valeurs lues que `montant` ; un montant négatif ou hors de portée de
+    `montant_en_lettres` est manquant, comme une valeur illisible : jamais un texte approximatif
+    dans un document contractuel. Une `_Mention` s'imprime telle quelle, comme en chiffres.
+    """
+    if isinstance(valeur, _Mention):
+        return valeur.texte
+    nombre = _lire_montant(valeur)
+    if nombre is None:
+        return None
+    try:
+        return montant_en_lettres(nombre)
+    except ValueError:
+        return None
 
 
 def _rendre_date(valeur: Any) -> str | None:
@@ -409,7 +534,12 @@ def _rendre_liste(valeurs: Any) -> str | None:
     la génération, pas laisser un blanc au milieu d'une convention. Une liste dont **un seul**
     élément n'a pas la valeur attendue l'est aussi : rendre les autres donnerait une liste plus
     courte que la réalité, ce qu'aucun relecteur ne verrait.
+
+    Une `_Mention` s'imprime telle quelle : les livrables d'une phase qui n'en a pas sont une
+    liste vide **voulue** (`_AUCUN_LIVRABLE`), pas manquante.
     """
+    if isinstance(valeurs, _Mention):
+        return valeurs.texte
     if not isinstance(valeurs, list) or not valeurs:
         return None
     if any(not ligne for ligne in valeurs):
@@ -420,16 +550,18 @@ def _rendre_liste(valeurs: Any) -> str | None:
 _RENDUS: Final[dict[str, Callable[[Any], str | None]]] = {
     FORMAT_BALISE_TEXTE: _rendre_texte,
     FORMAT_BALISE_MONTANT: _rendre_montant,
+    FORMAT_BALISE_MONTANT_LETTRES: _rendre_montant_lettres,
     FORMAT_BALISE_DATE: _rendre_date,
     FORMAT_BALISE_LISTE: _rendre_liste,
 }
 
 
 def _pourcentage(fraction: float | None) -> str | None:
-    """`0.55` → `55 %`. Un taux est une fraction en base, un pourcentage sur un document."""
+    """`0.55` → `55 %`. Un taux est une fraction en base, un pourcentage sur un document
+    (`core/taux.py`, la conversion que partagent la fenêtre et le journal)."""
     if fraction is None:
         return None
-    return f"{round(fraction * 100)}{INSECABLE}%"
+    return pourcentage_francais(en_pourcent(fraction))
 
 
 # --------------------------------------------------------------------------------------
@@ -443,13 +575,70 @@ class ContexteAvenant:
     désigne le document complété. Construit par la génération, depuis la base.
     """
 
-    #: Rang de l'avenant parmi ceux du même document d'origine : 1 pour AV1.
+    #: Rang de l'avenant parmi ceux de **sa nature** au même document d'origine (§15.27) : 1
+    #: pour le premier CEAV d'une CE, même après une rupture.
     numero: int
     code_origine: str
     type_origine: str
     fichier_origine: str
     #: `documents.signe_le` du document d'origine (§15.16).
     date_origine: date | None
+    #: Référence du document d'origine (§15.29) : `3732/CE`, `3732/RM2`.
+    reference_origine: str | None = None
+    #: Référence de l'avenant précédent **de sa nature** (`3732/CE/AV1` pour le CEAV n° 2) ;
+    #: `None` pour un premier avenant et pour une rupture, unique.
+    reference_precedente: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ModificationSignee:
+    """Le dernier avenant ou le dernier bon de commande rectificatif **signé** au document
+    d'origine de l'étude (§15.27) : son rang dans sa nature et sa référence. Construit par
+    `avenants.modifications_signees`."""
+
+    numero: int
+    #: `3732/CE/AV1`, `3985/CC/AV1`, `3985/BC1/AV1`, `3985/BC1/RE1` (§15.29).
+    reference: str
+
+
+@dataclass(frozen=True, slots=True)
+class ContexteGeneration:
+    """Ce que la génération lit **en base** pour les balises, hors du contexte d'étude : les
+    paramètres (ADM-04) et la chaîne des documents d'origine (§15.14, §15.27). Construit par
+    `contexte_etude.lire_contexte_generation` ; les défauts sont les replis des paramètres."""
+
+    duree_recette_intermediaire_semaines: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT
+    duree_recette_finale_semaines: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    delai_validite_proposition_jours: int = DELAI_VALIDITE_PROPOSITION_JOURS_DEFAUT
+    #: Dernier avenant (CEAV, CCAV, BCAV) signé au document d'origine de l'étude, après le
+    #: dernier bon de commande rectificatif signé ; `None` s'il n'y en a aucun.
+    dernier_avenant: ModificationSignee | None = None
+    #: Dernier bon de commande rectificatif signé au document d'origine, `None` s'il n'y en a
+    #: aucun.
+    dernier_rectificatif: ModificationSignee | None = None
+    #: Référence du document généré (`3732/RM2/AV1`, §15.29), pour son en-tête ; `None` hors
+    #: d'une génération.
+    reference_document: str | None = None
+    #: Numéro de l'intervenant du document (§15.29) — celui de son RM —, `None` s'il n'en a pas.
+    numero_intervenant: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ContexteLivrable:
+    """Un livrable du JSON d'étude et ce que sa place dans l'étude lui donne : son numéro L<n>
+    (sa position dans la liste), la fin de sa phase, sa pièce de validation. Construit par
+    `livrables_numerotes`, seule numérotation des livrables ; c'est aussi le livrable que désigne
+    un **document de livrable** (MET-20, le PVFR, `documents.verifier_livrable`)."""
+
+    numero: int
+    livrable: Livrable
+    #: Semaine de fin de la phase qui le produit (GEN-16), `None` sans phase ou sans semaines.
+    semaine_livraison: int | None = None
+    #: Livrable **final** : rattaché à la dernière phase non optionnelle (`phase_finale`).
+    final: bool = False
+    #: Pièce qui le valide (§15.29) : le PVF pour un livrable final (`3732/PVF`), son PVFR pour
+    #: un livrable intermédiaire (`3732/PVFR2`).
+    piece_validation: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,6 +664,60 @@ class ProprietesPortail:
     options: Mapping[str, Mapping[str, Mapping[str, str]]] = field(default_factory=dict)
 
 
+# --- Contacts ETIC (GEN-19) : types partagés avec leur lecture --------------------------
+
+#: Les deux contacts ETIC d'une étude, désignés sur la transaction (GEN-19).
+CONTACT_ETIC_CHEF_PROJET: Final[str] = "chef_projet"
+CONTACT_ETIC_RESPONSABLE_SUIVI: Final[str] = "responsable_suivi"
+
+#: Propriété de transaction (nom canonique) qui désigne chaque contact ETIC.
+PROPRIETES_CONTACTS_ETIC: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        CONTACT_ETIC_CHEF_PROJET: PROPRIETE_CHEF_PROJET,
+        CONTACT_ETIC_RESPONSABLE_SUIVI: PROPRIETE_RESPONSABLE_SUIVI,
+    }
+)
+
+#: Pourquoi un contact ETIC n'a pas pu être lu — de quoi dire où le corriger.
+MOTIF_PROPRIETE_VIDE: Final[str] = "propriete_vide"
+MOTIF_PROPRIETAIRE_INCONNU: Final[str] = "proprietaire_inconnu"
+MOTIF_UTILISATEUR_INACTIF: Final[str] = "utilisateur_inactif"
+MOTIF_SANS_MEMBRE: Final[str] = "sans_membre"
+MOTIF_HUBSPOT_REFUSE: Final[str] = "hubspot_refuse"
+MOTIF_ANNUAIRE_REFUSE: Final[str] = "annuaire_refuse"
+MOTIF_ANNUAIRE_INDISPONIBLE: Final[str] = "annuaire_indisponible"
+
+
+@dataclass(frozen=True, slots=True)
+class MembreEtic:
+    """Un contact ETIC lu dans l'annuaire ETIC Members : chaque champ vide vaut `None`."""
+
+    prenom: str | None = None
+    nom: str | None = None
+    nom_affiche: str | None = None
+    #: `gender` de l'annuaire, `male` ou `female` : la civilité du membre.
+    genre: str | None = None
+    poste: str | None = None
+    email: str | None = None
+    telephone: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ContactsEtic:
+    """Les contacts ETIC que les balises d'un type emploient (GEN-19), lus à la génération.
+
+    Hors de `ContexteEtude`, comme `ProprietesPortail` : e-mail et téléphone d'un membre n'ont
+    rien à faire dans une réponse de consultation. Construits par
+    `contexte_etude.lire_contacts_etic`, jamais persistés ni journalisés (NFR-05, MET-18).
+
+    Un rôle est dans `membres` (lu) ou dans `manques` (motif `MOTIF_*`), jamais dans les deux ;
+    absent des deux, il n'a pas été lu.
+    """
+
+    membres: Mapping[str, MembreEtic] = field(default_factory=dict)
+    manques: Mapping[str, str] = field(default_factory=dict)
+
+
 @dataclass(frozen=True, slots=True)
 class _Vue:
     """Ce dans quoi un chemin est résolu : le contexte d'étude et, s'il y a lieu, l'intervenant,
@@ -484,6 +727,9 @@ class _Vue:
     intervenant: ContexteIntervenant | None = None
     avenant: ContexteAvenant | None = None
     portail: ProprietesPortail = field(default_factory=ProprietesPortail)
+    livrable: ContexteLivrable | None = None
+    contacts_etic: ContactsEtic = field(default_factory=ContactsEtic)
+    generation: ContexteGeneration = field(default_factory=ContexteGeneration)
 
     @property
     def payload(self) -> Any:
@@ -504,13 +750,18 @@ class _Champ:
 
 @dataclass(frozen=True, slots=True)
 class _Collection:
-    """Une liste du catalogue : rendue entière, par élément, ou projetée champ par champ."""
+    """Une liste du catalogue : rendue entière, par élément, ou projetée champ par champ.
+
+    `element` : le nom de l'élément dans une balise d'élément (`phase` pour `phases`), ou
+    `None` si aucun rendu ne compose cette liste.
+    """
 
     libelle: str
     origine: str
     extraire: Callable[[_Vue], Any]
     ligne: Callable[[Any], str | None]
     champs: dict[str, _Champ]
+    element: str | None = None
 
 
 def _sans_vide(*morceaux: Any) -> str | None:
@@ -598,38 +849,241 @@ def _champs_contact(role: str) -> dict[str, _Champ]:
 # --- Officiers de l'annuaire -----------------------------------------------------------
 
 
-def _champs_officier(siege: str, intitule: str) -> dict[str, _Champ]:
-    def officier(vue: _Vue) -> Any:
-        if SERVICE_ANNUAIRE in vue.contexte.sources_indisponibles:
-            return _Absence(ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_INDISPONIBLE)
-        return getattr(vue.contexte.officiers, siege)
+#: Les champs d'un membre de l'annuaire, officier ou contact ETIC : intitulé, lecture sur un
+#: `MembreEtic`, et l'article qui le nomme dans un message de manque (contacts ETIC).
+_CHAMPS_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None], str]]] = (
+    MappingProxyType(
+        {
+            "prenom": ("Prénom", lambda m: m.prenom, "Le prénom"),
+            "nom": ("Nom", lambda m: m.nom, "Le nom"),
+            "nom_complet": (
+                "Prénom et nom",
+                lambda m: m.nom_affiche or _sans_vide(m.prenom, m.nom),
+                "Le nom",
+            ),
+            "poste": ("Intitulé du poste", lambda m: m.poste, "Le poste"),
+        }
+    )
+)
 
-    def champ(lecture: Callable[[Any], Any]) -> Callable[[_Vue], Any]:
+#: … et ceux qu'un contact ETIC a en plus : ses coordonnées (GEN-19).
+_COORDONNEES_MEMBRE: Final[Mapping[str, tuple[str, Callable[[MembreEtic], str | None], str]]] = (
+    MappingProxyType(
+        {
+            "email": ("E-mail", lambda m: m.email, "L'e-mail"),
+            "telephone": ("Téléphone", lambda m: m.telephone, "Le téléphone"),
+        }
+    )
+)
+
+
+def _membre_de_l_officier(officier: Officier) -> MembreEtic:
+    """Un officier lu comme un membre : les champs de `_CHAMPS_MEMBRE`, sans coordonnées."""
+    return MembreEtic(
+        prenom=officier.prenom,
+        nom=officier.nom,
+        nom_affiche=officier.nom_affiche,
+        genre=officier.genre,
+        poste=None if officier.poste is None else officier.poste.libelle,
+    )
+
+
+def _officier(vue: _Vue, siege: str) -> Any:
+    """Le titulaire du siège, `None` s'il est vacant, ou l'annuaire indisponible."""
+    if SERVICE_ANNUAIRE in vue.contexte.sources_indisponibles:
+        return _Absence(ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_INDISPONIBLE)
+    return getattr(vue.contexte.officiers, siege)
+
+
+def _champs_officier(siege: str, intitule: str) -> dict[str, _Champ]:
+    def champ(lecture: Callable[[MembreEtic], str | None]) -> Callable[[_Vue], Any]:
         def extraire(vue: _Vue) -> Any:
-            trouve = officier(vue)
+            trouve = _officier(vue, siege)
             if isinstance(trouve, _Absence) or trouve is None:
                 return trouve
-            return lecture(trouve)
+            return lecture(_membre_de_l_officier(trouve))
 
         return extraire
 
-    formes = {
-        "prenom": ("Prénom", lambda personne: personne.prenom),
-        "nom": ("Nom", lambda personne: personne.nom),
-        "nom_complet": (
-            "Prénom et nom",
-            lambda personne: personne.nom_affiche or _sans_vide(personne.prenom, personne.nom),
-        ),
-        "poste": ("Intitulé du poste", lambda p: None if p.poste is None else p.poste.libelle),
-    }
     return {
         f"{siege}.{nom}": _Champ(
             libelle=f"{intitule} — {libelle_champ.lower()}",
             origine=ORIGINE_DONNEE_ANNUAIRE,
             extraire=champ(lecture),
         )
-        for nom, (libelle_champ, lecture) in formes.items()
+        for nom, (libelle_champ, lecture, _article) in _CHAMPS_MEMBRE.items()
     }
+
+
+# --- Contacts ETIC (GEN-19) --------------------------------------------------------------
+#
+# `contacts.<rôle>.<champ>` : le chef de projet et le responsable suivi d'étude, désignés sur la
+# transaction par une propriété qui pointe vers un utilisateur du portail, lus dans l'annuaire
+# ETIC Members. Chaque manque rend une `_Absence` qui dit où corriger — jamais `None`, dont le
+# message par défaut de l'annuaire (« ce poste n'est pas pourvu ») serait faux ici.
+
+#: Racine des chemins de contacts ETIC.
+RACINE_CONTACTS_ETIC: Final[str] = "contacts"
+
+#: Intitulé de chaque contact ETIC, tel que le portail d'ETIC nomme sa propriété.
+INTITULES_CONTACT_ETIC: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        CONTACT_ETIC_CHEF_PROJET: "Chef de projet",
+        CONTACT_ETIC_RESPONSABLE_SUIVI: "Responsable suivi d'étude",
+    }
+)
+
+_REESSAYER: Final[str] = "puis relancez la génération."
+
+#: L'annuaire refuse le scope contact (`403`) : un réglage d'ETIC Members, pas une panne.
+_ANNUAIRE_REFUSE: Final[str] = (
+    "ETIC Members refuse à ETIC Docs la lecture des coordonnées des membres : prévenez un "
+    "administrateur d'ETIC Docs."
+)
+
+
+def _absence_contact_etic(role: str, motif: str) -> _Absence:
+    """Pourquoi le contact ETIC `role` n'a pas pu être lu, et où le corriger."""
+    intitule = INTITULES_CONTACT_ETIC[role].lower()
+    propriete = libelle(libelles.PROPRIETES_HUBSPOT, PROPRIETES_CONTACTS_ETIC[role])
+    designe = f"Le {intitule} choisi sur la transaction (champ « {propriete} »)"
+    messages: dict[str, tuple[str, str]] = {
+        MOTIF_PROPRIETE_VIDE: (
+            ORIGINE_DONNEE_HUBSPOT,
+            f"Aucun {intitule} n'est choisi sur la transaction (champ « {propriete} ») : "
+            f"choisissez-le dans HubSpot, {_REESSAYER}",
+        ),
+        MOTIF_PROPRIETAIRE_INCONNU: (
+            ORIGINE_DONNEE_HUBSPOT,
+            f"{designe} n'est plus un utilisateur de HubSpot : choisissez-en un autre, "
+            f"{_REESSAYER}",
+        ),
+        MOTIF_UTILISATEUR_INACTIF: (
+            ORIGINE_DONNEE_HUBSPOT,
+            f"{designe} a un compte HubSpot désactivé : choisissez-en un autre, {_REESSAYER}",
+        ),
+        MOTIF_SANS_MEMBRE: (
+            ORIGINE_DONNEE_ANNUAIRE,
+            f"{designe} n'est rattaché à aucun membre d'ETIC Members : qu'il ouvre la carte "
+            f"ETIC Docs dans HubSpot et lie son compte, {_REESSAYER}",
+        ),
+        MOTIF_HUBSPOT_REFUSE: (
+            ORIGINE_DONNEE_HUBSPOT,
+            "HubSpot refuse à ETIC Docs la lecture des utilisateurs du portail : prévenez un "
+            "administrateur d'ETIC Docs.",
+        ),
+        MOTIF_ANNUAIRE_REFUSE: (ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_REFUSE),
+    }
+    origine, message = messages.get(motif, (ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_INDISPONIBLE))
+    return _Absence(origine, message)
+
+
+def _membre_contact_etic(vue: _Vue, role: str) -> MembreEtic | _Absence:
+    """Le contact ETIC `role` lu dans l'annuaire, ou pourquoi il ne l'a pas été."""
+    contacts = vue.contacts_etic
+    trouve = contacts.membres.get(role)
+    if trouve is not None:
+        return trouve
+    return _absence_contact_etic(role, contacts.manques.get(role, ""))
+
+
+def _designation_membre(membre: MembreEtic, intitule: str) -> str:
+    """Comment un message de manque nomme un membre : « de Léa Martin (chef de projet) », à
+    défaut de nom affiché « du chef de projet »."""
+    if membre.nom_affiche:
+        return f"de {membre.nom_affiche} ({intitule.lower()})"
+    return f"du {intitule.lower()}"
+
+
+def _champs_fiche_membre(
+    prefixe: str,
+    intitule: str,
+    formes: Mapping[str, tuple[str, Callable[[MembreEtic], str | None], str]],
+    membre: Callable[[_Vue], MembreEtic | _Absence | None],
+    designation: Callable[[MembreEtic], str],
+) -> dict[str, _Champ]:
+    """Les champs `<prefixe>.<nom>` lus sur la fiche ETIC Members d'un membre : `membre` le
+    trouve (ou rend son absence) ; un champ vide sur la fiche est une donnée manquante qui
+    nomme le membre par `designation`."""
+
+    def champ(lecture: Callable[[MembreEtic], str | None], article: str) -> Callable[[_Vue], Any]:
+        def extraire(vue: _Vue) -> Any:
+            trouve = membre(vue)
+            if trouve is None or isinstance(trouve, _Absence):
+                return trouve
+            valeur = lecture(trouve)
+            if valeur:
+                return valeur
+            return _Absence(
+                ORIGINE_DONNEE_ANNUAIRE,
+                f"{article} {designation(trouve)} n'est pas renseigné sur sa fiche ETIC Members : "
+                f"complétez-la, {_REESSAYER}",
+            )
+
+        return extraire
+
+    return {
+        f"{prefixe}.{nom}": _Champ(
+            libelle=f"{intitule} — {libelle_champ.lower()}",
+            origine=ORIGINE_DONNEE_ANNUAIRE,
+            extraire=champ(lecture, article),
+        )
+        for nom, (libelle_champ, lecture, article) in formes.items()
+    }
+
+
+def _champs_contact_etic(role: str) -> dict[str, _Champ]:
+    """Les champs d'un contact ETIC : nom, poste, e-mail et téléphone de sa fiche ETIC Members.
+
+    Pas de photo : aucune API HubSpot ne sert l'avatar d'un utilisateur (GEN-19).
+    """
+    intitule = INTITULES_CONTACT_ETIC[role]
+    return _champs_fiche_membre(
+        f"{RACINE_CONTACTS_ETIC}.{role}",
+        intitule,
+        {**_CHAMPS_MEMBRE, **_COORDONNEES_MEMBRE},
+        lambda vue: _membre_contact_etic(vue, role),
+        lambda trouve: _designation_membre(trouve, intitule),
+    )
+
+
+# --- Coordonnées du président (décision du 2026-10-20) ----------------------------------
+#
+# `president.email` et `president.telephone` : les coordonnées du président en poste, lues dans
+# l'annuaire avec le scope contact des contacts ETIC (GEN-19), à la génération et seulement
+# quand une balise les emploie (`contacts_etic_requis`). Elles voyagent dans `ContactsEtic`, sous
+# la clé `COORDONNEES_PRESIDENT`, et jamais dans le contexte d'étude, qu'une route sert.
+
+#: Clé de `ContactsEtic` qui porte le président lu avec ses coordonnées.
+COORDONNEES_PRESIDENT: Final[str] = "president"
+#: Motif d'un président que l'annuaire ne sert pas : le siège est vacant.
+MOTIF_POSTE_VACANT: Final[str] = "poste_vacant"
+
+
+def _president_avec_coordonnees(vue: _Vue) -> MembreEtic | _Absence | None:
+    """Le président lu avec ses coordonnées, `None` si le siège est vacant (le message de
+    l'annuaire : « ce poste n'est pas pourvu »), ou pourquoi l'annuaire ne l'a pas servi."""
+    if SERVICE_ANNUAIRE in vue.contexte.sources_indisponibles:
+        return _Absence(ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_INDISPONIBLE)
+    membre = vue.contacts_etic.membres.get(COORDONNEES_PRESIDENT)
+    if membre is not None:
+        return membre
+    motif = vue.contacts_etic.manques.get(COORDONNEES_PRESIDENT, "")
+    if motif == MOTIF_POSTE_VACANT:
+        return None
+    if motif == MOTIF_ANNUAIRE_REFUSE:
+        return _Absence(ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_REFUSE)
+    return _Absence(ORIGINE_DONNEE_ANNUAIRE, _ANNUAIRE_INDISPONIBLE)
+
+
+def _champs_coordonnees_president() -> dict[str, _Champ]:
+    return _champs_fiche_membre(
+        "president",
+        "Président",
+        _COORDONNEES_MEMBRE,
+        _president_avec_coordonnees,
+        lambda _membre: "du président",
+    )
 
 
 # --- Blocs du JSON d'étude -------------------------------------------------------------
@@ -649,9 +1103,9 @@ def _non_nul(valeur: Any) -> Any:
     Le schéma du JSON d'étude pose `0` par défaut sur les prix et les totaux : une étude sans
     phase porte `prix_total = 0`, et une phase posée sans prix du JEH porte `prix_jeh = 0`. Les
     deux sont indiscernables d'un zéro voulu, et « pour un montant de 0,00 € » dans une
-    convention est un défaut contractuel. Une phase
-    réellement gratuite n'existe pas dans une convention d'ETIC — le JEH est toujours facturé —
-    et se refuserait au pire avec un message qui renvoie au phasage, où elle se corrige.
+    convention est un défaut contractuel. Une phase **offerte** (GEN-16) n'arrive pas ici : son
+    prix s'imprime « OFFERT » (`_prix_phase`). Une phase facturée à `0`, elle, n'a pas de sens
+    et se refuse avec un message qui renvoie au phasage, où elle se corrige.
     """
     return None if valeur == 0 and not isinstance(valeur, bool) else valeur
 
@@ -725,7 +1179,7 @@ def _montant_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], 
         origine=origine,
         extraire=extraire,
         format_defaut=FORMAT_BALISE_MONTANT,
-        formats_admis=(FORMAT_BALISE_MONTANT,),
+        formats_admis=(FORMAT_BALISE_MONTANT, FORMAT_BALISE_MONTANT_LETTRES),
     )
 
 
@@ -737,6 +1191,312 @@ def _date_champ(libelle_champ: str, origine: str, extraire: Callable[[_Vue], Any
         format_defaut=FORMAT_BALISE_DATE,
         formats_admis=(FORMAT_BALISE_DATE,),
     )
+
+
+# --- Acompte et solde d'une PC, CE ou BC (GEN-18) ----------------------------------------
+
+#: Le choix est enregistré, mais la base du calcul — le total HT de l'étude, frais compris —
+#: n'est pas connue (`services/acompte.py::total_ht`).
+_ACOMPTE_SANS_TOTAL: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "Le montant total de l'étude n'est pas connu : renseignez le total signé sans frais et les "
+    "frais dans HubSpot, ou appliquez le phasage technique, puis relancez la génération.",
+)
+
+
+def _choix_acompte(vue: _Vue) -> Any:
+    """Le choix d'acompte enregistré dans le JSON d'étude, `None` sans JSON ou sans choix."""
+    payload = vue.payload
+    return None if payload is None else payload.acompte
+
+
+def _acompte(lecture: Callable[[MontantsAcompte, float], Any]) -> Callable[[_Vue], Any]:
+    """Lit un montant de l'acompte enregistré (`lecture(montants, pourcentage appliqué)`).
+
+    Sans choix enregistré, la donnée manque (origine `acompte`, la fenêtre de génération) : un
+    document contractuel n'imprime pas un pourcentage qu'on n'a pas confirmé.
+    """
+
+    def extraire(vue: _Vue) -> Any:
+        choix = _choix_acompte(vue)
+        if choix is None:
+            return None
+        calcul = montants_acompte(vue.payload, actif=choix.actif, pourcentage=choix.pourcentage)
+        if calcul is None:
+            return _ACOMPTE_SANS_TOTAL
+        return lecture(calcul, choix.pourcentage if choix.actif else 0.0)
+
+    return extraire
+
+
+def _montant_acompte(libelle_champ: str, lecture: Callable[[MontantsAcompte], float]) -> _Champ:
+    return _montant_champ(
+        libelle_champ, ORIGINE_DONNEE_ACOMPTE, _acompte(lambda calcul, _: lecture(calcul))
+    )
+
+
+#: Le type de client de l'étude (GEN-14), « Particulier » ou « Entreprise » : ce que
+#: `{{#if type_client is Particulier}}` interroge. Jamais manquant : enregistré dans la
+#: fenêtre de génération, sinon déduit de l'entreprise associée (`services/type_client`).
+SOURCE_TYPE_CLIENT: Final[str] = "etude.type_client"
+
+
+def _type_client(vue: _Vue) -> str:
+    associee = vue.contexte.entreprise is not None
+    return type_client.libelle(type_client.retenu(vue.payload, entreprise_associee=associee))
+
+
+def _acompte_actif(vue: _Vue) -> Any:
+    """« Oui » si l'acompte enregistré est actif, « Non » sinon ; sans choix, manquant. Ce que
+    `{{#if acompte.actif is Oui}}` interroge pour retirer les paragraphes d'un acompte que la
+    PC ou la CE ne demande pas (décision du 2026-10-20)."""
+    choix = _choix_acompte(vue)
+    return None if choix is None else _oui_non(choix.actif)
+
+
+def _nombre_factures(vue: _Vue) -> Any:
+    """« 2 factures » avec un acompte actif (l'acompte, puis le solde), « 1 facture » sans ;
+    sans choix, manquant. Le nom suit le nombre : un template Slides ne conditionne pas un mot
+    (modalités de paiement d'une PC, §15.25)."""
+    choix = _choix_acompte(vue)
+    if choix is None:
+        return None
+    return "2 factures" if choix.actif else "1 facture"
+
+
+#: Acompte et solde (GEN-18), calculés par `services/acompte.py` sur le choix enregistré.
+_CHAMPS_ACOMPTE: Final[dict[str, _Champ]] = {
+    "acompte.actif": _Champ(
+        "Acompte — demandé (Oui / Non)", ORIGINE_DONNEE_ACOMPTE, _acompte_actif
+    ),
+    "acompte.pourcentage": _Champ(
+        "Acompte — pourcentage",
+        ORIGINE_DONNEE_ACOMPTE,
+        _acompte(lambda _, pourcentage: pourcentage_francais(pourcentage)),
+    ),
+    "acompte.nombre_factures": _Champ(
+        "Acompte — nombre de factures (« 2 factures », « 1 facture »)",
+        ORIGINE_DONNEE_ACOMPTE,
+        _nombre_factures,
+    ),
+    "acompte.montant_ht": _montant_acompte("Acompte — montant HT", lambda m: m.acompte_ht),
+    "acompte.montant_ttc": _montant_acompte("Acompte — montant TTC", lambda m: m.acompte_ttc),
+    "solde.pourcentage": _Champ(
+        "Solde — pourcentage (100 % sans acompte)",
+        ORIGINE_DONNEE_ACOMPTE,
+        _acompte(lambda _, pourcentage: pourcentage_francais(round(100 - pourcentage, 2))),
+    ),
+    "solde.montant_ht": _montant_acompte("Solde — montant HT", lambda m: m.solde_ht),
+    "solde.montant_ttc": _montant_acompte("Solde — montant TTC", lambda m: m.solde_ttc),
+}
+
+
+# --- Montants, validité et avenants de l'étude (décision du 2026-10-20) -------------------
+
+
+def _montant_etude(lecture: Callable[[MontantsEtude], float]) -> Callable[[_Vue], Any]:
+    """Un montant de l'étude, frais compris (`acompte.montants_etude`) : TVA à 20 %, sur la base
+    de l'acompte ; manquant si cette base n'est pas connue."""
+
+    def extraire(vue: _Vue) -> Any:
+        payload = vue.payload
+        if payload is None:
+            return None
+        calcul = montants_etude(payload)
+        return _ACOMPTE_SANS_TOTAL if calcul is None else lecture(calcul)
+
+    return extraire
+
+
+#: Le fuseau des dates civiles d'un document : celui d'ETIC, heure d'été comprise. La base des
+#: fuseaux est celle du système (paquet Debian `tzdata`, requis dans l'image `python:3.12-slim`).
+_PARIS: Final[ZoneInfo] = ZoneInfo("Europe/Paris")
+
+
+def date_a_paris(instant: datetime) -> date:
+    """La date civile à Paris d'un instant, heure d'été comprise (`Europe/Paris`).
+
+    Un instant naïf est de l'UTC, comme tout horodatage de l'application (`core/horloge.py`).
+    """
+    return en_utc(instant).astimezone(_PARIS).date()
+
+
+def _date_validite_proposition(vue: _Vue) -> date:
+    """Date de génération **à Paris** plus le délai de validité réglé (ADM-04) : générée à
+    0 h 30 le 1er janvier, une proposition court depuis le 1er janvier, pas depuis le 31
+    décembre d'UTC."""
+    jours = vue.generation.delai_validite_proposition_jours
+    return date_a_paris(vue.contexte.genere_le) + timedelta(days=jours)
+
+
+def _derniere_modification(
+    choisir: Callable[[ContexteGeneration], ModificationSignee | None],
+    lecture: Callable[[ModificationSignee], Any],
+) -> Callable[[_Vue], Any]:
+    """Une donnée du dernier avenant ou du dernier bon de commande rectificatif signé
+    (§15.27) ; `_SANS_OBJET` s'il n'y en a pas."""
+
+    def extraire(vue: _Vue) -> Any:
+        modification = choisir(vue.generation)
+        return _SANS_OBJET if modification is None else lecture(modification)
+
+    return extraire
+
+
+def _reference_etude(vue: _Vue) -> str:
+    """L'étude dans une référence (§15.29) : `3732`, `3985/BC1`."""
+    etude = vue.contexte.etude
+    return references.reference_etude(etude.numero, etude.type_contrat)
+
+
+def _reference_contrat(vue: _Vue) -> str:
+    """Référence du contrat de l'étude (§15.29) : `3732/CE`, `3985/CC`, `3985/BC1`."""
+    etude = vue.contexte.etude
+    return references.reference_contrat(etude.numero, etude.type_contrat)
+
+
+def _reference_convention_cadre(vue: _Vue) -> Any:
+    """Référence de la convention-cadre de l'étude (§15.29) : `3985/CC` pour la CC et pour ses
+    BC (`39851`) ; absente sous une CE, qui n'a pas de CC.
+
+    Exigée seulement d'un template qui la porte (`resoudre`) : un type dont le template BC la
+    cite, et pas le template CE, se génère sous une CE. Portée par le template d'une étude CE,
+    elle refuse : le message dit où la retirer."""
+    etude = vue.contexte.etude
+    reference = references.reference_convention_cadre(etude.numero, etude.type_contrat)
+    if reference is not None:
+        return reference
+    return _Absence(
+        ORIGINE_DONNEE_CONFIGURATION,
+        "Cette étude n'est ni une convention-cadre ni un bon de commande : elle n'a pas de "
+        "convention-cadre à citer. Retirez cette balise du template retenu pour les "
+        "conventions d'étude, ou donnez à ce type un template propre aux bons de commande.",
+    )
+
+
+def _contrat_en_vigueur(vue: _Vue) -> tuple[str, str]:
+    """La désignation et la référence du contrat en vigueur : le dernier bon de commande
+    rectificatif signé, qui remplace le BC (§15.27), sinon le contrat de l'étude."""
+    rectificatif = vue.generation.dernier_rectificatif
+    if rectificatif is not None:
+        return libelles.DESIGNATION_RECTIFICATIF, rectificatif.reference
+    designation = libelles.DESIGNATIONS_CONTRAT[vue.contexte.etude.type_contrat]
+    return designation, _reference_contrat(vue)
+
+
+#: Une donnée du document **généré** — sa référence —, lue hors d'une génération.
+_HORS_GENERATION: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_CONFIGURATION,
+    "Cette balise ne se remplit qu'à la génération d'un document.",
+)
+
+
+def _reference_document(vue: _Vue) -> Any:
+    reference = vue.generation.reference_document
+    return _HORS_GENERATION if reference is None else reference
+
+
+#: Un intervenant qui n'a pas encore de RM n'a pas de numéro (§15.29).
+_SANS_NUMERO_INTERVENANT: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_CONFIGURATION,
+    "Cet intervenant n'a pas encore de récapitulatif de mission, qui lui donne son numéro : "
+    "générez ou importez d'abord son RM.",
+)
+
+
+def _du_document_intervenant(lecture: Callable[[_Vue, int], Any]) -> Callable[[_Vue], Any]:
+    """Une donnée tirée du numéro de l'intervenant du document (§15.29), lu en base à la
+    génération : sur un document intervenant seulement, manquante tant qu'il n'a pas de RM."""
+
+    def extraire(vue: _Vue) -> Any:
+        if vue.intervenant is None:
+            return _HORS_DOCUMENT_INTERVENANT
+        numero = vue.generation.numero_intervenant
+        return _SANS_NUMERO_INTERVENANT if numero is None else lecture(vue, numero)
+
+    return extraire
+
+
+_CHAMPS_ETUDE_CALCULES: Final[dict[str, _Champ]] = {
+    "etude.montant_ht": _montant_champ(
+        "Montant total HT, frais compris",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_etude(lambda m: m.total_ht),
+    ),
+    "etude.montant_tva": _montant_champ(
+        "TVA (20 %) du montant total",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_etude(lambda m: m.tva),
+    ),
+    "etude.montant_ttc": _montant_champ(
+        "Montant total TTC",
+        ORIGINE_DONNEE_HUBSPOT,
+        _montant_etude(lambda m: m.total_ttc),
+    ),
+    "etude.date_validite_proposition": _date_champ(
+        "Date de validité de la proposition",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _date_validite_proposition,
+    ),
+    # Références (§15.29) : un chemin du numéro d'étude au document (`core/references.py`).
+    "etude.reference": _Champ(
+        "Référence du contrat (3732/CE, 3985/BC1)",
+        ORIGINE_DONNEE_HUBSPOT,
+        _reference_contrat,
+    ),
+    "etude.reference_cc": _Champ(
+        "Référence de la convention-cadre (3985/CC)",
+        ORIGINE_DONNEE_HUBSPOT,
+        _reference_convention_cadre,
+    ),
+    "document.reference": _Champ(
+        "Référence du document généré (3732/RM2/AV1)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _reference_document,
+    ),
+    # Chaîne des documents d'origine (§15.14, §15.27) : ce qui a modifié le document du contrat.
+    # Les ruptures n'y comptent pas.
+    "etude.avenant_signe": _Champ(
+        "Avenant signé au contrat (Oui / Non)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda vue: _oui_non(vue.generation.dernier_avenant is not None),
+    ),
+    "etude.dernier_avenant.numero": _Champ(
+        "Dernier avenant signé — numéro",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _derniere_modification(lambda g: g.dernier_avenant, lambda m: m.numero),
+    ),
+    "etude.dernier_avenant.reference": _Champ(
+        "Dernier avenant signé — référence",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _derniere_modification(lambda g: g.dernier_avenant, lambda m: m.reference),
+    ),
+    "etude.rectificatif_signe": _Champ(
+        "Bon de commande rectificatif signé (Oui / Non)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda vue: _oui_non(vue.generation.dernier_rectificatif is not None),
+    ),
+    "etude.dernier_rectificatif.numero": _Champ(
+        "Dernier bon de commande rectificatif signé — numéro",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _derniere_modification(lambda g: g.dernier_rectificatif, lambda m: m.numero),
+    ),
+    "etude.dernier_rectificatif.reference": _Champ(
+        "Dernier bon de commande rectificatif signé — référence",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _derniere_modification(lambda g: g.dernier_rectificatif, lambda m: m.reference),
+    ),
+    "etude.contrat_en_vigueur.reference": _Champ(
+        "Contrat en vigueur — référence",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda vue: _contrat_en_vigueur(vue)[1],
+    ),
+    "etude.contrat_en_vigueur.designation": _Champ(
+        "Contrat en vigueur — désignation",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda vue: " ".join(_contrat_en_vigueur(vue)),
+    ),
+}
 
 
 #: Champs simples du catalogue, par chemin. L'ordre est celui de l'écran de configuration :
@@ -790,6 +1550,18 @@ CHAMPS: Final[dict[str, _Champ]] = {
     "totaux.nb_jeh_total": _Champ(
         "Nombre total de JEH", ORIGINE_DONNEE_PHASAGE, _bloc_non_nul("totaux", "nb_jeh_total")
     ),
+    # Les JEH des phases facturées, ni offertes ni optionnelles : ceux que le solde d'une CE ou
+    # d'un BC rémunère (« correspondant à la réalisation de N JEH »).
+    "totaux.nb_jeh_factures": _Champ(
+        "Nombre de JEH facturés",
+        ORIGINE_DONNEE_PHASAGE,
+        _bloc_non_nul("totaux", "nb_jeh_factures"),
+    ),
+    **_CHAMPS_ACOMPTE,
+    **_CHAMPS_ETUDE_CALCULES,
+    SOURCE_TYPE_CLIENT: _Champ(
+        "Type de client (Particulier / Entreprise)", ORIGINE_DONNEE_HUBSPOT, _type_client
+    ),
     "entreprise.nom": _Champ(
         "Entreprise — raison sociale", ORIGINE_DONNEE_HUBSPOT, _entreprise("name")
     ),
@@ -801,11 +1573,6 @@ CHAMPS: Final[dict[str, _Champ]] = {
     ),
     "entreprise.ville": _Champ("Entreprise — ville", ORIGINE_DONNEE_HUBSPOT, _entreprise("city")),
     "entreprise.pays": _Champ("Entreprise — pays", ORIGINE_DONNEE_HUBSPOT, _entreprise("country")),
-    "intervenant.civilite": _Champ(
-        "Intervenant — civilité",
-        ORIGINE_DONNEE_HUBSPOT,
-        _intervenant(lambda personne: personne.civilite),
-    ),
     "intervenant.prenom": _Champ(
         "Intervenant — prénom",
         ORIGINE_DONNEE_HUBSPOT,
@@ -864,9 +1631,53 @@ CHAMPS: Final[dict[str, _Champ]] = {
         ORIGINE_DONNEE_RETRIBUTION,
         _intervenant(lambda personne: _pourcentage(personne.taux_retribution)),
     ),
+    # Rétribution brute (GEN-08) : la somme de celle de ses phases (`intervenant.phases`).
+    "intervenant.retribution": _montant_champ(
+        "Intervenant — rétribution brute totale",
+        ORIGINE_DONNEE_RETRIBUTION,
+        lambda vue: _retribution_totale(vue),
+    ),
+    # Numéro d'intervenant (§15.29) : le rang de son premier RM dans l'étude, `{NUMINTER}` des
+    # anciens templates ; et la référence de son RM, qu'un RMAV cite.
+    "intervenant.numero": _Champ(
+        "Intervenant — numéro (rang de son premier RM)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _du_document_intervenant(lambda _, numero: numero),
+    ),
+    "intervenant.reference_rm": _Champ(
+        "Intervenant — référence de son RM (3732/RM2)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _du_document_intervenant(
+            lambda vue, numero: references.reference_rm(_reference_etude(vue), numero)
+        ),
+    ),
     # Avenant (§15.14) : son rang et le document qu'il complète, lus en base à la génération.
     "avenant.numero": _Champ(
         "Avenant — numéro", ORIGINE_DONNEE_CONFIGURATION, _avenant(lambda av: av.numero)
+    ),
+    # Rang de l'avenant qu'il remplace : vide pour un premier avenant (`_SANS_OBJET`), que
+    # `{{#if avenant.a_un_precedent is Oui}}` sait écarter.
+    "avenant.numero_precedent": _Champ(
+        "Avenant — numéro de l'avenant précédent",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.numero - 1 if av.numero > 1 else _SANS_OBJET),
+    ),
+    "avenant.a_un_precedent": _Champ(
+        "Avenant — a un avenant précédent (Oui / Non)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: _oui_non(av.numero > 1)),
+    ),
+    # Références (§15.29) : le document complété, et l'avenant précédent de la même nature —
+    # vide pour un premier avenant, comme son numéro.
+    "avenant.reference_origine": _Champ(
+        "Avenant — référence du document complété (3732/CE, 3732/RM2)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.reference_origine),
+    ),
+    "avenant.reference_precedente": _Champ(
+        "Avenant — référence de l'avenant précédent (3732/CE/AV1)",
+        ORIGINE_DONNEE_CONFIGURATION,
+        _avenant(lambda av: av.reference_precedente or _SANS_OBJET),
     ),
     "avenant.code_origine": _Champ(
         "Avenant — code du document complété",
@@ -892,29 +1703,26 @@ CHAMPS: Final[dict[str, _Champ]] = {
     **_champs_contact(roles_hubspot.ROLE_SIGNATAIRE),
     **_champs_contact(roles_hubspot.ROLE_PAYEUR),
     **_champs_officier("president", "Président"),
+    **_champs_coordonnees_president(),
     **_champs_officier("secretaire_general", "Secrétaire général"),
     **_champs_officier("tresorier", "Trésorier"),
+    **_champs_contact_etic(CONTACT_ETIC_CHEF_PROJET),
+    **_champs_contact_etic(CONTACT_ETIC_RESPONSABLE_SUIVI),
 }
 
 
 # --- Collections -----------------------------------------------------------------------
 
 
-def _liste_json(nom_bloc: str) -> Callable[[_Vue], Any]:
-    def extraire(vue: _Vue) -> Any:
-        payload = vue.payload
-        return None if payload is None else list(getattr(payload, nom_bloc))
-
-    return extraire
-
-
-def _ligne_phase(phase: Any) -> str | None:
+def _ligne_phase(lue: _PhaseLue) -> str | None:
     """Ligne d'une phase, ou `None` si son prix n'est pas renseigné (`_non_nul`).
 
     Une ligne sans prix rendrait la liste incomplète sans que personne le voie : la liste
-    entière devient manquante (`_rendre_liste`), et la génération dit où corriger.
+    entière devient manquante (`_rendre_liste`), et la génération dit où corriger. Une phase
+    offerte y porte « OFFERT » (`_prix_phase`).
     """
-    prix = _rendre_montant(_non_nul(phase.prix_phase))
+    phase = lue.phase
+    prix = _rendre_montant(_prix_phase(phase))
     if prix is None:
         return None
     return f"Phase {phase.numero} — {phase.titre} : {phase.nb_jeh}{INSECABLE}JEH, {prix}"
@@ -925,8 +1733,10 @@ def _ligne_livrable(livrable: Any) -> str | None:
     return f"{livrable.nom} ({format_})" if format_ else str(livrable.nom)
 
 
-def _ligne_phase_intervenant(phase: Any) -> str | None:
-    return f"Phase {phase.numero} — {phase.titre} : {phase.nb_jeh}{INSECABLE}JEH"
+def _ligne_phase_intervenant(lue: _PhaseLue) -> str | None:
+    """Ligne d'une phase de l'intervenant désigné : **ses** JEH, pas ceux de la phase."""
+    phase = lue.phase
+    return f"Phase {phase.numero} — {phase.titre} : {lue.jeh_intervenant}{INSECABLE}JEH"
 
 
 def _champs_livrable(intitule: str) -> dict[str, _Champ]:
@@ -959,85 +1769,835 @@ def _lecture_non_nulle(attribut: str) -> Callable[[Any], Any]:
     return lambda element: _non_nul(getattr(element, attribut))
 
 
+def _prix_phase(phase: Any) -> Any:
+    """Prix d'une phase tel que le budget l'imprime (GEN-16) : « OFFERT » pour une phase offerte,
+    quel que soit son `prix_phase` calculé ; sinon son prix, `0` valant non renseigné.
+
+    Une phase optionnelle garde son prix : proposée à ce prix, elle sort seulement des totaux.
+    Le prix du JEH d'une phase offerte reste le sien (`prix_jeh`) : seule la phase est offerte.
+    """
+    return _PRIX_OFFERT if phase.offerte else _non_nul(phase.prix_phase)
+
+
+# --- Livrables (GEN-09, MET-20) ----------------------------------------------------------
+#
+# **Un seul jeu de champs `livrable`**, lu de deux façons : dans le modèle d'un rendu, sur
+# chaque élément de `livrables` tour à tour (balise d'élément `livrable.nom`) ; ailleurs, sur le
+# livrable que désigne un document de livrable (balise du référentiel de source `livrable.nom`,
+# section « Livrable désigné »). Les deux lisent un `ContexteLivrable` : le livrable du JSON et
+# son numéro L<n>, sa position dans la liste — qu'un livrable seul ne connaît pas.
+
+
+def livrables_numerotes(modele: EtudeJsonV4) -> list[ContexteLivrable]:
+    """Les livrables du JSON d'étude, chacun avec son numéro L<n> : sa position dans la liste,
+    à partir de 1 (MET-20). La seule numérotation des livrables : la résolution, la fenêtre de
+    génération et la désignation d'un livrable la partagent.
+
+    Chacun porte aussi ce que sa place lui donne : la semaine de fin de sa phase, s'il est
+    **final** (rattaché à la dernière phase non optionnelle, `phase_finale`), et sa pièce de
+    validation (§15.29) — le procès-verbal de fin d'étude pour un livrable final (`3732/PVF`),
+    son PVFR pour un livrable intermédiaire (`3732/PVFR2`, `3985/BC1/PVFR2` sous un BC). Une
+    seule règle du livrable final : la durée de sa recette et sa pièce de validation la
+    partagent, et plusieurs livrables finaux ont tous le PVF pour pièce.
+    """
+    fins = {phase.numero: phase.semaine_fin for phase in modele.phases}
+    finale = phase_finale(modele.phases)
+    etude = references.reference_etude(modele.etude.numero, modele.etude.type_contrat)
+    numerotes = []
+    for numero, livrable in enumerate(modele.livrables, start=1):
+        final = livrable.phase is not None and livrable.phase == finale
+        numerotes.append(
+            ContexteLivrable(
+                numero=numero,
+                livrable=livrable,
+                semaine_livraison=None if livrable.phase is None else fins.get(livrable.phase),
+                final=final,
+                piece_validation=references.piece_validation(etude, numero, final=final),
+            )
+        )
+    return numerotes
+
+
+def _duree_recette(numerote: ContexteLivrable, vue: _Vue) -> int:
+    """Durée de la recette du livrable, en semaines : celle d'un livrable final ou celle d'un
+    livrable intermédiaire, réglées dans les paramètres (ADM-04, décision du 2026-10-20)."""
+    generation = vue.generation
+    if numerote.final:
+        return generation.duree_recette_finale_semaines
+    return generation.duree_recette_intermediaire_semaines
+
+
+@dataclass(frozen=True, slots=True)
+class _LivrableLu:
+    """Un livrable tel que ses champs le lisent : le `ContexteLivrable`, et la durée de sa
+    recette, qui vient des paramètres de la génération (`_duree_recette`)."""
+
+    numerote: ContexteLivrable
+    duree_recette: int
+
+
+def _livrable_lu(numerote: ContexteLivrable, vue: _Vue) -> _LivrableLu:
+    return _LivrableLu(numerote=numerote, duree_recette=_duree_recette(numerote, vue))
+
+
+def _livrables_numerotes(vue: _Vue) -> Any:
+    """`livrables_numerotes` du JSON d'étude de la vue, lus (`_LivrableLu`) ; `None` sans JSON."""
+    payload = vue.payload
+    if payload is None:
+        return None
+    return [_livrable_lu(numerote, vue) for numerote in livrables_numerotes(payload)]
+
+
+def _du_livrable(lecture: Callable[[Any], Any]) -> Callable[[_LivrableLu], Any]:
+    """Une lecture de livrable, appliquée au livrable d'un `_LivrableLu`."""
+    return lambda lu: lecture(lu.numerote.livrable)
+
+
+#: Champs d'un livrable, élément de `livrables` ou livrable désigné.
+_CHAMPS_LIVRABLE: Final[dict[str, _Champ]] = {
+    "numero": _Champ(
+        "Livrable — numéro (L1, L2…)", ORIGINE_DONNEE_PHASAGE, lambda lu: lu.numerote.numero
+    ),
+    **{
+        nom: dataclasses.replace(champ, extraire=_du_livrable(champ.extraire))
+        for nom, champ in _champs_livrable("Livrable").items()
+    },
+    # Numéro de la phase qui produit le livrable (GEN-16) — un élément client n'en a pas.
+    "phase": _Champ("Livrable — phase", ORIGINE_DONNEE_PHASAGE, _du_livrable(_lecture("phase"))),
+    # Décision du 2026-10-20 : livraison à la fin de sa phase, recette selon qu'il est final.
+    "semaine_livraison": _Champ(
+        "Livrable — semaine de livraison",
+        ORIGINE_DONNEE_PHASAGE,
+        lambda lu: lu.numerote.semaine_livraison,
+    ),
+    "duree_recette": _Champ(
+        "Livrable — durée de recette, en semaines",
+        ORIGINE_DONNEE_CONFIGURATION,
+        lambda lu: lu.duree_recette,
+    ),
+    "piece_validation": _Champ(
+        "Livrable — pièce de validation (…/PVFR<n>, …/PVF)",
+        ORIGINE_DONNEE_PHASAGE,
+        lambda lu: lu.numerote.piece_validation,
+    ),
+}
+
+
+# --- Éléments à fournir par le client (GEN-16) ------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _ElementClientEtude:
+    """Un élément à fournir par le client, et la première des phases de l'étude où il est
+    nécessaire — la première dans l'ordre des phases parmi celles qu'il cite (GEN-16) ; `None`
+    s'il n'en cite aucune que l'étude porte, incohérence que MET-10 refuse avant."""
+
+    element: ElementClient
+    premiere_phase: Phase | None
+
+
+def _elements_client(vue: _Vue) -> Any:
+    """Les éléments à fournir par le client, chacun avec sa première phase ; `None` sans JSON."""
+    payload = vue.payload
+    if payload is None:
+        return None
+    return [
+        _ElementClientEtude(
+            element=element,
+            premiere_phase=next(
+                (phase for phase in payload.phases if phase.numero in element.phases), None
+            ),
+        )
+        for element in payload.elements_client
+    ]
+
+
+def _de_la_premiere_phase(attribut: str) -> Callable[[_ElementClientEtude], Any]:
+    return lambda lu: None if lu.premiere_phase is None else getattr(lu.premiere_phase, attribut)
+
+
+#: Une phase planifiée en semaines n'a de dates qu'une fois la signature connue (MET-06) : ce
+#: qui manque alors est la date de signature, dans HubSpot — pas le phasage (GEN-04).
+_SANS_SIGNATURE: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_HUBSPOT,
+    "Les dates des phases se comptent depuis la signature de l'étude, qui n'est pas connue : "
+    "renseignez la date de signature dans HubSpot, puis relancez la génération.",
+)
+
+
+def _date_de_phase(attribut: str) -> Callable[[Phase], Any]:
+    """Une date d'une phase (`date_debut`, `date_fin`) ; `_SANS_SIGNATURE` pour une phase
+    planifiée en semaines dont la date n'a pu être calculée."""
+
+    def lire(phase: Phase) -> Any:
+        valeur = getattr(phase, attribut)
+        if valeur is None and phase.planifiee_en_semaines:
+            return _SANS_SIGNATURE
+        return valeur
+
+    return lire
+
+
+#: Champs d'un élément à fournir : ceux d'un livrable, et sa livraison — calculée, jamais
+#: stockée : le premier jour de sa première phase, ou sa semaine de début avant la signature.
+_CHAMPS_ELEMENT_CLIENT: Final[dict[str, _Champ]] = {
+    **{
+        nom: dataclasses.replace(champ, extraire=lambda lu, lire=champ.extraire: lire(lu.element))
+        for nom, champ in _champs_livrable("Élément à fournir").items()
+    },
+    "date_livraison": _date_champ(
+        "Élément à fournir — date de livraison",
+        ORIGINE_DONNEE_PHASAGE,
+        lambda lu: (
+            None if lu.premiere_phase is None else _date_de_phase("date_debut")(lu.premiere_phase)
+        ),
+    ),
+    "semaine_livraison": _Champ(
+        "Élément à fournir — semaine de livraison",
+        ORIGINE_DONNEE_PHASAGE,
+        _de_la_premiere_phase("semaine_debut"),
+    ),
+}
+
+
+# --- Intervenants de l'étude -----------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _IntervenantEtude:
+    """Un intervenant de l'étude, élément de la liste `intervenants` (GEN-09).
+
+    Pas le contexte intervenant (GEN-07) : seules les propriétés que le socle lit sur chaque
+    contact de la transaction (`PROPRIETES_CONTACT` : nom, e-mail, téléphone) — jamais
+    l'adresse ni le numéro de sécurité sociale, que seul un document intervenant lit, pour sa
+    seule personne (NFR-05, MET-18).
+    """
+
+    #: Propriétés du contact « Intervenant.e » de la transaction ; `None` si HubSpot n'associe
+    #: plus ce contact à la transaction — ses champs d'identité sont alors manquants.
+    proprietes: Mapping[str, Any] | None
+    nb_jeh: int
+
+
+def _intervenants_etude(vue: _Vue) -> Any:
+    """Les intervenants du bloc Personnes, dans son ordre (celui de HubSpot), avec leur identité
+    lue sur la transaction et leurs JEH calculés (MET-06)."""
+    payload = vue.payload
+    if payload is None:
+        return None
+    if SERVICE_HUBSPOT in vue.contexte.sources_indisponibles:
+        return _Absence(ORIGINE_DONNEE_HUBSPOT, _HUBSPOT_INDISPONIBLE)
+    identites = {
+        contact.hubspot_contact_id: contact.proprietes
+        for contact in vue.contexte.contacts
+        if contact.role_metier == roles_hubspot.ROLE_INTERVENANT
+    }
+    jeh = {ligne.hubspot_contact_id: ligne.nb_jeh for ligne in payload.totaux.jeh_par_intervenant}
+    return [
+        _IntervenantEtude(
+            proprietes=identites.get(personne.hubspot_contact_id),
+            nb_jeh=jeh.get(personne.hubspot_contact_id, 0),
+        )
+        for personne in payload.personnes.intervenants
+    ]
+
+
+def _identite(propriete: str) -> Callable[[_IntervenantEtude], Any]:
+    return lambda personne: (personne.proprietes or {}).get(propriete)
+
+
+def _nom_complet_intervenant(personne: _IntervenantEtude) -> str | None:
+    proprietes = personne.proprietes or {}
+    return _sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
+
+
+def _champs_intervenant_etude() -> dict[str, _Champ]:
+    """Champs d'un intervenant de l'étude : les noms de ceux de l'intervenant désigné
+    (`intervenant.prenom`…), là où les deux se recouvrent."""
+    identite = {
+        "prenom": ("prénom", _identite("firstname")),
+        "nom": ("nom", _identite("lastname")),
+        "nom_complet": ("prénom et nom", _nom_complet_intervenant),
+        "email": ("e-mail", _identite("email")),
+        "telephone": ("téléphone", _identite("phone")),
+    }
+    champs = {
+        nom: _Champ(f"Intervenant de l'étude — {intitule}", ORIGINE_DONNEE_HUBSPOT, lecture)
+        for nom, (intitule, lecture) in identite.items()
+    }
+    champs["nb_jeh"] = _Champ(
+        "Intervenant de l'étude — nombre de JEH",
+        ORIGINE_DONNEE_PHASAGE,
+        lambda personne: personne.nb_jeh or None,
+    )
+    # Pas de taux de rétribution : la liste se lit sur tout type, une PC ou une CE comprises,
+    # et un document client n'affiche jamais la part du JEH qui revient à l'intervenant
+    # (GEN-08). Le taux reste une donnée de l'intervenant désigné (`intervenant.*`).
+    return champs
+
+
+# --- Phases de l'étude et de l'intervenant désigné ----------------------------------------
+#
+# Un élément de `phases` est une phase du JSON d'étude avec les livrables qui lui sont rattachés
+# (`phase.livrables`) ; un élément de `intervenant.phases`, la même phase, pour l'intervenant
+# désigné d'un RM ou d'un RMAV : **ses** JEH sur la phase (`jeh_intervenant`) et sa rétribution
+# (`retribution`). Les deux listes sont calculées à chaque résolution depuis le JSON, jamais
+# stockées (décision du 2026-10-20) ; leurs champs communs sont les mêmes (`_champs_phase`).
+
+
+@dataclass(frozen=True, slots=True)
+class _PhaseLue:
+    phase: Phase
+    #: Les livrables rattachés à la phase (GEN-16), dans l'ordre de la liste.
+    livrables: tuple[_LivrableLu, ...]
+    #: JEH de l'intervenant désigné sur la phase ; `None` hors de `intervenant.phases`.
+    jeh_intervenant: int | None = None
+    #: Taux de rétribution de l'intervenant désigné (GEN-08) ; `None` s'il n'est pas fixé.
+    taux_retribution: float | None = None
+
+
+def _phases_lues(vue: _Vue) -> list[_PhaseLue] | None:
+    """Les phases du JSON d'étude, chacune avec ses livrables ; `None` sans JSON."""
+    livrables = _livrables_numerotes(vue)
+    if livrables is None:
+        return None
+    return [
+        _PhaseLue(
+            phase=phase,
+            livrables=tuple(lu for lu in livrables if lu.numerote.livrable.phase == phase.numero),
+        )
+        for phase in vue.payload.phases
+    ]
+
+
+def _phases_intervenant(vue: _Vue) -> Any:
+    """Les phases où figure l'intervenant désigné, dans l'ordre du JSON, avec ses JEH sur chacune.
+
+    Sans les phases **optionnelles** : proposées au client sans être commandées, elles n'entrent
+    pas dans ses JEH (`totaux.jeh_par_intervenant`, GEN-16) — la liste et le total d'un RM disent
+    la même chose. Une phase offerte, réalisée, y figure.
+    """
+    if vue.intervenant is None:
+        return _HORS_DOCUMENT_INTERVENANT
+    lues = _phases_lues(vue)
+    if lues is None:
+        return None
+    contact = vue.intervenant.hubspot_contact_id
+    retenues: list[_PhaseLue] = []
+    for lue in lues:
+        jeh = sum(
+            participation.nb_jeh
+            for participation in lue.phase.intervenants
+            if participation.hubspot_contact_id == contact
+        )
+        if jeh and not lue.phase.optionnelle:
+            retenues.append(
+                dataclasses.replace(
+                    lue, jeh_intervenant=jeh, taux_retribution=vue.intervenant.taux_retribution
+                )
+            )
+    return retenues
+
+
+def _duree_semaines(phase: Phase) -> int | None:
+    """Durée d'une phase planifiée en semaines : semaine de fin − semaine de début + 1."""
+    if phase.semaine_debut is None or phase.semaine_fin is None:
+        return None
+    return phase.semaine_fin - phase.semaine_debut + 1
+
+
+def _duree(phase: Phase) -> str | None:
+    """Durée d'une phase avec son unité accordée : « 1 semaine », « 2 semaines » (§15.26)."""
+    semaines = _duree_semaines(phase)
+    if semaines is None:
+        return None
+    return f"{semaines}{INSECABLE}semaine{'' if semaines == 1 else 's'}"
+
+
+def _estimation(phase: Phase) -> Any:
+    """Estimation d'une phase sur sa diapositive (GEN-12, §15.26) : « N JEH » (« JEH »
+    invariable), « OFFERT » pour une phase offerte. Une phase payante à `0` JEH n'est pas
+    renseignée (`_non_nul`) : « 0 JEH » sur un document est un défaut."""
+    if phase.offerte:
+        return _PRIX_OFFERT
+    nombre = _non_nul(phase.nb_jeh)
+    return None if nombre is None else f"{nombre}{INSECABLE}JEH"
+
+
+def _du_budget(lecture: Callable[[Phase], Any]) -> Callable[[Phase], Any]:
+    """Une case du budget (§15.26) : **vide** pour une phase offerte, dont le montant porte
+    « OFFERT » (`_prix_phase`), sinon la valeur de la phase."""
+    return lambda phase: _VIDE_OFFERT if phase.offerte else lecture(phase)
+
+
+#: Les livrables d'une phase qui n'en a pas : une liste **vide**, pas manquante (décision du
+#: 2026-10-20, §15.28) — la plupart des phases ne livrent rien. Elle s'imprime vide ; le template
+#: écrit ce qui en dépend dans un bloc `{{#if phase.livrables not empty}}`, évalué pour chaque
+#: phase (`rendus/conditions.py`).
+_AUCUN_LIVRABLE: Final[_Mention] = _Mention("")
+
+
+def _livrables_de_la_phase(lue: _PhaseLue) -> Any:
+    """Une ligne par livrable rattaché à la phase, comme la liste `livrables` ; vide pour une
+    phase qui n'en a pas (`_AUCUN_LIVRABLE`). Le nombre de ses livrables, lui, se lit par
+    `nombre_dans_element` : c'est ce que compte `{{#if phase.livrables count 1}}`."""
+    if not lue.livrables:
+        return _AUCUN_LIVRABLE
+    return [_ligne_livrable(lu.numerote.livrable) for lu in lue.livrables]
+
+
+def _sans_livrable(lue: _PhaseLue) -> _Absence:
+    """Une phase sans livrable, pour un champ qui en nomme : la phrase de recette n'a pas de
+    sens sans eux. Hors du bloc qui la garde, la balise refuse la génération (GEN-04)."""
+    return _Absence(
+        ORIGINE_DONNEE_PHASAGE,
+        f"Aucun livrable n'est rattaché à la phase {lue.phase.numero} : rattachez-en un dans la "
+        "fenêtre de génération, ou posez la balise dans un bloc « {{#if phase.livrables not "
+        "empty}} » du template.",
+    )
+
+
+def _enumeration(termes: Sequence[str]) -> str:
+    """« A », « A et B », « A, B et C » : la liste d'une phrase française."""
+    if len(termes) < 2:
+        return "".join(termes)
+    return f"{', '.join(termes[:-1])} et {termes[-1]}"
+
+
+def _noms_des_livrables(lue: _PhaseLue) -> Any:
+    """Les noms des livrables de la phase, entre guillemets, en une phrase : « "Rapport" et
+    "Code source" ». La phrase de recette d'une diapositive de phase les cite (§15.28)."""
+    if not lue.livrables:
+        return _sans_livrable(lue)
+    return _enumeration(
+        [entre_guillemets(str(lu.numerote.livrable.nom).strip()) for lu in lue.livrables]
+    )
+
+
+def _reperes_des_livrables(lue: _PhaseLue) -> Any:
+    """Le repère de chaque livrable de la phase, son numéro L<n> dans la liste des livrables
+    (MET-20), entre guillemets : « "Livrable L2" et "Livrable L3" »."""
+    if not lue.livrables:
+        return _sans_livrable(lue)
+    return _enumeration(
+        [entre_guillemets(f"Livrable L{lu.numerote.numero}") for lu in lue.livrables]
+    )
+
+
+def _de_la_phase(lecture: Callable[[Phase], Any]) -> Callable[[_PhaseLue], Any]:
+    return lambda lue: lecture(lue.phase)
+
+
+def _champs_phase(intitule: str) -> dict[str, _Champ]:
+    """Champs d'une phase, élément de `phases` ou de `intervenant.phases` : `intitule` les nomme
+    (« Phase », « Phase de l'intervenant »)."""
+
+    def champ(nom: str, lecture: Callable[[Phase], Any]) -> _Champ:
+        return _Champ(f"{intitule} — {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(lecture))
+
+    def date_(nom: str, attribut: str) -> _Champ:
+        return _date_champ(
+            f"{intitule} — {nom}", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_date_de_phase(attribut))
+        )
+
+    return {
+        "numero": champ("numéro", _lecture("numero")),
+        "titre": champ("titre", _lecture("titre")),
+        "description": champ("description", _lecture("description")),
+        "nb_jeh": champ("nombre de JEH", _lecture("nb_jeh")),
+        "prix_jeh": _montant_champ(
+            f"{intitule} — prix du JEH",
+            ORIGINE_DONNEE_PHASAGE,
+            _de_la_phase(_lecture_non_nulle("prix_jeh")),
+        ),
+        "prix_phase": _montant_champ(
+            f"{intitule} — prix", ORIGINE_DONNEE_PHASAGE, _de_la_phase(_prix_phase)
+        ),
+        # Une phase offerte telle que les documents d'ETIC l'impriment (§15.26) : « OFFERT »
+        # pour estimation, et des cases vides au budget à côté de son montant « OFFERT ».
+        # `nb_jeh` et `prix_jeh` restent les valeurs brutes, qu'un RM imprime.
+        "estimation": champ("estimation (« 3 JEH », « OFFERT »)", _estimation),
+        "nb_jeh_budget": champ(
+            "nombre de JEH au budget (vide si offerte)",
+            _du_budget(_lecture_non_nulle("nb_jeh")),
+        ),
+        "prix_jeh_budget": _montant_champ(
+            f"{intitule} — prix du JEH au budget (vide si offerte)",
+            ORIGINE_DONNEE_PHASAGE,
+            _de_la_phase(_du_budget(_lecture_non_nulle("prix_jeh"))),
+        ),
+        # Semaines comptées depuis la signature : l'échéancier d'une proposition commerciale,
+        # quand la signature — donc les dates — n'est pas encore connue.
+        "semaine_debut": champ("semaine de début", _lecture("semaine_debut")),
+        "semaine_fin": champ("semaine de fin", _lecture("semaine_fin")),
+        "duree_semaines": champ("durée en semaines", _duree_semaines),
+        "duree": champ("durée (« 1 semaine », « 2 semaines »)", _duree),
+        "date_debut": date_("date de début", "date_debut"),
+        "date_fin": date_("date de fin", "date_fin"),
+        "livrables": _Champ(
+            f"{intitule} — livrables rattachés",
+            ORIGINE_DONNEE_PHASAGE,
+            _livrables_de_la_phase,
+            format_defaut=FORMAT_BALISE_LISTE,
+            formats_admis=(FORMAT_BALISE_LISTE,),
+        ),
+        # La phrase de recette d'une diapositive de phase (§15.28), dans le bloc qui la garde.
+        "livrables_noms": _Champ(
+            f'{intitule} — noms de ses livrables (« "A" et "B" »)',
+            ORIGINE_DONNEE_PHASAGE,
+            _noms_des_livrables,
+        ),
+        "livrables_reperes": _Champ(
+            f'{intitule} — repères de ses livrables (« "Livrable L2" et "Livrable L3" »)',
+            ORIGINE_DONNEE_PHASAGE,
+            _reperes_des_livrables,
+        ),
+    }
+
+
+def _retribution_decimale(lue: _PhaseLue) -> Decimal | _Absence | None:
+    """Rétribution brute de l'intervenant sur la phase : taux × prix du JEH × ses JEH (GEN-08),
+    au centime. Le prix du JEH d'une phase offerte reste le sien : réalisée, elle est rétribuée.
+    Sans taux, `None` (le message de la fenêtre « Rétribution ») ; sans prix du JEH, le phasage."""
+    if lue.taux_retribution is None:
+        return None
+    prix = _non_nul(lue.phase.prix_jeh)
+    if prix is None:
+        return _Absence(
+            ORIGINE_DONNEE_PHASAGE,
+            f"Le prix du JEH de la phase {lue.phase.numero} n'est pas renseigné : il vient du "
+            "phasage technique — appliquez une analyse qui le renseigne, ou corrigez-le dans le "
+            "JSON d'étude.",
+        )
+    # Au centime, la moitié vers le haut (`typographie.au_centime`) : le montant s'imprime au
+    # même centime en chiffres et en lettres.
+    brute = Decimal(str(lue.taux_retribution)) * Decimal(str(prix)) * (lue.jeh_intervenant or 0)
+    return au_centime(brute)
+
+
+def _retribution_phase(lue: _PhaseLue) -> Any:
+    montant = _retribution_decimale(lue)
+    return float(montant) if isinstance(montant, Decimal) else montant
+
+
+def _retribution_totale(vue: _Vue) -> Any:
+    """Rétribution brute totale de l'intervenant désigné : la somme de celle de ses phases, au
+    centime près de chacune — le total est celui des lignes qu'un RM imprimerait."""
+    phases = _phases_intervenant(vue)
+    if isinstance(phases, _Absence) or phases is None:
+        return phases
+    if not phases:
+        return _Absence(ORIGINE_DONNEE_PHASAGE, libelles.ACTIONS_ORIGINE_DONNEE["phasage"])
+    total = Decimal(0)
+    for lue in phases:
+        montant = _retribution_decimale(lue)
+        if not isinstance(montant, Decimal):
+            return montant
+        total += montant
+    return float(total)
+
+
+def _champs_phase_intervenant() -> dict[str, _Champ]:
+    """Champs d'une phase de l'intervenant désigné : ceux d'une phase de l'étude, et **ses** JEH
+    sur la phase et sa rétribution brute. `nb_jeh` reste celui de la phase, tous intervenants :
+    son libellé le dit, pour qu'un tableau des JEH d'un RM prenne `jeh_intervenant`."""
+    champs = _champs_phase("Phase de l'intervenant")
+    return {
+        **champs,
+        "nb_jeh": dataclasses.replace(
+            champs["nb_jeh"], libelle="Phase de l'intervenant — JEH de la phase, tous intervenants"
+        ),
+        "jeh_intervenant": _Champ(
+            "Phase de l'intervenant — ses JEH",
+            ORIGINE_DONNEE_PHASAGE,
+            lambda lue: lue.jeh_intervenant,
+        ),
+        "retribution": _montant_champ(
+            "Phase de l'intervenant — sa rétribution brute",
+            ORIGINE_DONNEE_RETRIBUTION,
+            _retribution_phase,
+        ),
+    }
+
+
 #: Collections du catalogue, par racine de chemin. Aucune racine ne porte le nom d'un champ
 #: simple : c'est ce qui rend l'analyse d'un chemin sans ambiguïté.
 COLLECTIONS: Final[dict[str, _Collection]] = {
     "phases": _Collection(
         libelle="Phases de l'étude",
         origine=ORIGINE_DONNEE_PHASAGE,
-        extraire=_liste_json("phases"),
+        extraire=_phases_lues,
         ligne=_ligne_phase,
-        champs={
-            "numero": _Champ("Phase — numéro", ORIGINE_DONNEE_PHASAGE, _lecture("numero")),
-            "titre": _Champ("Phase — titre", ORIGINE_DONNEE_PHASAGE, _lecture("titre")),
-            "description": _Champ(
-                "Phase — description", ORIGINE_DONNEE_PHASAGE, _lecture("description")
-            ),
-            "nb_jeh": _Champ("Phase — nombre de JEH", ORIGINE_DONNEE_PHASAGE, _lecture("nb_jeh")),
-            "prix_jeh": _montant_champ(
-                "Phase — prix du JEH", ORIGINE_DONNEE_PHASAGE, _lecture_non_nulle("prix_jeh")
-            ),
-            "prix_phase": _montant_champ(
-                "Phase — prix", ORIGINE_DONNEE_PHASAGE, _lecture_non_nulle("prix_phase")
-            ),
-            # Semaines comptées depuis la signature : l'échéancier d'une proposition
-            # commerciale, quand la signature — donc les dates — n'est pas encore connue.
-            "semaine_debut": _Champ(
-                "Phase — semaine de début", ORIGINE_DONNEE_PHASAGE, _lecture("semaine_debut")
-            ),
-            "semaine_fin": _Champ(
-                "Phase — semaine de fin", ORIGINE_DONNEE_PHASAGE, _lecture("semaine_fin")
-            ),
-            "date_debut": _date_champ(
-                "Phase — date de début", ORIGINE_DONNEE_PHASAGE, _lecture("date_debut")
-            ),
-            "date_fin": _date_champ(
-                "Phase — date de fin", ORIGINE_DONNEE_PHASAGE, _lecture("date_fin")
-            ),
-        },
+        champs=_champs_phase("Phase"),
+        element="phase",
     ),
     "livrables": _Collection(
         libelle="Livrables fournis au client",
         origine=ORIGINE_DONNEE_PHASAGE,
-        extraire=_liste_json("livrables"),
-        ligne=_ligne_livrable,
-        champs=_champs_livrable("Livrable"),
+        extraire=_livrables_numerotes,
+        ligne=lambda lu: _ligne_livrable(lu.numerote.livrable),
+        champs=_CHAMPS_LIVRABLE,
+        element="livrable",
     ),
     "elements_client": _Collection(
         libelle="Éléments à fournir par le client",
         origine=ORIGINE_DONNEE_PHASAGE,
-        extraire=_liste_json("elements_client"),
-        ligne=_ligne_livrable,
-        champs=_champs_livrable("Élément à fournir"),
+        extraire=_elements_client,
+        ligne=lambda lu: _ligne_livrable(lu.element),
+        champs=_CHAMPS_ELEMENT_CLIENT,
+        element="element_client",
     ),
+    # L'équipe de l'étude, pour les rendus d'une PC ou d'une CE. Ses intervenants viennent du
+    # libellé « Intervenant.e » des contacts de la transaction : une liste vide se corrige
+    # dans HubSpot.
+    "intervenants": _Collection(
+        libelle="Intervenants de l'étude",
+        origine=ORIGINE_DONNEE_HUBSPOT,
+        extraire=_intervenants_etude,
+        ligne=_nom_complet_intervenant,
+        champs=_champs_intervenant_etude(),
+        element="intervenant",
+    ),
+    # Les phases de l'intervenant désigné d'un RM ou d'un RMAV, composables comme `phases` : la
+    # ligne modèle d'un tableau des phases du RM écrit `{{phase_intervenant.titre}}`.
     "intervenant.phases": _Collection(
         libelle="Intervenant — ses phases",
         origine=ORIGINE_DONNEE_PHASAGE,
-        extraire=_intervenant(lambda personne: list(personne.phases)),
+        extraire=_phases_intervenant,
         ligne=_ligne_phase_intervenant,
-        champs={
-            "numero": _Champ(
-                "Phase de l'intervenant — numéro", ORIGINE_DONNEE_PHASAGE, _lecture("numero")
-            ),
-            "titre": _Champ(
-                "Phase de l'intervenant — titre", ORIGINE_DONNEE_PHASAGE, _lecture("titre")
-            ),
-            "nb_jeh": _Champ(
-                "Phase de l'intervenant — ses JEH", ORIGINE_DONNEE_PHASAGE, _lecture("nb_jeh")
-            ),
-            "date_debut": _date_champ(
-                "Phase de l'intervenant — date de début",
-                ORIGINE_DONNEE_PHASAGE,
-                _lecture("date_debut"),
-            ),
-            "date_fin": _date_champ(
-                "Phase de l'intervenant — date de fin",
-                ORIGINE_DONNEE_PHASAGE,
-                _lecture("date_fin"),
-            ),
-        },
+        champs=_champs_phase_intervenant(),
+        element="phase_intervenant",
     ),
 }
+
+
+# --- Livrable désigné (MET-20) -----------------------------------------------------------
+#
+# `livrable.<champ>` lit le livrable que désigne un document de livrable (le PVFR) : les champs
+# d'un élément de `livrables` (`_CHAMPS_LIVRABLE`), mêmes noms et même lecture, appliqués à ce
+# livrable-là. Refusées à l'enregistrement sur un type qui n'a pas le livrable pour cible
+# (`types_document.cles_hors_livrable`).
+
+#: Une balise de livrable hors d'un document de livrable : refusée à l'enregistrement, gardée
+#: ici pour un contexte construit à la main.
+_HORS_DOCUMENT_LIVRABLE: Final[_Absence] = _Absence(
+    ORIGINE_DONNEE_CONFIGURATION,
+    "Cette balise ne peut être remplie que sur un document qui désigne un livrable : retirez-la "
+    "de ce type de document.",
+)
+
+
+def _livrable(lecture: Callable[[_LivrableLu], Any]) -> Callable[[_Vue], Any]:
+    def extraire(vue: _Vue) -> Any:
+        if vue.livrable is None:
+            return _HORS_DOCUMENT_LIVRABLE
+        return lecture(_livrable_lu(vue.livrable, vue))
+
+    return extraire
+
+
+def _champ_livrable_designe(champ: _Champ) -> _Champ:
+    """Un champ d'élément de `livrables`, lu sur le livrable désigné."""
+    return dataclasses.replace(
+        champ,
+        libelle=champ.libelle.replace("Livrable", "Livrable désigné", 1),
+        extraire=_livrable(champ.extraire),
+    )
+
+
+CHAMPS.update(
+    {f"livrable.{nom}": _champ_livrable_designe(champ) for nom, champ in _CHAMPS_LIVRABLE.items()}
+)
+
+
+# --- Civilité des personnes (décision du 2026-10-20) ---------------------------------------
+#
+# `<personne>.civilite` (« M. », « Mme ») et `<personne>.civilite_longue` (« Monsieur »,
+# « Madame »), pour chaque personne du catalogue : à la place du « M. » écrit en dur dans un
+# template. Un contact HubSpot la tient de la liste de choix « Civilité contact »
+# (`PROPRIETE_CIVILITE_CONTACT`, lue avec ses autres propriétés), un membre d'ETIC du `gender`
+# de sa fiche ETIC Members. Vide ou hors des valeurs connues, elle manque (GEN-04) : jamais de
+# civilité par défaut dans un contrat.
+
+_MASCULIN: Final[str] = "masculin"
+_FEMININ: Final[str] = "feminin"
+
+#: Option de « Civilité contact » (valeur ou libellé, sans casse ni point final) → genre. Le
+#: portail d'ETIC sert `M.` (Monsieur) et `Mme.` (Madame).
+_GENRE_PAR_CIVILITE_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
+    {"m": _MASCULIN, "monsieur": _MASCULIN, "mme": _FEMININ, "madame": _FEMININ}
+)
+
+#: `gender` de l'annuaire ETIC Members (`DIRECTORY_API.md`) → genre.
+_GENRE_PAR_GENDER: Final[Mapping[str, str]] = MappingProxyType(
+    {"male": _MASCULIN, "female": _FEMININ}
+)
+
+#: Les deux balises de civilité : nom du champ, intitulé, et ce qu'elles impriment par genre.
+_FORMES_CIVILITE: Final[Mapping[str, tuple[str, Mapping[str, str]]]] = MappingProxyType(
+    {
+        "civilite": ("civilité", {_MASCULIN: "M.", _FEMININ: "Mme"}),
+        "civilite_longue": (
+            "civilité en toutes lettres",
+            {_MASCULIN: "Monsieur", _FEMININ: "Madame"},
+        ),
+    }
+)
+
+#: Sièges du bureau et leur intitulé, comme `_champs_officier` les nomme dans `CHAMPS`.
+_SIEGES_CIVILITE: Final[Mapping[str, str]] = MappingProxyType(
+    {"president": "Président", "secretaire_general": "Secrétaire général", "tresorier": "Trésorier"}
+)
+
+#: Comment un message de manque désigne chaque contact de la transaction.
+_DESIGNATION_CONTACT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        roles_hubspot.ROLE_CLIENT: "du client",
+        roles_hubspot.ROLE_SIGNATAIRE: "du signataire",
+        roles_hubspot.ROLE_PAYEUR: "du payeur",
+        roles_hubspot.ROLE_INTERVENANT: "de l'intervenant",
+    }
+)
+
+
+def _genre_civilite_contact(proprietes: Mapping[str, Any], designation: str) -> str | _Absence:
+    """Le genre que dit « Civilité contact », ou ce qui manque et où le choisir dans HubSpot."""
+    brute = proprietes.get(PROPRIETE_CIVILITE_CONTACT)
+    texte = brute.strip() if isinstance(brute, str) else ""
+    genre = _GENRE_PAR_CIVILITE_CONTACT.get(texte.rstrip(".").strip().lower())
+    if genre is not None:
+        return genre
+    nom = _sans_vide(proprietes.get("firstname"), proprietes.get("lastname"))
+    qui = f"{designation}, {nom}," if nom else designation
+    propriete = libelle(libelles.PROPRIETES_HUBSPOT, PROPRIETE_CIVILITE_CONTACT)
+    etat = f"vaut « {texte} », ni Monsieur ni Madame" if texte else "n'est pas renseignée"
+    return _Absence(
+        ORIGINE_DONNEE_HUBSPOT,
+        f"La civilité {qui} {etat} : choisissez-la dans « {propriete} » sur sa fiche contact "
+        f"dans HubSpot, {_REESSAYER}",
+    )
+
+
+def _genre_membre(membre: MembreEtic, intitule: str) -> str | _Absence:
+    """Le genre d'un membre d'ETIC, ou ce qui manque sur sa fiche ETIC Members."""
+    genre = _GENRE_PAR_GENDER.get((membre.genre or "").strip().lower())
+    if genre is not None:
+        return genre
+    return _Absence(
+        ORIGINE_DONNEE_ANNUAIRE,
+        f"La civilité {_designation_membre(membre, intitule)} n'est pas renseignée sur sa fiche "
+        f"ETIC Members : complétez-la, {_REESSAYER}",
+    )
+
+
+def _champs_civilite(
+    intitule: str, origine: str, genre: Callable[[Any], str | _Absence | None]
+) -> dict[str, _Champ]:
+    """Les deux champs de civilité d'une personne, par nom de champ, sur `genre` : son genre,
+    `None` (personne absente, message de l'origine) ou une `_Absence`."""
+
+    def champ(rendus: Mapping[str, str]) -> Callable[[Any], Any]:
+        def extraire(source: Any) -> Any:
+            trouve = genre(source)
+            return rendus[trouve] if isinstance(trouve, str) else trouve
+
+        return extraire
+
+    return {
+        nom: _Champ(f"{intitule} — {intitule_forme}", origine, champ(rendus))
+        for nom, (intitule_forme, rendus) in _FORMES_CIVILITE.items()
+    }
+
+
+def _civilite_contact(role: str) -> Callable[[_Vue], str | _Absence]:
+    def genre(vue: _Vue) -> str | _Absence:
+        contact = _contact(vue, role)
+        if isinstance(contact, _Absence):
+            return contact
+        return _genre_civilite_contact(contact.proprietes, _DESIGNATION_CONTACT[role])
+
+    return genre
+
+
+def _civilite_officier(siege: str, intitule: str) -> Callable[[_Vue], str | _Absence | None]:
+    def genre(vue: _Vue) -> str | _Absence | None:
+        trouve = _officier(vue, siege)
+        if isinstance(trouve, _Absence) or trouve is None:
+            return trouve
+        return _genre_membre(_membre_de_l_officier(trouve), intitule)
+
+    return genre
+
+
+def _civilite_contact_etic(role: str) -> Callable[[_Vue], str | _Absence]:
+    def genre(vue: _Vue) -> str | _Absence:
+        trouve = _membre_contact_etic(vue, role)
+        if isinstance(trouve, _Absence):
+            return trouve
+        return _genre_membre(trouve, INTITULES_CONTACT_ETIC[role])
+
+    return genre
+
+
+def _civilite_intervenant(personne: ContexteIntervenant) -> str | _Absence:
+    proprietes = {
+        PROPRIETE_CIVILITE_CONTACT: personne.civilite,
+        "firstname": personne.prenom,
+        "lastname": personne.nom,
+    }
+    return _genre_civilite_contact(proprietes, _DESIGNATION_CONTACT[roles_hubspot.ROLE_INTERVENANT])
+
+
+def _civilite_intervenant_etude(personne: _IntervenantEtude) -> str | _Absence | None:
+    if personne.proprietes is None:
+        return None
+    return _genre_civilite_contact(
+        personne.proprietes, _DESIGNATION_CONTACT[roles_hubspot.ROLE_INTERVENANT]
+    )
+
+
+#: Chaque personne qui a une civilité : préfixe de ses clés, intitulé, origine, lecture du genre.
+_PERSONNES_CIVILITE: Final[tuple[tuple[str, str, str, Callable[[_Vue], Any]], ...]] = (
+    *(
+        (
+            role,
+            libelle(libelles.ROLES_METIER, role),
+            ORIGINE_DONNEE_HUBSPOT,
+            _civilite_contact(role),
+        )
+        for role in (
+            roles_hubspot.ROLE_CLIENT,
+            roles_hubspot.ROLE_SIGNATAIRE,
+            roles_hubspot.ROLE_PAYEUR,
+        )
+    ),
+    ("intervenant", "Intervenant", ORIGINE_DONNEE_HUBSPOT, _intervenant(_civilite_intervenant)),
+    *(
+        (siege, intitule, ORIGINE_DONNEE_ANNUAIRE, _civilite_officier(siege, intitule))
+        for siege, intitule in _SIEGES_CIVILITE.items()
+    ),
+    *(
+        (
+            f"{RACINE_CONTACTS_ETIC}.{role}",
+            intitule,
+            ORIGINE_DONNEE_ANNUAIRE,
+            _civilite_contact_etic(role),
+        )
+        for role, intitule in INTITULES_CONTACT_ETIC.items()
+    ),
+)
+
+CHAMPS.update(
+    {
+        f"{prefixe}.{nom}": champ
+        for prefixe, intitule, origine, genre in _PERSONNES_CIVILITE
+        for nom, champ in _champs_civilite(intitule, origine, genre).items()
+    }
+)
+
+COLLECTIONS["intervenants"].champs.update(
+    _champs_civilite("Intervenant de l'étude", ORIGINE_DONNEE_HUBSPOT, _civilite_intervenant_etude)
+)
 
 
 def _verifier_le_catalogue() -> None:
@@ -1080,6 +2640,7 @@ ROLE_PAR_PROVENANCE: Final[dict[str, str]] = {
 FORMATS_PROPRIETE: Final[tuple[str, ...]] = (
     FORMAT_BALISE_TEXTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_LETTRES,
     FORMAT_BALISE_DATE,
 )
 
@@ -1097,6 +2658,7 @@ class ProprieteDesignee:
         return OBJETS_HUBSPOT_PAR_PROVENANCE[self.provenance]
 
 
+@lru_cache(maxsize=1024)
 def propriete_designee(source: str) -> ProprieteDesignee | None:
     """La propriété du portail que désigne `source`, ou `None` si elle n'en désigne pas."""
     if not source.startswith(PREFIXE_HUBSPOT):
@@ -1180,26 +2742,54 @@ def proprietes_requises(balises: Iterable[DefinitionBalise]) -> dict[str, set[st
     return requises
 
 
+def contacts_etic_requis(balises: Iterable[DefinitionBalise]) -> set[str]:
+    """Contacts ETIC (`CONTACT_ETIC_*`) que ces balises emploient — ceux que la génération lit
+    dans HubSpot puis dans l'annuaire, et aucun autre (GEN-19, NFR-05) —, et
+    `COORDONNEES_PRESIDENT` si elles impriment l'e-mail ou le téléphone du président."""
+    prefixe = f"{RACINE_CONTACTS_ETIC}."
+    coordonnees = {f"{COORDONNEES_PRESIDENT}.{nom}" for nom in _COORDONNEES_MEMBRE}
+    requis: set[str] = set()
+    for balise in balises:
+        source = (balise.source or "").strip()
+        if source in coordonnees:
+            requis.add(COORDONNEES_PRESIDENT)
+        elif source.startswith(prefixe):
+            role = source[len(prefixe) :].partition(".")[0]
+            if role in PROPRIETES_CONTACTS_ETIC:
+                requis.add(role)
+    return requis
+
+
 #: Provenance de chaque racine du catalogue (`etude.numero` → `etude`) : l'écran range les
 #: sources par provenance, comme l'admin pense une balise — « d'où vient l'information ? ».
 _PROVENANCE_PAR_RACINE: Final[dict[str, str]] = {
     "etude": PROVENANCE_ETUDE,
+    # La référence du document généré (§15.29) : une donnée de l'étude, rangée avec elle.
+    "document": PROVENANCE_ETUDE,
     "transaction": PROVENANCE_TRANSACTION,
     "dates": PROVENANCE_TRANSACTION,
     "synthese": PROVENANCE_PHASAGE,
     "totaux": PROVENANCE_PHASAGE,
+    # Choix de la fenêtre d'acompte (GEN-18), écrit dans le JSON d'étude.
+    "acompte": PROVENANCE_ETUDE,
+    "solde": PROVENANCE_ETUDE,
     "phases": PROVENANCE_PHASAGE,
     "livrables": PROVENANCE_PHASAGE,
     "elements_client": PROVENANCE_PHASAGE,
+    # L'équipe de l'étude, pas l'intervenant d'un document : `intervenant` ferait refuser la
+    # liste sur tout type qui n'a pas l'intervenant pour cible (`source_intervenant`).
+    "intervenants": PROVENANCE_ETUDE,
     "entreprise": PROVENANCE_ENTREPRISE,
     "intervenant": PROVENANCE_INTERVENANT,
     "avenant": PROVENANCE_AVENANT,
+    "livrable": PROVENANCE_LIVRABLE,
     roles_hubspot.ROLE_CLIENT: PROVENANCE_CLIENT,
     roles_hubspot.ROLE_SIGNATAIRE: PROVENANCE_SIGNATAIRE,
     roles_hubspot.ROLE_PAYEUR: PROVENANCE_PAYEUR,
     "president": PROVENANCE_ANNUAIRE,
     "secretaire_general": PROVENANCE_ANNUAIRE,
     "tresorier": PROVENANCE_ANNUAIRE,
+    RACINE_CONTACTS_ETIC: PROVENANCE_CONTACTS_ETIC,
 }
 
 
@@ -1237,6 +2827,26 @@ _MOTIF_CHEMIN: Final[re.Pattern[str]] = re.compile(
 
 
 @dataclass(frozen=True, slots=True)
+class FormeChemin:
+    """La forme d'une source, sans rien savoir du catalogue : `livrables[2].phase` →
+    racine `livrables`, index `"2"`, champ `phase`."""
+
+    racine: str
+    #: `None` sans crochets, `""` pour `[]` (chaque élément), le rang sinon (`"2"`, à partir de 1).
+    index: str | None
+    champ: str | None
+
+
+def analyser_chemin(source: str) -> FormeChemin | None:
+    """La forme d'une source (`_MOTIF_CHEMIN`), espaces autour ignorés ; `None` si elle n'a pas
+    celle d'un chemin du catalogue. Ne dit pas si le chemin désigne une donnée (`_analyser`)."""
+    trouve = _MOTIF_CHEMIN.match(source.strip())
+    if trouve is None:
+        return None
+    return FormeChemin(racine=trouve["racine"], index=trouve["index"], champ=trouve["champ"])
+
+
+@dataclass(frozen=True, slots=True)
 class _CheminAnalyse:
     """Un chemin reconnu : ce qu'il désigne et avec quels formats il peut être rendu."""
 
@@ -1247,14 +2857,27 @@ class _CheminAnalyse:
     lire: Callable[[_Vue], Any]
 
 
+#: Chemins analysés gardés en mémoire. Une analyse ne dépend que de la chaîne et du catalogue,
+#: figé à l'import : la mettre en cache ne change aucun résultat, et évite de reparser chaque
+#: source à chaque balise de chaque génération, et chaque champ de chaque élément d'un rendu.
+#: Borné : l'écran des balises (ADM-03) y passe des chaînes libres.
+_TAILLE_CACHE_ANALYSE: Final[int] = 2048
+
+
 def _analyser(chemin: str) -> _CheminAnalyse | None:
     """Traduit une source en accès typé, ou `None` si elle ne désigne rien du catalogue."""
-    if chemin.strip().startswith(PREFIXE_HUBSPOT):
-        return _analyser_propriete(chemin.strip())
-    trouve = _MOTIF_CHEMIN.match(chemin.strip())
-    if trouve is None:
+    return _analyser_normalise(chemin.strip())
+
+
+@lru_cache(maxsize=_TAILLE_CACHE_ANALYSE)
+def _analyser_normalise(chemin: str) -> _CheminAnalyse | None:
+    """`_analyser` d'un chemin sans espaces autour — la clé du cache."""
+    if chemin.startswith(PREFIXE_HUBSPOT):
+        return _analyser_propriete(chemin)
+    forme = analyser_chemin(chemin)
+    if forme is None:
         return None
-    racine, index, champ = trouve["racine"], trouve["index"], trouve["champ"]
+    racine, index, champ = forme.racine, forme.index, forme.champ
 
     if index is None and champ is not None:
         # Champ simple (`dates.signature`) : la racine et le champ forment le chemin complet.
@@ -1313,7 +2936,10 @@ def _analyser_collection(
             valeurs = collection.extraire(vue)
             if isinstance(valeurs, _Absence) or valeurs is None:
                 return valeurs
-            return [rendu(entree.extraire(element)) for element in valeurs]
+            extraites = [entree.extraire(element) for element in valeurs]
+            # Un champ qui sait pourquoi il manque (une civilité) le dit pour toute la liste.
+            absence = next((v for v in extraites if isinstance(v, _Absence)), None)
+            return absence or [rendu(valeur) for valeur in extraites]
 
         return _CheminAnalyse(
             libelle=f"{entree.libelle} (toutes les lignes)",
@@ -1475,6 +3101,12 @@ def source_avenant(source: str) -> bool:
     return provenance(source) == PROVENANCE_AVENANT
 
 
+def source_livrable(source: str) -> bool:
+    """La source ne se remplit que sur un **document de livrable** (MET-20) : elle lit le
+    livrable qu'il désigne."""
+    return provenance(source) == PROVENANCE_LIVRABLE
+
+
 def libelle_source(source: str) -> str | None:
     """Libellé lisible de la donnée que désigne la source, `None` si elle ne désigne rien."""
     analyse = _analyser(source)
@@ -1500,7 +3132,7 @@ def _manquante(
         source=source,
         libelle=libelle_donnee,
         origine=origine,
-        message=message or _MESSAGE_PAR_ORIGINE[origine],
+        message=message or libelles.ACTIONS_ORIGINE_DONNEE[origine],
     )
 
 
@@ -1552,7 +3184,7 @@ def _resoudre_une(vue: _Vue, definition: DefinitionBalise) -> str | DonneeManqua
         # La généraliser ici ferait dire « HubSpot n'a pas répondu » d'un montant simplement
         # non renseigné, que le JSON d'étude porte de toute façon en base (NFR-06).
         return _manquante(cle, source, analyse.libelle, analyse.origine)
-    return rendu
+    return neutraliser_balises(rendu)
 
 
 def resoudre(
@@ -1563,24 +3195,34 @@ def resoudre(
     avenant: ContexteAvenant | None = None,
     portail: ProprietesPortail | None = None,
     cles_template: Sequence[str] | None = None,
+    livrable: ContexteLivrable | None = None,
+    contacts_etic: ContactsEtic | None = None,
+    generation: ContexteGeneration | None = None,
 ) -> Resolution:
     """Résout toutes les balises d'un type de document (GEN-02).
 
+    `generation` : ce que la génération a lu en base pour les balises — paramètres (ADM-04) et
+    dernier avenant signé (§15.14) ; à défaut, les replis des paramètres et aucun avenant.
+
     **Pure** : pas de session, pas d'appel réseau, pas d'horloge. Le contexte d'étude
-    (GEN-01), pour un document intervenant le contexte intervenant (GEN-07), et les propriétés
-    du portail que les balises désignent (`proprietes_requises`) sont lus avant l'appel ; ce qui
-    sort ne dépend que d'eux.
+    (GEN-01), pour un document intervenant le contexte intervenant (GEN-07), les propriétés
+    du portail que les balises désignent (`proprietes_requises`) et les contacts ETIC qu'elles
+    emploient (`contacts_etic_requis`, GEN-19) sont lus avant l'appel ; ce qui sort ne dépend
+    que d'eux.
 
-    `cles_template` — les clés relevées dans le template copié (`cles_du_texte`) : une clé
-    que le référentiel ne définit pas est une **donnée manquante** de plus, et non un
-    `{{…}}` laissé dans un document contractuel. L'omettre résout seulement le référentiel.
+    `cles_template` — les clés relevées dans le template **retenu** pour l'étude
+    (`types_document.template_pour`), données des conditions `is` comprises : une clé que le
+    référentiel ne définit pas est une **donnée manquante** de plus, et non un `{{…}}` laissé
+    dans un document contractuel.
 
-    **Toutes** les balises du référentiel sont résolues, y compris celles que le relevé n'a
-    pas trouvées dans le template : une balise déclarée sans source, ou dont la donnée
-    manque, refuse donc la génération même absente du texte relevé. C'est voulu — le relevé ne
-    lit pas les notes du présentateur d'un Slides, que le remplacement atteint (voir
-    `generation._remplacements`), et une balise sans source est une faute du référentiel
-    qu'il vaut mieux faire corriger que taire.
+    **Seules les balises que porte ce template sont exigées.** Les balises d'un type valent pour
+    tous ses templates, un par type de contrat (§15.19) : `etude.reference_cc`, déclarée sur le
+    PVF pour son template BC, n'a pas à refuser le PVF d'une étude CE, dont le template ne la
+    porte pas — au même titre qu'une balise portée seulement par un bloc retiré (GEN-14). Les
+    autres balises déclarées sont résolues quand même : une valeur trouvée sert encore la forme
+    canonique, que le remplacement porte jusqu'aux notes du présentateur d'un Slides
+    (`generation.ecriture._remplacements`) ; une donnée manquante n'y refuse rien. Omis
+    (`None`), tout le référentiel est exigé.
 
     Le résultat ne porte **aucune valeur de repli** : une balise est résolue ou manquante.
     C'est ce qui rend GEN-04 exécutable — `complete` est le feu vert de la génération.
@@ -1590,18 +3232,22 @@ def resoudre(
         intervenant=intervenant,
         avenant=avenant,
         portail=portail or ProprietesPortail(),
+        livrable=livrable,
+        contacts_etic=contacts_etic or ContactsEtic(),
+        generation=generation or ContexteGeneration(),
     )
     valeurs: dict[str, str] = {}
     manquantes: list[DonneeManquante] = []
     definies: set[str] = set()
+    exigees = None if cles_template is None else frozenset(cles_template)
 
     for definition in balises:
         definies.add(definition.cle)
         resultat = _resoudre_une(vue, definition)
-        if isinstance(resultat, DonneeManquante):
-            manquantes.append(resultat)
-        else:
+        if not isinstance(resultat, DonneeManquante):
             valeurs[definition.cle] = resultat
+        elif exigees is None or definition.cle in exigees:
+            manquantes.append(resultat)
 
     for cle in cles_template or ():
         if cle in definies:
@@ -1618,4 +3264,247 @@ def resoudre(
             )
         )
 
-    return Resolution(valeurs=valeurs, manquantes=tuple(manquantes))
+    return Resolution(valeurs=valeurs, manquantes=tuple(manquantes), vue=vue)
+
+
+# --------------------------------------------------------------------------------------
+# Balises d'élément (GEN-09) — le contrat de l'exécuteur des rendus
+# --------------------------------------------------------------------------------------
+#
+# Un rendu reproduit un modèle (ligne de tableau, diapositive, carte) pour chaque élément d'une
+# liste ; le modèle porte des balises d'élément, `{{phase.titre}}`. Grammaire :
+# `<élément>.<champ>`, l'élément étant le singulier d'une liste (`LISTES_PAR_ELEMENT`), le champ
+# l'un de ceux qu'elle déclare (`COLLECTIONS[liste].champs`) — les mêmes que sert la source
+# indexée `phases[2].titre`, et dont le livrable désigné d'un PVFR (`livrable.<champ>`) reprend
+# les extracteurs.
+#
+# **Le sens d'une balise d'élément dépend de sa place.** Dans le modèle d'un rendu, c'est le
+# champ de l'élément courant ; ailleurs, c'est une clé ordinaire, cherchée dans le référentiel
+# comme toute autre. `{{intervenant.nom}}` désigne donc, dans la ligne modèle d'un tableau des
+# intervenants, chaque intervenant de l'étude tour à tour, et dans le corps d'un récapitulatif
+# de mission, la balise du référentiel — qui y lit, d'ordinaire, l'intervenant du document.
+# C'est l'exécuteur des rendus qui sait où il se trouve ; ce module ne fait que résoudre.
+#
+# Un champ d'élément est rendu dans le **format par défaut** de son entrée du catalogue
+# (`prix_phase` en montant, `date_debut` en date), et son texte est exactement celui de la
+# source indexée équivalente : un élément sans valeur requise est la même donnée manquante
+# (GEN-04), au même libellé (« Phase — titre n° 2 ») et avec la même phrase d'action.
+#
+# Les index sont **à partir de 0**, comme toute séquence Python ; le rang affiché dans une
+# donnée manquante, lui, commence à 1.
+
+#: Liste que compose chaque élément : `phase` → `phases`. Dérivée du catalogue, donc sans
+#: seconde déclaration à tenir à jour.
+LISTES_PAR_ELEMENT: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        collection.element: racine
+        for racine, collection in COLLECTIONS.items()
+        if collection.element is not None
+    }
+)
+
+#: `phase.titre` : un élément et un champ, en minuscules, sans espaces.
+_MOTIF_BALISE_ELEMENT: Final[re.Pattern[str]] = re.compile(
+    r"\A(?P<element>[a-z][a-z0-9_]*)\.(?P<champ>[a-z][a-z0-9_]*)\Z"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _DefinitionElement:
+    """Une balise d'élément vue comme une définition du référentiel (`DefinitionBalise`)."""
+
+    cle: str
+    source: str
+    format: str
+
+
+def _decouper_balise_element(cle: str) -> tuple[str, str] | None:
+    """`phase.couleur` → `("phases", "couleur")` : la forme `<élément>.<champ>` d'un élément
+    connu, **champ non vérifié** ; `None` sinon."""
+    trouve = _MOTIF_BALISE_ELEMENT.match(cle.strip())
+    if trouve is None:
+        return None
+    liste = LISTES_PAR_ELEMENT.get(trouve["element"])
+    return None if liste is None else (liste, trouve["champ"])
+
+
+def analyser_balise_element(cle: str) -> tuple[str, str] | None:
+    """`phase.titre` → `("phases", "titre")` ; `None` si la clé n'est pas une balise d'élément.
+
+    Une clé dont l'élément ou le champ n'est pas au catalogue n'en est pas une : `phase.couleur`
+    reste une clé ordinaire, que le référentiel connaît ou que la résolution signale.
+    """
+    decoupee = _decouper_balise_element(cle)
+    if decoupee is None or decoupee[1] not in COLLECTIONS[decoupee[0]].champs:
+        return None
+    return decoupee
+
+
+def liste_nommee(cle: str) -> str | None:
+    """La liste dont la clé nomme l'élément (`phase.couleur` → `"phases"`), que son champ soit
+    au catalogue ou non ; `None` si la clé n'a pas la forme d'une balise d'élément.
+
+    Ce qu'un contrôle de template demande pour **nommer** un champ inconnu dans le modèle d'un
+    rendu, là où `analyser_balise_element` le tient pour une clé ordinaire.
+    """
+    decoupee = _decouper_balise_element(cle)
+    return None if decoupee is None else decoupee[0]
+
+
+def _collection_element(nom_liste: str) -> _Collection:
+    """La collection d'une liste que composent les rendus — `KeyError` sinon : un nom de liste
+    vient du catalogue des rendus, pas d'une saisie, et un nom inconnu est une faute du code."""
+    collection = COLLECTIONS.get(nom_liste)
+    if collection is None or collection.element is None:
+        raise KeyError(f"« {nom_liste} » n'est pas une liste que composent les rendus.")
+    return collection
+
+
+def champs_element(nom_liste: str) -> frozenset[str]:
+    """Champs qu'une balise d'élément de cette liste peut nommer."""
+    return frozenset(_collection_element(nom_liste).champs)
+
+
+def champs_liste_element(nom_liste: str) -> frozenset[str]:
+    """Champs d'un élément qui sont eux-mêmes une liste (`phase.livrables`) : ceux qu'une
+    condition de liste interroge pour chaque élément (`{{#if phase.livrables count 1}}`)."""
+    return frozenset(
+        nom
+        for nom, entree in _collection_element(nom_liste).champs.items()
+        if entree.format_defaut == FORMAT_BALISE_LISTE
+    )
+
+
+def nombre_dans_element(nom_liste: str, index: int, champ: str, vue: _Vue) -> int | DonneeManquante:
+    """Nombre d'éléments du champ liste `champ` de l'élément `index` (à partir de 0) — `0`
+    pour une liste vide voulue (`_AUCUN_LIVRABLE`) —, ou pourquoi il ne se lit pas.
+
+    `KeyError` pour un champ qui n'est pas une liste de cet élément (`champs_liste_element`),
+    `IndexError` hors de `[0, elements(…))` : des fautes du code, comme pour `texte_element`.
+    """
+    collection = _collection_element(nom_liste)
+    if champ not in champs_liste_element(nom_liste):
+        raise KeyError(f"« {champ} » n'est pas une liste des éléments de « {nom_liste} ».")
+    nombre = elements(nom_liste, vue)
+    if isinstance(nombre, DonneeManquante):
+        return nombre
+    if not 0 <= index < nombre:
+        raise IndexError(f"« {nom_liste} » n'a pas d'élément d'index {index} ({nombre}).")
+    entree = collection.champs[champ]
+    valeur = entree.extraire(collection.extraire(vue)[index])
+    if isinstance(valeur, _Absence):
+        return _manquante(
+            f"{collection.element}.{champ}",
+            f"{nom_liste}[{index + 1}].{champ}",
+            entree.libelle,
+            valeur.origine,
+            valeur.message,
+        )
+    return len(valeur) if isinstance(valeur, list) else 0
+
+
+def manquante_liste_vide(nom_liste: str) -> DonneeManquante:
+    """Ce que dit une liste vide qu'aucun bloc conditionnel n'encadre (GEN-04, GEN-14) — la
+    donnée manquante de la source `phases` sur une étude sans phase, mot pour mot."""
+    collection = _collection_element(nom_liste)
+    return _manquante(nom_liste, nom_liste, collection.libelle, collection.origine)
+
+
+def elements(nom_liste: str, vue: _Vue) -> int | DonneeManquante:
+    """Nombre d'éléments de la liste, `0` si elle est vide, ou pourquoi elle est illisible.
+
+    Vide n'est pas illisible : une liste vide est facultative sous un bloc conditionnel
+    (GEN-14), et c'est l'exécuteur qui sait si elle l'est (`manquante_liste_vide` sinon). Une
+    liste illisible — étude sans JSON, HubSpot indisponible — est toujours manquante.
+    """
+    collection = _collection_element(nom_liste)
+    valeurs = collection.extraire(vue)
+    if isinstance(valeurs, _Absence):
+        return _manquante(
+            nom_liste, nom_liste, collection.libelle, valeurs.origine, valeurs.message
+        )
+    if valeurs is None:
+        return _manquante(nom_liste, nom_liste, collection.libelle, collection.origine)
+    return len(valeurs)
+
+
+def texte_element(nom_liste: str, index: int, champ: str, vue: _Vue) -> str | DonneeManquante:
+    """Texte final d'un champ de l'élément `index` (à partir de 0), ou la donnée manquante.
+
+    Résolu comme la source indexée `<liste>[index + 1].<champ>` dans le format par défaut du
+    champ : mêmes textes, mêmes manques. La donnée manquante porte la balise d'élément pour clé
+    (`phase.titre`). Un champ que la liste ne déclare pas lève `KeyError`, un index hors de
+    `[0, elements(…))` `IndexError` : l'appelant énumère d'abord, et ce sont des fautes du code,
+    pas des données à corriger.
+    """
+    collection = _collection_element(nom_liste)
+    entree = collection.champs.get(champ)
+    if entree is None:
+        raise KeyError(f"La liste « {nom_liste} » n'a pas de champ « {champ} ».")
+    nombre = elements(nom_liste, vue)
+    if isinstance(nombre, DonneeManquante):
+        return nombre
+    if not 0 <= index < nombre:
+        raise IndexError(f"« {nom_liste} » n'a pas d'élément d'index {index} ({nombre}).")
+    definition = _DefinitionElement(
+        cle=f"{collection.element}.{champ}",
+        source=f"{nom_liste}[{index + 1}].{champ}",
+        format=entree.format_defaut,
+    )
+    return _resoudre_une(vue, definition)
+
+
+@dataclass(frozen=True, slots=True)
+class ElementsResolus:
+    """Les éléments des listes d'une génération, tels que l'exécuteur des rendus les lit.
+
+    Implémente le protocole `FournisseurElements` des rendus : `nombre(liste)`,
+    `texte(liste, index, champ)` et `nombre_champ(liste, index, champ)` (le nombre d'éléments
+    d'un champ liste, `phase.livrables`), qui lèvent `ElementManquantError` au lieu de rendre une
+    `DonneeManquante`. Construit par `Resolution.fournisseur()` sur la vue de la résolution :
+    les éléments sont lus dans le contexte déjà agrégé, sans appel réseau.
+    """
+
+    vue: _Vue
+
+    def nombre(self, liste: str) -> int:
+        resultat = elements(liste, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            raise ElementManquantError(resultat)
+        return resultat
+
+    def texte(self, liste: str, index: int, champ: str) -> str:
+        resultat = texte_element(liste, index, champ, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            raise ElementManquantError(resultat)
+        return resultat
+
+    def nombre_champ(self, liste: str, index: int, champ: str) -> int:
+        resultat = nombre_dans_element(liste, index, champ, self.vue)
+        if isinstance(resultat, DonneeManquante):
+            raise ElementManquantError(resultat)
+        return resultat
+
+    def manquante_liste_vide(self, liste: str) -> DonneeManquante:
+        return manquante_liste_vide(liste)
+
+    def optionnel(self, liste: str, index: int) -> bool:
+        """Une phase optionnelle (GEN-16) ; aucun élément d'une autre liste ne l'est. Lu dans
+        la même vue que `texte`, après `nombre` : une étude sans JSON n'arrive pas ici."""
+        if liste != "phases" or self.vue.payload is None:
+            return False
+        return bool(self.vue.payload.phases[index].optionnelle)
+
+
+def _verifier_les_elements() -> None:
+    """Garde-fou d'import : deux listes ne partagent pas un nom d'élément, et aucun élément ne
+    porte le nom d'une liste (`phases.titre` serait lu tantôt comme l'un, tantôt comme l'autre).
+    """
+    noms = [c.element for c in COLLECTIONS.values() if c.element is not None]
+    if len(noms) != len(set(noms)) or set(noms) & set(COLLECTIONS):
+        raise RuntimeError(  # pragma: no cover - garde-fou d'import
+            f"Catalogue des balises : noms d'élément en double ou ambigus : {sorted(noms)}."
+        )
+
+
+_verifier_les_elements()

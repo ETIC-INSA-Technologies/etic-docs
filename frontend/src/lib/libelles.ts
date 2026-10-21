@@ -101,6 +101,7 @@ export function libelleTypeContrat(type: TypeContrat): string {
 const LIBELLES_FORMAT: Record<FormatBalise, string> = {
   texte: "Texte",
   montant: "Montant en euros",
+  montant_lettres: "Montant en lettres",
   date: "Date",
   liste: "Liste",
 };

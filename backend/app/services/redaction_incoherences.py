@@ -24,7 +24,10 @@ from typing import Any, Final
 
 from app.core import libelles
 from app.core.constants import (
+    CONTROLE_ELEMENT_CLIENT_SANS_PHASE,
     CONTROLE_INTERVENANT_NON_ASSOCIE,
+    CONTROLE_LIVRABLE_PVFR_ORPHELIN,
+    CONTROLE_LIVRABLE_SANS_PHASE,
     CONTROLE_PRIX_TOTAL,
     CONTROLE_REPARTITION_JEH_PHASE,
     CONTROLE_TOTAL_JEH,
@@ -35,6 +38,7 @@ from app.core.constants import (
     ETAT_ANALYSE_INCOMPLETE,
     INCOHERENCE_IDENTIFIANT_EN_DOUBLE,
     INCOHERENCE_JSON_DIVERGENT,
+    INCOHERENCE_LIVRABLES_A_RATTACHER,
     INCOHERENCE_NUMERO_DIVERGENT,
     INCOHERENCE_PHASAGE_INCOHERENT,
     INCOHERENCE_TRANSACTION_INTROUVABLE,
@@ -302,6 +306,10 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
             constats.extend(_phrases_repartition(paire) or [_phrase(libelle + " incohérente")])
         elif controle == CONTROLE_INTERVENANT_NON_ASSOCIE:
             constats.append(_non_associes(paire.get("etic_docs")))
+        elif controle == CONTROLE_LIVRABLE_SANS_PHASE:
+            constats.append(_livrables_sans_phase(paire.get("livrables")))
+        elif controle == CONTROLE_ELEMENT_CLIENT_SANS_PHASE:
+            constats.append(_elements_client_sans_phase(paire.get("elements_client")))
         elif controle in _PROPRIETE_DU_TOTAL:
             a_corriger.append(_propriete(_PROPRIETE_DU_TOTAL[controle]))
             if paire:
@@ -317,15 +325,102 @@ def _phasage_incoherent(details: Mapping[str, Any]) -> Redaction:
             "associez à la transaction les contacts cités dans les phases, avec le libellé "
             f"« {_libelle_intervenant()} »"
         )
+    rattachement = [controle for controle in controles if controle in _CONTROLES_RATTACHEMENT]
+    consignes: list[str] = []
     if actions:
-        consigne = _phrase(" et ".join(actions) + ", ou reprenez le phasage de l'étude")
+        consignes.append(_phrase(" et ".join(actions) + ", ou reprenez le phasage de l'étude"))
     elif CONTROLE_REPARTITION_JEH_PHASE in controles:
         # Écart interne au phasage : HubSpot n'y est pour rien, le corriger n'y changerait rien.
-        consigne = "Reprenez la répartition des JEH dans le phasage de l'étude."
-    else:
+        consignes.append("Reprenez la répartition des JEH dans le phasage de l'étude.")
+    elif not rattachement:
         # Épisode consigné sans ses contrôles : rien ne dit où est l'écart.
-        consigne = "Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude."
-    return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), consigne]))
+        consignes.append("Corrigez la transaction dans HubSpot, ou reprenez le phasage de l'étude.")
+    if rattachement:
+        consignes.append(_CONSIGNE_RATTACHEMENT)
+    return Redaction(comparaison, " ".join([*constats, *_sans_valeurs(sans_valeurs), *consignes]))
+
+
+#: Contrôles internes du rattachement à une phase (GEN-16) : la fenêtre de génération les
+#: répare, HubSpot n'y est pour rien.
+_CONTROLES_RATTACHEMENT: Final[frozenset[str]] = frozenset(
+    {CONTROLE_LIVRABLE_SANS_PHASE, CONTROLE_ELEMENT_CLIENT_SANS_PHASE}
+)
+_CONSIGNE_RATTACHEMENT: Final[str] = (
+    "Rattachez-les à leurs phases dans la correction de la fenêtre de génération, ou dans le "
+    "JSON d'étude depuis l'admin."
+)
+
+
+def livrable_cite(livrable: Mapping[str, Any]) -> str:
+    """`L2 « Maquette »` : le numéro du livrable (sa position, MET-20) et son nom."""
+    nom = livrable.get("nom")
+    return f"L{livrable.get('position', '?')}{_cite(nom)}"
+
+
+def _livrables_sans_phase(livrables: object) -> str:
+    cites = [
+        livrable_cite(livrable)
+        for livrable in (livrables if isinstance(livrables, list) else [])
+        if isinstance(livrable, Mapping)
+    ]
+    if len(cites) == 1:
+        return f"Le livrable {cites[0]} n'est rattaché à aucune phase de l'étude."
+    if cites:
+        return f"Les livrables {_et(cites)} ne sont rattachés à aucune phase de l'étude."
+    return "Des livrables ne sont rattachés à aucune phase de l'étude."
+
+
+def _elements_client_sans_phase(elements: object) -> str:
+    noms = [
+        f"« {element.get('nom')} »"
+        for element in (elements if isinstance(elements, list) else [])
+        if isinstance(element, Mapping) and element.get("nom")
+    ]
+    if len(noms) == 1:
+        return (
+            f"L'élément à fournir par le client {noms[0]} n'est rattaché à aucune phase de l'étude."
+        )
+    if noms:
+        return (
+            f"Les éléments à fournir par le client {_et(noms)} ne sont rattachés à aucune phase "
+            "de l'étude."
+        )
+    return "Des éléments à fournir par le client ne sont rattachés à aucune phase de l'étude."
+
+
+def _livrables_a_rattacher(details: Mapping[str, Any]) -> Redaction:
+    """Rien ne se compare à HubSpot : les documents en cause se disent en phrase, puis où les
+    rattacher. Ni refus ni bouton : la nature ne bloque que la régénération d'un document dont
+    le livrable a disparu (MET-20)."""
+    constats: list[str] = []
+    consignes: list[str] = []
+    for controle in _cles(details, "controles"):
+        valeurs = _valeurs(details, controle) or {}
+        if controle == CONTROLE_LIVRABLE_PVFR_ORPHELIN:
+            documents = valeurs.get("documents")
+            noms = [
+                f"« {document.get('nom_fichier')} »"
+                for document in documents or []
+                if isinstance(document, Mapping) and document.get("nom_fichier")
+            ]
+            if len(noms) == 1:
+                constats.append(f"Le livrable du document {noms[0]} n'est plus dans l'étude.")
+            elif noms:
+                constats.append(
+                    f"Les livrables des documents {_et(noms)} ne sont plus dans l'étude."
+                )
+            else:
+                constats.append("Le livrable d'un document n'est plus dans l'étude.")
+            consignes.append(
+                "Rattachez le document à un autre livrable depuis l'admin, ou rétablissez son "
+                "livrable dans le JSON d'étude : il ne peut pas être régénéré d'ici là."
+            )
+    if not consignes:
+        consignes.append(
+            "Rattachez le document à un livrable de l'étude depuis l'admin : il ne peut pas être "
+            "régénéré d'ici là."
+        )
+    return Redaction([], " ".join([*constats, *consignes]))
 
 
 def _numero_divergent(details: Mapping[str, Any]) -> Redaction:
@@ -390,6 +485,9 @@ _MOTIFS_REPARTITION: Final[Mapping[str, str]] = {
     "contact_desassocie": (
         "Elle donne des JEH à un contact qui n'est plus intervenant de la transaction : "
         "reprenez la répartition."
+    ),
+    "intervenant_omis": (
+        "Elle ne cite pas un intervenant de la transaction, même à 0 JEH : reprenez la répartition."
     ),
 }
 
@@ -534,6 +632,8 @@ def rediger(
         return _json_divergent(details)
     if nature == INCOHERENCE_PHASAGE_INCOHERENT:
         return _phasage_incoherent(details)
+    if nature == INCOHERENCE_LIVRABLES_A_RATTACHER:
+        return _livrables_a_rattacher(details)
     if nature == INCOHERENCE_NUMERO_DIVERGENT:
         return _numero_divergent(details)
     return _type_contradictoire(details)

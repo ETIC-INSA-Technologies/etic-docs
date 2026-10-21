@@ -4,6 +4,7 @@ import {
   abandonnerPhasage,
   appliquerPhasage,
   completerPhasage,
+  corrigerPhasage,
   deposerAvecJeton,
   deposerDepuisAdmin,
   getEtatPhasage,
@@ -11,7 +12,12 @@ import {
   reverifierPhasage,
 } from "../api/phasage";
 import { invaliderCles } from "../lib/queryClient";
-import type { AnalysePhasage, EtatPhasage, RepartitionEcriture } from "../types/api";
+import type {
+  AnalysePhasage,
+  CorrectionsEcriture,
+  EtatPhasage,
+  RepartitionEcriture,
+} from "../types/api";
 import { invaliderApresSynchro } from "./useEtudes";
 
 const clesPhasage = {
@@ -116,6 +122,13 @@ export function useReverifierPhasage(etudeId: string) {
 export function useRepartirPhasage(etudeId: string) {
   return useActionPhasage<RepartitionEcriture["phases"]>(etudeId, (phases) =>
     repartirPhasage(etudeId, phases),
+  );
+}
+
+/** PHA-06, GEN-17 — correction de l'aperçu d'une analyse prête, avant sa confirmation. */
+export function useCorrigerPhasage(etudeId: string) {
+  return useActionPhasage<CorrectionsEcriture>(etudeId, (corps) =>
+    corrigerPhasage(etudeId, corps),
   );
 }
 

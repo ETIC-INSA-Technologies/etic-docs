@@ -15,6 +15,7 @@ export function contexteCarte(
     etude: { numero: '3732' },
     fraicheur: { sync_at: '2026-10-20T08:30:00Z' },
     intervenants: [],
+    livrables: [],
     lien_admin: null,
     permissions: [PERMISSION_WRITE],
     incoherences: [],
@@ -28,6 +29,7 @@ export function contexteCarte(
       tronque: false,
     },
     types_generables: [],
+    avertissements: [],
     ...surcharges,
   };
 }

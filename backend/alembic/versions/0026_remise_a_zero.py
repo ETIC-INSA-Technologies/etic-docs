@@ -14,7 +14,7 @@ incohérences, journal d'audit, liaisons de comptes, sessions de l'admin, jetons
 dépôt, empreintes anti-rejeu de la carte. Les **fichiers du Drive ne sont pas touchés** : seules
 leurs références en base disparaissent. Chacun se reconnecte à l'admin (sessions effacées) et
 refait la liaison de la carte (liaisons effacées) ; les études se recréent à l'ouverture de la
-carte. Les quinze types de référence sont semés ensuite, au démarrage, par `seeds/seed.py`, sur
+carte. Les seize types de référence sont semés ensuite, au démarrage, par `seeds/seed.py`, sur
 la table `types_document` vide (après `0027`, qui leur donne leur colonne `nature`).
 
 **Le journal d'audit est vidé.** C'est l'**exception unique** à NFR-04 que tranche §15.19 : le
@@ -29,7 +29,8 @@ de l'application garde son absence de droit de suppression : rien n'est accordé
 si bien que leurs clés étrangères mutuelles ne gênent pas, et les identités repartent de 1.
 **Sans `CASCADE`** : si une table hors de la liste référençait l'une d'elles, PostgreSQL
 refuserait plutôt que de la vider en silence — `parametres` ne peut donc pas partir par ricochet.
-Ailleurs (SQLite d'une démonstration locale), des `DELETE` dans l'ordre des dépendances.
+Hors PostgreSQL (tests unitaires sur SQLite : la démonstration locale ne passe pas par Alembic),
+des `DELETE` dans l'ordre des dépendances.
 
 La liste des tables est **recopiée**, jamais lue dans `app.models` (`DATABASE.md` §8 : une
 migration est un instantané) ; `tests/test_natures.py` vérifie qu'elle couvre toutes les tables

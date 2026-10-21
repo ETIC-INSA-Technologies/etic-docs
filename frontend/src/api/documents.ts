@@ -1,6 +1,7 @@
 /** Explorateur de documents (ADM-01), import (ADM-02) et statut (DATA-03). */
 import type {
   Document,
+  DocumentLivrableEcriture,
   DocumentStatutEcriture,
   Paginated,
   ParamsDocuments,
@@ -26,6 +27,13 @@ export function listerDocuments(filtres: ParamsDocuments, signal?: AbortSignal) 
 export function changerStatutDocument(id: number, statut: StatutDocument) {
   const corps: DocumentStatutEcriture = { statut };
   return api.patch<Document>(`/api/v1/documents/${id}/statut`, corps);
+}
+
+/** MET-20 — rattache un document de livrable à un autre livrable de son étude ; un livrable
+ *  absent du JSON, ou un document d'une autre cible, revient en `422` sur `livrable_id`. */
+export function rattacherLivrable(id: number, livrableId: string) {
+  const corps: DocumentLivrableEcriture = { livrable_id: livrableId };
+  return api.patch<Document>(`/api/v1/documents/${id}/livrable`, corps);
 }
 
 /**

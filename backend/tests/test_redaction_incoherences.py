@@ -267,6 +267,14 @@ def test_avec_un_autre_controle_la_consigne_renvoie_aussi_a_hubspot() -> None:
             ("repartir",),
         ),
         (
+            "repartition_a_saisir",
+            {"etic_docs": "intervenant_omis", "hubspot": 3},
+            "Répartition des JEH à revoir",
+            "Elle ne cite pas un intervenant de la transaction, même à 0 JEH : reprenez la "
+            "répartition.",
+            ("repartir",),
+        ),
+        (
             "prix_jeh_indetermine",
             {"etic_docs": None, "hubspot": ["nombre_de_jeh"]},
             "Prix du JEH introuvable",

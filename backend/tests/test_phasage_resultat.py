@@ -21,8 +21,10 @@ from app.core.constants import (
     ECART_PRIX_JEH_INDETERMINE,
     ECART_REPARTITION_A_SAISIR,
 )
+from app.core.errors import AppError
 from app.integrations.hubspot import ContactAssocie
 from app.schemas.etude_json import IntervenantPhase
+from app.schemas.etude_json.v4 import intervenants_ecrits
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import coherence_json, phasage_resultat
 from tests.phasage_exemples import (
@@ -178,13 +180,20 @@ def test_pha04_plusieurs_intervenants_attendent_la_repartition():
 
 
 def test_pha05_une_repartition_saisie_juste_s_applique_sans_les_zeros():
-    """PHA-05 : la saisie s'applique ; un intervenant à zéro JEH ne figure pas sur la phase."""
+    """PHA-05 : la saisie s'applique telle que saisie ; un intervenant à zéro JEH ne figure pas
+    sur la phase écrite — le schéma du JSON d'étude, seul juge, l'en retire."""
+    extraction = _extraction()
     complement, ecarts = phasage_resultat.completer(
-        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
+        extraction, PROPRIETES_CONCORDANTES, [JEANNE, PAUL], _saisie()
     )
 
     assert ecarts == []
-    assert complement.repartition == [[_jeh("C-1", 5), _jeh("C-2", 3)], [_jeh("C-2", 12)]]
+    assert complement.repartition == _saisie()
+    ecrites = [
+        intervenants_ecrits(phase.nb_jeh or 0, entrees)
+        for phase, entrees in zip(extraction.phases, complement.repartition, strict=True)
+    ]
+    assert ecrites == [[_jeh("C-1", 5), _jeh("C-2", 3)], [_jeh("C-2", 12)]]
 
 
 def test_pha04_une_saisie_citant_un_contact_desassocie_est_a_revoir():
@@ -206,10 +215,12 @@ def test_pha04_un_contact_desassocie_a_zero_jeh_ne_remet_pas_la_saisie_en_cause(
         [
             [
                 {"hubspot_contact_id": "C-1", "nb_jeh": 8},
+                {"hubspot_contact_id": "C-2", "nb_jeh": 0},
                 {"hubspot_contact_id": "C-3", "nb_jeh": 0},
             ],
             [
                 {"hubspot_contact_id": "C-1", "nb_jeh": 12},
+                {"hubspot_contact_id": "C-2", "nb_jeh": 0},
                 {"hubspot_contact_id": "C-3", "nb_jeh": 0},
             ],
         ]
@@ -220,7 +231,110 @@ def test_pha04_un_contact_desassocie_a_zero_jeh_ne_remet_pas_la_saisie_en_cause(
     )
 
     assert ecarts == []
-    assert complement.repartition == [[_jeh("C-1", 8)], [_jeh("C-1", 12)]]
+    assert complement.repartition == saisie
+
+
+def test_pha05_une_saisie_qui_omet_un_intervenant_ajoute_est_a_revoir():
+    """Paul est ajouté dans HubSpot après une saisie « tout à Jeanne » qui ne le citait pas :
+    elle ne lui donne pas 0 en silence (décision du 2026-10-21) — même verdict que la
+    correction de l'aperçu."""
+    saisie = _saisie(
+        [
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 8}],
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 12}],
+        ]
+    )
+
+    complement, ecarts = phasage_resultat.completer(
+        _extraction(), PROPRIETES_CONCORDANTES, [JEANNE, PAUL], saisie
+    )
+
+    assert _codes(ecarts) == [ECART_REPARTITION_A_SAISIR]
+    assert ecarts[0]["valeurs"]["etic_docs"] == phasage_resultat.REPARTITION_INTERVENANT_OMIS
+    assert complement.repartition is None
+
+
+def test_pha05_le_motif_d_une_repartition_a_revoir_suit_l_ordre_du_controle():
+    """Phases d'abord, puis contact retiré qui réalise des JEH, puis intervenant omis : une
+    seule fonction pour `completer`, la correction de l'aperçu et la fenêtre de génération."""
+    phases = _extraction().phases
+
+    def motif(saisie, intervenants):
+        return phasage_resultat.repartition_a_revoir(phases, saisie, intervenants).motif
+
+    fausse_et_hors = _saisie(
+        [
+            [{"hubspot_contact_id": "C-3", "nb_jeh": 1}],
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 12}],
+        ]
+    )
+    hors = _saisie(
+        [
+            [
+                {"hubspot_contact_id": "C-3", "nb_jeh": 8},
+                {"hubspot_contact_id": "C-2", "nb_jeh": 0},
+            ],
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 12}],
+        ]
+    )
+    omis = _saisie(
+        [
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 8}],
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 12}],
+        ]
+    )
+
+    assert motif(fausse_et_hors, {"C-1", "C-2"}) == phasage_resultat.REPARTITION_PHASES
+    assert motif(hors, {"C-1", "C-2"}) == phasage_resultat.REPARTITION_CONTACT
+    assert motif(omis, {"C-1", "C-2"}) == phasage_resultat.REPARTITION_INTERVENANT_OMIS
+    assert motif(_saisie(), {"C-1", "C-2"}) is None
+
+
+def test_pha05_le_verdict_porte_tous_ses_constats():
+    """Une somme fausse ne masque ni le contact hors transaction ni l'intervenant omis : la
+    fenêtre de génération, qui enregistre une somme fausse, refuse quand même les deux autres."""
+    saisie = _saisie(
+        [
+            [{"hubspot_contact_id": "C-3", "nb_jeh": 1}],
+            [{"hubspot_contact_id": "C-1", "nb_jeh": 12}],
+        ]
+    )
+
+    verdict = phasage_resultat.repartition_a_revoir(_extraction().phases, saisie, {"C-1", "C-2"})
+
+    assert verdict.erreurs == ("Phase 1 : 1 JEH répartis sur 8.",)
+    assert verdict.hors_transaction == {"C-3"}
+    assert verdict.omis == {"C-2"}
+    assert phasage_resultat.couverture_refusee(verdict, {"C-1", "C-2"})
+
+
+def test_pha05_seul_intervenant_son_omission_ne_refuse_rien():
+    """Avec un seul intervenant, il n'y a pas de saisie : seul un contact hors transaction qui
+    réalise des JEH refuse la correction."""
+    vide = phasage_resultat.repartition_a_revoir(_extraction().phases, [[], []], {"C-1"})
+    hors = phasage_resultat.repartition_a_revoir(
+        _extraction().phases, _saisie([[], [{"hubspot_contact_id": "C-3", "nb_jeh": 2}]]), {"C-1"}
+    )
+
+    assert vide.omis == {"C-1"}
+    assert not phasage_resultat.couverture_refusee(vide, {"C-1"})
+    assert phasage_resultat.couverture_refusee(hors, {"C-1"})
+
+
+def test_pha05_un_contact_a_zero_partout_ne_realise_rien():
+    """`realisants_hors_transaction` ne compte que les contacts qui réalisent des JEH."""
+    saisie = _saisie(
+        [
+            [
+                {"hubspot_contact_id": "C-1", "nb_jeh": 8},
+                {"hubspot_contact_id": "C-3", "nb_jeh": 0},
+            ],
+            [{"hubspot_contact_id": "C-4", "nb_jeh": 12}],
+        ]
+    )
+
+    assert phasage_resultat.realisants_hors_transaction(saisie, {"C-1", "C-2"}) == {"C-4"}
+    assert phasage_resultat.realisants_hors_transaction(saisie, frozenset({"C-1", "C-4"})) == set()
 
 
 def test_pha04_une_saisie_qui_ne_tombe_plus_juste_le_dit():
@@ -287,7 +401,7 @@ def test_pha04_le_prix_ecrit_par_le_document_suffit():
 def test_pha05_une_repartition_fausse_est_refusee_en_nommant_la_phase(saisie, attendu):
     """CA de PHA-05 : une phase qui ne somme pas à ses JEH est refusée, la phase nommée — dans
     les mots mêmes de l'incohérence que la saisie aurait ouverte."""
-    assert phasage_resultat.erreurs_repartition(_extraction(), _saisie(saisie)) == attendu
+    assert phasage_resultat.erreurs_repartition(_extraction().phases, _saisie(saisie)) == attendu
 
 
 def test_pha05_la_phase_fautive_est_nommee_par_son_numero():
@@ -296,7 +410,7 @@ def test_pha05_la_phase_fautive_est_nommee_par_son_numero():
     fiche["phases"][0]["numero"], fiche["phases"][1]["numero"] = 3, 7
     saisie = _saisie([[{"hubspot_contact_id": "C-1", "nb_jeh": 8}], []])
 
-    assert phasage_resultat.erreurs_repartition(_extraction(fiche), saisie) == [
+    assert phasage_resultat.erreurs_repartition(_extraction(fiche).phases, saisie) == [
         "Phase 7 : 0 JEH répartis sur 12."
     ]
 
@@ -406,3 +520,57 @@ def test_pha06_le_prix_ecrit_par_le_document_prime_sur_celui_de_la_transaction()
     blocs = phasage_resultat.blocs_phasage(extraction, complement)
 
     assert [phase["prix_jeh"] for phase in blocs["phases"]] == [400.0, 320.0]
+
+
+# --- Correction des phases et des livrables (PHA-06, GEN-17) --------------------------------
+
+
+def _phase_corrigee(nb_jeh: int, intervenants: list[dict[str, object]]) -> dict[str, object]:
+    """Une phase telle que l'éditeur la renvoie (`PhaseCorrigeeIn`)."""
+    return {
+        "titre": "Réalisation",
+        "description": None,
+        "offerte": False,
+        "optionnelle": False,
+        "nb_jeh": nb_jeh,
+        "semaine_debut": None,
+        "semaine_fin": None,
+        "intervenants": intervenants,
+    }
+
+
+_EN_PLACE = {"phases": [{"numero": 1, "prix_jeh": 410.0, "intervenants": []}], "livrables": []}
+
+
+def test_gen17_une_correction_qui_change_le_nombre_de_phases_est_refusee():
+    with pytest.raises(AppError) as refus:
+        phasage_resultat.appliquer_corrections(
+            _EN_PLACE, phases=[_phase_corrigee(3, []), _phase_corrigee(2, [])], livrables=None
+        )
+
+    assert refus.value.http_status == 422
+    erreur = refus.value.details["errors"][0]
+    assert (erreur["loc"], erreur["type"]) == (
+        ["body", "phases"],
+        phasage_resultat.TYPE_NOMBRE_DE_PHASES,
+    )
+
+
+def test_pha05_un_seul_intervenant_recoit_les_jeh_d_une_phase_renvoyee_sans_repartition():
+    corrigees = phasage_resultat.appliquer_corrections(
+        _EN_PLACE, phases=[_phase_corrigee(5, [])], livrables=None, intervenants=["C-1"]
+    )
+
+    (phase,) = corrigees["phases"]
+    # Corrigée à sa place : numéro et prix du JEH restent ceux de la phase.
+    assert (phase["numero"], phase["prix_jeh"], phase["nb_jeh"]) == (1, 410.0, 5)
+    assert phase["intervenants"] == [{"hubspot_contact_id": "C-1", "nb_jeh": 5}]
+
+
+@pytest.mark.parametrize("intervenants", [(), ("C-1", "C-2")])
+def test_pha05_sans_intervenant_unique_la_repartition_renvoyee_est_gardee(intervenants):
+    corrigees = phasage_resultat.appliquer_corrections(
+        _EN_PLACE, phases=[_phase_corrigee(5, [])], livrables=None, intervenants=intervenants
+    )
+
+    assert corrigees["phases"][0]["intervenants"] == []

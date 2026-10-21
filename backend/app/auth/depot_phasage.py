@@ -85,8 +85,9 @@ class DepotAutorise:
 
         `eticdocs.write` et rien d'autre : le lien a été émis pour un membre qui le détenait
         (la garde de la carte l'a vérifié), et la page de dépôt n'ouvre aucune action qui en
-        demanderait davantage. Reconstituer les droits réels auprès d'ETIC Members ferait
-        dépendre un dépôt de la disponibilité du SSO, sans rien autoriser de plus.
+        demanderait davantage. Ce n'est pas une autorisation : la route de dépôt relit les
+        droits réels du membre dans ETIC Members avant de déposer (`api/v1/phasage.py`), et
+        refuse un droit retiré depuis l'émission du lien.
 
         `origine = "carte"` : le lien vient de la carte, et c'est de là que le parcours a
         commencé. Ni e-mail ni nom d'affichage — ils ne sont pas dans la ligne (NFR-05).

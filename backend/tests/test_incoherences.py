@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.models import Etude, Incoherence
-from app.services import incoherences
+from app.services import incoherences, synchronisation_action
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
@@ -57,9 +57,16 @@ def test_renommage_signale_sur_la_carte_sans_renumeroter(
 
     assert reponse.status_code == 200, reponse.text
     (incoherence,) = reponse.json()["incoherences"]
-    # La carte ne reçoit que ce que son bandeau affiche : un titre, l'écart côte à côte et la
-    # conduite à tenir.
-    assert set(incoherence) == {"id", "nature_libelle", "comparaison", "message"}
+    # La carte ne reçoit que ce que son bandeau affiche : un titre, l'écart côte à côte, la
+    # conduite à tenir, et les actions que l'incohérence ferme — ici toutes (MET-10).
+    assert set(incoherence) == {
+        "id",
+        "nature_libelle",
+        "comparaison",
+        "message",
+        "actions_fermees",
+    }
+    assert incoherence["actions_fermees"] == list(synchronisation_action.ACTIONS)
     assert incoherence["nature_libelle"] == "Transaction renommée"
     assert incoherence["comparaison"] == [
         {"libelle": "Identifiant", "etic_docs": "0421", "hubspot": "0999"}

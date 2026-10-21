@@ -455,6 +455,77 @@ async def test_int01_transaction_sans_entreprise_vaut_none(
     assert await hubspot.entreprise_associee("DEAL-1") is None
 
 
+async def test_int01_la_transaction_lue_rapporte_son_entreprise(
+    respx_router: respx.MockRouter,
+) -> None:
+    """La lecture de la transaction demande ses entreprises associées : l'instance qui l'a lue
+    lit l'entreprise **sans** l'association v4 — un appel au lieu de deux, en série. Une
+    entreprise citée deux fois (association principale, sans libellé) n'en fait qu'une."""
+    transaction = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "DEAL-1",
+                "properties": {},
+                "associations": {
+                    "companies": {
+                        "results": [
+                            {"id": "E-7", "type": "deal_to_company"},
+                            {"id": "E-7", "type": "deal_to_company_unlabeled"},
+                        ]
+                    }
+                },
+            },
+        )
+    )
+    association_v4 = respx_router.route(
+        method="GET", host=HOTE_HUBSPOT, path="/crm/v4/objects/deals/DEAL-1/associations/companies"
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/companies/E-7").mock(
+        return_value=httpx.Response(200, json={"id": "E-7", "properties": {"name": "Cliente"}})
+    )
+
+    hubspot = HubSpotClient()
+    await hubspot.transaction("DEAL-1")
+    entreprise = await hubspot.entreprise_associee("DEAL-1")
+
+    assert transaction.calls[0].request.url.params["associations"] == "companies"
+    assert entreprise is not None
+    assert (entreprise.entreprise_id, entreprise.proprietes["name"]) == ("E-7", "Cliente")
+    assert association_v4.call_count == 0
+
+
+async def test_int01_une_transaction_lue_sans_entreprise_n_en_a_aucune(
+    respx_router: respx.MockRouter,
+) -> None:
+    """HubSpot omet `associations` quand la transaction n'a pas d'entreprise : c'est une
+    réponse, pas une lecture manquante — rien n'est relu (HUB-06). Une transaction rendue sous
+    un autre identifiant (fusionnée), elle, ne dit rien de celle demandée : l'association v4 est
+    lue."""
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-1").mock(
+        return_value=httpx.Response(200, json={"id": "DEAL-1", "properties": {}})
+    )
+    respx_router.route(method="GET", host=HOTE_HUBSPOT, path="/crm/v3/objects/deals/DEAL-2").mock(
+        return_value=httpx.Response(200, json={"id": "DEAL-9", "properties": {}})
+    )
+    association_v4 = respx_router.route(
+        method="GET",
+        host=HOTE_HUBSPOT,
+        path__regex=r"/crm/v4/objects/deals/[^/]+/associations/companies",
+    ).mock(return_value=httpx.Response(200, json={"results": []}))
+
+    hubspot = HubSpotClient()
+    await hubspot.transaction("DEAL-1")
+    await hubspot.transaction("DEAL-2")
+
+    assert await hubspot.entreprise_associee("DEAL-1") is None
+    assert association_v4.call_count == 0
+    assert await hubspot.entreprise_associee("DEAL-2") is None
+    assert association_v4.call_count == 1
+
+
 async def test_int02_aucune_ecriture_vers_hubspot(respx_router: respx.MockRouter) -> None:
     """INT-02 : le seul `POST` du client est un `batch/read` — aucune écriture dans le CRM."""
     respx_router.route(
@@ -635,6 +706,112 @@ async def test_une_page_de_membres_sans_liste_d_objets_est_une_defaillance(
         await annuaire.membres()
 
     assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
+
+
+async def test_nfr05_seul_le_president_est_lu_avec_ses_coordonnees(
+    respx_router: respx.MockRouter, regler_rejeu
+) -> None:
+    """`GET /officers` applique ses `fields` à chaque siège renvoyé : avec e-mail et téléphone,
+    seul le siège du président est demandé (`seats=president`), en un appel. Aucune coordonnée
+    du secrétaire général ni du trésorier n'est lue ni gardée en cache (minimisation)."""
+    from app.integrations.annuaire import CHAMPS_CONTACT_ETIC, CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    officers = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/officers"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "president": {"id": "m-1", "first_name": "Noa", "email": "n@e.test", "phone": "06"},
+                "mandate_year": "2026-2027",
+            },
+        )
+    )
+    # Toute autre route de l'annuaire (`/members/{id}` compris) : un appel de trop.
+    autres = respx_router.route(method="GET", host=HOTE_ETIC_MEMBERS).mock(
+        return_value=httpx.Response(500)
+    )
+
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    lus = await annuaire.officiers(champs=CHAMPS_CONTACT_ETIC)
+    relus = await annuaire.officiers(champs=CHAMPS_CONTACT_ETIC)
+
+    params = officers.calls.last.request.url.params
+    assert params["seats"] == "president"
+    assert set(params["fields"].split(",")) == set(CHAMPS_CONTACT_ETIC)
+    assert lus.president == {"id": "m-1", "first_name": "Noa", "email": "n@e.test", "phone": "06"}
+    # Absents de la réponse : non demandés, pas vacants.
+    assert lus.sieges_lus == {"president"}
+    assert (lus.secretary_general, lus.treasurer) == (None, None)
+    assert relus is lus
+    assert (officers.call_count, autres.call_count) == (1, 0)
+
+
+async def test_auth07_sans_contact_les_trois_sieges_sont_lus_sans_seats(
+    respx_router: respx.MockRouter, regler_rejeu
+) -> None:
+    """Sans champ de contact, la réponse par défaut (trois sièges) suffit : pas de `seats`, et
+    un siège servi à `null` est vacant (dans `sieges_lus`), pas « non demandé »."""
+    from app.integrations.annuaire import CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    officers = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/officers"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "president": {"id": "m-1"},
+                "secretary_general": {"id": "m-2"},
+                "treasurer": None,
+                "mandate_year": "2026-2027",
+            },
+        )
+    )
+
+    lus = await AnnuaireClient(base_url=BASE_ETIC_MEMBERS).officiers()
+
+    assert "seats" not in officers.calls.last.request.url.params
+    assert set(officers.calls.last.request.url.params["fields"].split(",")).isdisjoint(
+        {"email", "phone"}
+    )
+    assert lus.sieges_lus == {"president", "secretary_general", "treasurer"}
+    assert lus.treasurer is None
+
+
+@pytest.mark.parametrize(
+    ("champs", "reponse", "manquant"),
+    [
+        (None, {"president": {"id": "m-1"}, "secretary_general": None}, "treasurer"),
+        ("contact", {"secretary_general": None, "treasurer": None}, "president"),
+    ],
+    ids=["sans_seats_tresorier_absent", "seats_president_absent"],
+)
+async def test_auth07_un_siege_demande_absent_de_la_reponse_est_hors_contrat(
+    respx_router: respx.MockRouter, regler_rejeu, champs, reponse, manquant
+) -> None:
+    """DIRECTORY_API §3.1 : un siège demandé est servi, membre ou `null`. Absent, la réponse
+    est hors contrat — jamais un siège vacant ni « non demandé » — et rien n'est mis en cache."""
+    from app.integrations.annuaire import CHAMPS_CONTACT_ETIC, CHEMIN_ANNUAIRE, AnnuaireClient
+    from tests import BASE_ETIC_MEMBERS, HOTE_ETIC_MEMBERS
+
+    regler_rejeu(0)
+    officers = respx_router.route(
+        method="GET", host=HOTE_ETIC_MEMBERS, path=f"{CHEMIN_ANNUAIRE}/officers"
+    ).mock(return_value=httpx.Response(200, json={**reponse, "mandate_year": "2026-2027"}))
+    annuaire = AnnuaireClient(base_url=BASE_ETIC_MEMBERS)
+    arguments = {"champs": CHAMPS_CONTACT_ETIC} if champs == "contact" else {}
+
+    for _ in range(2):
+        with pytest.raises(IntegrationError) as capture:
+            await annuaire.officiers(**arguments)
+        assert (capture.value.service, capture.value.code) == ("annuaire", "invalid_response")
+        assert manquant in str(capture.value)
+
+    assert officers.call_count == 2
 
 
 async def test_l_annuaire_reutilise_les_connexions_d_etic_members(

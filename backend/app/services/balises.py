@@ -6,8 +6,10 @@ que ses documents remplissent (`types_document.remplacer_balises`). C'est ce qui
 recréer `{{date_signature}}` pour chaque convention, chaque avenant, chaque proposition.
 
 Rien n'est semé : chaque Junior-Entreprise paramètre ses balises, contre son propre portail
-HubSpot. Deux sortes de sources, toutes deux vérifiées **à l'enregistrement** — trop tard à la
-génération, où le template est déjà copié sur le Drive :
+HubSpot. Celles des templates d'ETIC s'importent à la demande (`services/import_balises.py`,
+`scripts/importer_balises.py`), par les mêmes vérifications. Deux sortes de sources, toutes
+deux vérifiées **à l'enregistrement** — trop tard à la génération, où le template est déjà
+copié sur le Drive :
 
 - une **donnée préparée** par ETIC Docs — catalogue de `services/resolution_balises.py` : JSON
   d'étude, phasage, annuaire, document d'origine d'un avenant, noms assemblés ;
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from sqlalchemy import select
@@ -36,6 +38,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
 from app.core import libelles
+from app.core.asynchrone import ensemble
 from app.core.constants import (
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_TEXTE,
@@ -70,6 +73,9 @@ RAISON_EMPLOYEE_HORS_FAMILLE: Final[str] = "balise_employee_hors_famille"
 #: Même refus quand la balise passerait au document d'origine d'un avenant alors que des types
 #: qui ne sont pas des avenants l'emploient.
 RAISON_EMPLOYEE_HORS_AVENANT: Final[str] = "balise_employee_hors_avenant"
+#: Même refus quand la balise passerait au livrable désigné (MET-20) alors que des types qui
+#: n'ont pas le livrable pour cible l'emploient.
+RAISON_EMPLOYEE_HORS_LIVRABLE: Final[str] = "balise_employee_hors_livrable"
 
 #: Une clé telle qu'un template peut l'écrire et que le relevé la retrouve
 #: (`resolution_balises.MOTIF_BALISE`) : ni accolade, ni saut de ligne, ni espace en bord.
@@ -174,9 +180,10 @@ async def proprietes_hubspot(
 # --------------------------------------------------------------------------------------
 
 
-def _normaliser(donnees: BaliseIn) -> BaliseIn:
+def normaliser(donnees: BaliseIn) -> BaliseIn:
     """Clé et source sans espace de bord, description vide → `None` ; puis la forme de la clé
-    et le couple source + format, vérifiés sans accès externe (`422` sur le champ fautif)."""
+    et le couple source + format, vérifiés sans accès externe (`422` sur le champ fautif).
+    Partagée avec l'import des balises de référence."""
     cle = donnees.cle.strip()
     source = donnees.source.strip()
     description = (donnees.description or "").strip() or None
@@ -204,25 +211,58 @@ def _normaliser(donnees: BaliseIn) -> BaliseIn:
     return BaliseIn(cle=cle, source=source, description=description, format=donnees.format)
 
 
-async def _verifier_sur_le_portail(source: str, *, hubspot: HubSpotClient | None) -> None:
+#: Définitions des propriétés du portail par objet HubSpot (`deals`, `companies`, `contacts`) ;
+#: `None` pour un objet dont la lecture n'a pas abouti (journalisée).
+DefinitionsPortail = Mapping[str, Mapping[str, Any] | None]
+
+
+async def definitions_du_portail(
+    objets: Iterable[str], *, hubspot: HubSpotClient | None
+) -> dict[str, Mapping[str, Any] | None]:
+    """Les définitions des propriétés de chaque objet, lues **sur le portail** (jamais en
+    cache : la vérification suit une modification du portail), une lecture par objet, ensemble.
+
+    Un objet que HubSpot ne sert pas (injoignable, accès refusé) vaut `None`, et l'incident est
+    journalisé : ce n'est pas un refus (`verifier_sur_le_portail`).
+    """
+    client = hubspot or HubSpotClient()
+
+    async def lire(objet: str) -> Mapping[str, Any] | None:
+        try:
+            return await client.definitions_proprietes(objet)
+        except IntegrationError as erreur:
+            logger.warning(
+                "propriété de balise non vérifiée : HubSpot n'a pas répondu",
+                extra={"service": erreur.service, "code": erreur.code, "objet": objet},
+            )
+            return None
+
+    lus = sorted(set(objets))
+    return dict(zip(lus, await ensemble(*(lire(objet) for objet in lus)), strict=True))
+
+
+async def verifier_sur_le_portail(
+    source: str, *, hubspot: HubSpotClient | None, definitions: DefinitionsPortail | None = None
+) -> None:
     """Une propriété du portail doit exister sur le portail — `422` sinon.
 
     HubSpot injoignable ou accès refusé : la balise s'enregistre quand même (la forme du nom est
     déjà vérifiée), et l'incident est journalisé. Bloquer la configuration sur une panne du CRM
     serait pire qu'une propriété mal nommée, que la génération signalerait de toute façon.
+
+    `definitions` : celles que l'appelant a déjà lues (`definitions_du_portail`) — l'import des
+    balises de référence les lit une fois par objet pour toute la liste. Sans elles, ou sans
+    l'objet que désigne la source, le portail est lu ici (l'admin, une balise à la fois).
     """
     designee = resolution_balises.propriete_designee(source)
     if designee is None:
         return
-    try:
-        definitions = await (hubspot or HubSpotClient()).definitions_proprietes(designee.objet)
-    except IntegrationError as erreur:
-        logger.warning(
-            "propriété de balise non vérifiée : HubSpot n'a pas répondu",
-            extra={"service": erreur.service, "code": erreur.code, "objet": designee.objet},
-        )
+    if definitions is None or designee.objet not in definitions:
+        definitions = await definitions_du_portail((designee.objet,), hubspot=hubspot)
+    connues = definitions[designee.objet]
+    if connues is None:
         return
-    if designee.nom not in definitions:
+    if designee.nom not in connues:
         raise champ_refuse(
             "source",
             f"La propriété « {designee.nom} » n'existe pas sur le portail HubSpot : "
@@ -251,12 +291,14 @@ async def creer(
     request: Any = None,
 ) -> Balise:
     """Crée une balise, journalisée (`balise.creation`). Clé déjà prise : `422` sur `cle`."""
-    propre = _normaliser(donnees)
-    await _verifier_sur_le_portail(propre.source, hubspot=hubspot)
+    propre = normaliser(donnees)
+    await verifier_sur_le_portail(propre.source, hubspot=hubspot)
     return await run_in_threadpool(_inserer, db, propre, principal=principal, request=request)
 
 
-def _inserer(db: Session, donnees: BaliseIn, *, principal: Principal, request: Any) -> Balise:
+def ajouter(db: Session, donnees: BaliseIn) -> Balise:
+    """Insère une balise déjà normalisée (`normaliser`, `verifier_sur_le_portail`), sans la
+    journaliser : l'appelant le fait — une entrée par création dans l'admin, une par import."""
     _refuser_cle_prise(db, donnees.cle)
     balise = Balise(
         cle=donnees.cle,
@@ -267,6 +309,11 @@ def _inserer(db: Session, donnees: BaliseIn, *, principal: Principal, request: A
     db.add(balise)
     with conflit_si_doublon("Une balise porte déjà cette clé.", cle=donnees.cle):
         db.flush()
+    return balise
+
+
+def _inserer(db: Session, donnees: BaliseIn, *, principal: Principal, request: Any) -> Balise:
+    balise = ajouter(db, donnees)
     audit.enregistrer_membre(
         db,
         principal,
@@ -298,10 +345,10 @@ async def modifier(
     refusée (`409`) — elle n'y serait plus jamais remplie. Le portail n'est consulté que si la
     source change.
     """
-    propre = _normaliser(donnees)
+    propre = normaliser(donnees)
     balise = await run_in_threadpool(obtenir, db, balise_id)
     if propre.source != balise.source:
-        await _verifier_sur_le_portail(propre.source, hubspot=hubspot)
+        await verifier_sur_le_portail(propre.source, hubspot=hubspot)
     return await run_in_threadpool(
         _appliquer, db, balise, propre, principal=principal, request=request
     )
@@ -323,6 +370,18 @@ def _appliquer(
             raison=RAISON_EMPLOYEE_HORS_FAMILLE,
             balise_id=balise.id,
             types=hors_famille,
+        )
+    if hors_livrable := [
+        employeur.code
+        for employeur in employeurs
+        if not types_document.remplit_livrable(employeur.cible, donnees.source)
+    ]:
+        raise conflict(
+            "Des types qui ne désignent pas de livrable emploient cette balise : elle ne peut pas "
+            "lire le livrable désigné. Retirez-la d'abord de ces types.",
+            raison=RAISON_EMPLOYEE_HORS_LIVRABLE,
+            balise_id=balise.id,
+            types=hors_livrable,
         )
     # La source d'abord : hors `avenant.*`, inutile de charger les liens de chaque type.
     if resolution_balises.source_avenant(donnees.source) and (

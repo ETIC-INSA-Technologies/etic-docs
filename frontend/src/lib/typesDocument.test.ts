@@ -14,6 +14,7 @@ import {
 
 function type(modifications: Partial<TypeDocument> & { id: number; code: string }): TypeDocument {
   return {
+    code_affiche: modifications.code,
     libelle: "Type",
     famille: "contractuel",
     famille_libelle: "Contractuel",

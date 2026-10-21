@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useIntervenants } from "../../hooks/useEtudes";
 import { useRepartirPhasage } from "../../hooks/usePhasage";
+import { entierSaisi, sommeJeh } from "../../lib/corrections";
 import { formaterNombre } from "../../lib/format";
 import { libelleContact } from "../../lib/intervenants";
 import type { RepartitionEcriture, RepartitionPhasage } from "../../types/api";
@@ -40,12 +41,7 @@ export function FormulaireRepartition({
   const [saisie, setSaisie] = useState(() => saisieInitiale(repartition));
   const { intervenants, phases } = repartition;
 
-  const sommes = saisie.map((ligne) =>
-    ligne.reduce<number | null>((total, valeur) => {
-      const jeh = jehSaisi(valeur);
-      return total === null || jeh === null ? null : total + jeh;
-    }, 0),
-  );
+  const sommes = saisie.map(sommeJeh);
   const toutJuste = phases.every((phase, rang) => sommes[rang] === phase.nb_jeh);
 
   function modifier(rang: number, colonne: number, valeur: string) {
@@ -58,7 +54,7 @@ export function FormulaireRepartition({
     const corps: RepartitionEcriture["phases"] = saisie.map((ligne) =>
       intervenants.map((id, colonne) => ({
         hubspot_contact_id: id,
-        nb_jeh: jehSaisi(ligne[colonne] ?? "") ?? 0,
+        nb_jeh: entierSaisi(ligne[colonne] ?? "") ?? 0,
       })),
     );
     envoi.mutate(corps, { onSuccess: () => onEnregistree?.() });
@@ -132,11 +128,4 @@ function saisieInitiale({ phases }: RepartitionPhasage): string[][] {
   return phases.map((phase) =>
     phase.intervenants.map((jeh) => (jeh.nb_jeh ? String(jeh.nb_jeh) : "")),
   );
-}
-
-/** Nombre de JEH d'une case : entier positif ou nul, 0 si vide, `null` si illisible. */
-function jehSaisi(valeur: string): number | null {
-  if (valeur.trim() === "") return 0;
-  const jeh = Number(valeur);
-  return Number.isInteger(jeh) && jeh >= 0 ? jeh : null;
 }

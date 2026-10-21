@@ -143,7 +143,9 @@ export function TypesDocumentPage() {
   const sens = liste.sens === "asc" ? 1 : -1;
   const correspond = correspondance(recherche);
   const lignes = (types.data ?? [])
-    .filter((type) => correspond(type.code, type.libelle, type.famille_libelle))
+    .filter((type) =>
+      correspond(type.code, type.code_affiche, type.libelle, type.famille_libelle),
+    )
     .sort((a, b) => {
       const va = valeur(a);
       const vb = valeur(b);
@@ -217,11 +219,11 @@ export function TypesDocumentPage() {
             <tbody>
               {lignes.map((type) => (
                 <Tr key={type.id} onClick={(evenement) => ouvrir(type, evenement)}>
-                  <Td className="font-mono font-medium text-ink">{type.code}</Td>
+                  <Td className="font-mono font-medium text-ink">{type.code_affiche}</Td>
                   <CellulesColonnes colonnes={colonnesActives} ligne={type} />
                   <Td className="text-right">
                     <MenuActions
-                      libelle={`Actions sur le type ${type.code}`}
+                      libelle={`Actions sur le type ${type.code_affiche}`}
                       actions={[
                         {
                           libelle: "Ouvrir",

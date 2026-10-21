@@ -158,10 +158,13 @@ class EtudeJsonEditionIn(EtudeJsonIn):
 
 
 class IncoherencePrevue(BaseModel):
-    """Incohérence que l'enregistrement **créerait** — annoncée avant confirmation (MET-17).
+    """Incohérence **annoncée** : celle que l'enregistrement d'une édition créerait, annoncée
+    avant confirmation (MET-17) ; celle qu'une correction de la fenêtre de génération vient de
+    créer (GEN-17) ; celle, ouverte, qui refuse la génération que l'aperçu sert (MET-10).
 
-    Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`) : l'admin affiche
-    les deux de la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
+    Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`), rédigée par le même
+    rédacteur (`services/incoherences.py::annonce`) : l'admin et la carte affichent les deux de
+    la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
     """
 
     nature: NatureIncoherence
@@ -188,9 +191,10 @@ class SimulationEditionJsonOut(BaseModel):
     #: Les incohérences que l'enregistrement créerait. Vide : rien à annoncer, la confirmation
     #: reste une simple confirmation.
     incoherences_prevues: list[IncoherencePrevue] = Field(default_factory=list)
-    #: `["hubspot"]` quand la transaction n'a pas pu être relue : les incohérences n'ont pas pu
-    #: être établies, et la liste vide ne veut alors pas dire « aucune ». L'édition reste
-    #: possible — c'est précisément quand le CRM est en panne qu'on veut corriger le JSON.
+    #: `["hubspot"]` quand la transaction n'a pas pu être relue : seuls les contrôles internes
+    #: du rattachement (GEN-16) ont été joués, et la liste ne veut alors pas dire « toutes ».
+    #: L'édition reste possible — c'est précisément quand le CRM est en panne qu'on veut
+    #: corriger le JSON.
     sources_indisponibles: list[str] = Field(default_factory=list)
 
 

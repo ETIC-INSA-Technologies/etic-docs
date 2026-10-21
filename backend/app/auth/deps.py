@@ -41,6 +41,7 @@ from fastapi import Depends
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
+from app.core import limitation_debit
 from app.core.chronometrage import mesurer
 from app.core.config import get_settings
 from app.core.constants import IMPLICATIONS_PERMISSIONS, PERMISSION_MANAGE
@@ -435,7 +436,8 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     """Résout le principal d'une requête signée de la carte (AUTH-03 à AUTH-06).
 
     Séquence, dans cet ordre strict :
-    1. vérification de la **signature v3** — avant tout traitement métier (NFR-01) ;
+    1. vérification de la **signature v3** — avant tout traitement métier (NFR-01) —, puis
+       décompte de la requête dans le plafond global de la carte (`429` au-delà) ;
     2. extraction de l'identité HubSpot par le point unique du module de signature ;
     3. résolution de la liaison : liaison connue, sinon rapprochement automatique par
        `hubspot_id` (AUTH-04), sinon `account_link_required` (401) et la carte propose le liage
@@ -450,6 +452,9 @@ async def get_principal_carte(request: Request, db: SessionDb) -> Principal:
     """
     with mesurer(request, "signature"):
         await verifier_requete_carte(request)
+        # Le plafond global de la carte ne compte que les requêtes signées : un anonyme ne peut
+        # plus le saturer (`core/limitation_debit.py`, audit M1). Le plafond par IP est passé.
+        limitation_debit.decompter_global(request.scope.get("path", ""))
         identite = extraire_identite_hubspot(request)
 
     with mesurer(request, "liaison"):

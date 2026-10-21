@@ -1,5 +1,5 @@
 import { useExporterPdf } from "../../hooks/useGeneration";
-import type { Document } from "../../types/api";
+import type { AvertissementGeneration, Document } from "../../types/api";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { Card, CardBody, CardHeader } from "../Card";
@@ -22,9 +22,13 @@ import { LienExterne } from "../LienExterne";
  */
 export function DocumentProduit({
   document: courant,
+  avertissements = [],
   onExporte,
 }: {
   document: Document;
+  /** Ce que la génération laisse à reprendre à la main (GEN-12) : une diapositive dont le
+   *  texte déborde de son cadre. Les messages, rédigés par le serveur, s'affichent tels quels. */
+  avertissements?: AvertissementGeneration[];
   onExporte: (document: Document) => void;
 }) {
   const pdf = useExporterPdf();
@@ -45,6 +49,17 @@ export function DocumentProduit({
             <span className="font-medium text-ink">{courant.nom_fichier}</span>
           )}
         </p>
+
+        {avertissements.length > 0 && (
+          <ul
+            role="status"
+            className="space-y-1 rounded-md border border-warn/30 bg-warn/5 px-3 py-2 text-sm text-ink"
+          >
+            {avertissements.map((avertissement) => (
+              <li key={avertissement.message}>{avertissement.message}</li>
+            ))}
+          </ul>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <Button

@@ -17,6 +17,7 @@ from app.core.db import SessionDb
 from app.schemas.common import Paginated, SensTri
 from app.schemas.document import (
     DocumentGestionOut,
+    DocumentLivrableIn,
     DocumentStatutIn,
     StatutDocument,
     TriDocuments,
@@ -82,7 +83,7 @@ def lister_documents(
         offset=offset,
     )
     return Paginated[DocumentGestionOut](
-        items=[documents.document_gestion_out(ligne) for ligne in lignes],
+        items=documents.documents_gestion_out(db, lignes),
         total=total,
         limit=limit,
         offset=offset,
@@ -110,7 +111,7 @@ async def importer_document(
         Form(
             max_length=128,
             description="Intervenant désigné par le document, par son identifiant de contact "
-            "HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, ARM, RMR), "
+            "HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, RMAV, RMRU), "
             "refusé pour les autres.",
         ),
     ] = None,
@@ -119,8 +120,17 @@ async def importer_document(
         Form(
             ge=1,
             description="Document signé de la même étude que cet avenant complète. Obligatoire "
-            "pour un type d'avenant (AVCE, ARM…), refusé pour les autres. Un avenant qui "
+            "pour un type d'avenant (CEAV, RMAV…), refusé pour les autres. Un avenant qui "
             "désigne un intervenant reprend celui de ce document.",
+        ),
+    ] = None,
+    livrable_id: Annotated[
+        str | None,
+        Form(
+            max_length=64,
+            description="Livrable désigné par le document, par son identifiant dans le JSON "
+            "d'étude (`livrables[].id`). Obligatoire pour un type qui désigne un livrable "
+            "(PVFR), refusé pour les autres.",
         ),
     ] = None,
 ) -> DocumentGestionOut:
@@ -159,6 +169,7 @@ async def importer_document(
         statut=statut,
         hubspot_contact_id=hubspot_contact_id,
         document_parent_id=document_parent_id,
+        livrable_id=livrable_id,
         principal=principal,
         request=request,
     )
@@ -185,6 +196,34 @@ def changer_statut(
     return documents.document_gestion_out(document)
 
 
+@router.patch(
+    "/{document_id}/livrable", summary="Rattache un document à un autre livrable (MET-20)"
+)
+def rattacher_livrable(
+    db: SessionDb,
+    principal: Gestion,
+    request: Request,
+    document_id: Annotated[int, Path(ge=1)],
+    donnees: DocumentLivrableIn,
+) -> DocumentGestionOut:
+    """Le document désigne désormais ce livrable de son étude, journalisé `document.livrable`.
+
+    Sert surtout à un document **orphelin**, dont le livrable a quitté le JSON d'étude : son
+    signalement se lève, et il redevient régénérable. Refus : `404` document introuvable ;
+    `422` sur `livrable_id` — document d'une autre cible (`livrable_non_attendu`), livrable
+    absent du JSON (`livrable_inconnu`, `livrable_disparu`) ; `409` (`details.raison =
+    "livrable_deja_documente"`) si le livrable a déjà un autre document du même type.
+    """
+    document = documents.rattacher_livrable(
+        db,
+        document_id=document_id,
+        livrable_id=donnees.livrable_id,
+        principal=principal,
+        request=request,
+    )
+    return documents.document_gestion_out(document)
+
+
 @router.post("/{document_id}/pdf", summary="Exporte un document généré en PDF (GEN-05, ADM-06)")
 async def exporter_pdf(
     db: SessionDb,
@@ -200,8 +239,10 @@ async def exporter_pdf(
 
     Refus : `404` document introuvable ; `409` (`details.raison`) sur un document **importé**
     (`export_impossible` — un `.docx` ou un PDF déposé par un membre n'est pas un document natif
-    Google) ou dont le fichier a disparu du Drive partagé (`document_absent_du_drive`) ; `502`
-    si le Drive est indisponible (NFR-06).
+    Google), dont le fichier a disparu du Drive partagé (`document_absent_du_drive`), ou qui a
+    changé pendant l'export — régénéré, ou exporté en même temps (`pdf_concurrent`, le PDF
+    produit mis à la corbeille : relancer l'export suffit) ; `502` si le Drive est indisponible
+    (NFR-06).
 
     Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude.
     """

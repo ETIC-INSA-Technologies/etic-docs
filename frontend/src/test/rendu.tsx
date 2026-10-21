@@ -22,7 +22,7 @@ import type { ReactElement } from "react";
 import { vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { creerQueryClient } from "../lib/queryClient";
-import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me } from "../types/api";
+import type { AnalysePhasage, EtatPhasage, Etude, EtudeJson, Me, TypeDocument } from "../types/api";
 
 export const MEMBRE_MANAGE: Me = {
   membre_id: "m-1",
@@ -72,7 +72,7 @@ export const JSON_ETUDE = {
     phases: [],
     livrables: [],
     elements_client: [],
-    totaux: { prix_total: 0, nb_jeh_total: 0, jeh_par_intervenant: [] },
+    totaux: { prix_total: 0, nb_jeh_total: 0, nb_jeh_factures: 0, jeh_par_intervenant: [] },
     personnes: { intervenants: [], clients: [] },
     // Blocs alimentés par l'application d'une analyse de phasage (PHA-06) : vides
     // tant qu'aucune ne l'a été, ce qui est l'état normal d'une étude neuve.
@@ -122,6 +122,35 @@ export const ETAT_PHASAGE_VIDE = {
   phasage_attendu: true,
   depot_possible: true,
 } satisfies EtatPhasage;
+
+/** Un type de document générable (CE, modifié à volonté) : la fabrique commune des tests. */
+export function typeDocument(
+  modifications: Partial<TypeDocument> & { id: number; code: string },
+): TypeDocument {
+  return {
+    code_affiche: modifications.code,
+    libelle: "Convention d'étude",
+    famille: "contractuel",
+    famille_libelle: "Contractuel",
+    role_destinataire: "signataire",
+    role_destinataire_libelle: "Signataire des documents légaux",
+    template_drive_file_id: "DRIVE-DOC-CE",
+    generable: true,
+    contrats_generables: modifications.generable === false ? [] : ["CE", "CC", "BC"],
+    archive: false,
+    accepte_avenants: false,
+    types_parents_ids: [],
+    types_avenant_ids: [],
+    balises_ids: [],
+    nature: null,
+    reference: false,
+    cible: modifications.famille === "intervenant" ? "intervenant" : "etude",
+    templates_contrat: {},
+    created_at: "2026-08-15T00:00:00Z",
+    updated_at: "2026-08-15T00:00:00Z",
+    ...modifications,
+  };
+}
 
 export function reponseJson(corps: unknown, status = 200): Response {
   return new Response(JSON.stringify(corps), {

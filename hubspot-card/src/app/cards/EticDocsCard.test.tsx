@@ -17,6 +17,7 @@ import {
   resynchroniser,
 } from './api/client.ts';
 import {
+  ACTION_APERCU,
   CODE_ACCOUNT_LINK_REQUIRED,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
@@ -193,6 +194,7 @@ describe('aiguillage d’états de la carte (NFR-06)', () => {
             nature_libelle: 'Transaction renommée',
             comparaison: [],
             message: 'Corrigez le nom de la transaction dans HubSpot.',
+            actions_fermees: [ACTION_APERCU],
           },
         ],
       }),

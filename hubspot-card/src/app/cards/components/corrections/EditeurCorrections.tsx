@@ -1,0 +1,696 @@
+/**
+ * Éditeur des phases et des livrables (GEN-17), partagé par la fenêtre de génération
+ * (`generation/Correction.tsx`) et par l'aperçu d'une analyse de phasage prête
+ * (`phasage/CorrectionApercu.tsx`, PHA-06). La saisie et ses règles vivent dans `corrections.ts`.
+ *
+ * - **Phases** : titre, description, facturée / offerte / en option (un `Select` : les deux
+ *   dernières sont exclusives), JEH et semaines ; à plusieurs intervenants, un `StepperInput` par
+ *   intervenant porte la répartition de ses JEH — celle de `RepartitionJeh`, intégrée à la phase,
+ *   avec la même ligne « Reste N JEH à répartir. ».
+ * - **Livrables** : nom, format, fonctionnalités, utilisation, ressources, phase de rattachement ;
+ *   « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a pas de glisser-
+ *   déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
+ * - **Éléments à fournir par le client** : mêmes champs texte, et les phases où chacun est
+ *   nécessaire (cases à cocher, au moins une, GEN-16) ; mêmes boutons que les livrables.
+ *
+ * Les champs texte remontent à chaque frappe (`onInput`) ; les nombres, comme dans la fenêtre de
+ * rétribution, par leurs boutons ou à la sortie du champ (comportement du SDK). L'éditeur s'affiche
+ * dans la fenêtre ou le panneau qui l'appelle : il n'ouvre aucune fenêtre à lui.
+ */
+
+import {
+  Button,
+  Divider,
+  Flex,
+  Input,
+  LoadingButton,
+  NumberInput,
+  Select,
+  StepperInput,
+  Text,
+  TextArea,
+  ToggleGroup,
+} from '@hubspot/ui-extensions';
+import { useState } from 'react';
+
+import type { OptionPhase } from '../../api/types.ts';
+import {
+  OPTIONS_STATUT_PHASE,
+  corrections,
+  deplacer,
+  elementsClientInitiaux,
+  entierOuNul,
+  erreursLivrable,
+  erreursPhase,
+  livrablesInitiaux,
+  nouveauLivrable,
+  nouvelElementClient,
+  phasesCochees,
+  phasesInitiales,
+  resteARepartir,
+  type ElementClientSaisi,
+  type ElementClientServi,
+  type LivrableSaisi,
+  type LivrableServi,
+  type PhaseSaisie,
+  type PhaseServie,
+  type StatutPhase,
+} from '../../corrections.ts';
+import type { CorrectionsEnvoyees } from '../../api/client.ts';
+import { nomIntervenant } from '../../format.ts';
+
+interface ProprietesEditeur {
+  /** `null` : la liste n'est pas corrigée par cet écran. */
+  phases: readonly PhaseServie[] | null;
+  livrables: readonly LivrableServi[] | null;
+  elementsClient?: readonly ElementClientServi[] | null;
+  /** Phases auxquelles rattacher un livrable ou un élément, quand l'éditeur ne corrige pas les
+   *  phases. */
+  optionsPhases: readonly OptionPhase[];
+  /** Intervenants entre qui répartir les JEH ; un seul : il les réalise tous, sans saisie. */
+  intervenants: readonly string[];
+  nomsIntervenants: ReadonlyMap<string, string>;
+  /** Vrai sur une analyse : une phase qui ne tombe pas juste n'est pas envoyée (PHA-05). */
+  repartitionStricte: boolean;
+  /** L'avertissement bref qui précède l'écriture. */
+  avertissement: string;
+  libelleEnregistrer: string;
+  enregistrement: boolean;
+  occupe: boolean;
+  onEnregistrer: (corps: CorrectionsEnvoyees) => void;
+  onAnnuler: () => void;
+}
+
+export function EditeurCorrections({
+  phases,
+  livrables,
+  elementsClient = null,
+  optionsPhases,
+  intervenants,
+  nomsIntervenants,
+  repartitionStricte,
+  avertissement,
+  libelleEnregistrer,
+  enregistrement,
+  occupe,
+  onEnregistrer,
+  onAnnuler,
+}: ProprietesEditeur) {
+  const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(() =>
+    phases === null ? null : phasesInitiales(phases, intervenants),
+  );
+  const [saisieLivrables, setSaisieLivrables] = useState<
+    LivrableSaisi[] | null
+  >(() => (livrables === null ? null : livrablesInitiaux(livrables)));
+  const [saisieElements, setSaisieElements] = useState<
+    ElementClientSaisi[] | null
+  >(() =>
+    elementsClient === null ? null : elementsClientInitiaux(elementsClient),
+  );
+
+  // Une phase renommée dans l'éditeur se propose aussitôt au rattachement des livrables.
+  const rattachables: readonly OptionPhase[] =
+    saisiePhases?.map((phase) => ({
+      numero: phase.numero,
+      titre: phase.titre,
+    })) ?? optionsPhases;
+
+  const invalide =
+    (saisiePhases ?? []).some(
+      (phase) =>
+        erreursPhase(phase).length > 0 ||
+        (repartitionStricte && resteARepartir(phase, intervenants) !== null),
+    ) ||
+    (saisieLivrables ?? []).some(
+      (livrable) => erreursLivrable(livrable).length > 0,
+    ) ||
+    (saisieElements ?? []).some(
+      (element) => erreursLivrable(element).length > 0,
+    );
+
+  const modifierPhase = (rang: number, champs: Partial<PhaseSaisie>) => {
+    setSaisiePhases((avant) =>
+      avant === null
+        ? avant
+        : avant.map((phase, r) =>
+            r === rang ? { ...phase, ...champs } : phase,
+          ),
+    );
+  };
+  const modifierLivrable = (rang: number, champs: Partial<LivrableSaisi>) => {
+    setSaisieLivrables((avant) =>
+      avant === null
+        ? avant
+        : avant.map((livrable, r) =>
+            r === rang ? { ...livrable, ...champs } : livrable,
+          ),
+    );
+  };
+  const modifierElement = (
+    rang: number,
+    champs: Partial<ElementClientSaisi>,
+  ) => {
+    setSaisieElements((avant) =>
+      avant === null
+        ? avant
+        : avant.map((element, r) =>
+            r === rang ? { ...element, ...champs } : element,
+          ),
+    );
+  };
+
+  return (
+    <Flex direction="column" gap="small">
+      {saisiePhases !== null ? (
+        <Flex direction="column" gap="small">
+          <Text format={{ fontWeight: 'demibold' }}>Phases</Text>
+          {saisiePhases.map((phase, rang) => (
+            <Flex key={phase.numero} direction="column" gap="extra-small">
+              {rang > 0 ? <Divider size="extra-small" /> : null}
+              <PhaseEditee
+                phase={phase}
+                intervenants={intervenants}
+                nomsIntervenants={nomsIntervenants}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierPhase(rang, champs);
+                }}
+              />
+            </Flex>
+          ))}
+        </Flex>
+      ) : null}
+
+      {saisieLivrables !== null ? (
+        <Flex direction="column" gap="small">
+          {saisiePhases !== null ? <Divider /> : null}
+          <Text format={{ fontWeight: 'demibold' }}>Livrables</Text>
+          {saisieLivrables.length === 0 ? (
+            <Text variant="microcopy">Aucun livrable.</Text>
+          ) : null}
+          {saisieLivrables.map((livrable, rang) => (
+            <Flex key={livrable.cle} direction="column" gap="extra-small">
+              {rang > 0 ? <Divider size="extra-small" /> : null}
+              <LivrableEdite
+                numero={rang + 1}
+                livrable={livrable}
+                phases={rattachables}
+                premier={rang === 0}
+                dernier={rang === saisieLivrables.length - 1}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierLivrable(rang, champs);
+                }}
+                onDeplacer={(sens) => {
+                  setSaisieLivrables((avant) =>
+                    avant === null ? avant : deplacer(avant, rang, sens),
+                  );
+                }}
+                onRetirer={() => {
+                  setSaisieLivrables((avant) =>
+                    avant === null ? avant : avant.filter((_, r) => r !== rang),
+                  );
+                }}
+              />
+            </Flex>
+          ))}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={occupe}
+            onClick={() => {
+              setSaisieLivrables((avant) =>
+                avant === null ? avant : [...avant, nouveauLivrable()],
+              );
+            }}
+          >
+            Ajouter un livrable
+          </Button>
+        </Flex>
+      ) : null}
+
+      {saisieElements !== null ? (
+        <Flex direction="column" gap="small">
+          {saisiePhases !== null || saisieLivrables !== null ? (
+            <Divider />
+          ) : null}
+          <Text format={{ fontWeight: 'demibold' }}>
+            Éléments à fournir par le client
+          </Text>
+          {saisieElements.length === 0 ? (
+            <Text variant="microcopy">Aucun élément.</Text>
+          ) : null}
+          {saisieElements.map((element, rang) => (
+            <Flex key={element.cle} direction="column" gap="extra-small">
+              {rang > 0 ? <Divider size="extra-small" /> : null}
+              <ElementClientEdite
+                numero={rang + 1}
+                element={element}
+                phases={rattachables}
+                premier={rang === 0}
+                dernier={rang === saisieElements.length - 1}
+                occupe={occupe}
+                onModifier={(champs) => {
+                  modifierElement(rang, champs);
+                }}
+                onDeplacer={(sens) => {
+                  setSaisieElements((avant) =>
+                    avant === null ? avant : deplacer(avant, rang, sens),
+                  );
+                }}
+                onRetirer={() => {
+                  setSaisieElements((avant) =>
+                    avant === null ? avant : avant.filter((_, r) => r !== rang),
+                  );
+                }}
+              />
+            </Flex>
+          ))}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={occupe}
+            onClick={() => {
+              setSaisieElements((avant) =>
+                avant === null ? avant : [...avant, nouvelElementClient()],
+              );
+            }}
+          >
+            Ajouter un élément
+          </Button>
+        </Flex>
+      ) : null}
+
+      <Divider />
+      <Text variant="microcopy">{avertissement}</Text>
+      <Flex direction="row" gap="small" wrap="wrap">
+        <LoadingButton
+          variant="primary"
+          size="sm"
+          disabled={occupe || invalide}
+          loading={enregistrement}
+          onClick={() => {
+            onEnregistrer(
+              corrections(
+                saisiePhases,
+                saisieLivrables,
+                intervenants,
+                saisieElements,
+              ),
+            );
+          }}
+        >
+          {libelleEnregistrer}
+        </LoadingButton>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={occupe}
+          onClick={onAnnuler}
+        >
+          Annuler
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
+
+function PhaseEditee({
+  phase,
+  intervenants,
+  nomsIntervenants,
+  occupe,
+  onModifier,
+}: {
+  phase: PhaseSaisie;
+  intervenants: readonly string[];
+  nomsIntervenants: ReadonlyMap<string, string>;
+  occupe: boolean;
+  onModifier: (champs: Partial<PhaseSaisie>) => void;
+}) {
+  const erreurs = erreursPhase(phase);
+  const reste = resteARepartir(phase, intervenants);
+  const nom = `phase-${phase.numero}`;
+  return (
+    <Flex direction="column" gap="extra-small">
+      <Input
+        label={`Phase ${phase.numero}`}
+        name={`${nom}-titre`}
+        value={phase.titre}
+        readOnly={occupe}
+        error={phase.titre.trim() === ''}
+        onInput={(valeur) => {
+          onModifier({ titre: valeur });
+        }}
+      />
+      <TextArea
+        label="Description"
+        name={`${nom}-description`}
+        value={phase.description}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ description: valeur });
+        }}
+      />
+      <Flex direction="row" gap="small" wrap="wrap">
+        <Select
+          label="Statut"
+          name={`${nom}-statut`}
+          value={phase.statut}
+          readOnly={occupe}
+          options={OPTIONS_STATUT_PHASE}
+          onChange={(valeur) => {
+            onModifier({ statut: valeur as StatutPhase });
+          }}
+        />
+        <StepperInput
+          label="JEH"
+          name={`${nom}-jeh`}
+          value={phase.nbJeh ?? undefined}
+          min={0}
+          precision={0}
+          stepSize={1}
+          readOnly={occupe}
+          error={phase.nbJeh === null}
+          onChange={(valeur) => {
+            onModifier({ nbJeh: entierOuNul(valeur) });
+          }}
+        />
+        <NumberInput
+          label="Semaine de début"
+          name={`${nom}-debut`}
+          value={phase.semaineDebut ?? undefined}
+          min={1}
+          precision={0}
+          readOnly={occupe}
+          onChange={(valeur) => {
+            onModifier({ semaineDebut: entierOuNul(valeur) });
+          }}
+        />
+        <NumberInput
+          label="Semaine de fin"
+          name={`${nom}-fin`}
+          value={phase.semaineFin ?? undefined}
+          min={1}
+          precision={0}
+          readOnly={occupe}
+          onChange={(valeur) => {
+            onModifier({ semaineFin: entierOuNul(valeur) });
+          }}
+        />
+      </Flex>
+      {intervenants.length >= 2 ? (
+        <Flex direction="row" gap="small" wrap="wrap">
+          {intervenants.map((contact) => (
+            <StepperInput
+              key={contact}
+              label={nomIntervenant(nomsIntervenants.get(contact), contact)}
+              name={`${nom}-jeh-${contact}`}
+              value={phase.repartition[contact] ?? 0}
+              min={0}
+              max={phase.nbJeh ?? undefined}
+              precision={0}
+              stepSize={1}
+              readOnly={occupe}
+              error={reste !== null}
+              onChange={(valeur) => {
+                onModifier({
+                  repartition: {
+                    ...phase.repartition,
+                    [contact]: entierOuNul(valeur) ?? 0,
+                  },
+                });
+              }}
+            />
+          ))}
+        </Flex>
+      ) : null}
+      {reste ? <Text variant="microcopy">{reste}</Text> : null}
+      {erreurs.map((message) => (
+        <Text key={message} variant="microcopy">
+          {message}
+        </Text>
+      ))}
+    </Flex>
+  );
+}
+
+function LivrableEdite({
+  numero,
+  livrable,
+  phases,
+  premier,
+  dernier,
+  occupe,
+  onModifier,
+  onDeplacer,
+  onRetirer,
+}: {
+  numero: number;
+  livrable: LivrableSaisi;
+  phases: readonly OptionPhase[];
+  premier: boolean;
+  dernier: boolean;
+  occupe: boolean;
+  onModifier: (champs: Partial<LivrableSaisi>) => void;
+  onDeplacer: (sens: -1 | 1) => void;
+  onRetirer: () => void;
+}) {
+  const nom = `livrable-${livrable.cle}`;
+  const erreurs = erreursLivrable(livrable);
+  return (
+    <Flex direction="column" gap="extra-small">
+      <Input
+        label={`L${numero}`}
+        name={`${nom}-nom`}
+        value={livrable.nom}
+        readOnly={occupe}
+        error={erreurs.length > 0}
+        validationMessage={erreurs.join(' ') || undefined}
+        onInput={(valeur) => {
+          onModifier({ nom: valeur });
+        }}
+      />
+      <Flex direction="row" gap="small" wrap="wrap">
+        <Input
+          label="Format"
+          name={`${nom}-format`}
+          value={livrable.format}
+          readOnly={occupe}
+          onInput={(valeur) => {
+            onModifier({ format: valeur });
+          }}
+        />
+        <Select
+          label="Phase"
+          name={`${nom}-phase`}
+          value={livrable.phase ?? 0}
+          readOnly={occupe}
+          options={[
+            { label: 'Aucune', value: 0 },
+            ...phases.map((phase) => ({
+              label: `${phase.numero}. ${phase.titre}`,
+              value: phase.numero,
+            })),
+          ]}
+          onChange={(valeur) => {
+            const numeroPhase = Number(valeur);
+            onModifier({ phase: numeroPhase > 0 ? numeroPhase : null });
+          }}
+        />
+      </Flex>
+      <TextArea
+        label="Fonctionnalités"
+        name={`${nom}-fonctionnalites`}
+        value={livrable.fonctionnalites}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ fonctionnalites: valeur });
+        }}
+      />
+      <TextArea
+        label="Utilisation"
+        name={`${nom}-utilisation`}
+        value={livrable.utilisation}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ utilisation: valeur });
+        }}
+      />
+      <TextArea
+        label="Ressources"
+        name={`${nom}-ressources`}
+        value={livrable.ressources}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ ressources: valeur });
+        }}
+      />
+      <Flex direction="row" gap="extra-small" wrap="wrap">
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe || premier}
+          onClick={() => {
+            onDeplacer(-1);
+          }}
+        >
+          Monter
+        </Button>
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe || dernier}
+          onClick={() => {
+            onDeplacer(1);
+          }}
+        >
+          Descendre
+        </Button>
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe}
+          onClick={onRetirer}
+        >
+          Retirer
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
+
+function ElementClientEdite({
+  numero,
+  element,
+  phases,
+  premier,
+  dernier,
+  occupe,
+  onModifier,
+  onDeplacer,
+  onRetirer,
+}: {
+  numero: number;
+  element: ElementClientSaisi;
+  phases: readonly OptionPhase[];
+  premier: boolean;
+  dernier: boolean;
+  occupe: boolean;
+  onModifier: (champs: Partial<ElementClientSaisi>) => void;
+  onDeplacer: (sens: -1 | 1) => void;
+  onRetirer: () => void;
+}) {
+  const nom = `element-${element.cle}`;
+  const erreurs = erreursLivrable(element);
+  const ordre = phases.map((phase) => phase.numero);
+  return (
+    <Flex direction="column" gap="extra-small">
+      <Input
+        label={`Élément ${numero}`}
+        name={`${nom}-nom`}
+        value={element.nom}
+        readOnly={occupe}
+        error={erreurs.length > 0}
+        validationMessage={erreurs.join(' ') || undefined}
+        onInput={(valeur) => {
+          onModifier({ nom: valeur });
+        }}
+      />
+      <Input
+        label="Format"
+        name={`${nom}-format`}
+        value={element.format}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ format: valeur });
+        }}
+      />
+      <ToggleGroup
+        toggleType="checkboxList"
+        name={`${nom}-phases`}
+        label="Phases"
+        inline
+        options={phases.map((phase) => ({
+          label: `${phase.numero}. ${phase.titre}`,
+          value: String(phase.numero),
+          readOnly: occupe,
+        }))}
+        value={element.phases.map(String)}
+        error={element.phases.length === 0}
+        validationMessage={
+          element.phases.length === 0
+            ? 'Rattachez-le à au moins une phase.'
+            : undefined
+        }
+        onChange={(valeurs) => {
+          onModifier({ phases: phasesCochees(valeurs, ordre) });
+        }}
+      />
+      <TextArea
+        label="Fonctionnalités"
+        name={`${nom}-fonctionnalites`}
+        value={element.fonctionnalites}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ fonctionnalites: valeur });
+        }}
+      />
+      <TextArea
+        label="Utilisation"
+        name={`${nom}-utilisation`}
+        value={element.utilisation}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ utilisation: valeur });
+        }}
+      />
+      <TextArea
+        label="Ressources"
+        name={`${nom}-ressources`}
+        value={element.ressources}
+        rows={2}
+        readOnly={occupe}
+        onInput={(valeur) => {
+          onModifier({ ressources: valeur });
+        }}
+      />
+      <Flex direction="row" gap="extra-small" wrap="wrap">
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe || premier}
+          onClick={() => {
+            onDeplacer(-1);
+          }}
+        >
+          Monter
+        </Button>
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe || dernier}
+          onClick={() => {
+            onDeplacer(1);
+          }}
+        >
+          Descendre
+        </Button>
+        <Button
+          variant="transparent"
+          size="xs"
+          disabled={occupe}
+          onClick={onRetirer}
+        >
+          Retirer
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}

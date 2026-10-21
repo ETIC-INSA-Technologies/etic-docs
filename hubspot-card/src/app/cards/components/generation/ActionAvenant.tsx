@@ -5,11 +5,11 @@
  * génère donc que depuis la ligne de ce document, qui fixe `document_parent_id`. Le serveur seul
  * dit si l'action existe — `types_avenant_possibles` est vide pour un document non signé, pour un
  * avenant, ou quand aucun type d'avenant ne complète ce type — et la carte n'y ajoute aucune
- * règle. La ligne ne monte ce composant que si la liste n'est pas vide. Un type possible donne
- * une entrée du menu ; plusieurs, une entrée chacun.
+ * règle. La ligne ne monte ce composant que si la liste n'est pas vide. Chaque type possible donne
+ * une entrée du menu, nommée par son libellé (« Faire un bon de commande rectificatif »).
  *
  * Chaque entrée ouvre la fenêtre de génération ordinaire (`FenetreGeneration.tsx`) avec son type
- * déjà choisi : aperçu, données manquantes et « Générer » sont ceux de tout document. Un ARM
+ * déjà choisi : aperçu, données manquantes et « Générer » sont ceux de tout document. Un RMAV
  * reprend l'intervenant de son RM côté serveur : aucun intervenant n'est envoyé.
  */
 
@@ -82,9 +82,8 @@ export function ActionAvenant({ document, contexte }: ProprietesActionAvenant) {
               />
             }
           >
-            {types.length === 1
-              ? 'Faire un avenant'
-              : `Faire un avenant ${type.code}`}
+            {/* Le libellé, pas « avenant » : un bon de commande rectificatif n'en est pas un. */}
+            {`Faire un ${type.libelle.toLocaleLowerCase('fr-FR')}`}
           </Dropdown.ButtonItem>
         );
       })}

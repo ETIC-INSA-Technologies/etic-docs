@@ -29,6 +29,7 @@ from app.core.constants import (
     FORMAT_BALISE_DATE,
     FORMAT_BALISE_LISTE,
     FORMAT_BALISE_MONTANT,
+    FORMAT_BALISE_MONTANT_LETTRES,
     FORMAT_BALISE_TEXTE,
     ORIGINE_DONNEE_ANNUAIRE,
     ORIGINE_DONNEE_CONFIGURATION,
@@ -46,7 +47,6 @@ from app.schemas.contexte import (
     EntrepriseHubSpot,
     Officier,
     OfficiersAnnuaire,
-    PhaseIntervenant,
     PosteAnnuaire,
     TransactionHubSpot,
 )
@@ -221,7 +221,7 @@ def intervenant(**remplacements: object) -> ContexteIntervenant:
     """Contexte intervenant complet — les tests en retirent ce qu'ils veulent voir manquer."""
     champs: dict[str, object] = {
         "hubspot_contact_id": INTERVENANT,
-        "civilite": "Madame",
+        "civilite": "Mme.",
         "prenom": "Camille",
         "nom": "Durand",
         "email": "camille@exemple.fr",
@@ -230,10 +230,6 @@ def intervenant(**remplacements: object) -> ContexteIntervenant:
         "date_naissance": "2004-03-07",
         "nationalite": "Française",
         "numero_securite_sociale": "0123456789012",
-        "phases": [
-            PhaseIntervenant(numero=1, titre="Étude de l'existant", nb_jeh=4),
-            PhaseIntervenant(numero=2, titre="Développement", nb_jeh=6),
-        ],
         "nb_jeh": 10,
         "taux_retribution": 0.55,
     }
@@ -269,6 +265,19 @@ def test_gen02_le_format_texte_rend_la_chaine_telle_quelle() -> None:
     assert valeur("synthese.objectifs", FORMAT_BALISE_TEXTE) == "Livrer"
     assert valeur("etude.numero", FORMAT_BALISE_TEXTE) == "0421"
     assert valeur("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE) == "10"
+
+
+def test_les_jeh_factures_excluent_les_phases_offertes() -> None:
+    """Le solde d'une CE rémunère les JEH facturés : une phase offerte est réalisée — comptée
+    dans le total des JEH — mais pas facturée."""
+    phases = [
+        {"numero": 1, "titre": "Étude", "nb_jeh": 4, "prix_jeh": 400.0, "offerte": True},
+        {"numero": 2, "titre": "Développement", "nb_jeh": 6, "prix_jeh": 400.0},
+    ]
+    vue = contexte(payload=_payload(phases=phases))
+
+    assert valeur("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE, contexte=vue) == "10"
+    assert valeur("totaux.nb_jeh_factures", FORMAT_BALISE_TEXTE, contexte=vue) == "6"
 
 
 def test_gen02_le_format_texte_rend_un_libelle_jamais_un_code_stocke() -> None:
@@ -417,6 +426,51 @@ def test_gen04_une_balise_du_template_que_le_type_ne_definit_pas_est_signalee() 
     assert not resolution.complete
 
 
+def test_gen04_seules_les_balises_du_template_retenu_sont_exigees() -> None:
+    """Un type a un template par type de contrat (§15.19), et ses balises valent pour tous : une
+    balise déclarée que le template retenu ne porte pas n'est pas exigée — `etude.reference_cc`
+    d'un PVF sous CE. Résolue, elle reste servie, pour une note de présentateur."""
+    resolution = resoudre(
+        Balise("numero", "etude.numero"),
+        Balise("reference_cc", "etude.reference_cc"),
+        Balise("signataire", None),
+        Balise("titre", "etude.titre"),
+        cles_template=["numero"],
+    )
+
+    assert resolution.complete
+    assert resolution.valeurs == {"numero": "0421", "titre": "Site"}
+    portee = resoudre(Balise("reference_cc", "etude.reference_cc"), cles_template=["reference_cc"])
+    assert [manquante.cle for manquante in portee.manquantes] == ["reference_cc"]
+    # Sans relevé, tout le référentiel est exigé.
+    assert not resoudre(Balise("reference_cc", "etude.reference_cc")).complete
+
+
+def test_s2_une_valeur_ne_porte_jamais_de_balise() -> None:
+    """Une valeur venue de HubSpot ou du JSON qui contient `{{…}}` est neutralisée : le
+    remplacement des balises ne la réécrit pas, et elle n'est plus une balise (S2)."""
+    neutre = resolution_balises.neutraliser_balises("Rapport {{numero}} et {{{x}}}")
+
+    assert resolution_balises.MOTIF_BALISE.search(neutre) is None
+    assert "{{" not in neutre
+    assert "}}" not in neutre
+    # Même texte à l'œil : seuls des séparateurs invisibles s'intercalent.
+    assert neutre.replace(resolution_balises.SEPARATEUR_ACCOLADES, "") == (
+        "Rapport {{numero}} et {{{x}}}"
+    )
+    assert resolution_balises.neutraliser_balises("Sans accolade") == "Sans accolade"
+
+
+def test_s2_la_resolution_neutralise_les_valeurs_et_les_elements() -> None:
+    ctx = contexte()
+    ctx = ctx.model_copy(
+        update={"etude": ctx.etude.model_copy(update={"titre": "Étude {{numero}}"})}
+    )
+    resolution = resoudre(Balise("titre", "etude.titre"), contexte=ctx)
+
+    assert resolution_balises.MOTIF_BALISE.search(resolution.valeurs["titre"]) is None
+
+
 def test_gen02_un_format_que_la_source_n_admet_pas_est_refuse_a_la_resolution() -> None:
     """Dernier filet : ADM-03 l'a déjà refusé à l'enregistrement."""
     manquante = manque("phases", FORMAT_BALISE_DATE)
@@ -481,6 +535,18 @@ def test_gen04_une_etude_sans_fiche_de_suivi_ne_remplit_aucun_bloc_du_json() -> 
         assert manque(source, format_, contexte=sans).source == source
 
 
+#: Sources qu'une étude sans avenant ni BC Rectificatif signé imprime vides : sans objet, pas
+#: manquantes.
+_SANS_OBJET_SANS_AVENANT = frozenset(
+    {
+        "etude.dernier_avenant.numero",
+        "etude.dernier_avenant.reference",
+        "etude.dernier_rectificatif.numero",
+        "etude.dernier_rectificatif.reference",
+    }
+)
+
+
 @pytest.mark.parametrize("cas", ["complet", "sans_json", "sans_phase"])
 def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
     cas: str,
@@ -506,12 +572,19 @@ def test_gen04_aucune_source_du_catalogue_ne_rend_une_representation_technique(
         vue, balises, intervenant=intervenant() if cas == "complet" else None
     )
     assert len(resolution.valeurs) + len(resolution.manquantes) == len(catalogue)
-    for texte in resolution.valeurs.values():
+    sources = {balise.cle: balise.source for balise in balises}
+    for cle, texte in resolution.valeurs.items():
+        if sources[cle] in _SANS_OBJET_SANS_AVENANT:
+            # Sans objet, pas manquant : une étude sans avenant ni rectificatif signé (§15.27).
+            assert texte == ""
+            continue
         assert texte.strip()
         assert "None" not in texte
         assert "[]" not in texte
         assert "{{" not in texte
         assert "T00:00" not in texte
+        # Guillemets droits dans un document (2026-10-20) : `test_sources_templates.py`.
+        assert not set("«»") & set(texte)
         assert texte not in ("0", "0,00\u00a0€")
     for manquante in resolution.manquantes:
         assert manquante.message
@@ -528,6 +601,7 @@ def test_gen04_une_etude_sans_phase_n_imprime_pas_un_prix_total_a_zero() -> None
     for source, format_ in (
         ("totaux.prix_total", FORMAT_BALISE_MONTANT),
         ("totaux.nb_jeh_total", FORMAT_BALISE_TEXTE),
+        ("totaux.nb_jeh_factures", FORMAT_BALISE_TEXTE),
     ):
         manquante = manque(source, format_, contexte=sans_phase)
         assert manquante.origine == ORIGINE_DONNEE_PHASAGE
@@ -564,7 +638,7 @@ def test_gen04_un_prix_de_jeh_a_zero_est_une_donnee_manquante() -> None:
 
 def test_gen07_le_contexte_intervenant_remplit_identite_phases_jeh_et_retribution() -> None:
     sien = intervenant()
-    assert valeur("intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=sien) == "Madame"
+    assert valeur("intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=sien) == "Mme"
     assert valeur("intervenant.nom_complet", FORMAT_BALISE_TEXTE, intervenant=sien) == (
         "Camille Durand"
     )
@@ -574,7 +648,9 @@ def test_gen07_le_contexte_intervenant_remplit_identite_phases_jeh_et_retributio
         "Phase 1 — Étude de l'existant : 4 JEH",
         "Phase 2 — Développement : 6 JEH",
     ]
-    assert valeur("intervenant.phases[].nb_jeh", FORMAT_BALISE_LISTE, intervenant=sien) == "4\n6"
+    assert valeur(
+        "intervenant.phases[].jeh_intervenant", FORMAT_BALISE_LISTE, intervenant=sien
+    ) == ("4\n6")
 
 
 def test_gen07_le_code_postal_et_le_numero_de_securite_sociale_gardent_leurs_zeros() -> None:
@@ -633,7 +709,10 @@ def test_gen04_une_source_intervenant_sur_un_document_d_etude_est_une_erreur_de_
 def test_adm03_le_catalogue_decrit_chaque_source_pour_l_ecran_de_configuration() -> None:
     catalogue = {source.chemin: source for source in resolution_balises.catalogue()}
     assert catalogue["dates.signature"].format_defaut == FORMAT_BALISE_DATE
-    assert catalogue["transaction.montant"].formats_admis == (FORMAT_BALISE_MONTANT,)
+    assert catalogue["transaction.montant"].formats_admis == (
+        FORMAT_BALISE_MONTANT,
+        FORMAT_BALISE_MONTANT_LETTRES,
+    )
     assert catalogue["phases"].liste
     assert catalogue["phases"].indexable
     assert catalogue["intervenant.nom"].intervenant
@@ -650,7 +729,7 @@ def test_adm03_le_catalogue_dit_quels_formats_admet_un_element_d_une_source_inde
     catalogue = {source.chemin: source for source in resolution_balises.catalogue()}
     prix = catalogue["phases[].prix_phase"]
     assert prix.formats_admis == (FORMAT_BALISE_LISTE,)
-    assert prix.formats_admis_element == (FORMAT_BALISE_MONTANT,)
+    assert prix.formats_admis_element == (FORMAT_BALISE_MONTANT, FORMAT_BALISE_MONTANT_LETTRES)
     assert prix.format_defaut_element == FORMAT_BALISE_MONTANT
     assert catalogue["phases"].formats_admis_element == (FORMAT_BALISE_TEXTE,)
     assert catalogue["dates.signature"].formats_admis_element == ()
@@ -917,6 +996,31 @@ def test_gen02_un_montant_du_portail_arrive_en_chaine_et_s_imprime_en_euros() ->
     assert montant(" 42 ") == montant_francais(42)
 
 
+def test_gen18_le_format_montant_lettres_ecrit_un_montant_en_toutes_lettres() -> None:
+    assert (
+        valeur("transaction.montant", FORMAT_BALISE_MONTANT_LETTRES) == "mille huit cent cinq euros"
+    )
+    portail = Portail(transaction={"budget": "3900.5"})
+    rendu = _du_portail("hubspot.transaction.budget", FORMAT_BALISE_MONTANT_LETTRES, portail)
+    assert rendu == "trois mille neuf cents euros et cinquante centimes"
+
+
+def test_gen18_le_format_montant_lettres_est_refuse_sur_une_source_non_monetaire() -> None:
+    manquante = manque("etude.numero", FORMAT_BALISE_MONTANT_LETTRES)
+    assert manquante.origine == ORIGINE_DONNEE_CONFIGURATION
+    assert resolution_balises.formats_admis("etude.numero") == (FORMAT_BALISE_TEXTE,)
+    assert FORMAT_BALISE_MONTANT_LETTRES not in resolution_balises.formats_admis("phases")
+
+
+@pytest.mark.parametrize("brut", ["-5", "environ 2000", "inf"])
+def test_gen18_un_montant_en_lettres_illisible_ou_negatif_est_manquant(brut: str) -> None:
+    manque(
+        "hubspot.transaction.budget",
+        FORMAT_BALISE_MONTANT_LETTRES,
+        portail=Portail(transaction={"budget": brut}),
+    )
+
+
 @pytest.mark.parametrize("brut", ["environ 2000", "inf", "nan", ""])
 def test_gen04_un_montant_illisible_du_portail_est_manquant(brut: str) -> None:
     manquante = manque(
@@ -1034,3 +1138,153 @@ def test_gen04_hubspot_muet_n_est_pas_une_propriete_a_renseigner(source: str) ->
     )
 
     assert "n'a pas répondu" in manquante.message
+
+
+# --------------------------------------------------------------------------------------
+# Civilité des personnes (décision du 2026-10-20)
+# --------------------------------------------------------------------------------------
+
+
+def _signataire(**proprietes: str) -> list[ContactHubSpot]:
+    return [
+        ContactHubSpot(
+            hubspot_contact_id="C-3",
+            role_metier="signataire",
+            proprietes={"firstname": "Bruno", "lastname": "Client", **proprietes},
+        )
+    ]
+
+
+def _chef_projet(**champs: str | None) -> resolution_balises.ContactsEtic:
+    membre = resolution_balises.MembreEtic(nom_affiche="Bérénice Temoinvald", **champs)
+    return resolution_balises.ContactsEtic(
+        membres={resolution_balises.CONTACT_ETIC_CHEF_PROJET: membre}
+    )
+
+
+def _president(genre: str | None) -> ContexteEtude:
+    officier = _officier("Noa", "Petit", "president", "Président", "president")
+    return contexte(
+        officiers=OfficiersAnnuaire(president=officier.model_copy(update={"genre": genre}))
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "courte", "longue"), [("M.", "M.", "Monsieur"), ("Mme.", "Mme", "Madame")]
+)
+def test_civilite_d_un_contact_suit_civilite_contact(option: str, courte: str, longue: str) -> None:
+    """Les deux options de « Civilité contact » du portail d'ETIC, `M.` et `Mme.`."""
+    vue = contexte(contacts=_signataire(civilite_contact=option))
+    assert valeur("signataire.civilite", FORMAT_BALISE_TEXTE, contexte=vue) == courte
+    assert valeur("signataire.civilite_longue", FORMAT_BALISE_TEXTE, contexte=vue) == longue
+    sien = intervenant(civilite=option)
+    assert valeur("intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=sien) == courte
+    assert valeur("intervenant.civilite_longue", FORMAT_BALISE_TEXTE, intervenant=sien) == longue
+
+
+@pytest.mark.parametrize(
+    ("genre", "courte", "longue"), [("male", "M.", "Monsieur"), ("female", "Mme", "Madame")]
+)
+def test_civilite_d_un_membre_suit_son_genre_dans_l_annuaire(
+    genre: str, courte: str, longue: str
+) -> None:
+    vue = _president(genre)
+    assert valeur("president.civilite", FORMAT_BALISE_TEXTE, contexte=vue) == courte
+    assert valeur("president.civilite_longue", FORMAT_BALISE_TEXTE, contexte=vue) == longue
+    contacts = _chef_projet(genre=genre)
+    for forme, attendu in (("civilite", courte), ("civilite_longue", longue)):
+        source = f"contacts.chef_projet.{forme}"
+        assert valeur(source, FORMAT_BALISE_TEXTE, contacts_etic=contacts) == attendu
+
+
+@pytest.mark.parametrize("proprietes", [{}, {"civilite_contact": ""}, {"civilite_contact": " "}])
+def test_civilite_vide_d_un_contact_refuse_et_dit_ou_la_choisir(proprietes: dict[str, str]) -> None:
+    vue = contexte(contacts=_signataire(**proprietes))
+    manquante = manque("signataire.civilite", FORMAT_BALISE_TEXTE, contexte=vue)
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+    assert manquante.message == (
+        "La civilité du signataire, Bruno Client, n'est pas renseignée : choisissez-la dans "
+        "« Civilité contact » sur sa fiche contact dans HubSpot, puis relancez la génération."
+    )
+    assert not MOTIF_INTERDIT.search(manquante.message)
+
+
+def test_civilite_inconnue_d_un_contact_refuse_comme_une_vide() -> None:
+    """Une option ajoutée au portail (« Dr ») ne s'imprime pas à la place de M. ou Mme."""
+    manquante = manque(
+        "signataire.civilite_longue",
+        FORMAT_BALISE_TEXTE,
+        contexte=contexte(contacts=_signataire(civilite_contact="Dr")),
+    )
+    assert manquante.origine == ORIGINE_DONNEE_HUBSPOT
+    assert "vaut « Dr », ni Monsieur ni Madame" in manquante.message
+    assert "« Civilité contact »" in manquante.message
+
+
+def test_civilite_d_un_intervenant_sans_valeur_le_nomme() -> None:
+    manquante = manque(
+        "intervenant.civilite", FORMAT_BALISE_TEXTE, intervenant=intervenant(civilite=None)
+    )
+    assert manquante.message.startswith(
+        "La civilité de l'intervenant, Camille Durand, n'est pas renseignée"
+    )
+
+
+@pytest.mark.parametrize("genre", [None, "", "autre"])
+def test_civilite_vide_d_un_membre_renvoie_a_sa_fiche_etic_members(genre: str | None) -> None:
+    manquante = manque("president.civilite", FORMAT_BALISE_TEXTE, contexte=_president(genre))
+    assert manquante.origine == ORIGINE_DONNEE_ANNUAIRE
+    assert manquante.message == (
+        "La civilité de Noa Petit (président) n'est pas renseignée sur sa fiche ETIC Members : "
+        "complétez-la, puis relancez la génération."
+    )
+    contacts = _chef_projet(genre=genre)
+    manquante = manque("contacts.chef_projet.civilite", FORMAT_BALISE_TEXTE, contacts_etic=contacts)
+    assert manquante.origine == ORIGINE_DONNEE_ANNUAIRE
+    assert "de Bérénice Temoinvald (chef de projet)" in manquante.message
+    assert "fiche ETIC Members" in manquante.message
+
+
+def test_civilite_d_un_siege_vacant_dit_que_le_poste_n_est_pas_pourvu() -> None:
+    """Un siège vacant reste un siège vacant : pas une civilité à compléter."""
+    manquante = manque("tresorier.civilite", FORMAT_BALISE_TEXTE)
+    assert "civilité" not in manquante.message
+
+
+def test_civilite_des_intervenants_de_l_etude_element_par_element() -> None:
+    camille = ContactHubSpot(
+        hubspot_contact_id=INTERVENANT,
+        role_metier="intervenant",
+        proprietes={"firstname": "Camille", "lastname": "Durand", "civilite_contact": "Mme."},
+    )
+    vue = contexte(contacts=[camille])
+    assert valeur("intervenants[1].civilite", FORMAT_BALISE_TEXTE, contexte=vue) == "Mme"
+    assert valeur("intervenants[].civilite_longue", FORMAT_BALISE_LISTE, contexte=vue) == "Madame"
+
+    sans = contexte(contacts=[camille.model_copy(update={"proprietes": {"firstname": "Camille"}})])
+    for source, format_ in (
+        ("intervenants[1].civilite", FORMAT_BALISE_TEXTE),
+        ("intervenants[].civilite", FORMAT_BALISE_LISTE),
+    ):
+        manquante = manque(source, format_, contexte=sans)
+        assert "« Civilité contact »" in manquante.message, source
+
+
+def test_chaque_personne_a_ses_deux_balises_de_civilite() -> None:
+    personnes = (
+        "client",
+        "signataire",
+        "payeur",
+        "intervenant",
+        "president",
+        "secretaire_general",
+        "tresorier",
+        "contacts.chef_projet",
+        "contacts.responsable_suivi",
+    )
+    for personne in personnes:
+        for forme in ("civilite", "civilite_longue"):
+            assert resolution_balises.source_connue(f"{personne}.{forme}"), personne
+    assert resolution_balises.source_intervenant("intervenant.civilite_longue")
+    champs = resolution_balises.COLLECTIONS["intervenants"].champs
+    assert {"civilite", "civilite_longue"} <= set(champs)

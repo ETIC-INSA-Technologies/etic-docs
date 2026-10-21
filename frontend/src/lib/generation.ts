@@ -86,10 +86,11 @@ export interface RefusConfirmation {
 function typeAvenant(valeur: unknown): TypeAvenant | null {
   const brut = (valeur ?? {}) as Record<string, unknown>;
   const code = texte(brut["code"]);
+  const codeAffiche = texte(brut["code_affiche"]) ?? code;
   const libelle = texte(brut["libelle"]);
   const id = brut["id"];
-  return typeof id === "number" && code !== null && libelle !== null
-    ? { id, code, libelle }
+  return typeof id === "number" && code !== null && codeAffiche !== null && libelle !== null
+    ? { id, code, code_affiche: codeAffiche, libelle }
     : null;
 }
 
@@ -109,4 +110,44 @@ export function refusConfirmation(erreur: unknown): RefusConfirmation | null {
     message: champ.msg ?? erreur.message,
     avenant: typeAvenant(erreur.details?.["avenant"]),
   };
+}
+
+/** `details.raison` des refus 409 qui disent que l'étude a bougé depuis l'aperçu : le brouillon
+ *  à remplacer a changé, une génération concurrente du même document, un avenant ou un numéro
+ *  d'intervenant pris entre-temps. Chaînes machine du serveur (`services/nommage.py`). */
+const RAISONS_APERCU_PERIME: ReadonlySet<unknown> = new Set([
+  "brouillon_modifie",
+  "brouillon_concurrent",
+  "avenant_concurrent",
+  "numero_intervenant_concurrent",
+]);
+
+/**
+ * Vrai si le refus d'une génération rend l'aperçu périmé : la confirmation requise (GEN-06) ou
+ * l'une des raisons de conflit ci-dessus. L'écran revérifie alors, pour montrer l'aperçu à
+ * jour ; tout autre refus garde l'aperçu, qu'il ne contredit pas.
+ */
+export function refusRendApercuPerime(erreur: unknown): boolean {
+  if (!(erreur instanceof ApiError)) return false;
+  return (
+    refusConfirmation(erreur) !== null ||
+    (erreur.code === "conflict" && RAISONS_APERCU_PERIME.has(erreur.details?.["raison"]))
+  );
+}
+
+/**
+ * Vrai si le refus d'une correction de la fenêtre de génération (GEN-17) dit que sa répartition
+ * omet un intervenant ajouté dans HubSpot pendant que la fenêtre était ouverte
+ * (`correction_incoherente`, écart `repartition_a_saisir`) : rien n'est écrit, et la correction
+ * revérifie, ce qui ajoute l'intervenant à l'éditeur. Lu par la correction seulement : tout autre
+ * refus de la correction garde l'aperçu.
+ */
+export function refusRepartitionASaisir(erreur: unknown): boolean {
+  if (!(erreur instanceof ApiError) || erreur.code !== "conflict") return false;
+  const ecarts = erreur.details?.["ecarts"];
+  return (
+    erreur.details?.["raison"] === "correction_incoherente" &&
+    Array.isArray(ecarts) &&
+    ecarts.includes("repartition_a_saisir")
+  );
 }

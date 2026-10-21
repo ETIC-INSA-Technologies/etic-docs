@@ -10,6 +10,7 @@ rattachent aux types qui les emploient (§15.15).
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -21,6 +22,7 @@ from pydantic import (
     computed_field,
     field_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from app.core import libelles
 from app.core.constants import TYPES_CONTRAT
@@ -36,6 +38,10 @@ FamilleDocument = Literal["commercial", "contractuel", "intervenant", "tresoreri
 RoleMetier = Literal["client", "intervenant", "signataire", "payeur"]
 #: Ce qu'un document désigne en plus de son étude (`core/natures.CIBLE_*`, MET-04 amendée).
 CibleDocument = Literal["etude", "intervenant", "livrable"]
+
+#: Code d'un type libre, une fois mis en majuscules (ADM-03, §15.29) : 2 à 6 lettres ou
+#: chiffres. Les types libres déjà créés gardent le leur : le code ne se modifie pas.
+_MOTIF_CODE_LIBRE = re.compile(r"[A-Z0-9]{2,6}")
 
 #: Espaces retirés avant contrôle : un identifiant blanc n'est pas un template, qu'il soit celui
 #: du type ou celui d'un contrat (`types_document.template_pour`).
@@ -90,6 +96,8 @@ class TypeDocumentOut(BaseModel):
 
     id: int
     code: str
+    #: Le code tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV ; tout autre code tel quel.
+    code_affiche: str
     libelle: str
     famille: FamilleDocument
     #: Nature d'un **type de référence** (MET-04 amendée) — `null` pour un type libre. Elle fixe
@@ -106,8 +114,8 @@ class TypeDocumentOut(BaseModel):
     accepte_avenants: bool
     created_at: datetime
     updated_at: datetime
-    #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — AVCE
-    #: et CER complètent CE ; ARM et RMR, RM. Modifiable par `PUT …/{id}/avenants`.
+    #: Types que ce type **complète** (§5.3, §15.14) : non vide, c'est un type d'avenant — CEAV
+    #: et CERU complètent CE ; RMAV et RMRU, RM. Modifiable par `PUT …/{id}/avenants`.
     types_parents_ids: list[int]
     #: Types d'avenant qui complètent ce type — l'inverse de `types_parents_ids`.
     types_avenant_ids: list[int]
@@ -178,6 +186,8 @@ class TypeDocumentCreationIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    #: 2 à 6 lettres ou chiffres, sans espace ni tiret (§15.29) : il entre tel quel dans les
+    #: références (`3732/CR`) et les noms de fichier. Mis en majuscules à l'enregistrement.
     code: str = Field(min_length=1, max_length=20)
     libelle: str = Field(min_length=1, max_length=200)
     famille: FamilleDocument
@@ -191,6 +201,19 @@ class TypeDocumentCreationIn(BaseModel):
     #: Non vide : le type est un avenant de ces types, qui reçoivent des avenants — lié dès sa
     #: création, dans la même transaction (mêmes refus que `PUT …/{id}/avenants`).
     types_parents_ids: list[int] = Field(default_factory=list, max_length=200)
+
+    @field_validator("code")
+    @classmethod
+    def _format_du_code(cls, code: str) -> str:
+        # Une erreur nommée plutôt qu'un `ValueError`, que Pydantic préfixe de « Value error, » :
+        # l'admin affiche ce message tel quel sous le champ.
+        if _MOTIF_CODE_LIBRE.fullmatch(code.strip().upper()) is None:
+            raise PydanticCustomError(
+                "code_invalide",
+                "Le code compte de 2 à 6 caractères, lettres ou chiffres, sans espace ni tiret "
+                "(par exemple « CR »).",
+            )
+        return code
 
 
 class TypeDocumentMajIn(BaseModel):

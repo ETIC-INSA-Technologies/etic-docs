@@ -6,7 +6,7 @@
  * sur le modèle de « Frais » dans « Documents d'étude » : relue à chaque ouverture, un contrôle par
  * intervenant pré-rempli avec le taux enregistré, « Enregistrer » qui ne part qu'avec des taux
  * modifiés et referme la fenêtre sur un succès. C'est le **seul** endroit de la carte où le taux se
- * règle : un document qui l'imprime (RM, ARM) le lit, et sa génération est refusée tant qu'il
+ * règle : un document qui l'imprime (RM, RMAV) le lit, et sa génération est refusée tant qu'il
  * n'est pas fixé — la donnée manquante renvoie ici.
  *
  * **CHA-02** — le SDK n'offre aucun curseur : chaque taux se règle par un `StepperInput`, au pas

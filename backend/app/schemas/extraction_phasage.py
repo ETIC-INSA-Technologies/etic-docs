@@ -35,16 +35,16 @@ alors une recopie lisible, et non une table de correspondance à maintenir.
 from __future__ import annotations
 
 import re
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.etude_json import DateISO
 
-#: Longueur maximale d'un texte libre extrait — alignée sur le JSON d'étude, qui devra
-#: l'accepter à l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.
-_LONGUEUR_MAX_TEXTE: Final[int] = 20_000
-_LONGUEUR_MAX_COURTE: Final[int] = 300
+# Longueur maximale d'un texte libre extrait : celle du JSON d'étude, qui devra l'accepter à
+# l'application (PHA-06). Plus permissif ici ne ferait que déplacer le refus.
+from app.schemas.etude_json.v4 import LONGUEUR_MAX_COURTE, LONGUEUR_MAX_TEXTE
+
 #: Chemin d'un manque et sa raison : assez long pour être lisible, assez court pour qu'une
 #: réponse verbeuse ne remplisse pas la base.
 _LONGUEUR_MAX_CHEMIN: Final[int] = 200
@@ -55,6 +55,9 @@ _LONGUEUR_MAX_RAISON: Final[int] = 500
 #: renvoi au cahier.
 RAISON_PLANIFICATION_ABSENTE: Final[str] = (
     "Le document n'indique ni les semaines ni les dates de cette phase."
+)
+RAISON_NUMERO_EN_DOUBLE: Final[str] = (
+    "Une autre phase porte déjà ce numéro : renumérotez-la avant d'appliquer le phasage."
 )
 
 
@@ -135,15 +138,15 @@ class SyntheseExtraite(_Bloc):
     """Synthèse de l'étude — pendant du bloc `synthese` du JSON d'étude."""
 
     description: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE,
+        max_length=LONGUEUR_MAX_TEXTE,
         description="Description courte de l'étude, telle que le document la présente.",
     )
     objectifs: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE,
+        max_length=LONGUEUR_MAX_TEXTE,
         description="Objectifs de l'étude énoncés par le document.",
     )
     limites: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE,
+        max_length=LONGUEUR_MAX_TEXTE,
         description="Limites et exclusions du périmètre énoncées par le document.",
     )
 
@@ -162,11 +165,11 @@ class PhaseExtraite(_Bloc):
     numero: int = Field(ge=1, description="Numéro de la phase dans le document, à partir de 1.")
     titre: str = Field(
         min_length=1,
-        max_length=_LONGUEUR_MAX_COURTE,
+        max_length=LONGUEUR_MAX_COURTE,
         description="Titre de la phase tel qu'il est écrit dans le document.",
     )
     description: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE,
+        max_length=LONGUEUR_MAX_TEXTE,
         description="Ce que le document décrit du contenu de la phase.",
     )
     #: Nombre de JEH de la phase, tous intervenants confondus.
@@ -208,6 +211,25 @@ class PhaseExtraite(_Bloc):
     date_fin: DateISO | None = Field(
         description="Date de fin au format AAAA-MM-JJ, uniquement si le document la donne."
     )
+    #: Offerte, optionnelle (GEN-16) : par exception aux feuilles « obligatoires et
+    #: nullables », ces champs ont une **valeur par défaut**. Les résultats conservés avant leur
+    #: ajout ne les portent pas, et `analyse_phasage.resultat_valide` les écarterait sans bruit.
+    #: Une phase que le document ne dit ni offerte ni optionnelle est facturée : ce n'est pas un
+    #: manque, et `False` dit exactement cela.
+    offerte: bool = Field(
+        default=False,
+        description=(
+            "Vrai seulement si le document dit la phase offerte, ou gratuite : réalisée, "
+            "mais facturée 0 €."
+        ),
+    )
+    optionnelle: bool = Field(
+        default=False,
+        description=(
+            "Vrai seulement si le document présente la phase comme une option, proposée en "
+            "plus de la prestation de base."
+        ),
+    )
 
     @property
     def en_semaines(self) -> bool:
@@ -222,6 +244,8 @@ class PhaseExtraite(_Bloc):
     @model_validator(mode="after")
     def _coherence(self) -> PhaseExtraite:
         """Mêmes invariants que le JSON d'étude : refuser ici, pas à l'application."""
+        if self.offerte and self.optionnelle:
+            raise ValueError("une phase ne peut pas être à la fois offerte et optionnelle")
         if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
             raise ValueError("la date de fin de phase précède sa date de début")
         if self.semaine_debut and self.semaine_fin and self.semaine_fin < self.semaine_debut:
@@ -229,37 +253,71 @@ class PhaseExtraite(_Bloc):
         return self
 
 
-class LivrableExtrait(_Bloc):
-    """Livrable fourni au client — mêmes champs que le JSON d'étude (§5.4.1)."""
+class _ElementExtrait(_Bloc):
+    """Champs texte communs à un livrable et à un élément à fournir par le client (§5.4.1)."""
 
     nom: str = Field(
         min_length=1,
-        max_length=_LONGUEUR_MAX_COURTE,
-        description="Nom du livrable tel qu'il est écrit dans le document.",
+        max_length=LONGUEUR_MAX_COURTE,
+        description="Nom tel qu'il est écrit dans le document.",
     )
     fonctionnalites: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE, description="Fonctionnalités décrites par le document."
+        max_length=LONGUEUR_MAX_TEXTE, description="Fonctionnalités décrites par le document."
     )
     utilisation: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE, description="Usage prévu, décrit par le document."
+        max_length=LONGUEUR_MAX_TEXTE, description="Usage prévu, décrit par le document."
     )
     ressources: str | None = Field(
-        max_length=_LONGUEUR_MAX_TEXTE,
+        max_length=LONGUEUR_MAX_TEXTE,
         description="Ressources nécessaires, si le document les cite.",
     )
     format: str | None = Field(
-        max_length=_LONGUEUR_MAX_COURTE,
+        max_length=LONGUEUR_MAX_COURTE,
         description="Format de livraison, si le document le précise.",
     )
 
 
-class ElementClientExtrait(LivrableExtrait):
-    """Élément à fournir **par le client** — même forme, sémantique opposée.
+class LivrableExtrait(_ElementExtrait):
+    """Livrable fourni au client — mêmes champs que le JSON d'étude (§5.4.1).
+
+    `phase` (GEN-16) a une valeur par défaut, comme l'offerte d'une phase : un résultat
+    conservé avant son ajout reste lisible. Un livrable sans phase n'est pas un manque mais une
+    incohérence du JSON, bloquante après application
+    (`coherence_json.controles_rattachement_en_echec`).
+    """
+
+    phase: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Numéro de la phase qui produit ce livrable, uniquement si le document le dit ou "
+            "le montre (livrable cité dans une phase, ou rendu à sa fin)."
+        ),
+    )
+
+
+class ElementClientExtrait(_ElementExtrait):
+    """Élément à fournir **par le client** — mêmes champs texte, sémantique opposée, sans
+    identifiant, et les phases pendant lesquelles il est nécessaire.
 
     Type distinct plutôt qu'un alias, comme dans le JSON d'étude : le schéma envoyé au
     fournisseur doit nommer les deux listes séparément pour que le modèle ne confonde pas ce
     qu'ETIC produit avec ce qu'il attend du client.
+
+    `phases` (GEN-16, 2026-10-20) a une valeur par défaut, comme la phase d'un livrable : un
+    résultat conservé avant son ajout reste lisible (`resultat_valide`). Vide, ce n'est pas un
+    manque mais une incohérence du JSON, bloquante après application
+    (`coherence_json.controles_rattachement_en_echec`).
     """
+
+    phases: list[Annotated[int, Field(ge=1)]] = Field(
+        default_factory=list,
+        description=(
+            "Numéros des phases pendant lesquelles cet élément est nécessaire, uniquement si "
+            "le document les dit ou les montre (élément cité dans une phase, ou attendu à son "
+            "début) ; liste vide sinon."
+        ),
+    )
 
 
 def _manques_en_dernier(schema: dict[str, Any], modele: type[BaseModel]) -> None:
@@ -315,6 +373,11 @@ class ExtractionPhasage(ResultatExtraction):
         Ne rejette rien : un manque oublié par le fournisseur ne doit pas faire échouer une
         analyse par ailleurs exploitable. L'ordre est celui des phases, donc stable d'un appel
         à l'autre.
+
+        Deux phases du même numéro ne sont pas refusées ici — une réponse facturée serait
+        perdue, et un résultat déjà stocké relu en échec —, mais **déclarées** sur la seconde :
+        le JSON d'étude, qui rattache les livrables par ce numéro (GEN-16), les refuserait à
+        l'application.
         """
         self.manques = [m for m in self.manques if not self._complete_ailleurs(m.champ)]
         declares = {manque.champ for manque in self.manques}
@@ -325,17 +388,24 @@ class ExtractionPhasage(ResultatExtraction):
                 declares.add(champ)
                 ajouts.append(Manque(champ=champ, raison=raison))
 
+        numeros_vus: set[int] = set()
         for rang, phase in enumerate(self.phases):
             chemin = f"phases[{rang}]"
             if not phase.planifiee and not _declare(declares, chemin, CHAMPS_PLANIFICATION):
                 ajouter(f"{chemin}.semaine_debut", RAISON_PLANIFICATION_ABSENTE)
+            if phase.numero in numeros_vus:
+                ajouter(f"{chemin}.numero", RAISON_NUMERO_EN_DOUBLE)
+            numeros_vus.add(phase.numero)
 
         self.manques = [*self.manques, *ajouts]
         return self
 
     def _complete_ailleurs(self, champ: str) -> bool:
-        """Vrai si ce chemin porte sur ce que l'analyse complète elle-même, ou sur la
-        planification d'une phase qui en a déjà une."""
+        """Vrai si ce chemin porte sur ce que l'analyse complète elle-même, sur ce qui n'est
+        jamais un manque (offerte, optionnelle, phases d'un livrable ou d'un élément client :
+        GEN-16), ou sur la planification d'une phase qui en a déjà une."""
+        if _CHEMIN_RATTACHEMENT.match(champ):
+            return True
         trouve = _CHEMIN_PHASE.match(champ)
         if trouve is None:
             return False
@@ -347,12 +417,20 @@ class ExtractionPhasage(ResultatExtraction):
         )
 
 
-#: Champs d'une phase que l'analyse complète depuis la transaction (PHA-04) : leur absence du
-#: document n'est pas un manque.
-CHAMPS_COMPLETES: Final[tuple[str, ...]] = ("prix_jeh", "intervenants")
+#: Champs d'une phase dont l'absence du document n'est pas un manque : ce que l'analyse complète
+#: depuis la transaction (PHA-04), et les marques offerte et optionnelle — une phase qui n'en
+#: porte aucune est une phase facturée ordinaire (GEN-16).
+CHAMPS_COMPLETES: Final[tuple[str, ...]] = ("prix_jeh", "intervenants", "offerte", "optionnelle")
 
 #: Chemin d'un champ de phase dans un manque : `phases[2].prix_jeh`, `phases[0].intervenants[1]`.
 _CHEMIN_PHASE: Final[re.Pattern[str]] = re.compile(r"^phases\[(\d+)\]\.(\w+)")
+
+#: Phase de rattachement d'un livrable (`livrables[1].phase`) ou phases d'un élément à fournir
+#: par le client (`elements_client[0].phases`) : jamais un manque — un rattachement absent est
+#: une incohérence du JSON, signalée après application (GEN-16).
+_CHEMIN_RATTACHEMENT: Final[re.Pattern[str]] = re.compile(
+    r"^(livrables\[\d+\]\.phase|elements_client\[\d+\]\.phases(\[\d+\])?)$"
+)
 
 
 #: Champs qui situent une phase dans le temps : un manque sur l'un vaut pour tous.

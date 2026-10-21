@@ -8,8 +8,8 @@ horodatage hors tolérance donne un `401` et rien d'autre.
 
 Ce module est également le **point d'extraction unique** de l'identité HubSpot
 (`extraire_identite_hubspot`) : elle n'est lue que des paramètres que **HubSpot lui-même**
-ajoute à la query string, seule source à la fois couverte par la signature et non choisie par
-l'extension.
+ajoute à la query string, couverts par la signature. L'extension pouvant y ajouter les siens,
+chacun de ces paramètres doit y figurer **une seule fois**.
 
 Il porte enfin l'**anti-rejeu** des actions non idempotentes de la carte
 (`consigner_requete_non_rejouable`, NFR-09) : une requête signée ne déclenche une action
@@ -368,10 +368,15 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
 
     L'identité est lue **uniquement dans la query string**. C'est HubSpot qui y ajoute
     `userId`, `portalId`, `userEmail` et `appId` à chaque appel `hubspot.fetch()` ; ces
-    paramètres sont donc à la fois **couverts par la signature v3** (ils font partie de l'URI
-    signée) et **hors de portée de l'extension**, qui ne peut pas les choisir. Confirmé sur
-    la documentation éditeur « Fetching data for UI extensions » (consultée le 2026-09-06) et
-    par le comportement réel du portail ETIC — voir `INTEGRATIONS.md` §1.4.
+    paramètres sont donc **couverts par la signature v3** (ils font partie de l'URI signée).
+    Confirmé sur la documentation éditeur « Fetching data for UI extensions » (consultée le
+    2026-09-06) et par le comportement réel du portail ETIC — voir `INTEGRATIONS.md` §1.4.
+
+    **Unicité** : l'extension choisit l'URL qu'elle appelle, query string comprise ; elle peut
+    donc y poser son propre `userId=…`, que HubSpot signe avec le reste. Laquelle des deux
+    valeurs retenir dépendrait alors de l'ordre où HubSpot ajoute les siennes. Un paramètre
+    d'identité présent plus d'une fois ⇒ `401` (`raison="identite_hubspot_ambigue"`), avant la
+    garde de portail et avant toute lecture en base : rien n'est écrit.
 
     Ni les en-têtes ni le corps JSON ne sont lus : les en-têtes ne sont pas couverts par la
     signature (hormis l'horodatage), et le corps est rédigé par la carte — une valeur que
@@ -386,11 +391,11 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
     Aucun repli permissif : identité absente ou illisible ⇒ `401`. Jamais d'anonyme, jamais
     de valeur par défaut.
     """
-    valeurs = request.query_params
+    valeurs = _parametres_identite(request)
 
-    _verifier_portail(request, _texte(valeurs.get(PARAM_PORTAL_ID)))
+    _verifier_portail(request, valeurs[PARAM_PORTAL_ID])
 
-    identifiant = _texte(valeurs.get(PARAM_USER_ID))
+    identifiant = valeurs[PARAM_USER_ID]
     if not identifiant:
         logger.warning(
             "requête de carte signée sans identité HubSpot exploitable",
@@ -403,8 +408,34 @@ def extraire_identite_hubspot(request: Request) -> IdentiteHubSpot:
 
     return IdentiteHubSpot(
         hubspot_user_id=identifiant,
-        email=_texte(valeurs.get(PARAM_EMAIL)) or None,
+        email=valeurs[PARAM_EMAIL] or None,
     )
+
+
+def _parametres_identite(request: Request) -> dict[str, str]:
+    """Valeur de chaque paramètre d'identité (`""` s'il est absent) ; `401` dès que l'un d'eux
+    figure plus d'une fois dans la query string."""
+    lus = {
+        nom: request.query_params.getlist(nom)
+        for nom in (PARAM_PORTAL_ID, PARAM_USER_ID, PARAM_EMAIL)
+    }
+    en_double = sorted(nom for nom, occurrences in lus.items() if len(occurrences) > 1)
+    if en_double:
+        # Les noms seulement : les valeurs sont un identifiant et un e-mail (NFR-05).
+        logger.warning(
+            "requête de carte signée portant un paramètre d'identité en double",
+            extra={
+                "service": "hubspot",
+                "chemin": request.url.path,
+                "raison": "identite_hubspot_ambigue",
+                "parametres": en_double,
+            },
+        )
+        raise unauthenticated(
+            "Identité HubSpot ambiguë dans la requête signée.",
+            raison="identite_hubspot_ambigue",
+        )
+    return {nom: _texte(next(iter(occurrences), None)) for nom, occurrences in lus.items()}
 
 
 def _verifier_portail(request: Request, portail: str) -> None:

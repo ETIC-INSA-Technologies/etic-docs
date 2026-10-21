@@ -13,18 +13,35 @@ Ce qui est simulé est l'API Google, pas notre client : les tests qui s'appuient
 `replaceAllText` d'un `batchUpdate` **dans l'ordre des requêtes**, comme les deux API, et rend
 leurs `occurrencesChanged`. C'est ce qui permet d'exercer le remplissage d'un template (GEN-03)
 sans réseau, y compris ses pièges d'ordre.
+
+Pour la génération composée (§5.7), un fichier peut porter une **structure** (`structures`, voir
+`tests/faux_docs_slides_structure.py`) : les requêtes structurelles d'un lot — dupliquer,
+insérer une ligne, supprimer, changer une taille — la modifient, et `get` la ressert filtrée par
+son masque `fields`.
 """
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import re
+import zlib
 from typing import Any
+
+from tests.faux_docs_slides_structure import (
+    RequeteRefuseeError,
+    analyser_masque,
+    appliquer_requetes,
+    filtrer,
+    structure_par_defaut,
+    texte_de_structure,
+)
 
 _MOTIF_PARENT = re.compile(r"'([^']*)' in parents")
 _MOTIF_NOM = re.compile(r"name = '([^']*)'")
 _MOTIF_MIME = re.compile(r"mimeType = '([^']*)'")
+_MOTIF_PROPRIETE = re.compile(r"appProperties has \{ key='([^']*)' and value='([^']*)' \}")
 
 MIME_DOSSIER = "application/vnd.google-apps.folder"
 MIME_DOCUMENT = "application/vnd.google-apps.document"
@@ -65,6 +82,11 @@ class FauxServiceDrive:
         #: recopier, et `files().export` doit en tirer le PDF — exactement comme en vrai, où
         #: remplir un template puis l'exporter voit le même document par deux API.
         self.textes: dict[str, str] = {}
+        #: Structure d'un document natif, de la forme de `documents.get` / `presentations.get`,
+        #: par identifiant — absente tant qu'aucun test ni aucune requête structurelle ne l'a
+        #: créée. Quand elle existe, elle **fait foi** : `textes` en est recalculé après chaque
+        #: lot, pour que l'export PDF voie le document composé.
+        self.structures: dict[str, dict[str, Any]] = {}
         self.appels: list[tuple[str, dict[str, Any]]] = []
         #: Exception levée par le prochain appel — simule une panne Drive (NFR-06).
         self.erreur: BaseException | None = None
@@ -74,6 +96,9 @@ class FauxServiceDrive:
         self.erreurs_transitoires: list[BaseException] = []
         #: `num_retries` reçu par chaque exécution, dans l'ordre.
         self.num_retries_recus: list[int] = []
+        #: Exception levée par la prochaine `files.copy` **après** qu'elle a créé la copie : un
+        #: délai dépassé ou un `5xx` alors que Google a bien copié (`DriveClient.copier`).
+        self.erreur_copie: BaseException | None = None
         self._sequence = itertools.count(1)
 
     # -- API `googleapiclient` ------------------------------------------------------------
@@ -93,6 +118,21 @@ class FauxServiceDrive:
     def _fichier(self, identifiant: str) -> dict[str, Any] | None:
         """Le fichier de cet identifiant, **modifiable en place**, ou `None` s'il est inconnu."""
         return next((f for f in self.fichiers if f["id"] == identifiant), None)
+
+    def version(self, identifiant: str) -> str:
+        """`version` d'un fichier, telle que `files().get` la rend : tirée de son contenu.
+
+        Le vrai Drive l'incrémente à chaque modification. Tirée ici du texte et de la structure
+        au moment de la lecture, elle change aussi quand un test réécrit `textes` ou
+        `structures` à la main — pas seulement après un `batchUpdate` —, et le cache de
+        l'analyse des templates ne sert jamais un contenu périmé.
+        """
+        contenu = json.dumps(
+            [self.textes.get(identifiant, ""), self.structures.get(identifiant)],
+            sort_keys=True,
+            default=str,
+        )
+        return str(zlib.crc32(contenu.encode()))
 
     def _dossier(self, identifiant: str) -> tuple[str, str] | None:
         """`(parent, nom)` du dossier vivant de cet identifiant, ou `None`."""
@@ -124,15 +164,22 @@ class FauxServiceDrive:
         corbeille: bool = False,
         contenu: bytes = b"",
         texte: str = "",
+        structure: dict[str, Any] | None = None,
     ) -> str:
         """Dépose un fichier « existant » (déposé par un membre, hors ETIC Docs).
 
         `texte` est le contenu rédactionnel d'un document natif Google — celui que les API Docs
         et Slides modifient, et dont l'export PDF est tiré. Un template s'y écrit avec ses
         balises : `deposer_template("CE", racine=…, texte="Étude {{numero_etude}}")`.
+
+        `structure` (fabriques de `tests/faux_docs_slides_structure.py`) dépose à la place un
+        document structuré — diapositives, tableaux, identifiants — dont le texte est déduit.
         """
         identifiant = self._identifiant("fichier")
         self.contenus[identifiant] = contenu
+        if structure is not None:
+            self.structures[identifiant] = copy.deepcopy(structure)
+            texte = texte_de_structure(structure, document=mime_type == MIME_DOCUMENT)
         self.textes[identifiant] = texte
         self.fichiers.append(
             {
@@ -197,7 +244,7 @@ class _Requete:
             raise self._service.erreur
         if self._erreur is not None:
             raise self._erreur
-        if isinstance(self._resultat, _Remplacement):
+        if isinstance(self._resultat, _LotDiffere):
             # Un `batchUpdate` ne modifie le document que lorsqu'il aboutit : une panne
             # programmée, même après plusieurs rejeux, doit le laisser intact (atomicité).
             return self._resultat.appliquer()
@@ -229,12 +276,18 @@ class _FauxFichiers:
             # retenir que le premier ferait disparaître les Google Slides sans rien signaler.
             mimes = _MOTIF_MIME.findall(requete)
             hors_corbeille = "trashed = false" in requete
+            propriete = _MOTIF_PROPRIETE.search(requete)
             fichiers = [
                 fichier
                 for fichier in self._service.fichiers
                 if (parent is None or parent.group(1) in fichier.get("parents", ()))
                 and (not mimes or fichier.get("mimeType") in mimes)
                 and not (hors_corbeille and fichier.get("trashed"))
+                and (
+                    propriete is None
+                    or (fichier.get("appProperties") or {}).get(propriete.group(1))
+                    == propriete.group(2)
+                )
             ]
         return _Requete(self._service, {"files": fichiers})
 
@@ -244,7 +297,8 @@ class _FauxFichiers:
         identifiant = kw.get("fileId")
         for fichier in self._service.fichiers:
             if fichier["id"] == identifiant:
-                return _Requete(self._service, {"trashed": False, **fichier})
+                version = self._service.version(str(identifiant))
+                return _Requete(self._service, {"trashed": False, **fichier, "version": version})
         identifiant = str(identifiant)
         cle = self._service._dossier(identifiant)
         jete = cle is None and identifiant in self._service.dossiers_corbeille
@@ -305,10 +359,17 @@ class _FauxFichiers:
             "parents": list(corps.get("parents") or source.get("parents") or ()),
             "trashed": False,
         }
+        if corps.get("appProperties"):
+            copie["appProperties"] = dict(corps["appProperties"])
         self._service.fichiers.append(copie)
         self._service.contenus[identifiant] = self._service.contenus.get(source["id"], b"")
         self._service.textes[identifiant] = self._service.textes.get(source["id"], "")
-        return _Requete(self._service, copie)
+        if source["id"] in self._service.structures:
+            self._service.structures[identifiant] = copy.deepcopy(
+                self._service.structures[source["id"]]
+            )
+        erreur, self._service.erreur_copie = self._service.erreur_copie, None
+        return _Requete(self._service, copie, erreur=erreur)
 
     def export_media(self, **kw: Any) -> _Requete:
         """Export d'un document natif Google (GEN-05) : le PDF reflète le texte **du moment**.
@@ -426,6 +487,11 @@ class _FauxDocuments:
         `textRun`** : c'est ce qui vérifie que le client recolle les fragments d'un paragraphe
         avant de relever ses balises — sans quoi une balise dont une lettre a changé de mise en
         forme serait introuvable, et le document généré aurait un trou.
+
+        Un fichier qui porte une **structure** la rend telle quelle ; avec un masque `fields`, un
+        fichier qui n'en porte pas en reçoit une par défaut, déduite de son texte. Le masque est
+        appliqué **entièrement** (`filtrer`) : un champ que le client lit sans l'avoir demandé
+        manque ici comme il manquerait chez Google.
         """
         drive = self._service.drive
         drive.appels.append((f"get.{self._cle}", kw))
@@ -433,6 +499,13 @@ class _FauxDocuments:
         if drive._fichier(identifiant) is None:
             return _Requete(drive, None, erreur=erreur_http(404))
         texte = drive.textes.get(identifiant, "")
+        masque = kw.get("fields")
+        structure = drive.structures.get(identifiant)
+        if structure is None and masque:
+            structure = structure_par_defaut(texte, document_=self._cle == "documentId")
+        if structure is not None:
+            rendu = copy.deepcopy(structure)
+            return _Requete(drive, filtrer(rendu, analyser_masque(masque)) if masque else rendu)
         emplacement = self._service.emplacements.get(identifiant)
         if self._cle == "documentId":
             structure = _structure_document(identifiant, texte, emplacement or "corps")
@@ -454,12 +527,19 @@ class _FauxDocuments:
         # Le résultat n'est appliqué qu'à l'exécution : une panne programmée doit laisser le
         # document **intact**, sans quoi l'atomicité promise par Google ne serait pas simulée.
         return _Requete(
-            drive, _Remplacement(drive, identifiant, requetes, self._service.insaisissables)
+            drive,
+            _LotDiffere(
+                drive,
+                identifiant,
+                requetes,
+                self._service.insaisissables,
+                document=self._cle == "documentId",
+            ),
         )
 
 
-class _Remplacement:
-    """Remplacement différé — calculé au moment où `execute()` réussit, pas avant."""
+class _LotDiffere:
+    """Lot différé — appliqué au moment où `execute()` réussit, pas avant."""
 
     def __init__(
         self,
@@ -467,13 +547,48 @@ class _Remplacement:
         identifiant: str,
         requetes: list[Any],
         insaisissables: set[str],
+        *,
+        document: bool,
     ) -> None:
         self._drive = drive
         self._identifiant = identifiant
         self._requetes = requetes
         self._insaisissables = insaisissables
+        self._document = document
 
     def appliquer(self) -> dict[str, Any]:
+        """Un lot de `replaceAllText` sur un fichier sans structure garde le chemin historique
+        (texte plat) ; tout le reste passe par la structure, créée au besoin depuis le texte.
+
+        Atomicité : la structure est modifiée **sur une copie**, enregistrée seulement si toutes
+        les requêtes passent. Une requête que Google refuserait rend un `400` et ne laisse rien.
+        """
+        structure = self._drive.structures.get(self._identifiant)
+        structurel = any(set(requete) != {"replaceAllText"} for requete in self._requetes)
+        if structure is None and not structurel:
+            return self._remplacer_texte()
+        travail = copy.deepcopy(
+            structure
+            if structure is not None
+            else structure_par_defaut(
+                self._drive.textes.get(self._identifiant, ""), document_=self._document
+            )
+        )
+        try:
+            reponses = appliquer_requetes(
+                travail,
+                [dict(requete) for requete in self._requetes],
+                document=self._document,
+                insaisissables=self._insaisissables,
+                nouvel_identifiant=lambda: self._drive._identifiant("objet").replace("-", "_"),
+            )
+        except RequeteRefuseeError as exc:
+            raise erreur_http(400) from exc
+        self._drive.structures[self._identifiant] = travail
+        self._drive.textes[self._identifiant] = texte_de_structure(travail, document=self._document)
+        return {"replies": reponses}
+
+    def _remplacer_texte(self) -> dict[str, Any]:
         """Applique les `replaceAllText` **paragraphe par paragraphe**, comme les vraies API.
 
         Une recherche ne franchit pas une fin de paragraphe : le texte est cherché ligne par

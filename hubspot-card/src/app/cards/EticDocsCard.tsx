@@ -24,7 +24,13 @@
  *   n'existe aucun chemin menant à un écran vide ou à une erreur brute.
  */
 
-import { Flex, LoadingSpinner, hubspot } from '@hubspot/ui-extensions';
+import {
+  Alert,
+  Flex,
+  LoadingSpinner,
+  Text,
+  hubspot,
+} from '@hubspot/ui-extensions';
 import { useCallback } from 'react';
 
 import { AvisDocumentsTronques } from './components/AvisDocumentsTronques.tsx';
@@ -39,6 +45,7 @@ import { useCarte } from './hooks/useCarte.ts';
 import { usePhasage } from './hooks/usePhasage.ts';
 import { SectionDocumentsEtude } from './sections/SectionDocumentsEtude.tsx';
 import { SectionIntervenants } from './sections/SectionIntervenants.tsx';
+import { SectionLivrables } from './sections/SectionLivrables.tsx';
 import { SectionTresorerie } from './sections/SectionTresorerie.tsx';
 
 /**
@@ -82,6 +89,8 @@ export function CarteEticDocs({ context, actions }: ProprietesExtension) {
     erreurExportPdf,
     peutEcrire,
     ecritureOuverte,
+    generationOuverte,
+    phasageOuvert,
     liageRequis,
     urlLiage,
     recharger,
@@ -209,6 +218,15 @@ export function CarteEticDocs({ context, actions }: ProprietesExtension) {
 
       {alerteRafraichissement}
 
+      {/* GEN-12 — la génération a abouti, mais une diapositive est à reprendre à la main. */}
+      {contexte.avertissements.length > 0 ? (
+        <Alert title="Document généré, à reprendre" variant="warning">
+          {contexte.avertissements.map((avertissement) => (
+            <Text key={avertissement.message}>{avertissement.message}</Text>
+          ))}
+        </Alert>
+      ) : null}
+
       {/* HUB-10 — même règle pour un export PDF refusé : les listes restent à l'écran. */}
       {erreurExportPdf ? <AlerteErreur erreur={erreurExportPdf} /> : null}
 
@@ -220,9 +238,13 @@ export function CarteEticDocs({ context, actions }: ProprietesExtension) {
         />
       ) : null}
 
+      {/* Les fenêtres de génération et le phasage suivent leur propre drapeau : un phasage
+          incohérent ferme les autres écritures, pas eux — ils le réparent (MET-10, GEN-17). */}
       <SectionDocumentsEtude
         documents={documentsEtude}
         peutEcrire={ecritureOuverte}
+        generationOuverte={generationOuverte}
+        phasageOuvert={phasageOuvert}
         phasage={phasage}
         portalId={context.portal.id}
         hubspotDealId={hubspotDealId}
@@ -243,6 +265,20 @@ export function CarteEticDocs({ context, actions }: ProprietesExtension) {
         intervenants={intervenants}
         portalId={context.portal.id}
         peutEcrire={ecritureOuverte}
+        generationOuverte={generationOuverte}
+        hubspotDealId={hubspotDealId}
+        typesGenerables={typesGenerables}
+        onContexte={appliquerContexte}
+        onRafraichirContexte={rafraichirContexte}
+        nomsIntervenants={nomsIntervenants}
+        onExporterPdf={lancerExportPdf}
+        exportPdfEnCours={exportPdfEnCours}
+      />
+
+      <SectionLivrables
+        livrables={contexte.livrables}
+        peutEcrire={ecritureOuverte}
+        generationOuverte={generationOuverte}
         hubspotDealId={hubspotDealId}
         typesGenerables={typesGenerables}
         onContexte={appliquerContexte}

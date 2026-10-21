@@ -158,6 +158,14 @@ def invalid_request(message: str = "Requête invalide.", **details: Any) -> AppE
 #: d'erreur.
 TYPE_CONFIRMATION_REQUISE: Final[str] = "confirmation_requise"
 
+#: `details.raison` du `409` d'une correction de phases que la transaction HubSpot contredit,
+#: refusée sans rien écrire : celle de l'aperçu d'une analyse (PHA-06, écarts nommés dans
+#: `details.ecarts`), et celle de la fenêtre de génération dont la répartition omet un
+#: intervenant de la transaction relue (GEN-17, décision du 2026-10-21 ; écart
+#: `repartition_a_saisir`). Sur ce refus de la fenêtre, l'admin et la carte relancent l'aperçu
+#: de la génération, qui ajoute l'intervenant à l'éditeur, saisie gardée.
+RAISON_CORRECTION_INCOHERENTE: Final[str] = "correction_incoherente"
+
 
 def champ_refuse(
     champ: str,
@@ -381,8 +389,9 @@ class FiletExceptionsMiddleware:
 def register_exception_handlers(app: FastAPI) -> None:
     """Installe les quatre handlers de `ARCHITECTURE.md` §3.3 sur l'application.
 
-    Un cinquieme handler, celui d'`IntegrationError`, est pose par `main.py` : `core` ne depend
-    pas de `integrations`, et l'inverse ferait un cycle d'import.
+    `main.py` en pose deux autres, pour `IntegrationError` et `DebitDepasseError` : `core` ne
+    depend pas de `integrations`, et `core/limitation_debit.py` importe ce module — l'importer
+    ici ferait un cycle d'import.
     """
 
     @app.exception_handler(AppError)

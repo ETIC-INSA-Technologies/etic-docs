@@ -72,6 +72,7 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         (libelles.STATUTS_DOCUMENT, constants.STATUTS_DOCUMENT),
         (libelles.ORIGINES_DOCUMENT, constants.ORIGINES_DOCUMENT),
         (libelles.TYPES_CONTRAT, constants.TYPES_CONTRAT),
+        (libelles.DESIGNATIONS_CONTRAT, constants.TYPES_CONTRAT),
         (libelles.FAMILLES_DOCUMENT, constants.FAMILLES_DOCUMENT),
         (libelles.ROLES_METIER, constants.ROLES_METIER),
         (libelles.NATURES_INCOHERENCE, constants.NATURES_INCOHERENCE),
@@ -84,6 +85,8 @@ def test_chaque_table_du_front_recopie_mot_pour_mot_celle_du_backend() -> None:
         # `integrations/docs_slides.py`, comme celui des services externes dans `base.py`.
         (libelles.TYPES_TEMPLATE, tuple(sorted(MIMES_TEMPLATE_SUPPORTES))),
         (libelles.ORIGINES_DONNEE, constants.ORIGINES_DONNEE),
+        # Chaque provenance d'une donnée manquante dit où la corriger (GEN-04).
+        (libelles.ACTIONS_ORIGINE_DONNEE, constants.ORIGINES_DONNEE),
         (libelles.PROVENANCES_BALISE, constants.PROVENANCES_BALISE),
         (libelles.ACTEURS_AUDIT, constants.ACTEUR_TYPES),
         (libelles.ACTIONS_AUDIT, audit.ACTIONS_CONNUES),
@@ -118,7 +121,10 @@ def test_aucun_libelle_ne_renvoie_au_cahier() -> None:
     # d'étude : la provenance d'une synchronisation n'existe plus. Dix-neuf depuis le référentiel
     # des balises (§15.15) : la provenance d'une balise. Vingt depuis que les consignes citent
     # les propriétés de la transaction (`PROPRIETES_HUBSPOT`, venue de la correspondance).
-    assert len(tables) == 20
+    # Vingt et un depuis que la phrase d'action d'une donnée manquante a quitté la résolution
+    # des balises (`ACTIONS_ORIGINE_DONNEE`). Vingt-deux depuis que le contrat en vigueur se
+    # désigne sous toute convention (`DESIGNATIONS_CONTRAT`, §15.29).
+    assert len(tables) == 22
     fautifs = [
         texte for table in tables for texte in table.values() if MOTIF_INTERDIT.search(texte)
     ]

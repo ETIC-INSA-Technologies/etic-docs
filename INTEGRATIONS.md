@@ -24,7 +24,8 @@ date de consultation, parce qu'ils peuvent changer sans nous prévenir.
 - **Un seul endroit parle HTTP vers l'extérieur** : `backend/app/integrations/`. Un service
   externe ne s'appelle jamais depuis un routeur ni depuis un service métier
   (`ARCHITECTURE.md` §2.1, §6).
-- **Aucun appel sans timeout** (NFR-07) : `EXTERNAL_TIMEOUT_SECONDS`, défaut `10`.
+- **Aucun appel sans timeout** (NFR-07) : `EXTERNAL_TIMEOUT_SECONDS`, défaut `10`. Google a en
+  plus un délai par appel lourd (copie, lot, export : §3.3).
 - **Retries bornés** (NFR-07) : `EXTERNAL_MAX_RETRIES`, défaut `2` tentatives supplémentaires,
   backoff exponentiel avec jitter, respect de `Retry-After`. On retente sur **timeout, erreur
   réseau, 429 et 5xx** ; **jamais** sur un 4xx métier — retenter un 403 ne le transforme pas en 200,
@@ -68,9 +69,9 @@ ne modifie jamais une transaction, un contact ni une entreprise, et ne génère 
 | `crm.objects.deals.read` | Lire la transaction qui porte l'étude : `dealname` et `type_de_contrat` (qui dérivent ensemble l'**identifiant d'étude**, MET-13/14, cahier §5.1.1), montant, dates. Couvre aussi la **recherche** de transactions (`POST /crm/v3/objects/deals/search`, lecture malgré le verbe), qui retrouve la convention cadre d'un bon de commande, et la **lecture groupée** (`POST /crm/v3/objects/deals/batch/read`, lecture elle aussi) qui vérifie que la transaction de chaque étude existe encore (§5.1.1), puis lit à la génération les propriétés de la transaction que désignent les balises (§1.5). C'est enfin l'objet sur la fiche duquel la carte s'affiche. |
 | `crm.objects.contacts.read` | Lire les contacts **associés** à la transaction et leurs **libellés d'association**, d'où sont dérivés les rôles métier `client` / `intervenant` / `signataire` / `payeur` (MET-03) — bloc « Personnes » du JSON d'étude. Sert aussi à lire les propriétés de contact de l'intervenant à la génération (GEN-07, §1.5) et à désigner les intervenants d'un phasage parmi les contacts « Intervenant.e » (PHA-04). Couvre enfin la lecture groupée (`POST /crm/v3/objects/contacts/batch/read`) des propriétés de contact que désignent les balises — client, signataire, payeur, intervenant (§1.5). |
 | `crm.objects.companies.read` | Lire l'entreprise cliente associée à la transaction (raison sociale, coordonnées de facturation) pour le JSON d'étude et l'affichage de la carte. Depuis §15.15 du cahier, lire aussi les **définitions** des propriétés d'entreprise (`GET /crm/v3/properties/companies`) — liste proposée à l'admin pour une balise, vérification à l'enregistrement, libellé d'une option — et, à la génération, les propriétés d'entreprise que désignent les balises (`POST /crm/v3/objects/companies/batch/read`). |
-| `crm.objects.owners.read` | **Demandé d'avance pour les contacts ETIC** (GEN-19, cahier §5.7, à livrer ; décision du 2026-10-19). Les propriétés de transaction `charge_de_qualite` (chef de projet) et `responsable_ua` (responsable suivi d'étude) contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur. Or l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/v3/owners/{ownerId}`, qui sert le `userId`. Ce champ est à confirmer au premier appel réel. Tant que GEN-19 n'est pas livrée, aucun code n'exerce ce scope : c'est une exception assumée à INT-02, pour que l'app soit déjà approuvée le jour de la livraison. |
+| `crm.objects.owners.read` | **Contacts ETIC** (GEN-19, cahier §5.7, livré le 2026-10-19). Les propriétés de transaction `charge_de_qualite` (chef de projet) et `responsable_ua` (responsable suivi d'étude) contiennent un **identifiant de propriétaire** HubSpot, pas un identifiant d'utilisateur. Or l'annuaire ETIC Members retrouve un membre par son identifiant d'utilisateur (`hubspot_id`). La conversion passe par `GET /crm/v3/owners/{ownerId}` (`HubSpotClient.proprietaire`), qui sert le `userId` (§1.5). Refusé (`403`) : la génération qui emploie une balise de contact ETIC est refusée avec une donnée manquante qui renvoie à un administrateur. |
 
-Soit **quatre** scopes, dont un demandé d'avance. Deux précisions qui évitent d'en demander un de plus par erreur :
+Soit **quatre** scopes. Deux précisions qui évitent d'en demander un de plus par erreur :
 
 - Il n'existe **pas** de scope `crm.associations.read` : les libellés d'association sont servis en
   ligne par l'API v4 et couverts par les scopes de lecture des objets concernés.
@@ -87,7 +88,7 @@ Soit **quatre** scopes, dont un demandé d'avance. Deux précisions qui évitent
 | `crm.schemas.deals.read`, `crm.schemas.contacts.read`, `crm.schemas.companies.read` | Ces scopes résolvent les **définitions de propriétés** (libellés, options des listes), utiles pour ne pas stocker des valeurs internes non interprétables. **Correspondance HubSpot** (§1.5) : l'enregistrement d'un nom propre au portail lit les définitions des propriétés de l'objet (`GET /crm/v3/properties/{deals\|contacts}`, options comprises — même famille d'endpoints, mêmes scopes que la lecture d'une seule propriété) et les libellés d'association (`GET /crm/v4/associations/deals/contacts/labels`) ; la documentation HubSpot de ces deux endpoints (consultée le 2026-10-05) les ouvre à **l'un** d'une liste de scopes qui comprend `crm.objects.deals.read` et `crm.objects.contacts.read`, déjà accordés — aucun scope de schéma n'est donc demandé pour cela (à constater en recette, §7 n° 13). La resynchronisation (MET-09) est livrée et **ne les utilise pas**. Elle écrit le bloc Personnes, déduit des **libellés d'association** que l'API v4 sert en ligne, et — HubSpot en faisant foi (cahier §5.4) — l'identité de l'étude et les blocs `transaction` et `dates`, lus dans des propriétés numériques et de date (§1.5) dont la **valeur brute** suffit : aucune option de liste à traduire en libellé. Seul `type_de_contrat` est une liste, et ses valeurs internes (`CE`, `CC`, `BC`) sont précisément ce que le code compare. **Balises** (décision §15.15 du cahier, 2026-10-06) : une propriété à libellé s'affiche désormais — une balise sur une liste de choix imprime le libellé de l'option. Les définitions sont lues par le même endpoint que la correspondance, étendu aux entreprises (`GET /crm/v3/properties/{deals\|companies\|contacts}`), sous la même hypothèse : les scopes `crm.objects.*.read` l'ouvrent (§7 n° 13 et 14). Si le portail refuse (`403`), la génération imprime la **valeur interne** de l'option plutôt que de bloquer, et l'admin ne peut pas lister les propriétés (`502`) — le serveur accepte alors une balise sur la seule forme du nom. Non demandés : INT-02 exige qu'aucun scope ne soit demandé sans être utilisé. |
 
 *Critère d'acceptation d'INT-02 : revue de la liste ci-dessus face au code — aucun scope non
-utilisé, sauf `crm.objects.owners.read` jusqu'à la livraison de GEN-19.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
+utilisé.* Cette table est donc à relire **à chaque ajout d'appel HubSpot**.
 
 ### 1.3 Vérification de la signature v3 (AUTH-03, NFR-01)
 
@@ -140,10 +141,21 @@ v3** (§1.3) — à la condition que la vérification porte sur l'URI complète,
 comprise (piège n° 1 ci-dessus).
 
 **La règle qui a présidé au choix, et qui reste absolue** : l'identité n'est lue **que** d'une
-source à la fois couverte par la signature et **non choisie par l'extension**. Les paramètres
-ci-dessus sont posés par HubSpot ; le corps de la requête, lui, est rédigé par la carte — signé ou
-non, ce n'est pas une identité, c'est une suggestion. Le backend ne lit donc **ni les en-têtes ni
-le corps** : `extraire_identite_hubspot` lit la query string, et rien d'autre.
+source à la fois couverte par la signature et **posée par HubSpot**. Le corps de la requête, lui,
+est rédigé par la carte — signé ou non, ce n'est pas une identité, c'est une suggestion. Le
+backend ne lit donc **ni les en-têtes ni le corps** : `extraire_identite_hubspot` lit la query
+string, et rien d'autre.
+
+**Unicité des paramètres d'identité** : l'extension choisit l'URL qu'elle passe à
+`hubspot.fetch()`, query string comprise. Elle peut donc y poser elle-même un `userId=…` (ou
+`portalId`, `userEmail`), que HubSpot signe avec ses propres paramètres. La valeur retenue
+dépendrait alors de l'ordre où HubSpot ajoute les siens. Le backend exige donc que `userId`,
+`portalId` et `userEmail` figurent **chacun une seule fois** : un doublon, même de valeur
+identique, donne `401 unauthenticated` (`raison="identite_hubspot_ambigue"`, journalisé en
+`warning` avec les noms des paramètres, sans leurs valeurs). Ce refus a lieu avant la garde de
+portail et avant toute lecture en base : ni jeton de liage, ni empreinte d'anti-rejeu. La carte
+n'envoie jamais ces paramètres, le cas nominal n'est pas touché. `appId` n'est pas lu, il n'est
+pas contrôlé.
 
 **Où cela vit** : un **point d'extraction unique**,
 `backend/app/auth/hubspot_signature.py::extraire_identite_hubspot` (`ARCHITECTURE.md` §5.2), dont
@@ -178,7 +190,7 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   section sont ceux du portail d'ETIC et valent **par défaut**. La page « Correspondance HubSpot »
   de l'admin règle, pour un autre portail, le nom interne des propriétés **personnalisées** de
   transaction (`type_de_contrat`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`,
-  `nombre_de_jeh`, `date_signature`, `date_de_fin`) et de contact (`civilite`, `adresse`,
+  `nombre_de_jeh`, `date_signature`, `date_de_fin`, `charge_de_qualite`, `responsable_ua`) et de contact (`civilite_contact`, `adresse`,
   `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social`), les **valeurs** de la
   propriété type de contrat qui désignent `CE`, `CC` et `BC`, et le **libellé d'association** de
   chaque rôle (clés `hubspot.*` de `parametres`, `DATABASE.md` §4.8). Les propriétés standard
@@ -216,8 +228,13 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
     (`POST /crm/v3/objects/{deals|companies|contacts}/batch/read`, lots de 100), plus les
     définitions des objets concernés pour imprimer le **libellé** d'une option de liste de choix
     (valeurs multiples `a;b` → `A, B`) ; définitions refusées (`403`) → valeur interne imprimée,
-    génération non bloquée. Le tout est lancé en parallèle, après la resynchronisation (MET-10).
-  - **Formats** : texte, montant (une propriété numérique arrive en chaîne, lue comme un nombre),
+    génération non bloquée. Les définitions lues avec succès sont gardées **5 minutes** par le
+    processus (`TTL_CACHE_DEFINITIONS_SECONDES`, `integrations/hubspot.py`) : une option créée
+    dans HubSpot s'imprime sous son libellé au plus tard 5 minutes après ; la liste servie à
+    l'admin et les vérifications d'enregistrement lisent toujours le portail. Les propriétés qui
+    désignent l'**intervenant** sont lues avec son identité (GEN-07), dans la même lecture
+    groupée de son contact ; le reste est lancé en parallèle, après le contexte d'étude.
+  - **Formats** : texte, montant, montant en lettres (même lecture que montant) (une propriété numérique arrive en chaîne, lue comme un nombre),
     date (`AAAA-MM-JJ`, ISO 8601 ou millisecondes depuis l'époque, ramenés à la date UTC). Jamais
     `liste`.
   - **Minimisation** (NFR-05, MET-18) : ces valeurs ne sont **ni persistées ni journalisées**, ni
@@ -225,6 +242,66 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
     (`ProprietesPortail`), le temps de la génération, puis seulement dans le document produit
     (`DATABASE.md` §10). Une propriété absente ou vide est une **donnée manquante** (GEN-04).
 
+- **Contacts ETIC** (GEN-19, livré le 2026-10-19). Balises `contacts.chef_projet.<champ>` et
+  `contacts.responsable_suivi.<champ>`, champs `prenom`, `nom`, `nom_complet`, `poste`, `email`,
+  `telephone`, `civilite`, `civilite_longue` (provenance « Contacts ETIC » ; **pas de photo**,
+  §7 n° 16).
+  - **Désignation** : `charge_de_qualite` (chef de projet) et `responsable_ua` (responsable suivi
+    d'étude), propriétés de transaction lues avec elle (`PROPRIETES_TRANSACTION`, aucun appel de
+    plus), réglables dans la Correspondance HubSpot. Elles contiennent un identifiant de
+    **propriétaire**. Elles ne sont écrites ni dans le JSON d'étude ni dans l'audit ; le contexte
+    d'étude servi à l'admin (`GET /api/v1/etudes/{id}/contexte`) les montre comme les autres
+    propriétés lues, identifiants seulement.
+  - **Propriétaire → utilisateur** : `GET /crm/v3/owners/{ownerId}?idProperty=id&archived=false`
+    (`HubSpotClient.proprietaire`). **Tranché** : un appel par propriétaire plutôt que la liste
+    paginée `GET /crm/v3/owners`, qui servirait nom et e-mail de tous les utilisateurs du portail
+    pour en garder deux (NFR-05). Seul `userId` est lu de la réponse, et gardé **5 minutes** par
+    le processus (`TTL_CACHE_PROPRIETAIRES_SECONDES`). `404` → propriétaire inconnu (supprimé,
+    archivé) ; réponse sans `userId` → utilisateur désactivé ; identifiant non numérique →
+    inconnu, sans appel ; `403` → accès refusé ; autre erreur → `502`.
+  - **Utilisateur → membre** : `AnnuaireClient.chercher_par_hubspot_id(userId,
+    champs=CHAMPS_CONTACT_ETIC)` — nom, civilité (`gender`), poste, **e-mail et téléphone**,
+    d'où le scope `eticmembers.directory.contact` (§2.4).
+  - **Seulement si une balise du type les emploie** (`resolution_balises.contacts_etic_requis`) :
+    seul le contact employé est lu, et une même personne tenant les deux rôles ne l'est qu'une
+    fois.
+  - **Refus nommé** (GEN-04) pour chaque manque, avec l'endroit où corriger : propriété vide ou
+    utilisateur supprimé ou désactivé (la transaction, dans HubSpot), utilisateur rattaché à
+    aucun membre (le membre lie son compte par la carte, ce qui inscrit son `hubspot_id`), champ
+    vide sur la fiche du membre, téléphone et civilité compris (ETIC Members), accès refusé par HubSpot ou
+    l'annuaire (un administrateur), annuaire injoignable (réessayer).
+  - **Minimisation** (NFR-05, MET-18) : ces données vivent hors du contexte d'étude
+    (`resolution_balises.ContactsEtic`), le temps de la génération ; ni persistées ni
+    journalisées.
+
+- **Appels d'une génération** (et de son aperçu, `services/generation/preparation.py`), une
+  instance de `HubSpotClient` pour toute la préparation, qui garde la transaction et les
+  associations qu'elle a lues :
+  1. resynchronisation (MET-10) : `GET /crm/v3/objects/deals/{id}?associations=companies` — la
+     transaction **et** les identifiants de ses entreprises associées — et, en parallèle,
+     `GET /crm/v4/objects/deals/{id}/associations/contacts` (libellés) ;
+  2. en parallèle : contexte d'étude — `POST /crm/v3/objects/contacts/batch/read` des contacts
+     associés (`PROPRIETES_CONTACT`), `GET /crm/v3/objects/companies/{id}` (l'entreprise, sans
+     relire son association), l'annuaire (§2.4) — et, pour un document intervenant,
+     `POST /crm/v3/objects/contacts/batch/read` de son seul contact
+     (`PROPRIETES_CONTACT_GENERATION`, plus les propriétés du portail qui le désignent) ;
+  3. seulement si une balise désigne une propriété du portail (§15.15) : une lecture groupée par
+     objet encore à lire, plus les définitions absentes du cache ;
+  4. en parallèle du 3, seulement si une balise désigne un **contact ETIC** (GEN-19, puce
+     suivante) : par propriétaire distinct, `GET /crm/v3/owners/{id}` puis
+     `GET /directory/members?hubspot_id=…` (§2.4).
+
+  Soit **4 appels HubSpot** pour un document d'étude (5 avec l'annuaire), **5** pour un document
+  intervenant ; un template qui emploie les deux contacts ETIC en ajoute au plus **2 HubSpot**
+  (aucun quand les propriétaires sont en cache) et **2 annuaire**, un de chaque s'ils désignent
+  la même personne. Avant le 2026-10-19 : un de plus chacun — l'entreprise passait par
+  `GET /crm/v4/objects/deals/{id}/associations/companies` puis `GET …/companies/{id}`, **en
+  série** —, et une lecture groupée de plus quand une balise désignait l'intervenant. Les
+  lectures de contacts du contexte et de l'intervenant restent **deux** : une lecture groupée
+  demande un seul jeu de propriétés pour tous ses contacts, et les fusionner ferait lire
+  l'adresse ou le numéro de sécurité sociale de chaque contact de la transaction (NFR-05). Sur
+  les chemins qui lisent l'entreprise sans avoir lu la transaction avant (`GET
+  /api/v1/etudes/{id}/contexte`, où les deux partent ensemble), l'association v4 reste lue.
 - Les libellés d'association sont la source des rôles métier (MET-03). L'API v4 sert le libellé
   **affiché** (`associationTypes[].label` : « Client.e », « Intervenant.e », « Signataire »,
   « payeur »), jamais le nom interne (`signataire`, `signataire_decideur`…), que seuls les
@@ -300,10 +377,12 @@ contacts **avec leurs libellés d'association**, entreprise. **Lecture seule.**
   | `nombre_de_jeh` | nombre de JEH vendus | nulle part : comparé à `totaux.nb_jeh_total` par le contrôle de cohérence du phasage (cahier §5.6), et diviseur du prix du JEH déduit de la transaction (PHA-04). Le total du JSON reste **calculé** depuis les phases (MET-06) |
   | `date_signature` | date de signature (`AAAA-MM-JJ`) | `dates.signature` ; c'est d'elle que se calculent les dates des phases planifiées en semaines (MET-06, amendement du 2026-10-05) |
   | `date_de_fin` | date de fin d'étude (`AAAA-MM-JJ`) | `dates.fin_etude` |
+  | `charge_de_qualite`, `responsable_ua` | propriétaire HubSpot du chef de projet et du responsable suivi d'étude | nulle part : traduits à la génération en contacts ETIC (GEN-19, puce « Contacts ETIC » ci-dessus) |
   | `hs_object_id`, `dealstage`, `pipeline`, `closedate`, `createdate`, `hs_lastmodifieddate` | métadonnées | nulle part : servies telles quelles par le contexte d'étude (GEN-01), **jamais persistées**. `dealstage` l'était : l'empreinte d'audit de `json.resynchronisation` en gardait une copie, alors que l'étape du pipeline ne fait pas partie du JSON (cahier §5.4.1) et que le Lot 2 ne lui a trouvé aucun usage. Retirée de l'audit à la clôture (NFR-05 porte sur ce qui est **conservé**) ; la lecture reste, du même statut que les autres métadonnées |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants cités par les JSON d'étude | prénom et nom | nulle part : lus en direct à chaque appel de `GET /api/v1/etudes/intervenants` (`PROPRIETES_NOM_CONTACT`, `services/etudes.py`), qui nomme les options du filtre intervenant de la liste des études ; le JSON ne garde que l'identifiant de contact. HubSpot indisponible ou lent (5 s), la liste est servie sans les noms |
   | `firstname`, `lastname` — propriétés de **contact**, des intervenants affichés par la carte | prénom et nom | nulle part : lus en direct (lecture groupée) à chaque contexte servi à la carte — `/carte/contexte` et les écritures qui rendent le contexte — pour nommer les intervenants de « Gestion intervenants », de la fenêtre de rétribution et de l'aperçu du phasage (HUB-03, `services/noms_intervenants.py`). Ni stockés, ni journalisés ; HubSpot indisponible ou lent (2,5 s), la carte désigne chaque intervenant par son identifiant |
-  | `civilite`, `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant | identité de l'intervenant dans un document intervenant | **Livré** (GEN-07, `services/contexte_etude.py`) : lues au moment de la génération et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
+  | `civilite_contact` (« Civilité contact ») — propriété de **contact** à liste de choix, options `M.` (Monsieur) et `Mme.` (Madame), des contacts associés à la transaction | civilité du client, du signataire, du payeur et des intervenants (décision du 2026-10-20) | nulle part : lue avec les autres propriétés des contacts du contexte d'étude (`PROPRIETES_CONTACT`, même lecture groupée, aucun appel de plus), imprimée par les balises `<personne>.civilite` (« M. », « Mme ») et `<personne>.civilite_longue` (« Monsieur », « Madame »). Valeur vide ou autre option → donnée manquante (GEN-04) qui demande de la choisir sur la fiche du contact. `civilite`, texte libre du portail, n'est plus lue. Réglable dans la Correspondance HubSpot |
+  | `firstname`, `lastname`, `email`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social` — propriétés de **contact** de l'intervenant, avec `civilite_contact` | identité de l'intervenant dans un document intervenant | **Livré** (GEN-07, `services/contexte_etude.py`) : lues au moment de la génération et **jamais persistées** (MET-18, NFR-05) ; elles ne figurent que dans les documents générés, sur le Drive. Noms internes relevés sur le portail ; classement « sensible » **à constater en recette** (§1.2, §7 n° 9) |
   | **Toute propriété** de la transaction, de son entreprise ou d'un contact (client, signataire, payeur, intervenant) qu'une **balise** désigne (§15.15) | ce que l'admin a choisi d'imprimer | **nulle part** : lue à chaque génération d'un type dont une balise la désigne, sous son nom du portail, jamais persistée ni journalisée ; elle ne figure que dans le document produit, sur le Drive. La liste n'est pas fixée par le code : c'est l'admin qui l'étend, balise par balise |
 
   Une propriété vide **vide** le champ correspondant à la resynchronisation suivante ; une valeur
@@ -457,15 +536,17 @@ le budget de rejeu de 8 s — le rapprochement de compte bloque une requête de 
 
 | Méthode | Usage | Exigence |
 |---|---|---|
-| `AnnuaireClient.officiers()` | Président, secrétaire général, trésorier de l'année en cours, via `GET /directory/officers` (`DIRECTORY_API.md` §3.1), avec **cache court** (ces données changent une fois par mandat ; les lectures sont rate-limitées et journalisées côté ETIC Members) | AUTH-07 |
-| `AnnuaireClient.chercher_par_hubspot_id()` | Lookup inverse par `hubspot_id`, **seul critère** du rapprochement de `auth/liaison.py` : correspondance exacte et attestée, aucune donnée de contact lue, donc pas de scope `directory.contact` | AUTH-04 |
+| `AnnuaireClient.officiers()` | Président, secrétaire général, trésorier de l'année en cours, avec leur civilité (`gender`), via `GET /directory/officers` (`DIRECTORY_API.md` §3.1), avec **cache court** (ces données changent une fois par mandat ; les lectures sont rate-limitées et journalisées côté ETIC Members) | AUTH-07 |
+| `AnnuaireClient.officiers(champs=CHAMPS_CONTACT_ETIC)` | Coordonnées du président (`president.email`, `president.telephone`, GEN-19). `GET /directory/officers` appliquant ses `fields` à chaque siège renvoyé, il est lu avec `seats=president` (`DIRECTORY_API.md` v1.1.0, §3.1) : **un** appel, et ni l'annuaire ne sert, ni le cache (5 min) ne garde, les coordonnées du secrétaire général et du trésorier (NFR-05, minimisation). Ces deux sièges, absents de la réponse, sont rendus non demandés (`Officiers.sieges_lus`), pas vacants | GEN-19, NFR-05 | GEN-19, NFR-05 |
+| `AnnuaireClient.chercher_par_hubspot_id()` | Lookup inverse par `hubspot_id`, **seul critère** du rapprochement de `auth/liaison.py` : correspondance exacte et attestée, aucune donnée de contact lue (champs par défaut `CHAMPS_RAPPROCHEMENT`) | AUTH-04 |
+| `AnnuaireClient.chercher_par_hubspot_id(…, champs=CHAMPS_CONTACT_ETIC)` | Contact ETIC d'une génération : le membre dont `hubspot_id` est l'utilisateur HubSpot désigné sur la transaction, avec nom, civilité (`gender`), poste, **e-mail et téléphone** (§1.5, « Contacts ETIC ») ; `status=all`, comme le rapprochement. `403` → donnée manquante qui renvoie à un administrateur, autre échec → annuaire indisponible | GEN-19 |
 
 **Scopes annuaire à rattacher à l'application** (`DIRECTORY_API.md` §2) :
 
 | Scope | Statut pour ETIC Docs | Justification |
 |---|---|---|
-| `eticmembers.directory.read` | **Requis** | Socle des champs annuaire : `id`, `first_name`, `last_name`, `display_name`, `position`, `pole`, `mandate_year`, **`hubspot_id`**. Sert AUTH-07 (dirigeants) et le rapprochement AUTH-04 par `hubspot_id`. |
-| `eticmembers.directory.contact` | **Plus requis** | Ouvre `email` et `phone`. Le repli par email de `auth/liaison.py` a été retiré le 2026-09-21 : un `userEmail` signé par HubSpot ne prouve pas que l'utilisateur possède la boîte, et lier dessus sans action du membre ouvrait ses droits à un administrateur du portail. Aucun code n'exerce plus ce scope : il peut être détaché de l'application (NFR-03, NFR-05). |
+| `eticmembers.directory.read` | **Requis** | Socle des champs annuaire : `id`, `first_name`, `last_name`, `display_name`, `gender`, `position`, `pole`, `mandate_year`, **`hubspot_id`**. Sert AUTH-07 (dirigeants), le rapprochement AUTH-04 par `hubspot_id`, et la civilité des dirigeants et des contacts ETIC (`gender` : `male` → « M. », `female` → « Mme » ; vide → donnée manquante qui renvoie à la fiche du membre, champ « Civilité » d'ETIC Members). |
+| `eticmembers.directory.contact` | **Requis** (de nouveau depuis le 2026-10-19) | Ouvre `email` et `phone`, que les contacts ETIC de la génération impriment (GEN-19, `CHAMPS_CONTACT_ETIC`), et depuis le 2026-10-20 le président (`president.email`, `president.telephone` : `GET /directory/officers?seats=president&fields=…,email,phone`, seulement si une balise les emploie — jamais `officers` avec ces champs sans `seats`, qui les lirait pour les trois sièges) — et eux seuls : le rapprochement de compte n'en lit aucun. Le repli par email de `auth/liaison.py` reste retiré (2026-09-21) : un `userEmail` signé par HubSpot ne prouve pas que l'utilisateur possède la boîte. **Action pour Lino** : rattacher ce scope à l'application `eticdocs` dans l'admin d'ETIC Members (carte « Droits rattachés » ; exige `eticmembers.access.manage` et `eticmembers.critical.manage`) ; sans lui, toute génération qui emploie une balise de contact ETIC est refusée (`403`, journalisé par `annuaire.refus_de_configuration`). |
 
 > **Tranché (2026-09-21).** Le rapprochement silencieux ne se fait plus que par `hubspot_id`. Un
 > membre dont la fiche ne le porte pas encore se lie une fois par le SSO (AUTH-05), qui inscrit
@@ -488,7 +569,10 @@ Précisions utiles tirées du contrat (à ne pas ré-inventer côté code) :
   inconnu** `422`.
 - `GET /directory/officers` ne couvre **que** les trois postes du bureau — ce n'est pas « tout le
   CA ». Si un besoin « CA complet » apparaît, il passe par `GET /directory/members` filtré,
-  pas par une extrapolation de `officers`.
+  pas par une extrapolation de `officers`. `seats=` (v1.1.0) n'en demande que certains : un siège
+  non demandé est **absent** de la réponse, un siège demandé vacant vaut `null`. Un siège
+  demandé absent de la réponse (les trois sans `seats=`) la rend hors contrat :
+  `IntegrationError` `invalid_response`, jamais un siège vacant.
 - **Mettre en cache** ce qui change rarement (dirigeants, référentiels) ; ces lectures sont
   rate-limitées et journalisées.
 
@@ -513,8 +597,8 @@ sur la base d'une identité non vérifiée.
 | Identifiants | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHARED_DRIVE_ID` — variables d'environnement | NFR-02 |
 | Racine de l'arborescence | `GOOGLE_DRIVE_ROOT_FOLDER_ID` — dossier du Drive partagé, vide = sa racine | INT-03 |
 | Client Drive | `backend/app/integrations/drive.py` — `DriveClient` | `ARCHITECTURE.md` §6 |
-| Client de remplissage | `backend/app/integrations/docs_slides.py` — `DocsSlidesClient` (balises d'un template Google Docs ou Slides) | GEN-03, §5.5 |
-| Socle commun | `ClientGoogle` (dans `drive.py`) : clé de service, service **par thread**, timeout, traduction des pannes. Un seul compte de service pour les trois API | NFR-02, NFR-06, NFR-07 |
+| Client de remplissage | `backend/app/integrations/docs_slides.py` — `DocsSlidesClient` (balises d'un template Google Docs ou Slides ; lecture structurée et lots de composition, §5.7) | GEN-03, GEN-09, §5.5, §5.7 |
+| Socle commun | `ClientGoogle` (dans `drive.py`) : clé de service, service **par thread et par délai**, construit dans le thread qui exécute l'appel (un `httplib2.Http` n'est pas sûr entre threads), exécuteur réservé aux appels Google, délai par sorte d'appel (§3.3), traduction des pannes. Un seul compte de service pour les trois API | NFR-02, NFR-06, NFR-07 |
 
 **Arborescence imposée (INT-03)** — le client la crée si elle manque, il ne la devine jamais :
 
@@ -533,6 +617,15 @@ Sous le dossier d'une étude, `Intervenants/<Prénom Nom>/` reçoit les document
 du prénom et du nom du contact HubSpot, qu'ETIC Docs **ne persiste pas** (MET-18) — conséquence
 directe : le dossier d'un document intervenant n'est pas reconstructible depuis la base, et
 `exporter_pdf` le retrouve dans les `parents` du document lui-même.
+
+**Nom d'un document généré** (cahier §15.29) : `<identifiant> - <code> - <libellé du type>`, sans
+extension ni donnée personnelle ; dans le code, une espace sépare l'origine du bloc « sorte +
+numéro », et une rupture n'a pas de numéro — `3732 - CE - Convention d'étude`, `3732 - CE AV1 -
+Avenant à la convention d'étude`, `3732 - CE RU - …`, `39851 - BC RE1 - Bon de commande
+rectificatif`, `…/Intervenants/Jeanne Martin/3732 - RM2 AV1 - Avenant au récapitulatif de
+mission` (RM2 : le numéro de l'intervenant), `3732 - PVFR L2 - Procès-verbal de fin de recette`.
+Le PDF exporté porte le même nom suivi de `.pdf`. L'identifiant d'un BC (`39851`) reste celui du
+dossier ; un document déjà produit garde son nom.
 
 Le niveau `ETIC Docs TEMPORARY/` est un **confinement provisoire** : le temps de la mise en
 service, tout ce que l'application crée y reste, et la racine du Drive partagé n'est pas touchée.
@@ -575,14 +668,110 @@ compte de service n'a délibérément pas (§3.2) ; et une compensation irréver
 échange. Un fichier à la corbeille sort des listages (`trashed = false`) et reste récupérable
 30 jours.
 
-**Appels Docs et Slides émis par `DocsSlidesClient`** — deux méthodes, et rien d'autre :
+**Appels Docs et Slides émis par `DocsSlidesClient`** — les deux méthodes de chaque API, et rien
+d'autre :
 
 | Appel | Usage | Remarque |
 |---|---|---|
-| `documents.get` (`includeTabsContent=true`) | Lire le texte d'un **template** Docs pour relever les balises qu'il porte réellement (GEN-04) | **Avant** la copie : le refus de GEN-04 ne doit laisser aucun fichier (NFR-06). Tous les onglets, enfants compris — la portée de `replaceAllText` ; corps, cellules de tableau, sommaire, en-têtes, pieds et notes de bas de page. Aucun masque `fields` : un masque silencieusement incomplet ferait manquer une balise |
-| `presentations.get` | Idem pour un template Slides | Diapositives seules : formes, cellules de tableau, éléments groupés (récursif). Ni masters, ni layouts, ni **notes du présentateur** — une balise laissée dans une note est un commentaire de rédaction, pas une donnée du document. Asymétrie volontaire : `pageObjectIds` ne faisant que *restreindre*, le remplacement atteint quand même les notes, donc une balise **déclarée** y est remplie (pas de trou) et seule une balise **inconnue du référentiel** y survivrait en clair |
+| `documents.get` (`includeTabsContent=true`) | `lire_entier` : lire un **template** Docs, une fois, pour relever les balises qu'il porte réellement (GEN-04) et, si son texte annonce des marqueurs de rendu, analyser sa structure, tirée de la même réponse (`types_document.examiner_template`) ; relire le texte de la **copie composée** dont un bloc conditionnel retiré (GEN-14) a emporté des balises que le remplacement n'a plus à trouver | **Avant** la copie : le refus de GEN-04 ne doit laisser aucun fichier (NFR-06). Tous les onglets, enfants compris — la portée de `replaceAllText` ; corps, cellules de tableau, sommaire, en-têtes, pieds et notes de bas de page. Aucun masque `fields` : un masque silencieusement incomplet ferait manquer une balise |
+| `presentations.get` | Idem pour un template Slides, dont la structure est **toujours** analysée — ses directives sont dans les notes, que le texte relevé ignore | Texte relevé : diapositives seules : formes, cellules de tableau, éléments groupés (récursif). Ni masters, ni layouts, ni **notes du présentateur** — une balise laissée dans une note est un commentaire de rédaction, pas une donnée du document. Asymétrie volontaire : `pageObjectIds` ne faisant que *restreindre*, le remplacement atteint quand même les notes, donc une balise **déclarée** y est remplie (pas de trou) et seule une balise **inconnue du référentiel** y survivrait en clair |
 | `documents.batchUpdate` (`replaceAllText`) | Remplacer les balises `{{cle}}` d'un Google Docs copié (GEN-03) | Un **seul** lot pour N balises |
 | `presentations.batchUpdate` (`replaceAllText`) | Idem pour un Google Slides | Même corps de requête ; seuls la collection et le nom du paramètre d'identifiant changent |
+| `presentations.get` / `documents.get` (`includeTabsContent=true`), **avec masque `fields`** | `lire_structure` : lire une copie avec ses identifiants d'objets, indices, tailles et tableaux, pour la composer (§5.7, génération composée ; `types_document.analyser_structure`). Le **template** n'est pas lu ainsi : sa structure vient du `get` entier de `lire_entier`, le masque ne faisant que restreindre la réponse | Masques `MASQUE_PRESENTATION` / `MASQUE_DOCUMENT` (`integrations/docs_slides_structure.py`) : ni masters, ni layouts, ni la plupart des styles ; groupes, tableaux imbriqués et onglets enfants décrits sur une profondeur fixe, puis demandés entiers. Les **notes du présentateur sont lues** ici (consignes de composition), contrairement à `texte()` |
+| `presentations.batchUpdate` / `documents.batchUpdate` (requêtes ci-dessous) | `appliquer` : un lot de requêtes de composition en **un** appel, atomique | Réponses rendues par requête, dans l'ordre (`duplicateObject.objectId`, `replaceAllText.occurrencesChanged` lu par `occurrences_remplacees`…). La composition d'une copie tient en **un** lot (`services/rendus/executeur_docs.py`, `executeur_slides.py`), envoyé **avant** le lot `replaceAllText` des balises ordinaires |
+
+**Requêtes de composition** (`integrations/docs_slides_requetes.py`, constructeurs purs ; noms et
+champs vérifiés contre la référence le 2026-10-19) :
+
+| API | Requête | Constructeur | Usage (§5.7) |
+|---|---|---|---|
+| Slides | `duplicateObject` (`objectIds` imposés : 5 à 50 caractères, `[A-Za-z0-9_]` puis aussi `-` et `:`) | `dupliquer_objet` | Diapositive répétée, diapositive de suite, page de grille, carte « option », jalon (GEN-10 à GEN-13) |
+| Slides | `deleteObject` | `supprimer_objet` | Variante ou carte inutilisée, zone, bloc conditionnel (GEN-10, GEN-11, GEN-14) |
+| Slides | `insertTableRows` (**20 lignes au plus** par requête), `deleteTableRow` | `inserer_lignes_tableau`, `supprimer_ligne_tableau` | Tableau à lignes répétées, échéancier (GEN-10, GEN-13) |
+| Slides | `insertTableColumns` (**20 colonnes au plus** par requête, style de la colonne de référence), `deleteTableColumn` | `inserer_colonnes_tableau`, `supprimer_colonne_tableau` | Colonnes de temps de l'échéancier (GEN-13) |
+| Slides | `updateTableColumnProperties` (`columnWidth`, **32 pt au moins**) | `regler_largeur_colonnes` | Colonnes de temps de même largeur, qui remplissent la zone (GEN-13) |
+| Slides | `updateTableRowProperties` (`minRowHeight`) | `regler_hauteur_min_lignes` | Lignes étirées pour remplir la zone (GEN-10) |
+| Slides | `updateTableCellProperties` (`tableCellBackgroundFill.solidFill.color`) | `colorer_cellules` | Barres de l'échéancier (GEN-13) |
+| Slides | `updateTextStyle` (`fontSize`, `textRange` `ALL` / `FIXED_RANGE` / `FROM_START_INDEX` ; `cellLocation` obligatoire pour un tableau) | `changer_taille_texte` | Texte ajusté à son cadre (GEN-12) |
+| Slides | `replaceAllText` limité par `pageObjectIds` | `remplacer_tout_texte` | Balises d'élément d'une diapositive dupliquée (GEN-12), « (1/2) » d'une diapositive de suite ; sans restriction : numéros du sommaire (GEN-15) |
+| Slides | `updatePageElementTransform` (`ABSOLUTE` / `RELATIVE`) | `transformer_element` | Position des cartes « option » et des jalons (`RELATIVE`, translation pure) (GEN-11, GEN-13) |
+| Slides | `updatePageElementsZOrder` (`BRING_TO_FRONT` ; éléments d'une même page, hors groupe) | `mettre_au_premier_plan` | Jalons posés devant le tableau (GEN-13) |
+| Slides | `insertText`, `deleteText` | `inserer_texte`, `supprimer_texte` | Remplir une cellule d'une ligne insérée, qui naît vide (GEN-10) ; balises d'une carte remplacées en place, en-tête de l'échéancier (GEN-11, GEN-13) |
+| Docs | `insertTableRow` (**une** ligne ; tableau désigné par l'indice de son début), `deleteTableRow` | `inserer_ligne_tableau_docs`, `supprimer_ligne_tableau_docs` | Tableau des livrables d'un PVF (GEN-10) |
+| Docs | `pinTableHeaderRows` (`pinnedHeaderRowsCount`) | `epingler_entete_tableau_docs` | En-tête répété en haut de chaque page (GEN-10) |
+| Docs | `deleteContentRange` | `supprimer_intervalle_docs` | Paragraphe conditionnel (GEN-14) |
+| Docs | `insertText` | `inserer_texte_docs` | Remplir une ligne insérée (GEN-10) |
+
+Pièges relevés dans la référence, à connaître avant d'écrire un rendu :
+
+- Slides insère **des** lignes (`insertTableRows`) dans un tableau désigné par son **identifiant** ;
+  Docs en insère **une** (`insertTableRow`) dans un tableau désigné par l'**indice de son début**.
+  Les deux naissent **vides** : on les remplit par `insertText`. Dans Docs, le contenu de la
+  première cellule commence à « début du tableau + 3 » (un caractère pour le tableau, un pour la
+  ligne, un pour la cellule), et toute insertion **décale** les indices de ce qui suit ;
+- Docs `deleteContentRange` refuse (`400`) le dernier retour à la ligne d'un segment ou d'une
+  cellule, **une partie** de tableau, et « the newline before a table » sans le tableau : un
+  paragraphe conditionnel placé juste avant un tableau ne se supprime pas d'un bloc ;
+- Docs : sans `tabId`, une requête vise le **premier** onglet ;
+- `updateTableRowStyle.tableHeader` n'est documenté que comme un état ; l'en-tête répété passe
+  par `pinTableHeaderRows` ;
+- **composer un Google Docs en un seul lot** (`executeur_docs`) : toutes les positions viennent
+  d'une seule lecture de la copie, et les opérations sont émises **de la fin du document vers
+  son début** — chacune ne touche que sa position et ce qui la suit. Seules les cellules des
+  lignes insérées dépendent d'une requête du même lot : une ligne vide de `C` cellules occupe
+  `1 + 2C` indices, et le contenu de sa cellule `k` commence à `début de ligne + 2 + 2k`. Une
+  balise de bloc qui précède un tableau, ou qui clôt le corps, perd son texte mais garde son
+  retour à la ligne (un paragraphe vide reste) ;
+- **à constater sur un vrai template** : le style (police, gras) du texte inséré dans une ligne
+  produite par `insertTableRow` sous la ligne modèle. La référence ne dit pas ce qu'une ligne
+  insérée hérite de sa ligne de référence ;
+- **composer un Google Slides en un seul lot** (`executeur_slides`) : `duplicateObject` place la
+  copie **juste après** l'original, d'où des copies créées de la dernière à la première ; leurs
+  identifiants (diapositive, tableau, cadres de texte) sont **imposés** par `objectIds` pour que
+  la suite du lot les vise sans attendre de réponse. Ce qui doit valoir pour toutes les copies
+  se fait sur le modèle **avant** de le dupliquer : directives retirées des notes par
+  `deleteText` sur `speakerNotesObjectId` — jamais par un `replaceAllText` limité à une page de
+  notes, que l'API refuse —, zone et groupes conditionnels faux supprimés. Les balises d'élément
+  d'une diapositive répétée se remplissent par `replaceAllText` limité à la page de **chaque**
+  copie ; un `occurrencesChanged` nul y refuse la génération (balise coupée par la mise en forme) ;
+- **grille de cartes** : plusieurs cartes d'une même page portent les mêmes balises, qu'aucun
+  `replaceAllText` ne distingue (sa seule restriction est la page). Chaque balise d'une carte se
+  remplace donc **en place**, aux indices lus dans la copie, de la dernière à la première : le
+  texte est inséré **après la première accolade** de la balise, puis la balise est retirée de part
+  et d'autre (trois requêtes). La référence dit que le texte inséré prend le style de son voisin
+  (« generally preserving the styling of neighboring text ») : inséré dans la balise, il prend
+  celui de la balise, qu'on retienne le fragment qui le précède ou celui où il tombe. La carte
+  d'un élément optionnel est une copie de la carte « option » (`duplicateObject` d'un groupe, ses
+  enfants aux identifiants imposés), décalée par une translation `RELATIVE` de la différence des
+  deux positions ;
+- **échéancier** : les colonnes de temps se règlent **sur le modèle**, avant sa duplication —
+  insérées à droite de la dernière (elles en prennent le style), supprimées depuis la fin, puis
+  toutes à la même largeur, jamais sous 32 pt —, l'en-tête aussi. Les jalons sont des copies des
+  formes de la légende, déplacées par translation `RELATIVE` sur la fin de leur semaine et
+  passées au premier plan (`updatePageElementsZOrder`, que Slides refuse à un élément groupé :
+  la légende des jalons est posée hors de tout groupe). Leur ordonnée suppose que chaque ligne
+  garde la hauteur de la ligne modèle ;
+- **sommaire et pagination** viennent **en dernier** dans le lot : `{{#continued}}` par
+  `replaceAllText` limité à chaque page d'un même modèle, `{{#page X}}`, `{{#pages}}` et
+  `{{#appendix_pages}}` par un `replaceAllText` sans restriction, une fois l'ordre final connu ;
+- **budget de temps (NFR-10)** : toute la composition, grille et échéancier paginés compris, tient
+  en **un** `batchUpdate` — une CE de 12 phases en compte environ 260 requêtes — grâce aux
+  identifiants imposés ; le coût d'une génération se compte en appels (copie, lecture
+  structurée, lot de composition, relecture du texte si un retrait a eu lieu, lot de
+  remplacement), pas en requêtes ;
+- **à constater sur un vrai Slides** (§7 n° 20) : que `objectIds` impose bien l'identifiant des
+  éléments d'une diapositive dupliquée, pas seulement le sien, et des enfants d'un groupe
+  dupliqué ; que la hauteur rendue d'une ligne suive la `minRowHeight` posée (le contenu peut
+  l'étirer) ; les marges internes d'une zone de texte (0,1 pouce supposé par côté,
+  `MARGE_INTERNE_PT`) ; qu'une taille de police héritée du thème soit absente de
+  `textRun.style` (le cadre n'est alors pas ajusté) ; le texte des notes lu comme celui de la
+  seule forme `speakerNotesObjectId` ; le style du texte inséré dans une balise de carte ; la
+  largeur minimale d'une colonne (32 pt supposés) ; qu'un groupe se déplace d'une translation
+  `RELATIVE` de ses enfants compris ; le style des colonnes insérées ;
+- un lot reste atomique, quel qu'en soit le contenu : une requête invalide fait échouer le lot
+  entier. Une composition en **plusieurs** lots, elle, ne l'est pas : un échec au deuxième laisse
+  la copie à moitié composée, et c'est la copie entière qui doit partir à la corbeille (NFR-06,
+  GEN-09).
 
 Ce que la référence des deux API garantit réellement, vérifié le 2026-09-26 — c'est ce qui justifie
 le lot unique, l'économie d'appels n'en étant que le bénéfice visible :
@@ -632,7 +821,7 @@ domaine, ce qui est sans commune mesure avec le besoin.
 |---|---|
 | Rôle sur le Drive partagé | Le **minimum permettant de créer des dossiers et de téléverser** dans `Etudes/`, de **lire** `Templates/`, et — pour la génération — de **copier**, **modifier** et **mettre à la corbeille** un fichier. **À CONFIRMER** au paramétrage : « Gestionnaire de contenu » suffit *a priori* ; « Gestionnaire » (qui peut modifier les membres du Drive) est à éviter. C'est cette borne qui a fixé la corbeille plutôt que `files.delete` (§3.1), lequel exige *organizer*, c'est-à-dire « Gestionnaire ». |
 | Scope OAuth | **Décidé : `https://www.googleapis.com/auth/drive`** (`backend/app/integrations/drive.py`). `drive.file`, plus restrictif, ne donne accès qu'aux fichiers créés ou ouverts par l'application : il ne couvre pas la lecture des templates **déposés par un humain** dans `ETIC Docs/Templates`, dont ADM-03 a besoin — ce besoin est confirmé par le référentiel des types, qui associe un `template_drive_file_id` choisi parmi ces fichiers. Google n'offre aucun scope limité à un Drive partagé : le privilège est borné par l'**appartenance au seul Drive « ETIC Docs »**, et par l'absence de délégation à l'échelle du domaine. C'est cette configuration que documente INT-05. |
-| Scopes de la génération (Docs et Slides) | **Décidé : aucun scope supplémentaire.** `documents.batchUpdate` et `presentations.batchUpdate` acceptent tous deux `https://www.googleapis.com/auth/drive`, déjà demandé. Ajouter `auth/documents` et `auth/presentations` n'aurait **rien restreint** : ces scopes s'**ajoutent**, ils ne remplacent pas celui du Drive, dont la génération a besoin de bout en bout (copier, exporter, téléverser). Le moindre privilège commandait donc de n'en demander aucun. `SCOPES_DOCS_SLIDES == SCOPES_DRIVE`, et un test le fige. |
+| Scopes de la génération (Docs et Slides) | **Décidé : aucun scope supplémentaire.** `documents.batchUpdate` et `presentations.batchUpdate` acceptent tous deux `https://www.googleapis.com/auth/drive`, déjà demandé. La génération composée (§5.7) n'y change rien : un scope s'accorde **par méthode**, pas par sorte de requête, et ses requêtes (`duplicateObject`, `insertTableRows`, `deleteObject`…) passent par ces deux mêmes `batchUpdate` ; sa lecture, par les deux mêmes `get`. Ajouter `auth/documents` et `auth/presentations` n'aurait **rien restreint** : ces scopes s'**ajoutent**, ils ne remplacent pas celui du Drive, dont la génération a besoin de bout en bout (copier, exporter, téléverser). Le moindre privilège commandait donc de n'en demander aucun. `SCOPES_DOCS_SLIDES == SCOPES_DRIVE`, et un test le fige. |
 | API à activer dans le projet Google Cloud | **API Google Docs** et **API Google Slides**, en plus de l'API Drive. Ce n'est **pas** une affaire de scope : une API non activée répond `403 accessNotConfigured` même avec le bon scope — traduit en `502 service=drive` lisible, mais dont la cause est une case à cocher dans la console. **Action de paramétrage** avant la première génération. |
 
 ### 3.3 Quotas et résilience (risque 14.3)
@@ -646,20 +835,100 @@ domaine, ce qui est sans commune mesure avec le besoin.
 - **Retries** : la politique commune (§0) s'applique ; Google renvoie `403` avec des raisons de type
   quota (`userRateLimitExceeded`, `rateLimitExceeded`) qui, contrairement à un 403 de permission,
   **doivent** être retentées avec backoff. Le client distingue les deux — un 403 de permission
-  retenté trois fois reste un 403 de permission.
+  retenté trois fois reste un 403 de permission. Ces rejeux sont ceux de `googleapiclient`
+  (`num_retries`), et ils ne valent **que pour les appels idempotents** : lectures, création de
+  dossier, corbeille, téléversement.
+- **Trois appels ne sont jamais rejoués** (`num_retries=0`) :
+  - `files.copy` (audit V1, G-10) : un rejeu après une copie réussie en ferait une seconde ;
+  - **`batchUpdate`** (décidé le 2026-10-21, audit des intégrations M2) : `googleapiclient`
+    rejoue aussi après un délai dépassé ou un `5xx`, quand Google a pu appliquer le lot. Rejoué,
+    un lot de composition Slides échoue en `400` (identifiants déjà pris), un lot Docs insère ou
+    supprime une seconde fois à des indices décalés, et un remplacement rend
+    `occurrencesChanged = 0`, donc un faux `409 balise_non_remplacee`. L'autre voie, rendre le
+    rejeu sûr par `writeControl.requiredRevisionId`, coûterait une lecture de plus par lot et un
+    rejeu à interpréter (`400` de révision : appliqué ou non ?), pour un gain qu'un utilisateur
+    obtient en relançant ; elle n'est pas retenue. Un lot en échec fait échouer la génération,
+    compensée (copie à la corbeille, NFR-06) ;
+  - `files.export` : il ne modifie rien, mais trois exports à 40 s dépasseraient les 90 s de la
+    carte. Un export en échec se relance.
+- **Délais par sorte d'appel** (NFR-07). `httplib2` fixe le délai d'une connexion à son
+  ouverture : chaque délai a son service, par thread (`ClientGoogle._service_du_thread`).
+
+  | Appel | Variable | Défaut | Rejeux |
+  |---|---|---|---|
+  | Lectures (`files.get`, `files.list`, `documents.get`, `presentations.get`, `get_media`), création de dossier, corbeille, bloc de téléversement | `EXTERNAL_TIMEOUT_SECONDS` | 10 s | `EXTERNAL_MAX_RETRIES` |
+  | `files.copy` | `GOOGLE_TIMEOUT_COPIE_SECONDS` | 20 s | aucun |
+  | `documents.batchUpdate`, `presentations.batchUpdate` (composition, remplacement) | `GOOGLE_TIMEOUT_LOT_SECONDS` | 20 s | aucun |
+  | `files.export` (PDF) | `GOOGLE_TIMEOUT_EXPORT_SECONDS` | 40 s | aucun |
+
+  Les trois variables sont bornées sous 90 s, le délai après lequel la carte abandonne une
+  génération (`hubspot-card/README.md`). Le pire cas des appels lourds d'une génération composée
+  — une copie et deux lots bloqués jusqu'à leur délai — fait 60 s, ce qui laisse 30 s à
+  HubSpot et aux lectures ; un export bloqué, 40 s sur les 90 de sa route. Les durées nominales
+  estimées (copie et lot d'une CE de 40 diapositives : quelques secondes ; export : 5 à 15 s)
+  restent à **mesurer en recette** (§7, point 22), et les défauts à ajuster d'après elles.
+  **Aucune échéance ne borne la chaîne entière** : des lectures rejouées jusqu'au bout et des
+  appels lourds tous bloqués dépassent les 90 s ; la carte abandonne alors, et le serveur
+  termine (document créé, ou copie compensée) sans que l'utilisateur le voie — dette connue.
+- **Copie incertaine** : une copie dont l'appel échoue par délai dépassé, erreur réseau ou
+  `5xx` a pu être faite par Google, sans que l'appelant en ait l'identifiant. Chaque copie porte
+  une marque aléatoire, propriété privée de l'application (`appProperties.eticdocs_copie`) ;
+  `DriveClient.copier` la cherche dans le dossier cible (`appProperties has { key=… and
+  value=… }`, trois recherches à 0, 2 et 7 s) et met ce qu'il trouve à la corbeille, avant de
+  relever l'erreur d'origine. La marque, et non le nom : le brouillon qu'une régénération
+  remplace porte le même nom, dans le même dossier, et reste le document de l'étude tant que la
+  nouvelle copie n'est pas référencée. Introuvable, ou recherche en panne : un avertissement
+  donne le dossier et la marque pour une reprise à la main (`copie peut-être orpheline`), sans le
+  nom du fichier (NFR-05). Une copie que Google achève après la dernière recherche reste
+  orpheline : le cas est journalisé, pas résolu.
+- **Exécuteur réservé** : les appels Google passent par un `ThreadPoolExecutor` de
+  `TAILLE_EXECUTEUR_GOOGLE` (8) threads, et non par l'exécuteur par défaut de la boucle, qui
+  sert aussi la résolution DNS des clients httpx (HubSpot, ETIC Members) : des appels Google
+  lents ne retardent plus les autres intégrations. Au-delà de 8 appels simultanés, les suivants
+  attendent leur tour, attente que leur délai ne compte pas.
+- **Dette connue — attentes de rejeu** : `googleapiclient` attend au plus 2 s puis 4 s entre
+  deux tentatives, alors que les quotas Docs et Slides se comptent par minute et par
+  utilisateur (le compte de service en est un seul, pour toute l'association). Un vrai `429` de
+  quota ne se lève pas en 6 s ; l'attendre ne tiendrait pas dans les 90 s de la carte. Hors
+  d'atteinte au volume actuel (deux écritures par génération) : à reprendre si les quotas se
+  rapprochent, par un rejeu manuel du seul `429` des lots (refusé avant traitement, donc sûr).
 - **Appels sur Drive partagé** : les requêtes Drive doivent porter les paramètres de prise en charge
   des Drives partagés (`supportsAllDrives`, `includeItemsFromAllDrives`) ; sans eux, l'API se
   comporte comme si le contenu n'existait pas — panne silencieuse et déroutante.
-- **Ce qu'une génération coûte** (`services/generation.py`, GEN-03), une fois les dossiers en
-  cache mémoire : `files.get` sur le template, `documents.get`/`presentations.get` pour relever ses
-  balises, `files.copy`, puis **un seul** `batchUpdate` — quatre appels, quel que soit le nombre de
+- **Ce qu'une génération coûte** (`services/generation/`, GEN-03), une fois les dossiers en
+  cache mémoire : `files.get` sur le template, **un** `documents.get`/`presentations.get` pour
+  relever ses balises et, s'il porte des marqueurs, analyser sa structure (`lire_entier`, sans
+  masque : texte et structure tirés de la même réponse), `files.copy`, puis **un seul** `batchUpdate` — quatre appels, quel que soit le nombre de
   balises. Une régénération y ajoute un `files.update` (corbeille de l'ancien fichier, et un second
-  pour son PDF s'il en avait un) ; un export PDF coûte `files.export` + `files.create`, plus un
+  pour son PDF s'il en avait un, lancés ensemble après le `commit`) ; un export PDF coûte `files.export` + `files.create`, plus un
   `files.update` si un PDF précédent doit partir à la corbeille, et un `files.get` quand le dossier
   n'est pas fourni. Un aperçu (GEN-04) s'arrête aux deux premiers : **aucune copie** n'est faite
-  avant que la génération ne soit décidée. Le premier appel d'un processus paie en plus la
+  avant que la génération ne soit décidée. L'enregistrement d'une fenêtre de la génération — la
+  correction (GEN-17), l'acompte (GEN-18) — rend l'aperçu recalculé au même prix : une seule
+  resynchronisation, donc **une** lecture de la transaction et **une** des contacts associés dans
+  HubSpot, le client et la ligne écrite étant repris par l'aperçu (épinglé par
+  `test_gen17_la_correction_ne_resynchronise_qu_une_fois` et
+  `test_gen18_l_enregistrement_ne_resynchronise_qu_une_fois`). Le premier appel d'un processus paie en plus la
   résolution des dossiers de l'arborescence (un `files.list`, et un `files.create` par niveau
-  absent), mise en cache ensuite.
+  absent), mise en cache ensuite. Une génération **composée** (§5.7) coûte en plus une lecture
+  structurée de la copie, **un** `batchUpdate` de composition — Docs comme Slides, grille et
+  échéancier paginés compris : les identifiants imposés évitent d'attendre une réponse — et une
+  relecture du texte quand un retrait (bloc, diapositive, variante, carte) a pu emporter des
+  balises : le nombre de lots, et non le nombre de requêtes, fait le coût (NFR-10).
+- **Analyse des templates en cache** (`services/types_document.examiner_template`) : le
+  `files.get` du template demande aussi sa `version` — monotone, changée par toute modification
+  du fichier selon la référence Drive v3 ; ni `modifiedTime`, réinscriptible par un client, ni
+  `headRevisionId`, absent des fichiers Google natifs. Balises, rendus et constats tirés du
+  `documents.get`/`presentations.get` sont gardés **par processus** sous la clé
+  `file_id|version|type MIME|cible` (`TTL_CACHE_TEMPLATES_SECONDES` = 5 min,
+  `TAILLE_CACHE_TEMPLATES` = 64 entrées). Un template inchangé ne coûte donc que son `files.get`
+  : un aperçu repris (choix du type, désignation, acompte, correction) passe de deux appels à
+  **un**, et la génération qui le suit de quatre à **trois**. Un template modifié change de
+  version et est relu dès l'examen suivant ; un processus redémarré, ou une entrée expirée, relit
+  aussi. La **copie** n'est jamais en cache : sa lecture structurée a lieu à chaque génération
+  composée (épinglé par `test_gen04_un_second_apercu_ne_relit_pas_un_template_inchange`,
+  `test_gen04_un_template_modifie_est_relu_des_l_apercu_suivant` et
+  `test_gen10_la_copie_est_toujours_relue_meme_quand_le_template_est_en_cache`).
 - **Ordre des gestes, et ce qu'il garantit** (NFR-06) : la copie du template est le **premier**
   geste irréversible, et tout échec postérieur la met à la corbeille. La corbeille du fichier
   **remplacé** (GEN-06) et celle du **PDF précédent** (GEN-05) viennent, elles, *après* le `commit`
@@ -849,7 +1118,7 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | ~~1~~ | ~~Emplacement de l'identité dans une requête `hubspot.fetch()`~~ — **tranché** : query string (`userId`, `portalId`, `userEmail`), couverte par la signature | Fait (2026-09-06) | §1.4 — `extraire_identite_hubspot` |
 | 2 | Reconstruction de `requestUri` derrière le reverse proxy (`X-Forwarded-*` écrasés par le proxy) | Mise en place du routage | §1.3 |
 | ~~3~~ | ~~Scopes `crm.schemas.deals.read` / `contacts.read` / `companies.read` nécessaires ou non~~ — **tranché** : non demandés ; la resynchronisation livrée lit des valeurs brutes (libellés d'association, montants, dates, valeurs internes de `type_de_contrat`) | Fait (2026-09-18) | §1.2, §1.5 |
-| ~~4~~ | ~~Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email~~ — **tranché** : repli retiré pour raison de sécurité, quel que soit l'état du champ ; un membre sans `hubspot_id` se lie par le SSO. Le scope `eticmembers.directory.contact` n'est plus exercé | Fait (2026-09-21) | §2.4 |
+| ~~4~~ | ~~Fiabilité du champ `hubspot_id` dans ETIC Members → retrait possible du repli par email~~ — **tranché** : repli retiré pour raison de sécurité, quel que soit l'état du champ ; un membre sans `hubspot_id` se lie par le SSO. Le scope `eticmembers.directory.contact` n'est plus exercé par le rapprochement (il l'est de nouveau, depuis le 2026-10-19, par les contacts ETIC de la génération, GEN-19) | Fait (2026-09-21) | §2.4 |
 | 5 | Rôle exact du compte de service sur le Drive partagé (« Gestionnaire de contenu » *a priori*). Le scope OAuth, lui, est **décidé** : `https://www.googleapis.com/auth/drive`. La génération ne relève pas la barre : copier, modifier et mettre à la corbeille tiennent dans ce rôle — `files.delete`, qui exigerait « Gestionnaire », n'est pas utilisé (§3.1) | Paramétrage Google | §3.2 |
 | ~~6~~ | ~~Format de `GOOGLE_SERVICE_ACCOUNT_JSON` : JSON brut sur une ligne ou base64~~ — **tranché** : le JSON brut sur une ligne **ou** le chemin d'un fichier lisible ; pas de base64 | Fait | `.env.example` §6, `DriveClient._identifiants_service_account` |
 | ~~7~~ | ~~Comportement de la carte pour un utilisateur HubSpot sans compte ETIC Members~~ — **tranché** (cahier §4.3, décision §15.4) : carte bloquée, relance du liage, aucune donnée ; comportement déjà livré | Fait (2026-09-18) | §1.4 |
@@ -861,7 +1130,13 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 13 | Vérification de la correspondance HubSpot sous les seuls scopes `crm.objects.*.read` : la documentation dit que `GET /crm/v3/properties/…` et `GET /crm/v4/associations/deals/contacts/labels` les acceptent ; à constater sur le portail. **Action pour Lino** si la page affiche « n'ont pas pu être vérifiées » après un enregistrement : dans HubSpot (paramètres de l'app privée du projet), ajouter `crm.schemas.deals.read` et `crm.schemas.contacts.read`, puis les justifier au §1.2. Sans cela, la page enregistre sans vérifier | Premier enregistrement sur le portail (recette) | §1.2, §1.5 |
 | 14 | **Balises sur une propriété du portail** (cahier §15.15) — trois constats que les tests, qui simulent HubSpot, ne peuvent pas faire : (a) `GET /crm/v3/properties/companies` sous le seul `crm.objects.companies.read`, jamais exercé avant (la correspondance ne lit que `deals` et `contacts`) ; (b) `POST /crm/v3/objects/companies/batch/read` sous ce même scope ; (c) une propriété **sensible** choisie pour une balise : absente de la liste servie à l'admin, ou rendue vide à la lecture groupée — dans les deux cas, la génération la refuse comme donnée manquante (GEN-04), jamais un document à trous. **Action pour Lino** si la liste des propriétés d'entreprise ne s'affiche pas (« HubSpot indisponible ») alors que celles de la transaction s'affichent : ajouter `crm.schemas.companies.read` dans l'app privée du projet HubSpot et le justifier au §1.2 ; pour (c), même conduite qu'au n° 9 | Recette du Lot 2 (`RECETTE_LOT2.md` §0.7, étape 6) | §1.2, §1.5 |
 | 15 | `closeOverlay(id)` sur une **`Modal`** (frais, génération d'un document ou d'un avenant) : « Annuler » et « Enregistrer » / « Générer » la referment, et son `onClose` est appelé (il réinitialise la génération et relit le contexte après un refus pour incohérence) | Premier déploiement de la carte qui le porte | §1.1, `ActionFrais.tsx`, `FenetreGeneration.tsx` |
-| 16 | `crm.objects.owners.read` (demandé d'avance, GEN-19) : (a) le déploiement de l'app qui l'ajoute demande-t-il qu'un super-administrateur du portail approuve de nouveau l'installation ? (b) `GET /crm/v3/owners/{ownerId}` sert-il bien le `userId` qu'attend l'annuaire ETIC Members ? (c) une API sert-elle la photo de l'utilisateur ? Si aucune ne la sert, GEN-19 part sans photo | (a) au déploiement de la carte qui le déclare ; (b) et (c) au début de GEN-19 | §1.2, `hubspot-card/src/app/app-hsmeta.json` |
+| 16 | `crm.objects.owners.read` (GEN-19, livré le 2026-10-19) : (a) le déploiement de l'app qui l'ajoute demande-t-il qu'un super-administrateur du portail approuve de nouveau l'installation ? (b) `GET /crm/v3/owners/{ownerId}` sert-il bien le `userId` qu'attend l'annuaire ETIC Members ? (c) une API sert-elle la photo de l'utilisateur ? **(b) et (c) constatés le 2026-10-19** sur le portail, par le connecteur HubSpot en lecture : le propriétaire 83890687 a aussi l'identifiant d'utilisateur 83890687, et l'API des propriétaires sert `userId`. Aucune propriété de l'objet utilisateur ni aucune réponse des propriétaires ne porte d'avatar : GEN-19 est livré **sans photo** (cahier GEN-19). Reste à constater sur le vrai portail : (d) un utilisateur **désactivé** rend-il son propriétaire sans `userId` (le code le suppose, d'après la documentation) ou en `404` (le refus dit alors « n'est plus un utilisateur ») ? | (a) au déploiement de la carte qui le déclare ; (b) et (d) à la première génération réelle qui emploie une balise de contact ETIC | §1.2, §1.5, `hubspot-card/src/app/app-hsmeta.json` |
+| 17 | Entreprises associées rapportées par `GET /crm/v3/objects/deals/{id}?associations=companies` (§1.5, « Appels d'une génération ») : forme `associations.companies.results[].id`, clé `associations` **omise** quand la transaction n'a pas d'entreprise (le code conclut alors « aucune entreprise », HUB-06), une même entreprise citée une fois par type d'association (principale, sans libellé). Les tests simulent cette forme d'après la documentation de HubSpot ; à constater sur le portail. Si plusieurs entreprises sont associées, le code retient la première servie, comme il retenait la première de l'API v4 : l'ordre des deux API reste à comparer sur une transaction qui en porte deux | Recette du Lot 2 (cahier §13.4) — une génération sur une étude dont la transaction a une entreprise, puis une sans | §1.5, `HubSpotClient._garder_entreprises` |
+| 18 | ~~**Insertion d'une image** (photo d'un contact ETIC, GEN-19)~~ — **sans objet** : GEN-19 est livré sans photo (§7 n° 16, aucune API HubSpot ne la sert), aucune image n'est insérée, et les constructeurs d'image sont retirés. Reste le constat sur le masque `fields` de la lecture structurée d'une copie (§3.1), que seuls les tests ont analysé | Première composition sur un vrai template | §3.1, `integrations/docs_slides_structure.py` |
+| 19 | Génération composée d'un Google Docs (GEN-10, GEN-14) — trois constats que le faux service ne fait pas : (a) le **style** du texte inséré dans une ligne produite par `insertTableRow` sous la ligne modèle (hérite-t-il de la police et du gras de la ligne modèle ?) ; (b) l'**en-tête épinglé** (`pinTableHeaderRows`) répété en haut de la seconde page d'un tableau de 12 livrables ; (c) le calcul `1 + 2C` des indices d'une ligne insérée, sur un vrai tableau dont des cellules portent plusieurs paragraphes | Premier PVF composé sur le Drive (recette du Lot 2) | §3.1, `services/rendus/executeur_docs.py` |
+| 20 | Génération composée d'un Google Slides (GEN-10 à GEN-15) — constats que le faux service ne fait pas : (a) `duplicateObject.objectIds` impose l'identifiant des **éléments** d'une diapositive dupliquée (tableau, cadres, cartes), pas seulement le sien, et celui des **enfants** d'un groupe dupliqué (carte « option ») ; (b) la hauteur rendue d'une ligne de tableau suit la `minRowHeight` posée, et le tableau reste dans sa zone ; (c) le style (police, gras, couleur) du texte inséré dans une ligne produite par `insertTableRows` ; (d) la marge interne d'une zone de texte (0,1 pouce par côté supposé) et l'estimation des lignes, sur une description réelle ; (e) une taille de police héritée du thème absente de `textRun.style` ; (f) les notes lues comme le texte de la seule forme `speakerNotesObjectId` (un `deleteText` décalé sinon) ; (g) **grille** : le texte inséré après la première accolade d'une balise de carte en prend le style ; une translation `RELATIVE` déplace un groupe avec ses enfants ; les cartes se lisent dans l'ordre attendu (rangées de haut en bas, chacune de gauche à droite) ; (h) **échéancier** : largeur minimale d'une colonne (32 pt supposés : un `400` sinon) ; les colonnes insérées par `insertTableColumns` prennent le style de la colonne de référence, cellules vides ; une ligne d'échéancier garde la hauteur de la ligne modèle (un libellé qui passe à la ligne décalerait les jalons des lignes suivantes) ; `updatePageElementsZOrder` passe les jalons devant le tableau ; le libellé « S3–S4 » et la date tiennent dans une colonne de 32 pt à la taille de l'en-tête ; (i) **pagination** : `replaceAllText` remplace `{{#page Budget}}` et `{{#continued}}` (accolades et `#` compris) comme une balise ordinaire ; (j) **ligne conditionnelle** (GEN-14, 2026-10-20) : `deleteText` à `cellLocation` et `FIXED_RANGE` retire la seule marque `{{#if …}}` en tête de la première cellule, indices UTF-16 du texte de la cellule ; un `deleteTableRow` posé sur le modèle d'une diapositive répétée avant son `duplicateObject` vaut pour les copies | Première PC et première CE composées sur le Drive (recette du Lot 2) | §3.1, `services/rendus/executeur_slides.py` |
+| 21 | Conditions par élément d'une diapositive répétée (GEN-14, cahier §15.28) — constats que le faux service ne fait pas : (a) les indices de texte d'une forme, lus sur le modèle (`texte_conditionnel.indice_api`), valent sur la forme d'une copie née de `duplicateObject` dans le même lot ; (b) les `deleteText` `FIXED_RANGE` des blocs `{{#if …}}…{{/if}}`, émis de la fin vers le début avant les `replaceAllText` de la page, ne touchent jamais le dernier retour à la ligne de la forme et peuvent retirer celui d'un paragraphe vidé ; (c) `deleteObject` d'un groupe et `deleteTableRow` sur une copie, aux identifiants imposés, après la duplication — les lignes conditionnelles d'une diapositive répétée sont désormais réglées copie par copie, et non plus sur le modèle (point 20) | Première PC ou CE dont la diapositive de phase porte la phrase de recette, composée sur le Drive (recette du Lot 2) | §3.1, `services/rendus/executeur_slides.py`, `services/rendus/texte_conditionnel.py` |
+| 22 | Délais et copie incertaine des appels Google (audit des intégrations du 2026-10-21) — constats que le faux service ne fait pas : (a) **durées réelles** d'une copie, d'un lot de composition de 70 à 105 requêtes et de l'export PDF d'une CE de 40 diapositives, à comparer aux défauts de 20, 20 et 40 s (`GOOGLE_TIMEOUT_*_SECONDS`) — un appel qui en approche la moitié demande de relever le défaut ; (b) `files.copy` garde les `appProperties` passées dans son corps ; (c) une recherche `appProperties has { key='eticdocs_copie' and value='…' }`, `corpora=drive`, voit une copie créée quelques secondes plus tôt (sinon, la copie incertaine n'est trouvée qu'à la deuxième ou troisième recherche, ou pas du tout, et l'avertissement `copie peut-être orpheline` le dit) | Recette du Lot 2 (cahier §13.4, NFR-10) — (a) pendant les générations d'une CE et d'une PC composées, et leur export ; (b) et (c) par une copie dont on lit les `appProperties` puis qu'on recherche | §3.3, `integrations/drive.py` |
 
 ---
 
@@ -889,3 +1164,16 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-14 | §1.5 : `associationTypes[].label` est le libellé **affiché** ; le mapping des rôles le compare tel quel (« Intervenant.e »), et non plus le nom interne, qui ne reconnaissait aucun contact. La correspondance HubSpot affiche ces libellés pour défauts |
 | 2026-10-19 | §4 : décision §15.16 du cahier — `documents.signe_le`, date de signature présumée que le fournisseur de signature remplacera au Lot 3 |
 | 2026-10-19 | §1.2 : `crm.objects.owners.read` demandé d'avance pour les contacts ETIC (GEN-19), exception à INT-02 jusqu'à sa livraison ; §7 : point 16 ajouté |
+| 2026-10-19 | §1.5 : appels HubSpot d'une génération — entreprise rapportée par la lecture de la transaction (`associations=companies`), propriétés du portail de l'intervenant lues avec son identité, définitions en cache court (5 min) ; §3.3 : corbeilles d'après `commit` en parallèle ; §7 : point 17 ajouté |
+| 2026-10-19 | §3.1 : opérations de la génération composée (§5.7) — lecture structurée avec masque `fields`, lot de composition `appliquer`, requêtes Slides et Docs et leurs pièges relevés dans la référence ; §3.2 : aucun scope de plus ; §3.3 : coût d'une composition ; §7 : point 18 ajouté (URL d'image joignable par Google) |
+| 2026-10-19 | §3.1 : composition d'un Google Docs branchée (un lot, indices de la fin vers le début, paragraphe vide résiduel avant un tableau) ; lecture structurée du template à marqueurs avant la copie ; §7 : point 19 ajouté |
+| 2026-10-19 | §3.1 : la copie composée d'un template à blocs conditionnels est relue (`documents.get`, texte) avant le remplacement — un bloc retiré emporte ses balises |
+| 2026-10-19 | Contacts ETIC livrés (GEN-19) : §1.2 `crm.objects.owners.read` exercé, fin de l'exception à INT-02 ; §1.5 `charge_de_qualite` et `responsable_ua` lus avec la transaction et réglables, `GET /crm/v3/owners/{id}` un par propriétaire (cache 5 min), appels d'une génération ; §2.4 `eticmembers.directory.contact` de nouveau requis ; §7 n° 16 (d) ajouté, n° 18 sans objet |
+| 2026-10-19 | §3.1 : composition d'un Google Slides branchée (tableau dans une zone, diapositive répétée, diapositive et groupe conditionnels : un lot, identifiants des copies imposés, notes nettoyées avant duplication) ; tout template Slides lu structuré avant la copie ; §7 : point 20 ajouté |
+| 2026-10-19 | §3.1 : grille de cartes, échéancier, sommaire et pagination composés (GEN-11, GEN-13, GEN-15) — balises d'une carte remplacées en place, requêtes `insertTableColumns`, `deleteTableColumn`, `updateTableColumnProperties`, `updatePageElementsZOrder` ; toujours un seul lot (NFR-10) ; §7 n° 20 complété (g, h, i) |
+| 2026-10-20 | Civilité des personnes (cahier §15.21) : §1.5 `civilite_contact` (liste `M.` / `Mme.`) lue avec les contacts du contexte, sans appel de plus, et réglable dans la correspondance à la place de `civilite`, texte libre qui n'est plus lu ; §2.4 `gender` lu pour les dirigeants et les contacts ETIC (`CHAMPS_CONTACT_ETIC`) |
+| 2026-10-20 | §7 point 21 : conditions par élément d'une diapositive répétée (cahier §15.28) — `deleteText` des blocs du texte aux indices du modèle sur chaque copie, groupes et lignes retirés copie par copie. |
+| 2026-10-20 | §3 : nom d'un document généré selon le cahier §15.29 (`3732 - CE AV1 - …`, `3732 - CE RU - …`, `3732 - RM2 - …`) ; les dossiers ne changent pas |
+| 2026-10-20 | §2.4 : le scope `eticmembers.directory.contact` sert aussi l'e-mail et le téléphone du président (`GET /directory/officers` avec `email`, `phone`), lus à la génération seulement quand une balise les emploie |
+| 2026-10-21 | Audit des intégrations : §0 et §3.3 délais Google par sorte d'appel (`GOOGLE_TIMEOUT_COPIE_SECONDS`, `…_LOT_…`, `…_EXPORT_…`), `batchUpdate` et export jamais rejoués, copie incertaine retrouvée par sa marque `appProperties`, exécuteur réservé ; §3.1 service construit dans le thread qui l'exécute ; §2.4 coordonnées du président lues par `GET /directory/members/{id}`, plus par `officers` ; §7 : point 22 ajouté |
+| 2026-10-21 | §2.4 : annuaire v1.1.0 — coordonnées du président lues en un appel, `GET /directory/officers?seats=president` ; `GET /directory/members/{id}` (et `AnnuaireClient.membre()`) n'est plus appelé |

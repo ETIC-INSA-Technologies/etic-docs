@@ -137,6 +137,8 @@ def test_hub01_hub02_documents_repartis_par_famille(
         "id",
         "nom_fichier",
         "type_code",
+        # Le code tel qu'il s'affiche (§15.29) : `CE AV` pour CEAV.
+        "type_code_affiche",
         "statut",
         "lien_drive",
         "statut_libelle",

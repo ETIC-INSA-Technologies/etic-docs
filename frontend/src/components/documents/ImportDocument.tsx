@@ -2,11 +2,12 @@ import { useState } from "react";
 import { ApiError } from "../../api/client";
 import { estIdentifiantEtude } from "../../api/etudes";
 import { useDocumentsEtude, useImporterDocument } from "../../hooks/useDocuments";
-import { useEtudeParNumero, useIntervenants } from "../../hooks/useEtudes";
+import { useEtudeJson, useEtudeParNumero, useIntervenants } from "../../hooks/useEtudes";
 import { erreursChamps, refusChamp } from "../../lib/erreurs";
 import { libelleIntervenant, nomsIndisponibles } from "../../lib/intervenants";
 import { STATUTS_DOCUMENT, libelleRole, libelleStatut } from "../../lib/libelles";
-import { estTypeAvenant, estTypeIntervenant } from "../../lib/typesDocument";
+import { libelleOptionLivrable, livrablesDuJson } from "../../lib/livrables";
+import { estTypeAvenant, estTypeIntervenant, estTypeLivrable } from "../../lib/typesDocument";
 import type { StatutDocument, TypeDocument } from "../../types/api";
 import { Button } from "../Button";
 import { ChampFichier } from "../ChampFichier";
@@ -31,7 +32,7 @@ import { Modal } from "../Modal";
  * liste des études, pas par une saisie d'identifiant technique.
  *
  * MET-16 — l'INTERVENANT est demandé quand, et seulement quand, le type choisi appartient
- * à la famille `intervenant` (RM, ARM) : le champ apparaît au choix du type et disparaît
+ * à la famille `intervenant` (RM, RMAV) : le champ apparaît au choix du type et disparaît
  * dès qu'un autre type est choisi, la valeur retenue partant avec lui. Le serveur refuse
  * en effet les deux erreurs symétriques — un document intervenant sans intervenant, un
  * intervenant posé sur une autre famille — et le formulaire ne peut donc en produire
@@ -41,7 +42,7 @@ import { Modal } from "../Modal";
  * transaction passe ainsi du premier coup.
  *
  * Un type d'AVENANT demande à la place son document d'origine : un document signé de l'étude,
- * d'un type que l'avenant complète. L'intervenant d'un ARM est celui de son RM.
+ * d'un type que l'avenant complète. L'intervenant d'un RMAV est celui de son RM.
  *
  * `types` : les types ACTIFS du référentiel, seuls à pouvoir recevoir un document.
  */
@@ -61,8 +62,11 @@ export function FormulaireImport({
   const [intervenantId, setIntervenantId] = useState("");
   const [fichier, setFichier] = useState<File | null>(null);
   const [parentId, setParentId] = useState("");
+  const [livrableId, setLivrableId] = useState("");
   const typeChoisi = types.find((type) => String(type.id) === typeId);
   const avenant = estTypeAvenant(typeChoisi);
+  // MET-20 — un PVFR désigne un livrable de l'étude, choisi parmi ceux de son JSON.
+  const documentLivrable = estTypeLivrable(typeChoisi);
   // Un avenant reprend l'intervenant du document qu'il complète : il n'en désigne pas.
   const documentIntervenant = !avenant && estTypeIntervenant(typeChoisi);
   const intervenants = useIntervenants();
@@ -84,6 +88,10 @@ export function FormulaireImport({
   );
   const parentChoisi = parentsPossibles.some((document) => String(document.id) === parentId);
   const refusParent = refusDocumentParent(importation.error);
+  const json = useEtudeJson(documentLivrable && etude ? String(etude.id) : "");
+  const livrablesPossibles = livrablesDuJson(json.data?.payload);
+  const livrableChoisi = livrablesPossibles.some((livrable) => livrable.id === livrableId);
+  const refusLivrable = refusChamp(importation.error, "livrable_id");
 
   const pret =
     fichier !== null &&
@@ -91,6 +99,7 @@ export function FormulaireImport({
     statut !== "" &&
     etude !== null &&
     (!documentIntervenant || intervenantId !== "") &&
+    (!documentLivrable || livrableChoisi) &&
     (!avenant || parentChoisi);
 
   function indiceEtude(): string {
@@ -113,6 +122,16 @@ export function FormulaireImport({
     setTypeId(valeur);
     setIntervenantId("");
     setParentId("");
+    setLivrableId("");
+  }
+
+  function indiceLivrable(): string | undefined {
+    if (etude === null) return "Choisissez d'abord l'étude.";
+    if (json.isError) return "Les livrables de l'étude n'ont pas pu être lus.";
+    if (json.isSuccess && livrablesPossibles.length === 0) {
+      return "Cette étude n'a encore aucun livrable : ils viennent du phasage technique.";
+    }
+    return undefined;
   }
 
   function indiceParent(): string | undefined {
@@ -149,6 +168,8 @@ export function FormulaireImport({
     if (documentIntervenant) formulaire.append("hubspot_contact_id", intervenantId);
     // De même pour le document d'origine : attendu d'un avenant, refusé de tout autre type.
     if (avenant) formulaire.append("document_parent_id", parentId);
+    // De même pour le livrable : attendu d'un document de livrable, refusé de tout autre type.
+    if (documentLivrable) formulaire.append("livrable_id", livrableId);
     importation.mutate(formulaire, { onSuccess: onFermer });
   }
 
@@ -213,6 +234,27 @@ export function FormulaireImport({
           </Field>
         )}
 
+        {documentLivrable && (
+          <Field libelle="Livrable" indice={indiceLivrable()} erreur={refusLivrable}>
+            {(id) => (
+              <Select
+                id={id}
+                value={livrableChoisi ? livrableId : ""}
+                disabled={etude === null}
+                aria-invalid={refusLivrable !== null || undefined}
+                onChange={(e) => setLivrableId(e.target.value)}
+              >
+                <option value="">Choisir un livrable…</option>
+                {livrablesPossibles.map((livrable) => (
+                  <option key={livrable.id} value={livrable.id}>
+                    {libelleOptionLivrable(livrable)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+
         {avenant && (
           <Field libelle="Document d'origine" indice={indiceParent()} erreur={refusParent}>
             {(id) => (
@@ -269,7 +311,7 @@ export function FormulaireImport({
           onChoisir={setFichier}
         />
 
-        {importation.error && refusParent === null && (
+        {importation.error && refusParent === null && refusLivrable === null && (
           <ErreurImport erreur={importation.error} documentIntervenant={documentIntervenant} />
         )}
       </div>

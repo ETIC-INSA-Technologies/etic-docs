@@ -87,8 +87,9 @@ class Etude(TimestampMixin, Base):
     #: Relation **non parcourue** par l'application : les documents sont lus par requête
     #: filtrée — l'explorateur pagine (`services/documents.py::lister`) et la régénération ne
     #: cherche qu'un document précis, de même type et de même intervenant
-    #: (`services/generation.py::_document_de_meme_type`). Charger tous les documents d'une étude
-    #: pour en garder un se paierait à chaque génération. Déclarée pour le `RESTRICT` de la base.
+    #: (`services/generation/preparation.py::_document_de_meme_type`). Charger tous les
+    #: documents d'une étude pour en garder un se paierait à chaque génération. Déclarée pour
+    #: le `RESTRICT` de la base.
     documents: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="etude",

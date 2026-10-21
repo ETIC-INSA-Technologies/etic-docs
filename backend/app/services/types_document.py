@@ -56,7 +56,7 @@ Création et modification attendent Drive : leur écriture en base, synchrone, p
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from sqlalchemy import Select, func, select
@@ -68,14 +68,19 @@ from app.core import natures
 from app.core.constants import FAMILLE_TRESORERIE
 from app.core.db import conflit_si_doublon
 from app.core.errors import AppError, champ_refuse, conflict, invalid_request, not_found
+from app.integrations.base import CacheCourt
 from app.integrations.docs_slides import (
     MIMES_TEMPLATE_SUPPORTES,
     DocsSlidesClient,
+    LectureEntiere,
     client_docs_slides_partage,
     est_template_supporte,
 )
+from app.integrations.docs_slides_structure import StructureDocument, StructurePresentation
 from app.integrations.drive import (
+    MIME_DOCUMENT,
     MIME_DOSSIER,
+    MIME_PRESENTATION,
     DriveClient,
     FichierDrive,
     client_drive_partage,
@@ -87,6 +92,12 @@ from app.schemas.type_document import (
     TypeDocumentOut,
 )
 from app.services import audit, resolution_balises
+from app.services.rendus import marqueurs
+from app.services.rendus.marqueurs import (
+    AnalyseDocs,
+    AnalysePresentation,
+    Constat,
+)
 
 #: Opérations portées dans `details` de l'entrée d'audit. L'action reste `type.modification`
 #: (vocabulaire figé, `DATABASE.md` §4.7) : c'est `details.operation` qui distingue les cas,
@@ -101,6 +112,9 @@ RAISON_BALISES_HORS_FAMILLE: Final[str] = "balises_hors_famille"
 #: Des balises lisent le document d'origine d'un avenant sur un type qui n'en est pas un (`422`
 #: au rattachement, `409` quand le type cesse d'être un avenant).
 RAISON_BALISES_HORS_AVENANT: Final[str] = "balises_hors_avenant"
+#: Des balises lisent le livrable désigné sur un type qui n'a pas le livrable pour cible (`422`
+#: au rattachement, MET-20).
+RAISON_BALISES_HORS_LIVRABLE: Final[str] = "balises_hors_livrable"
 RAISON_FAMILLE_TYPE_LIE: Final[str] = "famille_type_lie"
 #: `details.raison` du refus de supprimer un type que des documents utilisent (`409`).
 RAISON_TYPE_UTILISE: Final[str] = "type_utilise"
@@ -117,6 +131,8 @@ RAISON_TEMPLATE_TYPE_NON_GENERABLE: Final[str] = "template_type_non_generable"
 RAISON_TEMPLATE_ABSENT: Final[str] = "template_absent"
 RAISON_TEMPLATE_INTROUVABLE: Final[str] = "template_introuvable"
 RAISON_TEMPLATE_NON_REMPLISSABLE: Final[str] = "template_non_remplissable"
+#: Les marqueurs de rendu du template ne se lisent pas (GEN-09) : refus avant toute copie.
+RAISON_TEMPLATE_MAL_FORME: Final[str] = "template_mal_forme"
 
 
 def _normaliser_code(code: str) -> str:
@@ -196,7 +212,8 @@ def est_proposable(
     avenants proposés sur un document (`avenants.types_possibles`) et le champ `generable` servi
     à l'admin (`TypeDocumentOut`, sans type de contrat : un template quelconque ; et
     `contrats_generables`, contrat par contrat) le lisent tous.
-    La génération elle-même (`generation._verifier_type`) refuse dans le détail ce qu'il écarte.
+    La génération elle-même (`generation.preparation._verifier_type`) refuse dans le détail ce
+    qu'il écarte.
     Ne lit que des attributs du type : il s'applique au modèle comme à sa sortie.
     """
     return (
@@ -595,9 +612,19 @@ def remplit_avenant(est_avenant: bool, source: str) -> bool:
     return est_avenant or not resolution_balises.source_avenant(source)
 
 
+def remplit_livrable(cible: str, source: str) -> bool:
+    """Un type de cette cible remplit-il une balise de cette source, côté livrable (MET-20) ?"""
+    return cible == natures.CIBLE_LIVRABLE or not resolution_balises.source_livrable(source)
+
+
 def cles_hors_cible(cible: str, balises: Iterable[Balise]) -> list[str]:
     """Clés, triées, des balises d'intervenant qu'un type de cette cible ne remplirait pas."""
     return sorted(balise.cle for balise in balises if not remplit_intervenant(cible, balise.source))
+
+
+def cles_hors_livrable(cible: str, balises: Iterable[Balise]) -> list[str]:
+    """Clés, triées, des balises de livrable qu'un type de cette cible ne remplirait pas."""
+    return sorted(balise.cle for balise in balises if not remplit_livrable(cible, balise.source))
 
 
 def cles_hors_avenant(est_avenant: bool, balises: Iterable[Balise]) -> list[str]:
@@ -747,6 +774,21 @@ def lister_balises(db: Session, *, type_document_id: int) -> Sequence[Balise]:
     )
 
 
+def balises_du_type(db: Session, type_document: TypeDocument) -> list[Balise]:
+    """Balises qu'un type **déjà chargé** emploie, triées par clé — la lecture de la génération.
+
+    Une requête, sans relire le type ni charger les types de chaque balise : la résolution ne
+    lit d'une balise que sa clé, sa source et son format (`resolution_balises.DefinitionBalise`).
+    """
+    requete = (
+        select(Balise)
+        .join(TypeDocumentBalise, TypeDocumentBalise.balise_id == Balise.id)
+        .where(TypeDocumentBalise.type_document_id == type_document.id)
+        .order_by(Balise.cle)
+    )
+    return list(db.execute(requete).scalars())
+
+
 def _avec_types(db: Session, requete: Select[tuple[Balise]]) -> list[Balise]:
     """Les balises de la requête, triées par clé, leurs types chargés d'avance."""
     requete = requete.options(selectinload(Balise.types_document)).order_by(Balise.cle)
@@ -789,22 +831,7 @@ def remplacer_balises(
             balises_inconnues=inconnues,
         )
     balises = list(trouvees.values())
-    if hors_famille := cles_hors_cible(type_document.cible, balises):
-        raise champ_refuse(
-            "balise_ids",
-            "Ces balises désignent l'intervenant : elles ne se remplissent que sur un document "
-            f"qui désigne un intervenant ({', '.join(hors_famille)}).",
-            type_=RAISON_BALISES_HORS_FAMILLE,
-            balises_hors_famille=hors_famille,
-        )
-    if hors_avenant := cles_hors_avenant(est_type_avenant(type_document), balises):
-        raise champ_refuse(
-            "balise_ids",
-            "Ces balises lisent le document d'origine d'un avenant : elles ne se remplissent que "
-            f"sur un type d'avenant ({', '.join(hors_avenant)}).",
-            type_=RAISON_BALISES_HORS_AVENANT,
-            balises_hors_avenant=hors_avenant,
-        )
+    refuser_inemployables(type_document, balises)
 
     avant = {balise.cle for balise in type_document.balises}
     apres = {balise.cle for balise in balises}
@@ -820,6 +847,36 @@ def remplacer_balises(
         retirees=sorted(avant - apres),
     )
     return balises
+
+
+def refuser_inemployables(type_document: TypeDocument, balises: Sequence[Balise]) -> None:
+    """`422` sur `balise_ids` si une de ces balises ne se remplirait jamais sur ce type : elle
+    désigne l'intervenant, le livrable ou le document d'origine d'un avenant, et le type n'en a
+    pas. Partagée avec l'import des balises de référence (`services/import_balises.py`)."""
+    if hors_famille := cles_hors_cible(type_document.cible, balises):
+        raise champ_refuse(
+            "balise_ids",
+            "Ces balises désignent l'intervenant : elles ne se remplissent que sur un document "
+            f"qui désigne un intervenant ({', '.join(hors_famille)}).",
+            type_=RAISON_BALISES_HORS_FAMILLE,
+            balises_hors_famille=hors_famille,
+        )
+    if hors_livrable := cles_hors_livrable(type_document.cible, balises):
+        raise champ_refuse(
+            "balise_ids",
+            "Ces balises lisent le livrable désigné : elles ne se remplissent que sur un document "
+            f"qui désigne un livrable ({', '.join(hors_livrable)}).",
+            type_=RAISON_BALISES_HORS_LIVRABLE,
+            balises_hors_livrable=hors_livrable,
+        )
+    if hors_avenant := cles_hors_avenant(est_type_avenant(type_document), balises):
+        raise champ_refuse(
+            "balise_ids",
+            "Ces balises lisent le document d'origine d'un avenant : elles ne se remplissent que "
+            f"sur un type d'avenant ({', '.join(hors_avenant)}).",
+            type_=RAISON_BALISES_HORS_AVENANT,
+            balises_hors_avenant=hors_avenant,
+        )
 
 
 def _sous_contrat(type_contrat: str | None) -> str:
@@ -888,22 +945,201 @@ async def template_remplissable(
     return fichier
 
 
-async def cles_du_template(
+@dataclass(frozen=True, slots=True)
+class TemplateExamine:
+    """Un template lu pour la génération ou pour le contrôle à l'association (GEN-09)."""
+
+    fichier: FichierDrive
+    #: Balises **ordinaires** : clé → formes littérales, canonique comprise, dans l'ordre du
+    #: texte. Ni directives, ni balises d'élément d'une ligne modèle ; les balises que les
+    #: conditions `is` interrogent y figurent, sans forme à remplacer.
+    formes: dict[str, tuple[str, ...]]
+    #: Rendus du template (Docs ou Slides), `None` s'il n'en porte pas.
+    rendus: AnalyseDocs | AnalysePresentation | None
+    constats: tuple[Constat, ...]
+
+
+#: Durée de vie d'une analyse de template en cache (`examiner_template`). La version Drive est
+#: dans la clé : un template modifié est relu dès l'examen suivant, quelle que soit la durée.
+#: Celle-ci ne borne que la mémoire, et couvre un parcours de la fenêtre de génération (type,
+#: désignation, acompte, correction, génération), qui examine 4 à 5 fois le même template.
+TTL_CACHE_TEMPLATES_SECONDES: Final[float] = 300.0
+
+#: Plafond d'entrées du cache : un template par type et par type de contrat, une cible chacun
+#: — quelques dizaines en tout. Au-delà, les plus anciennes partent (`CacheCourt`).
+TAILLE_CACHE_TEMPLATES: Final[int] = 64
+
+#: Cache **par processus** de l'examen d'un template : balises ordinaires, rendus et constats,
+#: jamais le fichier (relu à chaque examen) ni la réponse brute de l'API. Clé :
+#: `<file_id>|<version>|<type MIME>|<cible>`, soit tout ce dont l'examen dépend — le contenu du
+#: fichier (sa version), l'API qui le lit et la cible du type, que l'analyse des marqueurs
+#: reçoit. Un paramètre de plus passé à `formes_du_texte` ou à `_analyser` entre dans la clé.
+#: Les entrées ne sortent jamais telles quelles : `examiner_template` en rend une copie.
+_cache_templates: CacheCourt[TemplateExamine] = CacheCourt(TAILLE_CACHE_TEMPLATES)
+
+
+def vider_cache_templates() -> None:
+    """Purge le cache de l'analyse des templates — à appeler entre deux tests."""
+    _cache_templates.vider()
+
+
+def _cle_cache_template(fichier: FichierDrive, cible: str) -> str | None:
+    """Clé du cache de l'examen de `fichier`, ou `None` sans version connue : pas de cache."""
+    if not fichier.version:
+        return None
+    return f"{fichier.id}|{fichier.version}|{fichier.mime_type}|{cible}"
+
+
+def _analyser(
+    structure: StructureDocument | StructurePresentation, cible: str
+) -> AnalyseDocs | AnalysePresentation:
+    """Les marqueurs d'un Google Docs ou d'un Google Slides (`rendus.marqueurs`)."""
+    if isinstance(structure, StructureDocument):
+        return marqueurs.analyser_document(structure, cible=cible)
+    return marqueurs.analyser_presentation(structure, cible=cible)
+
+
+async def analyser_structure(
+    client: DocsSlidesClient, file_id: str, mime_type: str, cible: str
+) -> AnalyseDocs | AnalysePresentation:
+    """Lit la structure d'un fichier (`lire_structure`) et en analyse les marqueurs — la copie
+    d'un template, relue avant sa composition (`generation/ecriture.py`). `cible` : celle du
+    type, comme pour le template. L'analyse, du calcul pur sur une réponse de Google qui peut
+    peser plusieurs centaines de kilo-octets, tourne hors de la boucle d'événements."""
+    structure = await client.lire_structure(file_id=file_id, mime_type=mime_type)
+    return await run_in_threadpool(_analyser, structure, cible)
+
+
+async def examiner_template(
     type_document: TypeDocument,
     *,
     type_contrat: str | None = None,
     drive: DriveClient | None = None,
     docs_slides: DocsSlidesClient | None = None,
-) -> list[str]:
-    """Clés des balises `{{…}}` écrites dans le template du type — celui qu'une étude de
-    `type_contrat` retiendrait —, dans l'ordre du texte.
+) -> TemplateExamine:
+    """Le template retenu pour une étude de `type_contrat` (`template_remplissable`), ses
+    balises et ses marqueurs de rendu (GEN-02, GEN-09).
 
-    Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent,
-    template par template : les balises du type valent pour tous (MET-04 amendée). La lecture
-    de la génération (`template_remplissable`, `resolution_balises.cles_du_texte`), sans rien
-    créer.
+    Le template est lu **une fois**, entier (`DocsSlidesClient.lire_entier`) : son texte donne
+    les balises, et la même réponse sa structure quand il faut l'analyser. Un template **sans
+    marqueur** suit le chemin de toujours. Un Google Docs dont le texte annonce des marqueurs
+    (`rendus.marqueurs.porte_des_marqueurs`) est analysé **structuré**, pour situer ses lignes
+    modèles et ses blocs ; ses directives et ses balises d'élément sortent alors des balises
+    ordinaires — la résolution ne les refuse pas comme des clés que le type n'emploie pas —, et
+    les balises que ses conditions interrogent y entrent. La cible du type est passée aux
+    analyses : dans un document qui désigne un intervenant ou un livrable, les balises de cet
+    élément restent ordinaires (`marqueurs.LISTE_DESIGNEE_PAR_CIBLE`).
+
+    Un **Google Slides** est toujours analysé structuré : ses directives sont dans les notes du
+    présentateur, que le relevé du texte ignore, et une diapositive conditionnelle n'a parfois
+    aucune autre marque.
+
+    L'analyse est **mise en cache** sur la version Drive du fichier (`_cache_templates`) : un
+    template inchangé depuis l'examen précédent ne coûte que le `files.get` de
+    `template_remplissable`, qui a lieu de toute façon — présence, corbeille, type. Une
+    modification change la version, et le template est relu dès l'examen suivant. Ce qui est
+    rendu est une copie : le fichier est celui du `files.get` qui vient d'avoir lieu, et les
+    balises un dictionnaire neuf, qu'un appelant peut modifier sans toucher à l'entrée.
     """
     fichier = await template_remplissable(type_document, type_contrat=type_contrat, drive=drive)
+    cible = type_document.cible
+    cle = _cle_cache_template(fichier, cible)
+    examine = None if cle is None else _cache_templates.lire(cle)
+    if examine is None:
+        examine = await _lire_et_analyser(fichier, cible, docs_slides)
+        if cle is not None:
+            _cache_templates.ecrire(cle, examine, TTL_CACHE_TEMPLATES_SECONDES)
+    return replace(examine, fichier=fichier, formes=dict(examine.formes))
+
+
+async def _lire_et_analyser(
+    fichier: FichierDrive, cible: str, docs_slides: DocsSlidesClient | None
+) -> TemplateExamine:
+    """Le template lu entier et analysé — l'examen sans cache (`examiner_template`). Le relevé
+    et l'analyse, du calcul pur, tournent hors de la boucle d'événements (`_examiner_lecture`).
+    """
     client_docs = docs_slides or client_docs_slides_partage()
-    texte = await client_docs.texte(file_id=fichier.id, mime_type=str(fichier.mime_type))
-    return resolution_balises.cles_du_texte(texte)
+    lu = await client_docs.lire_entier(file_id=fichier.id, mime_type=str(fichier.mime_type))
+    return await run_in_threadpool(_examiner_lecture, fichier, cible, lu)
+
+
+def _examiner_lecture(fichier: FichierDrive, cible: str, lu: LectureEntiere) -> TemplateExamine:
+    """Balises ordinaires et marqueurs de rendu d'un template lu entier (`_lire_et_analyser`)."""
+    mime_type = str(fichier.mime_type)
+    formes = resolution_balises.formes_du_texte(lu.texte)
+    if not (
+        mime_type == MIME_PRESENTATION
+        or (mime_type == MIME_DOCUMENT and marqueurs.porte_des_marqueurs(formes, cible=cible))
+    ):
+        return TemplateExamine(fichier=fichier, formes=formes, rendus=None, constats=())
+    analyse = _analyser(lu.structure(), cible)
+    ordinaires = {
+        cle: valeur for cle, valeur in formes.items() if cle not in analyse.cles_composition
+    }
+    for cle in analyse.cles_conditions:
+        ordinaires.setdefault(cle, ())
+    return TemplateExamine(
+        fichier=fichier,
+        formes=ordinaires,
+        rendus=analyse if analyse.porte_des_rendus else None,
+        constats=analyse.constats,
+    )
+
+
+def refus_template_mal_forme(type_document: TypeDocument, constats: Sequence[Constat]) -> AppError:
+    """`409 template_mal_forme` : les marqueurs du template ne se lisent pas (GEN-09)."""
+    return conflict(
+        f"Le template du type « {type_document.code} » porte des marqueurs mal formés : "
+        f"{constats[0].message} Corrigez le template, puis relancez la génération.",
+        raison=RAISON_TEMPLATE_MAL_FORME,
+        type_document_id=type_document.id,
+        code=type_document.code,
+        constats=[{"code": c.code.value, "message": c.message} for c in constats],
+    )
+
+
+async def lire_template(
+    type_document: TypeDocument,
+    *,
+    type_contrat: str | None = None,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> tuple[FichierDrive, dict[str, tuple[str, ...]], AnalyseDocs | AnalysePresentation | None]:
+    """Le template retenu pour une étude de `type_contrat`, ses balises ordinaires (clé →
+    formes littérales, canonique comprise, dans l'ordre du texte) et ses rendus, Docs ou Slides
+    (`examiner_template`).
+
+    **La** lecture d'un template par la génération, avant toute copie : elle y prend les clés à
+    résoudre, les formes à remplacer puis contrôler, et les rendus à composer. Un template aux
+    marqueurs mal formés est refusé ici (`409 template_mal_forme`) — sans fichier créé.
+    """
+    examine = await examiner_template(
+        type_document, type_contrat=type_contrat, drive=drive, docs_slides=docs_slides
+    )
+    if examine.constats:
+        raise refus_template_mal_forme(type_document, examine.constats)
+    return examine.fichier, examine.formes, examine.rendus
+
+
+async def controler_template(
+    type_document: TypeDocument,
+    *,
+    type_contrat: str | None = None,
+    drive: DriveClient | None = None,
+    docs_slides: DocsSlidesClient | None = None,
+) -> tuple[list[str], tuple[Constat, ...]]:
+    """Clés des balises ordinaires écrites dans le template du type — celui qu'une étude de
+    `type_contrat` retiendrait —, dans l'ordre du texte, et les **constats** de ses marqueurs.
+
+    Ce que l'écran confronte aux balises du type pour proposer d'ajouter celles qui manquent,
+    template par template : les balises du type valent pour tous (MET-04 amendée). Les
+    constats nomment ce qui manque ou est mal formé dans les marqueurs de rendu (GEN-09) — un
+    template sans rendu n'en a aucun, et rien n'est refusé ici : l'association reste libre.
+    """
+    examine = await examiner_template(
+        type_document,
+        type_contrat=type_contrat,
+        drive=drive,
+        docs_slides=docs_slides,
+    )
+    return list(examine.formes), examine.constats

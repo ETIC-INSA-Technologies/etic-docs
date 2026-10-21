@@ -1,5 +1,7 @@
 /**
- * Saisie de la répartition des JEH entre les intervenants (PHA-05).
+ * Saisie de la répartition des JEH entre les intervenants (PHA-05), issue de l'attente. Sur une
+ * analyse prête, la répartition se corrige avec la phase elle-même, dans l'éditeur des phases et
+ * des livrables (`phasage/CorrectionApercu.tsx`, GEN-17).
  *
  * Un phasage ne nomme pas les intervenants : ils sont pris parmi les contacts « Intervenant.e » de
  * la transaction. Seul, un intervenant réalise tous les JEH sans saisie ; à plusieurs, c'est
@@ -19,7 +21,6 @@
  */
 
 import {
-  Button,
   Divider,
   Flex,
   LoadingButton,
@@ -29,6 +30,7 @@ import {
 import { useState } from 'react';
 
 import type { JehIntervenant, RepartitionPhasage } from '../../api/types.ts';
+import { entierOuNul, resteDePhase } from '../../corrections.ts';
 import { nomIntervenant } from '../../format.ts';
 import type { ActionPhasage } from '../../hooks/usePhasage.ts';
 
@@ -47,22 +49,6 @@ function saisieInitiale(repartition: RepartitionPhasage): number[][] {
   return repartition.phases.map((phase) =>
     phase.intervenants.map((jeh) => jeh.nb_jeh),
   );
-}
-
-/** Une valeur saisie ramenée à un nombre entier de JEH, positif ou nul. */
-function jehSaisi(valeur: number): number {
-  return Number.isFinite(valeur) ? Math.max(0, Math.round(valeur)) : 0;
-}
-
-/** Ce qu'il reste à répartir sur une phase, dit en une ligne ; `null` quand elle tombe juste. */
-function resteDePhase(attendu: number, saisi: number): string | null {
-  if (saisi < attendu) {
-    return `Reste ${attendu - saisi} JEH à répartir.`;
-  }
-  if (saisi > attendu) {
-    return `${saisi - attendu} JEH de trop.`;
-  }
-  return null;
 }
 
 export function RepartitionJeh({
@@ -87,7 +73,8 @@ export function RepartitionJeh({
   ) => {
     setSaisie((precedente) => {
       const suivante = precedente.map((ligne) => [...ligne]);
-      suivante[rangPhase][rangIntervenant] = jehSaisi(valeur);
+      // Un champ vidé compte 0 : la somme de la phase reste lisible pendant la saisie.
+      suivante[rangPhase][rangIntervenant] = entierOuNul(valeur) ?? 0;
       return suivante;
     });
   };
@@ -149,45 +136,6 @@ export function RepartitionJeh({
       >
         Enregistrer la répartition
       </LoadingButton>
-    </Flex>
-  );
-}
-
-/**
- * Une analyse prête dont la transaction a plusieurs intervenants : la répartition reste
- * modifiable, derrière un bouton pour ne pas encombrer l'aperçu.
- */
-export function ModificationRepartition(props: ProprietesRepartitionJeh) {
-  const [ouverte, setOuverte] = useState(false);
-
-  if (!ouverte) {
-    return (
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={props.actionEnCours !== null}
-        onClick={() => {
-          setOuverte(true);
-        }}
-      >
-        Modifier la répartition des JEH
-      </Button>
-    );
-  }
-
-  return (
-    <Flex direction="column" gap="extra-small">
-      <RepartitionJeh {...props} />
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={props.actionEnCours !== null}
-        onClick={() => {
-          setOuverte(false);
-        }}
-      >
-        Annuler
-      </Button>
     </Flex>
   );
 }

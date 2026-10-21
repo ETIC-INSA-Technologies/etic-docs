@@ -100,7 +100,7 @@ def test_sans_reglage_les_noms_d_etic_sont_en_vigueur(client, entetes_manage) ->
         "type_contrat",
         "association",
     }
-    assert len(entrees) == 7 + 6 + 3 + 4
+    assert len(entrees) == 9 + 6 + 3 + 4
     assert reponse.json()["avertissements"] == []
 
 

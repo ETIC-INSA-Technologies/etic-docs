@@ -466,13 +466,64 @@ export interface paths {
          *     document d'une autre étude reçoit `404`, comme un identifiant inconnu.
          *
          *     Rend le **contexte complet**, comme les autres écritures de ce routeur : la nouvelle entrée
-         *     apparaît dans sa section — ou sous son intervenant — sans second aller-retour.
+         *     apparaît dans sa section — ou sous son intervenant — sans second aller-retour. Ses
+         *     `avertissements` disent ce qui reste à reprendre à la main (GEN-12).
          *
          *     Refus identiques à ceux de l'admin, tous **avant** la copie du template : `502` / `409
          *     etude_incoherente` (MET-10), `409 donnees_manquantes` (GEN-04), `422` sur `confirmation`
          *     (GEN-06), `422` sur `hubspot_contact_id` (MET-16).
          */
         post: operations["generation_document_api_v1_carte_generation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/generation/acompte": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre l'acompte d'une PC, CE ou BC (GEN-18)
+         * @description « Enregistrer » de la fenêtre d'acompte : écrit le choix dans le JSON d'étude et rend
+         *     **l'aperçu recalculé** de la même cible, que la carte affiche à la place du sien.
+         *
+         *     `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/acompte`) : `422` sur
+         *     `pourcentage` (`pourcentage_hors_plage`, `pourcentage_au_centieme`) ou `type_document_id`
+         *     (`acompte_non_attendu`), refus du type, `502` / `409 etude_incoherente` (MET-10).
+         */
+        post: operations["generation_acompte_api_v1_carte_generation_acompte_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/generation/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre la correction des phases et des livrables, avant la génération (GEN-17)
+         * @description La fenêtre de correction confirmée : écrit les phases ou les livrables corrigés dans le
+         *     JSON d'étude, journalise (`json.correction`), annonce les incohérences créées (MET-17), et
+         *     rend l'**aperçu recalculé** — la fenêtre de génération reste ouverte dessus, non générable
+         *     tant qu'un phasage incohérent reste ouvert.
+         *
+         *     Mêmes refus que `POST /generation/correction` de l'admin. `eticdocs.write` requis.
+         */
+        post: operations["generation_correction_api_v1_carte_generation_correction_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -492,10 +543,11 @@ export interface paths {
          * Aperçu d'une génération (HUB-08, GEN-04, GEN-06)
          * @description Ce que la génération produirait, **sans rien créer** : le seul aller-retour d'avant-clic.
          *
-         *     La carte y lit les deux choses que HUB-08 lui demande d'afficher avant de générer : les
-         *     **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de rétribution
-         *     manquant renvoie à la fenêtre « Rétribution » (GEN-08) —, et la **confirmation** due si un
-         *     document de ce type est déjà envoyé ou signé (GEN-06).
+         *     La carte y lit ce que HUB-08 lui demande d'afficher avant de générer : les **demandes** de
+         *     la fenêtre, décidées par le serveur (§5.7) — intervenant ou livrable à désigner, puis la
+         *     **confirmation** due si un document de ce type est déjà envoyé ou signé (GEN-06) —, et les
+         *     **données manquantes** avec l'endroit où corriger chacune (GEN-04) — un taux de
+         *     rétribution manquant renvoie à la fenêtre « Rétribution » (GEN-08).
          *
          *     `eticdocs.write` requis, et `CarteAction` comme toute écriture : l'aperçu **resynchronise**
          *     (MET-10) pour annoncer ce que la génération ferait maintenant. Un `read` reçoit `403` et ne
@@ -505,6 +557,31 @@ export interface paths {
          *     pas encore ses listes.
          */
         post: operations["generation_simulation_api_v1_carte_generation_simulation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/generation/type-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre le type de client de l'étude (GEN-14)
+         * @description Choix du type de client dans la fenêtre de génération : l'écrit dans le JSON d'étude et
+         *     rend **l'aperçu recalculé** de la même cible, que la carte affiche à la place du sien.
+         *
+         *     `eticdocs.write` requis. Mêmes refus que l'admin (`/generation/type-client`) : `422` sur
+         *     `type_client`, refus du type — dont `422 type_client_non_attendu`, avant HubSpot —, `502` /
+         *     `409 etude_incoherente` (MET-10).
+         */
+        post: operations["generation_type_client_api_v1_carte_generation_type_client_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -598,6 +675,29 @@ export interface paths {
          *     traitement et sans le moindre appel sortant.
          */
         post: operations["phasage_completer_api_v1_carte_phasage_completer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/carte/phasage/corriger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Corrige les phases et les livrables d'une analyse prête, avant confirmation (PHA-06)
+         * @description Corrige le résultat de l'analyse prête ; l'aperçu servi en retour est recalculé.
+         *
+         *     Mêmes refus que l'admin : `409 analyse_non_prete`, `422` sur `phases`, `409
+         *     correction_incoherente` (PHA-04, rien d'enregistré), et ceux de MET-10.
+         */
+        post: operations["phasage_corriger_api_v1_carte_phasage_corriger_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -824,6 +924,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{document_id}/livrable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rattache un document à un autre livrable (MET-20)
+         * @description Le document désigne désormais ce livrable de son étude, journalisé `document.livrable`.
+         *
+         *     Sert surtout à un document **orphelin**, dont le livrable a quitté le JSON d'étude : son
+         *     signalement se lève, et il redevient régénérable. Refus : `404` document introuvable ;
+         *     `422` sur `livrable_id` — document d'une autre cible (`livrable_non_attendu`), livrable
+         *     absent du JSON (`livrable_inconnu`, `livrable_disparu`) ; `409` (`details.raison =
+         *     "livrable_deja_documente"`) si le livrable a déjà un autre document du même type.
+         */
+        patch: operations["rattacher_livrable_api_v1_documents__document_id__livrable_patch"];
+        trace?: never;
+    };
     "/api/v1/documents/{document_id}/pdf": {
         parameters: {
             query?: never;
@@ -843,8 +969,10 @@ export interface paths {
          *
          *     Refus : `404` document introuvable ; `409` (`details.raison`) sur un document **importé**
          *     (`export_impossible` — un `.docx` ou un PDF déposé par un membre n'est pas un document natif
-         *     Google) ou dont le fichier a disparu du Drive partagé (`document_absent_du_drive`) ; `502`
-         *     si le Drive est indisponible (NFR-06).
+         *     Google), dont le fichier a disparu du Drive partagé (`document_absent_du_drive`), ou qui a
+         *     changé pendant l'export — régénéré, ou exporté en même temps (`pdf_concurrent`, le PDF
+         *     produit mis à la corbeille : relancer l'export suffit) ; `502` si le Drive est indisponible
+         *     (NFR-06).
          *
          *     Pas de resynchronisation (MET-10) : un export ne lit ni n'écrit le JSON d'étude.
          */
@@ -1089,16 +1217,19 @@ export interface paths {
          *     indisponible et `409 etude_incoherente` (MET-10) ; `404` étude ou type introuvable ; `400`
          *     type archivé ; `409` (`details.raison` : `type_non_generable` pour une facture,
          *     `template_absent`, `template_introuvable`,
-         *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ;
+         *     `template_non_remplissable`) ; `422` sur `hubspot_contact_id` (MET-16) ; `422` sur
+         *     `livrable_id` (MET-20 : `livrable_obligatoire`, `livrable_non_attendu`, `livrable_inconnu`,
+         *     `livrable_disparu` — la régénération d'un document dont le livrable a quitté le JSON) ;
          *     `409 donnees_manquantes` avec `details.donnees_manquantes` (GEN-04) ; `422` sur
          *     `confirmation` (`details.errors[0].type = "confirmation_requise"`) pour la régénération d'un
          *     document envoyé ou signé (GEN-06).
          *
          *     Un **avenant** (§5.3, §15.14) se génère avec `document_parent_id`, le document signé qu'il
          *     complète — l'un des `types_avenant_possibles` de ce document pour type. Son fichier porte
-         *     son rang (`3732 - AV2 - Avenant`) ; un ARM reprend l'intervenant de son RM. Refus propres :
-         *     `422` sur `document_parent_id`, `404` si le document n'est pas de l'étude, `409
-         *     document_parent_non_signe`. Un avenant n'attend jamais de confirmation : seul son
+         *     son rang (`3732 - CE AV2 - …`), sauf une rupture (`3732 - CE RU - …`) ; un RMAV reprend
+         *     l'intervenant de son RM. Refus propres : `422` sur `document_parent_id`, `404` si le
+         *     document n'est pas de l'étude, `409 document_parent_non_signe`, `409 rupture_deja_engagee`
+         *     (une seule rupture par document, §15.29). Un avenant n'attend jamais de confirmation : seul son
          *     brouillon généré se remplace, sinon c'est l'avenant suivant.
          *
          *     `confirmation: true` ne sert qu'à ce dernier cas : le remplacement d'un brouillon généré n'en
@@ -1108,8 +1239,87 @@ export interface paths {
          *     coupée par la mise en forme, nommée dans `details.balises`) et `409 brouillon_modifie` (le
          *     brouillon à remplacer a changé entre-temps) — et des pannes : chacun met la copie à la
          *     corbeille du Drive et annule l'écriture (NFR-06).
+         *
+         *     `avertissements` : ce qu'une génération aboutie laisse à reprendre à la main — une
+         *     diapositive dont le texte déborde de son cadre (GEN-12) ; vide le plus souvent.
          */
         post: operations["generer_document_api_v1_generation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/generation/acompte": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre l'acompte d'une PC, CE ou BC (GEN-18)
+         * @description Écrit dans le JSON d'étude le choix de la fenêtre d'acompte — actif ou non, et son
+         *     pourcentage du montant total HT de l'étude, frais compris — et rend **l'aperçu recalculé**
+         *     de la même cible : l'écran remplace le sien par celui-là.
+         *
+         *     S'enregistre avant la génération, qui n'en porte rien : un échec de la génération ne perd
+         *     pas le choix. Journalisé (`acompte.confirmation`), précédé d'une resynchronisation (MET-10).
+         *
+         *     Refus, avant toute écriture : `422` sur `pourcentage` (`pourcentage_hors_plage`, hors de 1
+         *     à 99 ; `pourcentage_au_centieme`) ;
+         *     `404`, `400`, `409` du type comme la génération, et `422` sur `type_document_id`
+         *     (`acompte_non_attendu` : ni PC, ni CE, ni BC), avant HubSpot ; `502` / `409 etude_incoherente`
+         *     (MET-10). Puis ceux de la simulation.
+         */
+        post: operations["enregistrer_acompte_api_v1_generation_acompte_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/generation/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre la correction des phases et des livrables, avant la génération (GEN-17)
+         * @description Écrit dans le JSON d'étude les phases ou les livrables corrigés dans la fenêtre de
+         *     génération, puis rend l'aperçu recalculé (§5.7 : une fenêtre qui écrit le JSON s'enregistre
+         *     à part, avant la génération).
+         *
+         *     Les phases se corrigent à leur place (autant que le JSON en porte) ; les livrables sont
+         *     remplacés dans leur nouvel ordre, chacun avec l'identifiant servi par l'aperçu — un
+         *     livrable ajouté n'en a pas, ETIC Docs l'attribue (MET-20). Les champs calculés sont
+         *     recalculés (MET-06) et l'écriture est journalisée (`json.correction`).
+         *
+         *     Les incohérences créées sont enregistrées avec la correction et **annoncées**
+         *     (`incoherences_creees`) ; un phasage incohérent rend ensuite l'aperçu non générable, avec
+         *     son motif, et la génération le refuse (MET-10) tant que JSON et transaction ne concordent
+         *     pas. Une correction qui rétablit la concordance le lève.
+         *
+         *     Refus, tous avant l'écriture, dans cet ordre : `422` sur `confirmation` ; `404`, `400`,
+         *     `409` du type comme à la génération ; `422` sur une liste que la nature du type ne corrige
+         *     pas (`liste_non_corrigee`) ; ceux du document d'origine d'un avenant
+         *     (`document_parent_id`, le BC d'un BC rectificatif) comme à la génération — type et document
+         *     d'origine sont contrôlés avant HubSpot ; `502` / `409
+         *     etude_incoherente` (MET-10 — un phasage incohérent seul n'en est pas : c'est la correction
+         *     qui le répare) ; `422` sur `phases` si leur nombre a changé (`nombre_de_phases`) ; `409
+         *     correction_incoherente` (`ecarts = ["repartition_a_saisir"]`) si, à plusieurs
+         *     intervenants, la répartition en omet un de la transaction relue — seule incohérence
+         *     refusée avant d'écrire : à relancer l'aperçu, qui sert les intervenants actuels ; des JEH
+         *     donnés à un contact qui n'est plus intervenant sont enregistrés puis signalés ; `422
+         *     json_schema_invalid` pour un identifiant de livrable inconnu.
+         */
+        post: operations["corriger_avant_generation_api_v1_generation_correction_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1127,19 +1337,55 @@ export interface paths {
         put?: never;
         /**
          * Aperçu d'une génération, sans rien créer (GEN-04, GEN-06)
-         * @description Ce que la génération produirait : données manquantes et régénération.
+         * @description Ce que la génération produirait : demandes de la fenêtre, données manquantes et
+         *     régénération.
          *
          *     À appeler **avant** de générer : les refus de la génération sont ceux de cette route, à
-         *     ceci près qu'elle les **rend** au lieu de les lever. Une donnée manquante arrive avec sa
+         *     ceci près qu'elle les **rend** au lieu de les lever. Les `demandes` disent ce que la
+         *     fenêtre doit demander, dans l'ordre (§5.7) : un intervenant ou un livrable à désigner —
+         *     l'aperçu s'arrête alors là, sans rien lire d'autre —, puis la confirmation d'une
+         *     régénération. Une donnée manquante arrive avec sa
          *     provenance et la phrase qui dit où la corriger (GEN-04) — un taux de rétribution manquant
          *     renvoie à la fenêtre « Rétribution » de la carte (GEN-08) ; un document de même type déjà
          *     présent arrive avec l'issue qui l'attend et l'avenant suggéré (GEN-06).
          *
          *     Aucun fichier n'est créé, aucun document référencé. La **resynchronisation a lieu**
          *     (MET-10) : l'aperçu annonce ce que la génération ferait maintenant, pas ce qu'elle aurait
-         *     fait sur un JSON périmé — d'où les mêmes `502` et `409 etude_incoherente` qu'elle.
+         *     fait sur un JSON périmé — d'où les mêmes `502` et `409 etude_incoherente` qu'elle, sauf
+         *     pour un phasage incohérent seul : l'aperçu sert alors la correction qui le répare (GEN-17)
+         *     et le rend dans `incoherences_ouvertes`, génération impossible. `cible` est ce que la
+         *     génération renvoie, telle quelle.
          */
         post: operations["simuler_generation_api_v1_generation_simulation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/generation/type-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enregistre le type de client de l'étude (GEN-14)
+         * @description Écrit dans le JSON d'étude le type de client choisi dans la fenêtre — particulier ou
+         *     entreprise — et rend **l'aperçu recalculé** de la même cible : l'écran remplace le sien
+         *     par celui-là, blocs conditionnels et données manquantes compris.
+         *
+         *     S'enregistre avant la génération, qui n'en porte rien. Journalisé
+         *     (`type_client.confirmation`), précédé d'une resynchronisation (MET-10). Refus, avant toute
+         *     écriture : `422` sur `type_client` ; `404`, `400`, `409` du type comme la génération,
+         *     `409 template_mal_forme`, et `422` sur `type_document_id` (`type_client_non_attendu` : le
+         *     template du type n'interroge pas le type de client, l'aperçu ne le demande pas), avant
+         *     HubSpot ; `502` / `409 etude_incoherente` (MET-10). Puis ceux de la simulation.
+         */
+        post: operations["enregistrer_type_client_api_v1_generation_type_client_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1306,11 +1552,20 @@ export interface paths {
          *     indisponible) : c'est la contrepartie de l'usage unique tenu par la base. L'utilisateur en
          *     redemande un depuis la carte.
          *
-         *     Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `400`
-         *     (`format_non_accepte`, `fichier_trop_volumineux`), `409` (`analyse_deja_ouverte`,
-         *     `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA non enregistrée), plus
-         *     ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est rangé dans le dossier
-         *     Drive de l'étude, sans devenir un document d'étude : l'analyse le désigne (`lien_drive`).
+         *     **Les droits du membre sont relus au dépôt** (audit sécurité du 2026-10-21, m1) : le lien
+         *     a été émis pour un `write`, mais un droit retiré, ou un compte passé `disabled` ou
+         *     `alumni`, dans ETIC Members entre l'émission et le dépôt doit refuser le dépôt — comme la
+         *     carte le refuse au plus tard 30 s après le retrait (cache des droits). La relecture suit
+         *     la consommation : un lien refusé pour droit retiré ne reste pas utilisable, et un refus
+         *     pour panne d'ETIC Members (`502`) se règle en redemandant un lien.
+         *
+         *     Refus possibles, tous **avant** tout dépôt sur le Drive : `401` (lien), `403`
+         *     (`forbidden` avec `required_permission`, `account_disabled`, `account_alumni`), `502`
+         *     (ETIC Members indisponible), `400` (`format_non_accepte`, `fichier_trop_volumineux`), `409`
+         *     (`analyse_deja_ouverte`, `type_contrat_sans_phasage`), `404` (clé API du fournisseur d'IA
+         *     non enregistrée), plus ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est
+         *     rangé dans le dossier Drive de l'étude, sans devenir un document d'étude : l'analyse le
+         *     désigne (`lien_drive`).
          */
         post: operations["deposer_depuis_lien_api_v1_phasage_depot_post"];
         delete?: never;
@@ -1406,6 +1661,35 @@ export interface paths {
          *     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
          */
         post: operations["completer_api_v1_phasage__etude_id__completer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phasage/{etude_id}/corriger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Corrige les phases et les livrables d'une analyse prête, avant confirmation (PHA-06)
+         * @description Corrige le résultat de l'analyse prête — l'aperçu servi en retour est recalculé.
+         *
+         *     Les phases se corrigent à leur place, avec la répartition de leurs JEH quand la transaction
+         *     a plusieurs intervenants ; les livrables et les éléments à fournir par le client sont
+         *     remplacés dans leur nouvel ordre, ces derniers avec leurs phases. Rien n'est écrit au JSON
+         *     d'étude : la confirmation reste celle de PHA-06.
+         *
+         *     Refus, sans rien enregistrer : `409 analyse_non_prete` ; `422` sur `phases` (nombre changé,
+         *     phase qui ne tombe pas juste) ; `409 correction_incoherente` si la transaction contredit la
+         *     correction (PHA-04, écarts nommés) ; `502` / `409` de MET-10.
+         */
+        post: operations["corriger_api_v1_phasage__etude_id__corriger_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1617,8 +1901,13 @@ export interface paths {
          *
          *     Rien n'est écrit. Refus `409` : pas de template (`template_absent`), template disparu
          *     (`template_introuvable`) ou non remplissable ; Google indisponible : `502 service=drive`.
-         *     Les notes du présentateur d'un Slides ne sont pas lues : une balise qui n'y figure que là
-         *     n'est pas relevée.
+         *     Une balise ordinaire qui ne figure que dans les notes du présentateur d'un Slides n'est pas
+         *     relevée ; les directives de rendu qui y sont écrites, elles, sont contrôlées.
+         *
+         *     `constats` : ce qui manque ou est mal formé dans les marqueurs de rendu du template (GEN-09)
+         *     — ligne modèle ambiguë, bloc non fermé, condition ou liste inconnue, zone ou légende
+         *     absente. Rien n'est refusé : la génération, elle, refusera ce template tant qu'ils
+         *     restent.
          */
         get: operations["lire_balises_template_api_v1_types_document__type_document_id__balises_template_get"];
         put?: never;
@@ -1661,6 +1950,76 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * Acompte
+         * @description Acompte d'une PC, CE ou BC (GEN-18) : le dernier choix confirmé dans la fenêtre
+         *     d'acompte de leur génération, seule provenance du bloc (§5.4) — un seul bloc pour les
+         *     trois : un choix fait à la PC pré-remplit la CE, et inversement (§15.25).
+         *
+         *     `pourcentage` est conservé même quand l'acompte est désactivé, pour pré-remplir la fenêtre
+         *     suivante avec le dernier choix ; actif ou non, il tient dans la même plage.
+         */
+        Acompte: {
+            /** Actif */
+            actif: boolean;
+            /** Pourcentage */
+            pourcentage: number;
+        };
+        /**
+         * AcompteGenerationCarteIn
+         * @description Fenêtre d'acompte enregistrée depuis la carte (GEN-18).
+         */
+        AcompteGenerationCarteIn: {
+            /** Actif */
+            actif: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /**
+             * Pourcentage
+             * @description Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, `pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de nouveau.
+             */
+            pourcentage: number;
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * AcompteGenerationIn
+         * @description Fenêtre d'acompte enregistrée depuis l'admin (GEN-18) : la cible de l'aperçu, et le choix.
+         *
+         *     La cible (type, désignations, document d'origine) est celle de l'aperçu que la route rend
+         *     recalculé ; le type doit être de ceux qui demandent l'acompte (PC, CE, BC).
+         */
+        AcompteGenerationIn: {
+            /** Actif */
+            actif: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Etude Id */
+            etude_id: number;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /**
+             * Pourcentage
+             * @description Part du montant total hors taxe de l'étude, frais compris (30 pour 30 %), de 1 à 99 inclus, au centième, que l'acompte soit actif ou non — la plage du bloc `acompte` du JSON d'étude et du pourcentage par défaut des Paramètres. Refus : `pourcentage_hors_plage`, `pourcentage_au_centieme`. Désactivé, le pourcentage est conservé pour être proposé de nouveau.
+             */
+            pourcentage: number;
+            /** Type Document Id */
+            type_document_id: number;
+        };
         /**
          * AnalyseCarteOut
          * @description État d'une analyse tel que la carte l'affiche — forme rendue par ses six routes (HUB-07).
@@ -1780,7 +2139,7 @@ export interface components {
          */
         ApercuCarteOut: {
             /** Elements Client */
-            elements_client: components["schemas"]["LivrableCarteOut"][];
+            elements_client: components["schemas"]["ElementClientCarteOut"][];
             /** Livrables */
             livrables: components["schemas"]["LivrableCarteOut"][];
             /** Phases */
@@ -1802,6 +2161,8 @@ export interface components {
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -1810,15 +2171,18 @@ export interface components {
          * @description Ce que la génération produirait, **sans rien créer** (GEN-04, GEN-06).
          *
          *     C'est l'aperçu de HUB-08 et d'ADM-06, et le seul aller-retour dont l'écran a besoin avant
-         *     de générer : il y lit ce qui manque et ce qui sera remplacé. Un taux de rétribution manquant
-         *     y est une donnée manquante comme une autre : il se règle dans la fenêtre « Rétribution » de
-         *     la carte (`schemas/retribution.py`, GEN-08), pas ici.
+         *     de générer : il y lit ce que la fenêtre demande, ce qui manque et ce qui sera remplacé. Un
+         *     taux de rétribution manquant y est une donnée manquante comme une autre : il se règle dans
+         *     la fenêtre « Rétribution » de la carte (`schemas/retribution.py`, GEN-08), pas ici.
          *
          *     Comme la simulation d'une édition du JSON (MET-17), l'aperçu **resynchronise** d'abord
          *     (MET-10) : ce qu'il annonce est ce que la génération ferait à l'instant, pas ce qu'elle
          *     aurait fait sur un JSON périmé.
          */
         ApercuGenerationOut: {
+            cible: components["schemas"]["CibleGenerationOut"];
+            /** Demandes */
+            demandes: (components["schemas"]["DemandeIntervenantOut"] | components["schemas"]["DemandeLivrableOut"] | components["schemas"]["DemandeTypeClientOut"] | components["schemas"]["DemandeAcompteOut"] | components["schemas"]["DemandePhasesOut"] | components["schemas"]["DemandeLivrablesOut"] | components["schemas"]["DemandeElementsClientOut"] | components["schemas"]["DemandeConfirmationOut"])[];
             /** Donnees Manquantes */
             donnees_manquantes: components["schemas"]["DonneeManquanteOut"][];
             /** Etude Id */
@@ -1832,8 +2196,8 @@ export interface components {
             famille_libelle: string;
             /** Generation Possible */
             generation_possible: boolean;
-            /** Hubspot Contact Id */
-            hubspot_contact_id: string | null;
+            /** Incoherences Ouvertes */
+            incoherences_ouvertes: components["schemas"]["IncoherencePrevue"][];
             /** Nom Fichier */
             nom_fichier: string;
             regeneration: components["schemas"]["RegenerationOut"] | null;
@@ -1841,6 +2205,8 @@ export interface components {
             sources_indisponibles: string[];
             /** Type Code */
             type_code: string;
+            /** Type Code Affiche */
+            type_code_affiche: string;
             /** Type Document Id */
             type_document_id: number;
             /** Type Libelle */
@@ -1881,6 +2247,18 @@ export interface components {
             types_parents_ids?: number[];
         };
         /**
+         * AvertissementGenerationOut
+         * @description Ce qu'une génération aboutie signale sans refuser : le document est produit, mais une
+         *     partie est à reprendre à la main — une diapositive dont le texte déborde de son cadre, même
+         *     à la taille minimale (GEN-12). L'écran affiche `message` tel quel.
+         */
+        AvertissementGenerationOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
          * BaliseIn
          * @description Création ou modification d'une balise (remplacement intégral de sa définition).
          */
@@ -1897,7 +2275,7 @@ export interface components {
              * @default texte
              * @enum {string}
              */
-            format: "texte" | "montant" | "date" | "liste";
+            format: "texte" | "montant" | "montant_lettres" | "date" | "liste";
             /**
              * Source
              * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
@@ -1927,7 +2305,7 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "texte" | "montant" | "date" | "liste";
+            format: "texte" | "montant" | "montant_lettres" | "date" | "liste";
             /** Format Libelle */
             readonly format_libelle: string;
             /** Id */
@@ -1938,6 +2316,11 @@ export interface components {
              */
             readonly intervenant: boolean;
             /**
+             * Livrable
+             * @description Ne se remplit que sur un document de livrable : la donnée lit le livrable désigné.
+             */
+            readonly livrable: boolean;
+            /**
              * Propriete Hubspot
              * @description Nom interne de la propriété du portail, si la source en désigne une.
              */
@@ -1946,7 +2329,7 @@ export interface components {
              * Provenance
              * @description D'où vient l'information ; `null` pour une source que le code ne connaît plus.
              */
-            readonly provenance: ("transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant") | null;
+            readonly provenance: ("transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "contacts_etic" | "avenant" | "livrable") | null;
             /**
              * Source
              * @description Donnée que la balise affiche : un chemin des données préparées par ETIC Docs, choisi dans « GET /balises/sources » (« dates.signature », « phases[1].titre »), ou une propriété du portail HubSpot, « hubspot.<provenance>.<nom interne> », choisie dans « GET /balises/proprietes-hubspot/{provenance} ». Une source qui ne désigne rien, une propriété inconnue du portail ou un format qu'elle n'admet pas est refusé (422).
@@ -1969,10 +2352,18 @@ export interface components {
          * BalisesTemplateOut
          * @description Balises écrites dans le template d'un type, dans l'ordre du texte. Ce que le type en
          *     emploie se lit sur `TypeDocumentOut.balises_ids` : l'écran confronte les deux.
+         *
+         *     Seules les balises **ordinaires** y figurent : ni les balises de bloc (`{{#if …}}`), ni les
+         *     balises d'élément d'une ligne modèle (`{{livrable.nom}}`), qui ne sont pas au référentiel.
          */
         BalisesTemplateOut: {
             /** Cles */
             cles: components["schemas"]["CleTemplateOut"][];
+            /**
+             * Constats
+             * @default []
+             */
+            constats: components["schemas"]["ConstatTemplateOut"][];
         };
         /**
          * BalisesTypeIn
@@ -2026,7 +2417,7 @@ export interface components {
         Body_importer_document_api_v1_documents_post: {
             /**
              * Document Parent Id
-             * @description Document signé de la même étude que cet avenant complète. Obligatoire pour un type d'avenant (AVCE, ARM…), refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document.
+             * @description Document signé de la même étude que cet avenant complète. Obligatoire pour un type d'avenant (CEAV, RMAV…), refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document.
              */
             document_parent_id?: number | null;
             /** Etude Id */
@@ -2038,9 +2429,14 @@ export interface components {
             fichier: string;
             /**
              * Hubspot Contact Id
-             * @description Intervenant désigné par le document, par son identifiant de contact HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, ARM, RMR), refusé pour les autres.
+             * @description Intervenant désigné par le document, par son identifiant de contact HubSpot. Obligatoire pour un type qui désigne un intervenant (RM, RMAV, RMRU), refusé pour les autres.
              */
             hubspot_contact_id?: string | null;
+            /**
+             * Livrable Id
+             * @description Livrable désigné par le document, par son identifiant dans le JSON d'étude (`livrables[].id`). Obligatoire pour un type qui désigne un livrable (PVFR), refusé pour les autres.
+             */
+            livrable_id?: string | null;
             /**
              * Statut
              * @description Statut du document importé, choisi par l'utilisateur.
@@ -2058,6 +2454,11 @@ export interface components {
          *     resynchronisation, correction) : la carte applique l'état rendu sans relire le contexte.
          */
         CarteContexteOut: {
+            /**
+             * Avertissements
+             * @default []
+             */
+            avertissements: components["schemas"]["AvertissementGenerationOut"][];
             correction: components["schemas"]["CorrectionOut"] | null;
             documents: components["schemas"]["CarteDocumentsOut"];
             etude: components["schemas"]["EtudeCarteOut"] | null;
@@ -2068,6 +2469,8 @@ export interface components {
             intervenants: components["schemas"]["IntervenantCarteOut"][];
             /** Lien Admin */
             lien_admin: string | null;
+            /** Livrables */
+            livrables: components["schemas"]["LivrableSectionCarteOut"][];
             /** Permissions */
             permissions: string[];
             /** Types Generables */
@@ -2101,6 +2504,22 @@ export interface components {
             tronque: boolean;
         };
         /**
+         * CibleGenerationOut
+         * @description Ce que l'aperçu a examiné : le type, ses désignations répondues — l'intervenant retenu,
+         *     repris du document d'origine pour un RMAV —, et le document d'origine d'un avenant. Les
+         *     clients la renvoient telle quelle, sans rien recalculer des demandes.
+         */
+        CibleGenerationOut: {
+            /** Document Parent Id */
+            document_parent_id: number | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string | null;
+            /** Livrable Id */
+            livrable_id: string | null;
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
          * CleTemplateOut
          * @description Une balise écrite dans le template d'un type, confrontée au référentiel.
          */
@@ -2109,6 +2528,16 @@ export interface components {
             balise_id: number | null;
             /** Cle */
             cle: string;
+        };
+        /**
+         * ConstatTemplateOut
+         * @description Ce qui manque ou est mal formé dans les marqueurs de rendu d'un template (GEN-09).
+         */
+        ConstatTemplateOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /**
          * ContactHubSpot
@@ -2193,6 +2622,77 @@ export interface components {
             texte: string;
         };
         /**
+         * CorrectionGenerationCarteIn
+         * @description Correction confirmée depuis la carte : l'étude est désignée par sa transaction.
+         */
+        CorrectionGenerationCarteIn: {
+            /**
+             * Confirmation
+             * @default false
+             */
+            confirmation: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * CorrectionGenerationIn
+         * @description Correction confirmée depuis l'admin : l'étude, le type dont la fenêtre est ouverte, et
+         *     ce qui a changé. Les listes envoyées doivent être celles que le type fait corriger.
+         */
+        CorrectionGenerationIn: {
+            /**
+             * Confirmation
+             * @default false
+             */
+            confirmation: boolean;
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Etude Id */
+            etude_id: number;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * CorrectionGenerationOut
+         * @description Ce que rend l'enregistrement d'une correction (GEN-17) : l'aperçu recalculé, et les
+         *     incohérences que l'écriture a créées.
+         */
+        CorrectionGenerationOut: {
+            apercu: components["schemas"]["ApercuGenerationOut"];
+            /** Incoherences Creees */
+            incoherences_creees: components["schemas"]["IncoherencePrevue"][];
+        };
+        /**
          * CorrectionOut
          * @description Correction d'incohérence qu'un utilisateur `eticdocs.write` peut déclencher (§5.1.1).
          *
@@ -2203,6 +2703,34 @@ export interface components {
         CorrectionOut: {
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * CorrectionPhasageCarteIn
+         * @description Corps de « corriger » l'aperçu d'une analyse prête depuis la carte (PHA-06, GEN-17) : la
+         *     transaction, et les phases ou les livrables corrigés — la forme de l'admin.
+         */
+        CorrectionPhasageCarteIn: {
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
+        };
+        /**
+         * CorrectionsIn
+         * @description Ce que l'éditeur renvoie : les phases, les livrables, les éléments à fournir par le
+         *     client, ou plusieurs d'entre eux — une liste omise n'est pas touchée.
+         */
+        CorrectionsIn: {
+            /** Elements Client */
+            elements_client?: components["schemas"]["ElementClientCorrigeIn"][] | null;
+            /** Livrables */
+            livrables?: components["schemas"]["LivrableCorrigeIn"][] | null;
+            /** Phases */
+            phases?: components["schemas"]["PhaseCorrigeeIn"][] | null;
         };
         /**
          * CorrespondanceHubSpotIn
@@ -2244,6 +2772,149 @@ export interface components {
             signature?: string | null;
         };
         /**
+         * DemandeAcompteOut
+         * @description Acompte de la PC, CE ou BC (GEN-18) : activé ou non, et son pourcentage du montant total
+         *     hors taxe de l'étude, frais compris.
+         *
+         *     Pré-remplie avec le dernier choix enregistré, sinon active au pourcentage par défaut des
+         *     Paramètres. Elle **s'enregistre** par sa route (`/generation/acompte`, et `/carte/generation/
+         *     acompte`), qui rend l'aperçu recalculé ; tant qu'elle ne l'est pas, une balise d'acompte du
+         *     type est une donnée manquante.
+         */
+        DemandeAcompteOut: {
+            /** Actif */
+            actif: boolean;
+            /** Enregistre */
+            enregistre: boolean;
+            montants: components["schemas"]["MontantsAcompteOut"] | null;
+            /** Pourcentage */
+            pourcentage: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "acompte";
+        };
+        /**
+         * DemandeConfirmationOut
+         * @description Accord explicite avant de doubler un document envoyé ou signé (GEN-06) : la génération
+         *     est refusée tant que `confirmation` ne l'accompagne pas. Le message est celui de
+         *     `regeneration`.
+         */
+        DemandeConfirmationOut: {
+            avenant: components["schemas"]["TypeAvenantOut"] | null;
+            /** Document Id */
+            document_id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "confirmation";
+        };
+        /**
+         * DemandeElementsClientOut
+         * @description Corriger les éléments à fournir par le client (GEN-17) : PC, CE, BC. Pré-remplie depuis
+         *     le JSON d'étude.
+         */
+        DemandeElementsClientOut: {
+            /** Elements Client */
+            elements_client: components["schemas"]["ElementClientACorrigerOut"][];
+            /** Phases */
+            phases: components["schemas"]["OptionPhaseOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "elements_client";
+        };
+        /**
+         * DemandeIntervenantOut
+         * @description Quel intervenant le document désigne (MET-16) : RM, RMAV, ou type libre de la famille
+         *     `intervenant`.
+         */
+        DemandeIntervenantOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string | null;
+            /** Modifiable */
+            modifiable: boolean;
+            /** Options */
+            options: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "intervenant";
+        };
+        /**
+         * DemandeLivrableOut
+         * @description Quel livrable le document désigne (MET-20) : le PVFR.
+         */
+        DemandeLivrableOut: {
+            /** Livrable Id */
+            livrable_id: string | null;
+            /** Options */
+            options: components["schemas"]["OptionLivrableOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "livrable";
+        };
+        /**
+         * DemandeLivrablesOut
+         * @description Corriger les livrables (GEN-17) : PC, CE, BC, PVF. Pré-remplie depuis le JSON d'étude.
+         */
+        DemandeLivrablesOut: {
+            /** Livrables */
+            livrables: components["schemas"]["LivrableACorrigerOut"][];
+            /** Phases */
+            phases: components["schemas"]["OptionPhaseOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "livrables";
+        };
+        /**
+         * DemandePhasesOut
+         * @description Corriger les phases (GEN-17) : PC, CE, BC. Pré-remplie depuis le JSON d'étude.
+         */
+        DemandePhasesOut: {
+            /** Intervenants */
+            intervenants: string[];
+            /** Phases */
+            phases: components["schemas"]["PhaseACorrigerOut"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "phases";
+        };
+        /**
+         * DemandeTypeClientOut
+         * @description Le client est-il un particulier ou une entreprise (GEN-14) ? Demandée quand le template
+         *     porte une condition sur le type de client.
+         *
+         *     Pré-remplie avec le dernier choix enregistré, sinon `entreprise` si une entreprise est
+         *     associée à la transaction, `particulier` sinon. Elle **s'enregistre** par sa route
+         *     (`/generation/type-client`, et `/carte/generation/type-client`), qui rend l'aperçu
+         *     recalculé ; non enregistrée, c'est la valeur affichée que la génération retient.
+         */
+        DemandeTypeClientOut: {
+            /** Enregistre */
+            enregistre: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            sorte: "type_client";
+            /**
+             * Type Client
+             * @enum {string}
+             */
+            type_client: "particulier" | "entreprise";
+        };
+        /**
          * DocumentCarteOut
          * @description Document référencé, tel que la carte l'affiche (HUB-01, HUB-02 ; le fichier vit sur le
          *     Drive, INT-04).
@@ -2278,6 +2949,8 @@ export interface components {
             readonly statut_libelle: string;
             /** Type Code */
             type_code: string;
+            /** Type Code Affiche */
+            type_code_affiche: string;
             /** Types Avenant Acceptes */
             types_avenant_acceptes: components["schemas"]["TypeAvenantOut"][];
             /** Types Avenant Possibles */
@@ -2301,6 +2974,83 @@ export interface components {
             statut: "brouillon" | "envoye" | "signe";
             /** Statut Libelle */
             statut_libelle: string;
+        };
+        /**
+         * DocumentGenereOut
+         * @description Le document généré depuis l'admin, et les avertissements de sa composition — vides le
+         *     plus souvent.
+         */
+        DocumentGenereOut: {
+            /**
+             * Avertissements
+             * @default []
+             */
+            avertissements: components["schemas"]["AvertissementGenerationOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Document Parent Id */
+            document_parent_id: number | null;
+            /** Drive File Id */
+            drive_file_id: string;
+            /** Etude Id */
+            etude_id: number;
+            /** Etude Numero */
+            etude_numero: string | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string | null;
+            /** Id */
+            id: number;
+            /** Lien Drive */
+            lien_drive: string | null;
+            /** Lien Pdf */
+            lien_pdf: string | null;
+            livrable: components["schemas"]["LivrableDesigneOut"] | null;
+            /** Nom Fichier */
+            nom_fichier: string;
+            /**
+             * Origine
+             * @enum {string}
+             */
+            origine: "importe" | "genere";
+            /**
+             * Origine Libelle
+             * @description Origine telle qu'elle s'affiche (`core/libelles.py`).
+             */
+            readonly origine_libelle: string;
+            /** Pdf Drive File Id */
+            pdf_drive_file_id: string | null;
+            /** Rang Avenant */
+            rang_avenant: number | null;
+            /**
+             * Statut
+             * @enum {string}
+             */
+            statut: "brouillon" | "envoye" | "signe";
+            /**
+             * Statut Libelle
+             * @description Statut tel qu'il s'affiche (`core/libelles.py`).
+             */
+            readonly statut_libelle: string;
+            /** Transitions Possibles */
+            transitions_possibles: ("brouillon" | "envoye" | "signe")[];
+            /** Type Code */
+            type_code: string | null;
+            /** Type Code Affiche */
+            type_code_affiche: string | null;
+            /** Type Document Id */
+            type_document_id: number;
+            /** Types Avenant Acceptes */
+            types_avenant_acceptes: components["schemas"]["TypeAvenantOut"][];
+            /** Types Avenant Possibles */
+            types_avenant_possibles: components["schemas"]["TypeAvenantOut"][];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * DocumentGestionOut
@@ -2335,6 +3085,7 @@ export interface components {
             lien_drive?: string | null;
             /** Lien Pdf */
             lien_pdf?: string | null;
+            livrable?: components["schemas"]["LivrableDesigneOut"] | null;
             /** Nom Fichier */
             nom_fichier: string;
             /**
@@ -2365,6 +3116,8 @@ export interface components {
             transitions_possibles: ("brouillon" | "envoye" | "signe")[];
             /** Type Code */
             type_code?: string | null;
+            /** Type Code Affiche */
+            type_code_affiche?: string | null;
             /** Type Document Id */
             type_document_id: number;
             /** Types Avenant Acceptes */
@@ -2376,6 +3129,14 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * DocumentLivrableIn
+         * @description Rattachement d'un document de livrable à un autre livrable de son étude (MET-20).
+         */
+        DocumentLivrableIn: {
+            /** Livrable Id */
+            livrable_id: string;
         };
         /**
          * DocumentStatutIn
@@ -2445,11 +3206,12 @@ export interface components {
         };
         /**
          * ElementClient
-         * @description Élément à fournir **par le client** — prérequis, même forme qu'un livrable.
+         * @description Élément à fournir **par le client** — prérequis, mêmes champs texte qu'un livrable.
          *
          *     Type distinct plutôt qu'un alias : les deux listes ont des sémantiques opposées
          *     (ce qu'ETIC doit produire / ce que le client doit fournir) et le contrat OpenAPI dont le
-         *     front dérive ses types (§8) doit les nommer séparément.
+         *     front dérive ses types (§8) doit les nommer séparément. Un élément client n'est désigné par
+         *     aucun document : il n'a pas d'identifiant.
          */
         ElementClient: {
             /** Fonctionnalites */
@@ -2458,6 +3220,65 @@ export interface components {
             format?: string | null;
             /** Nom */
             nom: string;
+            /** Phases */
+            phases?: number[];
+            /** Ressources */
+            ressources?: string | null;
+            /** Utilisation */
+            utilisation?: string | null;
+        };
+        /**
+         * ElementClientACorrigerOut
+         * @description Un élément à fournir par le client tel que l'éditeur le pré-remplit (GEN-17).
+         */
+        ElementClientACorrigerOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Nom */
+            nom: string;
+            /** Phases */
+            phases: number[];
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
+        /**
+         * ElementClientCarteOut
+         * @description Un élément à fournir par le client, avec les phases où il est nécessaire (GEN-16).
+         */
+        ElementClientCarteOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Nom */
+            nom: string;
+            /** Phases */
+            phases: number[];
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
+        /**
+         * ElementClientCorrigeIn
+         * @description Un élément à fournir par le client corrigé, à sa nouvelle place dans la liste (GEN-17).
+         *
+         *     Ses phases peuvent être vides : l'élément s'enregistre, et l'incohérence qu'il crée refuse
+         *     la génération jusqu'à son rattachement (GEN-16), comme un livrable sans phase.
+         */
+        ElementClientCorrigeIn: {
+            /** Fonctionnalites */
+            fonctionnalites?: string | null;
+            /** Format */
+            format?: string | null;
+            /** Nom */
+            nom: string;
+            /** Phases */
+            phases?: number[];
             /** Ressources */
             ressources?: string | null;
             /** Utilisation */
@@ -2672,6 +3493,7 @@ export interface components {
          * @description JSON d'étude, version 4 — source de vérité de suivi de l'étude (cahier §5.4).
          */
         EtudeJsonV4: {
+            acompte?: components["schemas"]["Acompte"] | null;
             dates?: components["schemas"]["Dates"];
             /** Elements Client */
             elements_client?: components["schemas"]["ElementClient"][];
@@ -2693,6 +3515,8 @@ export interface components {
             synthese?: components["schemas"]["Synthese"];
             totaux?: components["schemas"]["Totaux"];
             transaction?: components["schemas"]["Transaction"];
+            /** Type Client */
+            type_client?: ("particulier" | "entreprise") | null;
         };
         /**
          * EtudeListeOut
@@ -3033,6 +3857,8 @@ export interface components {
             hubspot_contact_id?: string | null;
             /** Hubspot Deal Id */
             hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3058,6 +3884,8 @@ export interface components {
             etude_id: number;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3075,6 +3903,8 @@ export interface components {
             etude_id: number;
             /** Hubspot Contact Id */
             hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
             /** Type Document Id */
             type_document_id: number;
         };
@@ -3098,6 +3928,8 @@ export interface components {
          *     carte l'affiche : un titre (la nature), l'écart côte à côte et la conduite à tenir.
          */
         IncoherenceCarteOut: {
+            /** Actions Fermees */
+            actions_fermees: ("generation_document" | "analyse_phasage" | "retribution" | "import_document" | "frais_etude" | "acompte_generation" | "correction_generation" | "apercu_generation" | "type_client_generation")[];
             /** Comparaison */
             comparaison: components["schemas"]["LigneComparaison"][];
             /** Id */
@@ -3142,7 +3974,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
@@ -3156,10 +3988,13 @@ export interface components {
         };
         /**
          * IncoherencePrevue
-         * @description Incohérence que l'enregistrement **créerait** — annoncée avant confirmation (MET-17).
+         * @description Incohérence **annoncée** : celle que l'enregistrement d'une édition créerait, annoncée
+         *     avant confirmation (MET-17) ; celle qu'une correction de la fenêtre de génération vient de
+         *     créer (GEN-17) ; celle, ouverte, qui refuse la génération que l'aperçu sert (MET-10).
          *
-         *     Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`) : l'admin affiche
-         *     les deux de la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
+         *     Même vocabulaire que les incohérences déjà ouvertes (`IncoherenceOut`), rédigée par le même
+         *     rédacteur (`services/incoherences.py::annonce`) : l'admin et la carte affichent les deux de
+         *     la même façon, et ce qui est annoncé ici est exactement ce qui sera listé.
          */
         IncoherencePrevue: {
             /** Comparaison */
@@ -3174,7 +4009,7 @@ export interface components {
              * Nature
              * @enum {string}
              */
-            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent";
+            nature: "identifiant_en_double" | "numero_divergent" | "type_contradictoire" | "transaction_introuvable" | "json_divergent" | "phasage_incoherent" | "livrables_a_rattacher";
             /**
              * Nature Libelle
              * @description Nature telle qu'elle s'affiche (`core/libelles.py`).
@@ -3260,6 +4095,16 @@ export interface components {
             nb_jeh: number;
         };
         /**
+         * IntervenantPhaseOut
+         * @description Un intervenant d'une phase et **ses** JEH sur cette phase (PHA-05).
+         */
+        IntervenantPhaseOut: {
+            /** Hubspot Contact Id */
+            hubspot_contact_id: string;
+            /** Nb Jeh */
+            nb_jeh: number;
+        };
+        /**
          * IntervenantsConnus
          * @description Intervenants des JSON d'étude, triés par nom (les contacts sans nom en dernier).
          */
@@ -3331,27 +4176,52 @@ export interface components {
         /**
          * Livrable
          * @description Livrable fourni au client (champs texte libres, cahier §5.4.1).
+         *
+         *     `id` (MET-20) désigne le livrable pour un document de livrable (le PVFR) : il ne change ni
+         *     au renommage ni au déplacement. Il est **attribué à l'écriture** par
+         *     `services/etudes_json.py`, jamais ici : la validation tourne aussi à chaque lecture, et une
+         *     fabrique en attribuerait un nouveau à chaque fois. `None` jusqu'à la première écriture
+         *     d'un livrable ; jamais affiché.
          */
         Livrable: {
             /** Fonctionnalites */
             fonctionnalites?: string | null;
             /** Format */
             format?: string | null;
+            /** Id */
+            id?: string | null;
             /** Nom */
             nom: string;
+            /** Phase */
+            phase?: number | null;
             /** Ressources */
             ressources?: string | null;
             /** Utilisation */
             utilisation?: string | null;
         };
         /**
+         * LivrableACorrigerOut
+         * @description Un livrable tel que l'éditeur le pré-remplit (GEN-17). `id` n'est jamais affiché.
+         */
+        LivrableACorrigerOut: {
+            /** Fonctionnalites */
+            fonctionnalites: string | null;
+            /** Format */
+            format: string | null;
+            /** Id */
+            id: string | null;
+            /** Nom */
+            nom: string;
+            /** Phase */
+            phase: number | null;
+            /** Ressources */
+            ressources: string | null;
+            /** Utilisation */
+            utilisation: string | null;
+        };
+        /**
          * LivrableCarteOut
-         * @description Un livrable — et, à champs identiques, un élément à fournir par le client.
-         *
-         *     Un seul schéma pour les deux listes : la carte les affiche sous deux titres, avec la même
-         *     mise en forme. Le JSON d'étude les sépare (`Livrable`, `ElementClient`) parce que leurs
-         *     sémantiques s'opposent et que l'admin en dérive ses types ; ici, deux schémas jumeaux ne
-         *     diraient rien de plus.
+         * @description Un livrable de l'aperçu, avec le numéro de la phase qui le produit (GEN-16).
          */
         LivrableCarteOut: {
             /** Fonctionnalites */
@@ -3360,10 +4230,66 @@ export interface components {
             format: string | null;
             /** Nom */
             nom: string;
+            /** Phase */
+            phase: number | null;
             /** Ressources */
             ressources: string | null;
             /** Utilisation */
             utilisation: string | null;
+        };
+        /**
+         * LivrableCorrigeIn
+         * @description Un livrable corrigé, à sa nouvelle place dans la liste (GEN-17).
+         */
+        LivrableCorrigeIn: {
+            /** Fonctionnalites */
+            fonctionnalites?: string | null;
+            /** Format */
+            format?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Nom */
+            nom: string;
+            /** Phase */
+            phase?: number | null;
+            /** Ressources */
+            ressources?: string | null;
+            /** Utilisation */
+            utilisation?: string | null;
+        };
+        /**
+         * LivrableDesigneOut
+         * @description Le livrable que désigne un **document de livrable** (MET-20, le PVFR), prêt à afficher :
+         *     son numéro L<n> et son nom, lus dans le JSON d'étude au moment de servir.
+         *
+         *     L'identifiant n'est servi que pour agir (générer, rattacher) : il ne s'affiche jamais.
+         */
+        LivrableDesigneOut: {
+            /** Id */
+            id: string;
+            /** Nom */
+            nom: string | null;
+            /** Numero */
+            numero: number | null;
+        };
+        /**
+         * LivrableSectionCarteOut
+         * @description Une ligne de la section « Livrables » (MET-20) : un livrable du JSON d'étude et ses
+         *     documents de livrable (le PVFR).
+         *
+         *     `numero` et `nom` sont nuls pour un livrable que des documents désignent encore mais que le
+         *     JSON ne porte plus : la ligne garde ses documents, et la carte n'y propose aucune
+         *     génération — elle serait refusée.
+         */
+        LivrableSectionCarteOut: {
+            /** Documents */
+            documents: components["schemas"]["DocumentCarteOut"][];
+            /** Id */
+            id: string;
+            /** Nom */
+            nom: string | null;
+            /** Numero */
+            numero: number | null;
         };
         /**
          * ManqueOut
@@ -3420,14 +4346,32 @@ export interface components {
             nom: string;
         };
         /**
+         * MontantsAcompteOut
+         * @description Acompte et solde du choix affiché, en euros (GEN-18) : ceux que le document imprimera.
+         *
+         *     Base : le montant total hors taxe de l'étude, frais compris. Sans acompte, l'acompte vaut
+         *     zéro et le solde porte le total. Les montants TTC (TVA à 20 %) sont indicatifs.
+         */
+        MontantsAcompteOut: {
+            /** Acompte Ht */
+            acompte_ht: number;
+            /** Acompte Ttc */
+            acompte_ttc: number;
+            /** Solde Ht */
+            solde_ht: number;
+            /** Solde Ttc */
+            solde_ttc: number;
+            /** Total Ht */
+            total_ht: number;
+        };
+        /**
          * Officier
          * @description Titulaire d'un siège de l'annuaire ETIC Members (AUTH-07).
          *
          *     Traduction d'un `ExtDirectoryMember` restreint aux champs demandés par
          *     `integrations/annuaire.py::CHAMPS_OFFICIERS`. `genre` (`male`, `female` ou `null`) est
-         *     servi tel que l'annuaire le rend ; aucune balise du catalogue ne le lit aujourd'hui
-         *     (`services/resolution_balises.CHAMPS`) — un accord « le président » / « la présidente »
-         *     s'écrit dans le template, ou via l'intitulé du poste (`president.poste`) ; `nom_affiche`
+         *     servi tel que l'annuaire le rend ; les balises de civilité le lisent (`president.civilite`,
+         *     `services/resolution_balises.py`, section « Civilité des personnes ») ; `nom_affiche`
          *     est le libellé prêt à afficher calculé par ETIC Members, jamais vide quand il est servi.
          */
         Officier: {
@@ -3465,6 +4409,28 @@ export interface components {
              * @default true
              */
             ok: boolean;
+        };
+        /**
+         * OptionLivrableOut
+         * @description Un livrable désignable (MET-20).
+         */
+        OptionLivrableOut: {
+            /** Id */
+            id: string;
+            /** Nom */
+            nom: string;
+            /** Numero */
+            numero: string;
+        };
+        /**
+         * OptionPhaseOut
+         * @description Une phase à laquelle rattacher un livrable ou un élément client (GEN-16).
+         */
+        OptionPhaseOut: {
+            /** Numero */
+            numero: number;
+            /** Titre */
+            titre: string;
         };
         /** Paginated[DocumentGestionOut] */
         Paginated_DocumentGestionOut_: {
@@ -3653,6 +4619,16 @@ export interface components {
             /** Numero */
             numero: number;
             /**
+             * Offerte
+             * @default false
+             */
+            offerte: boolean;
+            /**
+             * Optionnelle
+             * @default false
+             */
+            optionnelle: boolean;
+            /**
              * Prix Jeh
              * @default 0
              */
@@ -3666,6 +4642,36 @@ export interface components {
             semaine_debut?: number | null;
             /** Semaine Fin */
             semaine_fin?: number | null;
+            /** Titre */
+            titre: string;
+        };
+        /**
+         * PhaseACorrigerOut
+         * @description Une phase telle que l'éditeur la pré-remplit (GEN-17).
+         */
+        PhaseACorrigerOut: {
+            /** Description */
+            description: string | null;
+            /** Intervenants */
+            intervenants: components["schemas"]["IntervenantPhaseOut"][];
+            /** Nb Jeh */
+            nb_jeh: number;
+            /** Numero */
+            numero: number;
+            /**
+             * Offerte
+             * @default false
+             */
+            offerte: boolean;
+            /**
+             * Optionnelle
+             * @default false
+             */
+            optionnelle: boolean;
+            /** Semaine Debut */
+            semaine_debut: number | null;
+            /** Semaine Fin */
+            semaine_fin: number | null;
             /** Titre */
             titre: string;
         };
@@ -3686,6 +4692,10 @@ export interface components {
             nb_jeh: number;
             /** Numero */
             numero: number;
+            /** Offerte */
+            offerte: boolean;
+            /** Optionnelle */
+            optionnelle: boolean;
             /** Prix Jeh */
             prix_jeh: number;
             /** Prix Phase */
@@ -3694,6 +4704,34 @@ export interface components {
             semaine_debut: number | null;
             /** Semaine Fin */
             semaine_fin: number | null;
+            /** Titre */
+            titre: string;
+        };
+        /**
+         * PhaseCorrigeeIn
+         * @description Une phase corrigée, **à sa place** dans la liste (GEN-17).
+         */
+        PhaseCorrigeeIn: {
+            /** Description */
+            description?: string | null;
+            /** Intervenants */
+            intervenants?: components["schemas"]["IntervenantPhase"][];
+            /** Nb Jeh */
+            nb_jeh: number;
+            /**
+             * Offerte
+             * @default false
+             */
+            offerte: boolean;
+            /**
+             * Optionnelle
+             * @default false
+             */
+            optionnelle: boolean;
+            /** Semaine Debut */
+            semaine_debut?: number | null;
+            /** Semaine Fin */
+            semaine_fin?: number | null;
             /** Titre */
             titre: string;
         };
@@ -3739,7 +4777,7 @@ export interface components {
              * Format Conseille
              * @enum {string}
              */
-            format_conseille: "texte" | "montant" | "date" | "liste";
+            format_conseille: "texte" | "montant" | "montant_lettres" | "date" | "liste";
             /** Groupe */
             groupe?: string | null;
             /** Libelle */
@@ -3760,7 +4798,7 @@ export interface components {
              * Cle
              * @enum {string}
              */
-            cle: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant";
+            cle: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "contacts_etic" | "avenant" | "livrable";
             /** Hubspot */
             hubspot: boolean;
             /** Libelle */
@@ -3771,12 +4809,10 @@ export interface components {
          * @description Ce que la génération ferait d'un document de même type déjà présent (GEN-06).
          *
          *     Pour un document intervenant, « même type » vaut **à intervenant égal** : le RM de Jeanne
-         *     ne régénère pas celui de Paul.
+         *     ne régénère pas celui de Paul. L'accord qu'exige un document envoyé ou signé, et l'avenant
+         *     suggéré à sa place, sont une demande de l'aperçu (`DemandeConfirmationOut`).
          */
         RegenerationOut: {
-            avenant: components["schemas"]["TypeAvenantOut"] | null;
-            /** Confirmation Requise */
-            confirmation_requise: boolean;
             document: components["schemas"]["DocumentConcerneOut"];
             /**
              * Issue
@@ -3876,13 +4912,13 @@ export interface components {
              * Format Defaut
              * @enum {string}
              */
-            format_defaut: "texte" | "montant" | "date" | "liste";
+            format_defaut: "texte" | "montant" | "montant_lettres" | "date" | "liste";
             /** Format Defaut Element */
-            format_defaut_element: ("texte" | "montant" | "date" | "liste") | null;
+            format_defaut_element: ("texte" | "montant" | "montant_lettres" | "date" | "liste") | null;
             /** Formats Admis */
-            formats_admis: ("texte" | "montant" | "date" | "liste")[];
+            formats_admis: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
             /** Formats Admis Element */
-            formats_admis_element: ("texte" | "montant" | "date" | "liste")[];
+            formats_admis_element: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
             /** Indexable */
             indexable: boolean;
             /** Intervenant */
@@ -3899,7 +4935,7 @@ export interface components {
              * Provenance
              * @enum {string}
              */
-            provenance: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "avenant";
+            provenance: "transaction" | "entreprise" | "client" | "signataire" | "payeur" | "intervenant" | "etude" | "phasage" | "annuaire" | "contacts_etic" | "avenant" | "livrable";
         };
         /**
          * SourcesBalisesOut
@@ -3910,7 +4946,7 @@ export interface components {
          */
         SourcesBalisesOut: {
             /** Formats Propriete */
-            formats_propriete: ("texte" | "montant" | "date" | "liste")[];
+            formats_propriete: ("texte" | "montant" | "montant_lettres" | "date" | "liste")[];
             /** Provenances */
             provenances: components["schemas"]["ProvenanceOut"][];
             /** Sources */
@@ -4026,6 +5062,11 @@ export interface components {
             /** Jeh Par Intervenant */
             jeh_par_intervenant?: components["schemas"]["JehIntervenant"][];
             /**
+             * Nb Jeh Factures
+             * @default 0
+             */
+            nb_jeh_factures: number;
+            /**
              * Nb Jeh Total
              * @default 0
              */
@@ -4118,10 +5159,63 @@ export interface components {
         TypeAvenantOut: {
             /** Code */
             code: string;
+            /** Code Affiche */
+            code_affiche: string;
             /** Id */
             id: number;
             /** Libelle */
             libelle: string;
+        };
+        /**
+         * TypeClientGenerationCarteIn
+         * @description Type de client enregistré depuis la carte (GEN-14).
+         */
+        TypeClientGenerationCarteIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Hubspot Deal Id */
+            hubspot_deal_id: string;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /**
+             * Type Client
+             * @enum {string}
+             */
+            type_client: "particulier" | "entreprise";
+            /** Type Document Id */
+            type_document_id: number;
+        };
+        /**
+         * TypeClientGenerationIn
+         * @description Type de client enregistré depuis l'admin (GEN-14) : la cible de l'aperçu, et le choix.
+         *
+         *     La cible est celle de l'aperçu que la route rend recalculé ; le choix vaut pour l'étude,
+         *     quel que soit le type de document.
+         */
+        TypeClientGenerationIn: {
+            /**
+             * Document Parent Id
+             * @description Document signé de l'étude que l'avenant complète. Obligatoire pour un type d'avenant — choisi parmi `types_avenant_possibles` du document —, refusé pour les autres. Un avenant qui désigne un intervenant reprend celui de ce document : `hubspot_contact_id` peut alors être omis.
+             */
+            document_parent_id?: number | null;
+            /** Etude Id */
+            etude_id: number;
+            /** Hubspot Contact Id */
+            hubspot_contact_id?: string | null;
+            /** Livrable Id */
+            livrable_id?: string | null;
+            /**
+             * Type Client
+             * @enum {string}
+             */
+            type_client: "particulier" | "entreprise";
+            /** Type Document Id */
+            type_document_id: number;
         };
         /**
          * TypeDocumentCreationIn
@@ -4216,6 +5310,8 @@ export interface components {
             cible: "etude" | "intervenant" | "livrable";
             /** Code */
             code: string;
+            /** Code Affiche */
+            code_affiche: string;
             /**
              * Contrats Generables
              * @description Types de contrat d'étude pour lesquels la génération accepte ce type : ceux dont un
@@ -4296,11 +5392,8 @@ export interface components {
             cible: "etude" | "intervenant" | "livrable";
             /** Code */
             code: string;
-            /**
-             * Famille
-             * @enum {string}
-             */
-            famille: "commercial" | "contractuel" | "intervenant" | "tresorerie" | "autre";
+            /** Code Affiche */
+            code_affiche: string;
             /** Id */
             id: number;
             /** Libelle */
@@ -6055,6 +7148,180 @@ export interface operations {
             };
         };
     };
+    generation_acompte_api_v1_carte_generation_acompte_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcompteGenerationCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generation_correction_api_v1_carte_generation_correction_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionGenerationCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     generation_simulation_api_v1_carte_generation_simulation_post: {
         parameters: {
             query?: never;
@@ -6065,6 +7332,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ApercuGenerationCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    generation_type_client_api_v1_carte_generation_type_client_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeClientGenerationCarteIn"];
             };
         };
         responses: {
@@ -6412,6 +7766,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ContexteCarteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    phasage_corriger_api_v1_carte_phasage_corriger_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionPhasageCarteIn"];
             };
         };
         responses: {
@@ -7298,6 +8739,95 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentGestionOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rattacher_livrable_api_v1_documents__document_id__livrable_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentLivrableIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8541,7 +10071,181 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentGestionOut"];
+                    "application/json": components["schemas"]["DocumentGenereOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    enregistrer_acompte_api_v1_generation_acompte_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcompteGenerationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corriger_avant_generation_api_v1_generation_correction_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionGenerationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionGenerationOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
@@ -8619,6 +10323,93 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GenerationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuGenerationOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    enregistrer_type_client_api_v1_generation_type_client_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeClientGenerationIn"];
             };
         };
         responses: {
@@ -9661,6 +11452,96 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ContexteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyseOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corriger_api_v1_phasage__etude_id__corriger_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Identifiant de l'étude. */
+                etude_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionsIn"];
             };
         };
         responses: {

@@ -167,7 +167,11 @@ export function EditeurJsonEtude({
   const champsRecalcules = useMemo(() => {
     if (annonce === null) return [];
     try {
-      return cheminsDivergents(JSON.parse(texte), annonce.payload);
+      // L'identifiant qu'ETIC Docs attribue à un livrable ajouté (MET-20) n'est pas un
+      // recalcul à annoncer : il ne s'affiche jamais.
+      return cheminsDivergents(JSON.parse(texte), annonce.payload).filter(
+        (chemin) => !/^livrables\.\d+\.id$/.test(chemin),
+      );
     } catch {
       return [];
     }
