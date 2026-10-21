@@ -144,7 +144,7 @@ de schéma exposé (`verifier.sh contrat` le fait).
 Un push sur `main` est redéployé en production par Dokploy dans la minute, migrations comprises.
 Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
 variables d'environnement et routage : `README.md` § « Déploiement sur le VPS ». Skills de projet :
-`/diagnostic-etude <numéro>` (anomalie sur une étude), `/deployer-carte` (upload HubSpot, depuis
-`main` seulement), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`).
+`/deployer-carte` (upload HubSpot, depuis `main` seulement), `/demo-locale` (voir l'admin avec des
+données, captures par l'agent `navigateur`).
 
 Répondre en français.
