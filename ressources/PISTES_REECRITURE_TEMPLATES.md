@@ -161,7 +161,7 @@ Ne garder que ce qu'ETIC peut effectivement mobiliser.
 >   au cahier des charges.
 > - Livrable final remis ⟦X⟧ semaines après la signature de ⟦la convention d'étude / du bon de
 >   commande⟧.
-> - Fin de l'étude {{hubspot.transaction.duree_de_l_etude__en_semaines_}} semaines après la
+> - Fin de l'étude {{etude.duree_semaines}} semaines après la
 >   signature de ⟦la convention d'étude / du bon de commande⟧.
 > - Garantie de conformité de ⟦1 mois / 3 mois⟧ après la signature du procès-verbal de fin
 >   d'étude : toute non-conformité au cahier des charges est corrigée sans frais.

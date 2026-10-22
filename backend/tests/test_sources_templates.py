@@ -397,6 +397,47 @@ def test_le_livrable_designe_d_un_pvfr_porte_les_memes_champs() -> None:
 
 
 # --------------------------------------------------------------------------------------
+# Durée de l'étude : celle de l'échéancier (décision du 2026-10-22)
+# --------------------------------------------------------------------------------------
+
+
+def test_la_duree_de_l_etude_compte_la_recette_finale_et_ecarte_l_option() -> None:
+    """La phase 2, dernière non optionnelle, finit en semaine 7 et livre le livrable final :
+    7 + 2 semaines de recette. La phase optionnelle (semaines 8-9) n'allonge rien."""
+    etude = _etude()
+    assert valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude) == "9"
+    reglee = ContexteGeneration(
+        duree_recette_intermediaire_semaines=3, duree_recette_finale_semaines=4
+    )
+    duree = valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude, generation=reglee)
+    assert duree == "11"
+
+
+def test_une_derniere_phase_sans_livrable_n_a_pas_de_recette() -> None:
+    """Seule la phase 1 livre : sa recette intermédiaire finit en semaine 4, la phase 2 en 7."""
+    etude = _etude(livrables=[{"nom": "Rapport d'audit", "phase": 1}])
+    assert valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude) == "7"
+
+
+def test_une_option_sans_semaines_ne_rend_pas_la_duree_manquante() -> None:
+    phases = _phases_rm()
+    del phases[2]["semaine_debut"], phases[2]["semaine_fin"]
+    etude = _etude(phases=phases, livrables=[{"nom": "Code source", "phase": 2}])
+    assert valeur("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude) == "9"
+
+
+def test_une_phase_non_planifiee_en_semaines_rend_la_duree_manquante() -> None:
+    """Une durée qui ignorerait la phase serait fausse : la donnée manque, côté phasage."""
+    phases = _phases_rm()
+    del phases[0]["semaine_debut"], phases[0]["semaine_fin"]
+    etude = _etude(phases=phases, livrables=[{"nom": "Code source", "phase": 2}])
+    manquante = manque("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=etude)
+    assert manquante.origine == ORIGINE_DONNEE_PHASAGE
+    sans_phase = _etude(phases=[], livrables=[])
+    assert manque("etude.duree_semaines", FORMAT_BALISE_TEXTE, contexte=sans_phase)
+
+
+# --------------------------------------------------------------------------------------
 # TVA, TTC et validité d'une proposition
 # --------------------------------------------------------------------------------------
 

@@ -18,6 +18,7 @@ from app.services.rendus.echeancier import (
     PhaseEcheancier,
     StyleBarre,
     ZoneEcheancier,
+    duree_etude,
     phase_finale,
     planifier_echeancier,
 )
@@ -186,6 +187,21 @@ def test_gen13_phase_optionnelle_a_la_couleur_option_et_hors_de_la_duree() -> No
     # La phase 1, dernière non optionnelle, livre le livrable final : 2 semaines de recette ;
     # l'option, après elle, une recette intermédiaire d'une semaine.
     assert plan.duree_affichee == 11
+
+
+def test_la_duree_de_l_etude_est_celle_du_plan() -> None:
+    """`duree_etude`, que lit la balise `etude.duree_semaines`, rend la durée du plan ; un
+    rattachement à une phase absente y est ignoré (l'échéancier, lui, le refuse)."""
+    phases = [
+        PhaseEcheancier(1, 1, 2),
+        PhaseEcheancier(2, 3, 5),
+        PhaseEcheancier(3, 6, 9, optionnelle=True),
+    ]
+    reglages = {"duree_recette_intermediaire": 2, "duree_recette_finale": 3}
+    plan = planifier_echeancier(phases, [1, 2, 3], ZONE, **reglages)
+    assert duree_etude(phases, [1, 2, 3], **reglages) == plan.duree_etude == 8
+    assert duree_etude(phases, [1, 2, 7]) == 5 + DUREE_RECETTE_FINALE_SEMAINES_DEFAUT
+    assert duree_etude([PhaseEcheancier(1, 1, 2, optionnelle=True)], [1]) == 0
 
 
 def test_gen13_douze_lignes_font_deux_diapositives() -> None:

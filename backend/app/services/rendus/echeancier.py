@@ -34,7 +34,7 @@ n'entrant dans aucun total (§15.17).
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -349,25 +349,14 @@ def planifier_echeancier(
         raise ValueError(
             "Livrable rattaché à une phase absente : " + ", ".join(map(str, inconnues)) + "."
         )
-    livrent = set(rattachements)
-    finale = phase_finale(phases)
-    recettes = {
-        p.numero: duree_recette_finale if p.numero == finale else duree_recette_intermediaire
-        for p in phases
-        if p.numero in livrent
-    }
-
-    fins = [p.semaine_fin + recettes.get(p.numero, 0) for p in phases]
-    duree_affichee = max(fins, default=0)
-    duree_etude = max(
-        (fin for fin, p in zip(fins, phases, strict=True) if not p.optionnelle), default=0
-    )
+    recettes = _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+    duree_affichee = _fin_max(phases, recettes)
     echelle, nombre = _choisir_echelle(duree_affichee, zone)
 
     lignes: list[Ligne] = []
     unites: list[int] = []
     for phase in phases:
-        livre = phase.numero in livrent
+        livre = phase.numero in recettes
         lignes.append(
             _ligne(
                 NatureLigne.PHASE,
@@ -410,5 +399,50 @@ def planifier_echeancier(
         lignes=tuple(lignes),
         pages=tuple(pages),
         duree_affichee=duree_affichee,
-        duree_etude=duree_etude,
+        duree_etude=duree_etude(
+            phases,
+            rattachements,
+            duree_recette_intermediaire=duree_recette_intermediaire,
+            duree_recette_finale=duree_recette_finale,
+        ),
     )
+
+
+def _recettes(
+    phases: Sequence[PhaseEcheancier],
+    rattachements: Iterable[int],
+    duree_recette_intermediaire: int,
+    duree_recette_finale: int,
+) -> dict[int, int]:
+    """Durée de la recette de chaque phase qui livre, par numéro de phase : la durée finale
+    après `phase_finale`, la durée intermédiaire après toute autre ; une phase sans livrable n'en
+    a pas."""
+    livrent = set(rattachements)
+    finale = phase_finale(phases)
+    return {
+        p.numero: duree_recette_finale if p.numero == finale else duree_recette_intermediaire
+        for p in phases
+        if p.numero in livrent
+    }
+
+
+def _fin_max(phases: Iterable[PhaseEcheancier], recettes: Mapping[int, int]) -> int:
+    """Dernière semaine des phases, recette comprise ; `0` sans phase."""
+    return max((p.semaine_fin + recettes.get(p.numero, 0) for p in phases), default=0)
+
+
+def duree_etude(
+    phases: Sequence[PhaseEcheancier],
+    rattachements: Iterable[int],
+    *,
+    duree_recette_intermediaire: int = DUREE_RECETTE_INTERMEDIAIRE_SEMAINES_DEFAUT,
+    duree_recette_finale: int = DUREE_RECETTE_FINALE_SEMAINES_DEFAUT,
+) -> int:
+    """Durée de l'étude en semaines, celle de l'échéancier (`PlanEcheancier.duree_etude`) :
+    recettes incluses, phases optionnelles exclues (§15.17, §15.20) ; `0` sans phase non
+    optionnelle. Seul calcul de cette durée : la balise `etude.duree_semaines` le partage.
+
+    Un rattachement à une phase absente est ignoré : c'est l'échéancier qui le refuse.
+    """
+    recettes = _recettes(phases, rattachements, duree_recette_intermediaire, duree_recette_finale)
+    return _fin_max((p for p in phases if not p.optionnelle), recettes)

@@ -231,6 +231,13 @@
     "types": ["BCRE", "PVFR", "PVF", "RM", "RMAV"]
   },
   {
+    "cle": "etude.duree_semaines",
+    "source": "etude.duree_semaines",
+    "format": "texte",
+    "description": "Durée de l'étude en semaines, recettes comprises",
+    "types": ["PC", "CE", "BC", "BCRE", "RMAV"]
+  },
+  {
     "cle": "etude.montant_ht",
     "source": "etude.montant_ht",
     "format": "montant",
@@ -313,13 +320,6 @@
     "format": "texte",
     "description": "Signataire — propriété HubSpot « code_postal »",
     "types": ["NDA", "CE", "CC", "BC", "CEAV", "CCAV", "BCAV", "CERU", "BCRE", "BCRU", "PVFR", "PVF"]
-  },
-  {
-    "cle": "hubspot.transaction.duree_de_l_etude__en_semaines_",
-    "source": "hubspot.transaction.duree_de_l_etude__en_semaines_",
-    "format": "texte",
-    "description": "Transaction — propriété HubSpot « duree_de_l_etude__en_semaines_ »",
-    "types": ["PC", "CE", "BC", "BCRE", "RMAV"]
   },
   {
     "cle": "hubspot.transaction.type_de_livrable",

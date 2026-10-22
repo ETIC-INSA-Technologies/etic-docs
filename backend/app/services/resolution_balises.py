@@ -165,7 +165,11 @@ from app.schemas.etude_json import ElementClient, EtudeJsonV4, Livrable, Phase
 from app.services import roles_hubspot, type_client
 from app.services.acompte import MontantsAcompte, MontantsEtude, montants_etude
 from app.services.acompte import montants as montants_acompte
-from app.services.rendus.echeancier import phase_finale  # pur : pas de cycle
+from app.services.rendus.echeancier import (  # pur : pas de cycle
+    PhaseEcheancier,
+    duree_etude,
+    phase_finale,
+)
 from app.services.rendus.elements import ElementManquantError  # sans dépendance : pas de cycle
 
 # --------------------------------------------------------------------------------------
@@ -1321,6 +1325,34 @@ def date_a_paris(instant: datetime) -> date:
     return en_utc(instant).astimezone(_PARIS).date()
 
 
+def _duree_etude_semaines(vue: _Vue) -> int | None:
+    """Durée de l'étude en semaines, calculée comme l'échéancier (`echeancier.duree_etude`) :
+    fin de la dernière phase non optionnelle, recette comprise, depuis la signature. Les durées
+    de recette sont celles des paramètres (ADM-04).
+
+    Manquante sans JSON, sans phase non optionnelle, ou si l'une d'elles n'est pas planifiée en
+    semaines : une durée qui l'ignorerait serait fausse. Les phases optionnelles n'y comptent
+    pas : elles ne sont pas lues, semaines ou non (`phase_finale` est la même sans elles)."""
+    payload = vue.payload
+    if payload is None:
+        return None
+    phases = []
+    for phase in payload.phases:
+        if phase.optionnelle:
+            continue
+        if phase.semaine_debut is None or phase.semaine_fin is None:
+            return None
+        phases.append(PhaseEcheancier(phase.numero, phase.semaine_debut, phase.semaine_fin))
+    if not phases:
+        return None
+    return duree_etude(
+        phases,
+        (livrable.phase for livrable in payload.livrables if livrable.phase is not None),
+        duree_recette_intermediaire=vue.generation.duree_recette_intermediaire_semaines,
+        duree_recette_finale=vue.generation.duree_recette_finale_semaines,
+    )
+
+
 def _date_validite_proposition(vue: _Vue) -> date:
     """Date de génération **à Paris** plus le délai de validité réglé (ADM-04) : générée à
     0 h 30 le 1er janvier, une proposition court depuis le 1er janvier, pas depuis le 31
@@ -1534,6 +1566,11 @@ CHAMPS: Final[dict[str, _Champ]] = {
     ),
     "dates.fin_etude": _date_champ(
         "Date de fin d'étude", ORIGINE_DONNEE_HUBSPOT, _bloc("dates", "fin_etude")
+    ),
+    "etude.duree_semaines": _Champ(
+        "Durée de l'étude en semaines, recettes comprises",
+        ORIGINE_DONNEE_PHASAGE,
+        _duree_etude_semaines,
     ),
     "synthese.description": _Champ(
         "Description de l'étude", ORIGINE_DONNEE_PHASAGE, _bloc("synthese", "description")
