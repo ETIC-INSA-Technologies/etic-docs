@@ -16,6 +16,7 @@ que ceux de l'admin, mais gardés par la signature v3 et l'anti-rejeu (NFR-09).
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -323,6 +324,45 @@ def test_auth09_un_jeton_de_forme_inattendue_est_refuse(client, drive_simule) ->
 
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "jeton_depot_illisible"
+
+
+def test_auth09_un_jeton_illisible_journalise_sa_forme_jamais_sa_valeur(
+    client, drive_simule, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Le refus illisible laisse une trace : la longueur reçue et les caractères hors alphabet,
+    de quoi reconnaître ce qu'un intermédiaire a accolé au lien — sans la valeur du jeton."""
+    jeton = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
+    presente = f"{jeton}?userId=1&portalId=2"
+
+    with caplog.at_level(logging.WARNING, logger=jeton_usage_unique.__name__):
+        reponse = _deposer(client, presente)
+
+    assert reponse.status_code == 401
+    assert erreur(reponse)["details"]["raison"] == "jeton_depot_illisible"
+    (ligne,) = [r for r in caplog.records if r.name == jeton_usage_unique.__name__]
+    assert ligne.getMessage() == "jeton de dépôt de phasage refusé"
+    assert ligne.raison == "illisible"
+    assert ligne.service == "hubspot"
+    assert ligne.longueur == len(presente)
+    assert ligne.caracteres_hors_alphabet == ["&", "=", "?"]
+    portions = {jeton[i : i + 8] for i in range(len(jeton) - 7)}
+    assert not [
+        portion for valeur in vars(ligne).values() for portion in portions if portion in str(valeur)
+    ]
+
+
+def test_auth09_un_jeton_illisible_journalise_au_plus_vingt_caracteres(
+    client, drive_simule, caplog: pytest.LogCaptureFixture
+) -> None:
+    """La route est ouverte sans session : une saisie démesurée ne remplit pas les journaux."""
+    presente = "".join(chr(0x4E00 + i) for i in range(500))
+
+    with caplog.at_level(logging.WARNING, logger=jeton_usage_unique.__name__):
+        _deposer(client, presente)
+
+    (ligne,) = [r for r in caplog.records if r.name == jeton_usage_unique.__name__]
+    assert ligne.longueur == 500
+    assert len(ligne.caracteres_hors_alphabet) == 20
 
 
 def test_auth09_le_lien_porte_le_jeton_dans_le_fragment(

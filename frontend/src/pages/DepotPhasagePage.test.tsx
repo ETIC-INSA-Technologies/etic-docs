@@ -18,7 +18,9 @@ import { describe, expect, it } from "vitest";
 import { DepotPhasagePage } from "./DepotPhasagePage";
 import { ANALYSE, rendrePageNue, reponseErreur, reponseJson, simulerApi } from "../test/rendu";
 
-const JETON = "jeton-de-depot-signe";
+// Forme d'un jeton émis : 43 caractères URL-safe (`_MOTIF_JETON` du backend). Une valeur d'une
+// autre forme n'est pas lue, et la page ne tente aucun dépôt.
+const JETON = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
 const CHEMIN = `/phasage/depot#jeton=${JETON}`;
 
 function pdf(nom = "phasage.pdf") {
@@ -194,13 +196,16 @@ describe("page de dépôt du phasage", () => {
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
   });
 
-  it("ignore la query string que HubSpot accole au fragment de sa fenêtre", async () => {
+  it.each([
+    ["sa query string", `${CHEMIN}?userId=123&portalId=8632125&userEmail=a%40b.fr`],
+    ["un `?` encodé", `${CHEMIN}%3FuserId%3D123%26portalId%3D8632125`],
+    ["un fragment encodé en entier", `/phasage/depot#jeton%3D${JETON}%3FuserId%3D123`],
+    ["un `&`", `${CHEMIN}&userId=123&portalId=8632125`],
+    ["un chemin", `${CHEMIN}/userId/123`],
+    ["un fragment mal encodé", `${CHEMIN}%E0%A4%A`],
+  ])("lit le jeton en tête du fragment, quoi que HubSpot y accole : %s", async (_cas, chemin) => {
     const { corps } = simulerDepot(() => reponseJson(ANALYSE));
-    rendrePageNue(
-      <DepotPhasagePage />,
-      `${CHEMIN}?userId=123&portalId=8632125&userEmail=a%40b.fr`,
-      "/phasage/depot",
-    );
+    rendrePageNue(<DepotPhasagePage />, chemin, "/phasage/depot");
 
     choisirFichier(pdf());
     deposer();
@@ -208,21 +213,13 @@ describe("page de dépôt du phasage", () => {
     expect((corps[0] as FormData).get("jeton")).toBe(JETON);
   });
 
-  it("ne lit jamais un jeton dans la query string accolée au fragment", async () => {
+  it.each([
+    ["un jeton plus long que la forme émise", `${CHEMIN}x`],
+    ["un jeton de la query string accolée au fragment", `/phasage/depot#jeton=?userId=1&jeton=${JETON}`],
+    ["un jeton passé en query string : il ne voyage que dans le fragment", `/phasage/depot?jeton=${JETON}`],
+  ])("ne lit pas %s, et ne consomme rien", async (_cas, chemin) => {
     const { appels } = simulerDepot(() => reponseJson(ANALYSE));
-    rendrePageNue(
-      <DepotPhasagePage />,
-      `/phasage/depot#jeton=?userId=1&jeton=${JETON}`,
-      "/phasage/depot",
-    );
-
-    await screen.findByText("Lien de dépôt incomplet");
-    expect(appels).toHaveLength(0);
-  });
-
-  it("ignore un jeton passé en query string : il ne voyage que dans le fragment", async () => {
-    const { appels } = simulerDepot(() => reponseJson(ANALYSE));
-    rendrePageNue(<DepotPhasagePage />, `/phasage/depot?jeton=${JETON}`, "/phasage/depot");
+    rendrePageNue(<DepotPhasagePage />, chemin, "/phasage/depot");
 
     await screen.findByText("Lien de dépôt incomplet");
     expect(appels).toHaveLength(0);

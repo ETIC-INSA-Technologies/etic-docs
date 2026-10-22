@@ -53,9 +53,20 @@ logger = logging.getLogger(__name__)
 #: Entropie du jeton : 32 octets, soit 43 caractères de l'alphabet URL-safe.
 OCTETS_JETON: Final = 32
 
+#: Alphabet URL-safe de `secrets.token_urlsafe`, en classe de caractères.
+_ALPHABET: Final = "A-Za-z0-9_-"
+
 #: Forme d'un jeton émis ici. Une valeur d'une autre forme — tronquée en la recopiant, ou
-#: inventée — est refusée sans interroger la base.
-_MOTIF_JETON: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{43}")
+#: inventée — est refusée sans interroger la base. Contrat avec la page de dépôt, qui lit le
+#: jeton du lien par la même forme (`MOTIF_JETON_FRAGMENT`, `pages/DepotPhasagePage.tsx`).
+_MOTIF_JETON: Final[re.Pattern[str]] = re.compile(rf"[{_ALPHABET}]{{43}}")
+
+#: Caractère hors de l'alphabet du jeton : seul ce qui en sort est journalisé d'un refus.
+_HORS_ALPHABET: Final[re.Pattern[str]] = re.compile(rf"[^{_ALPHABET}]")
+
+#: Nombre de caractères hors alphabet journalisés au plus : une query string accolée en compte
+#: quelques-uns, une saisie de plusieurs mégaoctets ne remplit pas les journaux.
+_CARACTERES_JOURNALISES: Final = 20
 
 #: Cas de refus, suffixés au préfixe de l'usage (`jeton_depot_expire`…).
 CAS_ILLISIBLE: Final = "illisible"
@@ -157,6 +168,7 @@ class JetonUsageUnique:
         existé : l'empreinte ne se trouve qu'à partir du jeton lui-même.
         """
         if not isinstance(jeton, str) or not _MOTIF_JETON.fullmatch(jeton):
+            self._journaliser_illisible(jeton)
             raise self.refus(CAS_ILLISIBLE)
 
         cas = CAS_INVALIDE
@@ -170,6 +182,23 @@ class JetonUsageUnique:
             logger.warning(f"{self.libelle} refusé", extra={"service": "hubspot", "raison": cas})
             raise self.refus(cas)
         return ligne
+
+    def _journaliser_illisible(self, jeton: object) -> None:
+        """Journalise la **forme** d'un jeton illisible — longueur, caractères hors alphabet —,
+        jamais sa valeur : de quoi reconnaître ce qu'un intermédiaire a accolé au lien (AUTH-09).
+        Les caractères forment une liste bornée (la route est ouverte sans session) : en chaîne,
+        le formatter pourrait masquer `?…` comme une query string (`core/logging.py`)."""
+        texte = jeton if isinstance(jeton, str) else ""
+        hors_alphabet = sorted(set(_HORS_ALPHABET.findall(texte)))
+        logger.warning(
+            f"{self.libelle} refusé",
+            extra={
+                "service": "hubspot",
+                "raison": CAS_ILLISIBLE,
+                "longueur": len(jeton) if isinstance(jeton, str) else None,
+                "caracteres_hors_alphabet": hors_alphabet[:_CARACTERES_JOURNALISES],
+            },
+        )
 
     def _cas_du_refus(self, db: Session, jeton: str) -> str:
         """Pourquoi la réclamation n'a rien trouvé : déjà utilisé, échu, ou inconnu."""
