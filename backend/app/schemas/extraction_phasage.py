@@ -344,7 +344,8 @@ class ExtractionPhasage(ResultatExtraction):
 
     Tous les blocs sont obligatoires : une analyse répond sur la synthèse, les phases, les
     livrables et les éléments à fournir par le client — quitte à répondre « liste vide » et à
-    dire pourquoi dans `manques`, que le schéma place en dernier (`_manques_en_dernier`).
+    dire pourquoi dans `manques`, que le schéma place en dernier (`_manques_en_dernier`) ; une
+    liste de livrables vide, elle, n'est pas un manque (`_CHEMIN_LIVRABLES`).
     """
 
     model_config = ConfigDict(json_schema_extra=_manques_en_dernier)
@@ -362,10 +363,10 @@ class ExtractionPhasage(ResultatExtraction):
         fabrique **aucune valeur**, il ne touche qu'à la liste des manques, dans les deux sens :
 
         - il **retire** ceux qui ne sont pas des manques du document : le prix du JEH et les
-          intervenants, que l'analyse complète depuis la transaction (PHA-04), et les dates ou
-          les semaines d'une phase déjà située dans le temps. Le fournisseur les déclare
-          volontiers ; les garder ferait dire à l'écran, au journal et au résultat renvoyé lors
-          d'un « compléter » qu'il manque ce qui ne manque pas ;
+          intervenants, que l'analyse complète depuis la transaction (PHA-04), les dates ou
+          les semaines d'une phase déjà située dans le temps, et l'absence de livrable. Le
+          fournisseur les déclare volontiers ; les garder ferait dire à l'écran, au journal et
+          au résultat renvoyé lors d'un « compléter » qu'il manque ce qui ne manque pas ;
         - il **ajoute** le trou que PHA-02 nomme explicitement — une phase ni datée ni située
           en semaines. Un champ nul silencieux passerait sinon pour une information connue à
           l'aperçu (PHA-06), ce qui est exactement le risque que cette exigence écarte.
@@ -403,8 +404,11 @@ class ExtractionPhasage(ResultatExtraction):
     def _complete_ailleurs(self, champ: str) -> bool:
         """Vrai si ce chemin porte sur ce que l'analyse complète elle-même, sur ce qui n'est
         jamais un manque (offerte, optionnelle, phases d'un livrable ou d'un élément client :
-        GEN-16), ou sur la planification d'une phase qui en a déjà une."""
+        GEN-16 ; livrables d'un phasage qui n'en prévoit aucun), ou sur la planification d'une
+        phase qui en a déjà une."""
         if _CHEMIN_RATTACHEMENT.match(champ):
+            return True
+        if not self.livrables and _CHEMIN_LIVRABLES.match(champ):
             return True
         trouve = _CHEMIN_PHASE.match(champ)
         if trouve is None:
@@ -431,6 +435,11 @@ _CHEMIN_PHASE: Final[re.Pattern[str]] = re.compile(r"^phases\[(\d+)\]\.(\w+)")
 _CHEMIN_RATTACHEMENT: Final[re.Pattern[str]] = re.compile(
     r"^(livrables\[\d+\]\.phase|elements_client\[\d+\]\.phases(\[\d+\])?)$"
 )
+
+#: Liste des livrables, ou l'un de ses champs (`livrables`, `livrables[0].nom`) : sur un
+#: phasage qui n'en prévoit aucun, jamais un manque — une mission sans livrable client est
+#: courante (décision du 2026-10-22).
+_CHEMIN_LIVRABLES: Final[re.Pattern[str]] = re.compile(r"^livrables(?:$|[.\[])")
 
 
 #: Champs qui situent une phase dans le temps : un manque sur l'un vaut pour tous.

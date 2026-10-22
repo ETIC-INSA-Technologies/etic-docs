@@ -107,6 +107,27 @@ def test_pha02_un_manque_deja_declare_n_est_pas_redouble() -> None:
     assert fiche.manques[0].raison == "Le calendrier de la phase 1 n'est pas donné."
 
 
+def test_un_phasage_sans_livrable_n_a_pas_de_manque() -> None:
+    """Une mission sans livrable client est courante (décision du 2026-10-22) : l'absence de
+    livrable que le fournisseur déclare ne laisse pas l'analyse incomplète."""
+    charge = extraction_complete()
+    charge["livrables"] = []
+    charge["manques"] = [
+        {"champ": "livrables", "raison": "Le document ne cite aucun livrable."},
+        {"champ": "livrables[0].nom", "raison": "Aucun livrable n'est nommé."},
+    ]
+
+    assert ExtractionPhasage.model_validate(charge).manques == []
+
+
+def test_un_manque_sur_un_livrable_existant_reste_declare() -> None:
+    """Un livrable cité dont le document tait un champ reste un manque."""
+    charge = extraction_complete()
+    charge["manques"] = [{"champ": "livrables[0].format", "raison": "Le format n'est pas donné."}]
+
+    assert _champs(ExtractionPhasage.model_validate(charge)) == ["livrables[0].format"]
+
+
 @pytest.mark.parametrize(
     "planification",
     [

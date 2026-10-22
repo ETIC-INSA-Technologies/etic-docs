@@ -170,8 +170,16 @@ export function CarteElements({ payload }: { payload: EtudeJsonPayload }) {
     <Card>
       <CardHeader titre="Livrables et éléments à fournir" />
       <CardBody className="grid gap-6 md:grid-cols-2">
-        <ListeElements titre="Livrables" elements={payload.livrables} />
-        <ListeElements titre="Éléments à fournir par le client" elements={payload.elements_client} />
+        <ListeElements
+          titre="Livrables"
+          elements={payload.livrables}
+          vide="Sans livrable client."
+        />
+        <ListeElements
+          titre="Éléments à fournir par le client"
+          elements={payload.elements_client}
+          vide="Aucun élément renseigné."
+        />
       </CardBody>
     </Card>
   );
@@ -187,15 +195,18 @@ function phasesDeRattachement(phases: readonly number[] | undefined): string {
 function ListeElements({
   titre,
   elements,
+  vide,
 }: {
   titre: string;
   elements: ElementEtude[] | undefined;
+  /** Ce qui s'affiche quand la liste est vide. */
+  vide: string;
 }) {
   return (
     <div>
       <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{titre}</h3>
       {!elements || elements.length === 0 ? (
-        <p className="text-sm text-muted">Aucun élément renseigné.</p>
+        <p className="text-sm text-muted">{vide}</p>
       ) : (
         <ul className="space-y-2">
           {elements.map((element, index) => (

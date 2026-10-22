@@ -163,6 +163,7 @@ export function ApercuPhasage({
         </Tag>
         <Tag inline>{totaux.nb_jeh_total} JEH</Tag>
         <Tag inline>{formaterMontant(totaux.prix_total)}</Tag>
+        {livrables.length === 0 ? <Tag inline>Sans livrable client</Tag> : null}
       </Flex>
 
       {/* Qui fait quoi : le point de contrôle de l'aperçu, ouvert d'emblée. */}
@@ -248,15 +249,19 @@ export function ApercuPhasage({
       </Accordion>
 
       <Accordion title={`Livrables (${livrables.length})`} size="extra-small">
-        <Flex direction="column" gap="extra-small">
-          {livrables.map((livrable, rang) => (
-            <BlocLivrable
-              key={`${livrable.nom}-${rang}`}
-              livrable={livrable}
-              phase={phaseDuLivrable(livrable)}
-            />
-          ))}
-        </Flex>
+        {livrables.length === 0 ? (
+          <Text variant="microcopy">Aucun livrable.</Text>
+        ) : (
+          <Flex direction="column" gap="extra-small">
+            {livrables.map((livrable, rang) => (
+              <BlocLivrable
+                key={`${livrable.nom}-${rang}`}
+                livrable={livrable}
+                phase={phaseDuLivrable(livrable)}
+              />
+            ))}
+          </Flex>
+        )}
       </Accordion>
 
       <Accordion

@@ -65,6 +65,8 @@ de semaine tels qu'ils sont écrits.
 « en option ») ; sinon, elle ne l'est pas, et ce n'est pas un manque. Jamais les deux à la fois.
 
 LIVRABLES
+- Une mission ne remet pas toujours de livrable au client : si le document n'en cite aucun, \
+laisse la liste vide sans la déclarer manquante.
 - Le numéro de phase d'un livrable est celui de la phase qui le produit, quand le document la \
 désigne (livrable cité dans une phase, ou remis à sa fin). Sinon, laisse-le nul sans le déclarer \
 manquant.
