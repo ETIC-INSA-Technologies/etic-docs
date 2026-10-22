@@ -2,9 +2,13 @@
 # Backend local de la carte HubSpot, pour `hs project dev` sur le compte de test
 # (hubspot-card/README.md § 4 ; le pourquoi du relais : backend/scripts/carte_locale.py).
 #
-#   scripts/carte-locale.sh start [--reinit]  # API + relais, local.json ; base gardée sauf --reinit
-#   scripts/carte-locale.sh stop              # les arrête (par port), retire local.json
-#   scripts/carte-locale.sh status            # état de chaque port
+#   scripts/carte-locale.sh start [--reinit]  # API + relais, local.json, puis `hs project dev`
+#                                             # sur le compte de test ; base gardée sauf --reinit
+#   scripts/carte-locale.sh stop              # arrête les trois, retire local.json
+#
+# Oublié sans `stop`, tout s'arrête seul à la fin de la session Claude (ou du terminal) qui a
+# lancé `start` : un gardien surveille ce processus.
+#   scripts/carte-locale.sh status            # état de chacun
 #
 # Secrets : `.env.carte-test.local` à la racine du checkout principal. Journaux et base dans
 # ${CARTE_DIR:-${TMPDIR:-/tmp}/etic-docs-carte}. `ecoute`, `attendre` et l'arrêt par port
@@ -23,6 +27,7 @@ PYTHON="$RACINE/backend/.venv/bin/python"
 SCRIPT="$RACINE/backend/scripts/carte_locale.py"
 BASE="$ETAT/carte.db"
 LOCAL_JSON="$RACINE/hubspot-card/src/app/local.json"
+HS_PID="$ETAT/hs.pid"
 
 ecoute() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
@@ -67,6 +72,8 @@ start() {
     fi
   fi
   echo "$RACINE" >"$ETAT/racine"
+  # Dès maintenant : un échec plus loin (hs qui réclame un upload) ne laisse rien sans gardien.
+  lancer_gardien
   # Lu ligne à ligne plutôt que `source` : une valeur n'est jamais interprétée par le shell.
   local cle valeur
   while IFS='=' read -r cle valeur; do
@@ -97,14 +104,102 @@ start() {
     attendre relais "$PORT_RELAIS" 15
   fi
 
+  # Avant `hs project dev` : son serveur ne lit local.json qu'au démarrage.
   printf '{ "proxy": { "%s": "http://127.0.0.1:%s" } }\n' "$ORIGINE_PROD" "$PORT_RELAIS" \
     >"$LOCAL_JSON"
-  echo "local.json : $LOCAL_JSON"
-  echo "Ensuite, depuis $RACINE/hubspot-card : hs project dev --account $HUBSPOT_PORTAL_ID" \
-    "(journaux : $ETAT)"
+  echo "  local.json : $LOCAL_JSON"
+
+  if hs_actif; then
+    echo "  hs project dev déjà actif"
+  else
+    lancer_hs
+  fi
+  echo "Journaux : $ETAT"
+}
+
+# Qui a lancé `start` : la session Claude la plus proche parmi les ancêtres (chaque commande
+# Bash d'une session est un shell éphémère), sinon le shell du terminal.
+proprietaire() {
+  local p=$PPID cmd
+  while [[ -n "$p" && "$p" -gt 1 ]]; do
+    cmd="$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null)"
+    if [[ "$cmd" == *native-binary/claude* || "$cmd" == claude\ * || "$cmd" == */bin/claude\ * ]]; then
+      echo "$p"
+      return
+    fi
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  echo "$PPID"
+}
+
+# Gardien : quand le propriétaire disparaît (session fermée ou plantée, terminal fermé) sans
+# `stop`, il arrête tout lui-même. Arrêt en ligne plutôt que par ce script, que la suppression du
+# worktree a pu emporter. Un seul gardien : un nouveau `start` remplace le précédent.
+lancer_gardien() {
+  arreter_gardien
+  setsid -f bash -c 'echo $$ >"$1"
+    while kill -0 "$2" 2>/dev/null; do sleep 15; done
+    [[ -f "$3" ]] && kill -TERM -- "-$(cat "$3")" 2>/dev/null
+    fuser -k "$4/tcp" "$5/tcp" >/dev/null 2>&1
+    rm -f "$3" "$1" "$6" "$(cat "$7" 2>/dev/null)/hubspot-card/src/app/local.json" "$7"' _ \
+    "$ETAT/gardien.pid" "$(proprietaire)" "$HS_PID" "$PORT_API" "$PORT_RELAIS" "$LOCAL_JSON" \
+    "$ETAT/racine" >/dev/null 2>&1 </dev/null
+  # `setsid -f` rend la main avant que le gardien ait écrit son PID : l'attendre, pour qu'un
+  # `stop` aussitôt après le trouve.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$ETAT/gardien.pid" ]] && break; sleep 0.1; done
+}
+
+arreter_gardien() {
+  [[ -f "$ETAT/gardien.pid" ]] && kill "$(cat "$ETAT/gardien.pid")" 2>/dev/null
+  rm -f "$ETAT/gardien.pid"
+}
+
+hs_actif() { [[ -f "$HS_PID" ]] && kill -0 "$(cat "$HS_PID")" 2>/dev/null; }
+
+lancer_hs() {
+  if ! command -v hs >/dev/null; then
+    echo "CLI HubSpot absente (hs) : hubspot-card/README.md § 1." >&2
+    exit 1
+  fi
+  # Session à part : `stop` arrête tout le groupe (hs et son esbuild). Le shell écrit son PID
+  # puis se remplace par hs, qui garde donc ce PID.
+  setsid -f bash -c 'echo $$ >"$1" && cd "$2" && exec hs project dev \
+    --project-account "$3" --testing-account "$3"' _ \
+    "$HS_PID" "$RACINE/hubspot-card" "$HUBSPOT_PORTAL_ID" >"$ETAT/hs.log" 2>&1 </dev/null
+  local i
+  for ((i = 0; i < 180; i++)); do
+    if grep -q "Running extension" "$ETAT/hs.log" 2>/dev/null; then
+      echo "  hs project dev prêt sur le compte $HUBSPOT_PORTAL_ID"
+      return 0
+    fi
+    # Sans terminal, une question de hs (upload à faire, compte à choisir) le fait échouer.
+    if ((i > 2)) && ! hs_actif; then break; fi
+    sleep 1
+  done
+  # Bloqué mais vivant : l'arrêter, sinon le prochain `start` le croirait prêt.
+  arreter_hs
+  echo "ÉCHEC : hs project dev n'a pas démarré. Fin du journal :" >&2
+  sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$ETAT/hs.log" | tail -n 20 >&2 || true
+  echo "Si HubSpot réclame un upload : /deployer-carte dev, puis relancer start." >&2
+  return 1
+}
+
+arreter_hs() {
+  hs_actif || {
+    rm -f "$HS_PID"
+    return 0
+  }
+  local pid
+  pid="$(cat "$HS_PID")"
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  rm -f "$HS_PID"
 }
 
 stop() {
+  arreter_gardien
+  arreter_hs
   local port
   for port in "$PORT_RELAIS" "$PORT_API"; do
     fuser -k "$port/tcp" >/dev/null 2>&1 || true
@@ -131,6 +226,10 @@ status() {
       echo "  ${nom%%:*} : arrêté"
     fi
   done
+  if hs_actif; then echo "  hs project dev : actif"; else echo "  hs project dev : arrêté"; fi
+  if [[ -f "$ETAT/gardien.pid" ]] && kill -0 "$(cat "$ETAT/gardien.pid")" 2>/dev/null; then
+    echo "  gardien : actif (arrêt automatique à la fin de la session qui a lancé start)"
+  fi
   [[ -f "$LOCAL_JSON" ]] && echo "  local.json : $LOCAL_JSON"
   return 0
 }

@@ -143,7 +143,7 @@ etic-docs/
     tester-migration.sh      # cycle upgrade / downgrade / upgrade sur PostgreSQL (Docker)
     synchro-contrats-members.sh  # compare et recopie les contrats d'ETIC Members
     demo-locale.sh, demo_proxy_mock.py  # admin local avec données de démo (skill /demo-locale)
-    carte-locale.sh          # backend local de la carte du compte de test (hs project dev)
+    carte-locale.sh          # backend local + hs project dev du compte de test (skill /voir-carte)
   backend/
     pyproject.toml           # deps + ruff + pytest
     Dockerfile

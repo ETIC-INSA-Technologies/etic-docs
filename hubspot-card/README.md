@@ -52,11 +52,15 @@ qui porte un `package.json` (ici `src/app/cards/`), sans avoir à connaître l'a
 ### 4. Développement local
 
 ```bash
-scripts/carte-locale.sh start          # depuis la racine : backend local + local.json
-cd hubspot-card
-hs project dev --account <compte de test>
-scripts/carte-locale.sh stop           # à la fin (retire aussi local.json)
+scripts/carte-locale.sh start          # depuis la racine : backend local, local.json, hs project dev
+scripts/carte-locale.sh stop           # à la fin : arrête les trois, retire local.json
 ```
+
+`start` lance `hs project dev --project-account <compte> --testing-account <compte>` détaché
+(`--account` n'existe pas pour cette commande), journal dans `$TMPDIR/etic-docs-carte/hs.log`.
+Sans `stop`, tout s'arrête seul quand la session Claude (ou le terminal) qui a lancé `start` se
+termine. Voir
+la carte rendue dans une fiche : skill `/voir-carte` (contrôle de fin de fonctionnalité).
 
 Sert la carte depuis le poste local dans un portail — le **compte de test développeur**
 (`hs account list` le marque `[test account]`), jamais 8632125. HubSpot exige un upload sur ce

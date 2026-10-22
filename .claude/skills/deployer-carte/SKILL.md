@@ -113,9 +113,9 @@ La carte appelle `BASE_API_CARTE` (`config.ts`), c'est-à-dire **le backend de p
 refuse une requête signée par l'app du compte de test (401, signature invalide) : déployée seule
 sur le compte de test, la carte s'affiche en erreur. Ce n'est pas un échec du déploiement.
 
-Le build sert de préalable à `hs project dev --account "$COMPTE"` (HubSpot exige un upload avant),
-lancé par Lino après `scripts/carte-locale.sh start` : la carte locale y est servie dans le compte
-de test, et ses appels vont au backend local (`hubspot-card/README.md` § 4).
+Le build sert de préalable à `hs project dev` (HubSpot exige un upload avant), que lance
+`scripts/carte-locale.sh start` : la carte locale y est servie dans le compte de test, et ses
+appels vont au backend local (`hubspot-card/README.md` § 4). Pour la voir rendue : `/voir-carte`.
 
 Au premier upload sur un compte de test, l'app y est créée : l'installer et poser la carte sur la
 fiche Transaction (`hubspot-card/README.md` § 6 et 7) — action de Lino, dans l'interface HubSpot

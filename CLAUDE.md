@@ -109,8 +109,14 @@ de schéma exposé (`verifier.sh contrat` le fait).
 - **Navigateur** : seulement par le sous-agent `subagent_type: "navigateur"` (portée utilisateur,
   `~/.claude/agents/`), pas de MCP Playwright dans la session — il démarrait avec chaque session
   (~200 Mo chacune) et a contribué à saturer WSL. L'agent démarre le sien, le ferme, nettoie ses
-  restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues.
-  À n'appeler que pour voir un écran, pas pour ce que vitest couvre.
+  restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues
+  avant de lancer `bash ~/.claude/scripts/nettoyer-playwright.sh` (arrête les serveurs et
+  navigateurs Playwright orphelins si l'agent a échoué).
+  À n'appeler que pour voir un écran, pas pour ce que vitest couvre. Playwright est lent et
+  coûteux : **contrôle final d'une fonctionnalité terminée** (après `verifier.sh` vert, avant la
+  relecture), tous les contrôles dans un même passage, puis un recontrôle ciblé par défaut
+  corrigé — pas pour développer la fonctionnalité. La carte dans une vraie fiche du compte de
+  test : skill `/voir-carte` (agent `navigateur-hubspot`).
 - **Modèle d'un sous-agent, à la mesure de sa tâche** (paramètre `model` de l'outil Agent, même
   critère que la relecture) : tâche bornée et mécanique **sans changement de contrat** — UI,
   textes, styles, documentation, tests seuls, petit diff — → `model: "sonnet"` ; route, schéma
@@ -145,6 +151,9 @@ Un push sur `main` est redéployé en production par Dokploy dans la minute, mig
 Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
 variables d'environnement et routage : `README.md` § « Déploiement sur le VPS ». Skills de projet :
 `/deployer-carte [prod|dev]` (upload HubSpot : `prod` depuis `main` seulement, `dev` sur le compte
-de test), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`).
+de test), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`),
+`/voir-carte` (la carte terminée dans une fiche du compte de test, agent `navigateur-hubspot`).
+MCP HubSpot : `claude_ai_HubSpot` = portail de **production** 8632125 ; `hubspot-test` = compte
+de test développeur 52197696 — y faire tout essai d'écriture.
 
 Répondre en français.
