@@ -41,7 +41,7 @@ dependencies = [
   # embarque son propre client HTTP (`httpx2`), distinct du `httpx` 0.28 des autres
   # integrations : les deux paquets coexistent, aucun code partage. Plancher 1.11 : version
   # verifiee pour le flux et le middleware de client (`integrations/ia/claude.py`).
-  "anthropic>=1.11,<2",
+  "anthropic>=1.11,<3",
   # Client HTTP du SDK Anthropic — dependance de celui-ci, declaree parce que nous l'importons
   # (transport et exceptions de `integrations/ia/claude.py`).
   "httpx2>=2.13,<3",
