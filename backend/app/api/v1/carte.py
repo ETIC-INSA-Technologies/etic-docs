@@ -16,9 +16,10 @@ HubSpot. Il est relu en base — les services ont déjà confronté l'étude à 
 une exception près : les **noms des intervenants**, lus dans HubSpot à chaque contexte servi
 et jamais stockés (HUB-03, MET-18, `services/noms_intervenants.py`).
 
-Chaque route attend HubSpot : elle reste `async`, et ses accès base — SQLAlchemy est synchrone —
-passent par `run_in_threadpool`, construction de la réponse comprise (`EtudeCarteOut` et les
-relations des documents se chargent en base à la lecture).
+Chaque route reste `async` ; ses accès base — SQLAlchemy est synchrone — passent par
+`run_in_threadpool`, construction de la réponse comprise (`EtudeCarteOut` et les relations des
+documents se chargent en base à la lecture). La plupart attendent HubSpot (contexte, noms des
+intervenants, resynchronisation) ; `/resume` ne lit que la base.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ from app.schemas.carte import (
     CorrectionOut,
     CorrectionPhasageCarteIn,
     DocumentCarteOut,
+    DocumentResumeOut,
     EtatPhasageCarteOut,
     EtudeCarteOut,
     FraicheurCarteOut,
@@ -63,6 +65,7 @@ from app.schemas.carte import (
     IntervenantCarteOut,
     LivrableSectionCarteOut,
     RepartitionCarteIn,
+    ResumeCarteOut,
     analyse_carte_out,
 )
 from app.schemas.etude import IdentifiantTransaction, TransactionHubSpotIn
@@ -490,6 +493,53 @@ async def contexte(
         )
     sortie = await _nommer(request, sortie)
     chronometrage.publier(request, response, route="contexte")
+    return sortie
+
+
+def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
+    """Aperçu des documents : l'étude, puis ses documents hors trésorerie, plus récents d'abord.
+
+    La trésorerie est exclue dans la requête (`documents.plus_recents`) : la borne ne compte que
+    ce qui s'affiche. Ni total ni types d'avenant, que l'aperçu n'affiche pas.
+    """
+    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    if etude is None:
+        return ResumeCarteOut(etude=None, documents=[])
+    lignes = documents.plus_recents(
+        db, etude_id=etude.id, sauf_famille=FAMILLE_TRESORERIE, limit=LIMITE_DOCUMENTS_CARTE
+    )
+    return ResumeCarteOut(
+        etude=EtudeCarteOut.model_validate(etude),
+        documents=[
+            DocumentResumeOut(
+                id=ligne.id,
+                nom_fichier=ligne.nom_fichier,
+                type_code_affiche=ligne.type_document.code_affiche,
+                statut=ligne.statut,  # type: ignore[arg-type]
+                lien_drive=documents.lien_drive(ligne.drive_file_id),
+                lien_pdf=documents.lien_pdf(ligne),
+                document_parent_id=ligne.document_parent_id,
+                rang_avenant=avenants.rang_avenant(ligne),
+            )
+            for ligne in lignes
+        ],
+    )
+
+
+@router.get("/resume", summary="Aperçu des documents de l'étude d'une transaction (§7.1)")
+async def resume(
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+) -> ResumeCarteOut:
+    """Carte de la barre latérale : l'étude et ses documents, **lus en base seule**.
+
+    Aucun appel à HubSpot : ni vérification de cohérence — la carte d'étude la fait à la même
+    ouverture de fiche —, ni noms d'intervenants (MET-18), que cette carte n'affiche pas. Une
+    transaction sans étude rend `etude: null` (HUB-06), jamais une erreur.
+    """
+    _exiger(principal, PERMISSION_READ)
+    with chronometrage.mesurer(request, "lecture"):
+        sortie = await run_in_threadpool(_resume_out, db, hubspot_deal_id)
+    chronometrage.publier(request, response, route="resume")
     return sortie
 
 

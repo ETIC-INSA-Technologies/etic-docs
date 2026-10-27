@@ -1,6 +1,6 @@
 /**
- * Rétribution des intervenants fixée depuis la carte (GEN-08) — fenêtre « Rétribution » de la
- * section « Gestion intervenants », sur le modèle de `useFrais`.
+ * Rétribution des intervenants fixée depuis la carte (GEN-08) — réglée en place dans l'onglet
+ * « Intervenants », sur le modèle de `useFrais`.
  *
  * Le taux d'un intervenant est la part du prix du JEH facturé au client qui lui revient. La
  * fenêtre le relit à chaque ouverture (la liste des intervenants a pu changer dans HubSpot),
@@ -216,16 +216,31 @@ export function useRetribution(hubspotDealId: string): EtatRetribution {
     });
   }, [aEnregistrer, appliquer, executer, hubspotDealId]);
 
-  return {
-    fenetre,
-    lignes,
-    actionEnCours,
-    erreur,
-    refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
-    enregistrable: aEnregistrer.length > 0,
-    ouvrir,
-    fermer,
-    reglerTaux,
-    enregistrer,
-  };
+  // Un objet stable tant que rien ne change : l'onglet qui le lit n'est rendu à nouveau que sur
+  // un changement réel.
+  return useMemo(
+    () => ({
+      fenetre,
+      lignes,
+      actionEnCours,
+      erreur,
+      refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
+      enregistrable: aEnregistrer.length > 0,
+      ouvrir,
+      fermer,
+      reglerTaux,
+      enregistrer,
+    }),
+    [
+      fenetre,
+      lignes,
+      actionEnCours,
+      erreur,
+      aEnregistrer,
+      ouvrir,
+      fermer,
+      reglerTaux,
+      enregistrer,
+    ],
+  );
 }

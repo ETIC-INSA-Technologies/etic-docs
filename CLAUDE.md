@@ -64,7 +64,7 @@ En itération, seulement le(s) fichier(s) concerné(s) :
   (déjà dans `addopts`) et sans `| tail` (il masque le code de retour et le nom du test fautif).
   L'interpréteur est toujours `backend/.venv/bin/python` (ruff : `backend/.venv/bin/ruff`).
 - Admin, depuis `frontend/` : `npx vitest run src/pages/X.test.tsx`.
-- Carte, depuis `hubspot-card/src/app/cards/` : `npx vitest run EticDocsCard.test.tsx` (et tout
+- Carte, depuis `hubspot-card/src/app/cards/` : `npx vitest run CarteEtude.test.tsx` (et tout
   npm) ; mais `hs` depuis `hubspot-card/`.
 
 Pièges fréquents : 100 colonnes, docstrings et commentaires compris (E501, que `ruff format` ne

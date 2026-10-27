@@ -214,7 +214,7 @@ def _simuler(client, entetes, etude, type_document, **champs):
 
 @pytest.fixture
 def fixer_retribution(requete_carte, liaison_carte, entetes_write, etude):
-    """Fixe un taux par la fenêtre « Rétribution » de la carte — sa seule voie (GEN-08) —, pour
+    """Fixe un taux par l'onglet « Intervenants » de la carte — sa seule voie (GEN-08) —, pour
     qu'un RM qui l'imprime puisse se générer : `fixer_retribution(55)`."""
 
     def _fixer(taux_pourcent: int, contact: str = INTERVENANT):
@@ -1716,22 +1716,22 @@ def test_gen03_une_presentation_google_slides_se_genere_de_bout_en_bout(
 
 # --- GEN-08 — un document qui imprime le taux le lit, il ne le règle pas -------------------
 #
-# La fenêtre « Rétribution » elle-même est éprouvée dans `test_retribution.py`.
+# Le réglage du taux, dans l'onglet « Intervenants », est éprouvé dans `test_retribution.py`.
 
 
 def test_gen08_un_rm_sans_retribution_est_refuse_en_renvoyant_a_la_fenetre(
     client, entetes_manage, etude, type_rm, drive_simule
 ):
-    """« RM sans taux enregistré → génération refusée, la donnée manquante renvoyant à la
-    fenêtre » : origine `retribution` (GEN-04), lue aussi dans l'admin — qui n'a pas la fenêtre,
+    """« RM sans taux enregistré → génération refusée, la donnée manquante renvoyant à
+    l'onglet » : origine `retribution` (GEN-04), lue aussi dans l'admin — qui n'a pas l'onglet,
     d'où la carte nommée."""
     reponse = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT)
 
     details = _erreur(reponse, 409)["details"]
     manquante = next(d for d in details["donnees_manquantes"] if d["cle"] == "taux")
     assert manquante["origine"] == "retribution"
-    assert "« Rétribution »" in manquante["message"]
-    assert "carte HubSpot" in manquante["message"]
+    assert "« Intervenants »" in manquante["message"]
+    assert "carte d'étude" in manquante["message"]
     assert drive_simule.parametres("copy") == []
 
 

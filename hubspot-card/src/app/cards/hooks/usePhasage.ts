@@ -1,7 +1,7 @@
 /**
  * État de l'analyse du phasage technique dans la carte (HUB-07, §5.6).
  *
- * Isolé de `useCarte` pour deux raisons, l'une de performance et l'autre de périmètre :
+ * Isolé de la lecture du contexte (`useContexteCarte`) pour deux raisons, l'une de performance et l'autre de périmètre :
  *
  * - **la carte ne doit jamais attendre l'analyse** (NFR-10, PHA-03). Le contexte d'étude tient
  *   en un aller-retour et s'affiche seul ; l'état du phasage arrive ensuite, dans sa section,
@@ -181,7 +181,14 @@ export function usePhasage(
           setInterrogations(0);
         }
         analyseSuivie.current = recu.analyse;
-        setEtat(recu);
+        // Une réponse identique à l'état affiché le garde : un tour de suivi sans changement ne
+        // refait pas le rendu de la carte.
+        setEtat((precedent) =>
+          precedent !== null &&
+          JSON.stringify(precedent) === JSON.stringify(recu)
+            ? precedent
+            : recu,
+        );
         setErreur(null);
       } catch (cause) {
         if (!vivant) {

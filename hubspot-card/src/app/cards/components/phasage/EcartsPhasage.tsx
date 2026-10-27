@@ -35,9 +35,8 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
           {/* Message rédigé par le serveur : la carte n'en écrit pas un second. */}
           <Text>{erreur.message}</Text>
           <Text variant="microcopy">
-            Aucun écart n’a pu être établi avec la transaction : le résultat de
-            l’analyse est conservé, mais il n’est pas contrôlé. Relancez la
-            vérification quand HubSpot répond de nouveau.
+            Le résultat n’est pas contrôlé : revérifiez quand HubSpot répond de
+            nouveau.
           </Text>
         </Flex>
       </Alert>
@@ -66,9 +65,6 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
           <Text>{ecart.consigne}</Text>
         </Flex>
       ))}
-      <Text variant="microcopy">
-        Rien n’est écrit dans ETIC Docs tant que ces points ne sont pas réglés.
-      </Text>
     </Flex>
   );
 }

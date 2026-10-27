@@ -218,17 +218,33 @@ export function useFrais(hubspotDealId: string): EtatFrais {
     });
   }, [appliquer, enregistrable, executer, hubspotDealId, saisies]);
 
-  return {
-    frais,
-    saisies,
-    apercu,
-    actionEnCours,
-    erreur,
-    refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
-    enregistrable,
-    ouvrir,
-    changerMode,
-    changerValeur,
-    enregistrer,
-  };
+  // Un objet stable tant que rien ne change : l'onglet qui le lit n'est rendu à nouveau que sur
+  // un changement réel.
+  return useMemo(
+    () => ({
+      frais,
+      saisies,
+      apercu,
+      actionEnCours,
+      erreur,
+      refusIncoherence: erreur !== null && refusPourIncoherence(erreur),
+      enregistrable,
+      ouvrir,
+      changerMode,
+      changerValeur,
+      enregistrer,
+    }),
+    [
+      frais,
+      saisies,
+      apercu,
+      actionEnCours,
+      erreur,
+      enregistrable,
+      ouvrir,
+      changerMode,
+      changerValeur,
+      enregistrer,
+    ],
+  );
 }

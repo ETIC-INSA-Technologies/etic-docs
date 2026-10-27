@@ -279,6 +279,36 @@ export interface ContexteCarte {
   avertissements: AvertissementGeneration[];
 }
 
+/**
+ * Apercu des documents (`ResumeCarteOut`) : reponse de `GET /api/v1/carte/resume`, lue par la
+ * carte de la barre laterale. Lu en base seule par le serveur : ni incoherence, ni intervenant.
+ */
+export interface ResumeCarte {
+  /** `null` : la transaction n'est associee a aucune etude ETIC Docs (HUB-06). */
+  etude: EtudeCarte | null;
+  /**
+   * Documents d'etude, d'intervenant et de livrable, a plat et plus recents d'abord ; ceux de
+   * tresorerie n'y sont pas. Vide sans etude.
+   */
+  documents: DocumentResume[];
+}
+
+/**
+ * Document tel que l'apercu le liste (`DocumentResumeOut`) : les champs de `DocumentCarte` qu'il
+ * affiche, sans ce qui ne sert qu'aux actions de la carte d'etude. Un `DocumentCarte` en est un.
+ */
+export interface DocumentResume {
+  id: number;
+  nom_fichier: string;
+  type_code_affiche: string;
+  statut: StatutDocument;
+  statut_libelle: string;
+  lien_drive: string;
+  lien_pdf: string | null;
+  document_parent_id: number | null;
+  rang_avenant: number | null;
+}
+
 /** Un avertissement d'une generation aboutie : `message` s'affiche tel quel. */
 export interface AvertissementGeneration {
   /** Code machine stable : `texte_deborde`. */
@@ -423,12 +453,18 @@ export interface DonneeManquante {
    */
   source: string | null;
   libelle: string;
-  /** Code de la provenance ; le texte affiche est `origine_libelle`. */
+  /**
+   * Code de la provenance (`ORIGINE_DONNEE_…`). `origine_libelle`, servi pour l'admin, n'est pas
+   * affiche : le `message` dit deja ou corriger.
+   */
   origine: string;
   origine_libelle: string;
   /** Phrase d'action, redigee par le serveur : ou corriger cette donnee. */
   message: string;
 }
+
+/** Provenance d'une donnee qui tient au taux de retribution, regle dans l'onglet Intervenants. */
+export const ORIGINE_DONNEE_RETRIBUTION = 'retribution';
 
 /** Issue d'une regeneration (`IssueRegeneration`, GEN-06). */
 export type IssueRegeneration = 'remplacement' | 'confirmation';

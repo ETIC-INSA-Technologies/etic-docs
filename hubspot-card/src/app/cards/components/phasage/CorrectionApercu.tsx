@@ -6,7 +6,7 @@
  * La correction porte sur le résultat de l'analyse, pas sur le JSON d'étude : l'analyse servie en
  * retour porte l'aperçu recalculé, et c'est lui que la confirmation applique. Une phase qui ne
  * tombe pas juste n'est pas envoyée ; une correction que la transaction contredit est refusée par
- * le serveur, dont le message s'affiche sous les actions du panneau — l'analyse reste prête.
+ * le serveur, dont le message s'affiche sous les actions de l'onglet — l'analyse reste prête.
  *
  * Le parent donne la version de l'analyse pour clé : une correction enregistrée referme l'éditeur
  * sur l'aperçu recalculé, un refus le laisse ouvert avec la saisie.

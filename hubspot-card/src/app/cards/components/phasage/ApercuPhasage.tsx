@@ -2,7 +2,7 @@
  * Aperçu d'une analyse `prete` (PHA-06) : **exactement** ce que la confirmation écrirait.
  *
  * L'aperçu porte les blocs du JSON d'étude que la confirmation remplace, et rien d'autre : le
- * serveur n'en sert pas plus à la carte. Le panneau montre d'emblée ce qui se vérifie d'un coup
+ * serveur n'en sert pas plus à la carte. L'onglet montre d'emblée ce qui se vérifie d'un coup
  * d'œil — les totaux et les **JEH de chaque intervenant** — et range le reste dans des blocs
  * dépliables.
  *

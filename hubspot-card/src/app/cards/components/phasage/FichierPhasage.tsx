@@ -2,7 +2,7 @@
  * Le PDF du phasage déposé, ouvrable sur le Drive (INT-04).
  *
  * Le phasage technique n'est pas un document d'étude : il n'apparaît pas dans la liste des
- * documents, et c'est par ce lien, dans la barre latérale comme dans le panneau, qu'on l'ouvre.
+ * documents, et c'est par ce lien, dans l'aperçu des documents comme dans l'onglet, qu'on l'ouvre.
  * Sans lien — fichier qui n'est plus connu —, le nom seul reste affiché.
  */
 

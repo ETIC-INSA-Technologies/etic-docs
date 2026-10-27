@@ -1,0 +1,744 @@
+import {
+  Alert,
+  Button,
+  ErrorState,
+  Heading,
+  Link,
+  LoadingButton,
+  LoadingSpinner,
+  Modal,
+  NumberInput,
+  Select,
+  StepperInput,
+  Tab,
+  Tabs,
+  Text,
+} from '@hubspot/ui-extensions';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  chargerContexte,
+  chargerPhasage,
+  confirmerRetribution,
+  creerEtude,
+  exporterPdf,
+  fixerFrais,
+  lireFrais,
+  lireRetribution,
+  resynchroniser,
+  simulerGeneration,
+} from './api/client.ts';
+import {
+  ACTION_APERCU,
+  ACTION_PHASAGE,
+  CODE_ACCOUNT_LINK_REQUIRED,
+  CODE_EXTERNAL_SERVICE_UNAVAILABLE,
+  CODE_FORBIDDEN,
+  type ActionMet10,
+  type ApercuGeneration,
+  type ContexteCarte,
+  type DonneeManquante,
+  type EtatPhasage,
+  type FenetreRetribution,
+  type FraisEtude,
+  type IntervenantCarte,
+  type TypeGenerable,
+} from './api/types.ts';
+import { CarteEtude } from './CarteEtude.tsx';
+import {
+  contexteCarte,
+  contexteSansEtude,
+  documentCarte,
+  erreurApi,
+  etatPhasageVide,
+} from './test-utils/fabriques.ts';
+import {
+  appelsPour,
+  avecTexte,
+  rendreCarte,
+  transactionDe,
+  type RenduCarte,
+} from './test-utils/rendu.tsx';
+
+// Les hooks tournent pour de vrai ; seul le client réseau est simulé.
+vi.mock('./api/client.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/client.ts')>()),
+  chargerContexte: vi.fn(),
+  chargerPhasage: vi.fn(),
+  creerEtude: vi.fn(),
+  resynchroniser: vi.fn(),
+  simulerGeneration: vi.fn(),
+  lireRetribution: vi.fn(),
+  confirmerRetribution: vi.fn(),
+  lireFrais: vi.fn(),
+  fixerFrais: vi.fn(),
+  exporterPdf: vi.fn(),
+}));
+
+const RM: TypeGenerable = {
+  id: 5,
+  code: 'RM',
+  code_affiche: 'RM',
+  libelle: 'Récapitulatif de mission',
+  cible: 'intervenant',
+};
+const PC: TypeGenerable = {
+  id: 3,
+  code: 'PC',
+  code_affiche: 'PC',
+  libelle: 'Proposition commerciale',
+  cible: 'etude',
+};
+const CE: TypeGenerable = {
+  id: 4,
+  code: 'CE',
+  code_affiche: 'CE',
+  libelle: 'Convention d’étude',
+  cible: 'etude',
+};
+
+const ALICE: IntervenantCarte = {
+  hubspot_contact_id: '101',
+  nom: 'Alice Martin',
+  nb_jeh: 10,
+  documents: [],
+};
+
+const ID_FENETRE_ALICE = 'etic-docs-generation-intervenant-101';
+
+const TAUX_MANQUANT: DonneeManquante = {
+  cle: 'taux_retribution',
+  source: null,
+  libelle: 'Taux de rétribution',
+  origine: 'retribution',
+  origine_libelle: 'Rétribution des intervenants',
+  message: 'Le taux de rétribution n’est pas fixé.',
+};
+
+function apercu(surcharges: Partial<ApercuGeneration> = {}): ApercuGeneration {
+  return {
+    etude_id: 42,
+    cible: {
+      type_document_id: RM.id,
+      hubspot_contact_id: '101',
+      livrable_id: null,
+      document_parent_id: null,
+    },
+    type_document_id: RM.id,
+    type_code: 'RM',
+    type_code_affiche: 'RM',
+    type_libelle: RM.libelle,
+    famille: 'intervenant',
+    famille_libelle: 'Intervenant',
+    nom_fichier: '3732_RM',
+    demandes: [],
+    generation_possible: true,
+    donnees_manquantes: [],
+    incoherences_ouvertes: [],
+    regeneration: null,
+    sources_indisponibles: [],
+    ...surcharges,
+  };
+}
+
+function fenetreRetribution(taux: number, inhabituel: boolean) {
+  return {
+    etude_id: 42,
+    taux: [
+      {
+        hubspot_contact_id: '101',
+        taux_pourcent: taux,
+        nb_jeh: 10,
+        inhabituel,
+      },
+    ],
+    pas_pourcent: 1,
+    seuil_usuel_min_pourcent: 50,
+    seuil_usuel_max_pourcent: 60,
+    message_inhabituel: 'Taux hors de l’intervalle usuel.',
+  } satisfies FenetreRetribution;
+}
+
+const FRAIS: FraisEtude = {
+  prix_sans_frais: 1000,
+  frais_gestion: { montant: null, pourcentage_defaut: 15 },
+  eco_participation: { montant: null, pourcentage_defaut: 3 },
+};
+
+const INDISPONIBLE = erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
+  statut: 503,
+  details: { service_libelle: 'Google Drive' },
+});
+
+/** Titre de l'alerte d'`INDISPONIBLE`. */
+const TITRE_INDISPONIBLE = { title: 'Service externe indisponible' };
+
+function documentsDe(
+  surcharges: Partial<ContexteCarte['documents']>,
+): ContexteCarte['documents'] {
+  return {
+    commerciaux: [],
+    contractuels: [],
+    tresorerie: [],
+    autres: [],
+    total: 1,
+    tronque: false,
+    ...surcharges,
+  };
+}
+
+function incoherence(actions_fermees: ActionMet10[]) {
+  return {
+    id: 1,
+    nature_libelle: 'Transaction renommée',
+    comparaison: [],
+    message: 'Corrigez le nom de la transaction dans HubSpot.',
+    actions_fermees,
+  };
+}
+
+beforeEach(() => {
+  vi.mocked(chargerPhasage).mockResolvedValue(etatPhasageVide());
+});
+
+const rendre = () => rendreCarte(CarteEtude, 'crm.record.tab');
+
+async function rendreEtude(rendu = rendre()) {
+  await rendu.waitFor(() => rendu.findByTestId(Heading, 'titre-etude'));
+  return rendu;
+}
+
+function choisirOnglet(rendu: RenduCarte, onglet: string) {
+  // Le type du SDK attend le gestionnaire lui-même ; l'hôte, lui, lui passe l'identifiant.
+  rendu.find(Tabs).trigger('onSelectedChange', onglet as never);
+}
+
+const onglet = (rendu: RenduCarte, tabId: string) => rendu.find(Tab, { tabId });
+
+/*
+ * `rendu.waitFor` attend un rendu ; un appel simulé s'attend par `vi.waitFor`, revérifié à
+ * intervalle.
+ */
+describe('aiguillage d’états de la carte d’étude (NFR-06)', () => {
+  it('affiche un indicateur tant que le contexte n’est pas arrivé', async () => {
+    vi.mocked(chargerContexte).mockReturnValue(new Promise(() => undefined));
+
+    const rendu = rendre();
+
+    rendu.find(LoadingSpinner);
+    await vi.waitFor(() =>
+      expect(chargerContexte).toHaveBeenCalledWith(transactionDe(rendu)),
+    );
+  });
+
+  it('propose le liage quand aucun compte n’est associé (AUTH-05)', async () => {
+    vi.mocked(chargerContexte).mockRejectedValue(
+      erreurApi(CODE_ACCOUNT_LINK_REQUIRED, {
+        statut: 401,
+        details: { url_liage: 'https://members.example/liage?jeton=x' },
+      }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.find(Link));
+
+    expect(rendu.find(Link).props.href).toMatchObject({
+      url: 'https://members.example/liage?jeton=x',
+    });
+    rendu.find(Button, avecTexte('J’ai lié mon compte')).trigger('onClick');
+    await vi.waitFor(() => expect(appelsPour(chargerContexte, rendu)).toBe(2));
+  });
+
+  it('bloque sur une erreur sans rien afficher d’autre', async () => {
+    vi.mocked(chargerContexte).mockRejectedValue(
+      erreurApi(CODE_FORBIDDEN, { statut: 403 }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.find(ErrorState));
+
+    expect(rendu.find(ErrorState).props.title).toBe('Accès refusé');
+    expect(rendu.maybeFindByTestId(Heading, 'titre-etude')).toBeNull();
+    expect(rendu.maybeFind(Tabs)).toBeNull();
+    expect(appelsPour(chargerPhasage, rendu)).toBe(0);
+  });
+
+  it('offre la création de l’étude à un gestionnaire (HUB-06)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteSansEtude());
+    vi.mocked(creerEtude).mockResolvedValue(contexteCarte());
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.findByTestId(LoadingButton, 'creer-etude'));
+    expect(appelsPour(chargerPhasage, rendu)).toBe(0);
+
+    rendu.findByTestId(LoadingButton, 'creer-etude').trigger('onClick');
+
+    expect(creerEtude).toHaveBeenCalledWith(transactionDe(rendu));
+    await rendreEtude(rendu);
+  });
+
+  it('ne propose pas la création à un compte en lecture seule, et dit pourquoi', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteSansEtude({ permissions: ['eticdocs.read'] }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() => rendu.findByTestId(Text, 'motif-actions'));
+
+    expect(rendu.maybeFindByTestId(LoadingButton, 'creer-etude')).toBeNull();
+    expect(rendu.maybeFind(LoadingButton)).toBeNull();
+  });
+});
+
+describe('carte d’étude', () => {
+  it('affiche l’étude en quatre onglets et lance l’analyse du phasage (HUB-07)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+
+    const rendu = await rendreEtude();
+
+    expect(rendu.findAll(Tab).map((tab) => tab.props.tabId)).toEqual([
+      'documents',
+      'intervenants',
+      'phasage',
+      'tresorerie',
+    ]);
+    expect(rendu.find(Tabs).props.selected).toBe('documents');
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
+    expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
+    await vi.waitFor(() =>
+      expect(chargerPhasage).toHaveBeenCalledWith(transactionDe(rendu)),
+    );
+    // Les réglages en place ne sont lus qu'à l'affichage de leur onglet.
+    expect(lireFrais).not.toHaveBeenCalled();
+    expect(lireRetribution).not.toHaveBeenCalled();
+  });
+
+  it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerPhasage).mockResolvedValue({
+      analyse: null,
+      phasage_attendu: false,
+      depot_possible: false,
+    });
+
+    const rendu = await rendreEtude();
+
+    await rendu.waitFor(() =>
+      expect(rendu.maybeFind(Tab, { tabId: 'phasage' })).toBeNull(),
+    );
+  });
+
+  it('masque les écritures pendant une incohérence, et dit pourquoi (§7.1)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [
+          incoherence([ACTION_APERCU, ACTION_PHASAGE, 'frais_etude']),
+        ],
+        types_generables: [PC, CE],
+      }),
+    );
+
+    const rendu = rendre();
+    await rendu.waitFor(() =>
+      rendu.find(Alert, { title: 'Transaction renommée' }),
+    );
+
+    // La synchro reste offerte : c'est elle qui lève une incohérence corrigée dans HubSpot.
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
+    expect(
+      rendu.maybeFindByTestId(Button, 'nouveau-document-etude'),
+    ).toBeNull();
+    expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
+      'Modifications suspendues tant que l’incohérence n’est pas levée, sauf la synchro.',
+    );
+  });
+
+  it('laisse le phasage et la fenêtre de génération ouverts sur un phasage incohérent (MET-10)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        incoherences: [incoherence(['retribution', 'frais_etude'])],
+        types_generables: [PC, CE],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
+    rendu.findByTestId(Button, 'nouveau-document-etude');
+    // La fenêtre s'ouvre, mais la génération est refusée : le motif ne la dit pas ouverte.
+    expect(rendu.findByTestId(Text, 'motif-actions').text).toBe(
+      'Modifications suspendues tant que l’incohérence n’est pas levée, sauf la synchro, ' +
+        'le phasage et la fenêtre de génération, où la génération reste refusée.',
+    );
+  });
+
+  it('ne propose pas la synchro à un compte en lecture seule', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ permissions: ['eticdocs.read'] }),
+    );
+
+    const rendu = await rendreEtude();
+
+    expect(
+      rendu.maybeFindByTestId(LoadingButton, 'rafraichir-synchro'),
+    ).toBeNull();
+  });
+
+  it('ne lit ni ne montre les taux pour un compte en lecture seule', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        permissions: ['eticdocs.read'],
+        intervenants: [ALICE],
+        types_generables: [RM],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+
+    expect(rendu.findByTestId(Text, 'motif-actions').text).toContain(
+      'Consultation seule',
+    );
+    expect(
+      rendu.maybeFindByTestId(LoadingButton, 'enregistrer-taux'),
+    ).toBeNull();
+    expect(
+      rendu.maybeFindByTestId(Button, 'nouveau-intervenant-101'),
+    ).toBeNull();
+    expect(lireRetribution).not.toHaveBeenCalled();
+  });
+
+  it('signale l’échec d’une resynchronisation sans effacer l’étude', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(resynchroniser).mockRejectedValue(
+      erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
+        statut: 503,
+        details: { service_libelle: 'HubSpot' },
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.find(Alert, { title: 'Service externe indisponible' }),
+    );
+    rendu.findByTestId(Heading, 'titre-etude');
+  });
+});
+
+describe('réglages en place', () => {
+  it('règle les taux dans le tableau des intervenants (HUB-12)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE] }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+    vi.mocked(confirmerRetribution).mockResolvedValue(
+      fenetreRetribution(45, true),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    expect(rendu.find(Tabs).props.selected).toBe('intervenants');
+    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+    expect(rendu.findByTestId(StepperInput, 'taux-101').props.value).toBe(55);
+
+    rendu
+      .findByTestId(StepperInput, 'taux-101')
+      .trigger('onChange', 45 as never);
+    // 45 % avertit, sans bloquer.
+    await rendu.waitFor(() =>
+      rendu.find(Alert, { title: 'Taux inhabituel : Alice Martin' }),
+    );
+    rendu.findByTestId(LoadingButton, 'enregistrer-taux').trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(confirmerRetribution).toHaveBeenCalledWith(transactionDe(rendu), [
+        { hubspotContactId: '101', tauxPourcent: 45 },
+      ]),
+    );
+    // Revenir sur l'onglet ne relit pas ce qui vient d'être lu.
+    choisirOnglet(rendu, 'documents');
+    choisirOnglet(rendu, 'intervenants');
+    expect(appelsPour(lireRetribution, rendu)).toBe(1);
+  });
+
+  it('relit les taux quand l’étude est resynchronisée sous l’onglet', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE] }),
+    );
+    vi.mocked(resynchroniser).mockResolvedValue(
+      contexteCarte({
+        fraicheur: { sync_at: '2026-10-21T09:00:00Z' },
+        intervenants: [
+          ALICE,
+          { ...ALICE, hubspot_contact_id: '102', nom: 'Bruno Petit' },
+        ],
+      }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    await vi.waitFor(() => expect(appelsPour(lireRetribution, rendu)).toBe(1));
+    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
+
+    await vi.waitFor(() => expect(appelsPour(lireRetribution, rendu)).toBe(2));
+  });
+
+  it('propose « Réessayer » sous l’échec de la lecture des taux', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE] }),
+    );
+    vi.mocked(lireRetribution)
+      .mockRejectedValueOnce(INDISPONIBLE)
+      .mockResolvedValue(fenetreRetribution(55, false));
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'relire-taux'));
+
+    rendu.findByTestId(Button, 'relire-taux').trigger('onClick');
+
+    await rendu.waitFor(() => rendu.findByTestId(StepperInput, 'taux-101'));
+    expect(appelsPour(lireRetribution, rendu)).toBe(2);
+    expect(rendu.maybeFindByTestId(Button, 'relire-taux')).toBeNull();
+  });
+
+  it('propose « Réessayer » sous l’échec de la lecture des frais', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais)
+      .mockRejectedValueOnce(INDISPONIBLE)
+      .mockResolvedValue(FRAIS);
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'relire-frais'));
+
+    rendu.findByTestId(Button, 'relire-frais').trigger('onClick');
+
+    await rendu.waitFor(() =>
+      rendu.findByTestId(NumberInput, 'frais-frais_gestion'),
+    );
+    expect(appelsPour(lireFrais, rendu)).toBe(2);
+  });
+
+  it('fixe les frais dans l’onglet Trésorerie (HUB-11)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(fixerFrais).mockResolvedValue({
+      prix_sans_frais: 1000,
+      frais_gestion: { montant: 182.93, pourcentage_defaut: 15 },
+      eco_participation: { montant: 36.59, pourcentage_defaut: 3 },
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    await rendu.waitFor(() =>
+      rendu.findByTestId(NumberInput, 'frais-frais_gestion'),
+    );
+
+    expect(
+      rendu.findByTestId(NumberInput, 'frais-frais_gestion').props.description,
+    ).toBe('Soit 182,93 €');
+    rendu.findByTestId(LoadingButton, 'enregistrer-frais').trigger('onClick');
+
+    await vi.waitFor(() =>
+      expect(fixerFrais).toHaveBeenCalledWith(
+        transactionDe(rendu),
+        { mode: 'pourcentage', valeur: 15 },
+        { mode: 'pourcentage', valeur: 3 },
+      ),
+    );
+  });
+});
+
+describe('fenêtre de génération unique', () => {
+  it('s’ouvre avec la cible de sa ligne, le type imposé quand il est seul', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE], types_generables: [PC, CE, RM] }),
+    );
+    vi.mocked(simulerGeneration).mockResolvedValue(apercu());
+
+    const rendu = await rendreEtude();
+
+    expect(rendu.findByTestId(Button, 'nouveau-document-etude').text).toBe(
+      'Nouveau document',
+    );
+    expect(rendu.findByTestId(Button, 'nouveau-intervenant-101').text).toBe(
+      'Nouveau RM',
+    );
+
+    rendu.find(Modal, { id: ID_FENETRE_ALICE }).trigger('onOpen');
+
+    await vi.waitFor(() =>
+      expect(simulerGeneration).toHaveBeenCalledWith(transactionDe(rendu), {
+        type_document_id: RM.id,
+        hubspot_contact_id: '101',
+        livrable_id: null,
+        document_parent_id: null,
+      }),
+    );
+    const fenetre = () => rendu.find(Modal, { id: ID_FENETRE_ALICE });
+    await rendu.waitFor(() =>
+      fenetre().find(Text, avecTexte('Fichier : 3732_RM')),
+    );
+    // Un seul choix : pas de liste. Les autres copies de la fenêtre restent vides.
+    expect(fenetre().maybeFind(Select)).toBeNull();
+    expect(
+      rendu.find(Modal, { id: 'etic-docs-generation-etude' }).maybeFind(Select),
+    ).toBeNull();
+    expect(appelsPour(simulerGeneration, rendu)).toBe(1);
+  });
+
+  it('mène d’un taux manquant à l’onglet Intervenants (GEN-08)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [ALICE], types_generables: [RM] }),
+    );
+    vi.mocked(simulerGeneration).mockResolvedValue(
+      apercu({
+        generation_possible: false,
+        donnees_manquantes: [TAUX_MANQUANT],
+      }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+
+    const rendu = await rendreEtude();
+    rendu.find(Modal, { id: ID_FENETRE_ALICE }).trigger('onOpen');
+    await rendu.waitFor(() => rendu.findByTestId(Button, 'regler-taux'));
+
+    // La provenance n'est pas affichée : le message dit déjà où corriger.
+    expect(
+      rendu.maybeFind(Text, avecTexte(TAUX_MANQUANT.origine_libelle)),
+    ).toBeNull();
+
+    rendu.findByTestId(Button, 'regler-taux').trigger('onClick');
+
+    expect(rendu.mocks.actions.closeOverlay.calls).toContainEqual([
+      ID_FENETRE_ALICE,
+    ]);
+    await rendu.waitFor(() =>
+      expect(rendu.find(Tabs).props.selected).toBe('intervenants'),
+    );
+    await vi.waitFor(() => expect(appelsPour(lireRetribution, rendu)).toBe(1));
+  });
+
+  it('ne mène pas aux taux quand leur réglage est fermé (MET-10)', async () => {
+    // Un phasage incohérent laisse la génération ouverte, mais ferme la colonne Taux.
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({
+        intervenants: [ALICE],
+        types_generables: [RM],
+        incoherences: [incoherence(['retribution', 'frais_etude'])],
+      }),
+    );
+    vi.mocked(simulerGeneration).mockResolvedValue(
+      apercu({
+        generation_possible: false,
+        donnees_manquantes: [TAUX_MANQUANT],
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    rendu.find(Modal, { id: ID_FENETRE_ALICE }).trigger('onOpen');
+    await rendu.waitFor(() =>
+      rendu
+        .find(Modal, { id: ID_FENETRE_ALICE })
+        .find(Text, avecTexte(TAUX_MANQUANT.message)),
+    );
+
+    expect(rendu.maybeFindByTestId(Button, 'regler-taux')).toBeNull();
+  });
+});
+
+describe('erreurs dans l’onglet de l’action', () => {
+  it('affiche l’échec d’un export dans l’onglet d’où il part (HUB-10)', async () => {
+    const rm = documentCarte({
+      id: 9,
+      nom_fichier: '3732_RM_Martin.docx',
+      type_code: 'RM',
+      type_code_affiche: 'RM',
+      origine: 'genere',
+    });
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ intervenants: [{ ...ALICE, documents: [rm] }] }),
+    );
+    vi.mocked(lireRetribution).mockResolvedValue(fenetreRetribution(55, false));
+    vi.mocked(exporterPdf).mockRejectedValue(
+      erreurApi(CODE_EXTERNAL_SERVICE_UNAVAILABLE, {
+        statut: 503,
+        details: { service_libelle: 'Google Drive' },
+      }),
+    );
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'intervenants');
+    onglet(rendu, 'intervenants')
+      .find(LoadingButton, avecTexte('Exporter'))
+      .trigger('onClick');
+
+    const titre = { title: 'Service externe indisponible' };
+    await rendu.waitFor(() => onglet(rendu, 'intervenants').find(Alert, titre));
+    expect(onglet(rendu, 'documents').maybeFind(Alert, titre)).toBeNull();
+    expect(exporterPdf).toHaveBeenCalledWith(transactionDe(rendu), 9);
+  });
+
+  it('affiche l’échec dans l’onglet affiché quand l’onglet Phasage disparaît (§5.6)', async () => {
+    const ce = documentCarte({ id: 7, origine: 'genere' });
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ contractuels: [ce] }) }),
+    );
+    const phasage = Promise.withResolvers<EtatPhasage>();
+    vi.mocked(chargerPhasage).mockReturnValue(phasage.promise);
+    vi.mocked(exporterPdf).mockRejectedValue(INDISPONIBLE);
+
+    const rendu = await rendreEtude();
+    // Choisi avant que l'analyse ne dise la convention cadre : l'onglet disparaît ensuite.
+    choisirOnglet(rendu, 'phasage');
+    phasage.resolve({
+      analyse: null,
+      phasage_attendu: false,
+      depot_possible: false,
+    });
+    await rendu.waitFor(() =>
+      expect(rendu.find(Tabs).props.selected).toBe('documents'),
+    );
+    onglet(rendu, 'documents')
+      .find(LoadingButton, avecTexte('Exporter'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      onglet(rendu, 'documents').find(Alert, TITRE_INDISPONIBLE),
+    );
+  });
+
+  it('affiche l’échec d’un export dans l’onglet Trésorerie', async () => {
+    // Le serveur ne génère aucune facture (§6.5) : la colonne PDF de l'onglet a tout de même
+    // son alerte, comme celles des autres onglets.
+    const facture = documentCarte({
+      id: 8,
+      nom_fichier: '3732_FA.pdf',
+      type_code: 'FA',
+      type_code_affiche: 'FA',
+      origine: 'genere',
+    });
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ documents: documentsDe({ tresorerie: [facture] }) }),
+    );
+    vi.mocked(lireFrais).mockResolvedValue(FRAIS);
+    vi.mocked(exporterPdf).mockRejectedValue(INDISPONIBLE);
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'tresorerie');
+    onglet(rendu, 'tresorerie')
+      .find(LoadingButton, avecTexte('Exporter'))
+      .trigger('onClick');
+
+    await rendu.waitFor(() =>
+      onglet(rendu, 'tresorerie').find(Alert, TITRE_INDISPONIBLE),
+    );
+    expect(exporterPdf).toHaveBeenCalledWith(transactionDe(rendu), 8);
+  });
+});

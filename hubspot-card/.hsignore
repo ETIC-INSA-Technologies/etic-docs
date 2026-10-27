@@ -1,0 +1,7 @@
+# Ancre des règles d'exclusion de la CLI HubSpot (`hs project upload`, `hs project dev`).
+#
+# Sans ce fichier, la CLI mesure chaque chemin depuis `/` et ignore tout chemin qui traverse un
+# dossier caché (règle `.*` intégrée) : depuis un worktree, `.claude/worktrees/…`, toute la carte
+# est exclue de l'upload (« The file /app/cards/….tsx was not found »). Présent, il fait mesurer les
+# chemins depuis `hubspot-card/`. Ses propres règles s'ajoutent à celles de la CLI (node_modules,
+# fichiers cachés, journaux…) : n'en ajouter ici que si un fichier du projet doit rester local.

@@ -1,0 +1,278 @@
+/**
+ * Onglet « Phasage » de la carte d'étude (HUB-07, §5.6) : tout le parcours dans l'onglet — dépôt (AUTH-09), suivi de l'analyse (PHA-03), manques et écarts (PHA-02, PHA-04),
+ * issues de l'attente (PHA-05), aperçu et application (PHA-06).
+ *
+ * Une étape (`StepIndicator`) situe l'analyse : Dépôt → Analyse → À vérifier → Appliqué. Le suivi
+ * tourne dans `usePhasage`, monté par la carte : l'onglet peut être quitté pendant l'analyse.
+ *
+ * Les actions suivent `phasageOuvert` : un phasage incohérent seul les laisse ouvertes, c'est en
+ * le reprenant qu'on le corrige (MET-10). Sans droit d'écriture, l'état et l'aperçu restent
+ * lisibles, sans bouton. L'onglet n'existe pas pour une convention cadre, qui n'a pas de phases.
+ */
+
+import {
+  Alert,
+  Button,
+  Divider,
+  Flex,
+  LoadingButton,
+  LoadingSpinner,
+  StatusTag,
+  StepIndicator,
+  Text,
+} from '@hubspot/ui-extensions';
+
+import {
+  ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
+  ETAT_ANALYSE_APPLIQUEE,
+  ETAT_ANALYSE_ECHOUEE,
+  ETAT_ANALYSE_EN_ATTENTE,
+  ETAT_ANALYSE_EN_COURS,
+  ETAT_ANALYSE_INCOMPLETE,
+  ETAT_ANALYSE_PRETE,
+  type AnalysePhasage,
+} from '../../api/types.ts';
+import { AlerteErreur } from '../../components/erreurs.tsx';
+import { ApercuPhasage } from '../../components/phasage/ApercuPhasage.tsx';
+import { BoutonReprise } from '../../components/phasage/BoutonReprise.tsx';
+import { CorrectionApercu } from '../../components/phasage/CorrectionApercu.tsx';
+import { EcartsPhasage } from '../../components/phasage/EcartsPhasage.tsx';
+import { FichierPhasage } from '../../components/phasage/FichierPhasage.tsx';
+import { IssuesAttente } from '../../components/phasage/IssuesAttente.tsx';
+import { ManquesPhasage } from '../../components/phasage/ManquesPhasage.tsx';
+import { useEtude } from '../../contexte/ContexteEtude.tsx';
+import { formaterHorodatage } from '../../format.ts';
+import type { EtatPhasageCarte } from '../../hooks/usePhasage.ts';
+import {
+  MOTIF_SAISIE_EN_COURS,
+  SaisiesContext,
+  useSaisies,
+} from '../../hooks/useSaisies.ts';
+import { varianteEtatAnalyse } from '../../phasage.ts';
+import { EtatVide } from '../../components/EtatVide.tsx';
+
+const ETAPES = ['Dépôt', 'Analyse', 'À vérifier', 'Appliqué'];
+
+/** Étape de l'analyse : rien ou abandonnée → dépôt ; en cours ou échouée → analyse ; … */
+function etapePhasage(analyse: AnalysePhasage | null): number {
+  switch (analyse?.etat) {
+    case ETAT_ANALYSE_EN_COURS:
+    case ETAT_ANALYSE_ECHOUEE:
+      return 1;
+    case ETAT_ANALYSE_INCOMPLETE:
+    case ETAT_ANALYSE_EN_ATTENTE:
+    case ETAT_ANALYSE_PRETE:
+      return 2;
+    case ETAT_ANALYSE_APPLIQUEE:
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+function DetailAnalyse({
+  analyse,
+  phasage,
+}: {
+  analyse: AnalysePhasage;
+  phasage: EtatPhasageCarte;
+}) {
+  const { phasageOuvert, portalId, nomsIntervenants } = useEtude();
+  // Une correction de l'aperçu ouverte retient « Appliquer le phasage ».
+  const saisies = useSaisies();
+  const erreurAnalyse = analyse.erreur;
+  // HubSpot muet pendant le contrôle : le bloc des écarts le dit, seul endroit où cela a un sens.
+  const erreurDejaDite =
+    analyse.etat === ETAT_ANALYSE_EN_ATTENTE &&
+    erreurAnalyse?.code === ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE;
+  // Une analyse servie de nouveau remet les saisies à leur pré-remplissage ; un refus, non.
+  const versionAnalyse = `${analyse.id}-${analyse.updated_at}`;
+  const bloquee =
+    analyse.etat === ETAT_ANALYSE_INCOMPLETE ||
+    analyse.etat === ETAT_ANALYSE_EN_ATTENTE;
+
+  return (
+    <Flex direction="column" gap="medium">
+      {erreurAnalyse && !erreurDejaDite ? (
+        <Alert
+          title={
+            analyse.etat === ETAT_ANALYSE_ECHOUEE
+              ? 'Analyse interrompue'
+              : 'Analyse bloquée'
+          }
+          variant={analyse.etat === ETAT_ANALYSE_ECHOUEE ? 'error' : 'warning'}
+        >
+          {erreurAnalyse.message}
+        </Alert>
+      ) : null}
+
+      {analyse.etat === ETAT_ANALYSE_EN_COURS ? (
+        <Flex direction="column" gap="extra-small">
+          <LoadingSpinner
+            label="Analyse du phasage en cours…"
+            size="extra-small"
+            showLabel
+          />
+          <Text variant="microcopy">
+            {phasage.suiviInterrompu
+              ? 'L’analyse dure plus longtemps que prévu.'
+              : 'Vous pouvez quitter cette fiche et revenir plus tard.'}
+          </Text>
+        </Flex>
+      ) : null}
+
+      {analyse.etat === ETAT_ANALYSE_INCOMPLETE ? (
+        <ManquesPhasage manques={analyse.manques} />
+      ) : null}
+
+      {analyse.etat === ETAT_ANALYSE_EN_ATTENTE ? (
+        <EcartsPhasage ecarts={analyse.ecarts} erreur={erreurAnalyse} />
+      ) : null}
+
+      {analyse.etat === ETAT_ANALYSE_PRETE ? (
+        analyse.apercu ? (
+          <ApercuPhasage
+            apercu={analyse.apercu}
+            portalId={portalId}
+            nomsIntervenants={nomsIntervenants}
+          />
+        ) : (
+          <Text>L’aperçu n’a pas pu être préparé.</Text>
+        )
+      ) : null}
+
+      {phasageOuvert && bloquee ? (
+        <IssuesAttente
+          issues={analyse.issues}
+          contextes={analyse.contextes}
+          repartition={analyse.repartition}
+          versionAnalyse={versionAnalyse}
+          nomsIntervenants={nomsIntervenants}
+          actionEnCours={phasage.actionEnCours}
+          onReverifier={phasage.reverifier}
+          onRepartir={phasage.repartir}
+          onCompleter={phasage.completer}
+          onReprendre={phasage.reprendreDeZero}
+        />
+      ) : null}
+
+      {phasageOuvert && analyse.etat === ETAT_ANALYSE_PRETE ? (
+        <Flex direction="column" gap="small">
+          <Divider size="extra-small" />
+          <Text variant="microcopy">
+            Remplace la synthèse, les phases, les livrables et les éléments
+            client de l’étude.
+          </Text>
+          <Flex direction="row" gap="small" wrap="wrap">
+            <LoadingButton
+              variant="primary"
+              size="sm"
+              testId="appliquer-phasage"
+              disabled={
+                phasage.actionEnCours !== null ||
+                !analyse.apercu ||
+                saisies.enCours
+              }
+              loading={phasage.actionEnCours === 'application'}
+              onClick={phasage.appliquer}
+            >
+              Appliquer le phasage
+            </LoadingButton>
+          </Flex>
+          {saisies.enCours ? (
+            <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
+          ) : null}
+          {analyse.apercu ? (
+            <SaisiesContext.Provider value={saisies.signaler}>
+              <CorrectionApercu
+                key={versionAnalyse}
+                analyse={analyse}
+                apercu={analyse.apercu}
+                nomsIntervenants={nomsIntervenants}
+                actionEnCours={phasage.actionEnCours}
+                onCorriger={phasage.corriger}
+              />
+            </SaisiesContext.Provider>
+          ) : null}
+          <BoutonReprise
+            key={versionAnalyse}
+            actionEnCours={phasage.actionEnCours}
+            onReprendre={phasage.reprendreDeZero}
+          />
+        </Flex>
+      ) : null}
+    </Flex>
+  );
+}
+
+export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
+  const { phasageOuvert } = useEtude();
+  const { analyse } = phasage;
+  // Un suivi arrêté, ou un aperçu qui manque : relire l'état.
+  const relecture =
+    phasage.suiviInterrompu ||
+    (analyse?.etat === ETAT_ANALYSE_PRETE && !analyse.apercu);
+
+  return (
+    <Flex direction="column" gap="medium">
+      <StepIndicator stepNames={ETAPES} currentStep={etapePhasage(analyse)} />
+
+      <Flex direction="row" justify="between" align="center" wrap="wrap">
+        {analyse ? (
+          <Flex direction="row" gap="small" align="center" wrap="wrap">
+            <StatusTag variant={varianteEtatAnalyse(analyse.etat)} hollow>
+              {analyse.etat_libelle}
+            </StatusTag>
+            <FichierPhasage analyse={analyse} />
+            <Text variant="microcopy">
+              {`Déposé le ${formaterHorodatage(analyse.created_at)}${
+                analyse.applique_le
+                  ? ` · appliqué le ${formaterHorodatage(analyse.applique_le)}`
+                  : ''
+              }`}
+            </Text>
+          </Flex>
+        ) : null}
+        <Flex direction="row" gap="small" wrap="wrap">
+          {relecture ? (
+            <Button variant="secondary" size="sm" onClick={phasage.recharger}>
+              Revérifier
+            </Button>
+          ) : null}
+          {phasageOuvert && phasage.depotPossible ? (
+            <LoadingButton
+              variant={analyse ? 'secondary' : 'primary'}
+              size="sm"
+              testId="deposer-phasage"
+              loading={phasage.actionEnCours === 'lien'}
+              disabled={phasage.actionEnCours !== null}
+              onClick={phasage.ouvrirDepot}
+            >
+              {analyse ? 'Déposer un nouveau phasage' : 'Déposer le phasage'}
+            </LoadingButton>
+          ) : null}
+        </Flex>
+      </Flex>
+
+      {/* Échecs dans l'onglet : la lecture n'efface rien de ce qui est affiché (NFR-06). */}
+      {phasage.erreur ? <AlerteErreur erreur={phasage.erreur} /> : null}
+      {phasage.erreurAction ? (
+        <AlerteErreur erreur={phasage.erreurAction} />
+      ) : null}
+
+      {phasage.chargement ? (
+        <LoadingSpinner
+          label="Lecture du phasage…"
+          size="extra-small"
+          showLabel
+        />
+      ) : null}
+
+      {analyse === null && !phasage.chargement && !phasage.erreur ? (
+        <EtatVide image="task" message="Aucun phasage technique déposé." />
+      ) : null}
+
+      {analyse ? <DetailAnalyse analyse={analyse} phasage={phasage} /> : null}
+    </Flex>
+  );
+}

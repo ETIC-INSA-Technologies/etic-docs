@@ -76,13 +76,14 @@ CHAMPS_SERVIS_NON_LUS = frozenset(
     {
         # Chemin de configuration d'une balise : un détail que la carte n'affiche pas.
         ("DonneeManquante", "source"),
-        # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.origine`,
-        # `document.id`.
+        # Provenance d'une donnée manquante, en clair : la carte ne l'affiche pas, le `message`
+        # dit déjà où corriger. Son code (`origine`), lui, est lu : il attache « Régler les taux ».
+        ("DonneeManquante", "origine_libelle"),
+        # Doublons de ce que la carte lit ailleurs : `type.famille`, `document.id`.
         ("ApercuGeneration", "famille"),
         # Libellé de la famille (« Commercial ») : la fenêtre de génération ne l'affiche plus,
         # il chargeait l'en-tête sans rien apprendre de plus que le type choisi.
         ("ApercuGeneration", "famille_libelle"),
-        ("DonneeManquante", "origine"),
         ("DocumentConcerne", "id"),
         # Avenants (`schemas/document.py::AvenantsOut`, commun à l'admin) : la carte n'importe
         # pas de document, et ne lit donc pas ce qu'un document accepte par import.
@@ -154,8 +155,9 @@ class TypesCarte:
     cibles: dict[str, str] = field(default_factory=dict)
     #: Raisons de refus (`details.raison`) sur lesquelles la carte branche (`RAISON_*`).
     raisons: dict[str, str] = field(default_factory=dict)
-    #: Codes de l'analyse du phasage recopiés par la carte : états, écarts, erreurs
-    #: (`ETAT_ANALYSE_*`, `ECART_*`, `ERREUR_ANALYSE_*`).
+    #: Codes de `core/constants.py` recopiés par la carte : états, écarts et erreurs de l'analyse
+    #: du phasage (`ETAT_ANALYSE_*`, `ECART_*`, `ERREUR_ANALYSE_*`), provenance d'une donnée
+    #: manquante (`ORIGINE_DONNEE_*`).
     analyse: dict[str, str] = field(default_factory=dict)
     #: Liste `ETATS_ANALYSE_OUVERTS`, résolue en codes.
     etats_ouverts: list[str] = field(default_factory=list)
@@ -187,7 +189,9 @@ def lire_types() -> TypesCarte:
         types.cibles[trouve[1]] = trouve[2]
     for trouve in re.finditer(r"export const ((?:RAISON|ACTION|TYPE)_\w+)\s*=\s*'([^']+)'", source):
         types.raisons[trouve[1]] = trouve[2]
-    motif_analyse = r"export const ((?:ETAT_ANALYSE|ECART|ERREUR_ANALYSE)_\w+)\s*=\s*'([^']+)'"
+    motif_analyse = (
+        r"export const ((?:ETAT_ANALYSE|ECART|ERREUR_ANALYSE|ORIGINE_DONNEE)_\w+)\s*=\s*'([^']+)'"
+    )
     for trouve in re.finditer(motif_analyse, source):
         types.analyse[trouve[1]] = trouve[2]
     ouverts = re.search(r"export const ETATS_ANALYSE_OUVERTS\b[^=]*=\s*\[", source)
@@ -686,7 +690,8 @@ def test_les_codes_d_analyse_de_la_carte_sont_ceux_du_backend(types_carte) -> No
     travaille), le dépôt à `ETATS_ANALYSE_OUVERTS`, l'avertissement « cohérence non vérifiée »
     à `hubspot_indisponible`. Un code renommé d'un seul côté arrêterait le suivi ou tairait
     l'avertissement sans erreur : chaque constante doit valoir celle du même nom côté backend,
-    et la liste des états ouverts être exactement celle du domaine.
+    et la liste des états ouverts être exactement celle du domaine. Même chose pour la
+    provenance d'une donnée manquante (`ORIGINE_DONNEE_*`), qui attache « Régler les taux ».
     """
     assert types_carte.analyse, "aucune constante ETAT_ANALYSE_* relevée dans types.ts"
     for nom, valeur in sorted(types_carte.analyse.items()):

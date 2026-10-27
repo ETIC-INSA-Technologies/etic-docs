@@ -1,0 +1,209 @@
+/**
+ * Écritures de la carte portées par le contexte : création d'étude (§5.1.1), resynchronisation
+ * (HUB-04), correction d'incohérence (§5.1.1) et export PDF (HUB-10).
+ *
+ * Chacune rend le contexte complet, que ce hook remet à la lecture (`appliquerContexte` de
+ * `useContexteCarte`) : il ne tient lui-même que l'état de ses boutons et leurs échecs.
+ */
+
+import { useCallback, useMemo, useState } from 'react';
+
+import {
+  ErreurApi,
+  corriger,
+  creerEtude,
+  exporterPdf,
+  normaliserErreur,
+  resynchroniser,
+} from '../api/client.ts';
+import type { ContexteCarte } from '../api/types.ts';
+import type { EtatContexteCarte } from './useContexteCarte.ts';
+
+/** Ce que les écritures demandent à la lecture du contexte (`useContexteCarte`). */
+export interface LectureContexte {
+  appliquerContexte: (contexte: ContexteCarte) => void;
+  rafraichirContexte: () => void;
+  recharger: () => void;
+}
+
+/** État complet de la carte d'étude : la lecture du contexte et ses écritures, réunies. */
+export type EtatCarte = EtatContexteCarte & EtatEcrituresCarte;
+
+export interface EtatEcrituresCarte {
+  /** Vrai pendant l'exécution de « Rafraîchir la synchro » (HUB-04). */
+  resynchronisationEnCours: boolean;
+  /** Échec de la dernière resynchronisation, signalé sans masquer le reste de la carte. */
+  erreurResynchronisation: ErreurApi | null;
+  /** Vrai pendant la création de l'étude depuis l'état vide (§5.1.1). */
+  creationEnCours: boolean;
+  /** Échec de la dernière création, affiché dans l'état vide avec la conduite à tenir. */
+  erreurCreation: ErreurApi | null;
+  /** Vrai pendant l'application de la correction. */
+  correctionEnCours: boolean;
+  /** Échec de la dernière correction, affiché sous le bandeau d'incohérence. */
+  erreurCorrection: ErreurApi | null;
+  /**
+   * HUB-10 — identifiant du document dont l'export PDF est en cours, pour n'animer que **son**
+   * bouton : plusieurs documents sont affichés côte à côte. `null` quand aucun export ne tourne.
+   */
+  exportPdfEnCours: number | null;
+  /** Échec du dernier export PDF, signalé sans effacer les listes déjà affichées (NFR-06). */
+  erreurExportPdf: ErreurApi | null;
+  lancerResynchronisation: () => void;
+  /** HUB-10 — exporte un document généré en PDF (GEN-05) ; le contexte rendu porte le lien. */
+  lancerExportPdf: (documentId: number) => void;
+  lancerCreation: () => void;
+  lancerCorrection: () => void;
+  /**
+   * Le `recharger` de la lecture, qui efface aussi les échecs de resynchronisation et de
+   * correction affichés au-dessus des onglets : ils ne survivent pas au rechargement.
+   */
+  recharger: () => void;
+}
+
+export function useEcrituresCarte(
+  hubspotDealId: string,
+  { appliquerContexte, rafraichirContexte, recharger: relire }: LectureContexte,
+): EtatEcrituresCarte {
+  const [resynchronisationEnCours, setResynchronisationEnCours] =
+    useState(false);
+  const [erreurResynchronisation, setErreurResynchronisation] =
+    useState<ErreurApi | null>(null);
+  const [creationEnCours, setCreationEnCours] = useState(false);
+  const [erreurCreation, setErreurCreation] = useState<ErreurApi | null>(null);
+  const [correctionEnCours, setCorrectionEnCours] = useState(false);
+  const [erreurCorrection, setErreurCorrection] = useState<ErreurApi | null>(
+    null,
+  );
+  const [exportPdfEnCours, setExportPdfEnCours] = useState<number | null>(null);
+  const [erreurExportPdf, setErreurExportPdf] = useState<ErreurApi | null>(
+    null,
+  );
+
+  const recharger = useCallback(() => {
+    setErreurResynchronisation(null);
+    setErreurCorrection(null);
+    relire();
+  }, [relire]);
+
+  const lancerResynchronisation = useCallback(() => {
+    void (async () => {
+      setResynchronisationEnCours(true);
+      setErreurResynchronisation(null);
+      try {
+        // La réponse est le contexte relu après écriture, fraîcheur réelle comprise — date ET
+        // provenance (HUB-04, MET-08) : rien d'optimiste à l'appliquer tel quel.
+        appliquerContexte(await resynchroniser(hubspotDealId));
+      } catch (cause) {
+        // L'échec d'une resynchronisation n'efface pas ce qui est déjà affiché : la carte reste
+        // lisible et signale l'incident au-dessus des onglets (NFR-06, MET-14, MET-15).
+        setErreurResynchronisation(normaliserErreur(cause));
+      } finally {
+        setResynchronisationEnCours(false);
+      }
+    })();
+  }, [hubspotDealId, appliquerContexte]);
+
+  /**
+   * §5.1.1 — crée l'étude de la transaction depuis l'état vide ; la réponse est le contexte de
+   * l'étude créée.
+   *
+   * Un refus (nom ou type de contrat à corriger, identifiant déjà attribué) est affiché dans
+   * l'état vide avec la conduite à tenir ; il n'efface rien. Un identifiant en double consigne
+   * une incohérence côté serveur : seul un refus fait donc relire le contexte, pour qu'elle
+   * apparaisse dans le bandeau.
+   */
+  const lancerCreation = useCallback(() => {
+    void (async () => {
+      setCreationEnCours(true);
+      setErreurCreation(null);
+      try {
+        appliquerContexte(await creerEtude(hubspotDealId));
+      } catch (cause) {
+        setErreurCreation(normaliserErreur(cause));
+        rafraichirContexte();
+      } finally {
+        setCreationEnCours(false);
+      }
+    })();
+  }, [hubspotDealId, appliquerContexte, rafraichirContexte]);
+
+  /**
+   * §5.1.1 — applique la correction proposée (l'étude suit HubSpot) ; la réponse est le contexte
+   * corrigé : l'incohérence levée, le bandeau disparaît et les écritures se débloquent.
+   *
+   * Un refus (identifiant pris entre-temps, convention cadre introuvable…) est affiché sous le
+   * bandeau avec la conduite à tenir, sans rien effacer.
+   */
+  const lancerCorrection = useCallback(() => {
+    void (async () => {
+      setCorrectionEnCours(true);
+      setErreurCorrection(null);
+      try {
+        appliquerContexte(await corriger(hubspotDealId));
+      } catch (cause) {
+        setErreurCorrection(normaliserErreur(cause));
+      } finally {
+        setCorrectionEnCours(false);
+      }
+    })();
+  }, [hubspotDealId, appliquerContexte]);
+
+  /**
+   * HUB-10 — export PDF d'un document généré (GEN-05). La réponse est le contexte relu après
+   * écriture : le lien du PDF y est, à côté du document.
+   *
+   * Un refus n'efface rien (NFR-06) : il est signalé au-dessus des onglets, comme celui d'une
+   * resynchronisation. Le serveur refuse l'export d'un document qu'ETIC Docs n'a pas produit —
+   * la carte ne propose l'action que sur un document `genere`, mais c'est lui qui fait autorité.
+   */
+  const lancerExportPdf = useCallback(
+    (documentId: number) => {
+      void (async () => {
+        setExportPdfEnCours(documentId);
+        setErreurExportPdf(null);
+        try {
+          appliquerContexte(await exporterPdf(hubspotDealId, documentId));
+        } catch (cause) {
+          setErreurExportPdf(normaliserErreur(cause));
+        } finally {
+          setExportPdfEnCours(null);
+        }
+      })();
+    },
+    [hubspotDealId, appliquerContexte],
+  );
+
+  return useMemo(
+    () => ({
+      resynchronisationEnCours,
+      erreurResynchronisation,
+      creationEnCours,
+      erreurCreation,
+      correctionEnCours,
+      erreurCorrection,
+      exportPdfEnCours,
+      erreurExportPdf,
+      lancerResynchronisation,
+      lancerExportPdf,
+      lancerCreation,
+      lancerCorrection,
+      recharger,
+    }),
+    [
+      resynchronisationEnCours,
+      erreurResynchronisation,
+      creationEnCours,
+      erreurCreation,
+      correctionEnCours,
+      erreurCorrection,
+      exportPdfEnCours,
+      erreurExportPdf,
+      lancerResynchronisation,
+      lancerExportPdf,
+      lancerCreation,
+      lancerCorrection,
+      recharger,
+    ],
+  );
+}

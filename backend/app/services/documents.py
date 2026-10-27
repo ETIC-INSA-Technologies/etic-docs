@@ -234,6 +234,15 @@ _JOINTURES_TRI: Final[dict[str, Any]] = {
     "type_code": Document.type_document,
 }
 
+#: Ce que les règles d'avenant lisent d'un avenant chargé avec sa page (`avenants.rang`,
+#: `avenants.rupture_engagee`) : une colonne omise se relirait une ligne à la fois.
+_COLONNES_AVENANT: Final[tuple[Any, ...]] = (
+    Document.id,
+    Document.document_parent_id,
+    Document.type_document_id,
+    Document.statut,
+)
+
 
 def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
     """Charge les relations affichées, en réutilisant la jointure du tri quand il y en a une.
@@ -251,9 +260,10 @@ def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
         for relation in _RELATIONS_AFFICHEES
     }
     # Avenants (§15.14, `avenants.champs_sortie`) : les types d'avenant du type de chaque ligne,
-    # avec leurs templates par contrat (lus par `est_proposable`), et, pour le rang d'un avenant,
-    # les avenants de son document d'origine — identifiants seuls, l'ordre de création vient de
-    # la relation. Une requête chacun pour toute la page, aucune sans type d'avenant.
+    # avec leurs templates par contrat (lus par `est_proposable`) ; les avenants de chaque ligne,
+    # où `types_acceptes` cherche une rupture engagée sur un document signé ; pour le rang d'un
+    # avenant, ceux de son document d'origine. L'ordre de création vient de la relation. Une
+    # requête chacun pour toute la page, jamais une par ligne.
     chargements[Document.type_document] = (
         chargements[Document.type_document]
         .selectinload(TypeDocument.types_avenant)
@@ -262,7 +272,8 @@ def _pour_affichage(requete: Select[Any], *, tri: str) -> Select[Any]:
     parent = selectinload(Document.document_parent).load_only(Document.id)
     return requete.options(
         *chargements.values(),
-        parent.selectinload(Document.avenants).load_only(Document.id, Document.document_parent_id),
+        selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
+        parent.selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
     )
 
 
@@ -360,6 +371,32 @@ def lister(
         offset=offset,
         affichage=lambda page: _pour_affichage(page, tri=tri),
     )
+
+
+def plus_recents(
+    db: Session, *, etude_id: int, sauf_famille: str, limit: int
+) -> Sequence[Document]:
+    """Les `limit` documents les plus récents d'une étude, hors d'une famille — l'aperçu de la
+    carte de droite (§7.1), qui exclut la trésorerie **dans la requête** : la borne ne compte
+    que ce qui s'affiche.
+
+    Ni total ni types d'avenant : l'aperçu n'en dit rien. Le type de chaque ligne vient avec la
+    page ; pour le rang d'un avenant (`avenants.rang_avenant`), son document d'origine et les
+    avenants de celui-ci — une requête chacun pour toute la page, aucune sans avenant.
+    """
+    famille = select(TypeDocument.id).where(TypeDocument.famille == sauf_famille)
+    parent = selectinload(Document.document_parent).load_only(Document.id)
+    requete = (
+        select(Document)
+        .where(Document.etude_id == etude_id, Document.type_document_id.not_in(famille))
+        .options(
+            joinedload(Document.type_document),
+            parent.selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
+        )
+        .order_by(*ordonner(TRIS, tri="created_at", sens="desc", departage=Document.id))
+        .limit(limit)
+    )
+    return db.scalars(requete).all()
 
 
 def obtenir(db: Session, document_id: int) -> Document:
