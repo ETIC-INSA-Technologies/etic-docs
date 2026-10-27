@@ -161,6 +161,19 @@ lancer_hs() {
     echo "CLI HubSpot absente (hs) : hubspot-card/README.md § 1." >&2
     exit 1
   fi
+  # Les dépendances viennent du lockfile, posées ici sur un poste neuf. `hs project dev` les
+  # vérifie puis lance `npm install`, qui bute sur une dépendance pair optionnelle (le SDK
+  # attend TypeScript 5, la carte est en 6) et, contourné, réécrirait le lockfile et
+  # remplacerait le lien `node_modules` d'un worktree : son installation est rendue inoffensive
+  # (`legacy-peer-deps`, `dry-run`) par les variables npm passées à hs.
+  local cartes="$RACINE/hubspot-card/src/app/cards"
+  if [[ ! -e "$cartes/node_modules" ]]; then
+    echo "  dépendances de la carte absentes : npm ci"
+    npm ci --prefix "$cartes" >"$ETAT/npm-ci.log" 2>&1 || {
+      echo "ÉCHEC de npm ci : $ETAT/npm-ci.log" >&2
+      exit 1
+    }
+  fi
   # Session à part : `stop` arrête tout le groupe (ce shell, script, hs et son esbuild) par le
   # PID que le shell écrit. L'app a deux cartes : hs demande, sur un terminal, lesquelles servir.
   # `script` lui en donne un, et l'entrée répond « toutes » (a, Entrée) dès que la question
@@ -175,7 +188,8 @@ lancer_hs() {
         sleep 1
       done
       exec sleep infinity
-    } | script -qfec "hs project dev --project-account $3 --testing-account $3" /dev/null' _ \
+    } | npm_config_legacy_peer_deps=true npm_config_dry_run=true \
+      script -qfec "hs project dev --project-account $3 --testing-account $3" /dev/null' _ \
     "$HS_PID" "$RACINE/hubspot-card" "$HUBSPOT_PORTAL_ID" "$ETAT/hs.log" \
     >"$ETAT/hs.log" 2>&1 </dev/null
   local i
