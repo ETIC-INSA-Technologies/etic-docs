@@ -196,6 +196,10 @@ class AnalyseBaseOut(BaseModel):
     #: Traçabilité des appels au fournisseur (PHA-07) ; `modele` est celui du dernier appel.
     modele: str | None = None
     nb_appels_ia: int = 0
+    #: Durée de la dernière analyse en secondes, du dépôt (ou de « compléter ») à son résultat
+    #: (NFR-10). Nulle tant qu'elle court, et pour une analyse échouée ou abandonnée avant son
+    #: résultat : il n'y a pas de résultat dont dire le temps (`analyse_phasage.duree_analyse_s`).
+    duree_analyse_s: float | None = None
     applique_le: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -323,6 +327,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         "repartition": repartition,
         "modele": analyse.modele,
         "nb_appels_ia": analyse.nb_appels_ia,
+        "duree_analyse_s": analyse_phasage.duree_analyse_s(analyse),
         "applique_le": analyse.applique_le,
         "created_at": analyse.created_at,
         "updated_at": analyse.updated_at,

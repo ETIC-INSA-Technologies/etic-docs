@@ -50,9 +50,10 @@ rejouer referait payer la même analyse. Avant les en-têtes, le middleware
 `_sans_rejeu_des_delais` sort l'erreur du circuit de rejeu du SDK ; une fois le flux ouvert, le
 SDK ne rejoue plus rien.
 
-**Journalisation (PHA-07, NFR-08).** Chaque appel écrit une ligne portant le modèle servi et
-la consommation de jetons — **jamais** le contenu du document, le contexte, le résultat ni la
-clé. La clé n'est ni journalisée ni mise en `repr` : elle ne sort de la base que par
+**Journalisation (PHA-07, NFR-08).** Chaque appel écrit une ligne portant le modèle servi,
+la consommation de jetons et la durée de l'appel (`duree_ms`, la mesure de NFR-10) —
+**jamais** le contenu du document, le contexte, le résultat ni la clé. La clé n'est ni
+journalisée ni mise en `repr` : elle ne sort de la base que par
 `services/parametres.py::cle_api_ia`, le temps d'un appel.
 
 Sources — SDK `anthropic` 1.11.0, consulté le 2026-10-04 (`INTEGRATIONS.md` §6) : blocs
@@ -67,12 +68,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from time import perf_counter
 from typing import Any, Final
 
 import anthropic
 import httpx2
 from pydantic import ValidationError
 
+from app.core.chronometrage import duree_ms
 from app.core.logging import get_correlation_id
 from app.integrations.base import IntegrationError, max_retries_externe
 from app.integrations.ia.base import (
@@ -116,12 +119,6 @@ _TIMEOUT_CONNEXION_SECONDES: Final[float] = 5.0
 #: deçà ; ce plafond n'est là que pour borner une réponse aberrante.
 MAX_JETONS_REPONSE: Final[int] = 16_000
 
-#: Profondeur de réflexion demandée (`output_config.effort`) : `medium`, choix de Lino du
-#: 2026-10-06. Fixée plutôt que laissée au défaut du modèle, qui varie (`high` sur Opus 5) : un
-#: changement de modèle dans les paramètres ne change pas l'effort. Tout modèle proposé
-#: l'accepte : la liste ne garde que ceux à réflexion adaptative (`_modele_compatible`).
-EFFORT_ANALYSE: Final[str] = "medium"
-
 #: Délai de lecture de la liste des modèles : une réponse courte, attendue par un écran.
 _DELAI_CATALOGUE_SECONDES: Final[float] = 10.0
 
@@ -148,14 +145,19 @@ async def _sans_rejeu_des_delais(requete: Any, suite: Any) -> Any:
 class FournisseurIAClaude:
     """Implémentation Claude de `FournisseurIA` (INT-08, INT-09).
 
-    Construite avec la clé et le modèle **lus dans les paramètres** (ADM-04) :
+    Construite avec la clé, le modèle et l'effort **lus dans les paramètres** (ADM-04) :
 
     ```python
     fournisseur = FournisseurIAClaude(
         cle_api=parametres.cle_api_ia(db),  # seul point de déchiffrement (NFR-02)
         modele=parametres.modele_ia(db),
+        effort=parametres.effort_ia(db),
     )
     ```
+
+    L'effort (`output_config.effort`) est toujours envoyé, jamais laissé au défaut du modèle,
+    qui varie d'un modèle à l'autre : changer de modèle ne change pas l'effort. Un niveau que
+    le modèle réglé ne connaît pas sort en `http_400` explicite.
 
     `cle_api_ia` refuse l'action avec un message explicite quand aucune clé n'est enregistrée
     (INT-09) : c'est **là** que se traite le cas « sans clé », pas ici. Une clé vide passée
@@ -171,6 +173,7 @@ class FournisseurIAClaude:
         *,
         cle_api: str,
         modele: str,
+        effort: str,
         max_retries: int | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
@@ -178,8 +181,11 @@ class FournisseurIAClaude:
             raise ValueError("Le fournisseur Claude exige une clé API non vide.")
         if not modele or not modele.strip():
             raise ValueError("Le fournisseur Claude exige un nom de modèle non vide.")
+        if not effort or not effort.strip():
+            raise ValueError("Le fournisseur Claude exige un niveau d'effort non vide.")
         self._cle_api = cle_api.strip()
         self.modele = modele.strip()
+        self.effort = effort.strip()
         self._max_retries = max_retries_externe() if max_retries is None else int(max_retries)
         # Transport HTTP du SDK : `None` en production (celui du SDK) ; la suite de tests y
         # place un transport simulé, sans rien remplacer d'autre de la construction du client.
@@ -198,10 +204,12 @@ class FournisseurIAClaude:
         erreur réseau, flux interrompu, clé refusée, modèle inconnu ; `ReponseRejeteeError` pour une
         réponse tronquée, un refus du fournisseur ou une réponse non conforme au schéma.
         Chaque échec est journalisé (`ia.analyse.echec`) : modèle et code, de quoi
-        reconstituer ce qui a pu être facturé (PHA-07).
+        reconstituer ce qui a pu être facturé (PHA-07). Les deux lignes portent la durée de
+        l'appel (`duree_ms`, NFR-10).
         """
+        debut = perf_counter()
         try:
-            return await self._analyser(demande)
+            return await self._analyser(demande, debut)
         except IntegrationError as exc:
             logger.warning(
                 "ia.analyse.echec",
@@ -210,12 +218,13 @@ class FournisseurIAClaude:
                     "correlation_id": get_correlation_id(),
                     "modele_demande": self.modele,
                     "code": exc.code,
+                    "duree_ms": duree_ms(debut),
                 },
             )
             raise
 
     async def _analyser[ResultatT: ResultatExtraction](
-        self, demande: DemandeAnalyse[ResultatT]
+        self, demande: DemandeAnalyse[ResultatT], debut: float
     ) -> ResultatAnalyse[ResultatT]:
         self._verifier_taille(demande)
         contenu = self._contenu_requete(demande)
@@ -236,8 +245,8 @@ class FournisseurIAClaude:
                     # Réflexion adaptative : le modèle décide de la profondeur de son
                     # raisonnement. Un phasage mal structuré en a besoin.
                     thinking={"type": "adaptive"},
-                    # Effort fixé, le même quel que soit le modèle (`EFFORT_ANALYSE`).
-                    output_config={"format": format_attendu, "effort": EFFORT_ANALYSE},
+                    # Effort réglé dans les paramètres, le même quel que soit le modèle.
+                    output_config={"format": format_attendu, "effort": self.effort},
                 ) as flux,
             ):
                 reponse = await flux.get_final_message()
@@ -258,7 +267,7 @@ class FournisseurIAClaude:
             raise _panne_sdk(exc, delai="Délai dépassé pendant l'analyse du document.") from exc
 
         # Avant toute exploitation : l'appel a été payé, sa trace de coût est due (PHA-07).
-        self._journaliser(reponse)
+        self._journaliser(reponse, duree_ms(debut))
         return self._resultat(demande, reponse)
 
     # ------------------------------------------------------------------ construction de l'appel
@@ -372,8 +381,9 @@ class FournisseurIAClaude:
             consommation_sortie=_nombre(usage, "output_tokens"),
         )
 
-    def _journaliser(self, reponse: Any) -> None:
-        """Modèle servi et consommation de jetons (PHA-07) — jamais le contenu (NFR-05).
+    def _journaliser(self, reponse: Any, duree: float) -> None:
+        """Modèle servi, consommation de jetons (PHA-07) et durée de l'appel (NFR-10) — jamais
+        le contenu (NFR-05).
 
         Les clés sont nommées `consommation_*` : le formatter masque toute clé contenant
         « jeton » ou « token » (`core/logging.py`), ce qui rendrait cette ligne muette.
@@ -386,10 +396,12 @@ class FournisseurIAClaude:
                 "correlation_id": get_correlation_id(),
                 "modele_demande": self.modele,
                 "modele_servi": str(reponse.model or ""),
+                "effort": self.effort,
                 "consommation_entree": _nombre(usage, "input_tokens"),
                 "consommation_sortie": _nombre(usage, "output_tokens"),
                 "consommation_cache": _nombre(usage, "cache_read_input_tokens"),
                 "fin": str(reponse.stop_reason or ""),
+                "duree_ms": duree,
             },
         )
 

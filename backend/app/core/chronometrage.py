@@ -40,6 +40,25 @@ def _etapes(request: Request) -> dict[str, float]:
     return etapes
 
 
+def duree_ms(debut: float) -> float:
+    """Millisecondes écoulées depuis `debut`, un instant `perf_counter()`, au dixième près."""
+    return round((perf_counter() - debut) * 1000, 1)
+
+
+@contextmanager
+def mesurer_dans(etapes: dict[str, float], etape: str) -> Iterator[None]:
+    """Ajoute la durée du bloc, en millisecondes, à `etapes[etape]` — y compris s'il échoue.
+
+    Le relevé est un simple dictionnaire : une tâche de fond, qui n'a pas de requête, le tient
+    elle-même (`services/analyse_phasage.py`).
+    """
+    debut = perf_counter()
+    try:
+        yield
+    finally:
+        etapes[etape] = etapes.get(etape, 0.0) + duree_ms(debut)
+
+
 @contextmanager
 def mesurer(request: Request, etape: str) -> Iterator[None]:
     """Ajoute la durée du bloc à l'étape `etape` du relevé de la requête.
@@ -47,20 +66,15 @@ def mesurer(request: Request, etape: str) -> Iterator[None]:
     Le relevé démarre à la première mesure : le total couvre la requête depuis la vérification
     de signature, hors lecture des en-têtes par le serveur.
     """
-    etapes = _etapes(request)
-    debut = perf_counter()
-    try:
+    with mesurer_dans(_etapes(request), etape):
         yield
-    finally:
-        etapes[etape] = etapes.get(etape, 0.0) + (perf_counter() - debut) * 1000
 
 
 def publier(request: Request, response: Response, *, route: str) -> None:
     """Pose `Server-Timing` sur la réponse et journalise le relevé de la requête."""
     etapes = _etapes(request)
     debut: float = getattr(request.state, _ATTRIBUT_DEBUT)
-    total = (perf_counter() - debut) * 1000
-    mesures = {**{nom: round(duree, 1) for nom, duree in etapes.items()}, "total": round(total, 1)}
+    mesures = {**etapes, "total": duree_ms(debut)}
     response.headers[EN_TETE_SERVER_TIMING] = ", ".join(
         f"{nom};dur={duree}" for nom, duree in mesures.items()
     )

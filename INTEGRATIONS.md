@@ -1017,7 +1017,7 @@ Points repris de la documentation Anthropic et du SDK `anthropic` **1.11.0**, co
 | Document PDF | bloc `{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", …}}`, placé **avant** le texte qui l'accompagne |
 | Sortie structurée | `output_config={"format": {"type": "json_schema", "schema": …}}`, schéma dérivé du modèle Pydantic par `anthropic.transform_schema` |
 | Réflexion | `thinking={"type": "adaptive"}` — le modèle décide de la profondeur de son raisonnement |
-| Effort | `output_config.effort = "medium"`, fixé (`EFFORT_ANALYSE`) : le défaut du fournisseur varie selon le modèle (`high` sur Opus 5), un changement de modèle ne change pas l'effort |
+| Effort | `output_config.effort`, réglage `ia.effort` (§6.3, `low` par défaut), toujours envoyé : le défaut du fournisseur varie selon le modèle (`high` sur Opus 5), un changement de modèle ne change pas l'effort |
 | Plafond de réponse | `max_tokens = 16 000`, réflexion comprise |
 | Consommation | `usage.input_tokens` / `usage.output_tokens` / `usage.cache_read_input_tokens` |
 | Erreurs | exceptions typées du SDK (`APITimeoutError`, `AuthenticationError`, `NotFoundError`, `APIStatusError`…) |
@@ -1048,8 +1048,14 @@ un appel réel — les trois premiers sur une étude de test, le dernier sur la 
   (`stop_reason == "max_tokens"` ⇒ panne `reponse_tronquee`, analyse `echouee`, PHA-03), donc elle ne
   se lira jamais comme un résultat partiel ; ce qu'on ignore, c'est si un phasage réel de trente
   pages tient dans ce plafond ;
-- **la consommation et la durée réelles** d'une analyse courante, que NFR-10 borne à 120 s et que le
-  journal `ia.analyse` consignera dès le premier appel ;
+- **la consommation et la durée réelles** d'une analyse courante, que NFR-10 borne à 120 s. Un banc
+  hors dépôt (2026-10-27, phasage de 4 pages, prompt, schéma et plafond d'`_analyser`) a mesuré
+  l'appel seul : 28,6 s sur `claude-opus-5` à l'effort de production (`medium`), ~16 000 jetons
+  en entrée et ~3 000 en sortie, la rédaction du JSON pesant l'essentiel ; 14,3 s sur
+  `claude-sonnet-5-5` à l'effort `low`, défaut retenu depuis (§6.3), pour une extraction
+  équivalente : mêmes 79 champs, chiffres et semaines compris, textes à peine plus courts. En
+  production, la durée de chaque analyse est servie à l'écran (§6.3) et se détaille dans
+  `ia.analyse` (`duree_ms`), `phasage.depot` et `phasage.analyse.terminee` ;
 - **l'arbre `capabilities` du catalogue des modèles** — lu dans les types du SDK, pas dans une
   réponse réelle : la liste déroulante du réglage du modèle doit proposer les modèles courants. Une
   liste vide trahirait un filtre trop strict.
@@ -1063,17 +1069,43 @@ un appel réel — les trois premiers sur une étude de test, le dernier sur la 
   qui **refuse l'action avec un message invitant un administrateur à la renseigner** quand aucune
   clé n'est enregistrée. Une clé vide n'atteint jamais le SDK : il se rabattrait sinon sur la
   variable d'environnement `ANTHROPIC_API_KEY` ou sur un profil d'authentification local.
-- **Modèle** : repli sur `claude-opus-5` à défaut de réglage. Le modèle réglé doit appartenir à la
+- **Modèle** : repli sur `claude-sonnet-5-5` à défaut de réglage (`claude-opus-5` jusqu'au
+  2026-10-27 : deux fois plus lent au banc, §6.2, pour une extraction équivalente). Le seed ne
+  pose ce défaut que sur une base neuve : une base existante garde son réglage, qui se change dans
+  la page Paramètres. Aucun alias « dernier Sonnet » n'existe chez le fournisseur ; la version
+  reste donc figée, et passer à un modèle plus récent est un choix explicite. Le modèle réglé doit appartenir à la
   génération courante : la réflexion adaptative est rejetée par les modèles plus anciens, ce qui
   sort en `http_400` explicite plutôt qu'en comportement dégradé silencieux. L'admin le choisit
   dans la liste que rend `GET /api/v1/parametres/ia/modeles` — le catalogue du fournisseur pour la
   clé enregistrée, filtré sur ces capacités (§6.2) ; sans clé (`404`) ou clé refusée (`502`),
   l'identifiant se saisit à la main.
-- **Journal** : chaque appel écrit `ia.analyse` avec le modèle demandé, le modèle servi et la
-  consommation de jetons — **avant** l'exploitation de la réponse, pour qu'un appel payé puis
+- **Effort** : réglage `ia.effort`, l'un de `low`, `medium`, `high` (`parametres.EFFORTS_IA`),
+  repli sur `low` (`EFFORT_IA_DEFAUT`, 2026-10-27 ; `medium` figé dans le code avant). Une valeur
+  hors liste est refusée à la saisie (`422`) ; écrite hors API, elle laisse le défaut. `xhigh` et
+  `max` ne sont pas proposés : tous les modèles de la liste ne les acceptent pas, et réglés sur
+  l'un d'eux, chaque analyse sortirait en `http_400`. Contrairement au modèle, le seed **crée** ce
+  réglage sur une base existante, qui ne l'avait pas : elle passe donc à `low` au déploiement.
+- **Journal** : chaque appel écrit `ia.analyse` avec le modèle demandé, le modèle servi, l'effort, la
+  consommation de jetons et la durée de l'appel (`duree_ms`, rejeux compris ; aussi sur
+  `ia.analyse.echec`) — **avant** l'exploitation de la réponse, pour qu'un appel payé puis
   rejeté laisse quand même sa trace de coût. Jamais le contenu du document, le contexte, le
   résultat ni la clé. Les clés de log sont nommées `consommation_*` : le formatter masque toute clé
   contenant « jeton » ou « token » (`core/logging.py`).
+- **Durée de l'analyse (NFR-10)** : servie à l'admin et à la carte (`duree_analyse_s`, « analysé
+  en 1 min 23 s »), du début du service de dépôt ou de « compléter » (`analyses_phasage.
+  analyse_lancee_le`) à l'état qui suit `en_cours` (`analyse_terminee_le`, posé dans la même
+  transaction : la carte, qui cesse alors d'interroger, la lit du même coup). Seul un résultat
+  (`incomplete`, `en_attente`, `prete`) date la fin : la durée est nulle pendant l'analyse, et
+  pour une analyse échouée — un échec constaté au redémarrage n'en mesurerait que l'attente — ou
+  abandonnée avant son résultat. Restent hors mesure l'envoi du fichier par le navigateur et au
+  plus la cadence de suivi de la carte (6 s).
+- **Où passe ce temps** : deux lignes de `services/analyse_phasage.py`, reliées par
+  `analyse_id`. `phasage.depot` donne la durée du service de dépôt et de ses étapes
+  (`etapes_ms` : `verifications`, `resynchronisation`, `drive`, `referencement`) ;
+  `phasage.analyse.terminee`, l'état où la tâche laisse l'analyse et la durée de la tâche de fond
+  et de ses étapes (`preparation`, `drive` — seulement pour « compléter » : après un dépôt, le
+  document est transmis à la tâche sans être relu sur le Drive, et reste en mémoire jusqu'à sa
+  fin —, `ia`, `evaluation`).
 
 ### 6.4 Données transmises (NFR-05)
 
@@ -1178,3 +1210,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-21 | Audit des intégrations : §0 et §3.3 délais Google par sorte d'appel (`GOOGLE_TIMEOUT_COPIE_SECONDS`, `…_LOT_…`, `…_EXPORT_…`), `batchUpdate` et export jamais rejoués, copie incertaine retrouvée par sa marque `appProperties`, exécuteur réservé ; §3.1 service construit dans le thread qui l'exécute ; §2.4 coordonnées du président lues par `GET /directory/members/{id}`, plus par `officers` ; §7 : point 22 ajouté |
 | 2026-10-21 | §2.4 : annuaire v1.1.0 — coordonnées du président lues en un appel, `GET /directory/officers?seats=president` ; `GET /directory/members/{id}` (et `AnnuaireClient.membre()`) n'est plus appelé |
 | 2026-10-27 | §6 : SDK `anthropic` 2.x (`>=2.3,<3`) — version d'API `2026-10-21`, clé en `Authorization: Bearer` ; types employés par l'analyse et le catalogue inchangés |
+| 2026-10-27 | §6.2, §6.3 : modèle par défaut `claude-sonnet-5-5` (au lieu de `claude-opus-5`), d'après un banc de latence ; durée de l'appel (`duree_ms`) dans `ia.analyse` et `ia.analyse.echec`, lignes `phasage.depot` et `phasage.analyse.terminee` (NFR-10) ; après un dépôt, le document n'est plus relu sur le Drive. Effort réglable (`ia.effort`, `low` par défaut), durée de l'analyse servie à l'écran (`duree_analyse_s`) |

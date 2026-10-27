@@ -50,6 +50,7 @@ export const CLE_POURCENTAGE_FRAIS_GESTION = "pourcentage.frais_gestion_defaut";
 export const CLE_POURCENTAGE_ECO_PARTICIPATION = "pourcentage.eco_participation_defaut";
 export const CLE_IA_CLE_API = "ia.cle_api";
 export const CLE_IA_MODELE = "ia.modele";
+export const CLE_IA_EFFORT = "ia.effort";
 export const CLE_POURCENTAGE_ACOMPTE = "pourcentage.acompte_defaut";
 export const CLE_DUREE_RECETTE_INTERMEDIAIRE = "duree_recette_intermediaire_semaines";
 export const CLE_DUREE_RECETTE_FINALE = "duree_recette_finale_semaines";
@@ -60,6 +61,7 @@ export const CLES_REGLAGES: readonly string[] = [
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_IA_CLE_API,
   CLE_IA_MODELE,
+  CLE_IA_EFFORT,
   CLE_POURCENTAGE_ACOMPTE,
   CLE_DUREE_RECETTE_INTERMEDIAIRE,
   CLE_DUREE_RECETTE_FINALE,
@@ -135,6 +137,16 @@ const MOTIF_MODELE_IA = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 export function modeleIaValide(texte: string): boolean {
   return MOTIF_MODELE_IA.test(texte);
 }
+
+/** Copie de `EFFORTS_IA`, du plus rapide au plus approfondi, avec leur libellé. */
+export const EFFORTS_IA: readonly { valeur: string; libelle: string }[] = [
+  { valeur: "low", libelle: "Faible — le plus rapide" },
+  { valeur: "medium", libelle: "Moyen" },
+  { valeur: "high", libelle: "Élevé — le plus lent" },
+];
+
+/** Copie de `EFFORT_IA_DEFAUT`. */
+export const EFFORT_IA_DEFAUT = "low";
 
 /**
  * Frais par défaut : saisis et stockés en POURCENTAGE du prix total signé

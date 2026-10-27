@@ -115,7 +115,21 @@ CLE_IA_MODELE: Final[str] = "ia.modele"
 
 #: Modèle utilisé à défaut de réglage. Le seed le pose pour qu'il soit visible et modifiable
 #: sans en changer l'effet (`seeds/seed.py`).
-MODELE_IA_DEFAUT: Final[str] = "claude-opus-5"
+MODELE_IA_DEFAUT: Final[str] = "claude-sonnet-5-5"
+
+#: Profondeur de réflexion du fournisseur d'IA (ADM-04) — lue par `effort_ia`, repli sur
+#: `EFFORT_IA_DEFAUT` s'il est absent. Plus l'effort est bas, plus l'analyse est rapide.
+CLE_IA_EFFORT: Final[str] = "ia.effort"
+
+#: Niveaux admis, du plus rapide au plus approfondi — ceux de `output_config.effort` chez
+#: Anthropic que **tout** modèle proposé accepte (réflexion adaptative). `xhigh` et `max`
+#: existent aussi, mais pas sur tous les modèles : réglés sur l'un d'eux, toutes les analyses
+#: échoueraient en `http_400`, et une extraction n'en a pas l'usage.
+EFFORTS_IA: Final[tuple[str, ...]] = ("low", "medium", "high")
+
+#: Effort à défaut de réglage : `low`, choix de Lino du 2026-10-27 — au banc, une extraction
+#: équivalente à celle d'Opus 5 en `medium`, deux fois plus vite (`INTEGRATIONS.md` §6.2).
+EFFORT_IA_DEFAUT: Final[str] = "low"
 
 #: Contexte HKDF des secrets d'intégration : **distinct** de celui des jetons de session
 #: (`auth/session.py`), pour que la même clé d'infrastructure donne deux clés de chiffrement.
@@ -307,6 +321,21 @@ def _valider_modele_ia(cle: str, valeur: Any) -> None:
         )
 
 
+def effort_ia_valide(valeur: Any) -> bool:
+    """Un des niveaux d'effort admis (`EFFORTS_IA`)."""
+    return valeur in EFFORTS_IA
+
+
+def _valider_effort_ia(cle: str, valeur: Any) -> None:
+    if not effort_ia_valide(valeur):
+        raise champ_refuse(
+            "valeur",
+            f"L'effort est l'un des niveaux {', '.join(EFFORTS_IA)}.",
+            type_=_VALEUR_NON_ADMISE,
+            cle=cle,
+        )
+
+
 #: Clés consommées par le code, avec la validation de leur valeur. Toute autre clé reste libre
 #: (ADM-04 : « extensible au fil du développement »).
 _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
@@ -319,6 +348,7 @@ _VALIDATEURS: Final[dict[str, Callable[[str, Any], None]]] = {
     CLE_DELAI_VALIDITE_PROPOSITION_JOURS: _valider_delai_validite,
     CLE_IA_CLE_API: _valider_cle_api,
     CLE_IA_MODELE: _valider_modele_ia,
+    CLE_IA_EFFORT: _valider_effort_ia,
 }
 
 
@@ -518,6 +548,19 @@ def modele_ia(db: Session) -> str:
             "modèle d'IA inexploitable, repli sur le défaut", extra={"cle": CLE_IA_MODELE}
         )
         return MODELE_IA_DEFAUT
+    return str(reglage)
+
+
+def effort_ia(db: Session) -> str:
+    """Effort du fournisseur d'IA à demander (ADM-04), avec repli sur `EFFORT_IA_DEFAUT`."""
+    reglage = valeur(db, CLE_IA_EFFORT)
+    if reglage is None:
+        return EFFORT_IA_DEFAUT
+    if not effort_ia_valide(reglage):
+        logger.warning(
+            "effort d'IA inexploitable, repli sur le défaut", extra={"cle": CLE_IA_EFFORT}
+        )
+        return EFFORT_IA_DEFAUT
     return str(reglage)
 
 

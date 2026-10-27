@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import PurePosixPath
+from time import perf_counter
 from typing import Any, Final
 
 from sqlalchemy import select, update
@@ -51,7 +52,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import Principal
-from app.core import libelles
+from app.core import chronometrage, libelles
 from app.core.constants import (
     ECART_REPARTITION_A_SAISIR,
     ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE,
@@ -75,7 +76,7 @@ from app.core.errors import (
     invalid_request,
     not_found,
 )
-from app.core.horloge import en_utc
+from app.core.horloge import en_utc, maintenant
 from app.integrations.base import IntegrationError
 from app.integrations.drive import DriveClient, client_drive_partage
 from app.integrations.hubspot import ContactAssocie, HubSpotClient
@@ -209,7 +210,11 @@ def fournisseur_ia(db: Session) -> FournisseurIA:
     """
     from app.integrations.ia.claude import FournisseurIAClaude
 
-    return FournisseurIAClaude(cle_api=parametres.cle_api_ia(db), modele=parametres.modele_ia(db))
+    return FournisseurIAClaude(
+        cle_api=parametres.cle_api_ia(db),
+        modele=parametres.modele_ia(db),
+        effort=parametres.effort_ia(db),
+    )
 
 
 # --- Lecture ----------------------------------------------------------------------------
@@ -265,6 +270,29 @@ def obtenir_ouverte(db: Session, etude_id: int, *, verrou: bool = False) -> Anal
     if ligne is None:
         raise not_found(MESSAGE_SANS_ANALYSE, etude_id=etude_id)
     return ligne
+
+
+#: États qui suivent `en_cours` quand l'analyse a rendu un résultat : seuls ceux-là datent sa
+#: fin (`_poser`). Un échec peut être constaté au redémarrage, longtemps après
+#: (`echouer_si_interrompue`), et un abandon interrompt l'analyse : leur « durée » ne mesurerait
+#: que l'attente.
+_ETATS_A_RESULTAT: Final = frozenset(
+    {ETAT_ANALYSE_INCOMPLETE, ETAT_ANALYSE_EN_ATTENTE, ETAT_ANALYSE_PRETE}
+)
+
+
+def duree_analyse_s(ligne: AnalysePhasage) -> float | None:
+    """Durée de la dernière analyse, en secondes au dixième, si elle a rendu un résultat (NFR-10).
+
+    Du début du dépôt ou de « compléter » (`analyse_lancee_le`) à l'état qui a suivi `en_cours`
+    (`analyse_terminee_le`, posé par `_poser` sur un résultat seulement, nul pendant l'analyse).
+    Une revérification, une répartition ou l'application ne la changent pas : elles n'analysent
+    rien.
+    """
+    if ligne.analyse_lancee_le is None or ligne.analyse_terminee_le is None:
+        return None
+    ecart = en_utc(ligne.analyse_terminee_le) - en_utc(ligne.analyse_lancee_le)
+    return round(ecart.total_seconds(), 1)
 
 
 def resultat_valide(ligne: AnalysePhasage) -> ExtractionPhasage | None:
@@ -500,48 +528,70 @@ async def deposer(
     bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu. Nom et signature
     du fichier sont contrôlés comme à l'import (`documents.nom_fichier_sur`,
     `documents.type_mime_controle`) : un HTML renommé `.pdf` n'ira pas plus loin.
+
+    Un dépôt réussi écrit `phasage.depot`, avec la durée de chacune de ces étapes (NFR-10). La
+    durée affichée de l'analyse court depuis l'entrée ici (`analyse_lancee_le`).
     """
-    etude = await run_in_threadpool(_verifier_etude, db, etude_id)
-    verifier_fichier(nom_fichier, contenu)
-    nom = documents.nom_fichier_sur(nom_fichier)
-    flux = BytesIO(contenu)
-    type_mime = documents.type_mime_controle(nom, flux)
+    lancee_le = maintenant()
+    debut = perf_counter()
+    etapes: dict[str, float] = {}
+    with chronometrage.mesurer_dans(etapes, "verifications"):
+        etude = await run_in_threadpool(_verifier_etude, db, etude_id)
+        verifier_fichier(nom_fichier, contenu)
+        nom = documents.nom_fichier_sur(nom_fichier)
+        flux = BytesIO(contenu)
+        type_mime = documents.type_mime_controle(nom, flux)
 
-    # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser un
-    # fichier derrière une analyse qui échouerait aussitôt.
-    await run_in_threadpool(parametres.cle_api_ia, db)
+        # Avant le Drive : une clé absente ou illisible refuse le dépôt plutôt que de laisser
+        # un fichier derrière une analyse qui échouerait aussitôt.
+        await run_in_threadpool(parametres.cle_api_ia, db)
 
-    await run_in_threadpool(echouer_si_interrompue, db, etude.id)
-    ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
-    if ouverte_avant is not None and not reprise:
-        raise conflict(
-            MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
+        await run_in_threadpool(echouer_si_interrompue, db, etude.id)
+        ouverte_avant = await run_in_threadpool(ouverte, db, etude.id)
+        if ouverte_avant is not None and not reprise:
+            raise conflict(
+                MESSAGE_ANALYSE_OUVERTE, raison="analyse_deja_ouverte", etat=ouverte_avant.etat
+            )
+
+    with chronometrage.mesurer_dans(etapes, "resynchronisation"):
+        await synchronisation_action.resynchroniser_avant(
+            db,
+            etude_id=etude.id,
+            action=synchronisation_action.ACTION_PHASAGE,
+            principal=principal,
+            hubspot=hubspot,
+            request=request,
         )
-
-    await synchronisation_action.resynchroniser_avant(
-        db,
-        etude_id=etude.id,
-        action=synchronisation_action.ACTION_PHASAGE,
-        principal=principal,
-        hubspot=hubspot,
-        request=request,
-    )
 
     # Client **du processus**, comme l'import : son cache de dossiers et son verrou évitent que
     # deux dépôts simultanés créent deux dossiers d'étude homonymes.
-    fichier = await (drive or client_drive_partage()).televerser_dans_etude(
-        etude.numero, etude.type_contrat, nom=nom, flux=flux, mime_type=type_mime
+    with chronometrage.mesurer_dans(etapes, "drive"):
+        fichier = await (drive or client_drive_partage()).televerser_dans_etude(
+            etude.numero, etude.type_contrat, nom=nom, flux=flux, mime_type=type_mime
+        )
+    with chronometrage.mesurer_dans(etapes, "referencement"):
+        ligne = await run_in_threadpool(
+            _referencer_depot,
+            db,
+            etude=etude,
+            drive_file_id=fichier.id,
+            nom_fichier=fichier.nom or nom,
+            principal=principal,
+            reprise=reprise,
+            request=request,
+        )
+    ligne.analyse_lancee_le = lancee_le
+    logger.info(
+        "phasage.depot",
+        extra={
+            "analyse_id": ligne.id,
+            "etude_id": etude.id,
+            "taille_octets": len(contenu),
+            "etapes_ms": etapes,
+            "duree_ms": chronometrage.duree_ms(debut),
+        },
     )
-    return await run_in_threadpool(
-        _referencer_depot,
-        db,
-        etude=etude,
-        drive_file_id=fichier.id,
-        nom_fichier=fichier.nom or nom,
-        principal=principal,
-        reprise=reprise,
-        request=request,
-    )
+    return ligne
 
 
 def _referencer_depot(
@@ -595,7 +645,7 @@ def _referencer_depot(
 # pendant l'appel le reste.
 
 
-async def traiter(analyse_id: int) -> None:
+async def traiter(analyse_id: int, *, document: bytes | None = None) -> None:
     """Fait analyser le document et pose l'état qui en résulte — **tâche de fond** (PHA-03).
 
     Ne lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
@@ -604,14 +654,36 @@ async def traiter(analyse_id: int) -> None:
     Les contextes complémentaires de PHA-05 sont relus sur la ligne, **tous** : une analyse qui
     en porte est une reprise, et le résultat conservé est joint à la demande pour que le
     fournisseur le reprenne au lieu de repartir de zéro.
+
+    `document` est le contenu que le dépôt vient de téléverser : il est analysé tel quel, sans
+    le relire sur le Drive. Sans lui (« compléter »), le document est relu sur le Drive.
+
+    Quelle que soit l'issue, `phasage.analyse.terminee` donne l'état où la tâche laisse
+    l'analyse (nul si elle l'a trouvée close entre-temps et n'a rien posé), la durée de chaque
+    étape et celle de la tâche (NFR-10). La durée totale, dépôt compris, est sur la ligne
+    (`analyse_lancee_le`, `analyse_terminee_le`) : c'est elle que l'admin et la carte affichent.
+
+    Le PDF transmis reste en mémoire jusqu'à la fin de la tâche, appel au fournisseur compris :
+    20 Mio au plus (PHA-01) par analyse en cours, en échange d'un aller-retour Drive évité.
     """
+    debut = perf_counter()
+    etapes: dict[str, float] = {}
     try:
-        await _traiter(analyse_id)
+        etat = await _traiter(analyse_id, document, etapes)
     except Exception:  # filet de la tâche de fond : rien ne doit s'en échapper
         logger.exception("analyse de phasage interrompue", extra={"analyse_id": analyse_id})
-        await run_in_threadpool(
+        etat = await run_in_threadpool(
             _echouer, analyse_id, code="interne", message=MESSAGE_ECHEC_IA_GENERIQUE
         )
+    logger.info(
+        "phasage.analyse.terminee",
+        extra={
+            "analyse_id": analyse_id,
+            "etat": etat,
+            "etapes_ms": etapes,
+            "duree_ms": chronometrage.duree_ms(debut),
+        },
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -626,24 +698,31 @@ class _Preparation:
     resultat_precedent: ExtractionPhasage | None
 
 
-async def _traiter(analyse_id: int) -> None:
-    """Corps de la tâche : lire le document, appeler le fournisseur, poser l'état."""
+async def _traiter(analyse_id: int, document: bytes | None, etapes: dict[str, float]) -> str | None:
+    """Corps de la tâche : lire le document, appeler le fournisseur, poser l'état.
+
+    Rend l'état où elle laisse l'analyse, ou `None` si elle l'a trouvée close et n'a rien posé.
+    """
     try:
-        preparation = await run_in_threadpool(_preparer_appel, analyse_id)
+        with chronometrage.mesurer_dans(etapes, "preparation"):
+            preparation = await run_in_threadpool(_preparer_appel, analyse_id)
     except AppError as exc:
         # Clé API ou modèle devenus illisibles depuis le dépôt : le message de `parametres`
         # dit déjà à qui s'adresser, il vaut mieux que le message générique du filet.
-        await run_in_threadpool(
+        return await run_in_threadpool(
             _echouer, analyse_id, code="parametres_ia_illisibles", message=exc.message
         )
-        return
     if preparation is None:
-        return
-    try:
-        contenu = await client_drive_partage().telecharger(preparation.drive_file_id)
-    except IntegrationError as exc:
-        await run_in_threadpool(_echouer, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU)
-        return
+        return None
+    contenu = document
+    if contenu is None:
+        try:
+            with chronometrage.mesurer_dans(etapes, "drive"):
+                contenu = await client_drive_partage().telecharger(preparation.drive_file_id)
+        except IntegrationError as exc:
+            return await run_in_threadpool(
+                _echouer, analyse_id, code=exc.code, message=MESSAGE_DOCUMENT_PERDU
+            )
 
     demande: DemandeAnalyse[ExtractionPhasage] = DemandeAnalyse(
         document=DocumentAAnalyser(nom=preparation.nom_fichier, contenu=contenu),
@@ -660,21 +739,22 @@ async def _traiter(analyse_id: int) -> None:
         },
     )
     try:
-        resultat = await preparation.fournisseur.analyser(demande)
+        with chronometrage.mesurer_dans(etapes, "ia"):
+            resultat = await preparation.fournisseur.analyser(demande)
     except IntegrationError as exc:
-        await run_in_threadpool(
+        return await run_in_threadpool(
             _echouer,
             analyse_id,
             code=exc.code,
             message=MESSAGES_ECHEC_IA.get(exc.code, MESSAGE_ECHEC_IA_GENERIQUE),
             rejet=exc if isinstance(exc, ReponseRejeteeError) else None,
         )
-        return
 
     if not await run_in_threadpool(_consigner_resultat, analyse_id, resultat):
-        return
-    with SessionLocal() as db:
-        await evaluer(db, analyse_id=analyse_id, depuis=(ETAT_ANALYSE_EN_COURS,))
+        return None
+    with chronometrage.mesurer_dans(etapes, "evaluation"), SessionLocal() as db:
+        evaluee = await evaluer(db, analyse_id=analyse_id, depuis=(ETAT_ANALYSE_EN_COURS,))
+        return None if evaluee is None else evaluee.etat
 
 
 def _preparer_appel(analyse_id: int) -> _Preparation | None:
@@ -1015,6 +1095,14 @@ def _poser(
     décrivent plus la ligne. Seul le contrôle qui conclut `en_attente` en passe ; une attente
     pour HubSpot indisponible n'en a pas — rien n'a été confronté.
     """
+    if etat in (ETAT_ANALYSE_EN_COURS, ETAT_ANALYSE_ECHOUEE):
+        # Une nouvelle analyse (« compléter »), ou un échec — même constaté après un résultat,
+        # à une revérification : il n'y a plus de résultat dont dire la durée.
+        ligne.analyse_terminee_le = None
+    elif ligne.etat == ETAT_ANALYSE_EN_COURS and etat in _ETATS_A_RESULTAT:
+        # Fin de l'analyse, dans la transaction qui pose son résultat : la carte, qui cesse
+        # d'interroger à cet état, lit sa durée du même coup (NFR-10).
+        ligne.analyse_terminee_le = maintenant()
     ligne.etat = etat
     ligne.ecarts = list(ecarts)
     ligne.erreur = erreur
@@ -1027,17 +1115,19 @@ def _echouer(
     code: str,
     message: str,
     rejet: ReponseRejeteeError | None = None,
-) -> None:
+) -> str | None:
     """Marque `echouee` une analyse encore `en_cours`, dans une session propre (PHA-03, NFR-06).
 
     Une analyse close pendant l'appel (abandon, reprise de zéro) le reste : son échec ne la
     rouvre pas plus que son succès. `rejet` — une réponse reçue, donc facturée, mais
     inexploitable — est compté et journalisé dans tous les cas (PHA-07).
+
+    Rend l'état posé — `echouee` —, ou `None` si l'analyse était déjà close.
     """
     with SessionLocal.begin() as db:
         ligne = _verrouiller(db, analyse_id)
         if ligne is None:  # pragma: no cover
-            return
+            return None
         if rejet is not None:
             _compter_appel(
                 db,
@@ -1048,12 +1138,13 @@ def _echouer(
                 details={"code": rejet.code},
             )
         if ligne.etat != ETAT_ANALYSE_EN_COURS:
-            return
+            return None
         logger.warning(
             "analyse de phasage échouée",
             extra={"analyse_id": analyse_id, "etude_id": ligne.etude_id, "code": code},
         )
         _poser(ligne, etat=ETAT_ANALYSE_ECHOUEE, erreur={"code": code, "message": message})
+        return ETAT_ANALYSE_ECHOUEE
 
 
 def echouer_les_analyses_interrompues() -> int:
@@ -1235,8 +1326,10 @@ async def completer(
 
     L'analyse repasse `en_cours` et la tâche de fond reprend, cette fois avec le résultat
     précédent et **tous** les contextes de la ligne joints à la demande : le fournisseur corrige
-    au lieu de recommencer, sans perdre ce qu'un contexte antérieur avait apporté.
+    au lieu de recommencer, sans perdre ce qu'un contexte antérieur avait apporté. La durée
+    affichée de cette nouvelle analyse court depuis l'entrée ici (`analyse_lancee_le`).
     """
+    lancee_le = maintenant()
     texte = verifier_contexte(contexte)
     ligne, _ = await run_in_threadpool(_reprenable_avec_resultat, db, etude_id)
 
@@ -1248,9 +1341,11 @@ async def completer(
         hubspot=hubspot,
         request=request,
     )
-    return await run_in_threadpool(
+    ligne = await run_in_threadpool(
         _consigner_contexte, db, ligne, texte=texte, principal=principal, request=request
     )
+    ligne.analyse_lancee_le = lancee_le
+    return ligne
 
 
 async def repartir(

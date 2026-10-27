@@ -2072,6 +2072,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Duree Analyse S */
+            duree_analyse_s: number | null;
             /** Ecarts */
             ecarts: components["schemas"]["EcartOut"][];
             erreur: components["schemas"]["ErreurAnalyseOut"] | null;
@@ -2123,6 +2125,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Duree Analyse S */
+            duree_analyse_s: number | null;
             /** Ecarts */
             ecarts: components["schemas"]["EcartOut"][];
             erreur: components["schemas"]["ErreurAnalyseOut"] | null;

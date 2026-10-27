@@ -6,7 +6,7 @@ import {
 } from "../hooks/usePhasage";
 import { MOTIF_SAISIE_EN_COURS, SaisiesContext, useSaisies } from "../hooks/useSaisies";
 import { analyseEnAttenteDUneIssue, analyseFermee, tonEtatAnalyse } from "../lib/phasage";
-import { formaterDateHeure } from "../lib/format";
+import { formaterDateHeure, formaterDuree } from "../lib/format";
 import type { AnalysePhasage, ContextePhasage } from "../types/api";
 import { ApercuPhasage } from "./ApercuPhasage";
 import { Badge } from "./Badge";
@@ -133,6 +133,9 @@ function SuiviAnalyse({
                 {analyse.fichier}
               </LienExterne>{" "}
               · déposé le {formaterDateHeure(analyse.created_at)}
+              {/* `typeof` et non `!== null` : un backend plus ancien n'envoie pas le champ. */}
+              {typeof analyse.duree_analyse_s === "number" &&
+                ` · analysé en ${formaterDuree(analyse.duree_analyse_s)}`}
             </>
           }
           actions={

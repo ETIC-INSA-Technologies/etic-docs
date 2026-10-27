@@ -142,7 +142,8 @@ async def _deposer(
 
     Le contenu est lu **en mémoire** : PHA-01 borne sa taille, et le contrôler avant le dépôt
     suppose de l'avoir lu. La tâche de fond n'est ajoutée qu'une fois le dépôt réussi et la
-    transaction validée — une analyse `en_cours` désigne toujours une tâche qui existe.
+    transaction validée — une analyse `en_cours` désigne toujours une tâche qui existe. Elle
+    reçoit le contenu déposé, qu'elle n'a pas à relire sur le Drive.
     """
     contenu = await fichier.read()
     ligne = await analyse_phasage.deposer(
@@ -156,7 +157,7 @@ async def _deposer(
     )
     await run_in_threadpool(db.commit)
     await run_in_threadpool(db.refresh, ligne)
-    taches.add_task(analyse_phasage.traiter, ligne.id)
+    taches.add_task(analyse_phasage.traiter, ligne.id, document=contenu)
     return await run_in_threadpool(analyse_out, ligne)
 
 

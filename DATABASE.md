@@ -336,7 +336,8 @@ Paramètres applicatifs persistés (ADM-04).
 | `duree_recette_finale_semaines` | idem | `2` (seed et repli du code) | Durée de la recette du livrable **final**, rattaché à la dernière phase non optionnelle (ADM-04, GEN-13 ; comptée aussi dans la balise `etude.duree_semaines`) — `parametres.duree_recette_finale_semaines` |
 | `delai_validite_proposition_jours` | nombre **entier** de jours, de 1 à 365 | `30` (seed et repli du code) | Délai de validité d'une proposition commerciale depuis sa génération (ADM-04, balise `etude.date_validite_proposition`) — `parametres.delai_validite_proposition_jours` |
 | `ia.cle_api` | chaîne de 16 à 500 caractères — **secret** (voir ci-dessous) | *(aucun)* | Clé API du fournisseur d'IA (ADM-04, INT-09) ; absente ou illisible, l'analyse du phasage est refusée explicitement |
-| `ia.modele` | identifiant de modèle (lettres, chiffres, `.`, `_`, `-`, sans espace) | `claude-opus-5` | Modèle du fournisseur d'IA (INT-09) ; repli sur `claude-opus-5` si la clé manque |
+| `ia.modele` | identifiant de modèle (lettres, chiffres, `.`, `_`, `-`, sans espace) | `claude-sonnet-5-5` | Modèle du fournisseur d'IA (INT-09) ; repli sur `claude-sonnet-5-5` si la clé manque. Seed *create-only* : une base existante garde sa valeur |
+| `ia.effort` | l'un de `low`, `medium`, `high` | `low` (seed et repli du code) | Effort du fournisseur d'IA (ADM-04, `INTEGRATIONS.md` §6.3) — `parametres.effort_ia` |
 | `hubspot.propriete_transaction.<nom>` (9 clés : `type_de_contrat`, `total_signe_sans_frais`, `frais_de_gestion`, `eco_participation`, `nombre_de_jeh`, `date_signature`, `date_de_fin`, `charge_de_qualite`, `responsable_ua`) | nom interne de propriété HubSpot (minuscules, chiffres, `_`, lettre en tête), ni propriété standard lue sous son nom, ni nom déjà pris par une autre clé de la catégorie ; **existant sur le portail** | *(aucun)* | Correspondance HubSpot (§15.12 du cahier) : nom sur le portail de la propriété personnalisée de transaction ; repli sur `<nom>`, celui du portail d'ETIC |
 | `hubspot.propriete_contact.<nom>` (6 clés : `civilite_contact`, `adresse`, `code_postal`, `date_of_birth`, `nationalite`, `n__de_securite_social`) | idem, propriété de contact | *(aucun)* | Idem, propriétés de contact lues à la génération (GEN-07) |
 | `hubspot.type_contrat.ce` / `.cc` / `.bc` | chaîne de 1 à 100 caractères, sans espace en bord, trois valeurs distinctes ; **option de la propriété type de contrat** du portail | *(aucun)* | Valeur de la propriété type de contrat qui désigne CE, CC ou BC ; repli sur le code. Clé en minuscules : la forme des clés l'impose |
@@ -442,6 +443,8 @@ Analyse du phasage technique d'une étude, du dépôt du PDF à son application 
 | `nb_appels_ia` | `integer` | `NOT NULL` | Nombre d'appels au fournisseur pour cette analyse |
 | `consommation_entree` | `integer` | `NOT NULL` | Cumul, tous appels confondus (PHA-07) |
 | `consommation_sortie` | `integer` | `NOT NULL` | Idem |
+| `analyse_lancee_le` | `timestamptz` | `NULL` | Début de la dernière analyse : entrée dans le dépôt ou dans « compléter » (NFR-10) |
+| `analyse_terminee_le` | `timestamptz` | `NULL` | Instant où la dernière analyse a rendu son résultat (passage de `en_cours` à `incomplete`, `en_attente` ou `prete`) ; `NULL` pendant l'analyse, et si elle a échoué ou été abandonnée avant. L'écart avec `analyse_lancee_le` est la durée affichée (`duree_analyse_s`) |
 | `applique_le` | `timestamptz` | `NULL` | Instant de l'application confirmée (PHA-06) |
 | `created_at` / `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
@@ -871,7 +874,13 @@ du job 5 (semis v3, remise à zéro jouée sur données) et ses listes de colonn
 supprimés par l'historique. Les entrées ci-dessus, et les numéros `0001` à `0026` cités dans ce
 document, décrivent cet historique ; le code de ces migrations est dans `git log`.
 
-**2026-10-27 — `0036` (tête), fichier d'analyse obligatoire.** `analyses_phasage.drive_file_id`
+**2026-10-27 — `0037` (tête), durée de l'analyse.** Deux colonnes nullables sur
+`analyses_phasage` (§4.14) : `analyse_lancee_le` et `analyse_terminee_le`, dont l'écart est la
+durée servie à l'admin et à la carte (`duree_analyse_s`, NFR-10). Les lignes existantes restent
+nulles : aucune durée n'est reconstituée pour une analyse passée. `downgrade` : les deux colonnes
+sont retirées.
+
+**2026-10-27 — `0036`, fichier d'analyse obligatoire.** `analyses_phasage.drive_file_id`
 passe en `NOT NULL` (§4.14) : il n'était nul que pour des analyses antérieures à §15.11, effacées
 par la remise à zéro. `lien_drive` devient obligatoire dans le contrat de l'analyse (admin et
 carte). Aucune ligne touchée ; une ligne nulle ferait échouer la migration sans rien modifier.

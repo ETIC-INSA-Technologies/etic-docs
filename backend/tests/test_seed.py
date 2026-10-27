@@ -176,6 +176,7 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
     modele = db.get(Parametre, parametres.CLE_IA_MODELE)
     assert modele is not None
     assert modele.valeur == parametres.MODELE_IA_DEFAUT
+    assert db.get(Parametre, parametres.CLE_IA_EFFORT).valeur == parametres.EFFORT_IA_DEFAUT
     assert parametres.pourcentage_frais_gestion_defaut(db) == (
         parametres.POURCENTAGE_FRAIS_GESTION_DEFAUT
     )
@@ -200,6 +201,7 @@ def test_adm04_le_seed_pose_les_parametres_dont_le_code_porte_le_repli(db: Sessi
     assert resultat["parametres_crees"] == [
         parametres.CLE_SEUIL_FRAICHEUR_HEURES,
         parametres.CLE_IA_MODELE,
+        parametres.CLE_IA_EFFORT,
         parametres.CLE_POURCENTAGE_FRAIS_GESTION_DEFAUT,
         parametres.CLE_POURCENTAGE_ECO_PARTICIPATION_DEFAUT,
         parametres.CLE_POURCENTAGE_ACOMPTE_DEFAUT,

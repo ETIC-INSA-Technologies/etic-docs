@@ -481,6 +481,25 @@ describe("phasage d'une étude", () => {
     expect(lien.getAttribute("href")).toBe("https://drive.google.com/open?id=drive-phasage");
   });
 
+  it("dit combien de temps a pris l'analyse (NFR-10)", async () => {
+    simulerPhasage([
+      etat({
+        analyse: analyse({ etat: "incomplete", etat_libelle: "Incomplète", duree_analyse_s: 83.4 }),
+      }),
+    ]);
+    rendre();
+
+    expect(await screen.findByText(/analysé en 1 min 23 s/)).toBeTruthy();
+  });
+
+  it("n'affiche pas de durée pour une analyse en cours", async () => {
+    simulerPhasage([etat({ analyse: analyse() })]);
+    rendre();
+
+    await screen.findByRole("link", { name: /phasage-technique\.pdf/ });
+    expect(screen.queryByText(/analysé en/)).toBeNull();
+  });
+
   it("propose une nouvelle analyse quand la précédente est appliquée", async () => {
     simulerPhasage([
       etat({

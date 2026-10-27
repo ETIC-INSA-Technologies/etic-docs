@@ -132,6 +132,16 @@ class AnalysePhasage(TimestampMixin, Base):
     consommation_entree: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
     consommation_sortie: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
 
+    #: Début et fin de la dernière analyse (NFR-10) : l'instant où le dépôt ou « compléter » a
+    #: commencé, et celui où l'analyse a rendu son résultat (`analyse_phasage._poser`). Leur
+    #: écart est la durée affichée ; `NULL` avant la migration 0037, et la fin pendant l'analyse.
+    analyse_lancee_le: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+    analyse_terminee_le: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+
     #: Instant de l'application confirmée (PHA-06) ; `NULL` dans tout autre état.
     applique_le: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 

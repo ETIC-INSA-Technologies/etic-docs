@@ -23,11 +23,14 @@ import {
   CLE_DUREE_RECETTE_FINALE,
   CLE_DUREE_RECETTE_INTERMEDIAIRE,
   CLE_IA_CLE_API,
+  CLE_IA_EFFORT,
   CLE_IA_MODELE,
   CLE_POURCENTAGE_ACOMPTE,
   CLE_POURCENTAGE_ECO_PARTICIPATION,
   CLE_POURCENTAGE_FRAIS_GESTION,
   DELAI_VALIDITE_MAX_JOURS,
+  EFFORTS_IA,
+  EFFORT_IA_DEFAUT,
   DUREE_RECETTE_MAX_SEMAINES,
   LONGUEUR_MAX_CLE_API,
   LONGUEUR_MAX_CLE_PARAMETRE,
@@ -162,11 +165,12 @@ export function ParametresPage() {
           <Card>
             <CardHeader
               titre="Analyse du phasage"
-              description="Clé et modèle Claude utilisés pour lire le phasage technique déposé."
+              description="Clé, modèle et effort de Claude pour lire le phasage technique déposé."
             />
             <CardBody className="grid gap-5">
               <ReglageCleApi parametre={parCle.get(CLE_IA_CLE_API)} />
               <ReglageModele parametre={parCle.get(CLE_IA_MODELE)} />
+              <ReglageEffort parametre={parCle.get(CLE_IA_EFFORT)} />
             </CardBody>
           </Card>
 
@@ -583,6 +587,58 @@ function ReglageModele({ parametre }: { parametre: Parametre | undefined }) {
         )}
       </Field>
       <MessageReglage erreurLocale={erreurLocale} erreurServeur={enregistrement.error} />
+    </div>
+  );
+}
+
+/**
+ * Effort de Claude (`ia.effort`) : la profondeur de sa réflexion, donc la durée de
+ * l'analyse. Une liste fermée, celle du serveur (`EFFORTS_IA`) ; sans réglage, c'est
+ * le défaut de l'application qui s'applique, et la liste le montre présélectionné.
+ */
+function ReglageEffort({ parametre }: { parametre: Parametre | undefined }) {
+  const enregistrement = useEnregistrerParametre();
+  const enregistre =
+    EFFORTS_IA.find((effort) => effort.valeur === parametre?.valeur)?.valeur ?? null;
+  const [choix, setChoix] = useState(enregistre ?? EFFORT_IA_DEFAUT);
+  const modifie = choix !== enregistre;
+
+  const indice =
+    enregistre === null
+      ? "Aucun effort valable enregistré : l'application utilise « Faible »."
+      : "Un effort plus élevé rend l'analyse plus lente, pas forcément plus juste.";
+
+  return (
+    <div>
+      <Field libelle="Effort" indice={indice}>
+        {(id) => (
+          <div className="flex items-center gap-2">
+            <Select
+              id={id}
+              value={choix}
+              className="min-w-0 flex-1"
+              onChange={(e) => setChoix(e.target.value)}
+            >
+              {EFFORTS_IA.map((effort) => (
+                <option key={effort.valeur} value={effort.valeur}>
+                  {effort.libelle}
+                </option>
+              ))}
+            </Select>
+            <Button
+              taille="sm"
+              variante="primaire"
+              aria-label="Enregistrer l'effort"
+              disabled={!modifie}
+              occupe={enregistrement.isPending}
+              onClick={() => enregistrement.mutate({ cle: CLE_IA_EFFORT, valeur: choix })}
+            >
+              Enregistrer
+            </Button>
+          </div>
+        )}
+      </Field>
+      <MessageReglage erreurLocale={null} erreurServeur={enregistrement.error} />
     </div>
   );
 }

@@ -37,8 +37,8 @@ logger = logging.getLogger("eticdocs.seed")
 #: - `seuil.fraicheur_heures` porte le seuil au-delà duquel un JSON d'étude est signalé
 #:   périmé (MET-08). 24 h est la valeur de repli du code
 #:   (`services/etudes_json.py::SEUIL_FRAICHEUR_SECONDES`) ;
-#: - `ia.modele` porte le modèle du fournisseur d'IA (INT-09), lui aussi repli du code
-#:   (`services/parametres.py::MODELE_IA_DEFAUT`) ;
+#: - `ia.modele` et `ia.effort` portent le modèle et l'effort du fournisseur d'IA (INT-09),
+#:   eux aussi replis du code (`services/parametres.py::MODELE_IA_DEFAUT`, `EFFORT_IA_DEFAUT`) ;
 #: - `pourcentage.frais_gestion_defaut` et `pourcentage.eco_participation_defaut` portent les
 #:   frais par défaut, en % du prix total signé (§5.4.4) : 15 % et 3 %, replis du code
 #:   (`services/parametres.py::POURCENTAGE_*_DEFAUT`).
@@ -54,7 +54,8 @@ logger = logging.getLogger("eticdocs.seed")
 #: `tests/test_seed.py` vérifie qu'elles restent celles de `services/parametres.py`.
 PARAMETRES_INITIAUX: tuple[tuple[str, object], ...] = (
     ("seuil.fraicheur_heures", 24),
-    ("ia.modele", "claude-opus-5"),
+    ("ia.modele", "claude-sonnet-5-5"),
+    ("ia.effort", "low"),
     ("pourcentage.frais_gestion_defaut", 15.0),
     ("pourcentage.eco_participation_defaut", 3.0),
     ("pourcentage.acompte_defaut", 30.0),

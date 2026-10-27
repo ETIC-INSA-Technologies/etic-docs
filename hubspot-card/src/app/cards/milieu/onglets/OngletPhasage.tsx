@@ -42,7 +42,7 @@ import { FichierPhasage } from '../../components/phasage/FichierPhasage.tsx';
 import { IssuesAttente } from '../../components/phasage/IssuesAttente.tsx';
 import { ManquesPhasage } from '../../components/phasage/ManquesPhasage.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
-import { formaterHorodatage } from '../../format.ts';
+import { formaterDuree, formaterHorodatage } from '../../format.ts';
 import type { EtatPhasageCarte } from '../../hooks/usePhasage.ts';
 import {
   MOTIF_SAISIE_EN_COURS,
@@ -241,6 +241,11 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
             <FichierPhasage analyse={analyse} />
             <Text variant="microcopy">
               {`Déposé le ${formaterHorodatage(analyse.created_at)}${
+                // `typeof` : une carte déployée avant le backend ne reçoit pas le champ.
+                typeof analyse.duree_analyse_s === 'number'
+                  ? ` · analysé en ${formaterDuree(analyse.duree_analyse_s)}`
+                  : ''
+              }${
                 analyse.applique_le
                   ? ` · appliqué le ${formaterHorodatage(analyse.applique_le)}`
                   : ''

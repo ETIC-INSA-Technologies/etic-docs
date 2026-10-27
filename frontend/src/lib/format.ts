@@ -24,6 +24,14 @@ export function formaterEuros(valeur: number | null | undefined): string {
   return typeof valeur === "number" && Number.isFinite(valeur) ? EURO.format(valeur) : "—";
 }
 
+/** Durée en secondes, à la seconde : « 23 s », « 1 min 05 s » (durée d'une analyse, NFR-10). */
+export function formaterDuree(secondes: number): string {
+  const total = Math.round(secondes);
+  if (total < 1) return "moins d'une seconde";
+  if (total < 60) return `${total} s`;
+  return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, "0")} s`;
+}
+
 export function formaterNombre(valeur: number | null | undefined): string {
   return typeof valeur === "number" && Number.isFinite(valeur) ? String(valeur) : "—";
 }

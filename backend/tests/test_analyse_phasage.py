@@ -18,6 +18,7 @@ Deux invariants traversent tout le fichier :
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
 
@@ -126,6 +127,91 @@ def test_pha01_un_pdf_depose_apparait_dans_le_drive_de_l_etude_et_lance_une_anal
     assert depot.details["drive_file_id"] == depose["id"]
     assert evenements_audit(db, action="document.import") == []
     assert len(ia_factice.appels) == 1
+    # Le PDF déposé est analysé tel qu'il a été reçu, sans être relu sur le Drive.
+    assert ia_factice.appels[0].document.contenu == PDF_PHASAGE
+    assert drive_simule.parametres("get_media") == []
+
+
+def test_nfr10_depot_et_analyse_journalisent_leur_duree_par_etape(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, caplog
+):
+    """NFR-10 : où passe le temps d'une analyse se lit dans les logs, étape par étape."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    with caplog.at_level(logging.INFO, logger="app.services.analyse_phasage"):
+        _deposer(client, entetes_manage, etude)
+
+    (depot,) = [e for e in caplog.records if e.getMessage() == "phasage.depot"]
+    (fin,) = [e for e in caplog.records if e.getMessage() == "phasage.analyse.terminee"]
+    assert set(depot.etapes_ms) == {"verifications", "resynchronisation", "drive", "referencement"}
+    assert fin.analyse_id == depot.analyse_id
+    assert fin.etat == "prete"
+    assert set(fin.etapes_ms) == {"preparation", "ia", "evaluation"}
+
+
+def test_nfr10_la_duree_de_l_analyse_est_servie_avec_son_resultat(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """NFR-10 : l'écran dit combien de temps a pris l'analyse, du dépôt à son résultat.
+
+    Elle est servie avec l'état qui suit `en_cours` — la carte cesse alors d'interroger, elle
+    ne la lirait pas plus tard — et pas pendant l'analyse, qui n'a pas encore de durée.
+    """
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    reponse = _deposer(client, entetes_manage, etude)
+
+    assert reponse.json()["etat"] == "en_cours"
+    assert reponse.json()["duree_analyse_s"] is None
+    servie = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert servie["etat"] == "prete"
+    ligne = _analyse(db, etude)
+    assert ligne.analyse_lancee_le <= ligne.analyse_terminee_le
+    attendue = (ligne.analyse_terminee_le - ligne.analyse_lancee_le).total_seconds()
+    assert servie["duree_analyse_s"] == round(attendue, 1)
+
+
+def test_nfr10_une_analyse_echouee_n_affiche_pas_de_duree(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Un échec peut être constaté au redémarrage, bien après : sa « durée » serait l'attente."""
+    hubspot()
+    ia_factice.programmer_panne(code="timeout")
+
+    _deposer(client, entetes_manage, etude)
+
+    servie = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert servie["etat"] == "echouee"
+    assert servie["duree_analyse_s"] is None
+
+
+def test_nfr10_completer_relance_la_mesure(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """« Compléter » est une nouvelle analyse : sa durée court depuis sa demande, pas le dépôt."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude)
+    premiere = _analyse(db, etude)
+    lancee_au_depot = premiere.analyse_lancee_le
+    terminee_au_depot = premiere.analyse_terminee_le
+
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Les phases courent du 5 octobre au 18 décembre ; Jeanne fait 5 JEH."},
+    )
+
+    assert reponse.json()["duree_analyse_s"] is None
+    ligne = _analyse(db, etude)
+    assert ligne.etat == "prete"
+    assert ligne.analyse_lancee_le >= terminee_au_depot > lancee_au_depot
+    assert ligne.analyse_terminee_le >= ligne.analyse_lancee_le
 
 
 def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse_avec_un_message_explicite(
@@ -698,7 +784,9 @@ def test_pha05_completer_reprend_le_resultat_conserve_et_le_document(
     demande = ia_factice.appels[-1]
     assert demande.contextes[-1].startswith("Les phases courent")
     assert demande.resultat_precedent is not None
+    # Le document n'est plus en mémoire : « compléter » le relit sur le Drive.
     assert demande.document.contenu == PDF_PHASAGE
+    assert len(drive_simule.parametres("get_media")) == 1
 
 
 def test_pha05_un_contexte_de_1001_caracteres_est_refuse(
@@ -890,12 +978,20 @@ def test_pha05_un_completer_sur_une_ligne_perimee_est_refuse(
         with SessionLocal.begin() as premier:
             ligne = analyse_phasage.obtenir_ouverte(premier, etude.id)
             analyse_phasage._consigner_contexte(
-                premier, ligne, texte="Premier.", principal=principal_manage, request=None
+                premier,
+                ligne,
+                texte="Premier.",
+                principal=principal_manage,
+                request=None,
             )
 
         with pytest.raises(AppError) as refus:
             analyse_phasage._consigner_contexte(
-                second, perimee, texte="Second.", principal=principal_manage, request=None
+                second,
+                perimee,
+                texte="Second.",
+                principal=principal_manage,
+                request=None,
             )
         second.rollback()
 

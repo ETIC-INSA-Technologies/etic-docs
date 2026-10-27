@@ -69,7 +69,9 @@ def test_int08_l_implementation_claude_satisfait_le_meme_protocole() -> None:
     """INT-08 : « l'analyse ne dépend que de l'abstraction » — les deux sont substituables."""
     from app.integrations.ia.claude import FournisseurIAClaude
 
-    fournisseur = FournisseurIAClaude(cle_api="sk-test-0000000000000000", modele="claude-opus-5")
+    fournisseur = FournisseurIAClaude(
+        cle_api="sk-test-0000000000000000", modele="claude-opus-5", effort="low"
+    )
     assert isinstance(fournisseur, FournisseurIA)
     assert fournisseur.nom == "claude"
 

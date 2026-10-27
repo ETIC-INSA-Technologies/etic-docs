@@ -597,7 +597,7 @@ def test_nfr02_une_cle_api_chiffree_avec_une_autre_cle_est_a_ressaisir(
 
 def test_adm04_le_modele_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: Session) -> None:
     """Le modèle est un paramètre : réglable sans redéploiement, avec un défaut connu."""
-    assert parametres.modele_ia(db) == "claude-opus-5"
+    assert parametres.modele_ia(db) == "claude-sonnet-5-5"
 
     reponse = client.put(
         f"/api/v1/parametres/{parametres.CLE_IA_MODELE}",
@@ -631,6 +631,41 @@ def test_adm04_un_modele_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) 
     db.flush()
 
     assert parametres.modele_ia(db) == parametres.MODELE_IA_DEFAUT
+
+
+def test_adm04_l_effort_ia_a_un_defaut_et_se_regle(client, entetes_manage, db: Session) -> None:
+    """L'effort est un paramètre, comme le modèle : `low` à défaut de réglage."""
+    assert parametres.effort_ia(db) == "low"
+
+    reponse = client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_EFFORT}",
+        json={"valeur": "high"},
+        headers=entetes_manage,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    db.expire_all()
+    assert parametres.effort_ia(db) == "high"
+
+
+@pytest.mark.parametrize("valeur", ["", "faible", "LOW", " low", "max", 1, None, ["low"]])
+def test_adm04_un_effort_ia_hors_liste_est_refuse(client, entetes_manage, valeur) -> None:
+    """Seuls les niveaux du fournisseur passent : une faute de frappe partirait en `400`."""
+    reponse = client.put(
+        f"/api/v1/parametres/{parametres.CLE_IA_EFFORT}",
+        content=json.dumps({"valeur": valeur}),
+        headers={**entetes_manage, "Content-Type": "application/json"},
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "valeur"]
+
+
+def test_adm04_un_effort_ia_ecrit_hors_api_ne_bloque_pas_l_analyse(db: Session) -> None:
+    db.add(Parametre(cle=parametres.CLE_IA_EFFORT, valeur="extreme"))
+    db.flush()
+
+    assert parametres.effort_ia(db) == parametres.EFFORT_IA_DEFAUT
 
 
 def test_adm04_les_modeles_proposes_sont_lus_avec_la_cle_enregistree(

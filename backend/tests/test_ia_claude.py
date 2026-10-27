@@ -45,6 +45,9 @@ from tests.phasage_exemples import PDF_PHASAGE, extraction_complete
 
 CLE_API = "sk-ant-test-0123456789abcdef"
 MODELE = "claude-opus-5"
+#: Volontairement distinct du défaut des paramètres : le test prouve que l'effort reçu part tel
+#: quel, pas qu'une valeur par défaut coïncide.
+EFFORT = "high"
 
 
 class _Fournisseur:
@@ -177,6 +180,7 @@ def _fournisseur(faux: _Fournisseur, **options: Any) -> FournisseurIAClaude:
     return FournisseurIAClaude(
         cle_api=CLE_API,
         modele=options.pop("modele", MODELE),
+        effort=options.pop("effort", EFFORT),
         transport=httpx2.MockTransport(faux._traiter),
         **options,
     )
@@ -309,7 +313,7 @@ async def test_pha02_le_schema_attendu_est_impose_au_fournisseur(
 
     await fournisseur.analyser(_demande())
 
-    assert claude_simule.corps["output_config"]["effort"] == "medium"
+    assert claude_simule.corps["output_config"]["effort"] == EFFORT
     format_demande = claude_simule.corps["output_config"]["format"]
     assert format_demande["type"] == "json_schema"
     schema = format_demande["schema"]
@@ -447,6 +451,7 @@ async def test_pha07_chaque_appel_journalise_le_modele_et_la_consommation(
     assert ligne.modele_servi == MODELE
     assert ligne.consommation_entree == 12_345
     assert ligne.consommation_sortie == 678
+    assert ligne.duree_ms >= 0  # NFR-10
     trace = json.dumps(ligne.__dict__, default=str)
     assert "%PDF" not in trace
     assert CLE_API not in trace
@@ -487,6 +492,7 @@ async def test_pha07_un_echec_sans_reponse_est_journalise_avec_le_modele_et_le_c
     (ligne,) = [enreg for enreg in caplog.records if enreg.getMessage() == "ia.analyse.echec"]
     assert ligne.modele_demande == MODELE
     assert ligne.code == "timeout"
+    assert ligne.duree_ms >= 0
 
 
 def test_nfr02_la_cle_api_n_apparait_pas_dans_le_repr(fournisseur: FournisseurIAClaude) -> None:
@@ -650,9 +656,11 @@ async def test_un_document_trop_volumineux_est_refuse_avant_l_appel(
 def test_int09_une_cle_vide_ne_laisse_pas_le_sdk_chercher_ailleurs() -> None:
     """Sans garde, le SDK se rabattrait sur `ANTHROPIC_API_KEY` ou un profil local."""
     with pytest.raises(ValueError, match="clé API"):
-        FournisseurIAClaude(cle_api="   ", modele=MODELE)
+        FournisseurIAClaude(cle_api="   ", modele=MODELE, effort=EFFORT)
     with pytest.raises(ValueError, match="modèle"):
-        FournisseurIAClaude(cle_api=CLE_API, modele="")
+        FournisseurIAClaude(cle_api=CLE_API, modele="", effort=EFFORT)
+    with pytest.raises(ValueError, match="effort"):
+        FournisseurIAClaude(cle_api=CLE_API, modele=MODELE, effort=" ")
 
 
 # --- Catalogue des modèles, pour le réglage `ia.modele` (ADM-04) ----------------------------

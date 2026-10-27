@@ -728,3 +728,44 @@ describe("création d'une clé : les réglages à champ propre en sont exclus", 
     expect((modale.getByRole("button", { name: "Créer" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+const EFFORT = {
+  cle: "ia.effort",
+  valeur: "low",
+  updated_at: "2026-10-27T09:00:00Z",
+};
+
+describe("effort du fournisseur d'IA, choisi dans une liste fermée (ADM-04)", () => {
+  it("montre l'effort enregistré et enregistre celui qui est choisi", async () => {
+    const { ecritures } = simulerReglages([EFFORT]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const liste = (await screen.findByRole("combobox", { name: "Effort" })) as HTMLSelectElement;
+    expect(liste.value).toBe("low");
+    expect(
+      within(liste)
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("value")),
+    ).toEqual(["low", "medium", "high"]);
+
+    const bouton = screen.getByRole("button", { name: "Enregistrer l'effort" });
+    expect((bouton as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(liste, { target: { value: "medium" } });
+    fireEvent.click(bouton);
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0]).toEqual({ cle: "ia.effort", valeur: "medium" });
+  });
+
+  it("sans réglage, présélectionne le défaut et permet de l'enregistrer", async () => {
+    simulerReglages([]);
+    rendrePage(<ParametresPage />, "/parametres");
+
+    const liste = (await screen.findByRole("combobox", { name: "Effort" })) as HTMLSelectElement;
+    expect(liste.value).toBe("low");
+    expect(screen.getByText(/Aucun effort valable enregistré/)).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Enregistrer l'effort" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+});

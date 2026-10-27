@@ -1069,6 +1069,12 @@ export interface AnalysePhasage {
    * dont la transaction a plusieurs intervenants.
    */
   repartition: RepartitionPhasage | null;
+  /**
+   * Durée de la dernière analyse en secondes, du dépôt (ou de « compléter ») à son résultat
+   * (NFR-10). `null` pendant l'analyse, et pour une analyse échouée ou abandonnée avant son
+   * résultat.
+   */
+  duree_analyse_s: number | null;
   applique_le: string | null;
   created_at: string;
   updated_at: string;

@@ -35,6 +35,7 @@ import {
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
   ETAT_ANALYSE_EN_COURS,
+  ETAT_ANALYSE_INCOMPLETE,
   type ActionMet10,
   type AnalysePhasage,
   type ApercuGeneration,
@@ -202,6 +203,7 @@ const ANALYSE_EN_COURS: AnalysePhasage = {
   erreur: null,
   contextes: [],
   repartition: null,
+  duree_analyse_s: null,
   applique_le: null,
   created_at: '2026-10-20T08:30:00Z',
   updated_at: '2026-10-20T08:30:00Z',
@@ -356,6 +358,30 @@ describe('carte d’étude', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('dit combien de temps a pris l’analyse terminée (NFR-10)', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerPhasage).mockResolvedValue({
+      ...etatPhasageVide(),
+      analyse: {
+        ...ANALYSE_EN_COURS,
+        etat: ETAT_ANALYSE_INCOMPLETE,
+        etat_libelle: 'Incomplète',
+        duree_analyse_s: 83.4,
+      },
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'phasage');
+
+    await vi.waitFor(() =>
+      expect(
+        rendu
+          .findAll(Text)
+          .some((texte) => texte.text?.includes('analysé en 1 min 23 s')),
+      ).toBe(true),
+    );
   });
 
   it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
