@@ -130,7 +130,7 @@ etic-docs/
   README.md                  # dev, déploiement, restauration
   RECETTE_LOT2.md            # fiche de passage de la recette du Lot 2 (cahier §13.4)
   CLAUDE.md                  # consignes de travail des sessions Claude Code
-  .claude/                   # agents (implementeur, auditeur), skills de projet, réglages
+  .claude/                   # agent navigateur-hubspot, skills de projet, réglages (plugin methode)
   .env.example               # TOUTES les variables, commentées
   .gitignore
   docker-compose.yml

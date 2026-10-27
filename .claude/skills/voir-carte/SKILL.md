@@ -80,7 +80,7 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
   base, et le backend local n'appelle que l'API HubSpot du compte de test (jeton de son app),
   jamais la production.
 - Session HubSpot expirée (l'agent le rapporte, il ne saisit jamais d'identifiants) : Lino relance
-  `~/.claude/scripts/connexion-navigateur-hubspot.sh`, se connecte avec l'utilisateur dédié au
+  `scripts/connexion-navigateur-hubspot.sh` (depuis la racine du dépôt), se connecte avec l'utilisateur dédié au
   compte de test, attend le portail, ferme la fenêtre.
 - MCP : `hubspot-test` = 52197696 ; `claude_ai_HubSpot` = production 8632125, jamais pour ces
   essais.

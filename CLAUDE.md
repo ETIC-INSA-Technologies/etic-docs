@@ -100,14 +100,18 @@ de schéma exposé (`verifier.sh contrat` le fait).
   corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
   fusionnée). **Jamais de push** : un push sur `main` part en production, c'est Lino qui pousse.
-- **Sous-agents** qui modifient du code : `subagent_type: "implementeur"` (son worktree part du
-  HEAD de la session) ; un audit en lecture seule : `subagent_type: "auditeur"`. La session
+- **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
+  part du HEAD de la session) ; un audit en lecture seule : `subagent_type: "methode:auditeur"`
+  (plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`, déclaré dans
+  `.claude/settings.json` ; ces agents génériques lisent ce fichier pour les commandes, cibles et
+  documents du projet). Un agent qui écrit une migration nomme la cible `migrations` : sans
+  Docker, `verifier.sh` sort alors en code 3 et le cycle PostgreSQL reste à jouer. La session
   fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
   supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
   comme ci-dessus.
 - **Navigateur** : seulement par le sous-agent `subagent_type: "navigateur"` (portée utilisateur,
-  `~/.claude/agents/`), pas de MCP Playwright dans la session — il démarrait avec chaque session
+  `~/.claude/agents/`, installé par `/methode:installer-navigateur`), pas de MCP Playwright dans la session — il démarrait avec chaque session
   (~200 Mo chacune) et a contribué à saturer WSL. L'agent démarre le sien, le ferme, nettoie ses
   restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues
   avant de lancer `bash ~/.claude/scripts/nettoyer-playwright.sh` (arrête les serveurs et
