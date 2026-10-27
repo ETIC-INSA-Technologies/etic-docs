@@ -47,19 +47,25 @@ set -uo pipefail
 # Noms sans tiret. L'identifiant de chaque étape commence par le nom de sa cible (`tests`,
 # `tests-unitaires`…) : c'est ainsi qu'une étape non jouée est rattachée à sa cible.
 #
-# ETIC Docs : chaque étape reprend une commande de `.github/workflows/ci.yml`. `admin` et
-# `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources (marqueur
-# `croise` : contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1, mais c'est
-# une modification du front ou de la carte qui les fait échouer ; un pytest complet déjà vert
-# sur le même contenu en tient lieu. Sans Docker, `migrations` est sautée ; demandée
-# explicitement, elle fait alors sortir en code 3. Le job 3 (pip-audit, npm audit) est rejoué en
-# contrôles quotidiens. Non couverte (propre à la CI) : la construction des images Docker.
+# ETIC Docs : chaque étape reprend une commande de `.github/workflows/ci.yml`, de sorte que
+# `✔` sur toutes les cibles implique une CI verte ; `⚠` nomme ce qui la rougirait (audit,
+# dépendances installées qui ne sont pas celles des lockfiles, fichier régénéré à commiter) ou
+# une étape non jouée. Seuls échappent au poste : un avis de sécurité publié entre ce passage et
+# le push, et ce qui ne s'exerce que sur GitHub (résolution des actions, cache, concurrence).
+#
+# `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
+# (marqueur `croise` : contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1,
+# mais c'est une modification du front ou de la carte qui les fait échouer ; un pytest complet
+# déjà vert sur le même contenu en tient lieu. Sans Docker, `migrations` et `images` sont
+# sautées ; demandées explicitement, elles font alors sortir en code 3. Les audits du job 3
+# sont des contrôles (réseau), joués à chaque exécution.
 CIBLES=(
-  "backend     ruff check + ruff format --check, pytest -n <workers>   (job 1)"
+  "backend     uv.lock à jour, ruff, pytest -n <workers>               (job 1)"
   "contrat     gen:api — régénère openapi.gen.ts s'il est périmé       (job 2)"
   "admin       oxlint, vitest, build (tsc -b + vite build)             (job 4)"
   "carte       eslint, tsc, prettier --check, vitest                   (job 3 bis)"
   "migrations  cycle PostgreSQL complet (Docker)                       (job 5)"
+  "images      versions des images, build et démarrage (Docker)        (job 6)"
 )
 
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest.
@@ -125,35 +131,69 @@ corriger_projet() {
 # Aides du moteur (voir « Aides ») : npm_versions <dossier>, npm_retard <dossier>,
 # npm_audit <dossier> [niveau], pip_audit <python>.
 #
-# Venv en retard : la CI installe les dernières versions permises par backend/pyproject.toml
-# (pas de lockfile, choix documenté dans ce fichier-là). Une résolution à blanc (`pip install
-# --dry-run`, rien n'est installé) donne ces versions ; les paquets locaux en retard sont des
-# constats. Le pip-audit local audite donc le venv, pas l'arbre neuf de la CI : ce contrôle-ci
-# couvre l'écart.
-venv_en_retard() {
-  local rapport code
-  rapport=$(mktemp)
-  timeout 90 python -m pip install --dry-run --quiet --no-input --disable-pip-version-check \
-    --retries 1 --timeout 10 --upgrade --upgrade-strategy eager --report "$rapport" \
-    -e "$PWD/backend[dev]" > /dev/null 2>&1 &&
-    python - "$rapport" << 'EOF'
-import json, sys
-from importlib.metadata import PackageNotFoundError, version
+# Venv différent du lock : la CI et l'image installent backend/uv.lock. Une synchronisation à
+# blanc (`uv sync --dry-run`, rien n'est installé ni téléchargé) liste ce qu'il faudrait changer
+# au venv ; les paquets qui diffèrent sont des constats — le paquet du projet excepté, éditable
+# et installé depuis un autre chemin dans un worktree relié. Un lock en retard sur
+# pyproject.toml est aussi un constat (l'étape backend-lock le fait échouer).
+venv_ecart() {
+  local sortie
+  sortie=$(cd backend && timeout 90 uv sync --locked --extra dev --dry-run --offline 2>&1) || {
+    if grep -q 'needs to be updated' <<< "$sortie"; then
+      echo "uv.lock en retard sur pyproject.toml : cd backend && uv lock, puis commiter uv.lock"
+      return 0
+    fi
+    echo "$sortie" >&2
+    return 1
+  }
+  python -I -c '
+import re, sys
 
-for paquet in json.load(open(sys.argv[1]))["install"]:
-    if (paquet["download_info"].get("dir_info") or {}).get("editable"):
-        continue
-    nom, cible = paquet["metadata"]["name"], paquet["metadata"]["version"]
-    try:
-        installe = version(nom)
-    except PackageNotFoundError:
-        installe = "absent"
-    if installe != cible:
-        print(f"{nom} {installe} → {cible}")
-EOF
-  code=$?
-  rm -f "$rapport"
-  return "$code"
+avant, apres = {}, {}
+for ligne in sys.stdin:
+    trouve = re.match(r"^ ([-+~]) ([A-Za-z0-9._-]+)(?:==| @ )(\S+)", ligne)
+    if trouve and trouve[2] != "etic-docs-backend":
+        (avant if trouve[1] == "-" else apres)[trouve[2]] = trouve[3]
+for nom in sorted(avant.keys() | apres.keys()):
+    installe, cible = avant.get(nom, "absent"), apres.get(nom, "à retirer")
+    print(f"{nom} {installe} → {cible}")
+' <<< "$sortie"
+}
+
+# uv_ecart : le uv qui écrit le lock sur le poste n'est pas celui qui le lit en CI et dans
+# l'image (version de backend/Dockerfile) — un autre uv peut l'écrire autrement.
+uv_ecart() {
+  local poste ci
+  ci=$(bash .github/scripts/version-uv.sh) || return 1
+  poste=$(uv --version | cut -d ' ' -f 2) || return 1
+  [[ "$poste" == "$ci" ]] || echo "uv $poste sur le poste, $ci dans backend/Dockerfile"
+}
+
+# pip_audit_lock : l'audit du job 3 — `pip-audit --strict` de backend/uv.lock exporté (extra
+# `dev` compris, sans le paquet du projet), et non du venv : l'export porte aussi les paquets
+# d'autres plateformes (Windows, emscripten), que la CI audite. Même sortie que `pip_audit` du
+# moteur : une vulnérabilité par ligne ; code 1 si l'audit n'a pas abouti.
+pip_audit_lock() {
+  local gel rapport
+  gel=$(mktemp)
+  (cd backend && uv export --locked --extra dev --no-emit-project --format requirements-txt \
+    --quiet --output-file "$gel") &&
+    rapport=$(timeout 180 python -m pip_audit --strict --progress-spinner off --disable-pip \
+      -r "$gel" -f json 2> /dev/null)
+  rm -f "$gel"
+  python -I -c '
+import json, sys
+
+try:
+    paquets = json.load(sys.stdin)["dependencies"]
+except (ValueError, KeyError):
+    sys.exit(1)
+for paquet in paquets:
+    nom, version = paquet["name"], paquet["version"]
+    for avis in paquet.get("vulns", []):
+        ident, correctif = avis["id"], ", ".join(avis.get("fix_versions", [])) or "aucun"
+        print(f"{nom} {version} : {ident} (corrigé en {correctif})")
+' <<< "${rapport:-}"
 }
 
 # controle_node <cible> <dossier> <@marqueur> : node_modules en retard sur leur lockfile ; le
@@ -166,29 +206,34 @@ controle_node() {
     -- "$2/package-lock.json" "$3"
 }
 
+# Les audits sont joués à chaque exécution, pas `--quotidien` : un échec réseau est alors
+# signalé (⚠) au lieu d'être tu une heure, et un avis publié depuis la veille est vu — `✔` ne
+# doit pas pouvoir s'afficher sans que l'audit de la CI ait été rejoué. Quelques secondes.
 # controle_npm_audit <cible> <dossier> : `npm audit --audit-level=high` du job 3.
 controle_npm_audit() {
-  controle --quotidien \
-    --conseil "Dans un worktree : cd $2 && npm audit fix --package-lock-only" \
+  controle --conseil "Dans un worktree : cd $2 && npm audit fix --package-lock-only" \
     "$1-audit" "$1 : npm audit (job 3)" "npm_audit $2 high" -- "$2/package-lock.json"
 }
 
 controles_projet() {
   if veut backend || veut contrat || veut migrations; then
-    # Le venv d'un worktree est toujours celui de main (jamais installé localement).
-    local pip="cd $principal/backend && .venv/bin/pip install -U --upgrade-strategy eager"
-    controle --quotidien \
-      --conseil "Rien n'est installé automatiquement. Sur le checkout de main : $pip -e '.[dev]'" \
-      backend-venv "backend : venv en retard sur la CI" venv_en_retard \
-      -- backend/pyproject.toml @venv
+    # Le conseil vise la vraie installation : celle de main par le lien, ou celle du worktree
+    # (lock différent de main, installée par preparer-worktree.sh). Sans réseau : à chaque
+    # exécution, car des tests joués sur un autre venv que le lock ne prédisent pas la CI.
+    local venv
+    venv=$(dirname "$(readlink -f backend/.venv)")
+    controle \
+      --conseil "Rien n'est installé automatiquement : cd $venv && uv sync --locked --extra dev" \
+      backend-venv "backend : venv différent de uv.lock" venv_ecart \
+      -- backend/uv.lock backend/pyproject.toml @venv
   fi
   if veut backend; then
-    # Le venv audité est celui de main, pas l'arbre neuf de la CI : un paquet en retard que la
-    # borne permet déjà de monter se corrige par la mise à jour du venv, pas de la borne.
-    controle --quotidien --conseil "Mettre à jour le venv de main (contrôle « venv en retard »), \
-puis, si le correctif dépasse la borne, la monter dans backend/pyproject.toml." \
-      backend-audit "backend : pip-audit (job 3)" "pip_audit python" \
-      -- backend/pyproject.toml @venv
+    controle --conseil "uv self update <la version de backend/Dockerfile>" \
+      backend-uv "backend : uv du poste différent de la CI" uv_ecart -- backend/Dockerfile
+    controle --conseil "Dans un worktree : cd backend && uv lock --upgrade-package <paquet> \
+(et la borne de pyproject.toml si le correctif la dépasse)." \
+      backend-audit "backend : pip-audit (job 3)" pip_audit_lock \
+      -- backend/uv.lock backend/pyproject.toml
   fi
   if veut admin || veut contrat; then controle_node admin frontend @node-admin; fi
   if veut admin; then controle_npm_audit admin frontend; fi
@@ -206,6 +251,10 @@ pytest_complet="cd backend && python -m pytest -n $workers --disable-warnings"
 
 etapes_projet() {
   if veut backend; then
+    # Chaque job de la CI installe le backend par `uv sync --locked` : un lock en retard sur
+    # pyproject.toml les fait tous échouer (et le build de l'image). Sans réseau.
+    etape backend-lock "backend : uv.lock à jour" 'Resolved|needs to be updated|error' \
+      'cd backend && uv lock --check --offline' -- backend/pyproject.toml backend/uv.lock
     etape backend-lint "backend : ruff" 'All checks passed|files? (would be|already|left)|error' \
       "ruff check $python_lu && ruff format --check $python_lu" \
       -- backend .github/scripts 'scripts/*.py' scripts/ruff.toml @venv
@@ -251,6 +300,24 @@ etapes_projet() {
       -- backend/alembic backend/alembic.ini backend/app/models backend/app/core backend/seeds \
       backend/pyproject.toml .github/scripts/migrations_postgres.py scripts/tester-migration.sh \
       @venv
+  fi
+
+  if veut images; then
+    # Sans Docker : ce que l'action `installer-backend` lit dans backend/Dockerfile (version de
+    # uv, par le même script) et l'alignement du Python de l'image, que le job 6 exige.
+    etape images-versions "images : versions de uv et Python" 'python [0-9]|error' \
+      'uv=$(bash .github/scripts/version-uv.sh) || exit 1
+       echo "uv $uv"
+       bash .github/scripts/python-image.sh' \
+      -- backend/Dockerfile backend/.python-version .github/scripts/version-uv.sh \
+      .github/scripts/python-image.sh
+    # Ce que lisent les deux contextes Docker (tests exclus par .dockerignore) et le script.
+    etape --lourd --si 'docker info' 'Docker indisponible' \
+      images "images : build et démarrage" '✔|✘' 'scripts/tester-images.sh' \
+      -- backend/Dockerfile backend/.dockerignore backend/pyproject.toml backend/uv.lock \
+      backend/.python-version backend/app backend/alembic backend/alembic.ini backend/seeds \
+      backend/scripts backend/docker-entrypoint.py frontend .github/scripts/migrations_postgres.py \
+      .github/scripts/python-image.sh scripts/tester-images.sh @venv
   fi
 }
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────

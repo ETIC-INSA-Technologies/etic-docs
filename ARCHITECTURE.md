@@ -189,8 +189,9 @@ Séquence obligatoire de toute mutation sensible :
 
 ### 3.1 Stack et versions
 
-Python **3.12+**, FastAPI, Pydantic v2 + `pydantic-settings`, SQLAlchemy 2.x
-(`Mapped`/`mapped_column`), Alembic, `psycopg` v3, `httpx`, `tenacity`, `itsdangerous`,
+Python **3.12** (`backend/.python-version`, l'image `python:3.12-slim`), dépendances figées par
+**uv** dans `backend/uv.lock` — CI, image et venv local installent ce lock.
+FastAPI, Pydantic v2 + `pydantic-settings`, SQLAlchemy 2.x (`Mapped`/`mapped_column`), Alembic, `psycopg` v3, `httpx`, `tenacity`, `itsdangerous`,
 `google-api-python-client` + `google-auth`, `python-multipart`, `anthropic` (SDK officiel du
 fournisseur d'IA, INT-08 — il embarque son propre client HTTP, `httpx2`, distinct du `httpx` des
 autres intégrations).
@@ -1037,15 +1038,16 @@ navigateur —, `oxlint`, `tsc -b`.
 **Carte HubSpot** — `vitest` et l'exécuteur du SDK : `hubspot-card/README.md` § « Tests de la
 carte ».
 
-**CI (GitHub Actions)** — sept jobs qui **bloquent** (DEP-02), à déclarer comme contrôles
-obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) :
+**CI (GitHub Actions)** — sept jobs dont tout échec rend le run rouge (DEP-02 ; liste en tête de
+`.github/workflows/ci.yml`). Le backend s'y installe par l'action composite
+`.github/actions/installer-backend` (`uv sync --locked`, uv à la version de `backend/Dockerfile`) :
 1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
 2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` — la compilation
    contre ce fichier est celle du build du job 4 (`tsc -b`) ;
-3. **vulnérabilités** : `pip-audit` sur l'arbre résolu figé (`pip freeze --exclude-editable` : le
-   paquet local n'est pas sur PyPI et faisait échouer `--strict` à chaque commit) + `npm audit
-   --audit-level=high` sur les deux arbres front — toute exception documentée en commentaire avec
-   sa justification d'atteignabilité ;
+3. **vulnérabilités**, une étape par arbre, chacune jouée même si une autre échoue — `npm audit
+   --audit-level=high` du front et de la carte, `pip-audit --strict` de `backend/uv.lock` exporté
+   sans le paquet local (absent de PyPI) ; job joué aussi chaque matin sur `main` (`schedule`),
+   seul — toute exception documentée en commentaire avec sa justification d'atteignabilité ;
    3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check`, `vitest` ;
 4. **front admin** : `oxlint`, `vitest`, puis `npm run build` (`tsc -b` + `vite build`, la commande
    même du `Dockerfile`) ;
@@ -1059,10 +1061,16 @@ obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) 
    seed deux fois, `alembic downgrade base` (schéma vide exigé), puis `upgrade head` et contrôles
    rejoués (`.github/scripts/migrations_postgres.py`) ;
 6. **images Docker** : `docker build` de `backend/Dockerfile` et de `frontend/Dockerfile`, aux
-   contextes de `docker-compose.yml`, sans cache ni publication, puis démarrage du conteneur
-   frontend et sonde `/healthz` (30 s au plus) — le backend n'est pas démarré, son entrypoint
-   exigeant PostgreSQL. Seul job qui exerce les images : les autres installent Python et Node par
-   `setup-python` / `setup-node`, une montée d'image de base (PR `deps(docker)`) leur échappe.
+   contextes de `docker-compose.yml`, sans cache ni publication, puis démarrage des deux
+   conteneurs : le backend contre un service `postgres:18` provisionné comme au job 5 (son
+   entrypoint migre et seede, puis le lifespan contrôle la configuration) et sonde `/health`
+   (90 s au plus), le frontend et sonde `/healthz` (30 s au plus). Seul job qui exerce les
+   images : une montée d'image de base (PR `deps(docker)`) échappe aux autres.
+
+Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
+l'installation a réussi. Sur `main`, un groupe de concurrence par commit : aucun run n'en annule un
+autre. Les *required status checks* de GitHub sont indisponibles sur ce dépôt (privé, plan Free) :
+le verdict ne conditionne pas encore le déploiement (`EXPLOITATION.md` §4, action 12).
 
 ## 12. Déploiement
 

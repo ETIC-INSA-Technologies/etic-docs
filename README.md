@@ -50,7 +50,8 @@ etic-docs/
 | Outil | Version |
 |---|---|
 | Docker + Compose | Compose ≥ 2.24 |
-| Python | 3.12+ |
+| Python | 3.12 (`backend/.python-version`) |
+| [uv](https://docs.astral.sh/uv/) | celle de `backend/Dockerfile` (`FROM ghcr.io/astral-sh/uv:…`) |
 | Node.js | 24 LTS |
 | Client PostgreSQL (`psql`, `pg_restore`) | 18, pour la restauration |
 
@@ -90,11 +91,15 @@ Backend — une base est nécessaire pour l'exécuter, pas pour les tests :
 ```bash
 docker compose --profile dev up -d postgres
 cd backend
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+uv sync --locked --extra dev && source .venv/bin/activate     # versions de uv.lock
 alembic upgrade head && python -m seeds.seed
 uvicorn app.main:create_app --factory --reload --port 8000    # doc de l'API : /docs
 ```
+
+Dépendances du backend : bornes dans `pyproject.toml`, versions figées dans `uv.lock` (commité),
+que la CI, l'image et le venv installent. Après une modification des dépendances de
+`pyproject.toml` : `uv lock` et commiter les deux ; monter un paquet : `uv lock --upgrade-package
+<paquet>` ; puis `uv sync --locked --extra dev` sur le checkout de main.
 
 Admin — appelle l'API sur `127.0.0.1:8000` :
 
@@ -134,7 +139,7 @@ En déploiement, c'est l'entrypoint de l'image `api` qui migre puis sème, avant
 ## Tests et CI
 
 ```bash
-scripts/verifier.sh                 # rejoue la CI : backend, contrat, admin, carte, migrations
+scripts/verifier.sh                 # rejoue la CI : backend, contrat, admin, carte, migrations, images
 scripts/verifier.sh backend carte   # seulement ces cibles
 (cd backend && pytest -n 4)         # backend seul (SQLite en mémoire, aucun réseau)
 (cd frontend && npm test)           # admin seul
@@ -142,21 +147,24 @@ scripts/verifier.sh backend carte   # seulement ces cibles
 
 `verifier.sh` ne relance pas une étape dont rien n'a changé et lit sa dernière ligne comme un
 bilan : `✔` tout est vert, `⚠` vert avec une chose à faire (Docker absent, `openapi.gen.ts` à
-commiter, dépendances en retard ou vulnérables), `✘` échec avec le chemin du journal. Le détail est
-dans l'en-tête du script.
+commiter, dépendances différentes de leur lockfile ou vulnérables), `✘` échec avec le chemin du
+journal. Chaque étape reprend un job de la CI : **`✔` sur toutes les cibles implique une CI
+verte**, sauf un avis de sécurité publié entre ce passage et le push, et ce qui ne s'exerce que sur
+GitHub (résolution des actions, cache, concurrence). Le détail est dans l'en-tête du script.
 
-La CI (`.github/workflows/ci.yml`) a sept jobs, tous bloquants (DEP-02), à déclarer sous ces noms
-exacts comme contrôles obligatoires de `main` — renommer un job casse la règle :
+La CI (`.github/workflows/ci.yml`) a sept jobs ; tout échec rend le run rouge (DEP-02), mais ne
+bloque pas encore le déploiement (`EXPLOITATION.md` §4, action 12). Le job 3 tourne aussi chaque
+matin sur `main` ; sur `main`, aucun run n'en annule un autre.
 
 | Job | Vérifie |
 |---|---|
 | `1 · Backend (ruff + pytest)` | lint, format, tests |
-| `2 · Contrat d'API (openapi.gen.ts + tsc)` | `openapi.gen.ts` à jour |
-| `3 · Vulnérabilités (pip-audit + npm audit)` | dépendances backend, admin et carte |
-| `3 bis · Carte HubSpot (eslint + tsc)` | lint, types, format et tests de la carte |
+| `2 · Contrat d'API (openapi.gen.ts)` | `openapi.gen.ts` à jour |
+| `3 · Vulnérabilités (pip-audit + npm audit)` | une étape par arbre : `uv.lock` du backend, lockfiles de l'admin et de la carte |
+| `3 bis · Carte HubSpot (eslint + tsc + prettier + vitest)` | lint, types, format et tests de la carte |
 | `4 · Frontend (oxlint + vitest + build)` | lint, tests et build de l'admin |
 | `5 · Migrations PostgreSQL (upgrade + downgrade)` | migrations sur PostgreSQL 18, schéma comparé aux modèles, droits du journal d'audit |
-| `6 · Images Docker (build)` | construction des deux images |
+| `6 · Images Docker (build + démarrage)` | construction des deux images, démarrage du backend contre PostgreSQL (migrations, seed) et du frontend, sondes `/health` et `/healthz` |
 
 ## Exploitation
 

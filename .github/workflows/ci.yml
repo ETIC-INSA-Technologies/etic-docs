@@ -1,68 +1,74 @@
 # =============================================================================
 # ETIC Docs — intégration continue (DEP-02, ARCHITECTURE.md §11)
 # =============================================================================
-# Sept jobs, tous BLOQUANTS. Aucun `continue-on-error`, aucun `|| true` :
-# un contrôle qu'on peut ignorer n'est pas un contrôle.
+# Sept jobs : tout échec rend le run rouge. Aucun `continue-on-error`, aucun `|| true` :
+# un contrôle qu'on peut ignorer n'est pas un contrôle. Le déploiement, lui, ne dépend pas
+# encore de ce verdict (fin de cet en-tête).
 #
-#   1.     backend      — ruff check + ruff format --check + pytest -n auto
-#   2.     api-contract — régénère openapi.gen.ts et exige `git diff --exit-code` ;
-#                         le `tsc -b` du job 4 compile ensuite le front contre ce
-#                         fichier. C'est ce couple qui transforme un champ Pydantic
-#                         renommé en erreur de compilation plutôt qu'en `undefined`
-#                         au runtime.
-#   3.     security     — pip-audit (arbre résolu figé, pas de lockfile côté backend)
-#                         + npm audit --audit-level=high sur les lockfiles (front et carte)
-#   3 bis. carte        — eslint + tsc + prettier + vitest de la carte HubSpot
-#   4.     frontend     — oxlint + vitest + `npm run build` (tsc -b + vite build)
-#   5.     migrations   — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
-#                         contraintes, index et immuabilité de l'audit vérifiés
-#   6.     images       — `docker build` des deux Dockerfile, puis démarrage du
-#                         conteneur frontend et appel de sa sonde /healthz
+#   1.     backend         — ruff check + ruff format --check + pytest -n auto
+#   2.     api-contract    — régénère openapi.gen.ts et exige `git diff --exit-code` ;
+#                            le `tsc -b` du job 4 compile ensuite le front contre ce
+#                            fichier. C'est ce couple qui transforme un champ Pydantic
+#                            renommé en erreur de compilation plutôt qu'en `undefined`
+#                            au runtime.
+#   3.     audits          — pip-audit de `backend/uv.lock` (l'arbre même de l'image),
+#                            npm audit --audit-level=high des lockfiles du front et de la carte
+#   3 bis. carte           — eslint + tsc + prettier + vitest de la carte HubSpot
+#   4.     frontend        — oxlint + vitest + `npm run build` (tsc -b + vite build)
+#   5.     migrations      — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
+#                            contraintes, index et immuabilité de l'audit vérifiés
+#   6.     images          — `docker build` des deux Dockerfile, puis démarrage des deux
+#                            conteneurs (backend contre PostgreSQL) et appel de leur sonde
 #
-# Ces sept jobs sont à déclarer comme « required status checks » sur la branche
-# `main` : sans cela, DEP-02 (« un échec bloque la livraison ») n'est pas
-# réellement satisfait — voir EXPLOITATION.md §4 (action 12). GitHub
-# les connaît par leur `name:` affiché, à reprendre à l'identique :
+# Une étape d'audit par arbre, chacune jouée quoi qu'il arrive aux autres : un avis publié sur
+# l'un rougit sa seule étape, qui dit d'emblée quel lockfile corriger — dans un seul job, qui
+# coûte une minute facturée au lieu de trois. Les audits tournent aussi chaque matin sur `main`
+# (`schedule`, les audits seuls) : un avis publié entre deux commits se voit le jour même,
+# pas au prochain push.
 #
-#   1 · Backend (ruff + pytest)
-#   2 · Contrat d'API (openapi.gen.ts + tsc)
-#   3 · Vulnérabilités (pip-audit + npm audit)
-#   3 bis · Carte HubSpot (eslint + tsc)
-#   4 · Frontend (oxlint + vitest + build)
-#   5 · Migrations PostgreSQL (upgrade + downgrade)
-#   6 · Images Docker (build)
-#
-# Renommer un job change le nom du contrôle : le contrôle obligatoire déclaré
-# sous l'ancien nom attendrait alors indéfiniment. Tout renommage se reporte le
-# même jour dans les réglages de la branche.
+# Contrôles obligatoires de GitHub : indisponibles sur ce dépôt (privé, organisation en
+# plan Free — l'API des protections de branche et des rulesets répond 403, constaté le
+# 2026-10-27). Rien ne lie donc encore le déploiement au verdict de la CI : EXPLOITATION.md
+# §4, action 12.
 # =============================================================================
 
 name: CI
 
-# `push` seul, sur toutes les branches : toute PR du dépôt a sa branche poussée,
-# donc déjà un run sur son commit de tête — c'est ce run que GitHub rattache aux
-# contrôles obligatoires de `main`. Ajouter `pull_request` relancerait les sept
-# jobs une seconde fois sur le même commit.
+# `push` sur toutes les branches : toute PR du dépôt a sa branche poussée, donc déjà un run
+# sur son commit de tête. Ajouter `pull_request` relancerait les jobs une seconde fois sur le
+# même commit. `workflow_dispatch` : relancer à la main, par exemple juste avant un
+# déploiement.
 on:
   push:
     branches: ["**"]
+  schedule:
+    - cron: "23 4 * * *"   # 06:23 à Paris l'été, 05:23 l'hiver
+  workflow_dispatch:
 
-# Un seul run par branche : un push qui en remplace un autre annule le précédent
-# plutôt que de saturer les runners.
+# Hors `main`, un push qui en remplace un autre annule le run précédent. Sur `main`, un groupe
+# par commit : chaque commit, qui part en production, garde son verdict — y compris quand deux
+# pushes se suivent (un groupe commun annulerait aussi le run en attente).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+    github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  # Plancher déclaré par ARCHITECTURE.md §3.1 : la CI valide sur la version la
-  # plus basse supportée, pas sur la plus récente installée en local.
-  PYTHON_VERSION: "3.12"
   # Node 24 « Krypton » : ligne LTS active (Node 22 est en maintenance depuis
   # octobre 2025). Vérifié le 2026-08-15 sur nodejs.org/dist/index.json.
+  # Python : `backend/.python-version`, lu par uv (action `installer-backend`).
   NODE_VERSION: "24"
+
+# `timeout-minutes` sur chaque job : tous finissent en moins de deux minutes ; sans plafond, un
+# job bloqué consommerait 360 minutes du quota mensuel de l'organisation.
+#
+# Dans les jobs à plusieurs contrôles indépendants, chaque contrôle tourne dès que
+# l'installation a réussi (`!cancelled() && steps.install.outcome == 'success'`), même si le
+# précédent a échoué : un seul run rouge liste tous les échecs (même règle qu'ETIC Members).
 
 jobs:
 
@@ -74,58 +80,53 @@ jobs:
   # aucun test ne sort sur le réseau (appels externes mockés avec respx).
   backend:
     name: 1 · Backend (ruff + pytest)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-
       - name: Installer le backend et ses dépendances de développement
-        # Contrat attendu de `backend/pyproject.toml` : un extra `dev` portant
-        # ruff, pytest, pytest-xdist, respx et pip-audit (ARCHITECTURE.md §3.1).
-        run: python -m pip install -e "./backend[dev]"
+        id: install
+        uses: ./.github/actions/installer-backend
+        with:
+          dev: "true"
 
       - name: ruff check
         # `.github/scripts` (outillage de la CI, job 5) et `scripts` (démo locale) : mêmes règles.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff check backend .github/scripts scripts
 
       - name: ruff format --check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff format --check backend .github/scripts scripts
 
       - name: pytest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: backend
         run: pytest -n auto
 
   # ---------------------------------------------------------------------------
   # 2. Contrat d'API — types front dérivés de l'OpenAPI
   # ---------------------------------------------------------------------------
-  # Pas de `tsc -b` ici : le build du job 4 compile déjà le front contre ce même
-  # fichier. Le nom garde « + tsc » : c'est celui du contrôle obligatoire.
+  # Pas de `tsc -b` ici : le build du job 4 compile déjà le front contre ce même fichier.
   api-contract:
-    name: 2 · Contrat d'API (openapi.gen.ts + tsc)
+    name: 2 · Contrat d'API (openapi.gen.ts)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
+      - name: Installer le backend
+        # Sans l'extra `dev` : l'export n'importe que `app.main`.
+        uses: ./.github/actions/installer-backend
 
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Installer le backend
-        # Sans l'extra `dev` : l'export n'importe que `app.main`.
-        run: python -m pip install -e ./backend
 
       - name: Installer le frontend
         working-directory: frontend
@@ -151,73 +152,70 @@ jobs:
           git diff --exit-code
 
   # ---------------------------------------------------------------------------
-  # 3. Vulnérabilités
+  # 3. Vulnérabilités — une étape d'audit par arbre de dépendances
   # ---------------------------------------------------------------------------
   # Aucune exception n'est configurée à ce jour. Toute exception future
   # (`pip-audit --ignore-vuln GHSA-…`, `npm audit` contourné) DOIT être ajoutée
   # ici avec, en commentaire, sa justification d'ATTEIGNABILITÉ : pourquoi le
   # code vulnérable n'est pas atteint par ETIC Docs, et à quelle échéance
   # l'exception est levée. Un scan qu'on peut ignorer n'est pas un scan.
+  #
+  # Les trois audits sont joués même si l'un échoue (`!cancelled()`) : le run liste chaque
+  # arbre à corriger. `--package-lock-only` : `npm audit` lit le lockfile versionné, sans
+  # `node_modules` ni cache npm.
   security:
     name: 3 · Vulnérabilités (pip-audit + npm audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-
-      # Pas de cache npm : ce job n'installe rien, `npm audit` ne lit que les lockfiles.
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Installer le backend
-        # Avec l'extra `dev` : il porte `pip-audit`, et ses dépendances sont auditées aussi.
-        run: python -m pip install -e "./backend[dev]"
-
-      - name: Figer l'arbre résolu, sans le paquet local
-        # `pip-audit --strict` sur l'environnement échoue en permanence : le
-        # paquet local `etic-docs-backend`, installé en éditable, n'existe pas sur
-        # PyPI (« Dependency not found and could not be audited »), et `--strict`
-        # refuse aussi toute dépendance ignorée — `--skip-editable` ne suffit donc
-        # pas. Le job était rouge à chaque commit, ce qui, sous DEP-02, bloque
-        # toute livraison : un scan permanent au rouge n'est plus un scan.
-        #
-        # On audite donc l'arbre RÉSOLU des dépendances tierces, dépendances
-        # transitives comprises, sans le paquet du dépôt lui-même — qui n'a aucun
-        # avis de sécurité à recevoir. Rien n'est masqué : `--strict` reste posé.
-        run: python -m pip freeze --exclude-editable > requirements-resolues.txt
-
-      - name: pip-audit
-        run: pip-audit --strict --progress-spinner off --requirement requirements-resolues.txt
-
-      # `--package-lock-only` : l'arbre audité est celui du lockfile versionné, sans
-      # `npm ci` préalable — `npm audit` n'a pas besoin de `node_modules`.
-      - name: npm audit (frontend)
+      - name: npm audit (admin)
+        if: ${{ !cancelled() }}
         working-directory: frontend
         run: npm audit --audit-level=high --package-lock-only
 
       - name: npm audit (carte HubSpot)
+        if: ${{ !cancelled() }}
         # La carte a son propre arbre de dépendances (`@hubspot/ui-extensions`),
         # dans le projet développeur HubSpot : le lockfile versionné est celui de
         # `src/app/cards`, et non celui de `hubspot-card/`, qui n'existe pas.
         working-directory: hubspot-card/src/app/cards
         run: npm audit --audit-level=high --package-lock-only
 
+      - name: Installer le backend et ses dépendances de développement
+        # L'extra `dev` porte `pip-audit`, à la version du lock.
+        id: install
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/installer-backend
+        with:
+          dev: "true"
+
+      - name: pip-audit (backend)
+        # Toutes les dépendances du lock, extra `dev` compris, avec leurs hashes ; sans
+        # `etic-docs-backend`, qui n'est pas sur PyPI et ferait échouer `--strict`. L'image
+        # installe ce même lock (`backend/Dockerfile`) : l'arbre audité est l'arbre livré.
+        # `--disable-pip` : un fichier haché et complet s'audite tel quel, sans résolution.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          uv export --locked --extra dev --no-emit-project --format requirements-txt \
+            --quiet --output-file ../requirements-audit.txt
+          pip-audit --strict --progress-spinner off --disable-pip \
+            --requirement ../requirements-audit.txt
+
   # ---------------------------------------------------------------------------
   # 3 bis. Carte HubSpot — lint, format, types et tests (DEP-02)
   # ---------------------------------------------------------------------------
-  # Troisième composant du dépôt, longtemps absent de la CI : la condition qui
-  # gardait l'étape d'audit visait un lockfile inexistant, donc rien ne tournait.
-  # Le nom du job garde « (eslint + tsc) » malgré prettier et vitest : c'est celui
-  # du contrôle obligatoire déclaré sur `main` (voir l'en-tête).
   carte:
-    name: 3 bis · Carte HubSpot (eslint + tsc)
+    name: 3 bis · Carte HubSpot (eslint + tsc + prettier + vitest)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: hubspot-card/src/app/cards
@@ -231,18 +229,23 @@ jobs:
           cache-dependency-path: hubspot-card/src/app/cards/package-lock.json
 
       - name: Installer la carte
+        id: install
         run: npm ci
 
       - name: eslint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
 
       - name: tsc --noEmit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck
 
       - name: prettier --check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run format:check
 
       - name: vitest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
   # ---------------------------------------------------------------------------
@@ -253,7 +256,9 @@ jobs:
   # erreur de types, casse la CI plutôt que le build de l'image au déploiement.
   frontend:
     name: 4 · Frontend (oxlint + vitest + build)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -267,15 +272,19 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Installer le frontend
+        id: install
         run: npm ci
 
       - name: oxlint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx --no-install oxlint
 
       - name: vitest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
       - name: build (tsc -b + vite build)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
 
   # ---------------------------------------------------------------------------
@@ -294,7 +303,9 @@ jobs:
   # cassé se découvre ici, pas le jour où on en a besoin.
   migrations:
     name: 5 · Migrations PostgreSQL (upgrade + downgrade)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:18-alpine
@@ -325,16 +336,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-
       - name: Installer le backend
         # Sans l'extra `dev` : alembic, le seed et `migrations_postgres.py` (psycopg) ne
         # demandent que les dépendances d'exécution.
-        run: python -m pip install -e .
+        uses: ./.github/actions/installer-backend
 
       - name: Provisionner la base et les rôles (comme ETIC Data)
         run: python ../.github/scripts/migrations_postgres.py provisionner
@@ -365,15 +370,13 @@ jobs:
         run: python ../.github/scripts/migrations_postgres.py verifier-tete
 
   # ---------------------------------------------------------------------------
-  # 6. Images Docker — les Dockerfile sont construits, pas seulement relus
+  # 6. Images Docker — construites ET démarrées, pas seulement relues
   # ---------------------------------------------------------------------------
-  # Les six jobs ci-dessus valident le CODE, jamais les IMAGES : ils installent
-  # Python et Node via `setup-python` / `setup-node`, aux versions figées par
-  # PYTHON_VERSION et NODE_VERSION, et ne lancent aucun `docker build`. Un
-  # `FROM` cassé, une dépendance système absente de la nouvelle image de base,
-  # une étape `RUN` qui ne passe plus : rien de tout cela ne se voyait avant le
-  # déploiement. C'est précisément l'angle mort des PR Dependabot `deps(docker)`,
-  # qui ne touchent QUE ces lignes `FROM` et obtenaient pourtant une CI verte.
+  # Les autres jobs valident le CODE, jamais les IMAGES : ils installent Python et Node
+  # hors de toute image et ne lancent aucun `docker build`. Un `FROM` cassé, une dépendance
+  # système absente de la nouvelle image de base, une étape `RUN` qui ne passe plus : rien de
+  # tout cela ne se voyait avant le déploiement. C'est précisément l'angle mort des PR
+  # Dependabot `deps(docker)`, qui ne touchent QUE ces lignes `FROM`.
   #
   # Mêmes contextes et mêmes Dockerfile que `docker-compose.yml` (`./backend` et
   # `./frontend`) : ce job construit ce qui part en production, pas une variante.
@@ -381,18 +384,51 @@ jobs:
   # (ARCHITECTURE.md §12). Ce job répond à une question que personne d'autre ne
   # pose : « est-ce que ça construit, et est-ce que ça démarre ? ».
   images:
-    name: 6 · Images Docker (build)
+    name: 6 · Images Docker (build + démarrage)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-ci
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres -q"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres-ci@localhost:5432/postgres
+      DATABASE_URL_OWNER: postgresql+psycopg://eticdocs_owner:owner-ci@localhost:5432/eticdocs
+      DATABASE_URL: postgresql+psycopg://eticdocs_app:app-ci@localhost:5432/eticdocs
     steps:
       - uses: actions/checkout@v7
 
+      - name: L'image backend tourne sur le Python de la CI
+        # Les jobs 1, 2, 3 et 5 testent sur `backend/.python-version` ; une PR Dependabot qui
+        # monte `python:3.x-slim` seule ferait partir en production un Python jamais testé.
+        run: bash .github/scripts/python-image.sh
+
+      # Backend et frontend se contrôlent indépendamment (`!cancelled()` et l'issue de l'étape
+      # dont chacun dépend) : un Dockerfile cassé n'empêche pas d'éprouver l'autre image, ni un
+      # Python désaligné de savoir si l'image se construit et démarre.
       - name: docker build — backend
+        id: build-backend
+        if: ${{ !cancelled() }}
         # Pas de cache de registre : rien n'est poussé, et le cache `gha` de
         # buildx dépend de permissions que ce workflow ne demande pas. Les deux
         # constructions tiennent en quelques minutes à froid.
         run: docker build --file backend/Dockerfile --tag eticdocs-api:ci backend
 
       - name: docker build — frontend
+        id: build-frontend
+        if: ${{ !cancelled() }}
         # Construit le front avec `npm ci` + `npm run build` DANS l'image, donc
         # sur la version de Node que déclare `frontend/Dockerfile` — et non sur
         # NODE_VERSION, que le job 4 couvre déjà. Les deux se complètent : le
@@ -400,22 +436,51 @@ jobs:
         # dit « l'image se construit sur la version qu'elle déclare ».
         run: docker build --file frontend/Dockerfile --tag eticdocs-frontend:ci frontend
 
+      - name: Installer le backend
+        # Pour le seul provisionnement de la base (psycopg), hors de l'image.
+        id: install
+        if: ${{ !cancelled() && steps.build-backend.outcome == 'success' }}
+        uses: ./.github/actions/installer-backend
+
+      - name: Provisionner la base et les rôles (comme ETIC Data)
+        id: provision
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: backend
+        run: python ../.github/scripts/migrations_postgres.py provisionner
+
+      - name: Le conteneur backend migre, seede et répond sur /health
+        # Le chemin d'un déploiement : `docker-entrypoint.py` attend la base, joue
+        # `alembic upgrade head` et le seed avec les rôles d'ETIC Data, puis passe la main à
+        # uvicorn, dont le lifespan vérifie la configuration (`check_startup_configuration`) —
+        # ici celle de `APP_ENV=dev` : les exigences propres à la production (secrets réels,
+        # HTTPS, origines CORS) n'y sont pas éprouvées. `--network host` : la base du service
+        # est sur localhost.
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        run: |
+          docker run --detach --name eticdocs-api-ci --network host \
+            --env APP_ENV=dev \
+            --env SESSION_SECRET="$(openssl rand -hex 32)" \
+            --env ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            --env DATABASE_URL_OWNER --env DATABASE_URL \
+            eticdocs-api:ci
+          trap 'docker rm --force eticdocs-api-ci > /dev/null' EXIT
+          curl --fail --silent --show-error --output /dev/null --retry 90 --retry-delay 1 \
+            --retry-max-time 90 --retry-all-errors http://127.0.0.1:8000/health || {
+            echo "::error::le conteneur backend n'a pas répondu sur /health en 90 s"
+            docker logs eticdocs-api-ci
+            exit 1
+          }
+
       - name: Le conteneur frontend démarre et répond sur /healthz
-        # Le seul des deux qui démarre sans dépendance : l'entrypoint du backend
-        # migre la base au lancement et exige PostgreSQL. Cette sonde vérifie ce
-        # qu'un build seul ne dit pas — que `docker-entrypoint.sh` écrit bien
-        # env.js et passe la main à nginx (DEP-01).
+        # Vérifie ce qu'un build seul ne dit pas — que `docker-entrypoint.sh` écrit bien
+        # env.js et passe la main à nginx (DEP-01). Jouée même si le backend a échoué.
+        if: ${{ !cancelled() && steps.build-frontend.outcome == 'success' }}
         run: |
           docker run --detach --name eticdocs-frontend-ci --publish 8080:8080 eticdocs-frontend:ci
-          for seconde in $(seq 1 30); do
-            if curl --fail --silent --show-error http://127.0.0.1:8080/healthz > /dev/null; then
-              echo "frontend : /healthz répond après ${seconde} s"
-              docker rm --force eticdocs-frontend-ci > /dev/null
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::le conteneur frontend n'a pas répondu sur /healthz en 30 s"
-          docker logs eticdocs-frontend-ci
-          docker rm --force eticdocs-frontend-ci > /dev/null
-          exit 1
+          trap 'docker rm --force eticdocs-frontend-ci > /dev/null' EXIT
+          curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 1 \
+            --retry-max-time 30 --retry-all-errors http://127.0.0.1:8080/healthz || {
+            echo "::error::le conteneur frontend n'a pas répondu sur /healthz en 30 s"
+            docker logs eticdocs-frontend-ci
+            exit 1
+          }

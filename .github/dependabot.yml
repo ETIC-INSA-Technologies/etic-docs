@@ -15,7 +15,9 @@ version: 2
 updates:
 
   # --- Backend Python --------------------------------------------------------
-  - package-ecosystem: pip
+  # Écosystème `uv` : la PR met à jour `backend/uv.lock`, que la CI et l'image installent
+  # tel quel ; `pyproject.toml` n'est touché que pour franchir une borne.
+  - package-ecosystem: uv
     directory: /backend
     schedule:
       interval: weekly
@@ -62,8 +64,11 @@ updates:
         update-types: ["minor", "patch"]
 
   # --- Actions GitHub --------------------------------------------------------
+  # Les workflows, et l'action composite `installer-backend` (setup-uv).
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/installer-backend
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
@@ -75,7 +80,8 @@ updates:
         patterns: ["*"]
 
   # --- Images Docker ---------------------------------------------------------
-  # Images de base de `backend/Dockerfile` et `frontend/Dockerfile`.
+  # Images de base de `backend/Dockerfile` et `frontend/Dockerfile` — dont l'image de uv, dont
+  # la CI lit la version (action `installer-backend`).
   - package-ecosystem: docker
     directories:
       - /backend

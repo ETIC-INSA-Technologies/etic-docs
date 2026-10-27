@@ -60,7 +60,7 @@ rien, elle renomme (`S["EtudeJsonV1"]` → `EtudeJsonPayload`…). Tout le reste
 façade et jamais le fichier généré.
 
 ```bash
-pip install -e ../backend[dev]   # ou un venv actif : le script suit VIRTUAL_ENV
+(cd ../backend && uv sync --locked --extra dev)   # ou un venv actif : le script suit VIRTUAL_ENV
 npm run gen:api                  # régénère src/types/openapi.gen.ts
 git diff -- src/types/openapi.gen.ts   # doit être VIDE si le contrat n'a pas bougé
 npx tsc -b                       # tout écart de contrat remonte à la compilation (build, job CI n°4)

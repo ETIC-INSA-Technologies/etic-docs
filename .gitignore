@@ -55,6 +55,8 @@ venv/
 env/
 ENV/
 .python-version
+# Version de Python du backend, lue par uv (CI, venv local) : versionnée.
+!backend/.python-version
 eggs/
 .eggs/
 wheels/

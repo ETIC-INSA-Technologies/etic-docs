@@ -51,8 +51,7 @@ preparer() {
     return 0
   fi
   echo "Dépendances absentes dans $RACINE :" >&2
-  [[ -x "$PYTHON" ]] || echo "  - backend/.venv : cd backend && python3 -m venv .venv" \
-    "&& .venv/bin/pip install -e '.[dev]'" >&2
+  [[ -x "$PYTHON" ]] || echo "  - backend/.venv : cd backend && uv sync --locked --extra dev" >&2
   [[ -d "$RACINE/frontend/node_modules" ]] || echo "  - frontend/node_modules :" \
     "cd frontend && npm ci" >&2
   exit 1

@@ -11,6 +11,26 @@
 # PostgreSQL pris par l'entrypoint ; un shell de maintenance se lance sans migrer en
 # court-circuitant l'entrypoint : `docker compose run --rm --entrypoint sh api`.
 
+# uv ne sert qu'a lire `uv.lock` au build, dans l'etage `export` : ni uv ni son cache n'entrent
+# dans l'image finale, qui n'en recoit que la liste des dependances. Pas de `RUN --mount` : le
+# build ne depend pas de BuildKit. Versions suivies par Dependabot (ecosysteme docker) ; la CI
+# lit le lock avec ce meme uv (`.github/scripts/version-uv.sh`).
+FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+
+# Majeure.mineure de Python alignee sur `backend/.python-version`, celle de la CI, dans les deux
+# etages (exige par le job 6 : `.github/scripts/python-image.sh`).
+FROM python:3.12-slim AS export
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /src
+# Versions et hashes de `uv.lock`, sans l'extra `dev`. `--locked` : un lock en retard sur
+# `pyproject.toml` fait echouer le build, comme la CI — le deploiement ne depend pas encore du
+# verdict de celle-ci, et l'ancien conteneur reste alors en service. Le paquet lui-meme n'est PAS
+# exporte (`--no-emit-project`) : il serait copie une seconde fois dans site-packages, et c'est la
+# copie de /srv qui doit servir.
+COPY pyproject.toml uv.lock ./
+RUN uv export --locked --no-emit-project --format requirements-txt --quiet --no-cache \
+        --output-file /requirements.txt
+
 FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -28,14 +48,11 @@ WORKDIR /srv/eticdocs
 # Aucun compilateur, aucun `libpq-dev` : `psycopg[binary]` embarque ses propres wheels. Moins de
 # paquets systeme, c'est moins de CVE a suivre (job `pip-audit` de la CI, ARCHITECTURE.md §11).
 
-# Etape 1 — dependances seules, lues dans `[project.dependencies]` : cette couche ne voit que
-# `pyproject.toml`, donc le cache Docker survit a toute modification du code. Le paquet lui-meme
-# n'est PAS installe : il serait copie une seconde fois dans site-packages, et c'est la copie de
-# /srv qui doit servir.
-COPY --chown=eticdocs:eticdocs pyproject.toml ./
-RUN python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'], sep='\n')" \
-        > /tmp/requirements.txt \
-    && pip install --no-cache-dir -r /tmp/requirements.txt \
+# Etape 1 — dependances seules, exportees de `uv.lock` par l'etage `export` : l'arbre installe
+# est, octet pour octet, celui que la CI a teste et audite, hashes verifies. Cette couche ne
+# depend que du lock, donc le cache Docker survit a toute modification du code.
+COPY --from=export /requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes --no-deps -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
 # Etape 2 — le code (app/, alembic/, seeds/, scripts/ ; tests exclus par .dockerignore).

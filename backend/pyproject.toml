@@ -10,10 +10,10 @@ description = "ETIC Docs — backend FastAPI (gestion des documents d'etudes)"
 # hatchling (backend/), et une valeur SPDX arbitraire ferait echouer les builds recents.
 requires-python = ">=3.12"
 
-# Bornes hautes majeures volontaires : le backend n'a pas de lockfile (pip-audit tourne sur
-# l'arbre resolu, cf. ARCHITECTURE.md §11), donc c'est ici que se joue la reproductibilite.
+# Versions installees : celles de `uv.lock` (CI, image, venv local), a regenerer par `uv lock`
+# apres toute modification de ces listes — la CI refuse un lock en retard (`uv sync --locked`).
 # Borne basse = version reellement publiee au moment de la redaction ; borne haute = prochaine
-# majeure, qui exige une relecture manuelle plutot qu'une mise a jour silencieuse en CI.
+# majeure, qui exige une relecture manuelle plutot qu'une PR Dependabot fusionnee sans y penser.
 dependencies = [
   "fastapi>=0.141,<1.0",
   "uvicorn[standard]>=0.38,<1.0",

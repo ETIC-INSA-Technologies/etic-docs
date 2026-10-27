@@ -48,14 +48,14 @@ la connexion à la base ETIC Data (rôles, sécurité), lancer `scripts/synchro-
 
 ## Tests et vérifications
 
-**Fin de tâche : `scripts/verifier.sh [backend|contrat|admin|carte|migrations]`** (sans cible : tout).
+**Fin de tâche : `scripts/verifier.sh [backend|contrat|admin|carte|migrations|images]`** (sans cible : tout).
 Il rejoue les jobs de la CI (ruff, pytest, `gen:api`, oxlint, vitest, build, carte, cycle PostgreSQL
 des migrations), une ligne par étape, et **ne relance pas une étape dont les fichiers n'ont pas changé**
 depuis son dernier succès. `--corriger` applique d'abord ruff et prettier (en worktree seulement) ;
 `--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque
 chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv ou
-`node_modules` en retard — la commande de mise à niveau est donnée —, vulnérabilité trouvée par
-`npm audit`, que la CI refusera, ou par `pip-audit` sur le venv).
+`node_modules` différents de leur lockfile — la commande de mise à niveau est donnée —,
+vulnérabilité trouvée par `npm audit`, que la CI refusera, ou par `pip-audit` sur `uv.lock`).
 Un échec affiche la fin de son journal et le chemin du journal complet : le lire, ne pas relancer
 pour voir la sortie. Ne pas lancer de suite complète à la main.
 
@@ -69,7 +69,9 @@ En itération, seulement le(s) fichier(s) concerné(s) :
 
 Pièges fréquents : 100 colonnes, docstrings et commentaires compris (E501, que `ruff format` ne
 corrige pas) ; Prettier ne concerne que la carte ; `openapi.gen.ts` se régénère après tout changement
-de schéma exposé (`verifier.sh contrat` le fait).
+de schéma exposé (`verifier.sh contrat` le fait) ; une dépendance du backend ajoutée ou bornée dans
+`pyproject.toml` impose `uv lock` (depuis `backend/`) et le commit de `uv.lock` — la CI refuse un
+lock en retard.
 
 ## Travail en parallèle
 
