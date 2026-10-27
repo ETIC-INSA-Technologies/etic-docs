@@ -1,6 +1,6 @@
-cur# Bienvenue sur ETIC Docs 👋
+# Bienvenue sur ETIC Docs 👋
 
-Tu viens de cloner le dépôt ? Ce guide est là pour t'aider à installer toutes les dépendances et te rendre opérationnel.
+Tu viens de cloner le dépôt ? Ce guide est là pour t'aider à installer toutes les dépendances et te permettre de commcencer à travailler sur le repo serainement. Je te conseille de le lire en entier, mais tu peux aussi le donner à Claude pour qu'il réalise l'onboarding pour toi!
 
 On ne recopie pas ici tout le détail : quand une commande est expliquée plus en profondeur
 ailleurs (`README.md`, `hubspot-card/README.md`), on t'y renvoie.
