@@ -7,7 +7,7 @@
  * - `intervenant` (MET-16) : rien à rendre quand la ligne d'où part la fenêtre l'a déjà désigné
  *   (HUB-09) ou quand le document d'origine le fixe (un RMAV reprend celui de son RM) ; sinon une
  *   liste des intervenants de l'étude ;
- * - `livrable` (MET-20, le PVFR) : rien à rendre quand la ligne de la section « Livrables » d'où
+ * - `livrable` (MET-20, le PVFR) : rien à rendre quand la ligne de livrable d'où
  *   part la fenêtre l'a déjà désigné ; sinon la liste des livrables de l'étude ;
  * - `type_client` (GEN-14) : particulier ou entreprise, enregistré dès qu'il change, avant la
  *   génération — l'aperçu recalculé remplace le précédent ;
@@ -27,7 +27,6 @@ import {
   Button,
   Checkbox,
   Flex,
-  Link,
   LoadingButton,
   Select,
   StatusTag,
@@ -56,11 +55,8 @@ import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import { useSaisieSignalee } from '../../hooks/useSaisies.ts';
 import { libelleOptionDemande } from '../../livrables.ts';
 import { Correction } from './Correction.tsx';
-import {
-  formaterMontant,
-  nomIntervenant,
-  varianteStatut,
-} from '../../format.ts';
+import { formaterMontant, nomIntervenant } from '../../format.ts';
+import { LienDocument, StatutDocument } from '../CellulesDocument.tsx';
 
 interface ProprietesDemandes {
   generation: EtatGeneration;
@@ -475,12 +471,8 @@ export function DocumentExistant({
   const existant = regeneration.document;
   return (
     <Flex direction="row" gap="small" align="center" wrap="wrap">
-      <Link href={{ url: existant.lien_drive, external: true }}>
-        {existant.nom_fichier}
-      </Link>
-      <StatusTag variant={varianteStatut(existant.statut)} hollow>
-        {existant.statut_libelle}
-      </StatusTag>
+      <LienDocument document={existant} />
+      <StatutDocument document={existant} />
     </Flex>
   );
 }

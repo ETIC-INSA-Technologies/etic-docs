@@ -43,6 +43,7 @@ import {
   type FraisEtude,
   type JehIntervenant,
   type LienDepot,
+  type ResumeCarte,
   type TypeClient,
 } from './types.ts';
 
@@ -353,6 +354,17 @@ async function appeler<T>(
  */
 export function chargerContexte(hubspotDealId: string): Promise<ContexteCarte> {
   return appeler<ContexteCarte>('/contexte', {
+    parametres: { hubspot_deal_id: hubspotDealId },
+  });
+}
+
+/**
+ * Apercu des documents de l'etude, seul appel de la carte de la barre laterale. Le serveur le lit
+ * en base seule : il ne reinterroge pas HubSpot, que la carte d'etude interroge deja a la meme
+ * ouverture de fiche. Sans etude : `200 { etude: null, documents: [] }`.
+ */
+export function chargerResume(hubspotDealId: string): Promise<ResumeCarte> {
+  return appeler<ResumeCarte>('/resume', {
     parametres: { hubspot_deal_id: hubspotDealId },
   });
 }

@@ -272,6 +272,55 @@ class CarteContexteOut(BaseModel):
     avertissements: list[AvertissementGenerationOut] = []
 
 
+class DocumentResumeOut(BaseModel):
+    """Document tel que l'aperçu le liste (§7.1) : ce que `DocumentCarteOut` sert, moins ce qui
+    ne sert qu'aux actions de la carte d'étude — origine (export), types d'avenant."""
+
+    model_config = SORTIE_COMPLETE
+
+    id: int
+    nom_fichier: str
+    #: Le code du type tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
+    type_code_affiche: str
+    #: Code du statut, lu par la carte pour choisir la couleur de l'étiquette.
+    statut: StatutDocument
+    #: Lien d'ouverture Drive, déduit de l'identifiant de fichier (`services/documents.py`).
+    lien_drive: str
+    #: Lien d'ouverture du PDF exporté (GEN-05) ; `null` tant qu'aucun export n'a été demandé.
+    lien_pdf: str | None = None
+    #: Document d'origine d'un avenant, pour le ranger dessous (§15.14) ; `null` sinon.
+    document_parent_id: int | None = None
+    #: Rang de l'avenant parmi ceux de son type au même document d'origine (§15.27) ; `null`
+    #: hors avenant, pour une rupture, ou sans parent.
+    rang_avenant: int | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def statut_libelle(self) -> str:
+        """Statut tel qu'il s'affiche (`core/libelles.py`)."""
+        return libelle(libelles.STATUTS_DOCUMENT, self.statut)
+
+
+class ResumeCarteOut(BaseModel):
+    """Aperçu des documents de l'étude, carte de la barre latérale (§7.1, §15.31).
+
+    **Lu en base seule** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
+    carte ne montre ni incohérence ni intervenant, et ne double pas les appels HubSpot de la carte
+    d'étude ouverte au même instant.
+    """
+
+    model_config = SORTIE_COMPLETE
+
+    #: `null` si la transaction n'est associée à aucune étude ETIC Docs (HUB-06).
+    etude: EtudeCarteOut | None
+
+    #: Documents de l'étude, **à plat et plus récents d'abord** : documents d'étude, de chaque
+    #: intervenant et de chaque livrable. Ceux de trésorerie (FA, FI, FS), importés de la
+    #: comptabilité, n'y sont pas — la borne ne compte qu'eux. Au plus `LIMITE_DOCUMENTS_CARTE`
+    #: (`api/v1/carte.py`). Vide sans étude.
+    documents: list[DocumentResumeOut]
+
+
 class ContexteCarteIn(TransactionHubSpotIn):
     """Corps de « compléter » depuis la carte (PHA-05, HUB-07).
 

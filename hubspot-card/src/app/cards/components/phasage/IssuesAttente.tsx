@@ -16,7 +16,7 @@
  * refuse ce qui n'a pas lieu d'être. Mais le serveur désigne celles qui lèvent l'attente
  * (`issues`, la principale d'abord) : la principale porte le seul bouton mis en avant, et le
  * champ de contexte, quand rien ne l'appelle (un intervenant à associer dans HubSpot, par
- * exemple), se replie derrière un bouton secondaire plutôt que d'occuper le panneau. Toutes
+ * exemple), se replie derrière un bouton secondaire plutôt que d'occuper l'onglet. Toutes
  * sont des écritures (AUTH-06) : un `eticdocs.read` ne voit pas ce bloc, et une incohérence
  * ouverte le désactive (§5.1.1).
  *

@@ -31,7 +31,7 @@ export function BoutonReprise({
 
   if (!confirmation) {
     return (
-      <Flex direction="column" gap="flush">
+      <Flex direction="row">
         <LoadingButton
           variant="secondary"
           size="sm"
@@ -42,9 +42,6 @@ export function BoutonReprise({
         >
           Reprendre de zéro avec un nouveau PDF
         </LoadingButton>
-        <Text variant="microcopy">
-          Abandonne cette analyse et ouvre un nouveau dépôt.
-        </Text>
       </Flex>
     );
   }
@@ -52,9 +49,8 @@ export function BoutonReprise({
   return (
     <Flex direction="column" gap="extra-small">
       <Text variant="microcopy">
-        Cette analyse sera abandonnée et un lien de dépôt sera préparé pour un
-        nouveau PDF. Son résultat ne sera plus applicable ; il reste consultable
-        dans ETIC Docs.
+        Cette analyse sera abandonnée : son résultat ne pourra plus être
+        appliqué.
       </Text>
       <Flex direction="row" gap="extra-small" wrap="wrap">
         <LoadingButton

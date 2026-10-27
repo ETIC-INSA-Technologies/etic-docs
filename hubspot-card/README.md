@@ -129,17 +129,37 @@ accepte des propriétés que HubSpot ignore à l'affichage — vérifier sur une
 
 ### 7. Poser la carte sur la fiche Transaction
 
-Un upload **ne fait pas apparaître la carte** : elle doit être ajoutée à la vue.
+Un upload **ne fait pas apparaître une carte** : chacune doit être ajoutée à la vue. L'app en a
+deux, que la bibliothèque nomme **Étude ETIC Docs** (la **carte d'étude**,
+`etic-docs-etude-hsmeta.json`, colonne du milieu) et **Documents ETIC Docs** (l'**aperçu des
+documents**, `etic-docs-card-hsmeta.json`, barre latérale droite). HubSpot veut un titre unique
+par carte de l'app, comparé aussi au build déjà déployé : l'ancienne carte unique, qui s'appelait
+« ETIC Docs », interdit ce titre à une nouvelle carte.
 
-1. Ouvrir une fiche Transaction → **Personnaliser**.
-2. Choisir la vue/onglet visé, puis **+**.
-3. Dans la bibliothèque de cartes, filtrer par **App** et sélectionner **ETIC Docs**.
-4. La placer dans la **colonne de droite**.
-5. Enregistrer. La carte apparaît alors sur **toutes** les transactions de cette vue.
+Les uploads se font depuis un worktree aussi : `hubspot-card/.hsignore` ancre les règles
+d'exclusion de la CLI sur le projet (sans lui, tout chemin sous `.claude/worktrees/` est exclu).
+
+**Carte d'étude, colonne du milieu** — à faire dans **chaque vue** de transaction utilisée
+(HubSpot n'affiche pas une carte nouvelle dans une colonne du milieu déjà personnalisée) :
+
+1. Ouvrir une fiche Transaction → **Personnaliser la fiche**, puis choisir la vue.
+2. Dans la colonne du milieu, choisir l'onglet qui portera la carte : un onglet existant
+   (« Aperçu », par exemple) ou un **onglet personnalisé** (« Étude ») — une vue a **cinq
+   onglets au plus**.
+3. **+** → bibliothèque de cartes, filtrer par **App**, sélectionner **Étude ETIC Docs** (la
+   carte d'étude, emplacement onglet).
+4. La placer, de préférence seule sur sa ligne : elle profite de toute la largeur.
+5. Enregistrer. La carte apparaît sur **toutes** les transactions de cette vue.
+
+**Barre latérale droite** — même parcours, la carte **Documents ETIC Docs** (emplacement barre
+latérale) placée dans la **colonne de droite**.
 
 ---
 
 ## État du déploiement
+
+Depuis le 2026-10-21, la carte est **deux cartes** (carte d'étude au milieu, aperçu des documents à
+droite) ; ce qui suit relate l'historique du déploiement de l'ancienne carte unique.
 
 | | |
 |---|---|
@@ -311,7 +331,12 @@ derniers sont mesurés.
 | `droits` | `/authz/permissions` d'ETIC Members, en cache 30 s par membre |
 | `coherence` | Relecture de la transaction dans HubSpot (bornée à 4 s), puis mise à jour des incohérences |
 | `lecture` | Étude, JSON d'étude et documents, en base |
+| `noms` | `/contexte` : noms des intervenants, lus dans HubSpot |
 | `total` | Du début de la vérification de signature à la fin du traitement |
+
+Chaque ligne `carte.chronometrage` porte sa `route`. `resume` (carte de la barre latérale) n'a
+que `signature`, `liaison`, `droits` et `lecture` (étude et documents) : ni `coherence`, ni
+`noms` — elle ne lit rien dans HubSpot.
 
 Lecture : si la durée vue par la carte dépasse largement le `total` du serveur, le temps se perd
 dans le relais HubSpot, hors de portée de l'API. Sinon, l'étape la plus longue désigne la cause.
@@ -326,10 +351,13 @@ hubspot-card/
   src/app/
     app-hsmeta.json                     # app privée : scopes (lecture seule) + permittedUrls
     cards/
-      etic-docs-card-hsmeta.json        # définition de la carte : emplacement, objet, entrypoint
-      EticDocsCard.tsx                  # point d'entrée : états, aiguillage, 3 sections
-      extension.ts                      # types d'extension : contexte et actions HubSpot
+      etic-docs-card-hsmeta.json        # carte de droite (aperçu des documents) : emplacement, objet, entrypoint
+      CarteResume.tsx                   # son point d'entrée : aiguillage, aperçu des documents (resume/)
+      etic-docs-etude-hsmeta.json       # carte d'étude, colonne du milieu (crm.record.tab), uid etic_docs_carte_etude
+      CarteEtude.tsx                    # son point d'entrée : hooks, aiguillage, fournisseur de l'étude, milieu/
+      extension.ts                      # types d'extension des deux emplacements (barre latérale droite, onglet du milieu)
       config.ts                         # URLs et constantes — SEUL endroit à modifier par env.
+      drapeaux.ts                       # drapeauxEcriture(contexte) : droit write et actions fermées (§5.1.1, MET-10), pur
       format.ts                         # mise en forme (dates, montants, pourcentages, couleur des statuts) — aucun libellé
       phasage.ts                        # couleur de l'étiquette d'état d'une analyse
       avenants.ts                       # avenants rangés sous leur document d'origine, avec leur rang servi
@@ -338,25 +366,26 @@ hubspot-card/
         types.ts                        # contrat attendu de /api/v1/carte/* (miroir de l'OpenAPI)
         client.ts                       # SEUL appelant de hubspot.fetch()
       hooks/
-        useCarte.ts                     # contexte (seul état métier), écritures, liage, export PDF
+        useLectureCarte.ts              # lecture d'une carte à l'ouverture et liage (AUTH-05), partagée par les deux cartes
+        useContexteCarte.ts             # lecture du contexte (seul état métier), relecture, dérivés — sans écriture
+        useEcrituresCarte.ts            # création d'étude, resynchronisation, correction, export PDF ; EtatCarte
         usePhasage.ts                   # état de l'analyse (HUB-07) : lecture, suivi, actions
         useGeneration.ts                # une fenêtre de création (HUB-08, HUB-09, avenant) : simulation, type de client, acompte, correction, génération
-        useRetribution.ts               # fenêtre « Rétribution » (HUB-12, GEN-08) : lecture, saisie, enregistrement
+        useRetribution.ts               # taux de rétribution réglés en place (HUB-12, GEN-08) : lecture, saisie, enregistrement
         useSaisies.ts                   # saisies non enregistrées d'une fenêtre, qui retiennent « Générer » et « Appliquer »
+      contexte/
+        ContexteEtude.tsx               # FournisseurEtude + useEtude() : l'étude, l'export PDF et son échec, le lien de l'admin
       components/
-        SectionCarte.tsx                # enveloppe de section + emplacement d'actions (Lots 2, 3)
-        EnTeteCarte.tsx                 # fraîcheur + HUB-04 + HUB-05
-        ListeDocuments.tsx              # table partagée HUB-01 / HUB-02, identité d'un document (aussi sous l'intervenant)
-        EtatVideSection.tsx             # état vide d'une section (illustration + message)
+        AiguillageCarte.tsx             # chargement, liage, erreur, sans étude, nominal en rendu-enfant (NFR-06)
+        ListeDocuments.tsx              # table de l'aperçu des documents, sans action
+        CellulesDocument.tsx            # statut et lien Drive d'un document, partagés par les deux cartes
+        EtatVide.tsx                    # état vide des deux cartes : une phrase, une illustration de 72 px
         EtatLiageRequis.tsx             # liage SSO dans un onglet (AUTH-05)
-        EtatSansEtude.tsx               # transaction sans étude (HUB-06) + « Créer l'étude »
         BandeauIncoherences.tsx         # incohérences, correction proposée et son échec (§5.1.1)
         AvisDocumentsTronques.tsx       # liste de documents bornée
         erreurs.tsx                     # tous les messages d'erreur, en un seul endroit
         phasage/
-          AccesPhasage.tsx              # HUB-07 — état et accès dans la barre latérale, panneau
-          SuiviPhasage.tsx              # HUB-07 — le parcours complet, contenu du panneau
-          FichierPhasage.tsx            # lien vers le PDF déposé (barre latérale et panneau)
+          FichierPhasage.tsx            # lien vers le PDF déposé (aperçu des documents et onglet)
           ManquesPhasage.tsx            # manques traduits en langage métier (PHA-02)
           EcartsPhasage.tsx             # écarts avec HubSpot : consigne, totaux côte à côte (PHA-04)
           IssuesAttente.tsx             # les issues de l'attente, celle de l'écart en avant (PHA-05)
@@ -367,22 +396,29 @@ hubspot-card/
         corrections/
           EditeurCorrections.tsx        # éditeur des phases, livrables et éléments client, partagé génération / aperçu (GEN-17)
         generation/
-          ActionGeneration.tsx          # HUB-08/HUB-09 — bouton « Créer un document »
-          ActionAvenant.tsx             # « + → Faire un avenant » sur un document signé (§15.14)
-          FenetreGeneration.tsx         # la fenêtre de génération, commune aux deux : tout le parcours
+          FenetreGeneration.tsx         # la fenêtre de génération (milieu/generation/FenetreUnique.tsx la monte) : tout le parcours
           Demandes.tsx                  # ce que le serveur demande (§5.7) : un sous-composant par sorte
           Correction.tsx                # demandes `phases` et `livrables` : un éditeur, enregistré avant la génération (GEN-17)
           DonneesManquantes.tsx         # ce qui manque et où le corriger (GEN-04)
-          ExportPdf.tsx                 # HUB-10 — lien du PDF, ou export (GEN-05)
-        retribution/
-          ActionRetribution.tsx         # HUB-12 — fenêtre « Rétribution » : un StepperInput par intervenant (GEN-08)
-      sections/
-        SectionDocumentsEtude.tsx       # HUB-01 + phasage technique (HUB-07)
-        SectionTresorerie.tsx           # HUB-02
-        SectionIntervenants.tsx         # HUB-03 — intervenants, JEH et documents rattachés
-        SectionLivrables.tsx            # MET-20 — livrables du JSON et leurs PVFR
+        LienPdf.tsx                     # HUB-10 — lien du PDF d'un document exporté (GEN-05)
+      milieu/                           # mise en page de la carte d'étude (composition seule)
+        EtudeMilieu.tsx                 # en-tête, bandeau, onglets pilotés ; lecture des taux et frais à l'affichage
+        EnTeteEtude.tsx                 # numéro, fraîcheur, HUB-04, HUB-05, motif des actions masquées
+        SansEtude.tsx                   # HUB-06 + « Créer l'étude »
+        Communs.tsx                     # « Ouvrir l'admin » (HUB-05), échec d'un export dans son onglet
+        documents/TableauDocuments.tsx  # Type · Document · Statut · PDF · « … » ; lignes compactes d'un intervenant
+        generation/FenetreUnique.tsx    # une seule génération, ouverte avec la cible de son déclencheur
+        onglets/
+          OngletDocuments.tsx           # HUB-01, HUB-08, MET-20 — documents d'étude, livrables et leurs PV
+          OngletIntervenants.tsx        # HUB-03, HUB-09, HUB-12 — tableau, taux réglés en place
+          OngletPhasage.tsx             # HUB-07 — StepIndicator et tout le parcours dans l'onglet
+          OngletTresorerie.tsx          # HUB-02, HUB-11 — frais saisis en place, documents FA/FI/FS
+      resume/                           # carte de droite : aperçu des documents, sans action
+        ApercuDocuments.tsx             # documents de l'étude (lecture seule) et lien du PDF déposé
+        useResumeCarte.ts               # lecture de GET /carte/resume et liage de compte (AUTH-05)
       test-utils/
-        fabriques.ts                    # réponses et erreurs de l'API pour les tests
+        fabriques.ts                    # réponses et erreurs de l'API, document, valeur de l'étude pour les tests
+        rendu.tsx                       # rendreCarte(Composant, emplacement) et aides de recherche
       *.test.ts(x)                      # tests vitest, à côté du code testé (voir « Tests de la carte »)
       package.json, tsconfig.json, eslint.config.js, vitest.config.ts, .prettierrc.json
 ```
@@ -436,13 +472,13 @@ Chaque ligne indique l'exemple à ouvrir quand on touche à cette partie de la c
 | Ce que fait la carte | Exemple à consulter | Ce qu'il apporte |
 |---|---|---|
 | **AUTH-05** — liage SSO dans un onglet (`components/EtatLiageRequis.tsx`) | `display-iframe-modal` — **contre-exemple** | L'usage de référence d'`openIframeModal`, et le rappel que **beaucoup de sites refusent d'être affichés en iframe** : c'est le cas du SSO ETIC Members (`frame-ancestors 'none'`, Google, session en `localStorage`). La carte ouvre donc le lien de liage dans un onglet (`Link` externe). |
-| **AUTH-09** — page de dépôt du phasage dans une fenêtre (`EticDocsCard.tsx`) | `display-iframe-modal` | Le cas où `openIframeModal` convient : une page sans session, que l'admin autorise sous `app.hubspot.com` (`frontend/nginx.conf`). Le rappel de fermeture fait relire l'état de l'analyse. |
-| **HUB-01 / HUB-02** — tables de documents (`components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
+| **AUTH-09** — page de dépôt du phasage dans une fenêtre (`CarteEtude.tsx`) | `display-iframe-modal` | Le cas où `openIframeModal` convient : une page sans session, que l'admin autorise sous `app.hubspot.com` (`frontend/nginx.conf`). Le rappel de fermeture fait relire l'état de l'analyse. |
+| **HUB-01 / HUB-02** — tables de documents (`milieu/documents/TableauDocuments.tsx`, `components/ListeDocuments.tsx`) | `data-table`, `design-patterns/Table.jsx` | Composition `Table` / `TableHead` / `TableRow`, pagination et tri quand la liste grandira. |
 | **CHA-02** — n'utiliser que des composants du SDK | `design-patterns`, `flex-and-box` | Les motifs d'interface « à la HubSpot » (modales, panneaux, formulaires, mise en page `Flex`/`Box`) prêts à copier. C'est la meilleure réponse à « comment fait-on ça sans CSS ? ». |
 | **NFR-06** — diagnostic des pannes | `custom-logger-example` | Le `logger` du SDK (`debug`/`info`/`warn`/`error`) : console du navigateur en `hs project dev`, journaux persistés dans la fiche de l'app privée une fois déployé. C'est ce que la carte utilise dans `api/client.ts`. Il ne **satisfait pas** NFR-08 — il n'accepte qu'une chaîne, sans JSON structuré ni identifiant de corrélation ; il complète les logs du backend, il ne les remplace pas. |
 | **AUTH-03** — appels réseau (`api/client.ts`) | `legacy-card-converter/utils/fetchFromTargetUrl.ts` | Le même contrat : `hubspot.fetch(url, { method, timeout })`, `response.ok` testé, corps JSON. Notre client ajoute l'enveloppe d'erreur métier du backend, que l'exemple n'a pas. |
 | **Organisation du code** | `legacy-card-converter` | Le seul exemple d'ampleur comparable à la carte ETIC : `hooks/`, `components/`, `types/`, `utils/` et une suite de tests `vitest`. C'est le gabarit des tests de la carte (voir « Tests de la carte »). |
-| **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule du suivi du phasage (HUB-07), de la création d'un document d'étude ou intervenant avec aperçu des manques (HUB-08, HUB-09), des fenêtres des frais et de la rétribution (HUB-11, HUB-12) et de l'export PDF (HUB-10). L'envoi en signature relève du Lot 3 (§7.4). |
+| **Lot 2** — actions par section (§7.3) | `design-patterns/FormModal`, `FormMultistep`, `overlay-example` | Formulaires en modale et parcours multi-étapes : le moule du suivi du phasage (HUB-07), de la création d'un document d'étude ou intervenant avec aperçu des manques (HUB-08, HUB-09), des frais et des taux saisis en place (HUB-11, HUB-12) et de l'export PDF (HUB-10). L'envoi en signature relève du Lot 3 (§7.4). |
 
 ### Documentation de référence
 
@@ -472,52 +508,70 @@ ci-dessous sont **délibérées** — ne les « corrigez » pas sans lire la rai
 
 ## Périmètre fonctionnel livré
 
+**Carte d'étude (colonne du milieu, `CarteEtude.tsx`)** — cahier §7.1 amendé le 2026-10-21
+(§15.31) : quatre **onglets** remplacent les sections empilées de la barre latérale, et tout ce que
+celle-ci ouvrait en panneau ou en fenêtre se fait en place, sauf la génération.
+
+| Zone | Contenu | Où |
+|---|---|---|
+| En-tête | « Étude NNNN », « Synchronisée le … », « Rafraîchir la synchro » (HUB-04, offert à tout compte `write`, incohérence ou non : c'est elle qui lève une incohérence corrigée dans HubSpot), « Ouvrir l'admin » (`manage`, HUB-05) ; une ligne dit pourquoi des actions manquent — consultation seule, ou modifications suspendues par une incohérence, sauf la synchro, et le phasage et la fenêtre de génération qu'un phasage incohérent laisse ouverts, la génération y restant refusée (§7.1, MET-10). Puis le bandeau des incohérences et sa correction, les échecs de l'en-tête, l'avertissement GEN-12 | `milieu/EnTeteEtude.tsx`, `milieu/EtudeMilieu.tsx` |
+| **Documents** | « Nouveau document » (types de cible étude), le tableau Type · Document · Statut · PDF · « … » (« Réexporter en PDF », « Faire un … » pour chaque avenant possible ; « Exporter » dans la colonne PDF tant qu'il n'y en a pas), avenants sous leur origine (« ↳ »), avis de liste incomplète ; puis les livrables, chacun avec « Nouveau PVFR » et ses documents ; un livrable « À rattacher » porte « Ouvrir l'admin » pour un `manage` | `milieu/onglets/OngletDocuments.tsx`, `milieu/documents/TableauDocuments.tsx` |
+| **Intervenants** | tableau Intervenant (fiche contact) · JEH · Taux (%) · Documents · « Nouveau RM » ; les taux se règlent en place (HUB-12, GEN-08 amendés : plus de fenêtre « Rétribution »), lus à l'affichage de l'onglet, un seul « Enregistrer les taux », un avertissement qui nomme les taux inhabituels | `milieu/onglets/OngletIntervenants.tsx`, `hooks/useRetribution.ts` |
+| **Phasage** | `StepIndicator` Dépôt → Analyse → À vérifier → Appliqué, dépôt, manques, écarts, issues, aperçu, « Appliquer le phasage », correction de l'aperçu, reprise de zéro — dans l'onglet, sans panneau. Absent pour une convention cadre | `milieu/onglets/OngletPhasage.tsx`, `components/phasage/*` |
+| **Trésorerie** | frais de l'étude saisis en place (HUB-11 amendé : % ou €, équivalent pendant la saisie, « Enregistrer les frais »), lus à l'affichage de l'onglet ; puis les documents FA/FI/FS, sans action | `milieu/onglets/OngletTresorerie.tsx`, `hooks/useFrais.ts` |
+| Génération | **une seule** génération pour toute la carte, ouverte avec la cible de son déclencheur (étude, intervenant, livrable, document d'origine) ; le type est imposé quand il est seul (RM, PVFR) ; un taux manquant porte « Régler les taux », qui referme la fenêtre et ouvre l'onglet Intervenants — quand leur colonne y est offerte ; la provenance des données manquantes n'est pas affichée | `milieu/generation/FenetreUnique.tsx`, `components/generation/FenetreGeneration.tsx` |
+
+Une action interdite (droit `read`, écritures suspendues) est **masquée**, jamais désactivée ;
+l'en-tête dit pourquoi. L'échec d'une action s'affiche dans son onglet : l'export PDF dans l'onglet
+d'où il part, le phasage, les taux et les frais dans le leur. Verbes : « Nouveau … » ouvre,
+« Générer » produit ; « Réessayer » après une erreur, « Revérifier » pour un contrôle,
+« Rafraîchir la synchro » pour HubSpot. Un compte `read` ne voit pas la colonne des taux : leur
+lecture est une écriture côté serveur (`/retribution/lecture` exige `eticdocs.write`).
+
+**Carte de droite (`CarteResume.tsx`, barre latérale)** : un aperçu des documents de l'étude, en
+lecture seule, sans aucune action (`resume/ApercuDocuments.tsx`, `GET /carte/resume`).
+
+**Détail des exigences portées par la carte d'étude** (les chemins sont ceux de la carte d'étude) :
+
 | Exigence | Où |
 |---|---|
-| **HUB-01** Documents d'étude — type, statut, lien Drive | `sections/SectionDocumentsEtude.tsx` |
-| **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `sections/SectionTresorerie.tsx` |
-| **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, RMAV — MET-16), servis déjà assemblés par le serveur, **nommés** : prénom et nom lus dans HubSpot par le serveur à chaque contexte servi, jamais stockés (MET-18) ; HubSpot muet, l'identifiant de contact les remplace. Les mêmes noms désignent les taux de la fenêtre de rétribution et les contacts de l'aperçu du phasage. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `sections/SectionIntervenants.tsx` |
-| **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les issues de l'attente — dont la répartition des JEH entre plusieurs intervenants et le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06) — l'aperçu se corrige avant confirmation par « Corriger les phases et les livrables » (GEN-17 : l'éditeur partagé avec la fenêtre de génération, répartition des JEH comprise, qui remplace l'ancien « Modifier la répartition » ; une correction que la transaction contredit est refusée, l'analyse restant prête ; tant que l'éditeur est ouvert, « Appliquer au JSON d’étude » est désactivé, avec « Enregistrez d’abord vos modifications. ») —, le tout dans un **panneau** ouvert depuis la barre latérale, qui n'en garde que l'état, le lien vers le PDF déposé et l'accès. Le PDF n'est pas dans la liste des documents d'étude (cahier §15.11). Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `sections/SectionDocumentsEtude.tsx` |
-| **HUB-08** Créer un document d'étude — choix du type parmi les types actifs dotés d'un template dont la **cible** est l'étude (`cible`, servie avec le type : la carte ne lit plus la famille ; un type de cible `intervenant` se crée sur la ligne de son intervenant, un type de cible `livrable` avec les livrables), **simulation systématique avant toute génération** : ce que la fenêtre demande, **décidé par le serveur** (`demandes`, §5.7, rendues par `Demandes.tsx` — une sorte, un sous-composant : intervenant ou livrable à désigner, dont la réponse resimule ; acompte d'une PC, CE ou BC — `Toggle` et `StepperInput` de 1 % à moins de 100 %, au centième, « Enregistrer » qui remplace l'aperçu par celui que rend le serveur ; phases et livrables d'une PC, d'une CE, d'un BC — livrables seuls d'un PVF —, corrigés dans un seul éditeur replié derrière « Corriger » : `Input`, `TextArea`, `Select` facturée / offerte / en option, `StepperInput` des JEH et de leur répartition, `NumberInput` des semaines, « Monter », « Descendre », « Retirer », « Ajouter un livrable » — l'identifiant d'un livrable n'est jamais affiché —, « Enregistrer la correction » après l'avertissement « Enregistrer modifie le JSON d'étude. », qui remplace l'aperçu et affiche les incohérences créées ; la correction est toujours enregistrée, et un phasage incohérent rend ensuite l'aperçu non générable — motif en donnée manquante, « Générer » désactivé — jusqu'à ce qu'une correction ou HubSpot rétablisse la concordance (GEN-17, MET-10) ; confirmation), données manquantes avec l'endroit où corriger chacune (GEN-04), issue d'une régénération avec l'avenant suggéré **avant** le passage outre (GEN-06 : case « Régénérer quand même » à cocher, sous le titre « Un document de ce type a déjà été envoyé ou signé », comme dans l'admin), puis génération (GEN-03). Tant qu'une correction est ouverte ou qu'un acompte modifié n'est pas enregistré, « Générer le document » est désactivé et la fenêtre affiche « Enregistrez d’abord vos modifications. » (`hooks/useSaisies.ts`) : la génération partirait sans eux, et la fenêtre refermée au succès emporterait la saisie. « Enregistrer » de l'acompte reste désactivé hors de 1 % inclus à 100 % exclu, au centième. La réponse est le contexte complet : la nouvelle entrée apparaît dans la section au statut brouillon | `components/generation/*`, `hooks/useGeneration.ts`, `sections/SectionDocumentsEtude.tsx` |
-| **HUB-09** Créer un document intervenant — même parcours, sur la **ligne de l'intervenant** concerné (le choix est fait, il n'est pas redemandé) ; l'entrée apparaît sous cet intervenant. Un RM sans taux de rétribution est refusé : la donnée manquante renvoie à la fenêtre « Rétribution » (HUB-12) | `components/generation/ActionGeneration.tsx`, `sections/SectionIntervenants.tsx` |
-| **MET-20** Livrables — une ligne par livrable du JSON d'étude (« L2 · Site » : numéro et nom servis par le serveur, l'identifiant ne s'affiche jamais), ses documents de livrable (le PVFR) et, pour un `eticdocs.write`, « Créer un document » parmi les types de cible `livrable` : le livrable est celui de la ligne, envoyé en `livrable_id`, rien n'est demandé. Un livrable que des documents désignent encore mais que le JSON ne porte plus arrive en fin de liste, « Livrable retiré du phasage », ses documents visibles et sans action : il se rattache depuis l'admin | `sections/SectionLivrables.tsx`, `components/generation/ActionGeneration.tsx`, `hooks/useGeneration.ts` |
-| **HUB-12** Rétribution des intervenants (GEN-08) — bouton « Rétribution » de l'emplacement d'actions de « Gestion intervenants », sur le modèle de « Frais » : une `Modal` relue à l'ouverture, un `StepperInput` par intervenant libellé « Taux de <nom> (%) » avec ses JEH et le lien vers sa fiche, un avertissement « Taux inhabituel » qui nomme les intervenants concernés, seuls les taux modifiés enregistrés. Seul endroit où le taux se règle : aucune génération ne le demande. Absent sans intervenant, et pour un `eticdocs.read` | `components/retribution/ActionRetribution.tsx`, `hooks/useRetribution.ts`, `sections/SectionIntervenants.tsx` |
-| **Avenants** (§5.3, §15.14) — chaque avenant (CEAV, RMAV…) s'affiche **sous son document d'origine**, dans l’ordre de son rang et avec lui, sous le code affiché que sert le serveur (`type_code_affiche` suivi de `rang_avenant` : `CE AV1`, `CE AV2`… ; une rupture, sans rang, `CE RU`, en dernier ; cahier §15.29 — la carte ne compte ni ne compose rien) ; les types se nomment de même (`code_affiche`) ; un avenant dont l’origine n’est pas servie dans la même liste reste à sa place. Sur un document dont `types_avenant_possibles` n'est pas vide — la carte n'ajoute aucune règle : signé, pas lui-même un avenant, un type d'avenant lié à son type —, un menu « + » propose une entrée par type possible, nommée par son libellé (« Faire un avenant à la convention d'étude », « Faire un bon de commande rectificatif »), qui ouvre la fenêtre de génération ordinaire, type choisi et simulé d'office. Les types d'avenant n'apparaissent plus dans « Créer un document » ; mais quand une génération doublerait un document signé, « Générer plutôt un … (CE AV) » (`avenant` de la demande `confirmation`, le type suggéré) bascule la même fenêtre sur un avenant de ce document (`document_id` de la même demande). Un aperçu refusé se relance dans la fenêtre (« Réessayer »). Un RMAV reprend l'intervenant de son RM côté serveur | `components/generation/ActionAvenant.tsx`, `components/generation/FenetreGeneration.tsx`, `avenants.ts`, `components/ListeDocuments.tsx`, `sections/SectionIntervenants.tsx` |
-| **HUB-10** Exporter en PDF — proposé sur les seuls documents **générés** (`origine`, GEN-05) ; une fois produit, le lien du PDF s'affiche à côté du document, dans les deux sections, avec « Réexporter en PDF » pour reprendre un brouillon corrigé dans Google Docs (l'ancien PDF est remplacé) | `components/generation/ExportPdf.tsx`, `hooks/useCarte.ts` |
-| **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `components/EnTeteCarte.tsx` |
-| **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `components/EnTeteCarte.tsx` (`lienAdmin`), `EticDocsCard.tsx` |
-| **HUB-06** Transaction sans étude → état vide explicite | `EticDocsCard.tsx` |
+| **HUB-01** Documents d'étude — type, statut, lien Drive | `milieu/onglets/OngletDocuments.tsx` |
+| **HUB-02** Gestion trésorerie — FA/FI/FS, statut, liens, **aucune génération** (§6.5) | `milieu/onglets/OngletTresorerie.tsx` |
+| **HUB-03** Gestion intervenants — intervenants de l'étude, lien fiche contact, **leurs JEH** et **leurs documents** (RM, RMAV — MET-16), servis déjà assemblés par le serveur, **nommés** : prénom et nom lus dans HubSpot par le serveur à chaque contexte servi, jamais stockés (MET-18) ; HubSpot muet, l'identifiant de contact les remplace. Les mêmes noms désignent les taux de l'onglet « Intervenants » et les contacts de l'aperçu du phasage. Sans phasage analysé, aucun JEH n'est affiché — ce n'est pas un manque. Un JSON d'étude non conforme ne fait pas échouer la carte : le serveur n'en sert que les intervenants dont l'identifiant de contact est lisible (éventuellement aucun), la non-conformité se corrige dans l'admin | `milieu/onglets/OngletIntervenants.tsx` |
+| **HUB-07** Phasage technique (études CE et BC) — dépôt sur la page dédiée (AUTH-09), suivi de l'analyse par interrogation (PHA-03), manques (PHA-02) et écarts (PHA-04) rendus lisibles, les issues de l'attente — dont la répartition des JEH entre plusieurs intervenants et le contexte de 1000 caractères (PHA-05), aperçu et confirmation (PHA-06) — l'aperçu se corrige avant confirmation par « Corriger les phases et les livrables » (GEN-17 : l'éditeur partagé avec la fenêtre de génération, répartition des JEH comprise, qui remplace l'ancien « Modifier la répartition » ; une correction que la transaction contredit est refusée, l'analyse restant prête ; tant que l'éditeur est ouvert, « Appliquer le phasage » est désactivé, avec « Enregistrez d’abord vos modifications. ») —, le tout dans l'onglet « Phasage » de la carte d'étude. Le PDF n'est pas dans la liste des documents d'étude (cahier §15.11). Une convention cadre n'affiche rien : elle n'a pas de phases. Un `eticdocs.read` voit tout l'état, et aucune action | `components/phasage/*`, `hooks/usePhasage.ts`, `phasage.ts`, `milieu/onglets/OngletPhasage.tsx` |
+| **HUB-08** Créer un document d'étude — choix du type parmi les types actifs dotés d'un template dont la **cible** est l'étude (`cible`, servie avec le type : la carte ne lit plus la famille ; un type de cible `intervenant` se crée sur la ligne de son intervenant, un type de cible `livrable` avec les livrables), **simulation systématique avant toute génération** : ce que la fenêtre demande, **décidé par le serveur** (`demandes`, §5.7, rendues par `Demandes.tsx` — une sorte, un sous-composant : intervenant ou livrable à désigner, dont la réponse resimule ; acompte d'une PC, CE ou BC — `Toggle` et `StepperInput` de 1 % à moins de 100 %, au centième, « Enregistrer » qui remplace l'aperçu par celui que rend le serveur ; phases et livrables d'une PC, d'une CE, d'un BC — livrables seuls d'un PVF —, corrigés dans un seul éditeur replié derrière « Corriger » : `Input`, `TextArea`, `Select` facturée / offerte / en option, `StepperInput` des JEH et de leur répartition, `NumberInput` des semaines, « Monter », « Descendre », « Retirer », « Ajouter un livrable » — l'identifiant d'un livrable n'est jamais affiché —, « Enregistrer la correction » après l'avertissement « Enregistrer modifie le JSON d'étude. », qui remplace l'aperçu et affiche les incohérences créées ; la correction est toujours enregistrée, et un phasage incohérent rend ensuite l'aperçu non générable — motif en donnée manquante, « Générer » désactivé — jusqu'à ce qu'une correction ou HubSpot rétablisse la concordance (GEN-17, MET-10) ; confirmation), données manquantes avec l'endroit où corriger chacune (GEN-04), issue d'une régénération avec l'avenant suggéré **avant** le passage outre (GEN-06 : case « Régénérer quand même » à cocher, sous le titre « Un document de ce type a déjà été envoyé ou signé », comme dans l'admin), puis génération (GEN-03). Tant qu'une correction est ouverte ou qu'un acompte modifié n'est pas enregistré, « Générer le document » est désactivé et la fenêtre affiche « Enregistrez d’abord vos modifications. » (`hooks/useSaisies.ts`) : la génération partirait sans eux, et la fenêtre refermée au succès emporterait la saisie. « Enregistrer » de l'acompte reste désactivé hors de 1 % inclus à 100 % exclu, au centième. La réponse est le contexte complet : la nouvelle entrée apparaît dans l'onglet au statut brouillon | `components/generation/*`, `hooks/useGeneration.ts`, `milieu/generation/FenetreUnique.tsx`, `milieu/onglets/OngletDocuments.tsx` |
+| **HUB-09** Créer un document intervenant — même parcours, sur la **ligne de l'intervenant** concerné (le choix est fait, il n'est pas redemandé) ; l'entrée apparaît sous cet intervenant. Un RM sans taux de rétribution est refusé : la donnée manquante renvoie à l'onglet « Intervenants » (HUB-12) | `milieu/generation/FenetreUnique.tsx`, `milieu/onglets/OngletIntervenants.tsx` |
+| **MET-20** Livrables — une ligne par livrable du JSON d'étude (« L2 · Site » : numéro et nom servis par le serveur, l'identifiant ne s'affiche jamais), ses documents de livrable (le PVFR) et, pour un `eticdocs.write`, « Créer un document » parmi les types de cible `livrable` : le livrable est celui de la ligne, envoyé en `livrable_id`, rien n'est demandé. Un livrable que des documents désignent encore mais que le JSON ne porte plus arrive en fin de liste, « Livrable retiré du phasage », ses documents visibles et sans action : il se rattache depuis l'admin | `milieu/onglets/OngletDocuments.tsx`, `milieu/generation/FenetreUnique.tsx`, `hooks/useGeneration.ts` |
+| **HUB-12** Rétribution des intervenants (GEN-08) — taux réglés en place dans le tableau de l'onglet « Intervenants », relus à l'affichage, un `StepperInput` par intervenant avec ses JEH et le lien vers sa fiche, un avertissement « Taux inhabituel » qui nomme les intervenants concernés, seuls les taux modifiés enregistrés. Seul endroit où le taux se règle : aucune génération ne le demande. Absent sans intervenant, et pour un `eticdocs.read` | `milieu/onglets/OngletIntervenants.tsx`, `hooks/useRetribution.ts` |
+| **Avenants** (§5.3, §15.14) — chaque avenant (CEAV, RMAV…) s'affiche **sous son document d'origine**, dans l’ordre de son rang et avec lui, sous le code affiché que sert le serveur (`type_code_affiche` suivi de `rang_avenant` : `CE AV1`, `CE AV2`… ; une rupture, sans rang, `CE RU`, en dernier ; cahier §15.29 — la carte ne compte ni ne compose rien) ; les types se nomment de même (`code_affiche`) ; un avenant dont l’origine n’est pas servie dans la même liste reste à sa place. Sur un document dont `types_avenant_possibles` n'est pas vide — la carte n'ajoute aucune règle : signé, pas lui-même un avenant, un type d'avenant lié à son type —, le menu « … » de la ligne propose une entrée par type possible, nommée par son libellé (« Faire un avenant à la convention d'étude », « Faire un bon de commande rectificatif »), qui ouvre la fenêtre de génération ordinaire, type choisi et simulé d'office. Les types d'avenant n'apparaissent plus dans « Créer un document » ; mais quand une génération doublerait un document signé, « Générer plutôt un … (CE AV) » (`avenant` de la demande `confirmation`, le type suggéré) bascule la même fenêtre sur un avenant de ce document (`document_id` de la même demande). Un aperçu refusé se relance dans la fenêtre (« Réessayer »). Un RMAV reprend l'intervenant de son RM côté serveur | `milieu/documents/TableauDocuments.tsx`, `components/generation/FenetreGeneration.tsx`, `avenants.ts`, `components/ListeDocuments.tsx`, `milieu/onglets/OngletIntervenants.tsx` |
+| **HUB-10** Exporter en PDF — proposé sur les seuls documents **générés** (`origine`, GEN-05) ; une fois produit, le lien du PDF s'affiche à côté du document, avec « Réexporter en PDF » pour reprendre un brouillon corrigé dans Google Docs (l'ancien PDF est remplacé) | `milieu/documents/TableauDocuments.tsx`, `components/LienPdf.tsx`, `hooks/useEcrituresCarte.ts` |
+| **HUB-04** « Rafraîchir la synchro » + fraîcheur (date **et** provenance) | `milieu/EnTeteEtude.tsx` |
+| **HUB-05** « Ouvrir l'admin » → `lien_admin` servi par l'API (construit depuis `ADMIN_BASE_URL`, la carte ne connaît pas le domaine) aux seuls comptes `eticdocs.manage` (AUTH-08) | `milieu/EnTeteEtude.tsx` (`lienAdmin`), `CarteEtude.tsx` |
+| **HUB-06** Transaction sans étude → état vide explicite | `components/AiguillageCarte.tsx`, `milieu/SansEtude.tsx` |
 | **MET-14** Nom de transaction non conforme (`invalid_deal_name`) | `components/erreurs.tsx` |
-| **MET-15** Transaction renommée (`study_number_mismatch`) : correction proposée si HubSpot est juste, jamais appliquée sans action de l'utilisateur | `components/erreurs.tsx`, `components/BandeauIncoherences.tsx`, `EticDocsCard.tsx` |
+| **MET-15** Transaction renommée (`study_number_mismatch`) : correction proposée si HubSpot est juste, jamais appliquée sans action de l'utilisateur | `components/erreurs.tsx`, `components/BandeauIncoherences.tsx`, `CarteEtude.tsx` |
 | **AUTH-06** Liaison orpheline (`account_link_stale`) : écran dédié, contact de support | `components/erreurs.tsx`, `config.ts` (`CONTACT_SUPPORT`) |
 | Liste de documents bornée : avis explicite, lien vers l'admin (`manage`) | `components/AvisDocumentsTronques.tsx` |
 | **AUTH-05** Liage SSO dans un onglet, confirmé sur une page du backend (`account_link_required`) | `components/EtatLiageRequis.tsx` |
-| **AUTH-06** Masquage cosmétique des actions d'écriture | `hooks/useCarte.ts` (`peutEcrire`) |
+| **AUTH-06** Masquage cosmétique des actions d'écriture | `drapeaux.ts` (`drapeauxEcriture`) |
 | **NFR-06** État dégradé lisible, jamais d'écran vide | `components/erreurs.tsx` |
-| **NFR-06** Pannes tracées pour le diagnostic (`logger` du SDK) | `api/client.ts`, `hooks/useCarte.ts` |
+| **NFR-06** Pannes tracées pour le diagnostic (`logger` du SDK) | `api/client.ts`, `hooks/useContexteCarte.ts`, `hooks/useEcrituresCarte.ts` |
 | **AUTH-03** Tous les appels via `hubspot.fetch()` | `api/client.ts` — **seul** module réseau |
 | **CHA-02** Uniquement des composants du SDK | toute la carte : aucun CSS, aucune balise HTML |
 
-**Emplacements d'actions (§7.1)** : chaque section reçoit un prop `actions` rendu dans un
-`ButtonRow` sous son titre (`components/SectionCarte.tsx`). Ajouter une action revient à passer un
-nœud supplémentaire — aucune refonte, aucun changement de structure. « Documents d'étude » y porte
-désormais le **dépôt du phasage** (HUB-07), la **création d'un document** (HUB-08) et les **frais**
-(HUB-11) ; « Gestion intervenants » y porte la **rétribution** (HUB-12, GEN-08), ce qui vaut pour
-tous ses intervenants, tandis que la création d'un document intervenant (HUB-09) vit sur la ligne
-de l'intervenant concerné. Les points d'insertion du Lot 3 portent des `TODO(Lot 3 — §7.4)`,
-repérables par `grep`.
+**Points d'insertion du Lot 3 (§7.4)** : l'onglet Documents (envoi en signature) et l'onglet
+Trésorerie (demande liée à la trésorerie) portent chacun un `TODO(Lot 3 — §7.4)`, repérable par
+`grep`. La création d'un document intervenant (HUB-09) vit sur la ligne de l'intervenant concerné.
 
-**Grandes surfaces (CHA-02)** : la carte est une colonne de quelques centaines de pixels. Ce qui
-demande de lire ou de comparer sort donc de la barre latérale, sans jamais quitter HubSpot. Une
-seule surface passe par une iframe, la page de dépôt du phasage : le reste de l'admin et le SSO
-servent `frame-ancestors 'none'`.
+**Grandes surfaces (CHA-02)** : dans la **carte d'étude**, la colonne du milieu donne la largeur
+qui manquait à la barre latérale. Le phasage, les taux et les frais s'y font **en place**, dans
+leur onglet — plus de `Panel`, plus de fenêtre « Frais » ni « Rétribution ». Restent deux
+surfaces :
 
 | Surface | Où | Pourquoi celle-là |
 |---|---|---|
-| `Panel` `lg`, `variant="modal"` | phasage technique (`components/phasage/AccesPhasage.tsx`) | De la consultation : fichier, manques, écarts et leurs consignes, aperçu des phases. Le panneau se referme sans rien perdre — l'état vit dans `usePhasage`, au niveau de la carte, et le suivi continue d'interroger le serveur panneau fermé |
-| `Modal` `lg` | création d'un document (`components/generation/ActionGeneration.tsx`), HUB-08 et HUB-09 | Une action que l'on mène jusqu'au bout : choix du type, simulation, manques, confirmation. Modale parce qu'elle se termine ou s'annule |
-| `Modal` `md` | frais de gestion (`components/frais/ActionFrais.tsx`) ; rétribution des intervenants (`components/retribution/ActionRetribution.tsx`) | Deux champs, ou un par intervenant : la largeur n'y ajouterait rien. La rétribution reprend le modèle des frais — relue à l'ouverture, refermée sur un enregistrement réussi |
-| `openIframeModal` 720 × 640 | dépôt du phasage (`EticDocsCard.tsx`), AUTH-09 | Le PDF dépasse le plafond de 1 Mo de `hubspot.fetch()` : il se dépose sur la page `/phasage/depot` de l'admin, affichée dans la fenêtre. Le panneau du phasage est refermé avant — « reprendre de zéro » s'y déclenche — et la fermeture de la fenêtre fait relire l'état. HubSpot accole sa query string (`?userId=…&portalId=…`) au fragment du lien, `#jeton=…?userId=…`, sous une forme qui a varié : la page n'en retient que le jeton **en tête** du fragment, reconnu à sa forme (`DepotPhasagePage.tsx`) ; un refus `jeton_depot_illisible` est journalisé côté serveur par la forme reçue, jamais la valeur |
+| `Modal` `lg` | génération (`milieu/generation/FenetreUnique.tsx`), HUB-08, HUB-09, avenants, PVFR | Une action menée jusqu'au bout, qui se termine ou s'annule. Un seul `useGeneration` pour toute la carte. Le SDK n'ouvre une fenêtre que par l'`overlay` d'un déclencheur : chacun porte la sienne (`etic-docs-generation-<cible>`), mais seule la copie ouverte a un corps (`fermee`) ; la cible est fixée à l'ouverture (`onOuverture`), puis la simulation part avec les options à jour |
+| `openIframeModal` 720 × 640 | dépôt du phasage (`CarteEtude.tsx`), AUTH-09 | Le PDF dépasse le plafond de 1 Mo de `hubspot.fetch()` : il se dépose sur la page `/phasage/depot` de l'admin, affichée dans la fenêtre — la seule surface qui passe par une iframe, le reste de l'admin et le SSO servent `frame-ancestors 'none'`. La fermeture de la fenêtre fait relire l'état. HubSpot accole sa query string (`?userId=…&portalId=…`) au fragment du lien, `#jeton=…?userId=…`, sous une forme qui a varié : la page n'en retient que le jeton **en tête** du fragment, reconnu à sa forme (`DepotPhasagePage.tsx`) ; un refus `jeton_depot_illisible` est journalisé côté serveur par la forme reçue, jamais la valeur |
 
 **Fermer une fenêtre depuis un de ses boutons** (« Annuler », « Enregistrer ») : `closeOverlay`,
 lu dans la fenêtre par le hook du SDK `useExtensionActions<EmplacementCarte>()`, comme dans les
@@ -525,17 +579,11 @@ exemples officiels (`design-patterns/FormModal.tsx`, `legacy-card-converter`). L
 argument des `onClick` (`reactions.closeModal`), encore typé par le SDK, n'a plus d'effet sur la
 plateforme 2026.03 : les boutons restaient sans réponse.
 
-La barre latérale garde de chaque parcours ce qui se lit d'un coup d'œil ou s'enchaîne sans
-détour : son état et le bouton qui l'ouvre. Deux blocs appartiennent au parcours et non à une
-surface — le refus d'une action, l'échec d'une lecture : chacun peut naître d'un bouton de l'une
-ou de l'autre. Ils sont donc rendus des deux côtés, et la barre latérale masque les siens tant
-que le panneau est ouvert (`onOpen`/`onClose`).
-
 Deux pièges du prop `overlay` du SDK, vérifiés dans `@hubspot/ui-extensions` : le contenu d'une
 fenêtre est **rendu et transmis à l'hôte même fermé** — il n'est pas différé à l'ouverture, donc
 un déclencheur qui n'ouvrirait rien d'utile ne se rend pas du tout ; et il n'est **pas démonté à
 la fermeture** — l'état d'un parcours vit donc dans son hook, et ce qui reste local se réinitialise
-à chaque ouverture (`onOpen` de la fenêtre de création, `key` du contenu du panneau).
+à chaque ouverture (`onOuverture` de la fenêtre de création).
 
 ### Suivi de l'analyse du phasage (HUB-07) — cadence et arrêt
 
@@ -724,6 +772,7 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 |---|---|---|
 | Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date de la dernière synchronisation, `null` si jamais synchronisée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nom` lu dans HubSpot à chaque contexte servi — `null` si HubSpot est muet —, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
 | Documents référencés | champ `documents` du contexte, toujours présent | `commerciaux` + `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; par document, `document_parent_id` range les avenants sous leur origine et `rang_avenant` les ordonne et les numérote, `types_avenant_possibles` (`id`, `code`, `libelle`) décide seul du menu « + → Faire un avenant » (`types_avenant_acceptes`, propre à l’import, n’est pas lu) ; les documents intervenants n'y sont pas, ils arrivent sous leur intervenant (`intervenants[].documents`, HUB-03) mais comptent dans `total` ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
+| Ouverture de l'aperçu des documents (barre latérale, §7.1) | `GET /api/v1/carte/resume?hubspot_deal_id=` | `etude.numero` (`null` sans étude) et `documents` : ceux de l'étude, des intervenants et des livrables, **à plat, plus récents d'abord**, trésorerie exclue dans la requête (la borne ne compte qu'eux) ; par document (`DocumentResume`) ce que l'aperçu affiche des champs ci-dessous : `nom_fichier`, `type_code_affiche`, `statut` et son libellé, `lien_drive`, `lien_pdf`, `document_parent_id` et `rang_avenant` (avenants sous leur origine) — ni `origine` ni types d'avenant. **Lu en base seule** : aucun appel à HubSpot, aucune incohérence, aucun droit servi — la carte n'offre aucune action. Le seul appel de cette carte, à son ouverture |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
@@ -786,7 +835,7 @@ dégrade l'affichage, il ne casse jamais le rendu (NFR-06).
 
 ```bash
 cd hubspot-card/src/app/cards
-npx vitest run EticDocsCard.test.tsx   # un fichier, en itération
+npx vitest run CarteEtude.test.tsx     # un fichier, en itération
 npm test                               # toute la suite (scripts/verifier.sh carte la joue)
 ```
 
@@ -795,9 +844,12 @@ npm test                               # toute la suite (scripts/verifier.sh car
 ni jsdom ni react-dom, d'où l'environnement `node`. On y cherche un composant du SDK (`find(Button,
 …)`, `findByTestId`), on lit `.text` et `.props`, on déclenche un événement par
 `.trigger('onClick')`. `mocks.context` (transaction `123`) et `mocks.actions` (espions
-`openIframeModal`, `closeOverlay`…) se passent à `CarteEticDocs`, exportée pour cela ;
+`openIframeModal`, `closeOverlay`…) se passent à `CarteEtude` ou `CarteResume`, exportées pour cela ;
 `useExtensionActions` et `useExtensionContext` sont simulés d'office. Hors de HubSpot,
 `hubspot.extend` ne fait rien : importer le point d'entrée est sans effet.
+`test-utils/rendu.tsx` fait ce montage pour l'un ou l'autre emplacement :
+`rendreCarte(Composant, 'crm.record.sidebar' | 'crm.record.tab')`, une transaction par rendu,
+avec `appelsPour`, `transactionDe` et `avecTexte`.
 
 **Le réseau n'est pas simulé par le SDK** : `hubspot.fetch` y appelle un `self.hsFetch` qui
 n'existe pas. Deux niveaux, donc :
@@ -810,12 +862,14 @@ n'existe pas. Deux niveaux, donc :
 **Deux attentes.** `rendu.waitFor` n'est revérifié qu'à un changement de l'arbre rendu : il sert à
 attendre un rendu. Un appel simulé s'attend par `vi.waitFor`, revérifié à intervalle.
 
-**Couvert** : l'aiguillage d'états de `EticDocsCard.tsx` (chargement, liage requis, erreur
-bloquante, étude absente, cas nominal, incohérence ouverte, resynchronisation en échec), les
-messages de `components/erreurs.tsx`, l'écran de liage, le corps d'une phase corrigée
-(`corrections.ts`). **Pas encore** : le suivi du phasage
-(`usePhasage`, sa cadence se teste avec `vi.useFakeTimers`), les fenêtres de génération, des frais
-et de la rétribution, et la tenue de la carte face à une réponse incomplète — un champ absent doit
+**Couvert** : l'aiguillage d'états de `CarteEtude.tsx` (chargement, liage requis, erreur
+bloquante, étude absente, quatre onglets, incohérence ouverte, resynchronisation en échec), les
+taux et les frais réglés en place, la fenêtre de génération unique et l'échec d'un export dans son
+onglet, `CarteResume.tsx` (l'aperçu des documents), celui d'`AiguillageCarte` dans les deux
+emplacements, les drapeaux d'écriture (`drapeaux.ts`, une ligne par combinaison
+d'`actions_fermees`), le fournisseur `ContexteEtude`, les messages de `components/erreurs.tsx`,
+l'écran de liage, le corps d'une phase corrigée (`corrections.ts`). **Pas encore** : le suivi du
+phasage (`usePhasage`, sa cadence se teste avec `vi.useFakeTimers`), et la tenue de la carte face à une réponse incomplète — un champ absent doit
 dégrader l'affichage sans casser le rendu, ce qu'aucun type ne garantit à l'exécution.
 
 Ce que ces tests ne voient pas : le rendu réel dans HubSpot (`permittedUrls`, signature,
@@ -840,7 +894,7 @@ retirés tant qu'une incohérence est signalée (§7.1) : le phasage technique d
 (HUB-10). Exception de MET-10, décidée par le serveur et non par la carte : chaque incohérence
 porte `actions_fermees`, les actions qu'elle refuse (`synchronisation_action.actions_fermees`,
 une seule table `ACTIONS_TOLERANTES`). Une incohérence qui en ferme au moins une ferme les
-écritures (`useCarte.ecritureOuverte`) ; `ACTION_APERCU` ferme les fenêtres de génération
+écritures (`ecritureOuverte`, `drapeaux.ts`) ; `ACTION_APERCU` ferme les fenêtres de génération
 (`generationOuverte`), `ACTION_PHASAGE` le phasage (`phasageOuvert`). Un phasage incohérent seul
 ferme la rétribution, les frais et l'export, et laisse ouverts le phasage, qu'on reprend pour le
 corriger, et les fenêtres de génération : leur correction, leur acompte et leur type de client

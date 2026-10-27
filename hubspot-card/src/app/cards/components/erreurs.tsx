@@ -334,7 +334,7 @@ export function EtatErreurCarte({ erreur, onReessayer }: ProprietesEtatErreur) {
 }
 
 /**
- * Erreur non bloquante : la carte reste affichée et signale l'incident au-dessus des sections
+ * Erreur non bloquante : la carte reste affichée et signale l'incident au-dessus des onglets
  * (échec d'une resynchronisation, écart de numéro…).
  */
 export function AlerteErreur({ erreur }: { erreur: ErreurApi }) {

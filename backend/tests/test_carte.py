@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy.orm import Session
 
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
-from app.models import EtudeJson
+from app.models import Document, EtudeJson
 from tests.aides import erreur, evenements_audit, requetes_sql
 from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
 
@@ -756,3 +757,142 @@ def test_carte_deal_id_obligatoire(requete_carte, entetes_read, make_liaison) ->
 
     assert reponse.status_code == 422
     assert erreur(reponse)["code"] == "validation_error"
+
+
+# --- Aperçu des documents, carte de la barre latérale (§7.1, §15.31) -------------------------
+
+
+CHEMIN_CARTE_RESUME = "/api/v1/carte/resume"
+
+
+def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
+    requete_carte,
+    entetes_read,
+    make_liaison,
+    make_etude,
+    make_type_document,
+    type_reference,
+    make_document,
+    transaction_hubspot,
+    contacts_hubspot,
+    respx_router,
+) -> None:
+    """§7.1 : documents d'étude et d'intervenant à plat, plus récents d'abord ; la trésorerie,
+    importée de la comptabilité, n'y est pas.
+
+    Lu en base seule : les routes HubSpot que lit `/contexte` sont déclarées, et aucune n'est
+    appelée — ni la vérification de cohérence, ni les noms (MET-18).
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    lecture_transaction = transaction_hubspot()
+    contacts_hubspot((("C-7", ("Intervenant.e",), {"firstname": "Léa"}),))
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    make_document(etude=etude, type_document=type_reference("PC"), nom_fichier="PC.docx")
+    facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
+    make_document(etude=etude, type_document=facture, nom_fichier="FA.pdf")
+    make_document(
+        etude=etude,
+        type_document=type_reference("RM"),
+        nom_fichier="RM C-7.docx",
+        hubspot_contact_id="C-7",
+    )
+    make_document(etude=etude, type_document=type_reference("CE"), nom_fichier="CE.docx")
+
+    with requetes_sql() as requetes:
+        reponse = requete_carte(
+            CHEMIN_CARTE_RESUME, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+        )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert set(charge) == {"etude", "documents"}
+    assert charge["etude"] == {"numero": "0421"}
+    assert [document["nom_fichier"] for document in charge["documents"]] == [
+        "CE.docx",
+        "RM C-7.docx",
+        "PC.docx",
+    ]
+    assert charge["documents"][0]["statut_libelle"] == "Brouillon"
+    assert charge["documents"][0]["lien_drive"]
+    # Aucun appel sortant : ni HubSpot (cohérence, noms), ni ETIC Members (droits en en-têtes).
+    assert not lecture_transaction.called
+    assert respx_router.calls.call_count == 0
+    # Trois requêtes : liaison, étude, page des documents (type joint, trésorerie exclue dans la
+    # requête). Ni compte ni types d'avenant, que l'aperçu n'affiche pas ; sans avenant dans la
+    # page, la relation d'origine ne coûte rien. Le N+1 est gardé par le test suivant.
+    assert len(requetes) == 3, requetes
+    assert "server-timing" in reponse.headers
+
+
+def test_resume_cout_sql_independant_du_nombre_de_documents(
+    requete_carte, entetes_read, make_liaison, make_etude, type_reference, make_document, db
+) -> None:
+    """Sans N+1 : dix documents de plus — signés, avec ou sans avenant — ne coûtent aucune
+    requête de plus. Le rang de chaque avenant est servi."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    convention = type_reference("CE")
+    avenant_type = type_reference("CEAV")
+
+    def _avenant_de(origine: Document) -> Document:
+        avenant = make_document(etude=etude, type_document=avenant_type)
+        avenant.document_parent_id = origine.id
+        db.commit()
+        return avenant
+
+    _avenant_de(make_document(etude=etude, type_document=convention, statut="signe"))
+
+    def _compter() -> tuple[int, list[dict[str, Any]]]:
+        with requetes_sql() as requetes:
+            reponse = requete_carte(
+                CHEMIN_CARTE_RESUME,
+                hubspot_deal_id=etude.hubspot_deal_id,
+                entetes_droits=entetes_read,
+            )
+        assert reponse.status_code == 200, reponse.text
+        return len(requetes), reponse.json()["documents"]
+
+    un_avenant, _ = _compter()
+    for rang in range(5):
+        signee = make_document(etude=etude, type_document=convention, statut="signe")
+        if rang % 2:
+            _avenant_de(signee)
+            _avenant_de(signee)
+
+    compte, servis = _compter()
+    assert compte == un_avenant
+    assert sorted(document["rang_avenant"] or 0 for document in servis) == [0] * 6 + [1, 1, 1, 2, 2]
+
+
+def test_resume_transaction_sans_etude_etat_vide(
+    requete_carte, entetes_read, make_liaison, respx_router
+) -> None:
+    """HUB-06 : `etude: null` et aucun document, jamais une erreur — et rien de plus n'est lu."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+
+    with requetes_sql() as requetes:
+        reponse = requete_carte(
+            CHEMIN_CARTE_RESUME, hubspot_deal_id="DEAL-SANS-ETUDE", entetes_droits=entetes_read
+        )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {"etude": None, "documents": []}
+    assert not [requete for requete in requetes if "FROM documents" in requete]
+    assert respx_router.calls.call_count == 0
+
+
+def test_resume_sans_droit_du_tout_ne_lit_rien(
+    requete_carte, droits_carte, make_liaison, make_etude
+) -> None:
+    """AUTH-06 : sans `eticdocs.read`, 403 avant toute lecture de l'étude ou de ses documents."""
+    droits_carte("M-1", permissions=())
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    make_etude(hubspot_deal_id="DEAL-0421")
+
+    with requetes_sql() as requetes:
+        reponse = requete_carte(CHEMIN_CARTE_RESUME, hubspot_deal_id="DEAL-0421")
+
+    assert reponse.status_code == 403, reponse.text
+    assert erreur(reponse)["details"]["required_permission"] == PERMISSION_READ
+    assert not [requete for requete in requetes if "FROM etudes" in requete]
+    assert not [requete for requete in requetes if "FROM documents" in requete]

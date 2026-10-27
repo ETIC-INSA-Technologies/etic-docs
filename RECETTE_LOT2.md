@@ -63,9 +63,9 @@ le contrôle avec HubSpot ; un contexte complémentaire les lève, et l'écart �
 apparaît ensuite.
 L'audit porte `phasage.depot` puis `phasage.analyse` (et `phasage.contexte` si un contexte a été
 saisi). Le PDF est rangé dans le dossier Drive de l'étude mais **n'est pas un document
-d'étude** : il n'apparaît pas dans la liste « Documents d'étude » de la carte ni dans
-l'explorateur de l'admin (aucun `document.import`) ; il s'ouvre par le lien que portent la
-section phasage de la carte et l'écran phasage de l'étude dans l'admin.
+d'étude** : il n'apparaît ni dans l'onglet « Documents » de la carte d'étude, ni dans l'aperçu des
+documents, ni dans l'explorateur de l'admin (aucun `document.import`) ; il s'ouvre par le lien
+que portent l'onglet « Phasage » de la carte et l'écran phasage de l'étude dans l'admin.
 
 **À noter au passage** — la durée de l'appel (NFR-10 borne à 120 s), la consommation rendue, si
 le résultat déclare des **manques**, et si les **semaines** de chaque phase ont été lues (elles
@@ -106,22 +106,23 @@ et, si elle apporte la date de signature, les dates calculées des phases. L'aud
 
 ### 5. Frais de l'étude, rétribution des intervenants, proposition commerciale — HUB-11, HUB-12, MET-19, GEN-08
 
-**Faire** — Dans « Documents d'étude », ouvrir « Frais » : 15 % de frais de gestion, 200 €
-d'éco-participation, enregistrer. « Rafraîchir la synchro », puis rouvrir « Frais ».
+**Faire** — Dans l'onglet « Trésorerie » de la carte d'étude, saisir les frais : 15 % de frais
+de gestion, 200 € d'éco-participation, enregistrer. « Rafraîchir la synchro », puis relire les
+frais.
 
 **Attendu** — Pendant la saisie, chaque frais affiche son équivalent dans l'autre unité. Après
 enregistrement et resynchronisation, les deux montants en euros sont inchangés, et le JSON
 d'étude (admin) les porte dans `transaction` et `frais_saisis`. L'audit porte `frais.fixation`.
 
 **Faire** — Avant tout taux, générer le RM d'un intervenant depuis sa ligne : la génération doit
-être refusée. Puis, dans « Gestion intervenants », ouvrir « Rétribution » : descendre un taux à
-45 %, lire l'avertissement, le remonter à 55 %, fixer 55 % pour chaque intervenant, enregistrer.
-Rouvrir la fenêtre.
+être refusée. Puis, dans le tableau de l'onglet « Intervenants », descendre un taux à 45 %, lire
+l'avertissement, le remonter à 55 %, fixer 55 % pour chaque intervenant, enregistrer les taux.
+Recharger la fiche.
 
-**Attendu** — Le RM sans taux est refusé, la donnée manquante renvoyant à la fenêtre
-« Rétribution ». La fenêtre liste les deux intervenants. Le pas est de **1 %**. Hors de la
-fourchette **50–60 %**, un avertissement s'affiche sans bloquer. À la réouverture, les taux sont
-pré-remplis. L'audit porte `retribution.confirmation`.
+**Attendu** — Le RM sans taux est refusé, la donnée manquante renvoyant à l'onglet
+« Intervenants ». Le tableau propose un taux pour les deux intervenants. Le pas est de **1 %**.
+Hors de la fourchette **50–60 %**, un avertissement s'affiche sans bloquer. Après rechargement,
+les taux sont pré-remplis. L'audit porte `retribution.confirmation`.
 
 **Faire** — Générer la proposition commerciale.
 
@@ -334,8 +335,8 @@ générer. Rouvrir ensuite la fenêtre de la PC.
 
 #### 12.6 Livrables, PVF et PVFR — GEN-14, MET-20, §15.29
 
-**Faire** — Générer le PVF, puis le PVFR d'un livrable intermédiaire depuis la section
-« Livrables » de la carte.
+**Faire** — Générer le PVF, puis le PVFR d'un livrable intermédiaire depuis les livrables de
+l'onglet « Documents » de la carte d'étude.
 
 **Attendu** —
 - [ ] Le PVF porte un tableau des livrables, une ligne par livrable ; sa référence est

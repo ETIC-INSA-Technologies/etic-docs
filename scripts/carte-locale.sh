@@ -161,11 +161,23 @@ lancer_hs() {
     echo "CLI HubSpot absente (hs) : hubspot-card/README.md § 1." >&2
     exit 1
   fi
-  # Session à part : `stop` arrête tout le groupe (hs et son esbuild). Le shell écrit son PID
-  # puis se remplace par hs, qui garde donc ce PID.
-  setsid -f bash -c 'echo $$ >"$1" && cd "$2" && exec hs project dev \
-    --project-account "$3" --testing-account "$3"' _ \
-    "$HS_PID" "$RACINE/hubspot-card" "$HUBSPOT_PORTAL_ID" >"$ETAT/hs.log" 2>&1 </dev/null
+  # Session à part : `stop` arrête tout le groupe (ce shell, script, hs et son esbuild) par le
+  # PID que le shell écrit. L'app a deux cartes : hs demande, sur un terminal, lesquelles servir.
+  # `script` lui en donne un, et l'entrée répond « toutes » (a, Entrée) dès que la question
+  # paraît dans le journal ; elle reste ensuite ouverte, sinon hs s'arrête.
+  setsid -f bash -c 'echo $$ >"$1" && cd "$2" || exit 1
+    {
+      for ((i = 0; i < 180; i++)); do
+        if grep -q "would you like to run" "$4" 2>/dev/null; then
+          printf a && sleep 0.5 && printf "\r" && break
+        fi
+        grep -q "Running extension" "$4" 2>/dev/null && break
+        sleep 1
+      done
+      exec sleep infinity
+    } | script -qfec "hs project dev --project-account $3 --testing-account $3" /dev/null' _ \
+    "$HS_PID" "$RACINE/hubspot-card" "$HUBSPOT_PORTAL_ID" "$ETAT/hs.log" \
+    >"$ETAT/hs.log" 2>&1 </dev/null
   local i
   for ((i = 0; i < 180; i++)); do
     if grep -q "Running extension" "$ETAT/hs.log" 2>/dev/null; then

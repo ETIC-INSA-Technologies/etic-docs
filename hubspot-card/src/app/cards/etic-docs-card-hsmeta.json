@@ -2,9 +2,9 @@
   "uid": "etic_docs_carte_transaction",
   "type": "card",
   "config": {
-    "name": "ETIC Docs",
-    "description": "Documents d'etude, documents de tresorerie et intervenants de l'etude rattachee a cette transaction.",
-    "entrypoint": "/app/cards/EticDocsCard.tsx",
+    "name": "Documents ETIC Docs",
+    "description": "Apercu des documents de l'etude rattachee a cette transaction : type, lien Drive et statut, sans action.",
+    "entrypoint": "/app/cards/CarteResume.tsx",
     "location": "crm.record.sidebar",
     "objectTypes": ["DEALS"]
   }

@@ -11,5 +11,13 @@
       "Bash(git branch -D:*)"
     ]
   },
+  "extraKnownMarketplaces": {
+    "claude-outils": {
+      "source": { "source": "github", "repo": "ETIC-INSA-Technologies/claude-outils" }
+    }
+  },
+  "enabledPlugins": {
+    "methode@claude-outils": true
+  },
   "deniedMcpServers": [{ "serverName": "claude.ai Canva" }, { "serverName": "claude.ai Webflow" }]
 }

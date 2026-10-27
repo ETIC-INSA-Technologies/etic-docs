@@ -15,7 +15,7 @@
  *
  * Les champs texte remontent à chaque frappe (`onInput`) ; les nombres, comme dans la fenêtre de
  * rétribution, par leurs boutons ou à la sortie du champ (comportement du SDK). L'éditeur s'affiche
- * dans la fenêtre ou le panneau qui l'appelle : il n'ouvre aucune fenêtre à lui.
+ * dans la fenêtre ou l'onglet qui l'appelle : il n'ouvre aucune fenêtre à lui.
  */
 
 import {

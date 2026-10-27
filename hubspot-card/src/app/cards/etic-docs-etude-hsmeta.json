@@ -1,0 +1,11 @@
+{
+  "uid": "etic_docs_carte_etude",
+  "type": "card",
+  "config": {
+    "name": "Étude ETIC Docs",
+    "description": "Etude rattachee a cette transaction : documents, intervenants, phasage technique et tresorerie, avec leurs actions.",
+    "entrypoint": "/app/cards/CarteEtude.tsx",
+    "location": "crm.record.tab",
+    "objectTypes": ["DEALS"]
+  }
+}
