@@ -26,10 +26,9 @@
 # (`schedule`, les audits seuls) : un avis publié entre deux commits se voit le jour même,
 # pas au prochain push.
 #
-# Contrôles obligatoires de GitHub : indisponibles sur ce dépôt (privé, organisation en
-# plan Free — l'API des protections de branche et des rulesets répond 403, constaté le
-# 2026-10-27). Rien ne lie donc encore le déploiement au verdict de la CI : EXPLOITATION.md
-# §4, action 12.
+# Aucune règle GitHub (contrôles obligatoires) n'impose ce verdict, et aucune n'est prévue :
+# Dokploy déploie chaque push sur `main`, rouge ou vert. Lier le déploiement au verdict de la
+# CI reste à décider : EXPLOITATION.md §4, action 12.
 # =============================================================================
 
 name: CI
