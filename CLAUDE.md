@@ -4,8 +4,8 @@ Gestion documentaire des études d'ETIC : API FastAPI (`backend/`), admin React/
 carte HubSpot (`hubspot-card/`). Le Lot 1 (socle) et le Lot 2 (documents d'étude et intervenants,
 leur génération, analyse du phasage technique par Claude, et la **génération composée** ajoutée le
 2026-10-19, cahier §5.7) sont **livrés** ; leurs
-recettes de bout en bout (cahier §13.2, §13.4) restent à jouer sur les services réels —
-`RECETTE_LOT2.md` est la fiche de passage de §13.4. Le Lot 3 (cahier §3.4) n'est
+recettes de bout en bout (cahier §13.2, §13.4) restent à jouer sur les services réels. Le Lot 3
+(cahier §3.4) n'est
 pas spécifié. Un point non livré porte un
 marqueur `TODO(Lot <n> — …§<section>)` (Lot 2 : avec son exigence, `TODO(Lot 2 — <exigence>,
 §<section>)`) ; un endpoint non livré répond `501`.
@@ -23,7 +23,7 @@ section utile, jamais le fichier entier.
 | HubSpot, Drive/Docs/Slides, Anthropic | `INTEGRATIONS.md` (§1, §3, §6 ; §7 points à confirmer) |
 | Auth, SSO, droits ETIC Members | `docs/etic-members/AUTHENTICATION.md` §0 d'abord, puis le dépôt frère |
 | Carte HubSpot : contrat, diagnostic, scopes | `hubspot-card/README.md` |
-| Déploiement, variables, sauvegardes | `README.md` § « Déploiement sur le VPS », « Sauvegarde » |
+| Déploiement, variables, sauvegardes | `EXPLOITATION.md` (§1 déploiement, §3 sauvegarde, §4 hors dépôt) ; `.env.example` |
 | Audits passés (synthèse, rapports) | `.git/audit/<date>-<sujet>/SYNTHESE.md` (non versionné) |
 
 Un symbole listé dans `ARCHITECTURE.md`, une table de `DATABASE.md`, un contrat d'`INTEGRATIONS.md`
@@ -155,7 +155,7 @@ de schéma exposé (`verifier.sh contrat` le fait).
 
 Un push sur `main` est redéployé en production par Dokploy dans la minute, migrations comprises.
 Aucun accès aux logs ni à la base de production depuis le poste : Lino colle les logs. Déploiement,
-variables d'environnement et routage : `README.md` § « Déploiement sur le VPS ». Skills de projet :
+variables d'environnement et routage : `EXPLOITATION.md` §1. Skills de projet :
 `/deployer-carte [prod|dev]` (upload HubSpot : `prod` depuis `main` seulement, `dev` sur le compte
 de test), `/demo-locale` (voir l'admin avec des données, captures par l'agent `navigateur`),
 `/voir-carte` (la carte terminée dans une fiche du compte de test, agent `navigateur-hubspot`).

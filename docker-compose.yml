@@ -236,7 +236,7 @@ services:
   # atomique, et élagage local UNIQUEMENT après une vérification réussie.
   #
   # `docker compose run --rm --entrypoint sh backup …` (procédure de
-  # restauration, README.md) active le profil `dev` de lui-même : les commandes
+  # restauration, EXPLOITATION.md §3) active le profil `dev` de lui-même : les commandes
   # documentées restent valables telles quelles.
   backup:
     profiles: ["dev"]

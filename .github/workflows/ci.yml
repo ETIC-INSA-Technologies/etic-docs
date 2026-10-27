@@ -21,7 +21,7 @@
 #
 # Ces sept jobs sont à déclarer comme « required status checks » sur la branche
 # `main` : sans cela, DEP-02 (« un échec bloque la livraison ») n'est pas
-# réellement satisfait — voir README.md § « Actions de configuration ». GitHub
+# réellement satisfait — voir EXPLOITATION.md §4 (action 12). GitHub
 # les connaît par leur `name:` affiché, à reprendre à l'identique :
 #
 #   1 · Backend (ruff + pytest)

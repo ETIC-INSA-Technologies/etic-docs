@@ -13,7 +13,8 @@
 > | Contrat exact de l'API (schémas de requête/réponse) | OpenAPI — `/docs` (généré par FastAPI) |
 > | Intégrations externes (HubSpot, Google Drive, Anthropic, LiveConsent, ETIC Members) | `INTEGRATIONS.md` |
 > | Variables d'environnement | `.env.example` (commenté) |
-> | Installation, développement, déploiement | `README.md` |
+> | Installation, développement | `README.md` |
+> | Déploiement, sauvegarde, restauration, configuration hors dépôt | `EXPLOITATION.md` |
 >
 > **Règle de maintenance** : quand une règle métier change, ce document est mis à jour ; quand seul
 > un détail d'implémentation change, seuls les documents vivants bougent. La numérotation des
@@ -760,7 +761,7 @@ Arborescence et répartition fichiers/métadonnées : INT-03 à INT-05 (§6.3).
 
 ### 10.2 Exigences de déploiement
 
-- **DEP-01** — L'application se déploie par Docker Compose sur le VPS (projet Dokploy) ; l'admin est servi en HTTPS sur `docs.etic-insa.com` derrière le reverse proxy existant, le Traefik de Dokploy. *CA : procédure documentée dans `README.md` et reproductible ; l'admin répond en HTTPS sur ce domaine.*
+- **DEP-01** — L'application se déploie par Docker Compose sur le VPS (projet Dokploy) ; l'admin est servi en HTTPS sur `docs.etic-insa.com` derrière le reverse proxy existant, le Traefik de Dokploy. *CA : procédure documentée dans `EXPLOITATION.md` et reproductible ; l'admin répond en HTTPS sur ce domaine.*
 - **DEP-02** — La CI exécute lint et tests sur chaque commit ; un échec bloque la livraison. *CA : un commit cassant un test rend la CI rouge et empêche le déploiement.*
 - **DEP-03** — La base `eticdocs` est couverte par les sauvegardes de l'instance ETIC Data ; une **restauration est testée** au moins une fois avant la mise en production. *CA : compte rendu du test de restauration.*
  
@@ -868,7 +869,7 @@ Le Lot 2 est accepté quand : (1) chaque exigence nouvelle ou amendée au Lot 2 
     - le PVF porte les livrables, le PVFR un seul (`3732/PVFR2`) ; le RM porte le numéro d'intervenant (rang de son premier RM) ;
     - un avenant (`3732/CE/AV1`, fichier `3732 - CE AV1 - …`), puis, sur l'étude d'un BC, un BC rectificatif (`3985/BC1/RE1`, cité à la place du BC) et un avenant ajouté ; une seule rupture, sans numéro (`3732/CE/RU`), la seconde étant refusée (§15.27, §15.29) ;
     - la civilité suit la personne et son absence refuse la génération (§15.21) ; un template en ancienne syntaxe est refusé avec la forme anglaise à écrire (§15.30) ;
-    - chaque document se retouche dans Slides ou Docs (GEN-09 à GEN-19). Détail pas à pas : `RECETTE_LOT2.md`, étape 12.
+    - chaque document se retouche dans Slides ou Docs (GEN-09 à GEN-19).
  
 ## 14. Risques et points de vigilance
 

@@ -36,7 +36,7 @@ rien à faire. Le verrou est tenu par une connexion dédiée pendant toute la s�
 fermeture — y compris si le processus meurt, puisque PostgreSQL libère les verrous de session avec
 la connexion.
 
-Équivalent manuel, depuis `backend/` (README.md « Migrations de base de données ») :
+Équivalent manuel, depuis `backend/` (README.md « Migrations ») :
 
     alembic upgrade head
     python -m seeds.seed
