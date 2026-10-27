@@ -146,13 +146,13 @@ ACTIONS_ORIGINE_DONNEE: Final[Mapping[str, str]] = MappingProxyType(
             "Cette donnée vient du phasage technique : déposez-le, ou appliquez une analyse "
             "qui la renseigne."
         ),
-        # Le taux se règle dans une seule fenêtre, celle de la carte (GEN-08) : la phrase est
-        # lue aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et l'édition du
-        # JSON d'étude (MET-17) que l'admin garde.
+        # Le taux se règle en place, dans l'onglet « Intervenants » de la carte d'étude (GEN-08) :
+        # la phrase est lue aussi dans l'admin, qui n'en a pas — elle nomme donc la carte, et
+        # l'édition du JSON d'étude (MET-17) que l'admin garde.
         "retribution": (
-            "Le taux de rétribution n'est pas fixé : réglez-le avec le bouton « Rétribution » de "
-            "la section « Gestion intervenants » de la carte HubSpot (ou dans le JSON d'étude "
-            "depuis l'admin), puis relancez la génération."
+            "Le taux de rétribution n'est pas fixé : réglez-le dans l'onglet « Intervenants » de "
+            "la carte d'étude HubSpot (ou dans le JSON d'étude depuis l'admin), puis relancez "
+            "la génération."
         ),
         "annuaire": (
             "Ce poste n'est pas pourvu dans l'annuaire ETIC : complétez-le, puis relancez la "

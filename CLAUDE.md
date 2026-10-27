@@ -53,8 +53,9 @@ Il rejoue les jobs de la CI (ruff, pytest, `gen:api`, oxlint, vitest, build, car
 des migrations), une ligne par étape, et **ne relance pas une étape dont les fichiers n'ont pas changé**
 depuis son dernier succès. `--corriger` applique d'abord ruff et prettier (en worktree seulement) ;
 `--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque
-chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv en
-retard sur la CI — la commande de mise à niveau est donnée).
+chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv ou
+`node_modules` en retard — la commande de mise à niveau est donnée —, vulnérabilité trouvée par
+`npm audit`, que la CI refusera, ou par `pip-audit` sur le venv).
 Un échec affiche la fin de son journal et le chemin du journal complet : le lire, ne pas relancer
 pour voir la sortie. Ne pas lancer de suite complète à la main.
 
@@ -63,7 +64,7 @@ En itération, seulement le(s) fichier(s) concerné(s) :
   (déjà dans `addopts`) et sans `| tail` (il masque le code de retour et le nom du test fautif).
   L'interpréteur est toujours `backend/.venv/bin/python` (ruff : `backend/.venv/bin/ruff`).
 - Admin, depuis `frontend/` : `npx vitest run src/pages/X.test.tsx`.
-- Carte, depuis `hubspot-card/src/app/cards/` : `npx vitest run EticDocsCard.test.tsx` (et tout
+- Carte, depuis `hubspot-card/src/app/cards/` : `npx vitest run CarteEtude.test.tsx` (et tout
   npm) ; mais `hs` depuis `hubspot-card/`.
 
 Pièges fréquents : 100 colonnes, docstrings et commentaires compris (E501, que `ruff format` ne
@@ -75,7 +76,8 @@ de schéma exposé (`verifier.sh contrat` le fait).
 - **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
   (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
   au checkout principal — ne jamais y lancer `pip install` ni `npm install`, qui écriraient dans
-  ceux de `main`). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
+  ceux de `main` ; un `package-lock.json` modifié reçoit du script des `node_modules` propres au
+  worktree). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
   sous-agents partent de la branche de leur session). Lecture, diagnostic, audit sans
   correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
@@ -100,14 +102,18 @@ de schéma exposé (`verifier.sh contrat` le fait).
   corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
   fusionnée). **Jamais de push** : un push sur `main` part en production, c'est Lino qui pousse.
-- **Sous-agents** qui modifient du code : `subagent_type: "implementeur"` (son worktree part du
-  HEAD de la session) ; un audit en lecture seule : `subagent_type: "auditeur"`. La session
+- **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
+  part du HEAD de la session) ; un audit en lecture seule : `subagent_type: "methode:auditeur"`
+  (plugin `methode`, dépôt `ETIC-INSA-Technologies/claude-outils`, déclaré dans
+  `.claude/settings.json` ; ces agents génériques lisent ce fichier pour les commandes, cibles et
+  documents du projet). Un agent qui écrit une migration nomme la cible `migrations` : sans
+  Docker, `verifier.sh` sort alors en code 3 et le cycle PostgreSQL reste à jouer. La session
   fusionne chaque branche d'agent dans la sienne dès son rapport, lance `verifier.sh`, puis
   supprime aussitôt le worktree et la branche de l'agent (une commande git simple par appel : le
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
   comme ci-dessus.
 - **Navigateur** : seulement par le sous-agent `subagent_type: "navigateur"` (portée utilisateur,
-  `~/.claude/agents/`), pas de MCP Playwright dans la session — il démarrait avec chaque session
+  `~/.claude/agents/`, installé par `/methode:installer-navigateur`), pas de MCP Playwright dans la session — il démarrait avec chaque session
   (~200 Mo chacune) et a contribué à saturer WSL. L'agent démarre le sien, le ferme, nettoie ses
   restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues
   avant de lancer `bash ~/.claude/scripts/nettoyer-playwright.sh` (arrête les serveurs et

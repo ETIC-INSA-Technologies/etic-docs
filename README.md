@@ -338,15 +338,31 @@ dépendances installées et la commande n'ont pas changé depuis son dernier suc
 vitest, build, migrations) s'attendent sous un verrou commun. Un échec affiche le chemin de son
 journal complet : `.git/verifier/` sur le checkout principal, `.git/worktrees/<nom>/verifier/` dans
 un worktree. Une dernière ligne `⚠ Vert, mais : …` signale une étape non jouée (Docker absent), un
-`openapi.gen.ts` régénéré à commiter, ou un venv en retard sur les versions que la CI installerait
-(contrôle en ligne une fois par jour ; rien n'est installé, la commande à lancer depuis le checkout
-principal est affichée). Restent propres à la CI : `pip-audit` / `npm audit` et la construction des
-images Docker.
+`openapi.gen.ts` régénéré à commiter, ou le constat d'un **contrôle** — rien n'est installé, la
+commande qui y remédie est affichée :
+
+| Contrôle | Quand | Ce qu'il signale |
+|---|---|---|
+| `node_modules` en retard (admin, carte) | à chaque exécution | paquets installés dans une autre version que celle du `package-lock.json` (lue dans chaque paquet installé, pas dans `node_modules/.package-lock.json`, qui peut mentir) |
+| venv en retard (backend) | une fois par jour, réseau | paquets du venv plus anciens que ceux que la CI installerait (`pip install --dry-run`) |
+| `npm audit` (admin, carte) | une fois par jour, réseau | vulnérabilité haute ou critique du lockfile, comme le job 3 |
+| `pip-audit` (backend) | une fois par jour, réseau | vulnérabilité de l'environnement figé du venv — l'arbre de la CI est résolu à neuf, le contrôle du venv en retard couvre l'écart |
+
+Un contrôle quotidien tourne en arrière-plan pendant les étapes ; il est rejoué quand ce qu'il lit
+change (lockfile, venv) ou le lendemain, et un échec réseau est silencieux, retenu une heure. Un avis
+de sécurité publié rend la CI rouge sans qu'aucun fichier change : ces contrôles le voient avant le
+push. Reste propre à la CI : la construction des images Docker. Le script suit le gabarit du plugin
+`methode` (claude-outils) : seul son bloc PROJET est propre à ETIC Docs, le moteur se met à jour par
+`/methode:initialiser-methode mise-a-jour`.
 
 Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` relie le venv et les
 `node_modules` du checkout principal plutôt que de tout réinstaller. Il compare à chaque exécution
-(et `verifier.sh` à chaque démarrage) les dépendances déclarées à celles de main : une divergence
-fait échouer, car on n'installe jamais rien à travers ces liens.
+(et `verifier.sh` à chaque démarrage) les dépendances déclarées à celles de main. Un
+`package-lock.json` modifié dans le worktree (mise à jour, correctif d'audit) : le lien est retiré
+et `npm ci` installe des `node_modules` propres au worktree, réinstallés si le lockfile change
+encore, reliés de nouveau à main s'il y revient. Toute autre divergence (le
+`[project]` de `backend/pyproject.toml`) fait échouer, car on n'installe jamais rien à travers ces
+liens.
 
 Une session Claude Code entrée dans un worktree y range sa conversation : arrêtée avant d'en
 ressortir (poste éteint), elle n'apparaît plus dans la liste des sessions d'`etic_docs`.

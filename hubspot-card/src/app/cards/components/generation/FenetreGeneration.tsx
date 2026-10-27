@@ -1,14 +1,14 @@
 /**
  * Fenêtre de génération d'un document (HUB-08, HUB-09, §15.14) : choix du type, aperçu, demandes
  * du serveur (`Demandes.tsx` : désignation, confirmation), données manquantes, puis « Générer ».
- * Le parcours est décrit dans `ActionGeneration.tsx`.
  * Le taux de rétribution ne se règle pas ici : un taux manquant est une donnée manquante, qui
- * renvoie à la fenêtre « Rétribution » de « Gestion intervenants » (GEN-08).
+ * renvoie à l'onglet « Intervenants » (GEN-08).
  *
- * Un seul composant pour tous les déclencheurs : le bouton « Créer un document » d'une section ou
- * d'un intervenant (`ActionGeneration`), et l'entrée « Faire un avenant » d'un document signé
- * (`ActionAvenant`). L'état vient de l'appelant (`useGeneration`), qui fixe l'intervenant et le
- * document d'origine.
+ * La carte d'étude n'a qu'**une** génération pour tous ses déclencheurs (bouton « Nouveau … »,
+ * entrée « Faire un … » d'un document signé, ligne d'intervenant ou de livrable). Son seul
+ * appelant, `milieu/generation/FenetreUnique.tsx`, tient l'état (`useGeneration`) : il fixe la
+ * cible à l'ouverture (`onOuverture`), ne remplit que la copie ouverte (`fermee`) et fournit
+ * l'action sous une donnée manquante (`actionDonneeManquante`).
  */
 
 import {
@@ -25,8 +25,10 @@ import {
   useExtensionActions,
 } from '@hubspot/ui-extensions';
 
-import type { TypeGenerable } from '../../api/types.ts';
-import type { EmplacementCarte } from '../../extension.ts';
+import type { ReactNode } from 'react';
+
+import type { DonneeManquante, TypeGenerable } from '../../api/types.ts';
+import type { EmplacementOnglet } from '../../extension.ts';
 import type { EtatGeneration } from '../../hooks/useGeneration.ts';
 import {
   MOTIF_SAISIE_EN_COURS,
@@ -38,12 +40,9 @@ import { Demandes, DocumentExistant } from './Demandes.tsx';
 import { DonneesManquantes } from './DonneesManquantes.tsx';
 import { IncoherencesOuvertes } from './IncoherencesOuvertes.tsx';
 
-/** Aucun nom connu : les intervenants sont désignés par leur identifiant (MET-18). */
-const SANS_NOMS: ReadonlyMap<string, string> = new Map();
-
 interface ProprietesFenetreGeneration {
   generation: EtatGeneration;
-  /** Identifiant unique de la fenêtre : une par section, par intervenant, par avenant. */
+  /** Identifiant unique de la fenêtre : une par déclencheur de la carte. */
   idFenetre: string;
   titreFenetre: string;
   /**
@@ -57,9 +56,24 @@ interface ProprietesFenetreGeneration {
    */
   typeImpose?: number;
   /** Noms des intervenants, pour une demande d'intervenant (MET-16) ; à défaut, leur identifiant. */
-  nomsIntervenants?: ReadonlyMap<string, string>;
+  nomsIntervenants: ReadonlyMap<string, string>;
   /** Relit le contexte de la carte : appelée à la fermeture après un refus pour incohérence. */
   onRafraichirContexte: () => void;
+  /**
+   * L'appelant fixe la cible, puis remet la génération à zéro et simule le type imposé une fois
+   * ses options à jour : la fenêtre repart vierge à chaque ouverture, un aperçu vieux de dix
+   * minutes ne disant plus ce que la génération ferait maintenant.
+   */
+  onOuverture: () => void;
+  /** Appelée à la fermeture, après la relecture éventuelle et la remise à zéro. */
+  onFermeture: () => void;
+  /**
+   * Copie d'une fenêtre qui n'est pas celle ouverte : le `Modal` seul, sans corps. Le contenu d'un
+   * `overlay` est transmis à l'hôte même fermé ; une copie par déclencheur n'en porte donc rien.
+   */
+  fermee: boolean;
+  /** Action proposée sous une donnée manquante (régler le taux), ou rien. */
+  actionDonneeManquante: (manquante: DonneeManquante) => ReactNode;
 }
 
 export function FenetreGeneration({
@@ -68,12 +82,16 @@ export function FenetreGeneration({
   titreFenetre,
   typesProposables,
   typeImpose,
-  nomsIntervenants = SANS_NOMS,
+  nomsIntervenants,
   onRafraichirContexte,
+  onOuverture,
+  onFermeture,
+  fermee,
+  actionDonneeManquante,
 }: ProprietesFenetreGeneration) {
   // Seul `closeOverlay` referme la fenêtre : le second argument des `onClick`
   // (`reactions.closeModal`) est sans effet sur la plateforme 2026.03.
-  const { closeOverlay } = useExtensionActions<EmplacementCarte>();
+  const { closeOverlay } = useExtensionActions<EmplacementOnglet>();
   const { apercu, actionEnCours } = generation;
   const occupe = actionEnCours !== null;
   // Une correction ouverte ou un acompte modifié retient « Générer » : la génération partirait
@@ -93,34 +111,40 @@ export function FenetreGeneration({
     (type) => type.id === generation.typeChoisiId,
   );
 
+  const proprietesFenetre = {
+    id: idFenetre,
+    title: titreFenetre,
+    // `lg` : le choix du type entraîne la simulation, les manques et la confirmation dans la
+    // même fenêtre. En `md`, tout cela défilait.
+    width: 'lg' as const,
+    onOpen: onOuverture,
+    onClose: () => {
+      // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
+      // avec lui la fenêtre encore ouverte qui affiche le refus. Une correction enregistrée
+      // aussi : elle a pu ouvrir ou lever un phasage incohérent, que le bandeau doit suivre.
+      if (
+        generation.refusIncoherence ||
+        generation.incoherencesCreees !== null
+      ) {
+        onRafraichirContexte();
+      }
+      generation.reinitialiser();
+      onFermeture();
+    },
+  };
+
+  if (fermee) {
+    return (
+      <Modal {...proprietesFenetre}>
+        <ModalBody>
+          <LoadingSpinner label="Ouverture…" size="extra-small" />
+        </ModalBody>
+      </Modal>
+    );
+  }
+
   return (
-    <Modal
-      id={idFenetre}
-      title={titreFenetre}
-      // `lg` : le choix du type entraîne la simulation, les manques et la confirmation dans la
-      // même fenêtre. En `md`, tout cela défilait.
-      width="lg"
-      // La fenêtre repart vierge à chaque ouverture : un aperçu vieux de dix minutes ne dit
-      // plus ce que la génération ferait maintenant. Un type imposé est simulé aussitôt.
-      onOpen={() => {
-        generation.reinitialiser();
-        if (typeImpose !== undefined) {
-          generation.choisirType(typeImpose);
-        }
-      }}
-      onClose={() => {
-        // Relu à la fermeture, pas au refus : le bandeau d'incohérence retire ce bouton, et
-        // avec lui la fenêtre encore ouverte qui affiche le refus. Une correction enregistrée
-        // aussi : elle a pu ouvrir ou lever un phasage incohérent, que le bandeau doit suivre.
-        if (
-          generation.refusIncoherence ||
-          generation.incoherencesCreees !== null
-        ) {
-          onRafraichirContexte();
-        }
-        generation.reinitialiser();
-      }}
-    >
+    <Modal {...proprietesFenetre}>
       <ModalBody>
         <Flex direction="column" gap="small">
           {typeImpose === undefined ? (
@@ -186,7 +210,10 @@ export function FenetreGeneration({
 
               <IncoherencesOuvertes incoherences={incoherences} />
 
-              <DonneesManquantes manquantes={manquantes} />
+              <DonneesManquantes
+                manquantes={manquantes}
+                action={actionDonneeManquante}
+              />
 
               {manquantes.length > 0 || incoherences.length > 0 ? (
                 <LoadingButton

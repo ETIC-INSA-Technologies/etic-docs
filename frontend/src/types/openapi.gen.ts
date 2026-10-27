@@ -777,6 +777,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/carte/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aperçu des documents de l'étude d'une transaction (§7.1)
+         * @description Carte de la barre latérale : l'étude et ses documents, **lus en base seule**.
+         *
+         *     Aucun appel à HubSpot : ni vérification de cohérence — la carte d'étude la fait à la même
+         *     ouverture de fiche —, ni noms d'intervenants (MET-18), que cette carte n'affiche pas. Une
+         *     transaction sans étude rend `etude: null` (HUB-06), jamais une erreur.
+         */
+        get: operations["resume_api_v1_carte_resume_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/carte/resynchroniser": {
         parameters: {
             query?: never;
@@ -3139,6 +3163,37 @@ export interface components {
             livrable_id: string;
         };
         /**
+         * DocumentResumeOut
+         * @description Document tel que l'aperçu le liste (§7.1) : ce que `DocumentCarteOut` sert, moins ce qui
+         *     ne sert qu'aux actions de la carte d'étude — origine (export), types d'avenant.
+         */
+        DocumentResumeOut: {
+            /** Document Parent Id */
+            document_parent_id: number | null;
+            /** Id */
+            id: number;
+            /** Lien Drive */
+            lien_drive: string;
+            /** Lien Pdf */
+            lien_pdf: string | null;
+            /** Nom Fichier */
+            nom_fichier: string;
+            /** Rang Avenant */
+            rang_avenant: number | null;
+            /**
+             * Statut
+             * @enum {string}
+             */
+            statut: "brouillon" | "envoye" | "signe";
+            /**
+             * Statut Libelle
+             * @description Statut tel qu'il s'affiche (`core/libelles.py`).
+             */
+            readonly statut_libelle: string;
+            /** Type Code Affiche */
+            type_code_affiche: string;
+        };
+        /**
          * DocumentStatutIn
          * @description Changement de statut d'un document (DATA-03).
          *
@@ -4858,6 +4913,19 @@ export interface components {
             intervenants: string[];
             /** Phases */
             phases: components["schemas"]["PhaseRepartitionOut"][];
+        };
+        /**
+         * ResumeCarteOut
+         * @description Aperçu des documents de l'étude, carte de la barre latérale (§7.1, §15.31).
+         *
+         *     **Lu en base seule** : ni vérification de cohérence, ni noms d'intervenants (MET-18) — cette
+         *     carte ne montre ni incohérence ni intervenant, et ne double pas les appels HubSpot de la carte
+         *     d'étude ouverte au même instant.
+         */
+        ResumeCarteOut: {
+            /** Documents */
+            documents: components["schemas"]["DocumentResumeOut"][];
+            etude: components["schemas"]["EtudeCarteOut"] | null;
         };
         /**
          * RetributionCarteIn
@@ -8124,6 +8192,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyseCarteOut"];
+                };
+            };
+            /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante (`forbidden`, `details.required_permission`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit d'unicite ou de coherence (`conflict` et codes metier 409). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation echouee (`validation_error`, `details.errors`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne (`internal_error`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service externe indisponible (`external_service_unavailable`, `details.service`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resume_api_v1_carte_resume_get: {
+        parameters: {
+            query: {
+                /** @description Transaction HubSpot. */
+                hubspot_deal_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeCarteOut"];
                 };
             };
             /** @description Non authentifie — session absente, expiree ou revoquee (`unauthenticated`). */

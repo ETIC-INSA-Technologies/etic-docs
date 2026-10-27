@@ -13,7 +13,7 @@
  * boutons remontent la valeur aussitôt, si bien que la somme de la phase se contrôle à mesure ; une
  * valeur tapée au clavier ne remonte qu'à la sortie du champ (comportement du SDK). L'envoi reste
  * désactivé tant qu'une phase ne tombe pas juste ; le serveur refait le contrôle (422 qui nomme la
- * phase), affiché sous les actions du panneau comme tout refus.
+ * phase), affiché sous les actions de l'onglet comme tout refus.
  *
  * Les intervenants sont nommés depuis HubSpot (HUB-03, MET-18), à défaut par leur identifiant. La
  * saisie est remise à zéro par le parent, qui donne au composant la version de l'analyse pour

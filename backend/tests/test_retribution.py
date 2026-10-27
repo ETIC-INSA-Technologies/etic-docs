@@ -1,6 +1,6 @@
 """Rétribution des intervenants fixée depuis la carte — GEN-08, HUB-12 (cahier §5.5).
 
-La fenêtre « Rétribution » de « Gestion intervenants » règle le taux de chaque intervenant, sur le
+L'onglet « Intervenants » de la carte d'étude règle le taux de chaque intervenant, sur le
 modèle des frais (`test_frais.py`) : lecture à l'ouverture, confirmation, chacune précédée d'une
 resynchronisation (MET-10). C'est la seule voie d'écriture du taux hors de l'édition libre du
 JSON (MET-17). Un document qui imprime le taux le lit : son refus sans taux est éprouvé dans

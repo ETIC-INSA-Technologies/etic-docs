@@ -40,5 +40,40 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Carte de la barre latérale : un aperçu sans action. Elle n'importe ni les fenêtres
+    // d'action, ni le phasage, ni les corrections, ni les écritures, ni la carte du milieu et son
+    // contexte — son paquet reste léger et le phasage n'est scruté que par la carte d'étude. La
+    // lecture partagée (`hooks/useLectureCarte.ts`) lui reste ouverte.
+    files: ['resume/**', 'CarteResume.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/components/generation/**',
+                '**/components/phasage/**',
+                '**/components/corrections/**',
+                '**/components/BandeauIncoherences*',
+                '**/hooks/usePhasage*',
+                '**/hooks/useGeneration*',
+                '**/hooks/useSaisies*',
+                '**/hooks/useEcrituresCarte*',
+                '**/hooks/useContexteCarte*',
+                '**/hooks/useFrais*',
+                '**/hooks/useRetribution*',
+                '**/contexte/**',
+                '**/milieu/**',
+              ],
+              message:
+                'La carte de la barre latérale n’a aucune action : ce module appartient à la carte d’étude.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 ]);

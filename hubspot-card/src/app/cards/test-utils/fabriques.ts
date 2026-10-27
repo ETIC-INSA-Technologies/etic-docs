@@ -4,8 +4,14 @@
  */
 
 import { ErreurApi } from '../api/client.ts';
-import type { ContexteCarte, EtatPhasage } from '../api/types.ts';
+import type {
+  ContexteCarte,
+  DocumentCarte,
+  EtatPhasage,
+  ResumeCarte,
+} from '../api/types.ts';
 import { PERMISSION_WRITE } from '../config.ts';
+import type { ValeurEtude } from '../contexte/ContexteEtude.tsx';
 
 /** Contexte d'une étude sans document, ni intervenant, ni incohérence, servi à un compte `write`. */
 export function contexteCarte(
@@ -43,6 +49,60 @@ export function contexteSansEtude(
     fraicheur: null,
     ...surcharges,
   });
+}
+
+/** Aperçu des documents d'une étude sans document (carte de la barre latérale). */
+export function resumeCarte(
+  surcharges: Partial<ResumeCarte> = {},
+): ResumeCarte {
+  return { etude: { numero: '3732' }, documents: [], ...surcharges };
+}
+
+/** Document importé, brouillon, sans PDF ni avenant possible. */
+export function documentCarte(
+  surcharges: Partial<DocumentCarte> = {},
+): DocumentCarte {
+  return {
+    id: 1,
+    nom_fichier: '3732_CE.docx',
+    type_code: 'CE',
+    type_code_affiche: 'CE',
+    statut: 'brouillon',
+    statut_libelle: 'Brouillon',
+    lien_drive: 'https://drive.example/3732_CE',
+    lien_pdf: null,
+    origine: 'importe',
+    document_parent_id: null,
+    rang_avenant: null,
+    types_avenant_acceptes: [],
+    types_avenant_possibles: [],
+    ...surcharges,
+  };
+}
+
+/**
+ * Étude que lisent les onglets par `useEtude()` : un compte `write` sans incohérence. Les
+ * fonctions ne font rien ; un test qui les observe les surcharge par des `vi.fn()`.
+ */
+export function valeurEtude(
+  surcharges: Partial<ValeurEtude> = {},
+): ValeurEtude {
+  return {
+    hubspotDealId: '123',
+    portalId: 8632125,
+    ecritureOuverte: true,
+    generationOuverte: true,
+    phasageOuvert: true,
+    typesPour: () => [],
+    nomsIntervenants: new Map(),
+    appliquerContexte: () => undefined,
+    rafraichirContexte: () => undefined,
+    exporterPdf: () => undefined,
+    exportPdfEnCours: null,
+    erreurExport: null,
+    lienAdmin: null,
+    ...surcharges,
+  };
 }
 
 /** État de phasage d'une étude qui n'en a encore reçu aucun. */

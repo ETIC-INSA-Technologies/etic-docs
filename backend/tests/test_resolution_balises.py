@@ -690,7 +690,7 @@ def test_gen04_un_taux_de_retribution_non_fixe_renvoie_a_la_fenetre_de_retributi
         intervenant=intervenant(taux_retribution=None),
     )
     assert manquante.origine == ORIGINE_DONNEE_RETRIBUTION
-    assert "« Rétribution »" in manquante.message
+    assert "« Intervenants »" in manquante.message
 
 
 def test_gen04_une_source_intervenant_sur_un_document_d_etude_est_une_erreur_de_configuration() -> (

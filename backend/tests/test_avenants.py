@@ -441,6 +441,10 @@ def test_l_explorateur_sert_rang_et_types_d_avenant_en_requetes_constantes(
             avenant.document_parent_id = ce.id
             db.commit()
             lignes[numero].append(avenant)
+    # Signés, sans avenant dans la page : leurs avenants (aucun) se lisent avec la page, pas un
+    # par un — `types_acceptes` cherche une rupture engagée sur chaque document signé.
+    for numero in ("0423", "0424"):
+        make_document(etude=make_etude(numero=numero), type_document=types["CE"], statut="signe")
 
     with requetes_sql() as requetes:
         reponse = client.get(DOCUMENTS, headers=entetes_manage)
@@ -454,9 +458,9 @@ def test_l_explorateur_sert_rang_et_types_d_avenant_en_requetes_constantes(
     assert [t["code"] for t in par_id[ce.id]["types_avenant_acceptes"]] == ["CEAV"]
     assert [t["code"] for t in par_id[ce.id]["types_avenant_possibles"]] == ["CEAV"]
     assert par_id[av1.id]["types_avenant_acceptes"] == []
-    # Comptage, page, types d'avenant et leurs templates par contrat, documents d'origine, leurs
-    # avenants : jamais par ligne.
-    assert len(requetes) == 6
+    # Comptage, page, types d'avenant et leurs templates par contrat, avenants des lignes,
+    # documents d'origine et leurs avenants : jamais par ligne.
+    assert len(requetes) == 7, requetes
 
 
 def test_un_type_d_avenant_sans_template_s_importe_mais_ne_se_genere_pas(

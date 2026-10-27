@@ -315,7 +315,7 @@ export function phaseCorrigee(
   };
 }
 
-export function livrableCorrige(livrable: LivrableSaisi): LivrableCorrige {
+function livrableCorrige(livrable: LivrableSaisi): LivrableCorrige {
   return {
     id: livrable.id,
     nom: livrable.nom.trim(),
@@ -327,7 +327,7 @@ export function livrableCorrige(livrable: LivrableSaisi): LivrableCorrige {
   };
 }
 
-export function elementClientCorrige(
+function elementClientCorrige(
   element: ElementClientSaisi,
 ): ElementClientCorrige {
   return {

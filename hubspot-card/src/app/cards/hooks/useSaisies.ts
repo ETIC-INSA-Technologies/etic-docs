@@ -1,7 +1,7 @@
 /**
  * Saisies ouvertes et non enregistrées d'une fenêtre : une correction en cours d'édition, un
  * acompte modifié. Tant qu'il en reste une, l'action qui les ignorerait (« Générer le document »,
- * « Appliquer au JSON d'étude ») est désactivée : la saisie serait perdue sans un mot. Même règle,
+ * « Appliquer le phasage ») est désactivée : la saisie serait perdue sans un mot. Même règle,
  * même phrase que l'admin (`frontend/src/hooks/useSaisies.ts`).
  *
  * Chaque source se signale sous sa clé, et retire son signalement en se démontant — un composant

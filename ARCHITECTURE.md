@@ -95,7 +95,7 @@ marqueur réellement présent dans le code, à titre d'exemple — `grep -rn "TO
 frontend/ hubspot-card/` fait foi, pas cette page :
 
 ```tsx
-// hubspot-card/src/app/cards/sections/SectionTresorerie.tsx
+// hubspot-card/src/app/cards/milieu/onglets/OngletTresorerie.tsx
 // TODO(Lot 3 — §7.4) : formulaire de demande liée à la trésorerie, adossé aux devis HubSpot.
 ```
 
@@ -130,7 +130,7 @@ etic-docs/
   README.md                  # dev, déploiement, restauration
   RECETTE_LOT2.md            # fiche de passage de la recette du Lot 2 (cahier §13.4)
   CLAUDE.md                  # consignes de travail des sessions Claude Code
-  .claude/                   # agents (implementeur, auditeur), skills de projet, réglages
+  .claude/                   # agent navigateur-hubspot, skills de projet, réglages (plugin methode)
   .env.example               # TOUTES les variables, commentées
   .gitignore
   docker-compose.yml
@@ -832,6 +832,7 @@ Un routeur par feature, avec son `prefix`/`tags`.
 | `GET /api/v1/correspondance-hubspot` · `PUT /api/v1/correspondance-hubspot` (corps `{valeurs: {clé: nom}}` ; noms modifiés vérifiés sur le portail ; refus `422` une erreur par champ, `loc = ["body", "valeurs", <clé>]` ; accès refusé à la vérification : enregistré, `avertissements` ; HubSpot injoignable : `502`) | `manage` | ADM-04, §15.12 — chaque clé écrite journalisée `parametre.modification` |
 | `GET /api/v1/audit` | `manage` | NFR-04 (lecture seule — **aucun** endpoint de modification) |
 | `GET /api/v1/carte/contexte?hubspot_deal_id=` (documents embarqués : l'ouverture de la carte tient en un aller-retour ; un document dont le type a l'intervenant pour **cible** se range sous son intervenant, un document de livrable sous son livrable — `livrables` : une ligne par livrable du JSON, `LivrableSectionCarteOut`, puis les livrables disparus que des documents désignent encore (MET-20) —, les autres par famille ; `types_generables` porte la `cible` de chaque type) | signature HubSpot + `read` | HUB-01 à HUB-03, HUB-05, HUB-06 |
+| `GET /api/v1/carte/resume?hubspot_deal_id=` (`ResumeCarteOut` : `etude` et `documents` — `DocumentResumeOut`, sans origine ni types d'avenant —, à plat et plus récents d'abord, trésorerie exclue dans la requête (`documents.plus_recents`, sans compte) — **lu en base seule**, aucun appel à HubSpot : ni vérification de cohérence, ni noms) | signature HubSpot + `read` | §7.1, §15.31 — aperçu des documents, carte de la barre latérale |
 | `POST /api/v1/carte/resynchroniser` · `POST /api/v1/carte/etudes` · `POST /api/v1/carte/corriger` (alignement ou rattachement, recalculé par le serveur) — chacune rend le contexte complet | signature HubSpot + `write` | HUB-04, §5.1.1 |
 | `POST /api/v1/phasage` (multipart : `fichier`, `etude_id`, `reprise`) · `GET /api/v1/phasage/{etude_id}` · `POST /api/v1/phasage/{etude_id}/reverifier` · `…/repartir` (corps `{phases}` : par phase, `[{hubspot_contact_id, nb_jeh}]`) · `…/corriger` (corps `CorrectionsIn` : `{phases?, livrables?}`, PHA-06 corrigeable — GEN-17) · `…/completer` (corps `{contexte}`) · `…/appliquer` · `…/abandonner` | `manage` | ADM-06, PHA-01 à PHA-07 |
 | `POST /api/v1/phasage/depot` (multipart : `fichier`, `jeton`) | **jeton de dépôt** — ni session, ni signature — puis droits du membre **relus** dans ETIC Members (`write`, statut actif) | AUTH-09 — page de dépôt ; le jeton fixe l'étude et le membre, et n'ouvre rien d'autre. Le jeton est consommé avant la relecture des droits : un droit retiré depuis l'émission refuse le dépôt (`403`) et brûle le lien, une panne d'ETIC Members rend `502`, et le lien se redemande |
@@ -904,8 +905,19 @@ en **data router** (`createBrowserRouter`).
 ## 9. Carte HubSpot (`hubspot-card/`)
 
 Projet développeur HubSpot : `hsproject.json`, app privée (`src/app/app-hsmeta.json`, scopes de
-**lecture seule**, INT-02), UI Extension React sur la fiche **Transaction**, en **barre latérale
-droite** (§6.1).
+**lecture seule**, INT-02), UI Extension React sur la fiche **Transaction**, en **deux cartes** (§6.1, §15.31) :
+
+| Carte | `uid`, emplacement | Point d'entrée | Rôle |
+|---|---|---|---|
+| Carte d'étude | `etic_docs_carte_etude`, colonne du milieu (`crm.record.tab`) | `CarteEtude.tsx`, `milieu/` | Toutes les actions, en onglets |
+| Aperçu des documents | `etic_docs_carte_transaction`, barre latérale droite (`crm.record.sidebar`) | `CarteResume.tsx`, `resume/` | Liste des documents, sans action (`GET /carte/resume`) |
+
+L'aperçu garde l'`uid` de l'ancienne carte unique : il conserve son placement sur les fiches. Deux
+cartes HubSpot ne communiquent pas : l'aperçu se lit à son ouverture, et n'affiche rien qui ne
+vaudrait qu'après une action au milieu (ni incohérences, ni phasage). Une règle
+`no-restricted-imports` d'`eslint.config.js` lui interdit d'importer le code des actions. Le code
+partagé (`api/`, `hooks/`, `components/`) reste à la racine de `src/app/cards/`, avec un seul
+`package.json` ; `contexte/` ne sert que la carte d'étude.
 
 **Référence d'implémentation** : les exemples officiels HubSpot,
 [github.com/HubSpot/ui-extensions-examples](https://github.com/HubSpot/ui-extensions-examples).
@@ -916,10 +928,11 @@ exigence est tenue dans `hubspot-card/README.md`. Les fichiers de configuration 
 plateforme 2026.03, un fichier dont le nom ne se termine pas par `-hsmeta.json` n'est pas lu comme
 une configuration de composant.
 
-Trois sections (§7.1) : **Documents d'étude**, **Gestion trésorerie**, **Gestion intervenants**,
-plus les actions **« Rafraîchir la synchro »** (HUB-04) et **« Ouvrir l'admin »** (HUB-05, lien
-profond `ADMIN_BASE_URL/etudes/{id}`). Chaque section a un emplacement d'actions : le Lot 2 y a placé
-les siennes (HUB-07 à HUB-10, cahier §7.3), le Lot 3 y ajoutera les siennes (§7.4), sans refonte.
+La carte d'étude a quatre onglets (§7.1) : **Documents**, **Intervenants**, **Phasage**,
+**Trésorerie**, sous un en-tête qui porte **« Rafraîchir la synchro »** (HUB-04), **« Ouvrir
+l'admin »** (HUB-05, lien profond `ADMIN_BASE_URL/etudes/{id}`) et le bandeau des incohérences.
+Chaque onglet a un emplacement d'actions : le Lot 2 y a placé les siennes (HUB-07 à HUB-12, cahier
+§7.3), le Lot 3 y ajoutera les siennes (§7.4), sans refonte.
 
 Tous les appels passent par **`hubspot.fetch()`** vers `/api/v1/carte/*` (AUTH-03). **CHA-02** : la
 carte n'utilise **que** des composants du SDK `@hubspot/ui-extensions` — pas de CSS maison, pas de

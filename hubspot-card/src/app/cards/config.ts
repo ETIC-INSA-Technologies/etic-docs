@@ -50,7 +50,7 @@ export const PERMISSION_WRITE = 'eticdocs.write';
 
 /**
  * Identifiant de type d'objet HubSpot des contacts, utilise pour construire le lien vers la
- * fiche contact depuis la section « Gestion intervenants » (HUB-03).
+ * fiche contact depuis l'onglet « Intervenants » (HUB-03).
  */
 const OBJECT_TYPE_ID_CONTACT = '0-1';
 
@@ -59,7 +59,7 @@ const OBJECT_TYPE_ID_CONTACT = '0-1';
  *
  * `app.hubspot.com/contacts/{portalId}/record/{objectTypeId}/{id}` est le format actuel documente
  * par HubSpot pour les fiches d'objets CRM (l'ancien etait `/contacts/{portalId}/contact/{id}`).
- * A verifier en recette sur le portail ETIC : un clic depuis la section « Gestion intervenants »
+ * A verifier en recette sur le portail ETIC : un clic depuis l'onglet « Intervenants »
  * ouvre la bonne fiche contact.
  */
 export function lienFicheContact(portalId: number, contactId: string): string {

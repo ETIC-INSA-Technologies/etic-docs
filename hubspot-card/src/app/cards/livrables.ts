@@ -1,5 +1,5 @@
 /**
- * Libellés d'un livrable, partagés par la section « Livrables » et les fenêtres de génération.
+ * Libellés d'un livrable, partagés par l'onglet « Documents » et les fenêtres de génération.
  *
  * Un livrable s'affiche par son numéro — sa position, L1, L2… — et son nom.
  */
@@ -7,7 +7,7 @@
 import type { LivrableCarte } from './api/types.ts';
 
 /** « L2 · Site », ou « L2 » sans nom. */
-export function libelleOptionLivrable(livrable: {
+function libelleOptionLivrable(livrable: {
   numero: number;
   nom?: string | null;
 }): string {

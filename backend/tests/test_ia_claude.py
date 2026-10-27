@@ -721,7 +721,8 @@ def test_adm04_le_catalogue_suit_toutes_les_pages_et_ecarte_les_modeles_inutilis
     assert len(recues) == 2
     # Seule la clé part chez le fournisseur (NFR-05) : une lecture, sans corps.
     assert all(requete.method == "GET" and not requete.content for requete in recues)
-    assert recues[0].headers["x-api-key"] == CLE_API
+    assert recues[0].headers["authorization"] == f"Bearer {CLE_API}"
+    assert "x-api-key" not in recues[0].headers
     assert recues[0].url.params["limit"] == "1000"
 
 
