@@ -1,6 +1,8 @@
 # Bienvenue sur ETIC Docs 👋
 
-Tu viens de cloner le dépôt ? Ce guide est là pour t'aider à installer toutes les dépendances et te permettre de commcencer à travailler sur le repo serainement. Je te conseille de le lire en entier, mais tu peux aussi le donner à Claude pour qu'il réalise l'onboarding pour toi!
+Tu viens de cloner le dépôt ? Ce guide est là pour t'aider à installer toutes les dépendances et
+te permettre de commencer à travailler sur le dépôt sereinement. Je te conseille de le lire en
+entier, mais tu peux aussi le donner à Claude pour qu'il réalise l'onboarding pour toi !
 
 On ne recopie pas ici tout le détail : quand une commande est expliquée plus en profondeur
 ailleurs (`README.md`, `hubspot-card/README.md`), on t'y renvoie.
@@ -37,7 +39,8 @@ Avant d'aller plus loin, envoie un petit message au responsable SI pour obtenir 
 
 - l'accès au dépôt, et l'accès en lecture à `ETIC-INSA-Technologies/claude-outils` (le plugin
   Claude Code du projet) ;
-- les identifiants de test.hubspot@etic-insa.com créé exprès pour le **compte de test HubSpot** (52197696).
+- les identifiants du compte test.hubspot@etic-insa.com, créé exprès pour le **compte de test
+  HubSpot** (52197696) ;
 - si tu veux, un accès en lecture au dépôt frère `etic_members` (voir l'étape 7).
 
 ## 3. Cloner le dépôt
@@ -105,8 +108,8 @@ chromium`). L'agent apparaît à la session suivante.
 
 ⚠️ Ne lance **pas** `/methode:initialiser-methode` : le dépôt est déjà initialisé.
 
-Et c'est tout pour Claude Code. Les skills du projet et l'agent `navigateur-hubspot` sont rangés dans `.claude/` : ils sont arrivés
-avec le clone.
+Et c'est tout pour Claude Code. Les skills du projet et l'agent `navigateur-hubspot` sont rangés
+dans `.claude/` : ils sont arrivés avec le clone.
 
 Deux petites choses à savoir, si tu touches à la carte :
 
@@ -116,7 +119,7 @@ Deux petites choses à savoir, si tu touches à la carte :
   jour que la session a expiré, relance simplement le script ;
 - le serveur MCP `hubspot-test` permet à Claude de lire et d'écrire dans le compte de test. Il
   n'arrive pas avec le clone, il faut l'ajouter toi-même :
-  1. dans un terminal, déclare-le (le `<client-id>` est à récupérer sur le compte hubsot de test) :
+  1. dans un terminal, déclare-le (le `<client-id>` est à récupérer sur le compte HubSpot de test) :
      ```bash
      claude mcp add --scope user --transport http hubspot-test https://mcp.hubspot.com \
        --client-id <client-id> --callback-port 8765
@@ -159,10 +162,13 @@ Pour savoir où tu en es, regarde la **dernière ligne** de `verifier.sh` :
 Prends le temps de lire `README.md`. Son tableau « Documents » te dit quel document ouvrir
 pour chaque sujet. La documentation est rangée en deux endroits :
 
-- **à la racine**, la documentation activement utilisée pendant le développement, ces documents sont longs et décrivent tout le fonctionnement de l'app, lis seulement la section qui t'y intéresse
-- **dans `docs/`**, la documentation externe
+- **à la racine**, la documentation activement utilisée pendant le développement. Ces documents
+  sont longs et décrivent tout le fonctionnement de l'app : n'en lis que la section qui
+  t'intéresse ;
+- **dans `docs/`**, la documentation externe.
 
-Pour le quotidien, retiens surtout ceci : une tâche se fait dans son propre worktree, puis se fusionne dans `main`. 
-Et surtout fait très attention, **chaque push sur main part directement en production**.
+Pour le quotidien, retiens surtout ceci : une tâche se fait dans son propre worktree, puis se
+fusionne dans `main`. Et surtout fais très attention : **chaque push sur main part directement en
+production**.
 
 Bon développement ! 🚀

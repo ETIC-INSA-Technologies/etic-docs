@@ -75,6 +75,8 @@ lock en retard.
 
 ## Travail en parallèle
 
+Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du plugin la détaille.
+
 - **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
   (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
   au checkout principal — ne jamais y lancer `pip install` ni `npm install`, qui écriraient dans
@@ -115,16 +117,16 @@ lock en retard.
   harnais refuse les boucles) ; les correctifs se font dans sa propre branche. Puis fin de tâche
   comme ci-dessus.
 - **Navigateur** : seulement par le sous-agent `subagent_type: "navigateur"` (portée utilisateur,
-  `~/.claude/agents/`, installé par `/methode:installer-navigateur`), pas de MCP Playwright dans la session — il démarrait avec chaque session
-  (~200 Mo chacune) et a contribué à saturer WSL. L'agent démarre le sien, le ferme, nettoie ses
-  restes et rend ses captures sous `.playwright-mcp/`, que la session supprime après les avoir lues
-  avant de lancer `bash ~/.claude/scripts/nettoyer-playwright.sh` (arrête les serveurs et
-  navigateurs Playwright orphelins si l'agent a échoué).
-  À n'appeler que pour voir un écran, pas pour ce que vitest couvre. Playwright est lent et
-  coûteux : **contrôle final d'une fonctionnalité terminée** (après `verifier.sh` vert, avant la
-  relecture), tous les contrôles dans un même passage, puis un recontrôle ciblé par défaut
-  corrigé — pas pour développer la fonctionnalité. La carte dans une vraie fiche du compte de
-  test : skill `/voir-carte` (agent `navigateur-hubspot`).
+  `~/.claude/agents/`, installé par `/methode:installer-navigateur`), pas de MCP Playwright dans
+  la session — il démarrait avec chaque session (~200 Mo chacune) et a contribué à saturer WSL.
+  L'agent démarre le sien, le ferme, nettoie ses restes et rend ses captures sous
+  `.playwright-mcp/`, que la session supprime après les avoir lues avant de lancer
+  `bash ~/.claude/scripts/nettoyer-playwright.sh` (arrête les serveurs et navigateurs Playwright
+  orphelins si l'agent a échoué). À n'appeler que pour voir un écran, pas pour ce que vitest
+  couvre. Playwright est lent et coûteux : **contrôle final d'une fonctionnalité terminée**
+  (après `verifier.sh` vert, avant la relecture), tous les contrôles dans un même passage, puis un
+  recontrôle ciblé par défaut corrigé — pas pour développer la fonctionnalité. La carte dans une
+  vraie fiche du compte de test : skill `/voir-carte` (agent `navigateur-hubspot`).
 - **Modèle d'un sous-agent, à la mesure de sa tâche** (paramètre `model` de l'outil Agent, même
   critère que la relecture) : tâche bornée et mécanique **sans changement de contrat** — UI,
   textes, styles, documentation, tests seuls, petit diff — → `model: "sonnet"` ; route, schéma
@@ -140,7 +142,8 @@ lock en retard.
 - **Fin de tour** : dire ce qui est fait, ce qui ne l'est pas, et comment reprendre. Après une
   interruption ou une reprise, relire `git status` et `git log` avant d'agir, et revérifier une
   question ancienne plutôt que la reposer telle quelle. Sessions disparues après un redémarrage
-  (restées dans leur worktree) : `scripts/reprendre-sessions.sh` les rouvre, un onglet chacune.
+  (restées dans leur worktree) : `/methode:reprendre-sessions`, ou `scripts/reprendre-sessions.sh`
+  depuis un terminal, les rouvre, un onglet chacune.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
   garde-fou existant sans l'avoir proposé à Lino.
 - **Modifier le code avec Edit/Write**, pas par heredoc ou script Python : le suivi des fichiers et
