@@ -240,14 +240,15 @@ export function OngletPhasage({ phasage }: { phasage: EtatPhasageCarte }) {
             </StatusTag>
             <FichierPhasage analyse={analyse} />
             <Text variant="microcopy">
-              {`Déposé le ${formaterHorodatage(analyse.created_at)}${
+              {`${
+                // Une seule date : celle du dépôt, remplacée par celle de l’application.
+                analyse.applique_le
+                  ? `Appliqué le ${formaterHorodatage(analyse.applique_le)}`
+                  : `Déposé le ${formaterHorodatage(analyse.created_at)}`
+              }${
                 // `typeof` : une carte déployée avant le backend ne reçoit pas le champ.
                 typeof analyse.duree_analyse_s === 'number'
                   ? ` · analysé en ${formaterDuree(analyse.duree_analyse_s)}`
-                  : ''
-              }${
-                analyse.applique_le
-                  ? ` · appliqué le ${formaterHorodatage(analyse.applique_le)}`
                   : ''
               }`}
             </Text>

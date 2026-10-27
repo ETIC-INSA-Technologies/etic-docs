@@ -384,6 +384,30 @@ describe('carte d’étude', () => {
     );
   });
 
+  it('remplace la date de dépôt par celle de l’application', async () => {
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+    vi.mocked(chargerPhasage).mockResolvedValue({
+      ...etatPhasageVide(),
+      analyse: {
+        ...ANALYSE_EN_COURS,
+        etat: ETAT_ANALYSE_INCOMPLETE,
+        etat_libelle: 'Incomplète',
+        applique_le: '2026-10-27T22:38:00Z',
+      },
+    });
+
+    const rendu = await rendreEtude();
+    choisirOnglet(rendu, 'phasage');
+
+    await vi.waitFor(() => {
+      const textes = rendu.findAll(Text).map((texte) => texte.text ?? '');
+      expect(textes.some((texte) => texte.startsWith('Appliqué le '))).toBe(
+        true,
+      );
+      expect(textes.some((texte) => texte.includes('Déposé le'))).toBe(false);
+    });
+  });
+
   it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(
       contexteCarte({ phasage_attendu: false }),
