@@ -15,12 +15,17 @@
  * - **Éléments à fournir par le client** : mêmes champs texte, et les phases où chacun est
  *   nécessaire (cases à cocher, au moins une, GEN-16) ; mêmes boutons que les livrables.
  *
+ * Chaque phase, livrable ou élément est un bloc encadré et replié (2026-10-27) : son titre en
+ * résume la saisie (nom, phase, JEH…) et signale « à corriger » ; un clic l'ouvre sur ses champs.
+ * Un bloc à corriger dès l'ouverture de l'éditeur, ou ajouté, s'ouvre de lui-même.
+ *
  * Les champs texte remontent à chaque frappe (`onInput`) ; les nombres, comme dans la fenêtre de
  * rétribution, par leurs boutons ou à la sortie du champ (comportement du SDK). L'éditeur s'affiche
  * dans la fenêtre ou l'onglet qui l'appelle : il n'ouvre aucune fenêtre à lui.
  */
 
 import {
+  Accordion,
   Button,
   Divider,
   Flex,
@@ -31,9 +36,10 @@ import {
   StepperInput,
   Text,
   TextArea,
+  Tile,
   ToggleGroup,
 } from '@hubspot/ui-extensions';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import type { OptionPhase } from '../../api/types.ts';
 import {
@@ -188,28 +194,29 @@ export function EditeurCorrections({
     <Flex direction="column" gap="small">
       {saisiePhases !== null ? (
         <Flex direction="column" gap="small">
-          <Text format={{ fontWeight: 'demibold' }}>Phases</Text>
+          <Text format={{ fontWeight: 'demibold' }}>
+            {`Phases (${saisiePhases.length})`}
+          </Text>
           {saisiePhases.map((phase, rang) => (
-            <Flex key={phase.cle} direction="column" gap="extra-small">
-              {rang > 0 ? <Divider size="extra-small" /> : null}
-              <PhaseEditee
-                phase={phase}
-                intervenants={intervenants}
-                nomsIntervenants={nomsIntervenants}
-                occupe={occupe}
-                onModifier={(champs) => {
-                  modifierPhase(rang, champs);
-                }}
-                // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
-                onRetirer={
-                  phasesModulables && saisiePhases.length > 1
-                    ? () => {
-                        retirerPhase(rang);
-                      }
-                    : undefined
-                }
-              />
-            </Flex>
+            <PhaseEditee
+              key={phase.cle}
+              phase={phase}
+              intervenants={intervenants}
+              nomsIntervenants={nomsIntervenants}
+              repartitionStricte={repartitionStricte}
+              occupe={occupe}
+              onModifier={(champs) => {
+                modifierPhase(rang, champs);
+              }}
+              // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
+              onRetirer={
+                phasesModulables && saisiePhases.length > 1
+                  ? () => {
+                      retirerPhase(rang);
+                    }
+                  : undefined
+              }
+            />
           ))}
           {phasesModulables ? (
             <Button
@@ -233,35 +240,35 @@ export function EditeurCorrections({
       {saisieLivrables !== null ? (
         <Flex direction="column" gap="small">
           {saisiePhases !== null ? <Divider /> : null}
-          <Text format={{ fontWeight: 'demibold' }}>Livrables</Text>
+          <Text format={{ fontWeight: 'demibold' }}>
+            {`Livrables (${saisieLivrables.length})`}
+          </Text>
           {saisieLivrables.length === 0 ? (
             <Text variant="microcopy">Aucun livrable.</Text>
           ) : null}
           {saisieLivrables.map((livrable, rang) => (
-            <Flex key={livrable.cle} direction="column" gap="extra-small">
-              {rang > 0 ? <Divider size="extra-small" /> : null}
-              <LivrableEdite
-                numero={rang + 1}
-                livrable={livrable}
-                phases={rattachables}
-                premier={rang === 0}
-                dernier={rang === saisieLivrables.length - 1}
-                occupe={occupe}
-                onModifier={(champs) => {
-                  modifierLivrable(rang, champs);
-                }}
-                onDeplacer={(sens) => {
-                  setSaisieLivrables((avant) =>
-                    avant === null ? avant : deplacer(avant, rang, sens),
-                  );
-                }}
-                onRetirer={() => {
-                  setSaisieLivrables((avant) =>
-                    avant === null ? avant : avant.filter((_, r) => r !== rang),
-                  );
-                }}
-              />
-            </Flex>
+            <LivrableEdite
+              key={livrable.cle}
+              numero={rang + 1}
+              livrable={livrable}
+              phases={rattachables}
+              premier={rang === 0}
+              dernier={rang === saisieLivrables.length - 1}
+              occupe={occupe}
+              onModifier={(champs) => {
+                modifierLivrable(rang, champs);
+              }}
+              onDeplacer={(sens) => {
+                setSaisieLivrables((avant) =>
+                  avant === null ? avant : deplacer(avant, rang, sens),
+                );
+              }}
+              onRetirer={() => {
+                setSaisieLivrables((avant) =>
+                  avant === null ? avant : avant.filter((_, r) => r !== rang),
+                );
+              }}
+            />
           ))}
           <Button
             variant="secondary"
@@ -284,36 +291,34 @@ export function EditeurCorrections({
             <Divider />
           ) : null}
           <Text format={{ fontWeight: 'demibold' }}>
-            Éléments à fournir par le client
+            {`Éléments à fournir par le client (${saisieElements.length})`}
           </Text>
           {saisieElements.length === 0 ? (
             <Text variant="microcopy">Aucun élément.</Text>
           ) : null}
           {saisieElements.map((element, rang) => (
-            <Flex key={element.cle} direction="column" gap="extra-small">
-              {rang > 0 ? <Divider size="extra-small" /> : null}
-              <ElementClientEdite
-                numero={rang + 1}
-                element={element}
-                phases={rattachables}
-                premier={rang === 0}
-                dernier={rang === saisieElements.length - 1}
-                occupe={occupe}
-                onModifier={(champs) => {
-                  modifierElement(rang, champs);
-                }}
-                onDeplacer={(sens) => {
-                  setSaisieElements((avant) =>
-                    avant === null ? avant : deplacer(avant, rang, sens),
-                  );
-                }}
-                onRetirer={() => {
-                  setSaisieElements((avant) =>
-                    avant === null ? avant : avant.filter((_, r) => r !== rang),
-                  );
-                }}
-              />
-            </Flex>
+            <ElementClientEdite
+              key={element.cle}
+              numero={rang + 1}
+              element={element}
+              phases={rattachables}
+              premier={rang === 0}
+              dernier={rang === saisieElements.length - 1}
+              occupe={occupe}
+              onModifier={(champs) => {
+                modifierElement(rang, champs);
+              }}
+              onDeplacer={(sens) => {
+                setSaisieElements((avant) =>
+                  avant === null ? avant : deplacer(avant, rang, sens),
+                );
+              }}
+              onRetirer={() => {
+                setSaisieElements((avant) =>
+                  avant === null ? avant : avant.filter((_, r) => r !== rang),
+                );
+              }}
+            />
           ))}
           <Button
             variant="secondary"
@@ -364,10 +369,44 @@ export function EditeurCorrections({
   );
 }
 
+/**
+ * Un bloc encadré et replié : `resume` en titre, les champs à l'ouverture. Ouvert d'emblée s'il est
+ * à corriger quand il apparaît (une saisie servie fautive, un ajout encore vide).
+ */
+function BlocRepliable({
+  resume,
+  aCorriger,
+  children,
+}: {
+  resume: string;
+  aCorriger: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tile compact>
+      <Accordion
+        title={aCorriger ? `${resume} · à corriger` : resume}
+        size="small"
+        defaultOpen={aCorriger}
+      >
+        <Flex direction="column" gap="extra-small">
+          {children}
+        </Flex>
+      </Accordion>
+    </Tile>
+  );
+}
+
+/** Le titre d'un bloc : ses morceaux renseignés, séparés par « · ». */
+function resumer(...morceaux: (string | null)[]): string {
+  return morceaux.filter((morceau) => morceau).join(' · ');
+}
+
 function PhaseEditee({
   phase,
   intervenants,
   nomsIntervenants,
+  repartitionStricte,
   occupe,
   onModifier,
   onRetirer,
@@ -375,6 +414,7 @@ function PhaseEditee({
   phase: PhaseSaisie;
   intervenants: readonly string[];
   nomsIntervenants: ReadonlyMap<string, string>;
+  repartitionStricte: boolean;
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
   /** Absent : la phase ne se retire pas. */
@@ -383,10 +423,26 @@ function PhaseEditee({
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
   const nom = `phase-${phase.numero}`;
+  const statut = OPTIONS_STATUT_PHASE.find(
+    (option) => option.value === phase.statut,
+  );
+  const resume = resumer(
+    `Phase ${phase.numero}${phase.origine === null ? ' (ajoutée)' : ''}`,
+    phase.titre.trim() || 'sans titre',
+    `${phase.nbJeh ?? '?'} JEH`,
+    phase.semaineDebut !== null && phase.semaineFin !== null
+      ? `sem. ${phase.semaineDebut} à ${phase.semaineFin}`
+      : null,
+    // « Facturée », le cas courant, ne s'écrit pas.
+    phase.statut !== 'facturee' && statut ? statut.label : null,
+  );
   return (
-    <Flex direction="column" gap="extra-small">
+    <BlocRepliable
+      resume={resume}
+      aCorriger={erreurs.length > 0 || (repartitionStricte && reste !== null)}
+    >
       <Input
-        label={`Phase ${phase.numero}${phase.origine === null ? ' (ajoutée)' : ''}`}
+        label="Titre"
         name={`${nom}-titre`}
         value={phase.titre}
         readOnly={occupe}
@@ -496,7 +552,7 @@ function PhaseEditee({
           </Button>
         </Flex>
       ) : null}
-    </Flex>
+    </BlocRepliable>
   );
 }
 
@@ -523,10 +579,16 @@ function LivrableEdite({
 }) {
   const nom = `livrable-${livrable.cle}`;
   const erreurs = erreursLivrable(livrable);
+  const resume = resumer(
+    `L${numero}`,
+    livrable.nom.trim() || 'sans nom',
+    livrable.format.trim() || null,
+    livrable.phase !== null ? `phase ${livrable.phase}` : null,
+  );
   return (
-    <Flex direction="column" gap="extra-small">
+    <BlocRepliable resume={resume} aCorriger={erreurs.length > 0}>
       <Input
-        label={`L${numero}`}
+        label="Nom"
         name={`${nom}-nom`}
         value={livrable.nom}
         readOnly={occupe}
@@ -624,7 +686,7 @@ function LivrableEdite({
           Retirer
         </Button>
       </Flex>
-    </Flex>
+    </BlocRepliable>
   );
 }
 
@@ -652,10 +714,21 @@ function ElementClientEdite({
   const nom = `element-${element.cle}`;
   const erreurs = erreursLivrable(element);
   const ordre = phases.map((phase) => phase.numero);
+  const resume = resumer(
+    `Élément ${numero}`,
+    element.nom.trim() || 'sans nom',
+    element.format.trim() || null,
+    element.phases.length > 0
+      ? `phase${element.phases.length > 1 ? 's' : ''} ${element.phases.join(', ')}`
+      : null,
+  );
   return (
-    <Flex direction="column" gap="extra-small">
+    <BlocRepliable
+      resume={resume}
+      aCorriger={erreurs.length > 0 || element.phases.length === 0}
+    >
       <Input
-        label={`Élément ${numero}`}
+        label="Nom"
         name={`${nom}-nom`}
         value={element.nom}
         readOnly={occupe}
@@ -755,6 +828,6 @@ function ElementClientEdite({
           Retirer
         </Button>
       </Flex>
-    </Flex>
+    </BlocRepliable>
   );
 }

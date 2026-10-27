@@ -1,0 +1,86 @@
+/**
+ * `EditeurCorrections` — chaque phase, livrable ou élément est un bloc replié dont le titre résume
+ * la saisie ; un bloc à corriger, ou ajouté, s'ouvre de lui-même.
+ */
+
+import { Accordion, Button } from '@hubspot/ui-extensions';
+import { createRenderer } from '@hubspot/ui-extensions/testing';
+import { describe, expect, it, vi } from 'vitest';
+
+import { EditeurCorrections } from './EditeurCorrections.tsx';
+
+const PHASE = {
+  numero: 1,
+  titre: 'Réalisation',
+  description: null,
+  offerte: true,
+  optionnelle: false,
+  nb_jeh: 30,
+  semaine_debut: 1,
+  semaine_fin: 6,
+  intervenants: [{ hubspot_contact_id: '101', nb_jeh: 30 }],
+};
+
+const LIVRABLE = {
+  nom: 'Application',
+  format: 'Code source',
+  fonctionnalites: null,
+  utilisation: null,
+  ressources: null,
+  phase: 1,
+};
+
+function rendre() {
+  const rendu = createRenderer('crm.record.sidebar');
+  rendu.render(
+    <EditeurCorrections
+      phases={[PHASE]}
+      livrables={[LIVRABLE, { ...LIVRABLE, nom: '', phase: null }]}
+      elementsClient={[]}
+      optionsPhases={[]}
+      intervenants={['101']}
+      nomsIntervenants={new Map()}
+      repartitionStricte
+      avertissement="Rien n’est écrit."
+      libelleEnregistrer="Corriger l’aperçu"
+      enregistrement={false}
+      occupe={false}
+      onEnregistrer={vi.fn()}
+      onAnnuler={vi.fn()}
+    />,
+  );
+  return rendu;
+}
+
+function titres(rendu: ReturnType<typeof rendre>) {
+  return rendu.findAll(Accordion).map((bloc) => ({
+    titre: bloc.props.title,
+    ouvert: bloc.props.defaultOpen,
+  }));
+}
+
+describe('blocs repliables de l’éditeur de corrections', () => {
+  it('résume chaque bloc et n’ouvre que celui à corriger', () => {
+    expect(titres(rendre())).toEqual([
+      {
+        titre: 'Phase 1 · Réalisation · 30 JEH · sem. 1 à 6 · Offerte',
+        ouvert: false,
+      },
+      { titre: 'L1 · Application · Code source · phase 1', ouvert: false },
+      { titre: 'L2 · sans nom · Code source · à corriger', ouvert: true },
+    ]);
+  });
+
+  it('ouvre l’élément ajouté', async () => {
+    const rendu = rendre();
+    rendu
+      .find(Button, (noeud) => noeud.text === 'Ajouter un élément')
+      .trigger('onClick');
+    await rendu.waitFor(() =>
+      expect(titres(rendu).at(-1)).toEqual({
+        titre: 'Élément 1 · sans nom · à corriger',
+        ouvert: true,
+      }),
+    );
+  });
+});
