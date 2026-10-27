@@ -46,8 +46,9 @@ const SANS_INTERVENANT =
   'HubSpot, puis rafraîchissez la synchro.';
 
 /**
- * Largeur de la colonne des taux, en pixels : `min` réduit le champ à flèches à un chiffre et
- * coupe `55` ou `100`. Elle loge trois chiffres et les flèches.
+ * Largeur de la colonne des taux, en pixels : le champ à flèches remplit sa cellule, et ses marges
+ * et ses flèches en prennent l'essentiel. Elle n'est tenue que si aucune colonne n'est en `max` :
+ * une colonne à 100 % ramène les autres à leur minimum, qui coupait `55`.
  */
 const LARGEUR_TAUX = 120;
 
@@ -135,7 +136,7 @@ export function OngletIntervenants({
             {reglage ? (
               <TableHeader width={LARGEUR_TAUX}>Taux (%)</TableHeader>
             ) : null}
-            <TableHeader width="max">Documents</TableHeader>
+            <TableHeader width="auto">Documents</TableHeader>
             {types.length > 0 ? <TableHeader width="min"> </TableHeader> : null}
           </TableRow>
         </TableHead>
@@ -169,7 +170,7 @@ export function OngletIntervenants({
                     />
                   </TableCell>
                 ) : null}
-                <TableCell width="max">
+                <TableCell width="auto">
                   <DocumentsCompacts documents={intervenant.documents} />
                 </TableCell>
                 {types.length > 0 ? (
