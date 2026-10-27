@@ -34,11 +34,12 @@ import {
   CODE_ACCOUNT_LINK_REQUIRED,
   CODE_EXTERNAL_SERVICE_UNAVAILABLE,
   CODE_FORBIDDEN,
+  ETAT_ANALYSE_EN_COURS,
   type ActionMet10,
+  type AnalysePhasage,
   type ApercuGeneration,
   type ContexteCarte,
   type DonneeManquante,
-  type EtatPhasage,
   type FenetreRetribution,
   type FraisEtude,
   type IntervenantCarte,
@@ -187,6 +188,26 @@ function documentsDe(
   };
 }
 
+/** Analyse de phasage déposée, que le serveur n'a pas fini d'analyser (PHA-03). */
+const ANALYSE_EN_COURS: AnalysePhasage = {
+  id: 1,
+  etude_id: 1,
+  etat: ETAT_ANALYSE_EN_COURS,
+  etat_libelle: 'En cours',
+  fichier: 'phasage.pdf',
+  lien_drive: 'https://drive.google.com/open?id=phasage',
+  manques: [],
+  ecarts: [],
+  issues: [],
+  erreur: null,
+  contextes: [],
+  repartition: null,
+  applique_le: null,
+  created_at: '2026-10-20T08:30:00Z',
+  updated_at: '2026-10-20T08:30:00Z',
+  apercu: null,
+};
+
 function incoherence(actions_fermees: ActionMet10[]) {
   return {
     id: 1,
@@ -291,7 +312,7 @@ describe('aiguillage d’états de la carte d’étude (NFR-06)', () => {
 });
 
 describe('carte d’étude', () => {
-  it('affiche l’étude en quatre onglets et lance l’analyse du phasage (HUB-07)', async () => {
+  it('affiche l’étude en quatre onglets, sans lire le phasage (HUB-07)', async () => {
     vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
 
     const rendu = await rendreEtude();
@@ -305,27 +326,47 @@ describe('carte d’étude', () => {
     expect(rendu.find(Tabs).props.selected).toBe('documents');
     rendu.findByTestId(LoadingButton, 'rafraichir-synchro');
     expect(rendu.maybeFindByTestId(Text, 'motif-actions')).toBeNull();
-    await vi.waitFor(() =>
-      expect(chargerPhasage).toHaveBeenCalledWith(transactionDe(rendu)),
-    );
-    // Les réglages en place ne sont lus qu'à l'affichage de leur onglet.
+    // Le phasage et les réglages en place ne sont lus qu'à l'affichage de leur onglet.
+    expect(chargerPhasage).not.toHaveBeenCalled();
     expect(lireFrais).not.toHaveBeenCalled();
     expect(lireRetribution).not.toHaveBeenCalled();
   });
 
+  it('lit le phasage au premier affichage de son onglet, puis le suit (HUB-07)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
+      vi.mocked(chargerPhasage).mockResolvedValue({
+        ...etatPhasageVide(),
+        analyse: ANALYSE_EN_COURS,
+        depot_possible: false,
+      });
+
+      const rendu = await rendreEtude();
+      choisirOnglet(rendu, 'phasage');
+      await vi.waitFor(() =>
+        expect(chargerPhasage).toHaveBeenCalledWith(transactionDe(rendu)),
+      );
+      expect(appelsPour(chargerPhasage, rendu)).toBe(1);
+
+      // Quitter l'onglet n'arrête pas le suivi de l'analyse en cours.
+      choisirOnglet(rendu, 'documents');
+      await vi.advanceTimersByTimeAsync(6_000);
+      await vi.waitFor(() => expect(appelsPour(chargerPhasage, rendu)).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('n’a pas d’onglet Phasage pour une convention cadre (§5.6)', async () => {
-    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte());
-    vi.mocked(chargerPhasage).mockResolvedValue({
-      analyse: null,
-      phasage_attendu: false,
-      depot_possible: false,
-    });
+    vi.mocked(chargerContexte).mockResolvedValue(
+      contexteCarte({ phasage_attendu: false }),
+    );
 
     const rendu = await rendreEtude();
 
-    await rendu.waitFor(() =>
-      expect(rendu.maybeFind(Tab, { tabId: 'phasage' })).toBeNull(),
-    );
+    expect(rendu.maybeFind(Tab, { tabId: 'phasage' })).toBeNull();
+    expect(chargerPhasage).not.toHaveBeenCalled();
   });
 
   it('masque les écritures pendant une incohérence, et dit pourquoi (§7.1)', async () => {
@@ -687,21 +728,17 @@ describe('erreurs dans l’onglet de l’action', () => {
 
   it('affiche l’échec dans l’onglet affiché quand l’onglet Phasage disparaît (§5.6)', async () => {
     const ce = documentCarte({ id: 7, origine: 'genere' });
-    vi.mocked(chargerContexte).mockResolvedValue(
-      contexteCarte({ documents: documentsDe({ contractuels: [ce] }) }),
+    const documents = documentsDe({ contractuels: [ce] });
+    vi.mocked(chargerContexte).mockResolvedValue(contexteCarte({ documents }));
+    // Resynchronisée en convention cadre : l'onglet affiché disparaît.
+    vi.mocked(resynchroniser).mockResolvedValue(
+      contexteCarte({ documents, phasage_attendu: false }),
     );
-    const phasage = Promise.withResolvers<EtatPhasage>();
-    vi.mocked(chargerPhasage).mockReturnValue(phasage.promise);
     vi.mocked(exporterPdf).mockRejectedValue(INDISPONIBLE);
 
     const rendu = await rendreEtude();
-    // Choisi avant que l'analyse ne dise la convention cadre : l'onglet disparaît ensuite.
     choisirOnglet(rendu, 'phasage');
-    phasage.resolve({
-      analyse: null,
-      phasage_attendu: false,
-      depot_possible: false,
-    });
+    rendu.findByTestId(LoadingButton, 'rafraichir-synchro').trigger('onClick');
     await rendu.waitFor(() =>
       expect(rendu.find(Tabs).props.selected).toBe('documents'),
     );

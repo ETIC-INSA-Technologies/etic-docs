@@ -7,6 +7,7 @@ qui n'a simplement pas encore d'étude.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -15,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy.orm import Session
 
+from app.api.v1 import carte
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.models import Document, EtudeJson
 from tests.aides import erreur, evenements_audit, requetes_sql
@@ -62,6 +64,7 @@ def test_hub06_transaction_sans_etude_etat_vide_explicite(
     assert charge["incoherences"] == []
     assert charge["correction"] is None
     assert charge["documents"] == SANS_DOCUMENT
+    assert charge["phasage_attendu"] is False
     assert not [requete for requete in requetes if "FROM documents" in requete]
 
 
@@ -230,6 +233,30 @@ def test_le_contexte_publie_son_chronometrage(
     (releve,) = [r for r in caplog.records if r.getMessage() == "carte.chronometrage"]
     assert releve.route == "contexte"
     assert set(releve.etapes_ms) == etapes
+    assert "correction" not in etapes
+
+
+def test_la_recherche_de_correction_a_sa_propre_etape(
+    requete_carte, entetes_write, make_liaison, make_etude, transaction_hubspot
+) -> None:
+    """Une incohérence ouverte et un compte `write` : la correction est chronométrée à part,
+    pas sous `lecture`."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421", type_contrat="CE")
+    transaction_hubspot("0421 - EDF", type_contrat="CC")
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE,
+        hubspot_deal_id=etude.hubspot_deal_id,
+        entetes_droits=entetes_write,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["correction"] is not None
+    etapes = {
+        mesure.split(";")[0].strip() for mesure in reponse.headers["Server-Timing"].split(",")
+    }
+    assert "correction" in etapes
 
 
 def test_hub05_lien_profond_vers_l_admin(
@@ -674,6 +701,113 @@ def test_hub03_sans_intervenant_aucun_nom_n_est_demande(
 
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["intervenants"] == []
+
+
+def test_contexte_lit_transaction_et_noms_en_meme_temps(
+    client,
+    requete_carte,
+    entetes_read,
+    entetes_manage,
+    principal_read,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    contacts_hubspot,
+    respx_router,
+    db: Session,
+) -> None:
+    """Les deux lectures HubSpot de `/contexte` — la transaction (cohérence) et les noms — sont
+    **simultanées**, et la réponse est celle de l'enchaînement en série qui les précédait.
+
+    Chaque lecture n'aboutit que si l'autre est en vol au même moment : en série, la première
+    attend 2 s puis échoue, et l'incohérence ou le nom manque à la réponse. Une lecture de
+    chaque, pas une de plus.
+    """
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    lecture_transaction = transaction_hubspot("9999 - Transaction renommée")
+    lecture_noms = contacts_hubspot(
+        (("C-7", ("Intervenant.e",), {"firstname": "Léa", "lastname": "Martin"}),)
+    )
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
+    payload = {"personnes": {"intervenants": [{"hubspot_contact_id": "C-7"}]}}
+    _ecrire_json(client, entetes_manage, etude, payload)
+    assert lecture_noms is not None
+
+    en_vol: set[str] = set()
+    abouties: set[str] = set()
+    toutes_en_vol = asyncio.Event()
+
+    async def attendre_l_autre(lecture: str) -> None:
+        en_vol.add(lecture)
+        if len(en_vol) == 2:
+            toutes_en_vol.set()
+        try:
+            await asyncio.wait_for(toutes_en_vol.wait(), timeout=2)
+        finally:
+            en_vol.discard(lecture)
+        abouties.add(lecture)
+
+    repondre_transaction = lecture_transaction.side_effect
+    reponse_noms = lecture_noms.return_value
+
+    async def transaction_simultanee(requete: httpx.Request) -> httpx.Response:
+        await attendre_l_autre("transaction")
+        return repondre_transaction(requete)
+
+    async def noms_simultanes(_requete: httpx.Request) -> httpx.Response:
+        await attendre_l_autre("noms")
+        return reponse_noms
+
+    lecture_transaction.side_effect = transaction_simultanee
+    lecture_noms.side_effect = noms_simultanes
+    # L'écriture du JSON par l'admin a déjà lu HubSpot : seules comptent les lectures qui suivent.
+    for appels in (respx_router.calls, lecture_transaction.calls, lecture_noms.calls):
+        appels.clear()
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    charge = reponse.json()
+    assert abouties == {"transaction", "noms"}
+    assert [i["nom"] for i in charge["intervenants"]] == ["Léa Martin"]
+    assert [i["nature_libelle"] for i in charge["incoherences"]], charge
+    assert lecture_transaction.call_count == 1
+    assert lecture_noms.call_count == 1
+    assert respx_router.calls.call_count == 2
+    # Même réponse que la composition en série : contexte relu en base après la cohérence, puis
+    # nommé.
+    db.expire_all()
+    attendu = carte._contexte_apres_ecriture(db, principal_read, etude.hubspot_deal_id)
+    attendu = attendu.model_copy(
+        update={"intervenants": carte._nommes(attendu.intervenants, {"C-7": "Léa Martin"})}
+    )
+    assert charge == attendu.model_dump(mode="json")
+
+
+@pytest.mark.parametrize(("type_contrat", "attendu"), [("CE", True), ("CC", False)])
+def test_hub07_le_contexte_dit_si_un_phasage_est_attendu(
+    requete_carte,
+    entetes_read,
+    make_liaison,
+    make_etude,
+    transaction_hubspot,
+    type_contrat,
+    attendu,
+) -> None:
+    """HUB-07, §5.6 : l'onglet Phasage n'existe que pour un type de contrat qui en attend un ;
+    la carte le sait dès `/contexte`, sans lire `/carte/phasage`."""
+    make_liaison(hubspot_user_id="HS-1", membre_id="M-1")
+    transaction_hubspot(type_contrat=type_contrat)
+    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421", type_contrat=type_contrat)
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=etude.hubspot_deal_id, entetes_droits=entetes_read
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["phasage_attendu"] is attendu
 
 
 # --- AUTH-06 : les droits sont ceux du compte lié ---------------------------------------------

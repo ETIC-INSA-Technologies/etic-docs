@@ -110,6 +110,16 @@ logger = logging.getLogger(__name__)
 #: phases propres, ses bons de commande en ont.
 TYPES_AVEC_PHASAGE: Final[tuple[str, ...]] = (TYPE_CONTRAT_CE, TYPE_CONTRAT_BC)
 
+
+def attend_un_phasage(etude: Etude) -> bool:
+    """Vrai si l'étude peut recevoir un phasage technique — une CC n'en a pas (§5.6).
+
+    Seule règle : elle ouvre l'onglet Phasage de la carte, l'annonce à l'admin et refuse un
+    dépôt.
+    """
+    return etude.type_contrat in TYPES_AVEC_PHASAGE
+
+
 #: Extension et type MIME du seul format accepté (PHA-01). Le contrôle du **contenu** reste
 #: celui de l'import (`documents.type_mime_controle`) : un HTML renommé `.pdf` est refusé là.
 EXTENSION_PDF: Final[str] = ".pdf"
@@ -393,7 +403,7 @@ def verifier_fichier(nom_fichier: str | None, contenu: bytes) -> None:
 def _verifier_etude(db: Session, etude_id: int) -> Etude:
     """Étude éligible à une analyse de phasage — une CC n'en a pas (§5.6)."""
     etude = etudes.obtenir(db, etude_id)
-    if etude.type_contrat not in TYPES_AVEC_PHASAGE:
+    if not attend_un_phasage(etude):
         raise conflict(
             MESSAGE_TYPE_CONTRAT,
             raison="type_contrat_sans_phasage",

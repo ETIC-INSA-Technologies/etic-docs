@@ -302,6 +302,14 @@ export interface paths {
          *     La réponse **embarque les documents** (HUB-01, HUB-02) : la carte s'ouvre en un seul
          *     aller-retour, chaque appel étant relayé par HubSpot et repassant par la signature, la
          *     liaison et les droits.
+         *
+         *     Ses deux lectures HubSpot — la transaction pour la cohérence, les noms des intervenants —
+         *     sont **simultanées** : les intervenants viennent du JSON d'étude, que la cohérence ne
+         *     modifie pas. Rien ne part avant `_exiger` ni avant les droits qu'il contrôle : un appelant
+         *     refusé ne fait lire ni la base ni HubSpot. Seule la vérification de cohérence touche la
+         *     session pendant ce temps (la lecture des noms n'accède pas à la base). La sortie n'est
+         *     construite qu'une fois tout connu ; la correction n'est cherchée en base que si elle est
+         *     proposable (`_correction_proposable`).
          */
         get: operations["contexte_api_v1_carte_contexte_get"];
         put?: never;
@@ -602,7 +610,8 @@ export interface paths {
          *     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
          *     action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
          *     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
-         *     à toutes les transactions, y compris celles qui n'ont pas de phasage.
+         *     à toutes les transactions, y compris celles qui n'ont pas de phasage. La carte ne l'appelle
+         *     qu'au premier affichage de son onglet Phasage, que `phasage_attendu` du contexte fait exister.
          *
          *     Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
          */
@@ -2497,6 +2506,8 @@ export interface components {
             livrables: components["schemas"]["LivrableSectionCarteOut"][];
             /** Permissions */
             permissions: string[];
+            /** Phasage Attendu */
+            phasage_attendu: boolean;
             /** Types Generables */
             types_generables: components["schemas"]["TypeGenerableOut"][];
         };
@@ -3424,6 +3435,8 @@ export interface components {
          *
          *     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
          *     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
+         *     Ni `phasage_attendu` : la carte le tient du contexte (`CarteContexteOut`), et ne lit cette
+         *     route que si l'étude attend un phasage.
          */
         EtatPhasageCarteOut: {
             analyse: components["schemas"]["AnalyseCarteOut"] | null;
@@ -3432,11 +3445,6 @@ export interface components {
              * @default true
              */
             depot_possible: boolean;
-            /**
-             * Phasage Attendu
-             * @default true
-             */
-            phasage_attendu: boolean;
         };
         /**
          * EtatPhasageOut

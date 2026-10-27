@@ -93,6 +93,8 @@ interface ProprietesEtudeMilieu {
   contexte: ContexteAvecEtude;
   carte: EtatCarte;
   phasage: EtatPhasageCarte;
+  /** L'onglet Phasage est affiché : l'état du phasage se lit, puis reste suivi (`usePhasage`). */
+  onPhasageAffiche: () => void;
   /** Bandeau des incohérences et sa correction, partagé avec l'état sans étude. */
   bandeau: ReactNode;
   hubspotDealId: string;
@@ -103,6 +105,7 @@ export function EtudeMilieu({
   contexte,
   carte,
   phasage,
+  onPhasageAffiche,
   bandeau,
   hubspotDealId,
   portalId,
@@ -167,13 +170,17 @@ export function EtudeMilieu({
     lireFrais(true);
   }, [lireFrais]);
 
-  // Afficher un onglet lit au passage ce qu'il règle en place (taux, frais).
+  // Afficher un onglet lit au passage ce qu'il règle en place (taux, frais) ; l'état du phasage
+  // se lit au premier affichage du sien, dans le même rendu — sans « aucune analyse » fugace.
   const choisirOnglet = useCallback(
     (suivant: Onglet) => {
       setOnglet(suivant);
       lireReglage(suivant, true);
+      if (suivant === 'phasage') {
+        onPhasageAffiche();
+      }
     },
-    [lireReglage],
+    [lireReglage, onPhasageAffiche],
   );
 
   // L'étude resynchronisée sous l'onglet affiché (« Rafraîchir la synchro », écritures levées) :
@@ -194,7 +201,7 @@ export function EtudeMilieu({
 
   // Une convention cadre n'a pas de phases (§5.6) : pas d'onglet.
   const ongletAffiche =
-    onglet === 'phasage' && !phasage.affichable ? 'documents' : onglet;
+    onglet === 'phasage' && !contexte.phasage_attendu ? 'documents' : onglet;
 
   // HUB-10 — l'export part de l'onglet affiché : son échec s'y affiche.
   const [ongletExport, setOngletExport] = useState<Onglet>('documents');
@@ -310,7 +317,7 @@ export function EtudeMilieu({
                 onRelire={relireTaux}
               />
             </Tab>
-            {phasage.affichable ? (
+            {contexte.phasage_attendu ? (
               <Tab tabId="phasage" title="Phasage">
                 <OngletPhasage phasage={phasage} />
               </Tab>

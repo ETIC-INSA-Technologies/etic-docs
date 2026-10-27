@@ -35,6 +35,7 @@ export function contexteCarte(
       tronque: false,
     },
     types_generables: [],
+    phasage_attendu: true,
     avertissements: [],
     ...surcharges,
   };
@@ -47,6 +48,7 @@ export function contexteSansEtude(
   return contexteCarte({
     etude: null,
     fraicheur: null,
+    phasage_attendu: false,
     ...surcharges,
   });
 }
@@ -107,7 +109,7 @@ export function valeurEtude(
 
 /** État de phasage d'une étude qui n'en a encore reçu aucun. */
 export function etatPhasageVide(): EtatPhasage {
-  return { analyse: null, phasage_attendu: true, depot_possible: true };
+  return { analyse: null, depot_possible: true };
 }
 
 interface OptionsErreur {

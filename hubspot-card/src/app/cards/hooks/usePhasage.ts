@@ -4,9 +4,11 @@
  * Isolé de la lecture du contexte (`useContexteCarte`) pour deux raisons, l'une de performance et l'autre de périmètre :
  *
  * - **la carte ne doit jamais attendre l'analyse** (NFR-10, PHA-03). Le contexte d'étude tient
- *   en un aller-retour et s'affiche seul ; l'état du phasage arrive ensuite, dans sa section,
- *   avec son propre indicateur. Une convention cadre, qui n'a pas de phases, ne paie même pas
- *   cet appel une fois la réponse connue ;
+ *   en un aller-retour et s'affiche seul ; l'état du phasage n'est lu qu'au **premier affichage
+ *   de l'onglet Phasage** (`actif`), avec son propre indicateur, puis reste suivi — une
+ *   analyse lancée continue d'être interrogée si l'on change d'onglet. Une ouverture de fiche
+ *   qui ne montre pas l'onglet ne paie pas cet appel, et une convention cadre (`phasage_attendu`
+ *   faux dans le contexte) n'a pas d'onglet ;
  * - **rien ne pousse**. Après un dépôt, l'analyse est `en_cours` côté serveur et personne ne
  *   préviendra la carte : c'est elle qui **interroge**, à cadence fixe, et qui **s'arrête** dès
  *   que l'état devient terminal — ou après un plafond d'interrogations, pour qu'une fiche
@@ -70,12 +72,6 @@ export type ActionPhasage =
   | 'reprise';
 
 export interface EtatPhasageCarte {
-  /**
-   * Faux pour une convention cadre : elle n'a pas de phases, la section n'affiche donc rien du
-   * phasage (§5.6). Vrai tant que la réponse n'est pas connue — mieux vaut un indicateur de
-   * chargement bref qu'un bloc qui apparaît après coup.
-   */
-  affichable: boolean;
   /** Premier chargement : rien n'est encore connu de l'analyse. */
   chargement: boolean;
   /** Analyse la plus récente de l'étude, ou `null` : l'étude n'en a jamais reçu (PHA-03). */
@@ -116,7 +112,9 @@ interface OptionsPhasage {
   /**
    * Faux tant que la transaction n'a pas d'étude : la route répondrait `404`, et la carte
    * affiche alors son état vide (HUB-06). Faux aussi tant que le liage de compte est requis,
-   * puisque la carte ne montre rien d'autre que l'écran de liage (AUTH-05).
+   * puisque la carte ne montre rien d'autre que l'écran de liage (AUTH-05), quand l'étude
+   * n'attend pas de phasage (`phasage_attendu`), et tant que l'onglet Phasage n'a pas été
+   * affiché. Il le reste ensuite : quitter l'onglet n'interrompt pas le suivi d'une analyse.
    */
   actif: boolean;
   /**
@@ -226,19 +224,15 @@ export function usePhasage(
 
   /**
    * Applique l'analyse rendue par une action, sans relire : le backend sert l'état d'après.
-   * `depot_possible` s'en déduit — une étude n'a qu'une analyse ouverte à la fois (PHA-03) —
-   * et `phasage_attendu`, qui tient au type de contrat, est conservé tel quel.
+   * `depot_possible` s'en déduit — une étude n'a qu'une analyse ouverte à la fois (PHA-03).
    */
   const appliquerAnalyse = useCallback((servie: AnalysePhasage) => {
     analyseSuivie.current = servie;
     setInterrogations(0);
-    setEtat((precedent) => ({
-      // Une action ne part que d'un état lu : `precedent` est connu. À défaut, une analyse
-      // existe — c'est donc que l'étude attend un phasage.
-      phasage_attendu: precedent?.phasage_attendu ?? true,
+    setEtat({
       analyse: servie,
       depot_possible: !ETATS_ANALYSE_OUVERTS.includes(servie.etat),
-    }));
+    });
     setErreur(null);
   }, []);
 
@@ -354,7 +348,6 @@ export function usePhasage(
   }, [executer, appliquerAnalyse, hubspotDealId, rafraichirContexte]);
 
   return {
-    affichable: etat?.phasage_attendu !== false,
     chargement: actif && etat === null && erreur === null,
     analyse,
     // Tant que la lecture n'a pas abouti, on ne sait pas si l'étude a déjà une analyse

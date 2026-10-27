@@ -267,6 +267,11 @@ class CarteContexteOut(BaseModel):
     #: intervenants » (HUB-09). Vide sans étude : il n'y a alors rien à générer.
     types_generables: list[TypeGenerableOut]
 
+    #: Vrai si le type de contrat de l'étude attend un phasage technique (CE, BC — §5.6) : la
+    #: carte n'affiche l'onglet Phasage que dans ce cas, et ne lit `/carte/phasage` qu'à son
+    #: premier affichage. Faux pour une convention cadre et sans étude.
+    phasage_attendu: bool
+
     #: Avertissements de la génération que cette réponse conclut (GEN-12) : une diapositive à
     #: reprendre à la main. Vide pour toute autre réponse.
     avertissements: list[AvertissementGenerationOut] = []
@@ -491,13 +496,13 @@ class EtatPhasageCarteOut(BaseModel):
 
     `analyse: null` n'est **pas** une erreur : une étude qui n'a jamais reçu de phasage est le
     cas de départ, et la carte y affiche une invitation à déposer, pas un message d'échec.
+    Ni `phasage_attendu` : la carte le tient du contexte (`CarteContexteOut`), et ne lit cette
+    route que si l'étude attend un phasage.
     """
 
     model_config = SORTIE_COMPLETE
 
     analyse: AnalyseCarteOut | None = None
-    #: Vrai si l'étude peut recevoir un phasage : une convention cadre n'en a pas (§5.6).
-    phasage_attendu: bool = True
     #: Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre.
     depot_possible: bool = True
 

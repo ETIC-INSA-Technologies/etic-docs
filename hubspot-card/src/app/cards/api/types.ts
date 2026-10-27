@@ -273,6 +273,12 @@ export interface ContexteCarte {
    */
   types_generables: TypeGenerable[];
   /**
+   * Vrai si le type de contrat attend un phasage technique (CE, BC — §5.6) : l'onglet Phasage
+   * n'existe que dans ce cas, et `/carte/phasage` n'est lu qu'a son premier affichage. Faux pour
+   * une convention cadre et sans etude.
+   */
+  phasage_attendu: boolean;
+  /**
    * Ce que la generation qui vient d'aboutir laisse a reprendre a la main (GEN-12) : une
    * diapositive dont le texte deborde de son cadre. Vide pour toute autre reponse.
    */
@@ -1069,12 +1075,11 @@ export interface AnalysePhasage {
 
 /**
  * Ce que l'étude a comme phasage (`EtatPhasageCarteOut`, HUB-07). `analyse: null` n'est pas une
- * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage.
+ * erreur : c'est le cas de départ d'une étude qui n'a jamais reçu de phasage. Une convention
+ * cadre n'en a pas : la carte le sait par `ContexteCarte.phasage_attendu`, et ne lit pas cet état.
  */
 export interface EtatPhasage {
   analyse: AnalysePhasage | null;
-  /** Faux pour une convention cadre : elle n'a pas de phases, donc pas de phasage (§5.6). */
-  phasage_attendu: boolean;
   /** Vrai si un dépôt ouvrirait une nouvelle analyse sans en abandonner une autre. */
   depot_possible: boolean;
 }

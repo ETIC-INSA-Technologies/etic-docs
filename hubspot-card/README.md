@@ -331,12 +331,19 @@ derniers sont mesurés.
 | `droits` | `/authz/permissions` d'ETIC Members, en cache 30 s par membre |
 | `coherence` | Relecture de la transaction dans HubSpot (bornée à 4 s), puis mise à jour des incohérences |
 | `lecture` | Étude, JSON d'étude et documents, en base |
-| `noms` | `/contexte` : noms des intervenants, lus dans HubSpot |
+| `correction` | `/contexte` : correction proposée, en base — seulement s'il y a des incohérences ouvertes et un compte `eticdocs.write`, après `coherence` |
+| `noms` | `/contexte` : noms des intervenants, lus dans HubSpot — **en même temps** que `coherence` |
 | `total` | Du début de la vérification de signature à la fin du traitement |
 
 Chaque ligne `carte.chronometrage` porte sa `route`. `resume` (carte de la barre latérale) n'a
 que `signature`, `liaison`, `droits` et `lecture` (étude et documents) : ni `coherence`, ni
-`noms` — elle ne lit rien dans HubSpot.
+`noms` — elle ne lit rien dans HubSpot. `phasage` (lu au premier affichage de l'onglet Phasage,
+puis toutes les 6 s pendant une analyse) n'a, de même, que `lecture` après la garde.
+
+Dans `/contexte`, la relecture de la transaction (`coherence`) et celle des noms (`noms`) partent
+ensemble, après la lecture en base qui donne les intervenants : leurs durées se recouvrent, et la
+somme des étapes dépasse alors `total`. Une ouverture de fiche fait **deux** `hubspot.fetch()`,
+en parallèle : `/contexte` (carte du milieu) et `/resume` (carte de droite).
 
 Lecture : si la durée vue par la carte dépasse largement le `total` du serveur, le temps se perd
 dans le relais HubSpot, hors de portée de l'API. Sinon, l'étape la plus longue désigne la cause.
@@ -595,8 +602,10 @@ terminal, soit en attente d'une action humaine : l'interrogation s'arrête.
 Deux garde-fous, dans `hooks/usePhasage.ts` :
 
 - la carte **ne bloque jamais** sur cet appel (NFR-10). L'ouverture de la carte tient toujours en
-  un seul aller-retour (`/contexte`) ; l'état du phasage arrive ensuite, dans sa section, avec son
-  propre indicateur — et l'appel n'est même pas lancé sans étude rattachée ;
+  un seul aller-retour (`/contexte`) ; l'état du phasage n'est lu qu'au **premier affichage de
+  l'onglet Phasage**, avec son propre indicateur, puis reste suivi même si l'on change d'onglet.
+  L'onglet n'existe que si le contexte dit `phasage_attendu` (CE, BC ; ni convention cadre, ni
+  transaction sans étude) ;
 - le suivi **s'arrête de lui-même au bout de 30 interrogations** (3 minutes), largement au-delà
   des 120 s que NFR-10 accorde à une analyse courante. La carte propose alors « Actualiser ». Sans
   ce plafond, une fiche laissée ouverte une nuit consommerait pour rien le plafond de débit de
@@ -770,13 +779,13 @@ Tous les appels passent par `hubspot.fetch()` vers `/api/v1/carte/*` (`ARCHITECT
 
 | Appel | Route | Ce que la carte en lit |
 |---|---|---|
-| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date de la dernière synchronisation, `null` si jamais synchronisée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nom` lu dans HubSpot à chaque contexte servi — `null` si HubSpot est muet —, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
+| Ouverture de la carte | `GET /api/v1/carte/contexte?hubspot_deal_id=` | le **contexte** : `etude.numero`, `fraicheur` (date de la dernière synchronisation, `null` si jamais synchronisée, HUB-04), `intervenants` (HUB-03 : identifiant de contact, `nom` lu dans HubSpot à chaque contexte servi — `null` si HubSpot est muet —, `nb_jeh` — `null` sans phasage — et `documents`), `permissions` (AUTH-06), `incoherences` (titre et message rédigés, §5.1.1), `correction.libelle` (comptes `write`), `lien_admin` (comptes `manage`, HUB-05), `phasage_attendu` (l'onglet Phasage n'existe que s'il est vrai), `documents` (ci-dessous) — **un seul aller-retour** : chaque `hubspot.fetch()` est relayé par HubSpot et coûte une fraction de seconde à lui seul |
 | Documents référencés | champ `documents` du contexte, toujours présent | `commerciaux` + `contractuels` + `autres` (HUB-01), `tresorerie` (HUB-02) — **classement fait par le serveur** ; par document, `document_parent_id` range les avenants sous leur origine et `rang_avenant` les ordonne et les numérote, `types_avenant_possibles` (`id`, `code`, `libelle`) décide seul du menu « + → Faire un avenant » (`types_avenant_acceptes`, propre à l’import, n’est pas lu) ; les documents intervenants n'y sont pas, ils arrivent sous leur intervenant (`intervenants[].documents`, HUB-03) mais comptent dans `total` ; `statut_libelle` affiché, `statut` pour la couleur ; `tronque` et `total` quand la liste est bornée |
 | Ouverture de l'aperçu des documents (barre latérale, §7.1) | `GET /api/v1/carte/resume?hubspot_deal_id=` | `etude.numero` (`null` sans étude) et `documents` : ceux de l'étude, des intervenants et des livrables, **à plat, plus récents d'abord**, trésorerie exclue dans la requête (la borne ne compte qu'eux) ; par document (`DocumentResume`) ce que l'aperçu affiche des champs ci-dessous : `nom_fichier`, `type_code_affiche`, `statut` et son libellé, `lien_drive`, `lien_pdf`, `document_parent_id` et `rang_avenant` (avenants sous leur origine) — ni `origine` ni types d'avenant. **Lu en base seule** : aucun appel à HubSpot, aucune incohérence, aucun droit servi — la carte n'offre aucune action. Le seul appel de cette carte, à son ouverture |
 | Resynchronisation (HUB-04) | `POST /api/v1/carte/resynchroniser` | le contexte complet, appliqué tel quel |
 | Création d'étude (§5.1.1) | `POST /api/v1/carte/etudes` | le contexte complet, appliqué tel quel ; un refus fait relire le contexte (il peut avoir consigné une incohérence) |
 | Correction d'incohérence (§5.1.1) | `POST /api/v1/carte/corriger` | le contexte complet, appliqué tel quel — le serveur recalcule la correction (alignement ou rattachement) et l'applique |
-| État du phasage (HUB-07) | `GET /api/v1/carte/phasage?hubspot_deal_id=` | `analyse` (`null` = l'étude n'a jamais reçu de phasage, **pas** une erreur), `phasage_attendu` (faux pour une convention cadre), `depot_possible` ; dans l'analyse : `etat` et `etat_libelle` rédigé, `fichier` et `lien_drive` (ouverture du PDF déposé — le phasage n'est pas un document d'étude et n'apparaît pas dans `documents`), `manques`, `ecarts` (avec `valeurs.etic_docs` / `valeurs.hubspot`), `erreur` (message rédigé), `contextes` — ni modèle ni nombre d'appels à l'IA, réservés à l'admin et aux logs (PHA-07) —, `repartition` (intervenants « Intervenant.e » et phases à répartir, quand la transaction en a plusieurs — PHA-05, sinon `null`), `apercu` **seulement** dans l'état `prete` — et restreint aux blocs que la confirmation écrit (`synthese`, `phases` avec leurs semaines, `livrables`, `elements_client`, `totaux`) ; les intervenants y sont des identifiants, nommés par le contexte : le reste du JSON d'étude ne change pas, et la carte ne le reçoit pas. **Appel distinct du contexte** : l'aperçu projette le JSON d'étude complet côté serveur, travail que toutes les transactions paieraient s'il était embarqué dans l'ouverture de la carte |
+| État du phasage (HUB-07) | `GET /api/v1/carte/phasage?hubspot_deal_id=` | `analyse` (`null` = l'étude n'a jamais reçu de phasage, **pas** une erreur), `depot_possible` — pas `phasage_attendu`, que la carte tient du contexte ; dans l'analyse : `etat` et `etat_libelle` rédigé, `fichier` et `lien_drive` (ouverture du PDF déposé — le phasage n'est pas un document d'étude et n'apparaît pas dans `documents`), `manques`, `ecarts` (avec `valeurs.etic_docs` / `valeurs.hubspot`), `erreur` (message rédigé), `contextes` — ni modèle ni nombre d'appels à l'IA, réservés à l'admin et aux logs (PHA-07) —, `repartition` (intervenants « Intervenant.e » et phases à répartir, quand la transaction en a plusieurs — PHA-05, sinon `null`), `apercu` **seulement** dans l'état `prete` — et restreint aux blocs que la confirmation écrit (`synthese`, `phases` avec leurs semaines, `livrables`, `elements_client`, `totaux`) ; les intervenants y sont des identifiants, nommés par le contexte : le reste du JSON d'étude ne change pas, et la carte ne le reçoit pas. **Appel distinct du contexte**, lancé au premier affichage de l'onglet Phasage seulement : l'aperçu projette le JSON d'étude complet côté serveur, travail que toutes les transactions paieraient s'il était embarqué dans l'ouverture de la carte |
 | Lien de dépôt (AUTH-09) | `POST /api/v1/carte/phasage/lien-depot` | `url` — lien **à usage unique**, ouvert dans une fenêtre HubSpot (`openIframeModal`) : le PDF d'un phasage dépasse couramment le plafond de 1 Mo de `hubspot.fetch()` (§4.5) |
 | Correction de l'aperçu (PHA-06, GEN-17) | `POST /api/v1/carte/phasage/corriger` | l'**analyse après l'action** (aperçu recalculé). Corps : `phases` (à leur place : `titre`, `description`, `offerte`, `optionnelle`, `nb_jeh`, `semaine_debut`, `semaine_fin`, `intervenants`) et/ou `livrables` (`id`, `nom`, `format`, `fonctionnalites`, `utilisation`, `ressources`, `phase`) et/ou `elements_client` (`nom`, `format`, `fonctionnalites`, `utilisation`, `ressources`, `phases` : numéros des phases où l'élément est nécessaire, GEN-16). L'aperçu sert chaque élément client avec ses `phases`. Refus `409 analyse_non_prete`, `422` sur `phases` (phase qui ne tombe pas juste), `409 correction_incoherente` (la transaction contredit la correction : rien n'est enregistré) |
 | Issues de l'attente (PHA-05) | `POST /api/v1/carte/phasage/{reverifier,repartir,completer,abandonner}` | l'**analyse après l'action**, appliquée telle quelle ; `repartir` envoie `phases` (par phase, `[{hubspot_contact_id, nb_jeh}]` ; refus `422` sur `phases`, phase nommée, si une somme ne tombe pas juste) ; `completer` envoie `contexte` (1000 caractères au plus, refus `422` au-delà) |

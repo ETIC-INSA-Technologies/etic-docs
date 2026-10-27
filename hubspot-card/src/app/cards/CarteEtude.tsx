@@ -18,7 +18,7 @@
  */
 
 import { hubspot } from '@hubspot/ui-extensions';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { AiguillageCarte } from './components/AiguillageCarte.tsx';
 import { BandeauIncoherences } from './components/BandeauIncoherences.tsx';
@@ -80,9 +80,18 @@ export function CarteEtude({
     [actions],
   );
 
-  // HUB-07 — l'analyse a son propre appel, lancé une fois l'étude connue (NFR-10).
+  // HUB-07 — l'analyse a son propre appel (NFR-10), lancé au premier affichage de l'onglet
+  // Phasage, qui n'existe que si l'étude attend un phasage. Monté ici, au-dessus de
+  // l'aiguillage : le suivi d'une analyse survit à un changement d'onglet.
+  const [phasageAffiche, setPhasageAffiche] = useState(false);
+  const signalerPhasageAffiche = useCallback(() => {
+    setPhasageAffiche(true);
+  }, []);
   const phasage = usePhasage(hubspotDealId, {
-    actif: carte.statut === 'pret' && Boolean(carte.contexte?.etude),
+    actif:
+      carte.statut === 'pret' &&
+      carte.contexte?.phasage_attendu === true &&
+      phasageAffiche,
     rafraichirContexte: carte.rafraichirContexte,
     ouvrirPageDepot,
   });
@@ -122,6 +131,7 @@ export function CarteEtude({
           contexte={contexte}
           carte={carte}
           phasage={phasage}
+          onPhasageAffiche={signalerPhasageAffiche}
           bandeau={bandeau}
           hubspotDealId={hubspotDealId}
           portalId={portalId}

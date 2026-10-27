@@ -499,6 +499,10 @@ def test_hub07_un_read_voit_l_etat_sans_aucune_action(
 
     assert lecture.status_code == 200
     assert lecture.json()["analyse"]["etat"] == "prete"
+    # La carte tient `phasage_attendu` du contexte : cette route ne le sert pas.
+    assert "phasage_attendu" not in lecture.json()
+    # Diagnostic de latence, comme `/contexte` (hubspot-card/README.md § « la carte est lente »).
+    assert "lecture;dur=" in lecture.headers["Server-Timing"]
     for chemin in ("reverifier", "completer", "appliquer", "abandonner"):
         corps = {"hubspot_deal_id": etude.hubspot_deal_id}
         if chemin == "completer":

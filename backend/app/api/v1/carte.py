@@ -25,6 +25,7 @@ intervenants, resynchronisation) ; `/resume` ne lit que la base.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
@@ -34,6 +35,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth import depot_phasage
 from app.auth.deps import Principal, get_principal_carte, get_principal_carte_action
 from app.core import chronometrage, libelles
+from app.core.asynchrone import ensemble
 from app.core.constants import (
     FAMILLE_AUTRE,
     FAMILLE_COMMERCIAL,
@@ -369,58 +371,89 @@ def _incoherence_out(incoherence: Incoherence) -> IncoherenceCarteOut:
     )
 
 
+def _correction_proposable(principal: Principal, ouvertes: Sequence[Incoherence]) -> bool:
+    """Vrai s'il y a une correction à chercher : des incohérences ouvertes, et un compte qui
+    peut l'appliquer (`eticdocs.write`). Sinon, rien n'est lu en base."""
+    return bool(ouvertes) and principal.a_permission(PERMISSION_WRITE)
+
+
 def _correction_out(
-    db: Session, principal: Principal, etude: Etude | None, ouvertes: Sequence[Incoherence]
+    db: Session, etude: Etude | None, ouvertes: Sequence[Incoherence]
 ) -> CorrectionOut | None:
-    """Correction proposée, aux seuls comptes qui peuvent l'appliquer (`eticdocs.write`)."""
-    if not ouvertes or not principal.a_permission(PERMISSION_WRITE):
-        return None
+    """Correction proposée, lue en base. Sans garde : l'appelant teste `_correction_proposable`."""
     correction = alignement_hubspot.proposer_correction(db, etude=etude, ouvertes=ouvertes)
     return None if correction is None else CorrectionOut(libelle=correction.libelle)
 
 
-def _contexte_out(
-    db: Session, principal: Principal, *, etude: Etude | None, ouvertes: Sequence[Incoherence]
-) -> CarteContexteOut:
-    """Contexte complet de la carte, à partir de l'étude et de ses incohérences ouvertes.
+@dataclass(frozen=True)
+class _LectureContexte:
+    """Ce que le contexte de la carte lit en base, incohérences et correction exceptées."""
 
-    Sans étude, rien n'est lu de plus : ni JSON, ni documents (HUB-06).
+    etude: Etude | None
+    fraicheur: FraicheurCarteOut | None = None
+    intervenants: list[IntervenantCarteOut] = field(default_factory=list)
+    livrables: list[LivrableSectionCarteOut] = field(default_factory=list)
+    documents: CarteDocumentsOut = field(default_factory=_sans_document)
+    types_generables: list[TypeGenerableOut] = field(default_factory=list)
+
+
+def _lire_contexte(db: Session, hubspot_deal_id: str) -> _LectureContexte:
+    """L'étude de la transaction et ce que la carte en affiche, lus en base.
+
+    Sans étude, rien n'est lu de plus : ni JSON, ni documents (HUB-06), ni types générables —
+    une transaction sans étude n'a rien à générer.
 
     Le JSON et les documents sont lus **une fois** et servent deux fois : le JSON donne la
     fraîcheur (HUB-04) et les intervenants avec leurs JEH (HUB-03), les documents se répartissent
     entre les sections d'étude (HUB-01, HUB-02) et leur intervenant (MET-16).
     """
-    fraicheur = None
-    intervenants: list[IntervenantCarteOut] = []
-    livrables: list[LivrableSectionCarteOut] = []
-    sections = _sans_document()
-    types_generables: list[TypeGenerableOut] = []
-    if etude is not None:
-        ligne = etudes_json.chercher(db, etude.id)
-        payload = None if ligne is None else ligne.payload
-        fraicheur = _fraicheur_out(ligne)
-        lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
-        documents_intervenant, documents_livrable, par_famille = _repartir(lignes)
-        intervenants = _intervenants_out(payload, documents_intervenant)
-        livrables = _livrables_out(payload, documents_livrable)
-        sections = _documents_out(
-            par_famille, total=total, intervenants=intervenants, livrables=livrables
-        )
-        # Lus sans étude non plus : une transaction sans étude n'a rien à générer (HUB-06).
-        types_generables = generation.types_generables(db, etude.type_contrat)
-    return CarteContexteOut(
-        etude=None if etude is None else EtudeCarteOut.model_validate(etude),
-        fraicheur=fraicheur,
+    etude = etudes.chercher_par_deal(db, hubspot_deal_id)
+    if etude is None:
+        return _LectureContexte(etude=None)
+    ligne = etudes_json.chercher(db, etude.id)
+    payload = None if ligne is None else ligne.payload
+    lignes, total = documents.lister(db, etude_id=etude.id, limit=LIMITE_DOCUMENTS_CARTE)
+    documents_intervenant, documents_livrable, par_famille = _repartir(lignes)
+    intervenants = _intervenants_out(payload, documents_intervenant)
+    livrables = _livrables_out(payload, documents_livrable)
+    return _LectureContexte(
+        etude=etude,
+        fraicheur=_fraicheur_out(ligne),
         intervenants=intervenants,
         livrables=livrables,
+        documents=_documents_out(
+            par_famille, total=total, intervenants=intervenants, livrables=livrables
+        ),
+        types_generables=generation.types_generables(db, etude.type_contrat),
+    )
+
+
+def _contexte_out(
+    principal: Principal,
+    lecture: _LectureContexte,
+    ouvertes: Sequence[Incoherence],
+    correction: CorrectionOut | None,
+    noms: Mapping[str, str] | None = None,
+) -> CarteContexteOut:
+    """Contexte complet de la carte, construit sans lecture : la base est déjà lue
+    (`_lire_contexte`, `_correction_out`) et les incohérences ouvertes, connues.
+
+    `noms` : ceux des intervenants, s'ils sont déjà connus (sinon `nom` reste `null`)."""
+    etude = lecture.etude
+    return CarteContexteOut(
+        etude=None if etude is None else EtudeCarteOut.model_validate(etude),
+        fraicheur=lecture.fraicheur,
+        intervenants=_nommes(lecture.intervenants, noms or {}),
+        livrables=lecture.livrables,
         lien_admin=etudes.lien_admin(etude.id)
         if etude is not None and principal.a_permission(PERMISSION_MANAGE)
         else None,
         permissions=sorted(principal.permissions_effectives),
         incoherences=[_incoherence_out(incoherence) for incoherence in ouvertes],
-        correction=_correction_out(db, principal, etude, ouvertes),
-        documents=sections,
-        types_generables=types_generables,
+        correction=correction,
+        documents=lecture.documents,
+        types_generables=lecture.types_generables,
+        phasage_attendu=etude is not None and analyse_phasage.attend_un_phasage(etude),
     )
 
 
@@ -428,12 +461,14 @@ def _contexte_apres_ecriture(
     db: Session, principal: Principal, hubspot_deal_id: str
 ) -> CarteContexteOut:
     """Contexte rendu par une écriture : relu en base, sans relire la transaction."""
-    return _contexte_out(
-        db,
-        principal,
-        etude=etudes.chercher_par_deal(db, hubspot_deal_id),
-        ouvertes=incoherences.ouvertes_pour_transaction(db, hubspot_deal_id),
+    lecture = _lire_contexte(db, hubspot_deal_id)
+    ouvertes = incoherences.ouvertes_pour_transaction(db, hubspot_deal_id)
+    correction = (
+        _correction_out(db, lecture.etude, ouvertes)
+        if _correction_proposable(principal, ouvertes)
+        else None
     )
+    return _contexte_out(principal, lecture, ouvertes, correction)
 
 
 async def _nommer(request: Request, contexte: CarteContexteOut) -> CarteContexteOut:
@@ -443,15 +478,30 @@ async def _nommer(request: Request, contexte: CarteContexteOut) -> CarteContexte
     en bloc, et un contexte sans noms les effacerait de l'écran. Jamais levant — HubSpot
     indisponible, `nom` reste `null` et la carte affiche l'identifiant.
     """
-    if not contexte.intervenants:
-        return contexte
+    noms = await _lire_noms(request, contexte.intervenants)
+    return contexte.model_copy(update={"intervenants": _nommes(contexte.intervenants, noms)})
+
+
+async def _lire_noms(
+    request: Request, intervenants: Sequence[IntervenantCarteOut]
+) -> dict[str, str]:
+    """Noms de ces intervenants dans HubSpot, sans appel s'il n'y en a aucun."""
+    if not intervenants:
+        return {}
     with chronometrage.mesurer(request, "noms"):
-        noms = await noms_intervenants.lire(
-            intervenant.hubspot_contact_id for intervenant in contexte.intervenants
+        return await noms_intervenants.lire(
+            intervenant.hubspot_contact_id for intervenant in intervenants
         )
-    for intervenant in contexte.intervenants:
-        intervenant.nom = noms.get(intervenant.hubspot_contact_id)
-    return contexte
+
+
+def _nommes(
+    intervenants: Sequence[IntervenantCarteOut], noms: Mapping[str, str]
+) -> list[IntervenantCarteOut]:
+    """Copies des intervenants porteuses de leur nom ; les originaux ne sont pas modifiés."""
+    return [
+        intervenant.model_copy(update={"nom": noms.get(intervenant.hubspot_contact_id)})
+        for intervenant in intervenants
+    ]
 
 
 # --- Routes ---------------------------------------------------------------------------------
@@ -474,24 +524,32 @@ async def contexte(
     La réponse **embarque les documents** (HUB-01, HUB-02) : la carte s'ouvre en un seul
     aller-retour, chaque appel étant relayé par HubSpot et repassant par la signature, la
     liaison et les droits.
+
+    Ses deux lectures HubSpot — la transaction pour la cohérence, les noms des intervenants —
+    sont **simultanées** : les intervenants viennent du JSON d'étude, que la cohérence ne
+    modifie pas. Rien ne part avant `_exiger` ni avant les droits qu'il contrôle : un appelant
+    refusé ne fait lire ni la base ni HubSpot. Seule la vérification de cohérence touche la
+    session pendant ce temps (la lecture des noms n'accède pas à la base). La sortie n'est
+    construite qu'une fois tout connu ; la correction n'est cherchée en base que si elle est
+    proposable (`_correction_proposable`).
     """
     _exiger(principal, PERMISSION_READ)
 
-    # Signature, liaison, droits, cohérence puis lecture s'enchaînent en série. Si les
-    # `Server-Timing` de production montrent `droits` + `coherence` dominants, la lecture
-    # HubSpot peut partir en tâche dès l'étude connue — son résultat n'étant consommé qu'après
-    # `_exiger` : jamais d'incohérence consignée pour un appelant refusé.
-    etude = await run_in_threadpool(etudes.chercher_par_deal, db, hubspot_deal_id)
-    with chronometrage.mesurer(request, "coherence"):
-        ouvertes = await etudes.verifier_pour_carte(
-            db, hubspot_deal_id=hubspot_deal_id, etude=etude, request=request
-        )
-
     with chronometrage.mesurer(request, "lecture"):
-        sortie = await run_in_threadpool(
-            _contexte_out, db, principal, etude=etude, ouvertes=ouvertes
-        )
-    sortie = await _nommer(request, sortie)
+        lecture = await run_in_threadpool(_lire_contexte, db, hubspot_deal_id)
+
+    async def verifier() -> Sequence[Incoherence]:
+        with chronometrage.mesurer(request, "coherence"):
+            return await etudes.verifier_pour_carte(
+                db, hubspot_deal_id=hubspot_deal_id, etude=lecture.etude, request=request
+            )
+
+    ouvertes, noms = await ensemble(verifier(), _lire_noms(request, lecture.intervenants))
+    correction = None
+    if _correction_proposable(principal, ouvertes):
+        with chronometrage.mesurer(request, "correction"):
+            correction = await run_in_threadpool(_correction_out, db, lecture.etude, ouvertes)
+    sortie = _contexte_out(principal, lecture, ouvertes, correction, noms)
     chronometrage.publier(request, response, route="contexte")
     return sortie
 
@@ -665,19 +723,25 @@ def _correction_proposee(
 
 
 @router.get("/phasage", summary="État de l'analyse de phasage d'une transaction (HUB-07)")
-async def phasage(db: SessionDb, principal: Carte, hubspot_deal_id: DealId) -> EtatPhasageCarteOut:
+async def phasage(
+    db: SessionDb, principal: Carte, request: Request, response: Response, hubspot_deal_id: DealId
+) -> EtatPhasageCarteOut:
     """État courant de l'analyse, ses manques, ses écarts et — si elle est `prete` — l'aperçu.
 
     **Lecture** : `eticdocs.read` suffit, et un `read` voit donc l'état sans disposer d'aucune
     action (HUB-07). Route distincte de `/contexte` : l'aperçu d'une analyse prête projette le
     JSON d'étude complet, et le calculer à chaque ouverture de la carte ferait payer ce travail
-    à toutes les transactions, y compris celles qui n'ont pas de phasage.
+    à toutes les transactions, y compris celles qui n'ont pas de phasage. La carte ne l'appelle
+    qu'au premier affichage de son onglet Phasage, que `phasage_attendu` du contexte fait exister.
 
     Rien n'est lu de HubSpot ici : l'état et le complément sont en base (NFR-10).
     """
     _exiger(principal, PERMISSION_READ)
-    etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
-    return await etat_phasage.etat_carte(db, etude_id=etude.id)
+    with chronometrage.mesurer(request, "lecture"):
+        etude = await run_in_threadpool(_etude_de, db, hubspot_deal_id)
+        sortie = await etat_phasage.etat_carte(db, etude_id=etude.id)
+    chronometrage.publier(request, response, route="phasage")
+    return sortie
 
 
 @router.post("/phasage/lien-depot", summary="Lien de dépôt du phasage (AUTH-09, HUB-07)")

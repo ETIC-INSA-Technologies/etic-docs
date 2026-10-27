@@ -39,13 +39,15 @@ from app.services import analyse_phasage, etudes
 
 
 class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
-    """Ce qui distingue l'admin de la carte : les constructeurs de sortie, rien d'autre."""
+    """Ce qui distingue l'admin de la carte : les constructeurs de sortie, et `phasage_attendu`,
+    que la carte tient du contexte (`/carte/contexte`) et ne reçoit donc pas ici.
+    """
 
     def __init__(
         self,
         analyse: Callable[[AnalysePhasage, Any], AnalyseT],
         apercu: Callable[[Any], Any],
-        etat: Callable[..., EtatT],
+        etat: Callable[[AnalyseT | None, bool, bool], EtatT],
     ) -> None:
         self.analyse, self.apercu, self.etat = analyse, apercu, etat
 
@@ -63,7 +65,7 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         """État du phasage d'une étude — `analyse: null` si elle n'en a jamais eu (PHA-03).
 
         L'étude est vérifiée d'abord : « étude inexistante » (404) et « étude sans analyse »
-        sont deux situations distinctes. `phasage_attendu` dit à l'écran qu'une convention
+        sont deux situations distinctes. `phasage_attendu` dit à l'admin qu'une convention
         cadre n'a pas de phasage — une information, pas une erreur, et l'écran n'a pas à
         proposer un dépôt qui sera refusé.
         """
@@ -71,17 +73,32 @@ class _Surface[AnalyseT: BaseModel, EtatT: BaseModel]:
         analyse_phasage.echouer_si_interrompue(db, etude_id)
         ligne = analyse_phasage.derniere(db, etude_id)
         return self.etat(
-            analyse=None if ligne is None else self.analyse_servie(db, ligne),
-            phasage_attendu=etude.type_contrat in analyse_phasage.TYPES_AVEC_PHASAGE,
+            None if ligne is None else self.analyse_servie(db, ligne),
             # `derniere` rend l'analyse ouverte s'il y en a une : pas de seconde requête.
-            depot_possible=ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
+            ligne is None or ligne.etat not in ETATS_ANALYSE_OUVERTS,
+            analyse_phasage.attend_un_phasage(etude),
         )
 
 
-_ADMIN: _Surface[AnalyseOut, EtatPhasageOut] = _Surface(analyse_out, apercu_out, EtatPhasageOut)
+def _etat_admin(
+    analyse: AnalyseOut | None, depot_possible: bool, phasage_attendu: bool
+) -> EtatPhasageOut:
+    return EtatPhasageOut(
+        analyse=analyse, depot_possible=depot_possible, phasage_attendu=phasage_attendu
+    )
+
+
+def _etat_carte(
+    analyse: AnalyseCarteOut | None, depot_possible: bool, phasage_attendu: bool
+) -> EtatPhasageCarteOut:
+    """`phasage_attendu` est écarté : la carte le tient du contexte (`/carte/contexte`)."""
+    return EtatPhasageCarteOut(analyse=analyse, depot_possible=depot_possible)
+
+
+_ADMIN: _Surface[AnalyseOut, EtatPhasageOut] = _Surface(analyse_out, apercu_out, _etat_admin)
 #: La carte : même état, aperçu restreint aux blocs de provenance phasage (HUB-07).
 _CARTE: _Surface[AnalyseCarteOut, EtatPhasageCarteOut] = _Surface(
-    analyse_carte_out, apercu_carte_out, EtatPhasageCarteOut
+    analyse_carte_out, apercu_carte_out, _etat_carte
 )
 
 
