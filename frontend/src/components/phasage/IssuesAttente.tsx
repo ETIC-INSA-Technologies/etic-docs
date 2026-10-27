@@ -1,11 +1,9 @@
-import { useState } from "react";
-import { TAILLE_MAX_CONTEXTE } from "../../api/phasage";
-import { useCompleterPhasage, useReverifierPhasage } from "../../hooks/usePhasage";
+import { useReverifierPhasage } from "../../hooks/usePhasage";
 import type { AnalysePhasage, EtatAnalyse } from "../../types/api";
 import { Button } from "../Button";
 import { Card, CardHeader } from "../Card";
 import { ErrorState } from "../ErrorState";
-import { Field, Textarea } from "../Field";
+import { FormulaireContexte } from "./FormulaireContexte";
 import { FormulaireDepot } from "./FormulaireDepot";
 import { FormulaireRepartition } from "./FormulaireRepartition";
 
@@ -107,43 +105,16 @@ function Reverifier({
 }
 
 function Completer({ etudeId, principale }: { etudeId: string; principale: boolean }) {
-  const complement = useCompleterPhasage(etudeId);
-  const [texte, setTexte] = useState("");
-  const contexte = texte.trim();
-
   return (
     <Issue
       titre="Compléter par un contexte"
       description="Ce que le document ne dit pas, mais que vous savez : les semaines d'une phase, ses JEH, un livrable. L'analyse est relancée avec ce contexte."
-      erreur={complement.error}
     >
-      <div className="space-y-2">
-        <Field
-          libelle="Contexte complémentaire"
-          indice={`${contexte.length} / ${TAILLE_MAX_CONTEXTE} caractères`}
-        >
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={4}
-              value={texte}
-              maxLength={TAILLE_MAX_CONTEXTE}
-              disabled={complement.isPending}
-              placeholder="La phase 2 couvre les semaines 3 à 6 et compte 8 JEH."
-              onChange={(e) => setTexte(e.target.value)}
-            />
-          )}
-        </Field>
-        <Button
-          variante={principale ? "primaire" : "secondaire"}
-          taille="sm"
-          disabled={contexte === ""}
-          occupe={complement.isPending}
-          onClick={() => complement.mutate(contexte, { onSuccess: () => setTexte("") })}
-        >
-          Relancer avec ce contexte
-        </Button>
-      </div>
+      <FormulaireContexte
+        etudeId={etudeId}
+        principale={principale}
+        exemple="La phase 2 couvre les semaines 3 à 6 et compte 8 JEH."
+      />
     </Issue>
   );
 }

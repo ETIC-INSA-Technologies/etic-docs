@@ -35,6 +35,7 @@ import {
 import { AlerteErreur } from '../../components/erreurs.tsx';
 import { ApercuPhasage } from '../../components/phasage/ApercuPhasage.tsx';
 import { BoutonReprise } from '../../components/phasage/BoutonReprise.tsx';
+import { ContexteAnalyse } from '../../components/phasage/ContexteAnalyse.tsx';
 import { CorrectionApercu } from '../../components/phasage/CorrectionApercu.tsx';
 import { EcartsPhasage } from '../../components/phasage/EcartsPhasage.tsx';
 import { FichierPhasage } from '../../components/phasage/FichierPhasage.tsx';
@@ -194,6 +195,20 @@ function DetailAnalyse({
               />
             </SaisiesContext.Provider>
           ) : null}
+          {/* PHA-05 sur une analyse prête : dire à Claude ce qui est à changer, plutôt que de
+              tout reprendre champ par champ ; il repart du résultat affiché. */}
+          <Text format={{ fontWeight: 'demibold' }}>Préciser à Claude</Text>
+          <SaisiesContext.Provider value={saisies.signaler}>
+            <ContexteAnalyse
+              key={versionAnalyse}
+              contextes={analyse.contextes}
+              actionEnCours={phasage.actionEnCours}
+              principale={false}
+              retenu={saisies.cles.has('correction')}
+              placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+              onCompleter={phasage.completer}
+            />
+          </SaisiesContext.Provider>
           <BoutonReprise
             key={versionAnalyse}
             actionEnCours={phasage.actionEnCours}

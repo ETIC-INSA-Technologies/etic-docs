@@ -746,6 +746,90 @@ describe("phasage d'une étude", () => {
     ]);
   });
 
+  it("ajoute et retire des phases dans l'aperçu, rattachements suivis (2026-10-27)", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({ etat: "prete", etat_libelle: "Prête à appliquer", apercu: APERCU }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Cadrage et maquettes");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
+    // La seule phase ne se retire pas : un phasage sans phase n'en est pas un.
+    expect(screen.queryByRole("button", { name: "Retirer la phase 1" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter une phase" }));
+    expect(screen.getByText("ajoutée")).toBeTruthy();
+    const titres = screen.getAllByLabelText("Titre");
+    fireEvent.change(titres[1]!, { target: { value: "Recette" } });
+    fireEvent.change(screen.getAllByLabelText("JEH")[1]!, { target: { value: "2" } });
+    // Une phase ajoutée n'a pas de dates du document : ses semaines sont requises.
+    const envoi = screen.getByRole("button", { name: "Corriger l'aperçu" });
+    expect(screen.getByText("Donnez la semaine de début et la semaine de fin.")).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText("Semaine de début")[1]!, { target: { value: "3" } });
+    fireEvent.change(screen.getAllByLabelText("Semaine de fin")[1]!, { target: { value: "4" } });
+    // Le livrable passe à la phase 2, l'élément client est rattaché aux deux.
+    fireEvent.change(screen.getAllByLabelText("Phase")[0]!, { target: { value: "2" } });
+    for (const nom of ["1. Cadrage et maquettes", "2. Recette"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name: nom }));
+    }
+
+    // Retirer la phase 1 : la phase ajoutée devient la 1, et les rattachements la suivent.
+    fireEvent.click(screen.getByRole("button", { name: "Retirer la phase 1" }));
+    expect(screen.getAllByLabelText("Titre")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: "1. Recette" })).toHaveProperty("checked", true);
+
+    expect(envoi.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(envoi);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    const corps = actions[0]?.corps as {
+      phases: { origine: number | null; titre: string }[];
+      livrables: { phase: number | null }[];
+      elements_client: { phases: number[] }[];
+    };
+    expect(corps.phases).toMatchObject([{ origine: null, titre: "Recette" }]);
+    expect(corps.livrables[0]?.phase).toBe(1);
+    expect(corps.elements_client[0]?.phases).toEqual([1]);
+  });
+
+  it("précise une analyse prête à Claude en langage naturel", async () => {
+    const { actions } = simulerPhasage([
+      etat({
+        analyse: analyse({ etat: "prete", etat_libelle: "Prête à appliquer", apercu: APERCU }),
+      }),
+    ]);
+    rendre();
+
+    await screen.findByText("Préciser à Claude");
+    const confirmer = () =>
+      screen.getByRole("button", { name: "Confirmer et appliquer au JSON d'étude" });
+    const zone = screen.getByLabelText(/Contexte complémentaire/);
+    fireEvent.change(zone, { target: { value: "Scinde la phase 1 en deux." } });
+    // Un contexte écrit et pas envoyé serait perdu par la confirmation.
+    expect(confirmer().hasAttribute("disabled")).toBe(true);
+
+    // Une correction ouverte retient la relance : le nouvel aperçu la perdrait.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Corriger les phases, les livrables et les éléments client",
+      }),
+    );
+    const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
+    expect(relance.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(relance.hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(relance);
+    await waitFor(() => expect(actions).toHaveLength(1));
+    expect(actions[0]?.url).toContain("/phasage/42/completer");
+    expect(actions[0]?.corps).toEqual({ contexte: "Scinde la phase 1 en deux." });
+  });
+
   it("ne confirme pas sous une correction ouverte : elle serait perdue", async () => {
     simulerPhasage([
       etat({
@@ -765,7 +849,8 @@ describe("phasage d'une étude", () => {
       }),
     );
     expect(confirmer().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Enregistrez d'abord vos modifications.")).toBeTruthy();
+    // Sous la confirmation et sous la relance avec un contexte : toutes deux la perdraient.
+    expect(screen.getAllByText("Enregistrez d'abord vos modifications.")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     expect(confirmer().hasAttribute("disabled")).toBe(false);

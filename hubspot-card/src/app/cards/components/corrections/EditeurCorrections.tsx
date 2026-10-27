@@ -6,7 +6,9 @@
  * - **Phases** : titre, description, facturée / offerte / en option (un `Select` : les deux
  *   dernières sont exclusives), JEH et semaines ; à plusieurs intervenants, un `StepperInput` par
  *   intervenant porte la répartition de ses JEH — celle de `RepartitionJeh`, intégrée à la phase,
- *   avec la même ligne « Reste N JEH à répartir. ».
+ *   avec la même ligne « Reste N JEH à répartir. ». Avec `phasesModulables` (l'aperçu d'une
+ *   analyse, 2026-10-27) : « Retirer la phase », « Ajouter une phase » — les rattachements suivent
+ *   la renumérotation.
  * - **Livrables** : nom, format, fonctionnalités, utilisation, ressources, phase de rattachement ;
  *   « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a pas de glisser-
  *   déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
@@ -38,16 +40,16 @@ import {
   OPTIONS_STATUT_PHASE,
   corrections,
   deplacer,
-  elementsClientInitiaux,
   entierOuNul,
   erreursLivrable,
   erreursPhase,
-  livrablesInitiaux,
   nouveauLivrable,
   nouvelElementClient,
+  nouvellePhase,
   phasesCochees,
-  phasesInitiales,
+  renumeroter,
   resteARepartir,
+  saisiesInitiales,
   type ElementClientSaisi,
   type ElementClientServi,
   type LivrableSaisi,
@@ -72,6 +74,8 @@ interface ProprietesEditeur {
   nomsIntervenants: ReadonlyMap<string, string>;
   /** Vrai sur une analyse : une phase qui ne tombe pas juste n'est pas envoyée (PHA-05). */
   repartitionStricte: boolean;
+  /** Les phases s'ajoutent et se retirent (l'aperçu d'une analyse) ; sinon, à leur place. */
+  phasesModulables?: boolean;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: string;
   libelleEnregistrer: string;
@@ -89,6 +93,7 @@ export function EditeurCorrections({
   intervenants,
   nomsIntervenants,
   repartitionStricte,
+  phasesModulables = false,
   avertissement,
   libelleEnregistrer,
   enregistrement,
@@ -96,17 +101,24 @@ export function EditeurCorrections({
   onEnregistrer,
   onAnnuler,
 }: ProprietesEditeur) {
-  const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(() =>
-    phases === null ? null : phasesInitiales(phases, intervenants),
+  const [depart] = useState(() =>
+    saisiesInitiales(
+      phases,
+      livrables,
+      elementsClient,
+      intervenants,
+      phasesModulables,
+    ),
+  );
+  const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(
+    depart.phases,
   );
   const [saisieLivrables, setSaisieLivrables] = useState<
     LivrableSaisi[] | null
-  >(() => (livrables === null ? null : livrablesInitiaux(livrables)));
+  >(depart.livrables);
   const [saisieElements, setSaisieElements] = useState<
     ElementClientSaisi[] | null
-  >(() =>
-    elementsClient === null ? null : elementsClientInitiaux(elementsClient),
-  );
+  >(depart.elements);
 
   // Une phase renommée dans l'éditeur se propose aussitôt au rattachement des livrables.
   const rattachables: readonly OptionPhase[] =
@@ -137,6 +149,19 @@ export function EditeurCorrections({
           ),
     );
   };
+  const retirerPhase = (rang: number) => {
+    if (saisiePhases === null) {
+      return;
+    }
+    const suite = renumeroter(
+      saisiePhases.filter((_, r) => r !== rang),
+      saisieLivrables,
+      saisieElements,
+    );
+    setSaisiePhases(suite.phases);
+    setSaisieLivrables(suite.livrables);
+    setSaisieElements(suite.elements);
+  };
   const modifierLivrable = (rang: number, champs: Partial<LivrableSaisi>) => {
     setSaisieLivrables((avant) =>
       avant === null
@@ -165,7 +190,7 @@ export function EditeurCorrections({
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>Phases</Text>
           {saisiePhases.map((phase, rang) => (
-            <Flex key={phase.numero} direction="column" gap="extra-small">
+            <Flex key={phase.cle} direction="column" gap="extra-small">
               {rang > 0 ? <Divider size="extra-small" /> : null}
               <PhaseEditee
                 phase={phase}
@@ -175,9 +200,33 @@ export function EditeurCorrections({
                 onModifier={(champs) => {
                   modifierPhase(rang, champs);
                 }}
+                // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
+                onRetirer={
+                  phasesModulables && saisiePhases.length > 1
+                    ? () => {
+                        retirerPhase(rang);
+                      }
+                    : undefined
+                }
               />
             </Flex>
           ))}
+          {phasesModulables ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={occupe}
+              onClick={() => {
+                setSaisiePhases((avant) =>
+                  avant === null
+                    ? avant
+                    : [...avant, nouvellePhase(avant.length + 1, intervenants)],
+                );
+              }}
+            >
+              Ajouter une phase
+            </Button>
+          ) : null}
         </Flex>
       ) : null}
 
@@ -321,12 +370,15 @@ function PhaseEditee({
   nomsIntervenants,
   occupe,
   onModifier,
+  onRetirer,
 }: {
   phase: PhaseSaisie;
   intervenants: readonly string[];
   nomsIntervenants: ReadonlyMap<string, string>;
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
+  /** Absent : la phase ne se retire pas. */
+  onRetirer?: () => void;
 }) {
   const erreurs = erreursPhase(phase);
   const reste = resteARepartir(phase, intervenants);
@@ -334,7 +386,7 @@ function PhaseEditee({
   return (
     <Flex direction="column" gap="extra-small">
       <Input
-        label={`Phase ${phase.numero}`}
+        label={`Phase ${phase.numero}${phase.origine === null ? ' (ajoutée)' : ''}`}
         name={`${nom}-titre`}
         value={phase.titre}
         readOnly={occupe}
@@ -432,6 +484,18 @@ function PhaseEditee({
           {message}
         </Text>
       ))}
+      {onRetirer ? (
+        <Flex direction="row" gap="extra-small">
+          <Button
+            variant="transparent"
+            size="xs"
+            disabled={occupe}
+            onClick={onRetirer}
+          >
+            Retirer la phase
+          </Button>
+        </Flex>
+      ) : null}
     </Flex>
   );
 }

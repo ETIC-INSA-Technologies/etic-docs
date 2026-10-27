@@ -5,14 +5,14 @@ import {
   basculerPhase,
   corrections,
   deplacer,
-  elementsClientInitiaux,
   erreursLivrable,
   erreursPhase,
-  livrablesInitiaux,
   nouveauLivrable,
   nouvelElementClient,
-  phasesInitiales,
+  nouvellePhase,
+  renumeroter,
   resteARepartir,
+  saisiesInitiales,
   type ElementClientSaisi,
   type ElementClientServi,
   type LivrableSaisi,
@@ -38,7 +38,8 @@ const ZONE_TEXTE =
  *
  *   • **phases** (`phases` non nul) : titre, description, facturée / offerte / en option, JEH,
  *     semaines, et la répartition de leurs JEH quand plusieurs intervenants se les partagent ;
- *     une phase se corrige à sa place ;
+ *     une phase se corrige à sa place, sauf avec `phasesModulables` (l'aperçu d'une analyse,
+ *     2026-10-27) : ajouter, retirer — les rattachements suivent la renumérotation ;
  *   • **livrables** (`livrables` non nul) : nom, format, fonctionnalités, utilisation,
  *     ressources et phase de rattachement ; ajouter, retirer, réordonner. L'identifiant d'un
  *     livrable n'est jamais affiché : il repart tel quel ;
@@ -57,6 +58,7 @@ export function EditeurCorrections({
   optionsPhases,
   intervenants,
   repartitionStricte,
+  phasesModulables = false,
   avertissement,
   libelleEnregistrer,
   occupe,
@@ -72,6 +74,8 @@ export function EditeurCorrections({
   optionsPhases: readonly OptionPhase[];
   intervenants: readonly string[];
   repartitionStricte: boolean;
+  /** Les phases s'ajoutent et se retirent (l'aperçu d'une analyse) ; sinon, à leur place. */
+  phasesModulables?: boolean;
   /** L'avertissement bref qui précède l'écriture. */
   avertissement: ReactNode;
   libelleEnregistrer: string;
@@ -80,14 +84,15 @@ export function EditeurCorrections({
   onEnregistrer: (corps: CorrectionsEcriture) => void;
   onAnnuler: () => void;
 }) {
-  const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(() =>
-    phases === null ? null : phasesInitiales(phases, intervenants),
+  const [depart] = useState(() =>
+    saisiesInitiales(phases, livrables, elementsClient, intervenants, phasesModulables),
   );
-  const [saisieLivrables, setSaisieLivrables] = useState<LivrableSaisi[] | null>(() =>
-    livrables === null ? null : livrablesInitiaux(livrables),
+  const [saisiePhases, setSaisiePhases] = useState<PhaseSaisie[] | null>(depart.phases);
+  const [saisieLivrables, setSaisieLivrables] = useState<LivrableSaisi[] | null>(
+    depart.livrables,
   );
-  const [saisieElements, setSaisieElements] = useState<ElementClientSaisi[] | null>(() =>
-    elementsClient === null ? null : elementsClientInitiaux(elementsClient),
+  const [saisieElements, setSaisieElements] = useState<ElementClientSaisi[] | null>(
+    depart.elements,
   );
 
   // Une phase renommée dans l'éditeur se propose aussitôt au rattachement des livrables.
@@ -109,6 +114,18 @@ export function EditeurCorrections({
     setSaisiePhases((avant) =>
       avant === null ? avant : avant.map((phase, r) => (r === rang ? { ...phase, ...champs } : phase)),
     );
+  }
+
+  function retirerPhase(rang: number) {
+    if (saisiePhases === null) return;
+    const suite = renumeroter(
+      saisiePhases.filter((_, r) => r !== rang),
+      saisieLivrables,
+      saisieElements,
+    );
+    setSaisiePhases(suite.phases);
+    setSaisieLivrables(suite.livrables);
+    setSaisieElements(suite.elements);
   }
 
   function modifierLivrable(rang: number, champs: Partial<LivrableSaisi>) {
@@ -134,13 +151,30 @@ export function EditeurCorrections({
           <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Phases</h3>
           {saisiePhases.map((phase, rang) => (
             <EditeurPhase
-              key={phase.numero}
+              key={phase.cle}
               phase={phase}
               intervenants={intervenants}
               occupe={occupe}
               onModifier={(champs) => modifierPhase(rang, champs)}
+              // La dernière phase ne se retire pas : un phasage sans phase n'en est pas un.
+              onRetirer={
+                phasesModulables && saisiePhases.length > 1 ? () => retirerPhase(rang) : undefined
+              }
             />
           ))}
+          {phasesModulables && (
+            <Button
+              taille="sm"
+              disabled={occupe}
+              onClick={() =>
+                setSaisiePhases((avant) =>
+                  avant === null ? avant : [...avant, nouvellePhase(avant.length + 1, intervenants)],
+                )
+              }
+            >
+              Ajouter une phase
+            </Button>
+          )}
         </section>
       )}
 
@@ -253,11 +287,14 @@ function EditeurPhase({
   intervenants,
   occupe,
   onModifier,
+  onRetirer,
 }: {
   phase: PhaseSaisie;
   intervenants: readonly string[];
   occupe: boolean;
   onModifier: (champs: Partial<PhaseSaisie>) => void;
+  /** Absent : la phase ne se retire pas. */
+  onRetirer?: () => void;
 }) {
   const connus = useIntervenants();
   const erreurs = erreursPhase(phase);
@@ -265,7 +302,23 @@ function EditeurPhase({
 
   return (
     <div className="rounded-md border border-line px-3 py-3">
-      <p className="mb-2 text-sm font-medium text-ink">Phase {phase.numero}</p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-ink">
+          Phase {phase.numero}
+          {phase.origine === null && <span className="ml-2 text-xs text-muted">ajoutée</span>}
+        </p>
+        {onRetirer && (
+          <Button
+            taille="sm"
+            variante="discret"
+            disabled={occupe}
+            aria-label={`Retirer la phase ${phase.numero}`}
+            onClick={onRetirer}
+          >
+            Retirer
+          </Button>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-4">
         <div className="sm:col-span-2">
           <Field libelle="Titre">

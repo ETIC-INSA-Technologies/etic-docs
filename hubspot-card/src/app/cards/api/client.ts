@@ -625,8 +625,11 @@ export function corrigerAvantGeneration(
   });
 }
 
-/** Une phase corrigee, a sa place (`PhaseCorrigeeIn`, GEN-17). */
+/** Une phase corrigee, a sa place (`PhaseCorrigeeIn`, GEN-17) — ou, sur l'apercu d'une analyse,
+ *  a sa nouvelle place : `origine` designe la phase en place qu'elle corrige, `null` une phase
+ *  ajoutee (2026-10-27). */
 export interface PhaseCorrigee {
+  origine: number | null;
   titre: string;
   description: string | null;
   offerte: boolean;

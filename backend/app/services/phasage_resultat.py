@@ -398,10 +398,26 @@ def blocs_phasage(extraction: ExtractionPhasage, complement: Complement) -> dict
 
 # --- Correction des phases et des livrables (PHA-06, GEN-17) -------------------------------
 
-#: Champs d'une phase que l'éditeur corrige : ceux de `PhaseCorrigeeIn`. Les autres — numéro,
-#: prix du JEH, dates — restent ceux de la phase en place : le prix vient de la transaction
-#: (PHA-04), les dates se calculent depuis la signature (MET-06).
-CHAMPS_PHASE_CORRIGES: Final[tuple[str, ...]] = tuple(PhaseCorrigeeIn.model_fields)
+#: Champs d'une phase que l'éditeur corrige : ceux de `PhaseCorrigeeIn`, hors `origine`, qui
+#: désigne la phase sans en être un champ. Les autres — numéro, prix du JEH, dates — restent
+#: ceux de la phase en place : le prix vient de la transaction (PHA-04), les dates se calculent
+#: depuis la signature (MET-06).
+CHAMPS_PHASE_CORRIGES: Final[tuple[str, ...]] = tuple(
+    champ for champ in PhaseCorrigeeIn.model_fields if champ != "origine"
+)
+
+#: Ce qu'une phase ajoutée à un résultat d'analyse porte hors des champs corrigés : ni prix du
+#: JEH, que la transaction donne (PHA-04), ni dates, que le document ne donne pas.
+_PHASE_AJOUTEE: Final[Mapping[str, Any]] = {"prix_jeh": None, "date_debut": None, "date_fin": None}
+
+MESSAGE_AUCUNE_PHASE: Final[str] = "Gardez au moins une phase."
+MESSAGE_LISTES_AVEC_PHASES: Final[str] = (
+    "Des phases ajoutées ou retirées s'envoient avec les livrables et les éléments client, "
+    "dont les rattachements suivent leur nouvelle numérotation."
+)
+MESSAGE_PHASE_NON_SITUEE: Final[str] = (
+    "La phase {numero} n'est située ni en semaines ni en dates : donnez ses semaines."
+)
 
 #: `details.errors[0].type` d'une correction qui n'a pas autant de phases que ce qu'elle corrige.
 TYPE_NOMBRE_DE_PHASES: Final[str] = "nombre_de_phases"
@@ -495,6 +511,7 @@ def extraction_corrigee(
     phases: Sequence[Mapping[str, Any]] | None,
     livrables: Sequence[Mapping[str, Any]] | None,
     elements_client: Sequence[Mapping[str, Any]] | None = None,
+    phases_modulables: bool = False,
 ) -> ExtractionPhasage:
     """Le résultat d'une analyse, corrigé dans son aperçu avant confirmation (PHA-06, GEN-17).
 
@@ -503,9 +520,23 @@ def extraction_corrigee(
     (PHA-05) —, ni l'identifiant d'un livrable, attribué à l'application (MET-20). Les éléments
     client s'y corrigent tels quels, phases comprises (GEN-16). Les manques déclarés par le
     document restent ceux du document.
+
+    `phases_modulables` (décision du 2026-10-27) : les phases envoyées portent leur `origine`,
+    même nulle — l'appelant le lit sur ce que le client a écrit, pas sur la valeur ; elles
+    s'ajoutent et se retirent (`_phases_reconstruites`). Sinon, elles se corrigent à leur place,
+    comme dans la fenêtre — ce que renvoie une carte d'avant cette décision. Une correction ne
+    peut pas laisser l'analyse prête mais incomplète : elle est refusée en `422` sur `phases`
+    (`_exiger_phases_completes`).
     """
+    actuelles = extraction.model_dump()
+    if phases is not None and phases_modulables:
+        # Les rattachements désignent les phases renumérotées : une liste omise garderait les
+        # numéros d'avant, et rattacherait ses éléments à une autre phase, ou à aucune.
+        if livrables is None or elements_client is None:
+            raise champ_refuse("phases", MESSAGE_LISTES_AVEC_PHASES, type_="value_error")
+        actuelles["phases"] = _phases_reconstruites(actuelles["phases"], phases)
     donnees = appliquer_corrections(
-        extraction.model_dump(),
+        actuelles,
         phases=phases,
         livrables=livrables,
         elements_client=elements_client,
@@ -515,7 +546,7 @@ def extraction_corrigee(
         if corrigee is not None:
             donnees[liste] = _hors_extraction(donnees[liste])
     try:
-        return ExtractionPhasage.model_validate(donnees)
+        corrigee = ExtractionPhasage.model_validate(donnees)
     except ValidationError as exc:
         envoyees = (
             ("phases", phases),
@@ -527,3 +558,56 @@ def extraction_corrigee(
             f"La correction est invalide : {exc.errors()[0]['msg']}",
             type_="value_error",
         ) from exc
+    if phases is not None:
+        _exiger_phases_completes(corrigee)
+    return corrigee
+
+
+def _phases_reconstruites(
+    actuelles: Sequence[Mapping[str, Any]], phases: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Les phases en place, dans l'ordre et au nombre de la correction (PHA-06, 2026-10-27).
+
+    Chaque entrée reprend la phase en place que son `origine` désigne — numéro, prix du JEH,
+    dates — ou, sans origine, une phase ajoutée (`_PHASE_AJOUTEE`) ; les champs corrigés y
+    sont ensuite fusionnés (`appliquer_corrections`). Les phases sont renumérotées dans leur
+    ordre : les livrables et les éléments client de la correction désignent ces numéros. Une
+    origine inconnue ou citée deux fois — un éditeur ouvert sur un résultat qui a changé
+    depuis — est refusée en `422`, comme une liste qui n'a plus le nombre de phases attendu.
+    """
+    en_place = {phase["numero"]: phase for phase in actuelles}
+    origines = [phase.get("origine") for phase in phases]
+    citees = [origine for origine in origines if origine is not None]
+    if len(set(citees)) != len(citees) or not set(citees) <= en_place.keys():
+        raise champ_refuse("phases", MESSAGE_NOMBRE_DE_PHASES, type_=TYPE_NOMBRE_DE_PHASES)
+    return [
+        {**(en_place[origine] if origine is not None else _PHASE_AJOUTEE), "numero": rang}
+        for rang, origine in enumerate(origines, start=1)
+    ]
+
+
+def _exiger_phases_completes(corrigee: ExtractionPhasage) -> None:
+    """Refuse en `422` une correction qui rendrait le résultat incomplet (PHA-02). Enregistrée,
+    elle laisserait une analyse prête sans aperçu, que la confirmation renverrait à l'état
+    incomplet.
+
+    La décision est celle de l'analyse (`manques`) ; seul le message est propre à la correction,
+    qui nomme les deux cas qu'elle peut créer — aucune phase, une phase non située. Une analyse
+    prête n'a aucun manque : tout manque restant vient de la correction."""
+    restants = manques(corrigee)
+    if not restants:
+        return
+    if not corrigee.phases:
+        raise champ_refuse("phases", MESSAGE_AUCUNE_PHASE, type_="value_error")
+    for phase in corrigee.phases:
+        if not phase.planifiee:
+            raise champ_refuse(
+                "phases",
+                MESSAGE_PHASE_NON_SITUEE.format(numero=phase.numero),
+                type_="value_error",
+            )
+    raise champ_refuse(
+        "phases",
+        f"La correction laisse l'analyse incomplète : {restants[0].raison}",
+        type_="value_error",
+    )

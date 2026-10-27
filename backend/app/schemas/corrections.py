@@ -6,8 +6,10 @@ analyse de phasage prête, qui corrige le **résultat de l'analyse** avant sa co
 (`services/analyse_phasage.py::corriger`). Ce module tient la forme qu'ils partagent : ce que le
 serveur sert à l'éditeur (`…Out`) et ce que l'éditeur renvoie (`…In`).
 
-**Phases** : corrigées **à leur place** — la fenêtre n'en ajoute ni n'en retire, une phase vient
-du phasage technique. Le prix du JEH et les dates ne s'y corrigent pas : le premier vient de la
+**Phases** : dans la fenêtre de génération, corrigées **à leur place** — elle n'en ajoute ni
+n'en retire, une phase vient du phasage technique. L'aperçu d'une analyse, lui, en ajoute et en
+retire (décision de Lino du 2026-10-27) : chaque phase dit alors de quelle phase en place elle
+vient (`origine`). Le prix du JEH et les dates ne s'y corrigent pas : le premier vient de la
 transaction (PHA-04), les secondes se calculent depuis la signature (MET-06). La répartition des
 JEH entre les intervenants (PHA-05) fait partie de la phase : l'éditeur la porte avec elle.
 
@@ -145,10 +147,18 @@ class DemandeElementsClientOut(BaseModel):
 
 
 class PhaseCorrigeeIn(BaseModel):
-    """Une phase corrigée, **à sa place** dans la liste (GEN-17)."""
+    """Une phase corrigée, **à sa place** dans la liste (GEN-17) — ou, sur l'aperçu d'une
+    analyse, à sa nouvelle place (PHA-06)."""
 
     model_config = ConfigDict(extra="forbid")
 
+    #: Numéro de la phase en place que cette entrée corrige. Sur l'aperçu d'une analyse, dès
+    #: qu'une phase le porte, la liste envoyée remplace celle du résultat : une phase sans
+    #: origine y est ajoutée, une phase en place qu'aucune ne désigne est retirée, et les
+    #: phases sont renumérotées dans leur ordre — numéros que les livrables et les éléments
+    #: client envoyés avec elles désignent déjà. La fenêtre de génération l'ignore : elle
+    #: corrige les phases à leur place.
+    origine: int | None = Field(default=None, ge=1)
     titre: str = Field(min_length=1, max_length=LONGUEUR_MAX_COURTE)
     description: str | None = Field(default=None, max_length=LONGUEUR_MAX_TEXTE)
     offerte: bool = False

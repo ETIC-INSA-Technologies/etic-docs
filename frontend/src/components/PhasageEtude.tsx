@@ -18,6 +18,7 @@ import { LienExterne } from "./LienExterne";
 import { EtatCourant } from "./phasage/EtatCourant";
 import { FormulaireDepot } from "./phasage/FormulaireDepot";
 import { CorrectionApercu } from "./phasage/CorrectionApercu";
+import { FormulaireContexte } from "./phasage/FormulaireContexte";
 import { IssuesAttente } from "./phasage/IssuesAttente";
 
 /**
@@ -170,6 +171,7 @@ function SuiviAnalyse({
               analyse={analyse}
               apercu={analyse.apercu}
             />
+            <PreciserAClaude etudeId={etudeId} retenu={saisies.cles.has("correction")} />
           </SaisiesContext>
           <Confirmation etudeId={etudeId} saisieEnCours={saisies.enCours} />
         </>
@@ -186,6 +188,30 @@ function SuiviAnalyse({
 
       <Suivi analyse={analyse} />
     </div>
+  );
+}
+
+/**
+ * PHA-05 sur une analyse prête : plutôt que de tout reprendre champ par champ, dire à Claude
+ * en langage naturel ce qui est à changer. Il repart du résultat affiché, corrections
+ * comprises, et l'analyse repasse par le contrôle avant un nouvel aperçu.
+ */
+function PreciserAClaude({ etudeId, retenu }: { etudeId: string; retenu: boolean }) {
+  return (
+    <Card>
+      <CardHeader
+        titre="Préciser à Claude"
+        description="Ce qu'il faut changer, dit simplement : une phase à scinder ou à fusionner, un livrable oublié, un élément mal compris. L'analyse est relancée avec ce contexte, à partir du résultat affiché."
+      />
+      <CardBody>
+        <FormulaireContexte
+          etudeId={etudeId}
+          principale={false}
+          retenu={retenu}
+          exemple="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+        />
+      </CardBody>
+    </Card>
   );
 }
 

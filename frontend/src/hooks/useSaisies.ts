@@ -10,7 +10,13 @@ import { createContext, use, useCallback, useEffect, useState } from "react";
  */
 export type SignalerSaisie = (cle: string, enCours: boolean) => void;
 
-export function useSaisies(): { enCours: boolean; signaler: SignalerSaisie } {
+/** `cles` : les saisies ouvertes, pour l'action qui n'en attend que certaines (une relance avec
+ *  un contexte n'attend pas son propre texte, mais une correction ouverte). */
+export function useSaisies(): {
+  enCours: boolean;
+  cles: ReadonlySet<string>;
+  signaler: SignalerSaisie;
+} {
   const [cles, setCles] = useState<ReadonlySet<string>>(() => new Set());
   const signaler = useCallback<SignalerSaisie>((cle, enCours) => {
     setCles((avant) => {
@@ -21,7 +27,7 @@ export function useSaisies(): { enCours: boolean; signaler: SignalerSaisie } {
       return apres;
     });
   }, []);
-  return { enCours: cles.size > 0, signaler };
+  return { enCours: cles.size > 0, cles, signaler };
 }
 
 /** Porte le `signaler` d'un écran jusqu'aux fenêtres qu'il contient. */

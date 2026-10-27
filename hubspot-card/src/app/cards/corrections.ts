@@ -6,8 +6,11 @@
  * qui corrige le JSON d'étude, et l'aperçu d'une analyse de phasage prête, qui corrige son résultat
  * avant confirmation. Les règles sont celles du serveur :
  *
- * - une phase se corrige **à sa place** (ni ajout ni retrait) ; elle est facturée, offerte ou en
- *   option — jamais offerte et optionnelle à la fois (GEN-16) ;
+ * - dans la fenêtre de génération, une phase se corrige **à sa place** (ni ajout ni retrait).
+ *   L'aperçu d'une analyse en ajoute et en retire (2026-10-27) : chaque phase dit de quelle phase
+ *   en place elle vient (`origine`), et les phases restent numérotées dans leur ordre,
+ *   rattachements suivis (`renumeroter`). Une phase est facturée, offerte ou en option — jamais
+ *   offerte et optionnelle à la fois (GEN-16) ;
  * - la répartition de ses JEH fait partie de la phase (PHA-05) : à plusieurs, chacun a son
  *   `StepperInput`, et seule cette saisie part ; un intervenant seul réalise tous les JEH, que le
  *   serveur lui donne. Une somme qui ne tombe pas juste est annoncée à la génération, refusée sur
@@ -60,6 +63,10 @@ export interface LivrableServi {
 }
 
 export interface PhaseSaisie {
+  /** Clé d'affichage stable : le numéro change quand une phase est retirée avant elle. */
+  cle: string;
+  /** Numéro de la phase servie qu'elle corrige ; `null` : phase ajoutée. */
+  origine: number | null;
   numero: number;
   titre: string;
   description: string;
@@ -134,6 +141,8 @@ export function phasesInitiales(
         )?.nb_jeh ?? 0;
     }
     return {
+      cle: `servie-${phase.numero}`,
+      origine: phase.numero,
       numero: phase.numero,
       titre: phase.titre,
       description: phase.description ?? '',
@@ -162,6 +171,83 @@ export function livrablesInitiaux(
 }
 
 let compteurNouveaux = 0;
+
+/** Une phase ajoutée, en dernier : facturée, sans origine — le serveur la crée. */
+export function nouvellePhase(
+  numero: number,
+  intervenants: readonly string[],
+): PhaseSaisie {
+  compteurNouveaux += 1;
+  return {
+    cle: `nouvelle-${compteurNouveaux}`,
+    origine: null,
+    numero,
+    titre: '',
+    description: '',
+    statut: 'facturee',
+    nbJeh: null,
+    semaineDebut: null,
+    semaineFin: null,
+    repartition: Object.fromEntries(
+      intervenants.map((contact) => [contact, 0]),
+    ),
+  };
+}
+
+/** Les trois listes de l'éditeur ; `null` : liste non éditée. */
+export interface Saisies {
+  phases: PhaseSaisie[] | null;
+  livrables: LivrableSaisi[] | null;
+  elements: ElementClientSaisi[] | null;
+}
+
+/** La saisie de départ de l'éditeur. Des phases modulables partent numérotées dans leur ordre,
+ *  numéros que le serveur leur donne et que les rattachements envoyés doivent désigner. */
+export function saisiesInitiales(
+  phases: readonly PhaseServie[] | null,
+  livrables: readonly LivrableServi[] | null,
+  elements: readonly ElementClientServi[] | null,
+  intervenants: readonly string[],
+  phasesModulables: boolean,
+): Saisies {
+  const saisies: Saisies = {
+    phases: phases === null ? null : phasesInitiales(phases, intervenants),
+    livrables: livrables === null ? null : livrablesInitiaux(livrables),
+    elements: elements === null ? null : elementsClientInitiaux(elements),
+  };
+  return phasesModulables && saisies.phases !== null
+    ? renumeroter(saisies.phases, saisies.livrables, saisies.elements)
+    : saisies;
+}
+
+/** Les phases numérotées dans leur ordre, à partir de 1, et les rattachements suivis : un
+ *  livrable ou un élément garde sa phase sous son nouveau numéro, et perd celle qui a été
+ *  retirée. `null` : liste non éditée, laissée telle quelle. */
+export function renumeroter(
+  phases: readonly PhaseSaisie[],
+  livrables: readonly LivrableSaisi[] | null,
+  elements: readonly ElementClientSaisi[] | null,
+): Saisies & { phases: PhaseSaisie[] } {
+  const nouveaux = new Map(
+    phases.map((phase, rang) => [phase.numero, rang + 1]),
+  );
+  return {
+    phases: phases.map((phase, rang) => ({ ...phase, numero: rang + 1 })),
+    livrables:
+      livrables?.map((livrable) => ({
+        ...livrable,
+        phase:
+          livrable.phase === null
+            ? null
+            : (nouveaux.get(livrable.phase) ?? null),
+      })) ?? null,
+    elements:
+      elements?.map((element) => ({
+        ...element,
+        phases: element.phases.flatMap((numero) => nouveaux.get(numero) ?? []),
+      })) ?? null,
+  };
+}
 
 /** Un livrable ajouté : sans identifiant, le serveur l'attribue (MET-20). */
 export function nouveauLivrable(): LivrableSaisi {
@@ -268,7 +354,11 @@ export function erreursPhase(phase: PhaseSaisie): string[] {
   }
   const debut = phase.semaineDebut;
   const fin = phase.semaineFin;
-  if ((debut === null) !== (fin === null)) {
+  if (phase.origine === null && (debut === null || fin === null)) {
+    // Une phase ajoutée n'a pas de dates du document : sans semaines, elle ne serait située
+    // nulle part, et le serveur la refuserait.
+    erreurs.push('Donnez la semaine de début et la semaine de fin.');
+  } else if ((debut === null) !== (fin === null)) {
     erreurs.push('Donnez la semaine de début et la semaine de fin, ou aucune.');
   } else if (debut !== null && fin !== null && (debut < 1 || fin < debut)) {
     erreurs.push(
@@ -304,6 +394,7 @@ export function phaseCorrigee(
           nb_jeh: phase.repartition[contact] ?? 0,
         }));
   return {
+    origine: phase.origine,
     titre: phase.titre.trim(),
     description: texteOuNul(phase.description),
     offerte: phase.statut === 'offerte',

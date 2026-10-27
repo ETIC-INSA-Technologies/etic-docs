@@ -4771,7 +4771,8 @@ export interface components {
         };
         /**
          * PhaseCorrigeeIn
-         * @description Une phase corrigée, **à sa place** dans la liste (GEN-17).
+         * @description Une phase corrigée, **à sa place** dans la liste (GEN-17) — ou, sur l'aperçu d'une
+         *     analyse, à sa nouvelle place (PHA-06).
          */
         PhaseCorrigeeIn: {
             /** Description */
@@ -4790,6 +4791,8 @@ export interface components {
              * @default false
              */
             optionnelle: boolean;
+            /** Origine */
+            origine?: number | null;
             /** Semaine Debut */
             semaine_debut?: number | null;
             /** Semaine Fin */

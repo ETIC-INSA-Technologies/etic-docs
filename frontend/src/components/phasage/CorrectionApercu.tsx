@@ -9,7 +9,8 @@ import { EditeurCorrections } from "../corrections/EditeurCorrections";
 /**
  * PHA-06 corrigeable (GEN-17) — l'aperçu d'une analyse prête se corrige AVANT sa
  * confirmation, avec l'éditeur de la fenêtre de génération : phases (et la répartition de
- * leurs JEH quand plusieurs intervenants se les partagent), livrables.
+ * leurs JEH quand plusieurs intervenants se les partagent), livrables, éléments client. Ici, les
+ * phases s'ajoutent et se retirent aussi (2026-10-27) : le phasage n'est pas encore appliqué.
  *
  * La correction porte sur le RÉSULTAT de l'analyse, pas sur le JSON d'étude : l'aperçu servi
  * en retour est recalculé, et la confirmation applique ce qu'il montre. Une répartition qui ne
@@ -63,6 +64,7 @@ export function CorrectionApercu({
           optionsPhases={[]}
           intervenants={intervenants}
           repartitionStricte
+          phasesModulables
           avertissement="Rien n'est écrit au JSON d'étude avant la confirmation."
           libelleEnregistrer="Corriger l'aperçu"
           occupe={correction.isPending}

@@ -207,6 +207,209 @@ def test_pha06_les_elements_client_se_corrigent_avec_leurs_phases(
     )
 
 
+def test_pha06_une_phase_s_ajoute_a_l_apercu_et_s_applique(
+    client, entetes_manage, prete, db: Session
+):
+    """Décision du 2026-10-27 : l'aperçu ajoute une phase. Elle n'a ni prix ni dates du
+    document, les phases en place gardent les leurs, et un livrable la désigne par son numéro."""
+    apercu = _apercu(client, entetes_manage, prete)
+    cadrage, integration = apercu["phases"]
+    (site,) = apercu["livrables"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[
+            _phase(cadrage, origine=1),
+            _phase(integration, origine=2, nb_jeh=9, semaine_fin=9),
+            {
+                "origine": None,
+                "titre": "Formation",
+                "nb_jeh": 3,
+                "semaine_debut": 10,
+                "semaine_fin": 11,
+            },
+        ],
+        livrables=[_livrable(site), {"nom": "Guide d'administration", "phase": 3}],
+        elements_client=apercu["elements_client"],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corrige = reponse.json()["apercu"]["json_etude"]
+    assert [(p["numero"], p["titre"], p["nb_jeh"]) for p in corrige["phases"]] == [
+        (1, "Cadrage et maquettes", 8),
+        (2, "Intégration et recette", 9),
+        (3, "Formation", 3),
+    ]
+    assert corrige["totaux"]["nb_jeh_total"] == 20
+
+    applique = client.post(f"{RACINE}/{prete.id}/appliquer", headers=entetes_manage)
+
+    assert applique.status_code == 200, applique.text
+    payload = _json_etude(db, prete)
+    assert [(p["numero"], p["semaine_debut"]) for p in payload["phases"]] == [
+        (1, 1),
+        (2, 5),
+        (3, 10),
+    ]
+    assert [(liv["nom"], liv["phase"]) for liv in payload["livrables"]] == [
+        ("Site vitrine", 2),
+        ("Guide d'administration", 3),
+    ]
+
+
+def test_pha06_une_phase_se_retire_de_l_apercu_et_les_suivantes_sont_renumerotees(
+    client, entetes_manage, prete, db: Session
+):
+    """La phase 1 retirée : la phase 2 devient la phase 1, avec ses semaines, et les
+    rattachements envoyés désignent ce nouveau numéro."""
+    apercu = _apercu(client, entetes_manage, prete)
+    _, integration = apercu["phases"]
+    (site,) = apercu["livrables"]
+    (charte,) = apercu["elements_client"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[_phase(integration, origine=2, nb_jeh=20)],
+        livrables=[_livrable(site, phase=1)],
+        elements_client=[{**charte, "phases": [1]}],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corrige = reponse.json()["apercu"]["json_etude"]
+    assert [(p["numero"], p["titre"], p["semaine_debut"]) for p in corrige["phases"]] == [
+        (1, "Intégration et recette", 5),
+    ]
+    assert [liv["phase"] for liv in corrige["livrables"]] == [1]
+    assert [e["phases"] for e in corrige["elements_client"]] == [[1]]
+    assert _analyse(db, prete).etat == "prete"
+
+
+def test_pha06_des_phases_toutes_ajoutees_ne_reprennent_rien_des_phases_retirees(
+    client, entetes_manage, prete
+):
+    """Deux phases retirées, deux ajoutées : aucune origine non nulle, mais le client l'a
+    écrite — les phases ajoutées sont créées, sans les dates ni le prix des phases retirées."""
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[
+            {"origine": None, "titre": "Audit", "nb_jeh": 8, "semaine_debut": 1, "semaine_fin": 3},
+            {
+                "origine": None,
+                "titre": "Refonte",
+                "nb_jeh": 12,
+                "semaine_debut": 4,
+                "semaine_fin": 9,
+            },
+        ],
+        livrables=[],
+        elements_client=[],
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    phases = reponse.json()["apercu"]["json_etude"]["phases"]
+    assert [(p["titre"], p["semaine_fin"], p["description"]) for p in phases] == [
+        ("Audit", 3, None),
+        ("Refonte", 9, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "origines",
+    [pytest.param((1, 1), id="citee-deux-fois"), pytest.param((1, 3), id="inconnue")],
+)
+def test_pha06_une_origine_qui_ne_designe_pas_une_phase_en_place_est_refusee(
+    client, entetes_manage, prete, db: Session, origines
+):
+    avant = _analyse(db, prete).resultat
+    phases = _apercu(client, entetes_manage, prete)["phases"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[_phase(phase, origine=o) for phase, o in zip(phases, origines, strict=True)],
+        livrables=[],
+        elements_client=[],
+    )
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "nombre_de_phases"
+    assert _analyse(db, prete).resultat == avant
+
+
+def test_pha06_une_phase_ajoutee_sans_semaines_est_refusee(
+    client, entetes_manage, prete, db: Session
+):
+    """Enregistrée, elle laisserait l'analyse prête sans aperçu : refusée, phase nommée."""
+    cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
+
+    reponse = _corriger(
+        client,
+        entetes_manage,
+        prete,
+        phases=[
+            _phase(cadrage, origine=1),
+            _phase(integration, origine=2, nb_jeh=9),
+            {"origine": None, "titre": "Formation", "nb_jeh": 3},
+        ],
+        livrables=[],
+        elements_client=[],
+    )
+
+    assert reponse.status_code == 422
+    assert "La phase 3" in erreur(reponse)["message"]
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_CORRECTION) == []
+
+
+@pytest.mark.parametrize(
+    ("corps", "message"),
+    [
+        pytest.param(
+            {"phases": "aucune", "livrables": [], "elements_client": []},
+            "Gardez au moins une phase.",
+            id="aucune-phase",
+        ),
+        pytest.param(
+            {"phases": "partielles", "livrables": [], "elements_client": []},
+            "Chaque phase dit de quelle phase elle vient",
+            id="origines-partielles",
+        ),
+        pytest.param(
+            {"phases": "modulables"},
+            "s'envoient avec les livrables et les éléments client",
+            id="listes-omises",
+        ),
+    ],
+)
+def test_pha06_des_phases_modulables_mal_formees_sont_refusees(
+    client, entetes_manage, prete, db: Session, corps, message
+):
+    """Toutes refusées sans rien écrire : aucune phase ; une origine sur une phase et pas sur
+    l'autre, qui ferait prendre la seconde pour une phase ajoutée ; des rattachements omis,
+    qui garderaient leurs numéros d'avant la renumérotation."""
+    avant = _analyse(db, prete).resultat
+    cadrage, integration = _apercu(client, entetes_manage, prete)["phases"]
+    phases = {
+        "aucune": [],
+        "partielles": [_phase(cadrage, origine=1), _phase(integration)],
+        "modulables": [_phase(integration, origine=2, nb_jeh=20)],
+    }
+
+    reponse = _corriger(
+        client, entetes_manage, prete, **{**corps, "phases": phases[corps["phases"]]}
+    )
+
+    assert reponse.status_code == 422
+    assert message in erreur(reponse)["message"]
+    assert _analyse(db, prete).resultat == avant
+
+
 def test_pha04_une_correction_que_la_transaction_contredit_est_refusee_sans_rien_garder(
     client, entetes_manage, prete, db: Session
 ):

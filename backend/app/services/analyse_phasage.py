@@ -90,7 +90,7 @@ from app.integrations.ia.base import (
     ResultatAnalyse,
 )
 from app.models import AnalysePhasage, Etude
-from app.schemas.corrections import CorrectionsIn
+from app.schemas.corrections import CorrectionsIn, PhaseCorrigeeIn
 from app.schemas.etude_json import IntervenantPhase
 from app.schemas.extraction_phasage import ExtractionPhasage
 from app.services import (
@@ -1375,8 +1375,13 @@ async def corriger(
     extraction = resultat_valide(ligne)
     if extraction is None:  # pragma: no cover - une analyse prête a un résultat lisible
         raise conflict(MESSAGE_PAS_APPLICABLE, raison="analyse_non_prete", etat=ligne.etat)
+    modulables = _phases_modulables(corrections.phases)
     corrigee = phasage_resultat.extraction_corrigee(
-        extraction, phases=phases, livrables=livrables, elements_client=elements_client
+        extraction,
+        phases=phases,
+        livrables=livrables,
+        elements_client=elements_client,
+        phases_modulables=modulables,
     )
 
     client = hubspot or HubSpotClient()
@@ -1399,6 +1404,7 @@ async def corriger(
         analyse_id=ligne.id,
         corrigee=corrigee,
         saisie=saisie,
+        phases_modulables=modulables,
         lecture=lecture,
         listes=[
             nom
@@ -1412,6 +1418,25 @@ async def corriger(
         principal=principal,
         request=request,
     )
+
+
+MESSAGE_ORIGINES_PARTIELLES: Final[str] = (
+    "Chaque phase dit de quelle phase elle vient, ou aucune : rouvrez l'éditeur."
+)
+
+
+def _phases_modulables(phases: Sequence[PhaseCorrigeeIn] | None) -> bool:
+    """Vrai si les phases envoyées s'ajoutent et se retirent (2026-10-27) : le client a écrit
+    `origine` sur chacune — **même nulle** : une liste de phases toutes ajoutées n'a aucune
+    origine à faire valoir —, ou n'en envoie aucune, ce qu'une correction à leur place ne fait
+    jamais. Une origine écrite sur certaines phases seulement est refusée en `422` : la phase
+    qui n'en dit rien serait prise pour une phase ajoutée, et perdrait son prix et ses dates."""
+    if phases is None:
+        return False
+    ecrites = ["origine" in phase.model_fields_set for phase in phases]
+    if any(ecrites) and not all(ecrites):
+        raise champ_refuse("phases", MESSAGE_ORIGINES_PARTIELLES, type_="value_error")
+    return all(ecrites)
 
 
 def _repartition_corrigee(
@@ -1474,6 +1499,7 @@ def _consigner_correction(
     analyse_id: int,
     corrigee: ExtractionPhasage,
     saisie: phasage_resultat.Repartition | None,
+    phases_modulables: bool,
     lecture: tuple[Mapping[str, Any], Sequence[ContactAssocie]],
     listes: list[str],
     principal: Principal,
@@ -1500,6 +1526,11 @@ def _consigner_correction(
     ligne.resultat = corrigee.model_dump(mode="json")
     if saisie is not None:
         ligne.repartition = phasage_resultat.repartition_persistee(saisie)
+    elif phases_modulables:
+        # Une répartition rangée se lit phase par phase, à leur rang : des phases ajoutées,
+        # retirées ou déplacées la décaleraient. Un seul intervenant n'en a pas besoin, et s'il
+        # en revient un second, elle se ressaisit sur les phases actuelles.
+        ligne.repartition = None
     ligne.complement = controle.complement.persiste()
     _journaliser_action(
         db,
