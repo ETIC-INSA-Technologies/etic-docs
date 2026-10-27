@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { lireBalisesTemplate } from "../../api/typesDocument";
 import { clesTypesDocument } from "../../hooks/cles";
 import { useBalisesTemplate } from "../../hooks/useTypesDocument";
+import { TYPES_CONTRAT, libelleTypeContrat } from "../../lib/libelles";
 import { templatesAComparer, type TemplateAComparer } from "../../lib/typesDocument";
 import type { Balise, TypeContrat, TypeDocument } from "../../types/api";
 import { Button } from "../Button";
@@ -211,12 +212,18 @@ function EmployeesParAucun({
   );
 }
 
-/** Titre d'un template quand le type en a plusieurs : à qui il sert. */
-function titreTemplate({ duType, contrats }: TemplateAComparer): string {
-  const sous = contrats.join(", ");
-  if (!duType) return `Template pour une étude sous ${sous}`;
-  if (contrats.length === 0) return "Template du type";
-  return `Template du type, et pour une étude sous ${sous}`;
+/** Titre d'un template quand le type en a plusieurs : les contrats qui le retiennent — pour
+ *  le template du type, ceux qui n'en ont pas un autre en propre. */
+function titreTemplate(type: TypeDocument, { fichier, duType, contrats }: TemplateAComparer) {
+  const retenu = duType
+    ? TYPES_CONTRAT.filter((contrat) => {
+        const propre = type.templates_contrat[contrat];
+        return !propre || propre === fichier;
+      })
+    : contrats;
+  if (retenu.length === TYPES_CONTRAT.length) return "Template pour tous les contrats";
+  if (retenu.length === 0) return "Template du type, retenu pour aucun contrat";
+  return `Template pour : ${retenu.map(libelleTypeContrat).join(", ")}`;
 }
 
 /**
@@ -264,7 +271,7 @@ export function ComparaisonTemplate({
               // Le template du type se lit sans contrat ; un template propre, par l'un des
               // contrats qui le retiennent.
               typeContrat={template.duType ? null : template.contrats[0]}
-              titre={plusieurs ? titreTemplate(template) : null}
+              titre={plusieurs ? titreTemplate(type, template) : null}
               {...actions}
             />
           ))}

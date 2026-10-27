@@ -87,6 +87,13 @@ const LIBELLES_TYPE_CONTRAT: Record<TypeContrat, string> = {
 
 export const TYPES_CONTRAT = Object.keys(LIBELLES_TYPE_CONTRAT) as TypeContrat[];
 
+/** Une valeur par type de contrat. */
+export function parTypeContrat<T>(valeur: (contrat: TypeContrat) => T): Record<TypeContrat, T> {
+  return Object.fromEntries(
+    TYPES_CONTRAT.map((contrat) => [contrat, valeur(contrat)]),
+  ) as Record<TypeContrat, T>;
+}
+
 export function libelleTypeContrat(type: TypeContrat): string {
   return LIBELLES_TYPE_CONTRAT[type];
 }

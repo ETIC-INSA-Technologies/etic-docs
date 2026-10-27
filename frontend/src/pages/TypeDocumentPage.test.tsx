@@ -93,6 +93,12 @@ const TEMPLATES: TemplateDrive[] = [
     mime_type: "application/vnd.google-apps.document",
     type_libelle: "Google Docs",
   },
+  {
+    drive_file_id: "DRIVE-DOC-BC",
+    nom: "Bon de commande 2026",
+    mime_type: "application/vnd.google-apps.document",
+    type_libelle: "Google Docs",
+  },
 ];
 
 type Ecriture = { url: string; methode: string; corps: Record<string, unknown> };
@@ -215,40 +221,161 @@ describe("page d'un type de document", () => {
     expect(screen.queryByRole("menuitem", { name: "Supprimer" })).toBeNull();
   });
 
-  it("associe un template pour les études sous BC", async () => {
+  it("montre un seul template pour tous les contrats tant que la case n'est pas cochée", async () => {
+    simulerApi(MEMBRE_MANAGE, routes());
+    rendre();
+
+    const champ = await screen.findByLabelText<HTMLSelectElement>(
+      "Template pour tous les contrats",
+    );
+    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-CE"));
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Le template dépend du type de contrat").checked,
+    ).toBe(false);
+    expect(screen.queryByLabelText("Bon de commande (BC)")).toBeNull();
+  });
+
+  it("cocher la case reprend le template dans chaque contrat, sans rien modifier", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(MEMBRE_MANAGE, routes({ ecritures }));
     rendre();
 
-    const champ = await screen.findByLabelText<HTMLSelectElement>(
-      "Template pour une étude sous BC",
+    await screen.findByLabelText("Template pour tous les contrats");
+    fireEvent.click(screen.getByLabelText("Le template dépend du type de contrat"));
+
+    expect(screen.queryByLabelText("Template pour tous les contrats")).toBeNull();
+    const bc = screen.getByLabelText<HTMLSelectElement>("Bon de commande (BC)");
+    expect(bc.value).toBe("DRIVE-DOC-CE");
+    expect(screen.getByLabelText<HTMLSelectElement>("Convention cadre (CC)").value).toBe(
+      "DRIVE-DOC-CE",
     );
-    await within(champ).findByRole("option", { name: "Convention d'étude 2026" });
-    fireEvent.change(champ, { target: { value: "DRIVE-DOC-CE" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    // Chaque contrat retient le même template qu'avant : rien à enregistrer.
+    const enregistrer = screen.getByRole<HTMLButtonElement>("button", { name: "Enregistrer" });
+    expect(enregistrer.disabled).toBe(true);
+
+    await within(bc).findByRole("option", { name: "Bon de commande 2026" });
+    fireEvent.change(bc, { target: { value: "DRIVE-DOC-BC" } });
+    fireEvent.click(enregistrer);
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
-    // Seul le contrat modifié part, comme les autres champs.
-    expect(ecritures[0].corps).toEqual({ templates_contrat: { BC: "DRIVE-DOC-CE" } });
+    // Par contrat, le type n'a plus de template pour tous : chaque contrat porte le sien.
+    expect(ecritures[0].corps).toEqual({
+      template_drive_file_id: null,
+      templates_contrat: { CE: "DRIVE-DOC-CE", CC: "DRIVE-DOC-CE", BC: "DRIVE-DOC-BC" },
+    });
   });
 
-  it("retire le template d'un contrat par null", async () => {
+  it("montre par contrat un type qui a aussi un template pour tous", async () => {
     const ecritures: Ecriture[] = [];
     simulerApi(
       MEMBRE_MANAGE,
-      routes({ ecritures, types: [{ ...CE, templates_contrat: { CC: "DRIVE-DOC-CE" } }, AV, RM] }),
+      routes({ ecritures, types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
     );
     rendre();
 
-    const champ = await screen.findByLabelText<HTMLSelectElement>(
-      "Template pour une étude sous CC",
+    const ce = await screen.findByLabelText<HTMLSelectElement>("Convention d'étude (CE)");
+    // Le contrat sans template propre affiche celui qu'il retient : celui du type.
+    await waitFor(() => expect(ce.value).toBe("DRIVE-DOC-CE"));
+    expect(screen.getByLabelText<HTMLSelectElement>("Bon de commande (BC)").value).toBe(
+      "DRIVE-DOC-BC",
     );
+
+    fireEvent.change(screen.getByLabelText("Libellé"), { target: { value: "Convention" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    // Les templates ne changent pas : ils ne partent pas.
+    expect(ecritures[0].corps).toEqual({ libelle: "Convention" });
+  });
+
+  it("recocher après avoir choisi un template pour tous le reprend dans chaque contrat", async () => {
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({ types: [{ ...CE, templates_contrat: { BC: "DRIVE-DOC-BC" } }, AV, RM] }),
+    );
+    rendre();
+
+    await screen.findByLabelText("Bon de commande (BC)");
+    const caseContrat = screen.getByLabelText("Le template dépend du type de contrat");
+    fireEvent.click(caseContrat);
+    const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
+    await within(champ).findByRole("option", { name: "Bon de commande 2026" });
+    fireEvent.change(champ, { target: { value: "DRIVE-DOC-BC" } });
+    fireEvent.click(caseContrat);
+
+    expect(screen.getByLabelText<HTMLSelectElement>("Convention d'étude (CE)").value).toBe(
+      "DRIVE-DOC-BC",
+    );
+  });
+
+  it("ne laisse pas basculer quand la liste des templates est injoignable", async () => {
+    simulerApi(MEMBRE_MANAGE, [
+      ["/types-document/templates", () => reponseJson({ detail: "drive" }, 502)],
+      ...routes(),
+    ]);
+    rendre();
+
+    await screen.findByRole("button", { name: "Réessayer" });
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Le template dépend du type de contrat").disabled,
+    ).toBe(true);
+  });
+
+  it("retire le template d'un contrat par null : le type n'y est plus proposé", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        ecritures,
+        types: [
+          { ...CE, template_drive_file_id: null, templates_contrat: { CC: "DRIVE-DOC-CE" } },
+          AV,
+          RM,
+        ],
+      }),
+    );
+    rendre();
+
+    const champ = await screen.findByLabelText<HTMLSelectElement>("Convention cadre (CC)");
     await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-CE"));
+    expect(
+      within(champ).getByRole("option", { name: "Aucun — type non proposé pour ce contrat" }),
+    ).toBeDefined();
     fireEvent.change(champ, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
     expect(ecritures[0].corps).toEqual({ templates_contrat: { CC: null } });
+  });
+
+  it("décocher la case reprend le template d'un contrat pour tous", async () => {
+    const ecritures: Ecriture[] = [];
+    simulerApi(
+      MEMBRE_MANAGE,
+      routes({
+        ecritures,
+        types: [
+          { ...CE, template_drive_file_id: null, templates_contrat: { BC: "DRIVE-DOC-BC" } },
+          AV,
+          RM,
+        ],
+      }),
+    );
+    rendre();
+
+    await screen.findByLabelText("Bon de commande (BC)");
+    fireEvent.click(screen.getByLabelText("Le template dépend du type de contrat"));
+    const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
+    await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-BC"));
+    // Le type, proposé jusqu'ici pour les seuls BC, le sera pour tous : l'écran le dit.
+    expect(screen.getByText(/Enregistrer remplace les templates choisis/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(ecritures).toHaveLength(1));
+    expect(ecritures[0].corps).toEqual({
+      template_drive_file_id: "DRIVE-DOC-BC",
+      templates_contrat: { BC: null },
+    });
   });
 });
 
@@ -425,8 +552,13 @@ describe("onglet Balises", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Balises (1)" }));
     fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
 
-    expect(await screen.findByRole("heading", { name: "Template du type" })).toBeDefined();
-    expect(screen.getByRole("heading", { name: "Template pour une étude sous BC" })).toBeDefined();
+    // Le template du type ne sert plus qu'aux contrats sans template propre.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Template pour : Convention d'étude, Convention cadre",
+      }),
+    ).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Template pour : Bon de commande" })).toBeDefined();
     expect(await screen.findByText("Employées, absentes du template (1)")).toBeDefined();
     expect(screen.getAllByRole("status")).toHaveLength(1);
     // {{numero}} sert au template du type : la retirer depuis le bloc BC l'ôterait aux deux.
@@ -512,10 +644,10 @@ describe("onglet Balises", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Comparer au template" }));
 
     expect(
-      await screen.findByRole("heading", { name: "Template du type, et pour une étude sous CE" }),
+      await screen.findByRole("heading", { name: "Template pour : Convention d'étude" }),
     ).toBeDefined();
     expect(
-      screen.getByRole("heading", { name: "Template pour une étude sous CC, BC" }),
+      screen.getByRole("heading", { name: "Template pour : Convention cadre, Bon de commande" }),
     ).toBeDefined();
     await screen.findAllByRole("status");
     expect(lus).toHaveLength(2);
