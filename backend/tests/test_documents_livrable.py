@@ -21,7 +21,7 @@ from app.services import audit, incoherences, resolution_balises
 from app.services.resolution_balises import ContexteLivrable
 from tests import VARIABLES
 from tests.aides import erreur, evenements_audit, rattacher_balise
-from tests.conftest import CHEMIN_CARTE_CONTEXTE
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME
 
 DOCUMENTS = "/api/v1/documents"
 GENERATION = "/api/v1/generation"
@@ -623,6 +623,39 @@ def test_met20_la_carte_range_les_pvfr_sous_leur_livrable(
     assert [document["id"] for document in carte["livrables"][1]["documents"]] == [pv["id"]]
     assert carte["documents"]["contractuels"] == []
     assert carte["documents"]["tronque"] is False
+
+
+def test_l_apercu_designe_le_pvfr_par_le_numero_de_son_livrable(
+    client,
+    entetes_manage,
+    requete_carte,
+    liaison_carte,
+    etude,
+    type_pvfr,
+    drive_simule,
+    docs_slides_simule,
+):
+    """L'aperçu de la barre latérale désigne le PVFR comme son nom de fichier : `PVFR L2`."""
+    (_, second) = _ids(client, entetes_manage, etude.id)
+    _generer(client, entetes_manage, etude, type_pvfr, livrable_id=second)
+
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [document["designation"] for document in reponse.json()["documents"]] == ["PVFR L2"]
+
+
+def test_l_apercu_designe_le_pvfr_orphelin_sans_numero(
+    entetes_manage, requete_carte, liaison_carte, pvfr_orphelin
+):
+    reponse = requete_carte(
+        CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert [document["designation"] for document in reponse.json()["documents"]] == ["PVFR"]
 
 
 def test_met20_la_carte_garde_le_pvfr_orphelin_sur_une_ligne_sans_numero(

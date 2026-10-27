@@ -21,7 +21,7 @@ import {
 import { CarteResume } from './CarteResume.tsx';
 import {
   contexteCarte,
-  documentCarte,
+  documentResume,
   erreurApi,
   etatPhasageVide,
   resumeCarte,
@@ -136,50 +136,43 @@ describe('carte de la barre latérale : aperçu des documents', () => {
     vi.mocked(chargerResume).mockResolvedValue(
       resumeCarte({
         documents: [
-          documentCarte({
+          documentResume({
             id: 3,
-            nom_fichier: '3732_PC.docx',
-            type_code: 'PC',
-            type_code_affiche: 'PC',
-            lien_drive: 'https://drive.example/3732_PC',
-            // Un document généré, que la carte d'étude proposerait d'exporter.
-            origine: 'genere',
+            designation: 'RM2',
+            lien_drive: 'https://drive.example/3732_RM2',
           }),
-          documentCarte({
+          documentResume({
             id: 2,
-            nom_fichier: '3732_CE_AV1.docx',
-            type_code: 'CEAV',
-            type_code_affiche: 'CE AV',
+            designation: 'CE AV1',
             document_parent_id: 1,
             rang_avenant: 1,
             lien_drive: 'https://drive.example/3732_CE_AV1',
           }),
-          documentCarte({
+          documentResume({
             id: 1,
             statut: 'signe',
             statut_libelle: 'Signé',
             lien_pdf: 'https://drive.example/3732_CE.pdf',
-            origine: 'genere',
           }),
         ],
       }),
     );
 
     const rendu = rendre();
-    await rendu.waitFor(() => rendu.find(Link, avecTexte('3732_PC.docx')));
+    await rendu.waitFor(() => rendu.find(Link, avecTexte('RM2')));
 
     rendu.find(Text, avecTexte('Étude 3732'));
-    // Plus récent d'abord, tel que servi ; l'avenant sous son document d'origine.
+    // Plus récent d'abord, tel que servi ; l'avenant sous son document d'origine. Chacun est
+    // désigné comme servi et ouvre son fichier sur le Drive.
     expect(
       rendu
         .findAll(Link)
         .map((lien) => lien.text)
-        .filter((texte) => texte?.endsWith('.docx')),
-    ).toEqual(['3732_PC.docx', '3732_CE.docx', '3732_CE_AV1.docx']);
-    expect(
-      rendu.find(Link, avecTexte('3732_CE_AV1.docx')).props.href,
-    ).toMatchObject({ url: 'https://drive.example/3732_CE_AV1' });
-    rendu.find(Text, avecTexte('CE AV1'));
+        .filter((texte) => texte !== 'Ouvrir le PDF'),
+    ).toEqual(['RM2', 'CE', 'CE AV1']);
+    expect(rendu.find(Link, avecTexte('CE AV1')).props.href).toMatchObject({
+      url: 'https://drive.example/3732_CE_AV1',
+    });
     expect(rendu.findAll(StatusTag).map((etiquette) => etiquette.text)).toEqual(
       ['Brouillon', 'Signé', 'Brouillon'],
     );

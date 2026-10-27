@@ -1,7 +1,8 @@
 /**
  * Ce qu'un document montre partout où il s'affiche — tableaux de la carte d'étude, aperçu de la
  * barre latérale, document existant d'une régénération : son statut, et son lien Drive (INT-04 :
- * le fichier vit sur le Drive, le lien est déduit par le serveur de son identifiant).
+ * le fichier vit sur le Drive, le lien est déduit par le serveur de son identifiant), sous son nom
+ * de fichier, ou sa désignation dans l'aperçu.
  *
  * Sans hook ni action : l'aperçu les monte sans tirer la carte d'étude.
  */
@@ -28,14 +29,14 @@ export function StatutDocument({ document }: ProprietesStatutDocument) {
 
 interface ProprietesLienDocument {
   // eslint-disable-next-line @hubspot/ui-extensions/no-dom-access
-  document: Pick<DocumentResume, 'lien_drive' | 'nom_fichier'>;
+  document: Pick<DocumentResume, 'lien_drive'>;
+  /** Texte du lien : le nom du fichier, ou la désignation dans l'aperçu. */
+  texte: string;
 }
 
-/** Le nom du fichier, qui l'ouvre sur le Drive. */
-export function LienDocument({ document }: ProprietesLienDocument) {
+/** Le lien qui ouvre le fichier sur le Drive. */
+export function LienDocument({ document, texte }: ProprietesLienDocument) {
   return (
-    <Link href={{ url: document.lien_drive, external: true }}>
-      {document.nom_fichier}
-    </Link>
+    <Link href={{ url: document.lien_drive, external: true }}>{texte}</Link>
   );
 }

@@ -20,7 +20,7 @@ from app.api.v1 import carte
 from app.core.constants import PERMISSION_READ, PERMISSION_WRITE
 from app.models import Document, EtudeJson
 from tests.aides import erreur, evenements_audit, requetes_sql
-from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESYNC
+from tests.conftest import CHEMIN_CARTE_CONTEXTE, CHEMIN_CARTE_RESUME, CHEMIN_CARTE_RESYNC
 
 #: Documents d'une transaction sans étude : sections présentes, vides (HUB-06).
 SANS_DOCUMENT = {
@@ -896,9 +896,6 @@ def test_carte_deal_id_obligatoire(requete_carte, entetes_read, make_liaison) ->
 # --- Aperçu des documents, carte de la barre latérale (§7.1, §15.31) -------------------------
 
 
-CHEMIN_CARTE_RESUME = "/api/v1/carte/resume"
-
-
 def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
     requete_carte,
     entetes_read,
@@ -924,12 +921,13 @@ def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
     make_document(etude=etude, type_document=type_reference("PC"), nom_fichier="PC.docx")
     facture = make_type_document(code="FA", famille="tresorerie", role_destinataire="payeur")
     make_document(etude=etude, type_document=facture, nom_fichier="FA.pdf")
-    make_document(
+    recapitulatif = make_document(
         etude=etude,
         type_document=type_reference("RM"),
         nom_fichier="RM C-7.docx",
         hubspot_contact_id="C-7",
     )
+    recapitulatif.numero_intervenant = 2
     make_document(etude=etude, type_document=type_reference("CE"), nom_fichier="CE.docx")
 
     with requetes_sql() as requetes:
@@ -941,11 +939,10 @@ def test_resume_documents_a_plat_plus_recents_d_abord_sans_tresorerie(
     charge = reponse.json()
     assert set(charge) == {"etude", "documents"}
     assert charge["etude"] == {"numero": "0421"}
-    assert [document["nom_fichier"] for document in charge["documents"]] == [
-        "CE.docx",
-        "RM C-7.docx",
-        "PC.docx",
-    ]
+    # Désignés comme leur nom de fichier, qui n'est pas servi : le RM par le numéro de son
+    # intervenant.
+    assert [document["designation"] for document in charge["documents"]] == ["CE", "RM2", "PC"]
+    assert "nom_fichier" not in charge["documents"][0]
     assert charge["documents"][0]["statut_libelle"] == "Brouillon"
     assert charge["documents"][0]["lien_drive"]
     # Aucun appel sortant : ni HubSpot (cohérence, noms), ni ETIC Members (droits en en-têtes).
@@ -996,6 +993,9 @@ def test_resume_cout_sql_independant_du_nombre_de_documents(
     compte, servis = _compter()
     assert compte == un_avenant
     assert sorted(document["rang_avenant"] or 0 for document in servis) == [0] * 6 + [1, 1, 1, 2, 2]
+    assert sorted(document["designation"] for document in servis) == (
+        ["CE"] * 6 + ["CE AV1"] * 3 + ["CE AV2"] * 2
+    )
 
 
 def test_resume_transaction_sans_etude_etat_vide(

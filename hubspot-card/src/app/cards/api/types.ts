@@ -300,13 +300,16 @@ export interface ResumeCarte {
 }
 
 /**
- * Document tel que l'apercu le liste (`DocumentResumeOut`) : les champs de `DocumentCarte` qu'il
- * affiche, sans ce qui ne sert qu'aux actions de la carte d'etude. Un `DocumentCarte` en est un.
+ * Document tel que l'apercu le liste (`DocumentResumeOut`) : sa `designation` au lieu de son nom
+ * et de son code, et de `DocumentCarte` seulement ce que l'apercu affiche.
  */
 export interface DocumentResume {
   id: number;
-  nom_fichier: string;
-  type_code_affiche: string;
+  /**
+   * Le document tel que son nom de fichier le designe, numero compris : `CE`, `RM2`, `PVFR L2`,
+   * `CE AV1`, `RM2 RU`. Texte du lien de l'apercu, a la place du nom de fichier.
+   */
+  designation: string;
   statut: StatutDocument;
   statut_libelle: string;
   lien_drive: string;

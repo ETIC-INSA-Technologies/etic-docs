@@ -536,15 +536,13 @@ def _suite_des_controles(
             db, etude_id=etude.id, type_document=type_document, hubspot_contact_id=intervenant
         )
     )
-    nomme = Designation(
+    nomme = nommage.designation_document(
+        type_document,
         code=type_document.code,
-        nature=type_document.nature,
-        numero_intervenant=numero_intervenant
-        if natures.porte_numero_intervenant(type_document.nature)
-        else None,
+        numero_intervenant=numero_intervenant,
         numero_livrable=None if livrable is None else livrable.numero,
         rang=None if parent is None else avenants.rang(parent, type_document.id, remplace=existant),
-        origine=None if parent is None else nommage.designation(parent),
+        parent=parent,
     )
     # Les réglages de la génération, lus ensemble : contexte des balises et acompte proposé.
     reglages = parametres.valeurs(db, parametres.CLES_GENERATION)

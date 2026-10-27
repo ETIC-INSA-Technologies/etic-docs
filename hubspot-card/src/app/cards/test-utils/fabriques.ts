@@ -7,6 +7,7 @@ import { ErreurApi } from '../api/client.ts';
 import type {
   ContexteCarte,
   DocumentCarte,
+  DocumentResume,
   EtatPhasage,
   ResumeCarte,
 } from '../api/types.ts';
@@ -78,6 +79,32 @@ export function documentCarte(
     rang_avenant: null,
     types_avenant_acceptes: [],
     types_avenant_possibles: [],
+    ...surcharges,
+  };
+}
+
+/** Document de l'aperçu (`GET /carte/resume`) : la CE brouillon importée de `documentCarte`. */
+export function documentResume(
+  surcharges: Partial<DocumentResume> = {},
+): DocumentResume {
+  const {
+    id,
+    statut,
+    statut_libelle,
+    lien_drive,
+    lien_pdf,
+    document_parent_id,
+    rang_avenant,
+  } = documentCarte();
+  return {
+    id,
+    designation: 'CE',
+    statut,
+    statut_libelle,
+    lien_drive,
+    lien_pdf,
+    document_parent_id,
+    rang_avenant,
     ...surcharges,
   };
 }

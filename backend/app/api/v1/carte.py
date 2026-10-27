@@ -98,6 +98,7 @@ from app.services import (
     frais,
     generation,
     incoherences,
+    nommage,
     noms_intervenants,
     retribution,
     synchronisation_action,
@@ -558,7 +559,8 @@ def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
     """Aperçu des documents : l'étude, puis ses documents hors trésorerie, plus récents d'abord.
 
     La trésorerie est exclue dans la requête (`documents.plus_recents`) : la borne ne compte que
-    ce qui s'affiche. Ni total ni types d'avenant, que l'aperçu n'affiche pas.
+    ce qui s'affiche. Ni total ni types d'avenant, que l'aperçu n'affiche pas. Le JSON d'étude
+    n'est lu que si un document désigne un livrable, pour son numéro.
     """
     etude = etudes.chercher_par_deal(db, hubspot_deal_id)
     if etude is None:
@@ -566,21 +568,28 @@ def _resume_out(db: Session, hubspot_deal_id: str) -> ResumeCarteOut:
     lignes = documents.plus_recents(
         db, etude_id=etude.id, sauf_famille=FAMILLE_TRESORERIE, limit=LIMITE_DOCUMENTS_CARTE
     )
+    livrables = (
+        documents.livrables_des_etudes(db, [etude.id])
+        if any(ligne.livrable_id for ligne in lignes)
+        else {}
+    )
+
+    def _sortie(ligne: Document) -> DocumentResumeOut:
+        rang = avenants.rang_avenant(ligne)
+        numero_livrable, _ = livrables.get((etude.id, ligne.livrable_id or ""), (None, None))
+        return DocumentResumeOut(
+            id=ligne.id,
+            designation=nommage.bloc_affiche(ligne, rang=rang, numero_livrable=numero_livrable),
+            statut=ligne.statut,  # type: ignore[arg-type]
+            lien_drive=documents.lien_drive(ligne.drive_file_id),
+            lien_pdf=documents.lien_pdf(ligne),
+            document_parent_id=ligne.document_parent_id,
+            rang_avenant=rang,
+        )
+
     return ResumeCarteOut(
         etude=EtudeCarteOut.model_validate(etude),
-        documents=[
-            DocumentResumeOut(
-                id=ligne.id,
-                nom_fichier=ligne.nom_fichier,
-                type_code_affiche=ligne.type_document.code_affiche,
-                statut=ligne.statut,  # type: ignore[arg-type]
-                lien_drive=documents.lien_drive(ligne.drive_file_id),
-                lien_pdf=documents.lien_pdf(ligne),
-                document_parent_id=ligne.document_parent_id,
-                rang_avenant=avenants.rang_avenant(ligne),
-            )
-            for ligne in lignes
-        ],
+        documents=[_sortie(ligne) for ligne in lignes],
     )
 
 

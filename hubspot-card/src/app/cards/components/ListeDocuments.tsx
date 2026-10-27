@@ -1,9 +1,9 @@
 /**
  * Liste des documents de l'aperçu de la barre latérale (§7.1) : une table étroite à deux colonnes.
  *
- * Chaque entrée affiche son **nom** et son lien Drive, son **code**, le lien de son PDF s'il est
- * exporté, et son **statut**. Les avenants (§15.14) s'affichent sous leur document d'origine, avec
- * leur rang (`avenants.ts`).
+ * Chaque entrée affiche sa **désignation** servie (`RM2`, `CE AV1`…), qui ouvre le fichier sur le
+ * Drive, le lien de son PDF s'il est exporté, et son **statut**. Les avenants (§15.14) s'affichent
+ * sous leur document d'origine (`avenants.ts`).
  *
  * **Aucune action** : l'aperçu ne tire pas la génération. Les cellules (statut, lien Drive, PDF)
  * sont celles des tableaux de la carte d'étude (`CellulesDocument.tsx`, `LienPdf.tsx`).
@@ -23,29 +23,27 @@ import type { IllustrationProps } from '@hubspot/ui-extensions';
 import { useMemo } from 'react';
 
 import type { DocumentResume } from '../api/types.ts';
-import {
-  codeAffiche,
-  ordonnerAvecAvenants,
-  type LigneDocument,
-} from '../avenants.ts';
+import { ordonnerAvecAvenants, type LigneDocument } from '../avenants.ts';
 import { LienDocument, StatutDocument } from './CellulesDocument.tsx';
 import { EtatVide } from './EtatVide.tsx';
 import { LienPdf } from './LienPdf.tsx';
 
-/** Nom, code et lien du PDF d'un document : la cellule principale de la liste. */
+/** Désignation et lien du PDF d'un document : la cellule principale de la liste. */
 function IdentiteDocument({ ligne }: { ligne: LigneDocument }) {
   const { document } = ligne;
+  const lien = (
+    <LienDocument document={document} texte={document.designation} />
+  );
   return (
     <Flex direction="column" gap="flush">
       {ligne.sousSonOrigine ? (
         <Flex direction="row" gap="extra-small" align="center">
           <Text>↳</Text>
-          <LienDocument document={document} />
+          {lien}
         </Flex>
       ) : (
-        <LienDocument document={document} />
+        lien
       )}
-      <Text variant="microcopy">{codeAffiche(document)}</Text>
       <Flex direction="row" gap="small" align="center" wrap="wrap">
         <LienPdf document={document} />
       </Flex>

@@ -278,15 +278,18 @@ class CarteContexteOut(BaseModel):
 
 
 class DocumentResumeOut(BaseModel):
-    """Document tel que l'aperçu le liste (§7.1) : ce que `DocumentCarteOut` sert, moins ce qui
-    ne sert qu'aux actions de la carte d'étude — origine (export), types d'avenant."""
+    """Document tel que l'aperçu le liste (§7.1) : sa désignation au lieu de son nom et de son
+    code, et de `DocumentCarteOut` seulement ce que l'aperçu affiche — ni origine (export), ni
+    types d'avenant."""
 
     model_config = SORTIE_COMPLETE
 
     id: int
-    nom_fichier: str
-    #: Le code du type tel qu'un humain le lit (§15.29) : `CE AV` pour CEAV.
-    type_code_affiche: str
+    #: Le document tel que son nom de fichier le désigne, numéro compris (§15.29) : `CE`, `RM2`,
+    #: `PVFR L2`, `CE AV1`, `RM2 RU` (`nommage.bloc_affiche`) — le texte du lien de l'aperçu, à la
+    #: place du nom de fichier, toujours formé de même. Le numéro de livrable est sa place
+    #: actuelle dans le JSON d'étude, comme dans la carte d'étude.
+    designation: str
     #: Code du statut, lu par la carte pour choisir la couleur de l'étiquette.
     statut: StatutDocument
     #: Lien d'ouverture Drive, déduit de l'identifiant de fichier (`services/documents.py`).

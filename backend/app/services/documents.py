@@ -381,16 +381,19 @@ def plus_recents(
     que ce qui s'affiche.
 
     Ni total ni types d'avenant : l'aperçu n'en dit rien. Le type de chaque ligne vient avec la
-    page ; pour le rang d'un avenant (`avenants.rang_avenant`), son document d'origine et les
-    avenants de celui-ci — une requête chacun pour toute la page, aucune sans avenant.
+    page ; pour la désignation d'un avenant (`nommage.bloc_affiche`), son document d'origine, le
+    type de celui-ci et ses avenants — une requête chacun pour toute la page, aucune sans avenant.
     """
     famille = select(TypeDocument.id).where(TypeDocument.famille == sauf_famille)
-    parent = selectinload(Document.document_parent).load_only(Document.id)
+    parent = selectinload(Document.document_parent).load_only(
+        Document.id, Document.type_document_id, Document.numero_intervenant
+    )
     requete = (
         select(Document)
         .where(Document.etude_id == etude_id, Document.type_document_id.not_in(famille))
         .options(
             joinedload(Document.type_document),
+            parent.joinedload(Document.type_document),
             parent.selectinload(Document.avenants).load_only(*_COLONNES_AVENANT),
         )
         .order_by(*ordonner(TRIS, tri="created_at", sens="desc", departage=Document.id))

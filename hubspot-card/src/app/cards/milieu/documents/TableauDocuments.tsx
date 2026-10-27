@@ -178,7 +178,10 @@ export function TableauDocuments({
               <CodeDocument ligne={ligne} />
             </TableCell>
             <TableCell width="max">
-              <LienDocument document={ligne.document} />
+              <LienDocument
+                document={ligne.document}
+                texte={ligne.document.nom_fichier}
+              />
             </TableCell>
             <TableCell width="min">
               <StatutDocument document={ligne.document} />
@@ -219,7 +222,10 @@ export function DocumentsCompacts({
           wrap="wrap"
         >
           <CodeDocument ligne={ligne} />
-          <LienDocument document={ligne.document} />
+          <LienDocument
+            document={ligne.document}
+            texte={ligne.document.nom_fichier}
+          />
           <StatutDocument document={ligne.document} />
           <CellulePdf document={ligne.document} />
           <MenuDocument document={ligne.document} />

@@ -471,7 +471,7 @@ export function DocumentExistant({
   const existant = regeneration.document;
   return (
     <Flex direction="row" gap="small" align="center" wrap="wrap">
-      <LienDocument document={existant} />
+      <LienDocument document={existant} texte={existant.nom_fichier} />
       <StatutDocument document={existant} />
     </Flex>
   );

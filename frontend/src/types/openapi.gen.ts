@@ -3175,10 +3175,13 @@ export interface components {
         };
         /**
          * DocumentResumeOut
-         * @description Document tel que l'aperçu le liste (§7.1) : ce que `DocumentCarteOut` sert, moins ce qui
-         *     ne sert qu'aux actions de la carte d'étude — origine (export), types d'avenant.
+         * @description Document tel que l'aperçu le liste (§7.1) : sa désignation au lieu de son nom et de son
+         *     code, et de `DocumentCarteOut` seulement ce que l'aperçu affiche — ni origine (export), ni
+         *     types d'avenant.
          */
         DocumentResumeOut: {
+            /** Designation */
+            designation: string;
             /** Document Parent Id */
             document_parent_id: number | null;
             /** Id */
@@ -3187,8 +3190,6 @@ export interface components {
             lien_drive: string;
             /** Lien Pdf */
             lien_pdf: string | null;
-            /** Nom Fichier */
-            nom_fichier: string;
             /** Rang Avenant */
             rang_avenant: number | null;
             /**
@@ -3201,8 +3202,6 @@ export interface components {
              * @description Statut tel qu'il s'affiche (`core/libelles.py`).
              */
             readonly statut_libelle: string;
-            /** Type Code Affiche */
-            type_code_affiche: string;
         };
         /**
          * DocumentStatutIn

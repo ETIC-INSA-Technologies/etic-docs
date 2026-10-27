@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core import natures
 from app.core.errors import conflict
-from app.core.references import Designation
+from app.core.references import Designation, bloc_nom
 from app.models import Document, Etude, TypeDocument
 
 #: `details.raison` d'un numéro d'intervenant pris par une génération concurrente (`409`).
@@ -111,9 +111,60 @@ def attribuer(
 def designation(document: Document) -> Designation:
     """La désignation d'un document d'**origine** déjà référencé — celui qu'un avenant
     complète, qui n'est jamais lui-même un avenant (§15.14)."""
-    type_document = document.type_document
-    return Designation(
-        code=type_document.code,
-        nature=type_document.nature,
+    return designation_document(
+        document.type_document,
+        code=document.type_document.code,
         numero_intervenant=document.numero_intervenant,
+        numero_livrable=None,
+        rang=None,
+        parent=None,
+    )
+
+
+def designation_document(
+    type_document: TypeDocument,
+    *,
+    code: str,
+    numero_intervenant: int | None,
+    numero_livrable: int | None,
+    rang: int | None,
+    parent: Document | None,
+) -> Designation:
+    """La désignation d'un document (§15.29), seule construction partagée par la génération — le
+    nom du fichier à produire —, l'origine d'un avenant et l'aperçu de la carte (`bloc_affiche`) :
+    les règles de nommage ne divergent pas. Seul un RM porte son numéro d'intervenant ; ses
+    avenants le lisent sur leur origine."""
+    return Designation(
+        code=code,
+        nature=type_document.nature,
+        numero_intervenant=numero_intervenant
+        if natures.porte_numero_intervenant(type_document.nature)
+        else None,
+        numero_livrable=numero_livrable,
+        rang=rang,
+        origine=None if parent is None else designation(parent),
+    )
+
+
+def bloc_affiche(document: Document, *, rang: int | None, numero_livrable: int | None) -> str:
+    """Le document tel que son nom de fichier le désigne (`references.bloc_nom`) : `CE`, `RM2`,
+    `PVFR L2`, `CE AV1`, `RM2 RU` — ce que l'aperçu de la carte affiche à la place du nom.
+
+    Le document d'origine d'un avenant et le type de chacun doivent être chargés. `rang` est
+    `avenants.rang_avenant` ; `numero_livrable`, celui du JSON d'étude, `None` hors document de
+    livrable. Les deux sont relus à l'instant, comme dans la carte d'étude : un avenant retiré
+    avant le sien ou des livrables réordonnés les écartent du nom donné au fichier. Le code est
+    celui qui s'affiche : il ne diffère du code brut que pour un avenant sans origine, qui se lit
+    alors `CE AV`.
+    """
+    type_document = document.type_document
+    return bloc_nom(
+        designation_document(
+            type_document,
+            code=type_document.code_affiche,
+            numero_intervenant=document.numero_intervenant,
+            numero_livrable=numero_livrable,
+            rang=rang,
+            parent=document.document_parent,
+        )
     )

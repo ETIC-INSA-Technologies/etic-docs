@@ -8,7 +8,7 @@
  * Un avenant dont l'origine n'est pas dans la même liste (liste tronquée) reste à sa place.
  */
 
-import type { DocumentResume } from './api/types.ts';
+import type { DocumentCarte, DocumentResume } from './api/types.ts';
 
 /** Ce que le rangement lit d'un document : l'aperçu (`DocumentResume`) comme la carte d'étude. */
 type Rangeable = Pick<
@@ -72,7 +72,7 @@ export function ordonnerAvecAvenants<TDocument extends Rangeable>(
  * `CE AV2` pour le deuxième avenant d'une CE, `CE RU` pour sa rupture (sans rang), `CE` sinon.
  */
 export function codeAffiche(
-  document: Pick<DocumentResume, 'rang_avenant' | 'type_code_affiche'>,
+  document: Pick<DocumentCarte, 'rang_avenant' | 'type_code_affiche'>,
 ): string {
   return document.rang_avenant === null
     ? document.type_code_affiche
