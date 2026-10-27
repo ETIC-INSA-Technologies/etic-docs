@@ -2082,7 +2082,7 @@ export interface components {
             /** Issues */
             issues: ("repartir" | "reverifier" | "completer")[];
             /** Lien Drive */
-            lien_drive: string | null;
+            lien_drive: string;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
             repartition: components["schemas"]["RepartitionOut"] | null;
@@ -2133,7 +2133,7 @@ export interface components {
             /** Issues */
             issues: ("repartir" | "reverifier" | "completer")[];
             /** Lien Drive */
-            lien_drive: string | null;
+            lien_drive: string;
             /** Manques */
             manques: components["schemas"]["ManqueOut"][];
             /** Modele */

@@ -12,7 +12,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-import sqlalchemy as sa
 
 from app.core.constants import (
     ETATS_ANALYSE,
@@ -60,25 +59,6 @@ def test_une_contrainte_composee_n_est_pas_une_liste(controles: ModuleType) -> N
     assert "ck_types_document_nature_code" not in listes
 
 
-def test_les_contraintes_du_referentiel_des_balises_sont_controlees(controles: ModuleType) -> None:
-    """`0024` recrée `balises` et crée `types_document_balises` : chaque clé primaire, unique et
-    étrangère que les modèles leur donnent est cherchée à la tête, et l'ancienne unicité par type
-    (`uq_balises_type_cle`) ne doit pas revenir."""
-    noms = {
-        str(contrainte.name)
-        for table in ("balises", "types_document_balises")
-        for contrainte in Base.metadata.tables[table].constraints
-        if not isinstance(contrainte, sa.CheckConstraint)
-    }
-    attendues = {**controles.CONTRAINTES_0001, **controles.CONTRAINTES_0024}
-
-    assert noms <= set(attendues)
-    assert "uq_balises_type_cle" in controles.CONTRAINTES_SUPPRIMEES
-    assert "uq_balises_type_cle" not in attendues
-    fk = {nom for nom in noms if nom.startswith("fk_")}
-    assert {controles.SUPPRESSIONS_LOT2[nom] for nom in fk} == {"c"}
-
-
 def test_le_predicat_de_l_index_partiel_est_compare(controles: ModuleType) -> None:
     predicats = controles.predicats_partiels_du_modele(Base.metadata)
 
@@ -105,15 +85,105 @@ def test_un_litteral_a_apostrophe_est_relu_entier(controles: ModuleType) -> None
     assert controles.valeurs_litterales("x IN ('l''étude', 'b')") == {"l'étude", "b"}
 
 
-def test_le_semis_du_json_suit_la_derniere_version(controles: ModuleType) -> None:
-    """Une nouvelle version du JSON d'étude doit reporter le semis du job 5 : révision de semis,
-    version semée et payloads. Ce test le rappelle avant que le job ne sème une version que plus
-    aucune migration ne convertit."""
-    assert controles.VERSION_JSON_PRECEDENTE == SCHEMA_VERSION_COURANTE - 1
-    migrations = Path(__file__).resolve().parents[1] / "alembic" / "versions"
-    (suivante,) = [
-        chemin
-        for chemin in migrations.glob("*.py")
-        if f'down_revision: str | None = "{controles.REVISION_AVANT_JSON}"' in chemin.read_text()
+def test_chaque_cle_etrangere_des_modeles_dit_sa_suppression(controles: ModuleType) -> None:
+    """Le `ON DELETE` des modèles est comparé au catalogue, `NO ACTION` par défaut."""
+    contraintes = controles.contraintes_du_modele(Base.metadata)
+
+    assert contraintes["fk_documents_type_document_id"] == ("f", "r")
+    assert contraintes["fk_documents_document_parent_id"] == ("f", "a")
+    assert contraintes["fk_types_document_balises_balise_id"] == ("f", "c")
+    assert contraintes["fk_types_document_balises_type_document_id"] == ("f", "c")
+    assert contraintes["fk_analyses_phasage_etude_id_etudes"] == ("f", "c")
+    assert contraintes["pk_etudes"] == ("p", None)
+    assert contraintes["ck_etudes_convention_cadre"] == ("c", None)
+
+
+def test_un_ecart_de_contrainte_est_signale(controles: ModuleType) -> None:
+    """Absente, d'une autre sorte, d'une autre suppression, ou en trop ; ni les `NOT NULL` de
+    PostgreSQL 18 (`contype = 'n'`) ni la clé d'`alembic_version` ne sont en trop."""
+    attendues = {"fk_x": ("f", "r"), "uq_y": ("u", None), "ck_z": ("c", None)}
+    en_base = {
+        "fk_x": ("f", "c"),
+        "uq_y": ("c", " "),
+        "ck_orpheline": ("c", " "),
+        "t_a_not_null": ("n", " "),
+        "alembic_version_pkc": ("p", " "),
+    }
+
+    echecs = controles.comparer_contraintes(attendues, en_base)
+
+    assert echecs == [
+        "contrainte ck_z des modèles absente de la base",
+        "clé fk_x : confdeltype='c' en base, 'r' dans les modèles",
+        "contrainte uq_y : contype='c' en base, 'u' attendu",
+        "contrainte ck_orpheline en base, absente des modèles",
     ]
-    assert "convertir_v" in suivante.read_text(), suivante.name
+
+
+def test_un_ecart_de_colonne_est_signale(controles: ModuleType) -> None:
+    """Table en trop, colonne absente, en trop, ou de nullabilité différente ; `alembic_version`
+    n'est pas comparée."""
+    attendues = {("t", "a"): False, ("t", "b"): True, ("t", "c"): True}
+    en_base = {
+        ("t", "a"): True,
+        ("t", "b"): True,
+        ("t", "d"): True,
+        ("orpheline", "x"): True,
+        ("alembic_version", "v"): False,
+    }
+
+    assert controles.comparer_colonnes(attendues, en_base) == [
+        "table orpheline en base, absente des modèles",
+        "colonne t.c absente de la base",
+        "colonne t.d en base, absente des modèles",
+        "colonne t.a : attendue NOT NULL comme dans les modèles",
+    ]
+
+
+def test_la_nullabilite_vient_des_modeles(controles: ModuleType) -> None:
+    colonnes = controles.colonnes_du_modele(Base.metadata)
+
+    assert colonnes[("analyses_phasage", "drive_file_id")] is False
+    assert colonnes[("documents", "document_parent_id")] is True
+    assert colonnes[("etudes", "id")] is False
+
+
+def test_un_ecart_d_index_est_signale(controles: ModuleType) -> None:
+    """Index absent, d'une autre forme, ou en trop — sauf l'index d'une contrainte."""
+    attendus = {
+        "ix_t_a": (" ON public.t ", "a"),
+        "uq_t_b": (" ON public.t ", "UNIQUE INDEX", "b"),
+        "ix_t_c": (" ON public.t ", "c"),
+    }
+    en_base = {
+        "ix_t_a": "CREATE INDEX ix_t_a ON public.t USING btree (a)",
+        "uq_t_b": "CREATE INDEX uq_t_b ON public.t USING btree (b)",
+        "ix_orphelin": "CREATE INDEX ix_orphelin ON public.t USING btree (d)",
+        "pk_t": "CREATE UNIQUE INDEX pk_t ON public.t USING btree (id)",
+    }
+
+    assert controles.comparer_index(attendus, en_base, des_contraintes={"pk_t"}) == [
+        "index ix_t_c absent de la base",
+        "index uq_t_b : ['UNIQUE INDEX'] absents de « CREATE INDEX uq_t_b ON public.t USING "
+        "btree (b) »",
+        "index ix_orphelin en base, absent des modèles",
+    ]
+
+
+def test_les_index_viennent_des_modeles(controles: ModuleType) -> None:
+    index = controles.index_du_modele(Base.metadata)
+
+    assert index["ix_documents_etude_id"] == (" ON public.documents ", "etude_id")
+    assert index["uq_analyses_phasage_ouverte"] == (
+        " ON public.analyses_phasage ",
+        "UNIQUE INDEX",
+        "etude_id",
+    )
+    assert not set(controles.INDEX_SQL_BRUT) & set(index)
+
+
+def test_une_nouvelle_version_du_json_retablit_le_semis_du_job_5() -> None:
+    """Le job 5 jouait la dernière migration de version du JSON d'étude sur des données
+    (`cycle-json`), parti avec la fusion des migrations du 2026-10-27 : la v5 le rétablit dans
+    `migrations_postgres.py`, puis met ce test à jour (`DATABASE.md` §8)."""
+    assert SCHEMA_VERSION_COURANTE == 4, "rétablir le semis du job 5 (DATABASE.md §8)"

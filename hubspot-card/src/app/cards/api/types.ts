@@ -1042,9 +1042,9 @@ export interface AnalysePhasage {
   fichier: string;
   /**
    * Lien d'ouverture Drive du PDF (INT-04). Le phasage n'est pas un document d'étude : c'est le
-   * seul accès au fichier depuis la carte. `null` si le fichier n'est plus connu.
+   * seul accès au fichier depuis la carte.
    */
-  lien_drive: string | null;
+  lien_drive: string;
   manques: ManquePhasage[];
   /** Vide hors de l'état `en_attente` — et vide **aussi** quand le contrôle n'a pas pu avoir lieu. */
   ecarts: EcartPhasage[];

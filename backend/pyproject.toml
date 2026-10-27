@@ -124,8 +124,9 @@ extend-immutable-calls = [
 # Les scripts d'outillage ecrivent sur stdout : c'est leur contrat (export OpenAPI, seed).
 "scripts/*" = ["T20"]
 "seeds/*" = ["T20"]
-# Les revisions Alembic commencent par un chiffre (0001_initial.py) : nom de module « invalide »
-# pour pep8-naming, mais impose par la convention de numerotation lisible (ARCHITECTURE.md §4).
+# Les revisions Alembic commencent par un chiffre (0026_schema_de_depart.py) : nom de module
+# « invalide » pour pep8-naming, mais impose par la convention de numerotation lisible
+# (ARCHITECTURE.md §4).
 "alembic/versions/*" = ["N999", "E501"]
 "alembic/env.py" = ["E402"]
 

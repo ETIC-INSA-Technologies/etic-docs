@@ -1,7 +1,7 @@
 """Filtres de la liste des études adossés aux index du JSON d'étude (DATA-02).
 
 Trois filtres : période de signature, période de fin d'étude, intervenant. Les deux premiers
-exécutent **l'expression même** des index d'expression de la migration 0001 — SQLite connaît
+exécutent **l'expression même** des index d'expression de la migration 0026 — SQLite connaît
 `->` et `->>` —, le troisième le containment `@>` servi par l'index GIN sous PostgreSQL et son
 équivalent `json_each` sous SQLite. Les tests de compilation relisent les index **dans la
 migration** : une dérive d'un côté ou de l'autre les fait échouer, là où une copie codée en dur
@@ -29,7 +29,9 @@ from tests import HOTE_HUBSPOT
 from tests.aides import requetes_sql
 from tests.conftest import CHEMIN_BATCH_CONTACTS
 
-MIGRATION_0001 = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0001_initial.py"
+MIGRATION_0026 = (
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0026_schema_de_depart.py"
+)
 
 
 def _ecrire_json(
@@ -176,8 +178,8 @@ def test_sans_filtre_json_les_etudes_sans_json_restent_listees(client, entetes_m
 
 
 def _expressions_indexees() -> dict[str, str]:
-    """`{nom d'index: expression}` des index d'expression, lus dans la migration 0001."""
-    source = MIGRATION_0001.read_text(encoding="utf-8")
+    """`{nom d'index: expression}` des index d'expression, lus dans la migration 0026."""
+    source = MIGRATION_0026.read_text(encoding="utf-8")
     # Les instructions sont découpées en chaînes adjacentes : on les recolle.
     sql = re.sub(r'"\s*\n\s*"', "", source)
     return dict(
@@ -207,7 +209,7 @@ def _compile_pg(expression: Any) -> str:
 )
 def test_expression_de_date_identique_a_l_index(index, expression) -> None:
     indexees = _expressions_indexees()
-    assert index in indexees, f"index {index} introuvable dans la migration 0001"
+    assert index in indexees, f"index {index} introuvable dans la migration 0026"
 
     assert _normaliser(_compile_pg(expression)) == _normaliser(indexees[index])
 
@@ -224,7 +226,7 @@ def test_filtre_de_date_compile_sans_parametre_dans_l_expression_indexee() -> No
 
 
 def test_filtre_intervenant_utilise_le_containment_de_l_index_gin() -> None:
-    source = MIGRATION_0001.read_text(encoding="utf-8")
+    source = MIGRATION_0026.read_text(encoding="utf-8")
     assert "USING gin (payload jsonb_path_ops)" in source
 
     (clause,) = etudes.FiltresJson(intervenant="101").conditions("postgresql")

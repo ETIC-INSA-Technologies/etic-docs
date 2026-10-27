@@ -12,7 +12,7 @@ comme pour `hubspot_contact_id` (`0011`).
 
 L'invariant « renseigné si et seulement si le type a le livrable pour cible » est **applicatif**
 (`services/documents.py::verifier_livrable`) : la cible se lit sur le type, et un `CHECK` ne
-franchit pas la table. Aucune ligne n'est touchée : la remise à zéro de `0026` n'a laissé aucun
+franchit pas la table. Aucune ligne n'est touchée : la remise à zéro du 2026-10-19 n'a laissé aucun
 PVFR à rattacher.
 
 `downgrade` : la colonne part, et avec elle le livrable que chaque PVFR désignait.

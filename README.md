@@ -29,7 +29,7 @@ contraintes d'extensibilité (§3.4). État en résumé :
 | Édition libre du JSON avec contrôle d'incohérence à la confirmation (MET-17), synchronisation à l'action (MET-10), anti-rejeu des requêtes signées (NFR-09) | |
 | Analyse du phasage technique par Claude : dépôt par lien à usage unique (AUTH-09), extraction déclarant ses manques (PHA-02), états persistés (PHA-03), complément depuis la transaction — prix du JEH, intervenants, répartition saisie — et cohérence bloquante (PHA-04), issues de l'attente (PHA-05), aperçu et application (PHA-06) | Les **essais sur l'API Anthropic réelle** : compatibilité de la réflexion adaptative avec la sortie structurée, plafond de sortie, lecture des semaines d'un vrai phasage |
 | Génération : copie du template, remplacement des balises, export PDF (GEN-03/05), refus listant les données manquantes (GEN-04), régénération (GEN-06), contexte intervenant jamais persisté (GEN-07), rétribution (GEN-08) | L'**activation des API Google Docs et Slides** dans le projet Cloud : sans elle, `403 accessNotConfigured` remonté comme une panne du Drive |
-| Documents intervenants (MET-16, MET-18), référentiel des types entièrement administré — rôles destinataires (MET-05), archivage, suppression d'un type inutilisé, templates choisis dans le Drive (ADM-03) | Deux générations **simultanées** du même document créeraient deux brouillons : course non fermée, limite connue |
+| Documents intervenants (MET-16, MET-18), référentiel des types entièrement administré — rôles destinataires (MET-05), archivage, suppression d'un type inutilisé, templates choisis dans le Drive (ADM-03) | |
 
 **Un stub ne ment pas sur son état** : il répond `501` (`not_implemented`), jamais `200` avec une
 donnée inventée, et il cite l'exigence qu'il porte. Tout point non livré porte un marqueur
@@ -42,15 +42,8 @@ git grep -n "TODO(Lot 2 —" -- backend frontend hubspot-card ':!*.md' ':!*/test
 git grep -n "TODO(Lot 3 —" -- backend frontend hubspot-card ':!*.md' ':!*/test_stubs.py'
 ```
 
-**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15, 2026-09-18), et
-celles qui fixaient l'évolution du code livré au Lot 1 sont désormais appliquées : statut choisi
-obligatoirement à l'import (§15.3, ADM-02), pourcentages par défaut de frais de gestion et
-d'éco-participation dans les paramètres (§15.8 amendée le 2026-10-04 : le JSON porte des
-**montants**, saisis depuis la carte en % du prix total signé ou en euros), JSON d'étude sans saisie, alimenté par HubSpot et par le
-phasage technique (§15.5, §5.4). La carte bloquée sans compte ETIC Members (§15.4) est le
-comportement livré.
-
-À cela s'ajoutent les **points à confirmer auprès des services externes**, recensés dans
+**Toutes les questions du cahier sont tranchées** (`CAHIER_DES_CHARGES.md` §15) et appliquées.
+Restent les **points à confirmer auprès des services externes**, recensés dans
 `INTEGRATIONS.md` §7 — reconstruction de l'URI signée derrière le reverse proxy, rôle du compte de
 service sur le Drive partagé, classement « sensible » des propriétés de contact lues à la
 génération (et donc besoin d'un scope `sensitive.read`, à constater en recette du Lot 2),
@@ -260,7 +253,7 @@ Trois points d'attention :
 cd backend
 alembic upgrade head                                  # appliquer
 alembic downgrade -1                                  # revenir d'un cran
-alembic revision --autogenerate -m "0003_…"           # créer (à RELIRE et ajuster à la main)
+alembic revision --autogenerate -m "<numéro>_…"       # créer, numéro suivant la tête (à RELIRE et ajuster à la main)
 alembic current                                       # révision appliquée
 alembic heads                                         # doit renvoyer UNE SEULE tête
 ```
@@ -277,8 +270,9 @@ Règles (`ARCHITECTURE.md` §4, `DATABASE.md` §8) :
 - La migration qui crée `evenements_audit` **retire `UPDATE`, `DELETE` et `TRUNCATE`** au rôle
   applicatif — c'est la garantie, **au niveau de la base**, que le journal d'audit n'est pas
   modifiable (NFR-04), en plus de l'absence d'endpoint de modification. C'est fait dans
-  `0001_initial.py`, conditionné au dialecte PostgreSQL (les tests tournent sur SQLite) : le script
-  d'initialisation du conteneur ne peut pas le faire, la table n'existe pas encore à ce moment. Si
+  `0026_schema_de_depart.py`, conditionné au dialecte PostgreSQL (les tests tournent sur
+  SQLite) : le script d'initialisation du conteneur ne peut pas le faire, la table n'existe pas
+  encore à ce moment. Si
   le rôle `eticdocs_app` n'existe pas, la migration **ne casse pas** mais **avertit** — dans la
   sortie d'Alembic *et* dans le journal du serveur PostgreSQL. Un `WARNI [alembic…] NFR-04` au
   déploiement veut dire que la protection n'est pas posée : créer le rôle et rejouer.
@@ -371,7 +365,7 @@ sur sa dernière session non ouverte ailleurs (`--liste` : seulement les affiche
 `claude --resume`, puis Ctrl+W pour voir les sessions de tous les worktrees.
 
 **La CI a sept jobs, tous bloquants** (`.github/workflows/ci.yml`, DEP-02). Leur `name:` est celui
-qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14) :
+qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 12) :
 
 | Contrôle (nom exact) | Ce qu'il vérifie |
 |---|---|
@@ -380,7 +374,7 @@ qu'il faut déclarer, à l'identique, comme contrôle obligatoire (action n° 14
 | `3 · Vulnérabilités (pip-audit + npm audit)` | `pip-audit --strict` sur l'arbre résolu, `npm audit --audit-level=high` (front et carte) |
 | `3 bis · Carte HubSpot (eslint + tsc)` | lint, types, format et tests vitest de la carte (le nom du contrôle est resté) |
 | `4 · Frontend (oxlint + vitest + build)` | `oxlint`, `vitest`, `npm run build` (`tsc -b` + `vite build`, comme l'image) |
-| `5 · Migrations PostgreSQL (upgrade + downgrade)` | sur `postgres:18` provisionné comme ETIC Data : `upgrade head`, contraintes et index de `0001`, refus d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` pour `eticdocs_app`, seed idempotent, `downgrade base`, `upgrade head` |
+| `5 · Migrations PostgreSQL (upgrade + downgrade)` | sur `postgres:18` provisionné comme ETIC Data : `upgrade head`, contraintes et index du schéma, refus d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` pour `eticdocs_app`, seed idempotent, `downgrade base`, `upgrade head` |
 | `6 · Images Docker (build)` | `docker build` de `backend/Dockerfile` et de `frontend/Dockerfile`, aux contextes de `docker-compose.yml`, puis démarrage du conteneur frontend et appel de `/healthz`. Seul contrôle qui exerce les images : les autres installent Python et Node par `setup-python` / `setup-node`, donc une montée d'image de base leur est invisible |
 
 Renommer un job renomme son contrôle : l'ancien nom, resté obligatoire, bloquerait toute fusion.
@@ -468,7 +462,7 @@ développement local**.
 **Un seul réglage change** : `DATABASE_URL` et `DATABASE_URL_OWNER` (`.env`, section 2), où seul
 l'hôte diffère — `etic-data-cb7s2d` ou `postgres`. Aucun `docker-compose.override.yml`.
 
-Ce qui est **déjà fait** côté ETIC Data (provisionnement du 2026-08-30, `docs/etic-data/README.md`) :
+Ce qu'ETIC Data **fournit déjà** (`docs/etic-data/README.md`) :
 
 - la base `eticdocs`, propriété d'`eticdocs_owner`, `CONNECT` retiré à `PUBLIC` ;
 - les rôles `eticdocs_owner` (DDL, migrations) et `eticdocs_app` (DML, runtime), avec
@@ -486,7 +480,7 @@ Le script `configs.init_roles` de `docker-compose.yml` ne concerne **que** le co
 `dev` : il rejoue localement ce qu'ETIC Data pose déjà en production (création du rôle applicatif,
 `GRANT CONNECT` / `USAGE`, retrait de `CREATE` sur `public`, droits par défaut owner→app). La
 restriction `INSERT`/`SELECT` sur `evenements_audit` (NFR-04), elle, est posée dans les deux modes
-par la migration `0001_initial` — pas par ce script, qui tourne avant que la table n'existe.
+par la migration `0026_schema_de_depart` — pas par ce script, qui tourne avant que la table n'existe.
 
 ### Routage attendu du Traefik de Dokploy
 
@@ -584,37 +578,15 @@ Admin → Types de documents si le retrait était voulu. Un second import ne cr�
 sortent en JSON sur la sortie d'erreur, à côté du rapport. Code de sortie non nul : une erreur a
 empêché l'import, et rien n'a été écrit.
 
-#### Remise à zéro des types de référence (`0026`, une fois)
-
-Le déploiement qui apporte les types de référence (cahier §15.19) **vide la base de
-production**, sauf les paramètres : la migration `0026` efface documents, types, balises, études,
-JSON, analyses, incohérences, journal d'audit, liaisons de comptes, sessions et jetons ; les
-fichiers du Drive ne sont pas touchés. Le seed sème ensuite les seize types de référence.
-`0026` est irréversible (son `downgrade` ne restaure rien).
-
-**Avant le push**, prendre une sauvegarde fraîche de la base `eticdocs` : en production, lancer
-une exécution du service de sauvegarde d'ETIC Members (`docs/etic-data/README.md` §
-« Sauvegardes ») et en vérifier l'artefact (`pg_restore --list`, section A ci-dessous). C'est le
-seul moyen de retrouver l'état d'avant. Après ce déploiement :
-
-1. se reconnecter à l'admin (sessions effacées) ;
-2. importer les balises de référence (ci-dessus) ; dans **Types de documents**, associer les
-   templates aux types de référence, et recréer les types libres utiles (factures FA, FI, FS) et
-   leurs balises ;
-3. refaire la liaison de la carte HubSpot pour chaque membre (liaisons effacées) ;
-4. rouvrir la carte sur chaque transaction en cours : l'étude s'y recrée.
-
-#### Mise en place de `ENCRYPTION_KEY` (clé de chiffrement au repos)
+#### Changer `ENCRYPTION_KEY` (clé de chiffrement au repos)
 
 Les jetons de session et la clé API du fournisseur d'IA sont chiffrés en base avec
-`ENCRYPTION_KEY`, et non plus avec une clé dérivée de `SESSION_SECRET`, qui ne sert plus qu'à
-signer le cookie. L'API **refuse de démarrer** hors dev sans cette variable, ou si elle est égale
-à `SESSION_SECRET`. Il n'y a **aucune lecture de l'ancienne clé** : au premier déploiement qui
-l'introduit (et à chaque changement de la clé), dans cet ordre :
+`ENCRYPTION_KEY` ; `SESSION_SECRET` ne sert qu'à signer le cookie. L'API **refuse de démarrer**
+hors dev sans cette variable, ou si elle est égale à `SESSION_SECRET`. Rien de ce qu'a chiffré une
+clé n'est relu avec une autre : à chaque changement de la clé, dans cet ordre :
 
 1. générer la clé, `openssl rand -hex 32`, et la ranger dans le gestionnaire de secrets ;
-2. l'ajouter dans Dokploy → variables d'environnement de `api` (`ENCRYPTION_KEY=…`), **avant** de
-   déployer — sinon le conteneur `api` boucle sur le refus de démarrage, qui nomme la variable ;
+2. la remplacer dans Dokploy → variables d'environnement de `api` (`ENCRYPTION_KEY=…`) ;
 3. déployer ;
 4. se reconnecter à l'admin : les sessions ouvertes sont devenues illisibles et ont été fermées ;
 5. ressaisir la clé API Claude dans **Paramètres**, où elle apparaît « Clé à ressaisir » :
@@ -794,21 +766,18 @@ le fonctionnement de l'application. À réaliser **en début de projet**.
 | 1 | Déclarer l'application satellite `eticdocs` | Admin ETIC Members → Applications (`eticmembers.access.manage`) | `ETIC_APP_CODE`, `ETIC_APP_SECRET` **(affiché une seule fois)** |
 | 2 | Activer le SSO et déclarer la `redirect_uri` **`https://docs.etic-insa.com/api/v1/auth/callback`** — c'est exactement `{ADMIN_BASE_URL}/api/v1/auth/callback`, la valeur construite par `app/api/v1/auth.py` | Idem — comparaison **octet pour octet**, HTTPS obligatoire, ni slash final, ni query, ni fragment | Flux SSO fonctionnel |
 | 3 | Créer les permissions `eticdocs.read`, `eticdocs.write` et `eticdocs.manage` et les attribuer — cumulatives, un seul niveau par groupe suffit : `read` aux membres qui consultent, `write` aux chargés et responsables commerciaux, `manage` au DSI seul (seul droit qui ouvre l'admin) | Admin ETIC Members | AUTH-02, AUTH-08 |
-| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis** depuis le 2026-10-19 par les contacts ETIC de la génération, e-mail et téléphone, `INTEGRATIONS.md` §2.4 — sans lui, une génération qui les emploie est refusée), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06, GEN-19 |
+| 4 | Rattacher les scopes `eticmembers.directory.read`, `eticmembers.directory.contact` (**requis** par les contacts ETIC de la génération, e-mail et téléphone, `INTEGRATIONS.md` §2.4 — sans lui, une génération qui les emploie est refusée), `eticmembers.authz.read` (**requis** : sans lui, toute requête de carte échoue, `INTEGRATIONS.md` §2.3) et `eticmembers.directory.link` (**requis** pour inscrire `hubspot_id` au liage, `INTEGRATIONS.md` §2.4 — sans lui, `403` journalisé à chaque liage) | Admin ETIC Members (exige `eticmembers.access.manage` **et** `eticmembers.critical.manage`) | AUTH-07, AUTH-04, AUTH-06, GEN-19 |
 | 5 | Créer le projet développeur et l'**app privée** HubSpot, avec les **scopes de lecture seule** listés dans `INTEGRATIONS.md` §1.2 | Compte développeur HubSpot | `HUBSPOT_PRIVATE_APP_TOKEN`, `HUBSPOT_APP_SECRET` |
-| 6 | ~~**Établir** où se trouve l'identité de l'utilisateur dans une requête `hubspot.fetch()` et si elle est couverte par la signature~~ — **établi** (2026-09-06) : query string signée (`userId`, `portalId`, `userEmail`) | Test réel sur le portail (`INTEGRATIONS.md` §1.4) | Déblocage d'AUTH-04/05/06 |
-| 7 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
-| 8 | Créer le projet Google Cloud, activer **l'API Drive seule**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
-| 9 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
-| 10 | ~~Créer la base `eticdocs` et les rôles `eticdocs_owner` / `eticdocs_app`~~ — **fait le 2026-08-30 sur ETIC Data** (`docs/etic-data/README.md`, PostgreSQL 18). Reste à **récupérer les deux mots de passe** dans le gestionnaire de secrets | ETIC Data / gestionnaire de secrets | `DATABASE_URL`, `DATABASE_URL_OWNER` |
-| 11 | Créer le **projet Dokploy** ETIC Docs, pointer `docs.etic-insa.com` (DNS) et déclarer les domaines : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** par Traefik | Dokploy / DNS | DEP-01 |
-| 12 | ~~Intégrer la base `eticdocs` au dispositif de sauvegarde~~ — **fait** : `eticdocs` est dans le périmètre du service backup d'ETIC Members, qui découvre toutes les bases de l'instance ETIC Data (`BACKUP_DATABASES=auto`) ; il suffit que `etic_backup` ait `CONNECT` sur la base | ETIC Members / ETIC Data | DEP-03 |
-| 13 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
-| 14 | Déclarer les **sept jobs de la CI** comme *required status checks* sur `main`, sous leur nom exact (tableau de la section « Tests ») : `1 · Backend (ruff + pytest)`, `2 · Contrat d'API (openapi.gen.ts + tsc)`, `3 · Vulnérabilités (pip-audit + npm audit)`, `3 bis · Carte HubSpot (eslint + tsc)`, `4 · Frontend (oxlint + vitest + build)`, `5 · Migrations PostgreSQL (upgrade + downgrade)`, `6 · Images Docker (build)` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
-| 15 | Mettre à jour **`ETIC_MEMBERS_AUTHORIZE_URL`** dans l'environnement déployé : `https://auth.etic-insa.com/api/v1/auth/sso/authorize`, **avant** le déploiement d'ETIC Members 2.0 (contrat `AUTHENTICATION.md` 2.0.0 : l'ancienne page `https://admin.etic-insa.com/authorize` est supprimée, la connexion est cassée sans cette mise à jour) | Dokploy → variables d'environnement de `api` | SSO fonctionnel avec ETIC Members 2.0 |
-| 16 | Après toute **rotation du secret** de `eticdocs` dans ETIC Members : reporter le nouveau `ETIC_APP_SECRET` et redéployer **sous 24 h** (l'ancien secret cesse d'être accepté ensuite) — **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » | Dokploy → variables d'environnement de `api` | Aucune coupure à la rotation |
-| 17 | Ajouter **`ENCRYPTION_KEY`** (`openssl rand -hex 32`, distincte de `SESSION_SECRET`) **avant** le déploiement qui l'introduit, puis ressaisir la clé API Claude dans Paramètres — ordre détaillé dans « Déployer et mettre à jour » | Dokploy → variables d'environnement de `api` ; admin → Paramètres | Démarrage de l'API, analyse du phasage |
-| 18 | **Importer les balises de référence** après le déploiement qui apporte `backend/seeds/balises_reference.json` (et après chaque nouvelle version de la liste) : `python scripts/importer_balises.py --simulation`, puis sans l'option — détail dans « Déployer et mettre à jour » | Dokploy → conteneur `api` → terminal | Balises des templates d'ETIC déclarées et rattachées à leurs types |
+| 6 | Vérifier la **convention de nommage** des transactions existantes (4 premiers caractères = numéro d'étude) | HubSpot (risque 14.7) | Fiabilité de MET-13/14 |
+| 7 | Créer le projet Google Cloud, activer les **API Drive, Docs et Slides**, créer le **compte de service** et sa clé JSON | Google Cloud Console | `GOOGLE_SERVICE_ACCOUNT_JSON` |
+| 8 | Créer le Drive partagé **« ETIC Docs »**, y ajouter le compte de service au rôle **minimal**, créer `Etudes/` et `Templates/` | Google Drive | `GOOGLE_SHARED_DRIVE_ID`, arborescence INT-03 |
+| 9 | **Récupérer les mots de passe** des rôles `eticdocs_owner` et `eticdocs_app` dans le gestionnaire de secrets — base et rôles existent sur ETIC Data (`docs/etic-data/README.md`) | ETIC Data / gestionnaire de secrets | `DATABASE_URL`, `DATABASE_URL_OWNER` |
+| 10 | Créer le **projet Dokploy** ETIC Docs, pointer `docs.etic-insa.com` (DNS) et déclarer les domaines : TLS, routage par chemin, en-têtes `X-Forwarded-*` **écrasés** par Traefik | Dokploy / DNS | DEP-01 |
+| 11 | **Exécuter le test de restauration** et produire son compte rendu | VPS (section ci-dessus) | DEP-03 |
+| 12 | Déclarer les **sept jobs de la CI** comme *required status checks* sur `main`, sous leur nom exact (tableau de la section « Tests ») : `1 · Backend (ruff + pytest)`, `2 · Contrat d'API (openapi.gen.ts + tsc)`, `3 · Vulnérabilités (pip-audit + npm audit)`, `3 bis · Carte HubSpot (eslint + tsc)`, `4 · Frontend (oxlint + vitest + build)`, `5 · Migrations PostgreSQL (upgrade + downgrade)`, `6 · Images Docker (build)` | GitHub → Settings → Branches | DEP-02 réellement bloquant |
+| 13 | Après toute **rotation du secret** de `eticdocs` dans ETIC Members : reporter le nouveau `ETIC_APP_SECRET` et redéployer **sous 24 h** (l'ancien secret cesse d'être accepté ensuite) — **immédiatement** si l'administrateur a cliqué « Invalider l'ancien secret » | Dokploy → variables d'environnement de `api` | Aucune coupure à la rotation |
+| 14 | Définir **`ENCRYPTION_KEY`** (`openssl rand -hex 32`, distincte de `SESSION_SECRET`), puis saisir la clé API Claude dans Paramètres ; pour la changer, ordre détaillé dans « Déployer et mettre à jour » | Dokploy → variables d'environnement de `api` ; admin → Paramètres | Démarrage de l'API, analyse du phasage |
+| 15 | **Importer les balises de référence** à la mise en service, puis après chaque nouvelle version de `backend/seeds/balises_reference.json` : `python scripts/importer_balises.py --simulation`, puis sans l'option — détail dans « Déployer et mettre à jour » | Dokploy → conteneur `api` → terminal | Balises des templates d'ETIC déclarées et rattachées à leurs types |
 
 ---
 

@@ -249,7 +249,6 @@ etapes_projet() {
     etape --lourd --si 'docker info' 'Docker indisponible' \
       migrations "migrations : PostgreSQL" '✔|✘' 'scripts/tester-migration.sh' \
       -- backend/alembic backend/alembic.ini backend/app/models backend/app/core backend/seeds \
-      backend/app/schemas/etude_json \
       backend/pyproject.toml .github/scripts/migrations_postgres.py scripts/tester-migration.sh \
       @venv
   fi

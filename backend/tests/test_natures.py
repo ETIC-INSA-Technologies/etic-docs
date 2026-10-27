@@ -3,7 +3,7 @@
 Le registre (`core/natures.py`) est le seul endroit du code qui connaît une nature ; les
 migrations en recopient la liste (un `CHECK` est un instantané, `DATABASE.md` §8). Ces tests
 figent le tableau de MET-04, la règle de la cible, et vérifient que les copies des migrations
-`0026` (tables remises à zéro) et `0027` (natures, types de contrat) suivent le code.
+`0027` (types de contrat) et `0033` (natures) suivent le code.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from alembic.operations import Operations
 
 from app.core import natures, references
 from app.core.constants import FAMILLES_DOCUMENT, TYPES_CONTRAT
-from app.models import Base
 from tests.aides import charger_module
 
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
@@ -289,16 +288,3 @@ def test_0033_un_code_deja_pris_laisse_l_ancien_type_sans_nature() -> None:
             "ARM": ("Avenant au récapitulatif de mission", None),
             "RMAV": ("X", None),
         }
-
-
-def test_0026_efface_toutes_les_tables_sauf_les_parametres() -> None:
-    """§15.19 : tout est effacé sauf les paramètres. Une table ajoutée aux modèles **avant**
-    `0026` sans y être recopiée y échapperait ; celles créées après (`0027`) sont vides."""
-    (chemin,) = VERSIONS.glob("0026_*.py")
-    migration = charger_module(chemin)
-    posterieures = {"types_document_templates"}
-
-    assert set(migration.TABLES_EFFACEES) == set(Base.metadata.tables) - {
-        "parametres",
-        *posterieures,
-    }

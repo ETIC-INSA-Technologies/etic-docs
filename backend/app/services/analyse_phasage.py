@@ -611,7 +611,7 @@ class _Preparation:
     fournisseur: FournisseurIA
     etude_id: int
     nom_fichier: str
-    drive_file_id: str | None
+    drive_file_id: str
     contextes: tuple[str, ...]
     resultat_precedent: ExtractionPhasage | None
 
@@ -628,11 +628,6 @@ async def _traiter(analyse_id: int) -> None:
         )
         return
     if preparation is None:
-        return
-    if preparation.drive_file_id is None:
-        await run_in_threadpool(
-            _echouer, analyse_id, code="document_absent", message=MESSAGE_DOCUMENT_PERDU
-        )
         return
     try:
         contenu = await client_drive_partage().telecharger(preparation.drive_file_id)

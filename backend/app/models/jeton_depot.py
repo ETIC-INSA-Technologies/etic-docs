@@ -46,7 +46,8 @@ class JetonDepot(CreatedAtMixin, Base):
 
     etude_id: Mapped[int] = mapped_column(
         sa.BigInteger().with_variant(sa.Integer, "sqlite"),
-        sa.ForeignKey("etudes.id", ondelete="CASCADE"),
+        # Nom de la base, antérieur à la convention `fk_<table>_<colonne>`.
+        sa.ForeignKey("etudes.id", ondelete="CASCADE", name="fk_jetons_depot_etude_id_etudes"),
         nullable=False,
         index=True,
     )

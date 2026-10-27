@@ -46,7 +46,7 @@ class EtudeJson(TimestampMixin, Base):
 
     #: Dénormalisé depuis `payload.schema_version`, maintenu par l'application : la relecture
     #: valide chaque payload avec le schéma de **sa** version (MET-07). Sans index : aucune
-    #: requête ne filtre dessus, et il coûterait à chaque réécriture de la table (`0007`).
+    #: requête ne filtre dessus, et il coûterait à chaque réécriture de la table.
     schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
     #: Horodatage de la dernière synchronisation HubSpot (MET-08), recopié de

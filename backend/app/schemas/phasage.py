@@ -177,9 +177,8 @@ class AnalyseBaseOut(BaseModel):
     fichier: str
     #: Lien d'ouverture du PDF sur le Drive, déduit de son identifiant sans appel Drive
     #: (INT-04). Le phasage n'est pas un document d'étude (§15.11) : c'est ici, et non dans la
-    #: liste des documents, que l'écran le propose. `null` pour une analyse dont le fichier
-    #: n'est plus connu (antérieure à `0021`, document supprimé).
-    lien_drive: str | None = None
+    #: liste des documents, que l'écran le propose.
+    lien_drive: str
     #: Manques du document **et** ceux que l'application impose (PHA-02, MET-06).
     manques: list[ManqueOut] = Field(default_factory=list)
     #: Écarts avec la transaction ; vide hors de l'état `en_attente`, et vide aussi en attente
@@ -303,7 +302,7 @@ def champs_analyse(analyse: AnalysePhasage) -> dict[str, Any]:
         "etat": analyse.etat,
         "etat_libelle": libelles.libelle(libelles.ETATS_ANALYSE, analyse.etat),
         "fichier": analyse.nom_fichier,
-        "lien_drive": lien_fichier(analyse.drive_file_id) if analyse.drive_file_id else None,
+        "lien_drive": lien_fichier(analyse.drive_file_id),
         "manques": _manques_out(extraction),
         "ecarts": [
             EcartOut(

@@ -47,8 +47,8 @@ Passer de la version N à N+1 :
    est un **instantané** du passage de N à N+1, comme les tables décrites dans les migrations
    (`DATABASE.md` §8). La placer ici la ferait disparaître au passage suivant, et
    `alembic upgrade head` sur une base neuve échouerait à l'import. Elle est pure — aucun accès
-   base, aucun import de `app.*` — et testée à ce titre (`test_etude_json_migration.py`, qui
-   charge le module de migration et revalide sa sortie avec le schéma N+1).
+   base, aucun import de `app.*` — et se teste à ce titre : charger le module de migration par
+   son chemin (`tests.aides.charger_module`), puis revalider sa sortie avec le schéma N+1.
 3. **Porter `SCHEMA_VERSION_COURANTE` à N+1** et n'enregistrer que ce schéma dans
    `SCHEMAS_PAR_VERSION`.
 4. **Migration Alembic de données** : pour chaque ligne de `etudes_json` en version N,
@@ -100,9 +100,8 @@ from app.schemas.etude_json.v4 import (
 #: relisible, déclarée une fois, dans son module.
 SCHEMA_VERSION_COURANTE: Final[int] = SCHEMA_VERSION
 
-#: Versions **relisibles** — la courante, et elle seule. Les payloads des versions 1 à 3 ont
-#: été convertis une fois par les migrations `0010`, `0017` et `0020` (§5.4.3) ; une ligne qui
-#: y serait restée est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
+#: Versions **relisibles** — la courante, et elle seule. Une ligne dans une version remplacée
+#: est refusée explicitement plutôt que relue par un schéma qui n'est plus le sien.
 SCHEMAS_PAR_VERSION: Final[dict[int, type[BaseModel]]] = {SCHEMA_VERSION_COURANTE: EtudeJsonV4}
 
 #: Nombre maximal d'erreurs de validation détaillées renvoyées au client. Au-delà, la liste

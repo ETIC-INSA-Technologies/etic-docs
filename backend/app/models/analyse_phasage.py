@@ -69,15 +69,14 @@ class AnalysePhasage(TimestampMixin, Base):
 
     etude_id: Mapped[int] = mapped_column(
         sa.BigInteger().with_variant(sa.Integer, "sqlite"),
-        sa.ForeignKey("etudes.id", ondelete="CASCADE"),
+        # Nom de la base, antérieur à la convention `fk_<table>_<colonne>`.
+        sa.ForeignKey("etudes.id", ondelete="CASCADE", name="fk_analyses_phasage_etude_id_etudes"),
         nullable=False,
         index=True,
     )
 
-    #: PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée. `NULL`
-    #: seulement pour une analyse antérieure à `0021` dont le document avait disparu :
-    #: l'analyse reste alors lisible, mais son résultat ne se recalcule plus.
-    drive_file_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    #: PDF déposé dans le dossier Drive de l'étude (PHA-01) — la source analysée.
+    drive_file_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
     #: État courant (PHA-03) — voir `core/constants.ETATS_ANALYSE`.
     etat: Mapped[str] = mapped_column(sa.Text, nullable=False)

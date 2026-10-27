@@ -22,8 +22,8 @@ Quatre règles, et ce module les tient toutes :
 Le module dit aussi ce qui a modifié le contrat d'une étude, pour qu'un document généré ensuite
 le cite (`modifications_signees`, §15.27).
 
-La règle « parent obligatoire » ne vaut qu'à l'écriture : les AV et ARM référencés avant la
-migration `0023` restent sans parent (`DATABASE.md` §4.5).
+La règle « parent obligatoire » ne vaut qu'à l'écriture : un document référencé avant que son
+type ne devienne un type d'avenant reste sans parent (`DATABASE.md` §4.5).
 
 Chaque document est servi **prêt à afficher** (`champs_sortie`), à l'admin comme à la carte :
 son rang d'avenant, les types d'avenant qu'il accepte à l'import (`types_acceptes`) et ceux
@@ -255,7 +255,7 @@ def modifications_signees(
 def rang_avenant(document: Document) -> int | None:
     """Rang d'un avenant parmi ceux de son type au même document d'origine — celui de son nom
     de fichier (`rang`) ; `None` hors avenant, pour une rupture, qui n'a pas de numéro (§15.29),
-    et pour un avenant référencé avant `0023`, sans parent."""
+    et pour un document sans parent, référencé avant que son type ne devienne un type d'avenant."""
     parent = document.document_parent
     if parent is None or est_rupture(document.type_document):
         return None

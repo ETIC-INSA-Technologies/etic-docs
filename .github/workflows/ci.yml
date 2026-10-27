@@ -282,15 +282,14 @@ jobs:
   # 5. Migrations — exercées sur PostgreSQL, pas seulement sur SQLite
   # ---------------------------------------------------------------------------
   # Le job 1 crée le schéma par `create_all` sur SQLite : aucune migration n'y
-  # est jouée, et ni les index écrits en SQL brut de `0001_initial` ni le
+  # est jouée, et ni les index écrits en SQL brut du schéma de départ (`0026`) ni le
   # REVOKE qui rend `evenements_audit` immuable (NFR-04, DATABASE.md §9) n'y
   # existent. Ce job les exerce sur la même majeure que la production
   # (ETIC Data : `postgres:18`, docs/etic-data/README.md), avec le même
   # découpage de rôles : un propriétaire NON superutilisateur migre, le rôle
   # applicatif `eticdocs_app` existe avant la première migration.
   #
-  # Séquence : JSON d'étude semés puis migrés aller-retour → upgrade head →
-  # contrôles → seed (deux passes : idempotent) →
+  # Séquence : upgrade head → contrôles → seed (deux passes : idempotent) →
   # downgrade base → schéma vide → upgrade head → contrôles. Un `downgrade`
   # cassé se découvre ici, pas le jour où on en a besoin.
   migrations:
@@ -343,13 +342,6 @@ jobs:
       - name: Une seule tête de révision
         # `alembic heads` en liste une par ligne : deux lignes = deux têtes à fusionner.
         run: test "$(alembic heads | wc -l)" -eq 1 || { alembic heads; exit 1; }
-
-      - name: JSON d'étude migrés aller-retour, puis remise à zéro sur données
-        # La dernière migration de version du JSON d'étude (MET-07) jouée sur des lignes réelles :
-        # semis avant elle, relecture par le schéma courant juste avant la remise à zéro
-        # (`0026`), retour exact après `downgrade` ; puis `0026` jouée sur ces données, qui
-        # doit tout effacer sauf `parametres` (cahier §15.19).
-        run: python ../.github/scripts/migrations_postgres.py cycle-json
 
       - name: alembic upgrade head
         run: alembic upgrade head

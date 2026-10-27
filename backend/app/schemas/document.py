@@ -49,7 +49,8 @@ class AvenantsOut(BaseModel):
     """
 
     #: Document d'origine que ce document complète, s'il est un avenant ; `null` sinon — et pour
-    #: les avenants référencés avant le rattachement. Le parent est un document de la même étude.
+    #: un document référencé avant que son type ne devienne un type d'avenant. Le parent est un
+    #: document de la même étude.
     document_parent_id: int | None = None
 
     #: Rang de l'avenant parmi ceux de son type au même document d'origine, dans l'ordre de leur

@@ -22,7 +22,8 @@ Listes **recopiées**, jamais importées de `app.*` (`DATABASE.md` §8) ; `tests
 vérifie qu'elles suivent `core/natures.CODES_NATURE` et `core/constants.TYPES_CONTRAT`, et le
 job « Migrations PostgreSQL » de la CI compare le `CHECK` de liste aux modèles.
 
-`0026` vient de vider `types_document` : la colonne s'ajoute sur une table vide en production.
+La remise à zéro du 2026-10-19 (l'ancienne `0026`, fusionnée depuis dans le schéma de départ)
+venait de vider `types_document` : la colonne s'est ajoutée sur une table vide en production.
 Sur une base de développement qui aurait gardé des types, ils restent libres (`nature` nulle) ;
 le seed adopte ensuite ceux qui portent le code d'une nature.
 

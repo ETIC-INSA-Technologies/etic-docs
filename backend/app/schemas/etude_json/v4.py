@@ -7,8 +7,8 @@ La version 4 rend le bloc `sync` **facultatif** : il est absent tant qu'aucune s
 HubSpot n'a eu lieu, et ne porte plus que `synchronise_le`. La v3 le rendait obligatoire, si bien
 qu'un JSON créé par l'admin avant toute synchronisation portait `source = "admin"` et une fausse
 date de synchronisation (celle de sa création). Seule une lecture de HubSpot posant désormais le
-bloc, `source` n'avait plus qu'une valeur : il disparaît. Les payloads en version 3 ont été
-convertis une fois par la migration `0020` ; plus aucun code ne les relit.
+bloc, `source` n'avait plus qu'une valeur : il disparaît. Aucun payload des versions 1 à 3 ne
+subsiste : la base a été remise à zéro depuis (cahier §15.19).
 
 Ajouts facultatifs du 2026-10-19, restés dans la version 4 (règle du paquet) : phases
 **offertes** et **optionnelles**, **phase de rattachement** d'un livrable (GEN-16), **identifiant**

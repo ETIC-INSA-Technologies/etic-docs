@@ -151,7 +151,7 @@ etic-docs/
     alembic.ini
     alembic/
       env.py
-      versions/              # migrations numérotées 0001_… à la tête — le dossier fait foi
+      versions/              # schéma de départ 0026_…, puis migrations numérotées — le dossier fait foi
     scripts/                 # export_openapi.py (contrat du front), demo_locale.py,
                              # carte_locale.py (carte du compte de test, relais signant),
                              # importer_balises.py (balises de référence, à la demande)
@@ -438,7 +438,8 @@ confrontée mot pour mot au backend par `tests/test_libelles.py`.
 - **Aucune colonne de contenu binaire** (INT-04) — les fichiers vivent sur le Drive.
 - Un modèle par fichier, tous ré-exportés par `models/__init__.py` (Alembic autogenerate en dépend).
 
-Migrations : **une seule tête**, numérotation lisible (`0001_initial.py`), `downgrade` implémenté,
+Migrations : **une seule tête**, numérotation lisible (`0027_types_reference_….py`) au-dessus du
+schéma de départ `0026_schema_de_depart.py` (`DATABASE.md` §8), `downgrade` implémenté,
 `DATABASE.md` mis à jour **dans le même commit**. Le seed (`seeds/seed.py`), *create-only*, pose
 les paramètres et les seize **types de référence** de `core/natures.py` avec leurs liens d'avenant
 de départ (`semer_types_reference`, `DATABASE.md` §7) — un redéploiement n'écrase jamais ce qu'un
@@ -1033,9 +1034,10 @@ obligatoires sous leur nom exact (liste en tête de `.github/workflows/ci.yml`) 
    même du `Dockerfile`) ;
 5. **migrations** : sur un service `postgres:18` (majeure d'ETIC Data) provisionné comme ETIC Data
    (propriétaire non superutilisateur, rôle `eticdocs_app` créé d'avance), `alembic upgrade head`,
-   contrôle des contraintes et index de `0001` dans le catalogue — puis de ceux des migrations
-   suivantes et du `ON DELETE` de leurs clés étrangères, jusqu'au référentiel des balises de
-   `0024` (clé unique, rattachements en cascade) —, tentative réelle
+   comparaison du catalogue aux modèles, dans les deux sens (tables, colonnes et nullabilité,
+   contraintes, `ON DELETE` des clés étrangères, index, listes fermées), plus les trois index
+   en SQL brut, éprouvé du référentiel des balises (clé unique, rattachements en cascade),
+   tentative réelle
    d'`UPDATE`/`DELETE`/`TRUNCATE` sur `evenements_audit` avec le rôle applicatif (doit échouer),
    seed deux fois, `alembic downgrade base` (schéma vide exigé), puis `upgrade head` et contrôles
    rejoués (`.github/scripts/migrations_postgres.py`) ;

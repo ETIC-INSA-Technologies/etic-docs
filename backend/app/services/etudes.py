@@ -104,7 +104,7 @@ TRIS: Final[dict[str, tuple[Any, ...]]] = {
 
 
 def _date_json(cle: str) -> ColumnElement[str]:
-    """`(payload -> 'dates') ->> '<cle>'` — **l'expression même** des index de la migration 0001.
+    """`(payload -> 'dates') ->> '<cle>'` — **l'expression même** des index de la migration 0026.
 
     PostgreSQL n'utilise un index d'expression que si la requête porte la même expression :
     les clés sont donc écrites en littéraux SQL (`literal_column`) et non en paramètres liés.

@@ -731,7 +731,7 @@ def test_met07_une_version_remplacee_n_est_plus_relue(
 ) -> None:
     """MET-07 : une version remplacée est migrée une fois ; aucun code ne la lit ensuite.
 
-    Une ligne restée en v3 — migration `0020` non jouée — est refusée **explicitement** plutôt
+    Une ligne dans une version remplacée (ici la v3) est refusée **explicitement** plutôt
     que relue par un schéma qui n'est plus le sien. C'est ce qui fait de la migration un
     prérequis de mise en service, et non une opération de fond différable."""
     etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")

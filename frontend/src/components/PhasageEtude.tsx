@@ -128,13 +128,9 @@ function SuiviAnalyse({
           description={
             <>
               Document analysé :{" "}
-              {analyse.lien_drive ? (
-                <LienExterne href={analyse.lien_drive} className="font-medium">
-                  {analyse.fichier}
-                </LienExterne>
-              ) : (
-                <span className="font-medium text-ink">{analyse.fichier}</span>
-              )}{" "}
+              <LienExterne href={analyse.lien_drive} className="font-medium">
+                {analyse.fichier}
+              </LienExterne>{" "}
               · déposé le {formaterDateHeure(analyse.created_at)}
             </>
           }

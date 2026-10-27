@@ -163,8 +163,8 @@ class Document(TimestampMixin, Base):
     #: **Invariant applicatif** (`services/avenants.py::verifier_parent`), tenu **à l'écriture**
     #: — import et génération : renseigné exactement pour les documents dont le type est un type
     #: d'avenant (`types_document_avenants`), avec un parent de la même étude, signé, d'un type
-    #: lié et qui n'est pas lui-même un avenant ; nul pour tous les autres. Non rétroactif : les
-    #: AV et ARM référencés avant `0023` restent sans parent.
+    #: lié et qui n'est pas lui-même un avenant ; nul pour tous les autres. Non rétroactif : un
+    #: document référencé avant que son type ne devienne un type d'avenant reste sans parent.
     document_parent_id: Mapped[int | None] = mapped_column(
         sa.BigInteger().with_variant(sa.Integer, "sqlite"),
         sa.ForeignKey("documents.id", ondelete="NO ACTION"),

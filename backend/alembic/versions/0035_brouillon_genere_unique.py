@@ -17,9 +17,9 @@ au référencement, après la copie, donc compensée (NFR-06).
 - Prédicat : `statut = 'brouillon' AND origine = 'genere'`. Un brouillon **importé** n'est
   jamais remplacé (il reste à côté), un document envoyé ou signé non plus.
 
-La base a été remise à zéro le 2026-10-19 (`0026`) et la génération remplace déjà son brouillon
-depuis : aucun doublon n'est attendu. S'il y en avait un, la création de l'index échouerait en
-le nommant, sans rien modifier — à résoudre à la main avant de rejouer.
+La base a été remise à zéro le 2026-10-19 (l'ancienne `0026`) et la génération remplace déjà son
+brouillon depuis : aucun doublon n'est attendu. S'il y en avait un, la création de l'index
+échouerait en le nommant, sans rien modifier — à résoudre à la main avant de rejouer.
 
 `downgrade` : l'index part.
 """

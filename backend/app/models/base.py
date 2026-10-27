@@ -37,8 +37,9 @@ __all__ = [
 # prévisibles, donc modifiables par migration sans surprise. `%(column_0_N_name)s`
 # concatène toutes les colonnes de la contrainte, ce qui donne `uq_etudes_numero` pour une
 # colonne unique. Là où le nom attendu par `DATABASE.md` §5 ne s'en déduit pas
-# (`uq_balises_type_cle`, `ix_evenements_audit_cible`), la contrainte est nommée
-# explicitement dans le modèle concerné.
+# (`ix_evenements_audit_cible`), ou là où la base porte un nom antérieur à la convention
+# (`fk_analyses_phasage_etude_id_etudes`, `fk_jetons_depot_etude_id_etudes`), la contrainte est
+# nommée explicitement dans le modèle concerné.
 #
 # `ck` s'appuie sur `%(constraint_name)s` : toute `CheckConstraint` doit donc porter un nom
 # court (`name="statut"`), que la convention préfixe (`ck_documents_statut`).
@@ -78,7 +79,7 @@ def bigint_pk() -> Mapped[int]:
 
     `sa.Identity()` n'est **pas** déclaré ici : SQLAlchemy émet alors une DDL invalide sur
     SQLite. Le `GENERATED ALWAYS AS IDENTITY` exigé par `DATABASE.md` §2 est déclaré
-    explicitement dans la migration (`alembic/versions/0001_initial.py`) ; côté SQLite, la
+    explicitement dans la migration (`alembic/versions/0026_schema_de_depart.py`) ; côté SQLite, la
     variante `Integer` déclenche l'`AUTOINCREMENT` implicite du `rowid`.
     """
     return mapped_column(
