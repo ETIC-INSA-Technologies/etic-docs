@@ -39,9 +39,10 @@ dependencies = [
   "google-auth>=2.56,<3",
   # SDK officiel Anthropic : analyse du phasage technique (INT-08, cahier §6.6). La 1.x
   # embarque son propre client HTTP (`httpx2`), distinct du `httpx` 0.28 des autres
-  # integrations : les deux paquets coexistent, aucun code partage. Plancher 1.11 : version
-  # verifiee pour le flux et le middleware de client (`integrations/ia/claude.py`).
-  "anthropic>=1.11,<3",
+  # integrations : les deux paquets coexistent, aucun code partage. Plancher 2.3 : version
+  # verifiee pour le flux et le middleware de client (`integrations/ia/claude.py`), sur la
+  # version d'API 2026-10-21 (cle envoyee en `Authorization: Bearer`).
+  "anthropic>=2.3,<3",
   # Client HTTP du SDK Anthropic — dependance de celui-ci, declaree parce que nous l'importons
   # (transport et exceptions de `integrations/ia/claude.py`).
   "httpx2>=2.13,<3",
