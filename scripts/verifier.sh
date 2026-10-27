@@ -21,7 +21,9 @@
 #
 # Dernière ligne : `✔ Tout est vert` si tout a été joué sans réserve ; `⚠ Vert, mais : …`
 # (code 0) si une étape n'a pas pu être jouée, si openapi.gen.ts vient d'être régénéré (à
-# commiter) ou si le venv est en retard sur les versions que la CI installerait ; code 3 si
+# commiter), si le venv est en retard sur les versions que la CI installerait, si des
+# node_modules sont en retard sur leur lockfile, ou si `npm audit` (une fois par jour) trouve
+# une vulnérabilité qui rendrait le job 3 de la CI rouge ; code 3 si
 # l'étape non jouée relève d'une cible demandée explicitement (pas `tout`) ; `✘` (code 1)
 # en cas d'échec. Dans un worktree relié à main, des dépendances déclarées différentes de
 # celles de main font échouer d'emblée (code 2).
@@ -42,7 +44,8 @@
 #   --force     ignore les résultats en cache
 #   --corriger  applique d'abord `ruff check --fix`, `ruff format` et `prettier --write` ;
 #               refusé sur le checkout principal (worktrees seulement)
-# Non couverts (réseau ou lents, propres à la CI) : pip-audit / npm audit, images Docker.
+# Non couverts (propres à la CI) : pip-audit, images Docker. `npm audit` est rejoué au plus une
+# fois par jour et par lockfile (cibles `admin`, `carte`), en avertissement.
 set -uo pipefail
 
 racine=$(git rev-parse --show-toplevel) || exit 2
@@ -110,9 +113,11 @@ fi
 
 # Les succès de plus de deux semaines ne servent plus : on les oublie.
 find "$commun/ok" -type f -mtime +14 -delete 2> /dev/null
-find "$commun" -maxdepth 1 -name 'derive.*' -mtime +2 -delete 2> /dev/null
+find "$commun" -maxdepth 1 \( -name 'derive.*' -o -name 'audit.*' \) -mtime +2 -delete \
+  2> /dev/null
 
 declare -a avertissements=()
+carte=hubspot-card/src/app/cards
 
 # Venv réellement utilisé : celui de main quand le worktree le relie.
 venv_reel=$(readlink -f backend/.venv)
@@ -167,13 +172,57 @@ EOF
   fi
 fi
 
+# --- Audit npm -----------------------------------------------------------------------------
+# Le job 3 de la CI passe chaque lockfile à `npm audit` : un avis de sécurité publié le rend
+# rouge sans qu'aucun fichier ait changé, ce que le cache par contenu ne peut pas voir. Même
+# commande, au plus une fois par jour et par état du lockfile, en arrière-plan pendant les
+# étapes. Un échec réseau est silencieux et retenu une heure seulement : retenu pour la
+# journée, il masquerait un avis publié dans l'après-midi. Seules les sévérités qui font
+# échouer la CI (`--audit-level=high`) sont retenues.
+declare -a audit_libelles=() audit_dossiers=() audit_fichiers=() audit_pids=()
+lancer_audit() { # <libellé> <dossier du lockfile>
+  local fichier
+  fichier="$commun/audit.$(date +%F).$(git hash-object "$2/package-lock.json" | cut -c1-16)"
+  audit_libelles+=("$1") audit_dossiers+=("$2") audit_fichiers+=("$fichier")
+  if [[ -f "$fichier" || -n $(find "$fichier.echec" -mmin -60 2> /dev/null) ]]; then
+    audit_pids+=("")
+    return
+  fi
+  (
+    rapport=$(mktemp)
+    trap 'rm -f "$rapport" "$fichier.$$"' EXIT
+    # Code 1 quand une vulnérabilité est trouvée : seul le JSON dit si l'audit a abouti.
+    (cd "$2" && timeout 60 npm audit --audit-level=high --package-lock-only --json) \
+      > "$rapport" 2> /dev/null
+    if python - "$rapport" > "$fichier.$$" << 'EOF'; then
+import json, sys
+
+try:
+    rapport = json.load(open(sys.argv[1]))
+except ValueError:
+    sys.exit(1)
+if "error" in rapport or "vulnerabilities" not in rapport:
+    sys.exit(1)
+for nom, avis in sorted(rapport["vulnerabilities"].items()):
+    if avis["severity"] in ("high", "critical"):
+        print(f"{nom} {avis['range']} ({avis['severity']})")
+EOF
+      mv "$fichier.$$" "$fichier"
+    else
+      touch "$fichier.echec"
+    fi
+  ) 8>&- 9>&- &
+  audit_pids+=("$!")
+}
+if veut admin; then lancer_audit admin frontend; fi
+if veut carte; then lancer_audit carte "$carte"; fi
+
 # --- Empreinte -----------------------------------------------------------------------------
 # empreinte <commande> <chemin ou marqueur…>
 # Texte de la commande, liste triée des fichiers (suivis + non suivis non ignorés, hors
 # node_modules) puis hash de leur contenu courant : une suppression, un ajout ou une
 # modification change l'empreinte. Marqueurs des dépendances installées : `@venv` (pip
 # freeze), `@node-admin` et `@node-carte` (lockfile installé dans node_modules).
-carte=hubspot-card/src/app/cards
 empreinte() {
   local commande=$1 a f
   shift
@@ -383,6 +432,72 @@ if [[ -n "$derive" ]]; then
     avertissements+=("venv en retard de $retard paquet(s) sur la CI")
   fi
 fi
+
+# --- node_modules en retard sur leur lockfile ---------------------------------------------
+# Version de chaque paquet du lockfile commité, lue dans son package.json installé : un `git
+# pull` qui change le lockfile ne réinstalle rien, et les étapes jouaient alors d'autres
+# versions que la CI. Pas node_modules/.package-lock.json : constaté le 2026-10-27, il annonçait
+# vitest 5.0.3 sur un vitest 4.1.11 installé. Un paquet optionnel absent n'est pas un écart :
+# npm n'installe que ceux de la plateforme. Dans un worktree, les node_modules sont ceux de main
+# (lien) ou les siens.
+node_en_retard() { # <libellé> <dossier du lockfile>
+  local ecarts nombre
+  [[ -d "$2/node_modules" ]] || return 0
+  ecarts=$(python - "$2" << 'EOF'
+import json, sys
+from pathlib import Path
+
+dossier = Path(sys.argv[1])
+paquets = json.load(open(dossier / "package-lock.json"))["packages"]
+racine = paquets.pop("", {})
+directs = {f"node_modules/{nom}" for cle in ("dependencies", "devDependencies")
+           for nom in racine.get(cle, {})}
+ecarts = []
+for chemin, paquet in paquets.items():
+    if paquet.get("link"):
+        continue
+    try:
+        present = json.load(open(dossier / chemin / "package.json"))["version"]
+    except FileNotFoundError:
+        if paquet.get("optional"):
+            continue
+        present = "absent"
+    if present != paquet["version"]:
+        ecarts.append((chemin not in directs, chemin, present, paquet["version"]))
+# Les dépendances directes d'abord : ce sont elles que les étapes appellent.
+for _, chemin, present, attendu in sorted(ecarts):
+    print(f"{chemin.removeprefix('node_modules/')} {present} → {attendu}")
+EOF
+  )
+  [[ -n "$ecarts" ]] || return 0
+  nombre=$(wc -l <<< "$ecarts")
+  echo "⚠ $2/node_modules en retard sur son package-lock.json ($1 : les étapes ne jouent pas" \
+    "les versions de la CI) :"
+  head -8 <<< "$ecarts" | sed 's/^/    /'
+  ((nombre > 8)) && echo "    … et $((nombre - 8)) autre(s)"
+  echo "  Rien n'est installé automatiquement. Réinstaller depuis le lockfile :"
+  echo "  cd $(dirname "$(readlink -f "$2/node_modules")") && npm ci"
+  avertissements+=("node_modules $1 en retard de $nombre paquet(s) sur le lockfile")
+}
+if veut admin || veut contrat; then node_en_retard admin frontend; fi
+if veut carte; then node_en_retard carte "$carte"; fi
+
+# --- Audit npm : résultat -----------------------------------------------------------------
+for i in "${!audit_libelles[@]}"; do
+  libelle=${audit_libelles[i]} fichier=${audit_fichiers[i]} pid=${audit_pids[i]}
+  if [[ -n "$pid" ]]; then
+    if kill -0 "$pid" 2> /dev/null; then
+      echo "… audit npm $libelle : avis de sécurité du jour (réseau, une fois par jour)"
+    fi
+    wait "$pid"
+  fi
+  [[ -f "$fichier" ]] && grep -qv '^#' "$fichier" || continue
+  nombre=$(grep -cv '^#' "$fichier")
+  echo "⚠ npm audit $libelle : $nombre paquet(s) vulnérable(s), le job 3 de la CI sera rouge :"
+  grep -v '^#' "$fichier" | sed 's/^/    /'
+  echo "  Corriger dans un worktree : cd ${audit_dossiers[i]} && npm audit fix --package-lock-only"
+  avertissements+=("npm audit $libelle : $nombre paquet(s) vulnérable(s)")
+done
 
 # --- Bilan ------------------------------------------------------------------------------
 total=$((en_cache + executees))

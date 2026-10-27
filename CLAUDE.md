@@ -53,8 +53,9 @@ Il rejoue les jobs de la CI (ruff, pytest, `gen:api`, oxlint, vitest, build, car
 des migrations), une ligne par étape, et **ne relance pas une étape dont les fichiers n'ont pas changé**
 depuis son dernier succès. `--corriger` applique d'abord ruff et prettier (en worktree seulement) ;
 `--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque
-chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv en
-retard sur la CI — la commande de mise à niveau est donnée).
+chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv ou
+`node_modules` en retard — la commande de mise à niveau est donnée —, vulnérabilité trouvée par
+`npm audit`, que la CI refusera).
 Un échec affiche la fin de son journal et le chemin du journal complet : le lire, ne pas relancer
 pour voir la sortie. Ne pas lancer de suite complète à la main.
 

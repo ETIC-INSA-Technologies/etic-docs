@@ -338,10 +338,13 @@ dépendances installées et la commande n'ont pas changé depuis son dernier suc
 vitest, build, migrations) s'attendent sous un verrou commun. Un échec affiche le chemin de son
 journal complet : `.git/verifier/` sur le checkout principal, `.git/worktrees/<nom>/verifier/` dans
 un worktree. Une dernière ligne `⚠ Vert, mais : …` signale une étape non jouée (Docker absent), un
-`openapi.gen.ts` régénéré à commiter, ou un venv en retard sur les versions que la CI installerait
+`openapi.gen.ts` régénéré à commiter, un venv en retard sur les versions que la CI installerait
 (contrôle en ligne une fois par jour ; rien n'est installé, la commande à lancer depuis le checkout
-principal est affichée). Restent propres à la CI : `pip-audit` / `npm audit` et la construction des
-images Docker.
+principal est affichée), des `node_modules` en retard sur leur `package-lock.json` (version lue dans
+chaque paquet installé ; la commande `npm ci` est affichée), ou une vulnérabilité de sévérité haute
+ou critique trouvée par `npm audit` sur un lockfile (même commande que le job 3, au plus une fois par
+jour et par état du lockfile, en arrière-plan ; un avis publié rend la CI rouge sans qu'aucun fichier
+change). Restent propres à la CI : `pip-audit` et la construction des images Docker.
 
 Dans un worktree git (travail en parallèle), `scripts/preparer-worktree.sh` relie le venv et les
 `node_modules` du checkout principal plutôt que de tout réinstaller. Il compare à chaque exécution
