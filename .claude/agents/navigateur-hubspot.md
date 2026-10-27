@@ -4,22 +4,15 @@ description: Pilote un Chromium headless (MCP Playwright) connecté au compte de
 mcpServers:
   - playwright:
       type: stdio
-      command: npx
+      # bash -c pour résoudre $HOME : le chemin de la session est propre à chaque poste.
+      command: bash
       args:
-        - "-y"
-        - "@playwright/mcp@0.0.81"
-        - "--browser"
-        - "chromium"
-        - "--headless"
-        - "--isolated"
-        - "--storage-state"
-        - "/home/linov/.cache/etic-docs/navigateur-hubspot/session.json"
-        - "--user-agent"
-        - "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
-        - "--viewport-size"
-        - "1600x1000"
-        - "--grant-permissions"
-        - "local-network-access"
+        - "-c"
+        - >-
+          exec npx -y @playwright/mcp@0.0.81 --browser chromium --headless --isolated
+          --storage-state "$HOME/.cache/etic-docs/navigateur-hubspot/session.json"
+          --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+          --viewport-size 1600x1000 --grant-permissions local-network-access
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
@@ -32,7 +25,7 @@ du dépôt.
 
 Les outils `mcp__playwright__browser_*` n'existent que pour toi. S'ils sont différés, les charger
 en un seul appel `ToolSearch` (`select:` avec ceux dont tu as besoin) avant le premier usage. Le
-navigateur démarre avec la session HubSpot enregistrée par Lino
+navigateur démarre avec la session HubSpot enregistrée sur ce poste
 (`~/.cache/etic-docs/navigateur-hubspot/session.json`) : ce fichier porte des jetons de
 connexion, ne jamais le lire, le copier, le citer ni le supprimer. Le navigateur a la permission
 d'accès au réseau local (`--grant-permissions local-network-access`) : sans elle, Chrome bloque

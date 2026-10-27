@@ -24,6 +24,7 @@ technique par Claude) sont **livrés** ; le détail est dans `ARCHITECTURE.md` �
 
 | Document | Contenu |
 |---|---|
+| `ONBOARDING.md` | Premier poste : outils, dépendances, plugin Claude Code, première vérification |
 | `CAHIER_DES_CHARGES.md` | Le **quoi** et le **pourquoi** : exigences numérotées (`AUTH-…`, `MET-…`), décisions (§15) |
 | `ARCHITECTURE.md` | Le **comment** : couches, conventions, routes, CI. Un symbole qui y figure se renomme avec lui |
 | `DATABASE.md` | Le schéma : tables, contraintes, index, ERD, rôles PostgreSQL, migrations |
@@ -85,6 +86,9 @@ locale : en production, la base est sur ETIC Data et la commande est `docker com
   à l'identique dans ETIC Members : changer de domaine impose de la redéclarer avant de déployer.
 
 ## Développement
+
+Premier poste : `scripts/installer-poste.sh` vérifie les prérequis et installe venv, `node_modules`
+et `.env` aux emplacements attendus (`ONBOARDING.md`). Le détail, par partie :
 
 Backend — une base est nécessaire pour l'exécuter, pas pour les tests :
 
