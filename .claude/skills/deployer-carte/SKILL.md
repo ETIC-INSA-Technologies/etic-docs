@@ -17,7 +17,10 @@ valeur : s'arrêter et demander à Lino laquelle des deux.
 | Garde-fous bloquants (§ 1) | 1 à 4 | 4 seulement |
 
 Autorisé sans redemander, dans les deux modes, sauf si un garde-fou bloque. Jamais
-`hs project delete` ni suppression de build.
+`hs project delete` ni suppression de build. L'autorisation tient à la règle
+`Bash(hs project upload:*)` de `.claude/settings.json`, résolue avant le classifieur du mode
+auto (qui refuse sinon tout déploiement en production) : ce texte seul n'accorde rien. Elle
+vaut hors de ce skill aussi — les garde-fous du § 1 ne tiennent qu'à leur application ici.
 
 ## 0. Compte visé
 
