@@ -4,14 +4,6 @@ import type { TypeContrat } from "../../types/api";
 import { ErrorState } from "../ErrorState";
 import { ChampTemplate } from "./ChampTemplate";
 
-/** Ce que couvre chaque contrat : la convention cadre n'est pas une étude, c'est la
- *  transaction qui encadre les bons de commande. */
-const PORTEE_CONTRAT: Record<TypeContrat, string> = {
-  CE: "Étude sous convention d'étude.",
-  CC: "Transaction de la convention cadre elle-même, pas ses bons de commande.",
-  BC: "Bon de commande passé sous une convention cadre.",
-};
-
 /**
  * Template d'un type : un seul pour tous les contrats, ou un par type de contrat de la
  * transaction (CE, CC, BC) — une case bascule de l'un à l'autre, et l'écran ne montre que les
@@ -65,7 +57,6 @@ export function ChampsTemplates({
               key={contrat}
               libelle={`${libelleTypeContrat(contrat)} (${contrat})`}
               libelleVide="Aucun — type non proposé pour ce contrat"
-              indice={PORTEE_CONTRAT[contrat]}
               valeur={templates[contrat]}
               erreur={erreursContrat[contrat]}
               onChanger={(valeur) => onTemplateContrat(contrat, valeur)}
@@ -80,8 +71,7 @@ export function ChampsTemplates({
             remplaceParContrat
               ? "Enregistrer remplace les templates choisis contrat par contrat : celui-ci " +
                 "servira pour tous les contrats."
-              : "Utilisé quel que soit le type de contrat : convention d'étude, convention " +
-                "cadre ou bon de commande."
+              : undefined
           }
           valeur={template}
           erreur={erreur}
