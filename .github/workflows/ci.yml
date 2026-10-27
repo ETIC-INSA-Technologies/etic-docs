@@ -17,14 +17,15 @@
 #   4.     frontend        — oxlint + vitest + `npm run build` (tsc -b + vite build)
 #   5.     migrations      — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
 #                            contraintes, index et immuabilité de l'audit vérifiés
-#   6.     images          — `docker build` des deux Dockerfile, puis démarrage des deux
-#                            conteneurs (backend contre PostgreSQL) et appel de leur sonde
+#   6.     images          — `docker build` des deux Dockerfile, scan Trivy des deux images,
+#                            puis démarrage des deux conteneurs (backend contre PostgreSQL) et
+#                            appel de leur sonde
 #
 # Une étape d'audit par arbre, chacune jouée quoi qu'il arrive aux autres : un avis publié sur
 # l'un rougit sa seule étape, qui dit d'emblée quel lockfile corriger — dans un seul job, qui
-# coûte une minute facturée au lieu de trois. Les audits tournent aussi chaque matin sur `main`
-# (`schedule`, les audits seuls) : un avis publié entre deux commits se voit le jour même,
-# pas au prochain push.
+# coûte une minute facturée au lieu de trois. Les audits (job 3) et les images (job 6) tournent
+# aussi un matin sur trois sur `main` (`schedule`) : un avis publié entre deux commits, sur un
+# paquet ou sur une image de base, se voit sous trois jours, pas au prochain push.
 #
 # Aucune règle GitHub (contrôles obligatoires) n'impose ce verdict, et aucune n'est prévue :
 # Dokploy déploie chaque push sur `main`, rouge ou vert. Lier le déploiement au verdict de la
@@ -41,7 +42,9 @@ on:
   push:
     branches: ["**"]
   schedule:
-    - cron: "23 4 * * *"   # 06:23 à Paris l'été, 05:23 l'hiver
+    # Un jour sur trois (le 1, le 4… le 31, puis le 1 : deux passages de suite en fin de mois
+    # impair), 06:23 à Paris l'été, 05:23 l'hiver.
+    - cron: "23 4 */3 * *"
   workflow_dispatch:
 
 # Hors `main`, un push qui en remplace un autre annule le run précédent. Sur `main`, un groupe
@@ -382,9 +385,12 @@ jobs:
   # Les images ne sont ni poussées ni publiées — le VPS construit les siennes
   # (ARCHITECTURE.md §12). Ce job répond à une question que personne d'autre ne
   # pose : « est-ce que ça construit, et est-ce que ça démarre ? ».
+  #
+  # Joué aussi un matin sur trois : le runner n'a aucune image en cache, il construit donc sur les
+  # images de base du jour (celles qu'un redéploiement prendrait) et le scan Trivy les juge
+  # contre la base de failles du jour.
   images:
-    name: 6 · Images Docker (build + démarrage)
-    if: github.event_name != 'schedule'
+    name: 6 · Images Docker (build + scan + démarrage)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -434,6 +440,31 @@ jobs:
         # job 4 dit « le code compile sur la version de référence », celui-ci
         # dit « l'image se construit sur la version qu'elle déclare ».
         run: docker build --file frontend/Dockerfile --tag eticdocs-frontend:ci frontend
+
+      # `pip-audit` (job 3) ne voit que les paquets du lock, pas ce que l'image de base apporte
+      # (Debian, Alpine ; nginx, lui, à l'étape des cycles). Règles et version de Trivy :
+      # `.github/scripts/scanner-images.sh`.
+      - name: Scan Trivy — backend
+        if: ${{ !cancelled() && steps.build-backend.outcome == 'success' }}
+        run: bash .github/scripts/scanner-images.sh eticdocs-api:ci
+
+      - name: Scan Trivy — frontend
+        if: ${{ !cancelled() && steps.build-frontend.outcome == 'success' }}
+        run: bash .github/scripts/scanner-images.sh eticdocs-frontend:ci
+
+      # Ce que Trivy ne juge pas (nginx des images officielles) : cycles de vie des images de
+      # base, et dernière version du cycle dans chaque image construite.
+      - name: Cycles de vie des images
+        if: ${{ !cancelled() }}
+        # Une paire `<Dockerfile>=<image>` par image construite : une image absente serait une
+        # panne du script, pas un verdict.
+        run: |
+          paires=()
+          [[ "${{ steps.build-backend.outcome }}" == success ]] &&
+            paires+=(backend/Dockerfile=eticdocs-api:ci)
+          [[ "${{ steps.build-frontend.outcome }}" == success ]] &&
+            paires+=(frontend/Dockerfile=eticdocs-frontend:ci)
+          bash .github/scripts/cycles-images.sh "${paires[@]}"
 
       - name: Installer le backend
         # Pour le seul provisionnement de la base (psycopg), hors de l'image.

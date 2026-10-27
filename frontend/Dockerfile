@@ -18,7 +18,13 @@ COPY . .
 RUN npm run build
 
 # ---- Étape 2 : service ----------------------------------------------------
-FROM nginx:1.31-alpine AS runtime
+# Correctifs Alpine publiés depuis la dernière reconstruction de l'image nginx (curl, brotli…) :
+# sans eux, le scan Trivy du job 6 reste rouge tant que l'amont n'a pas republié. Étage à part,
+# pour qu'un build local le rejoue seul (`--no-cache-filter systeme`, scripts/tester-images.sh).
+FROM nginx:1.31-alpine AS systeme
+RUN apk upgrade --no-cache
+
+FROM systeme AS runtime
 
 # Le contenu par défaut de nginx n'a rien à faire dans l'image finale.
 RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/default.conf

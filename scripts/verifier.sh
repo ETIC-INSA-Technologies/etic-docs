@@ -27,6 +27,20 @@
 # `--quotidien` (réseau) tourne en arrière-plan pendant les étapes, au plus une fois par jour et
 # par état de ce qu'il lit.
 #
+# Trois contrôles du moteur s'y ajoutent sans rien déclarer, lors d'une vérification complète
+# (`tout`), chacun seulement si le dépôt a les fichiers qu'il lit ; sans réseau, ils coûtent
+# quelques millisecondes et sont rejoués à chaque exécution :
+#   dependabot-couverture   chaque manifeste suivi (lockfile npm, uv.lock, requirements*.txt,
+#                           pyproject.toml, Dockerfile*, compose*.yml avec `image:`, workflow
+#                           ou action GitHub) a son entrée `package-ecosystem` + `directory`
+#                           ou `directories` dans .github/dependabot.yml
+#   dependabot-echeances    chaque `ignore` de dependabot.yml est précédé de
+#                           `# échéance : AAAA-MM-JJ — <condition de levée>`, non dépassée
+#   deploiement-sans-cache  chaque service `build:` de (docker-)compose.y(a)ml a `pull: true`
+#                           et `no_cache: true` : la prod reconstruite ne réutilise ni image de
+#                           base ni couche `apk/apt upgrade` en cache
+# Le bloc PROJET peut en écarter, comme tout contrôle (CONTROLES_EXCLUS), raison en commentaire.
+#
 # Dernière ligne et code de sortie :
 #   ✔ Tout est vert : …    0
 #   ⚠ Vert, mais : …       0 — une étape n'a pas pu être jouée, des fichiers régénérés sont à
@@ -65,7 +79,7 @@ CIBLES=(
   "admin       oxlint, vitest, build (tsc -b + vite build)             (job 4)"
   "carte       eslint, tsc, prettier --check, vitest                   (job 3 bis)"
   "migrations  cycle PostgreSQL complet (Docker)                       (job 5)"
-  "images      versions des images, build et démarrage (Docker)        (job 6)"
+  "images      versions, build, scan Trivy, démarrage (Docker)         (job 6)"
 )
 
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest.
@@ -129,7 +143,7 @@ corriger_projet() {
 #                exécution, et un échec est signalé.
 #   --conseil <texte>  affiché sous les constats (la commande qui y remédie)
 # Aides du moteur (voir « Aides ») : npm_versions <dossier>, npm_retard <dossier>,
-# npm_audit <dossier> [niveau], pip_audit <python>.
+# npm_audit <dossier> [niveau], pip_audit <python>, cycles_images (brique images).
 #
 # Venv différent du lock : la CI et l'image installent backend/uv.lock. Une synchronisation à
 # blanc (`uv sync --dry-run`, rien n'est installé ni téléchargé) liste ce qu'il faudrait changer
@@ -241,6 +255,13 @@ controles_projet() {
     controle_node carte "$carte" @node-carte
     controle_npm_audit carte "$carte"
   fi
+  # Cycles de vie des images de base (endoflife.date, réseau, sans Docker), à chaque exécution
+  # comme les audits : une fin de vie publiée depuis la veille est vue.
+  if veut images; then
+    controle --conseil "Monter l'image (ligne FROM ou image:) sur un cycle maintenu" \
+      images-cycles "images : cycles de vie des images de base" cycles_images \
+      -- backend/Dockerfile frontend/Dockerfile docker-compose.yml
+  fi
 }
 
 # pytest en deux étapes, pour qu'une modification du front ou de la carte ne relance pas toute la
@@ -324,7 +345,9 @@ etapes_projet() {
       -- backend/Dockerfile backend/.dockerignore backend/pyproject.toml backend/uv.lock \
       backend/.python-version backend/app backend/alembic backend/alembic.ini backend/seeds \
       backend/scripts backend/docker-entrypoint.py frontend .github/scripts/migrations_postgres.py \
-      .github/scripts/python-image.sh scripts/tester-images.sh @venv
+      .github/scripts/python-image.sh .github/scripts/scanner-images.sh \
+      .github/scripts/cycles-images.sh .github/trivy \
+      scripts/tester-images.sh @venv
   fi
 }
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────
@@ -489,6 +512,16 @@ for paquet in paquets:
         ident, correctif = avis["id"], ", ".join(avis.get("fix_versions", [])) or "aucun"
         print(f"{nom} {version} : {ident} (corrigé en {correctif})")
 ' <<< "${rapport:-}"
+}
+
+# cycles_images : `.github/scripts/cycles-images.sh` sans argument (brique images, sans Docker,
+# réseau) ; ses lignes ✘ et ⚠ sont les constats, son code 2 (réseau, API) rend le contrôle
+# impossible. Hors GitHub Actions, où il écrirait des annotations à la place.
+cycles_images() {
+  local sortie code=0
+  sortie=$(GITHUB_ACTIONS= bash .github/scripts/cycles-images.sh) || code=$?
+  ((code == 2)) && return 1
+  sed -nE 's/^(✘|⚠) //p' <<< "$sortie"
 }
 
 # État des dépendances installées : évalué à la première étape ou au premier contrôle qui cite
@@ -668,6 +701,7 @@ controle() {
   fi
   shift 4
   lus_valides "controle $id" "$@"
+  [[ " ${CONTROLES_EXCLUS[*]-} " == *" $id "* ]] && return 0
   if ((quotidien)); then
     sortie="$commun/controles/$id.$(date +%F).$(empreinte "$commande" "$@")"
   else
@@ -726,11 +760,322 @@ constats_controles() {
   done
 }
 
+# --- Contrôles du moteur ----------------------------------------------------------------------
+# Dependabot et déploiement (voir l'en-tête) : ce que la CI ne voit pas, et qui laisse la prod
+# sur une version vulnérable ou différente de celle testée — un manifeste que Dependabot ne
+# surveille pas, un report oublié, une image reconstruite sur un cache. Lecture ligne à ligne
+# en python3 standard (PyYAML n'est pas toujours là) : les formes courantes de dependabot.yml
+# et de compose, pas tout YAML (ancres, `extends` ignorés).
+
+# fichiers_depot <regex> : fichiers présents, suivis ou non suivis non ignorés, hors
+# node_modules (un fichier suivi supprimé n'est plus à lire).
+fichiers_depot() {
+  local f
+  git ls-files -c -o --exclude-standard | grep -Ev '(^|/)node_modules/' |
+    grep -E "$1" | LC_ALL=C sort -u | while IFS= read -r f; do
+    [[ -f "$f" ]] && printf '%s\n' "$f"
+  done
+}
+MOTIF_DEPENDABOT='^\.github/dependabot\.ya?ml$'
+MOTIF_MANIFESTES='(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml'
+MOTIF_MANIFESTES+='|uv\.lock|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|Pipfile\.lock'
+MOTIF_MANIFESTES+='|Dockerfile[^/]*|[^/]+\.[Dd]ockerfile|(docker-)?compose[^/]*\.ya?ml)$'
+MOTIF_MANIFESTES+='|^\.github/workflows/[^/]+\.ya?ml$|^\.github/actions/.+/action\.ya?ml$'
+# Compose de la racine seulement : celui que le serveur déploie (la couverture Dependabot, elle,
+# lit tous les compose qui ont un `image:`).
+MOTIF_COMPOSE='^(docker-)?compose\.ya?ml$'
+
+# dependabot_couverture | dependabot_echeances | compose_sans_cache : un constat par ligne. Ils
+# lisent les listes `config`, `manifestes`, `composes` de controles_moteur, qui les déclare.
+dependabot_couverture() {
+  python3 -I -c "$PY_DEPLOIEMENT" couverture "${config[0]-}" "${manifestes[@]}"
+}
+dependabot_echeances() {
+  python3 -I -c "$PY_DEPLOIEMENT" echeances "${config[0]}"
+}
+compose_sans_cache() {
+  python3 -I -c "$PY_DEPLOIEMENT" compose "${composes[@]}"
+}
+
+read -r -d '' PY_DEPLOIEMENT << 'PY'
+import datetime, os, re, sys
+
+mode, fichiers = sys.argv[1], sys.argv[2:]
+
+
+def lire(chemin):
+    with open(chemin, encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+def sans_commentaire(ligne):
+    guillemet = None
+    for i, c in enumerate(ligne):
+        if guillemet:
+            guillemet = None if c == guillemet else guillemet
+        elif c in "'\"":
+            guillemet = c
+        elif c == "#" and (i == 0 or ligne[i - 1] in " \t"):
+            return ligne[:i].rstrip()
+    return ligne.rstrip()
+
+
+def scalaire(valeur):
+    return valeur.strip().strip("'\"").strip()
+
+
+def flux(valeur):  # `[a, "b"]` -> ["a", "b"]
+    return [scalaire(v) for v in valeur.strip()[1:-1].split(",") if v.strip()]
+
+
+def retrait(ligne):
+    return len(ligne) - len(ligne.lstrip(" "))
+
+
+def cle_valeur(texte):
+    m = re.match(r"""(["']?)([\w.-]+)\1\s*:(?:\s+(.*))?$""", texte)
+    return (m.group(2), (m.group(3) or "").strip()) if m else (None, None)
+
+
+def entrees_dependabot(lignes):
+    """Entrées de `updates` : écosystème, répertoires, ignores (nom, n° de ligne)."""
+    entrees, dans_updates = [], False
+    retrait_entree = None
+    for n, brute in enumerate(lignes):
+        ligne = sans_commentaire(brute)
+        if not ligne.strip():
+            continue
+        r, texte = retrait(ligne), ligne.strip()
+        # Les éléments de `updates` peuvent être au retrait 0 (`updates:` puis `- …`).
+        if r == 0 and not (dans_updates and texte.startswith("-")):
+            dans_updates = cle_valeur(texte)[0] == "updates"
+            continue
+        if not dans_updates:
+            continue
+        if retrait_entree is None and texte.startswith("-"):
+            retrait_entree = r
+        if r == retrait_entree and texte.startswith("-"):
+            entree = {"eco": None, "reps": [], "ignores": [], "ligne": n + 1}
+            entrees.append(entree)
+            reste = texte[1:].lstrip()
+            if not reste:
+                continue
+            r, texte = r + len(texte) - len(reste), reste
+            entree["retrait"] = r
+        if not entrees:
+            continue
+        entree = entrees[-1]
+        entree.setdefault("retrait", r)
+        if r == entree["retrait"] and not texte.startswith("-"):
+            cle, valeur = cle_valeur(texte)
+            entree["cle"], entree["sous"] = cle, None
+            if cle == "package-ecosystem":
+                entree["eco"] = scalaire(valeur)
+            elif cle == "directory":
+                entree["reps"].append(scalaire(valeur))
+            elif cle == "directories" and valeur.startswith("["):
+                entree["reps"] += flux(valeur)
+            continue
+        cle = entree.get("cle")
+        if cle == "directories" and texte.startswith("-"):
+            entree["reps"].append(scalaire(texte[1:]))
+        elif cle == "ignore":
+            if texte.startswith("-") and entree["sous"] in (None, r):
+                entree["sous"] = r
+                entree["ignores"].append([None, n])
+                texte = texte[1:].lstrip()
+            nom, valeur = cle_valeur(texte)
+            if nom == "dependency-name" and entree["ignores"]:
+                entree["ignores"][-1][0] = scalaire(valeur)
+    return entrees
+
+
+def repertoire(chemin):  # forme de Dependabot : `/`, `/backend`
+    return "/" + chemin.strip().strip("/")
+
+
+def couvre(motif, rep):
+    motif = repertoire(motif)
+    regex = re.escape(motif).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex.replace(r"\?", "[^/]"), rep) is not None
+
+
+def ecosystemes(chemin):
+    nom, rep = os.path.basename(chemin), repertoire(os.path.dirname(chemin))
+    if chemin.startswith(".github/workflows/"):
+        return ("github-actions",), ("/", "/.github/workflows")
+    if chemin.startswith(".github/actions/"):
+        return ("github-actions",), (rep,)
+    if nom in ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"):
+        return ("npm",), (rep,)
+    if nom == "uv.lock":
+        return ("uv",), (rep,)
+    if nom == "pyproject.toml" and os.path.exists(os.path.join(os.path.dirname(chemin), "uv.lock")):
+        return None  # couvert par l'entrée uv de son uv.lock
+    if nom in ("poetry.lock", "Pipfile.lock"):  # lus par l'écosystème pip seulement
+        return ("pip",), (rep,)
+    if re.fullmatch(r"requirements.*\.txt|pyproject\.toml", nom):
+        return ("pip", "uv"), (rep,)
+    if nom.endswith(".dockerignore"):
+        return None
+    if re.fullmatch(r"Dockerfile.*|.+\.[Dd]ockerfile", nom):
+        return ("docker",), (rep,)
+    if re.fullmatch(r"(docker-)?compose.*\.ya?ml", nom):
+        # Sans `image:`, rien à mettre à jour (services tous construits).
+        if not any(re.match(r"\s+image\s*:", sans_commentaire(l)) for l in lire(chemin)):
+            return None
+        return ("docker-compose",), (rep,)
+    return None
+
+
+def couverture(config, manifestes):
+    entrees = entrees_dependabot(lire(config)) if config else []
+    if not config and manifestes:
+        print(".github/dependabot.yml absent : aucun manifeste n'est surveillé")
+    manquants = {}
+    for chemin in manifestes:
+        attendu = ecosystemes(chemin)
+        if attendu is None:
+            continue
+        ecos, reps = attendu
+        if any(e["eco"] in ecos and any(couvre(m, r) for m in e["reps"] for r in reps)
+               for e in entrees):
+            continue
+        manquants.setdefault((ecos, reps[0]), []).append(chemin)
+    for (ecos, rep), chemins in manquants.items():
+        eco = " (ou ".join(ecos) + (")" if len(ecos) > 1 else "")
+        print(f"{', '.join(chemins)} : pas d'entrée — package-ecosystem: {eco}, "
+              f"directory: {rep}")
+
+
+ECHEANCE = re.compile(r"#\s*échéance\s*:\s*(\d{4}-\d{2}-\d{2})\s+—\s+(\S.*)$")
+
+
+def echeances(config):
+    if not config:
+        return
+    lignes = lire(config)
+    aujourdhui = datetime.date.today()
+    for entree in entrees_dependabot(lignes):
+        ou = f"{entree['eco']} {', '.join(entree['reps'])}"
+        for nom, n in entree["ignores"]:
+            nom = nom or "(sans dependency-name)"
+            commentaires = []
+            i = n - 1
+            while i >= 0 and lignes[i].strip().startswith("#"):
+                commentaires.append(lignes[i].strip())
+                i -= 1
+            trouvees = [m for m in map(ECHEANCE.match, commentaires) if m]
+            if not trouvees:
+                approche = any(re.match(r"#\s*[ée]ch[ée]ance", c, re.I) for c in commentaires)
+                defaut = "mal formée" if approche else "absente"
+                print(f"{nom} ({ou}, ligne {n + 1}) : échéance {defaut} — ajouter juste "
+                      f"au-dessus « # échéance : AAAA-MM-JJ — <condition de levée> »")
+                continue
+            date, condition = trouvees[0].groups()
+            try:
+                jour = datetime.date.fromisoformat(date)
+            except ValueError:
+                print(f"{nom} ({ou}, ligne {n + 1}) : échéance illisible ({date})")
+                continue
+            if jour < aujourdhui:
+                print(f"{nom} ({ou}, ligne {n + 1}) : échéance dépassée ({date}) — à lever "
+                      f"ou à reporter : {condition}")
+
+
+def compose(chemins):
+    for chemin in chemins:
+        services, dans_services, retrait_service = [], False, None
+        for brute in lire(chemin):
+            ligne = sans_commentaire(brute)
+            if not ligne.strip():
+                continue
+            r, texte = retrait(ligne), ligne.strip()
+            if r == 0:
+                dans_services = cle_valeur(texte)[0] == "services"
+                continue
+            if not dans_services:
+                continue
+            retrait_service = r if retrait_service is None else retrait_service
+            cle, valeur = cle_valeur(texte)
+            if r == retrait_service:
+                services.append({"nom": cle, "retrait": None, "build": None, "dans": False,
+                                 "enfant": None})
+                continue
+            s = services[-1] if services else None
+            if s is None or r < retrait_service:
+                continue
+            s["retrait"] = s["retrait"] or r
+            if r == s["retrait"]:
+                s["dans"], s["enfant"] = cle == "build", None
+                if s["dans"]:
+                    s["build"] = {"forme": valeur}
+                    if valeur.startswith("{"):
+                        for c, v in re.findall(r"([\w.-]+)\s*:\s*([^,}]+)", valeur):
+                            s["build"][c] = scalaire(v)
+            elif s["dans"]:
+                # Clés directes de build: seulement (retrait de son premier enfant), pas un
+                # `no_cache` dans `args:` ou `labels:`.
+                s["enfant"] = s["enfant"] or r
+                if r == s["enfant"] and cle in ("pull", "no_cache"):
+                    s["build"][cle] = scalaire(valeur)
+        for s in services:
+            build = s["build"]
+            if build is None:
+                continue
+            if build["forme"] and not build["forme"].startswith("{"):
+                print(f"{s['nom']} ({chemin}) : build en forme courte ({build['forme']}) — "
+                      f"forme longue avec context, pull: true et no_cache: true")
+                continue
+            manque = [c for c in ("pull", "no_cache") if build.get(c, "").lower() != "true"]
+            if manque:
+                print(f"{s['nom']} ({chemin}) : build sans "
+                      + " ni ".join(f"{c}: true" for c in manque))
+
+
+if mode == "couverture":
+    couverture(fichiers[0], fichiers[1:])
+elif mode == "echeances":
+    echeances(fichiers[0])
+else:
+    compose(fichiers)
+PY
+
+# Déclarés pour une vérification complète, si le dépôt a les fichiers lus (CONTROLES_EXCLUS les
+# écarte dans `controle`, comme tout contrôle).
+controles_moteur() {
+  veut tout || return 0
+  local tous
+  local -a config manifestes composes
+  tous=$(fichiers_depot "$MOTIF_DEPENDABOT|$MOTIF_MANIFESTES|$MOTIF_COMPOSE")
+  mapfile -t config < <(grep -E "$MOTIF_DEPENDABOT" <<< "$tous" | head -1)
+  mapfile -t manifestes < <(grep -E "$MOTIF_MANIFESTES" <<< "$tous")
+  mapfile -t composes < <(grep -E "$MOTIF_COMPOSE" <<< "$tous")
+  if ((${#config[@]} + ${#manifestes[@]})); then
+    controle --conseil "Ajouter l'entrée à .github/dependabot.yml (ou le répertoire aux \
+directories d'une entrée du même écosystème)." \
+      dependabot-couverture "dependabot : manifestes non surveillés" dependabot_couverture \
+      -- "${config[@]}" "${manifestes[@]}"
+  fi
+  if ((${#config[@]})) && grep -q 'dependency-name' "${config[@]}"; then
+    controle --conseil "Lever l'ignore, ou le reporter avec une nouvelle échéance, dans un \
+commit relu (/methode:dependabot)." \
+      dependabot-echeances "dependabot : échéances des ignores" dependabot_echeances \
+      -- "${config[@]}"
+  fi
+  if ((${#composes[@]})) && grep -qE '^[[:space:]]+build[[:space:]]*:' "${composes[@]}"; then
+    controle --conseil "Dans le bloc build de chaque service : pull: true et no_cache: true." \
+      deploiement-sans-cache "déploiement : image construite sur cache" compose_sans_cache \
+      -- "${composes[@]}"
+  fi
+}
+
 # --- Exécution ------------------------------------------------------------------------------
 # Un bloc PROJET d'avant les contrôles : aucun contrôle.
 declare -F controles_projet > /dev/null || controles_projet() { :; }
 ((corriger)) && corriger_projet
 controles_projet
+controles_moteur
 etapes_projet
 constats_controles
 

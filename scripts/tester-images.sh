@@ -3,7 +3,7 @@
 # Rejoue localement le job « 6 · Images Docker » de la CI.
 # =============================================================================
 # Même séquence que `.github/workflows/ci.yml` (job `images`) : Python de l'image aligné sur
-# `backend/.python-version`, construction des deux images, base PostgreSQL 18 jetable
+# `backend/.python-version`, construction des deux images, scan Trivy, cycles de vie, base PostgreSQL 18 jetable
 # provisionnée comme ETIC Data, démarrage du conteneur backend (migrations, seed, contrôle de
 # configuration) et sonde `/health`, démarrage du conteneur frontend et sonde `/healthz`.
 #
@@ -48,11 +48,30 @@ cd "$racine"
 etape "L'image backend tourne sur le Python de la CI"
 bash .github/scripts/python-image.sh > /dev/null || echec "Python de l'image désaligné"
 
+# Comme sur le runner de la CI, qui n'a aucun cache : `--pull`, l'image de base du jour ;
+# `--no-cache-filter systeme`, la mise à jour des paquets système (`apt-get upgrade`,
+# `apk upgrade`) rejouée plutôt que reprise d'un build ancien ; `npm ci` et `vite build`, dans
+# l'étage de build du front, gardent leur cache.
 etape "docker build — backend"
-docker build --quiet --file backend/Dockerfile --tag "$api" backend > /dev/null
+docker build --pull --no-cache-filter systeme --quiet --file backend/Dockerfile --tag "$api" \
+  backend > /dev/null
 
 etape "docker build — frontend"
-docker build --quiet --file frontend/Dockerfile --tag "$front" frontend > /dev/null
+docker build --pull --no-cache-filter systeme --quiet --file frontend/Dockerfile --tag "$front" \
+  frontend > /dev/null
+
+etape "Scan Trivy des deux images"
+code=0
+bash .github/scripts/scanner-images.sh "$api" "$front" || code=$?
+((code != 1)) || echec "faille corrigible dans une image (tableau ci-dessus)"
+((code == 0)) || echec "scan Trivy non abouti (réseau, base de failles) : relancer"
+
+etape "Cycles de vie : dernière version du cycle dans chaque image"
+code=0
+bash .github/scripts/cycles-images.sh backend/Dockerfile="$api" frontend/Dockerfile="$front" ||
+  code=$?
+((code != 1)) || echec "image en fin de vie ou en retard sur son cycle (lignes ✘ ci-dessus)"
+((code == 0)) || echec "contrôle des cycles non abouti (réseau, endoflife.date) : relancer"
 
 etape "PostgreSQL 18 jetable"
 docker network create "$suffixe" > /dev/null

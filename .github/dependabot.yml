@@ -8,6 +8,11 @@
 # Les mises à jour sont GROUPÉES : une PR par écosystème et par catégorie
 # plutôt qu'une PR par paquet. Le job « 3 · Vulnérabilités » de la CI reste
 # l'autorité — Dependabot propose, la CI dispose.
+#
+# Une version reportée est un `ignore` de ce fichier, précédé de
+# `# échéance : AAAA-MM-JJ — <condition de levée>` (contrôlé par verifier.sh) ;
+# jamais un `@dependabot ignore` en commentaire de PR, invisible dans le dépôt
+# (skill /methode:dependabot).
 # =============================================================================
 
 version: 2
@@ -45,6 +50,12 @@ updates:
     groups:
       frontend-mineur:
         update-types: ["minor", "patch"]
+    ignore:
+      # TypeScript 7 n'a plus d'API JavaScript du compilateur, dont `npm run gen:api`
+      # (openapi-typescript 7.13, peer `typescript ^5.x`) a besoin (PR #5).
+      # échéance : 2027-01-31 — openapi-typescript compatible TypeScript 7
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # --- Carte HubSpot ---------------------------------------------------------
   # Le SDK `@hubspot/ui-extensions` évolue vite ; une montée de version peut
@@ -62,6 +73,28 @@ updates:
     groups:
       carte-mineur:
         update-types: ["minor", "patch"]
+    ignore:
+      # React suit le SDK : `@hubspot/ui-extensions` 0.18 fige `react` 18.3.1 (dépendance et
+      # peer) et la carte tourne sur le React 18 de HubSpot. Une majeure seule installe deux
+      # React (ReactNode incompatibles, contexte perdu : PR #31).
+      # échéance : 2027-01-31 — @hubspot/ui-extensions 1.x stable compatible React 19
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      # échéance : 2027-01-31 — @hubspot/ui-extensions 1.x stable compatible React 19
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint 8.72 exige `typescript <6.1.0` (PR #14).
+      # échéance : 2027-01-31 — typescript-eslint compatible TypeScript 7
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # `@hubspot/eslint-config-ui-extensions` 1.2 a pour peer `eslint ^9` ; @eslint/js 10
+      # exige ESLint 10 (PR #13, #26).
+      # échéance : 2027-01-31 — @hubspot/eslint-config-ui-extensions compatible ESLint 10
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      # échéance : 2027-01-31 — @hubspot/eslint-config-ui-extensions compatible ESLint 10
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
 
   # --- Actions GitHub --------------------------------------------------------
   # Les workflows, et l'action composite `installer-backend` (setup-uv).
@@ -81,11 +114,13 @@ updates:
 
   # --- Images Docker ---------------------------------------------------------
   # Images de base de `backend/Dockerfile` et `frontend/Dockerfile` — dont l'image de uv, dont
-  # la CI lit la version (action `installer-backend`).
+  # la CI lit la version (action `installer-backend`) — et `.github/trivy/Dockerfile`, qui ne
+  # porte que la version du scanner des images (job 6).
   - package-ecosystem: docker
     directories:
       - /backend
       - /frontend
+      - /.github/trivy
     schedule:
       interval: monthly
     open-pull-requests-limit: 3

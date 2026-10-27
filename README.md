@@ -157,8 +157,8 @@ verte**, sauf un avis de sécurité publié entre ce passage et le push, et ce q
 GitHub (résolution des actions, cache, concurrence). Le détail est dans l'en-tête du script.
 
 La CI (`.github/workflows/ci.yml`) a sept jobs ; tout échec rend le run rouge (DEP-02), mais ne
-bloque pas encore le déploiement (`EXPLOITATION.md` §4, action 12). Le job 3 tourne aussi chaque
-matin sur `main` ; sur `main`, aucun run n'en annule un autre.
+bloque pas encore le déploiement (`EXPLOITATION.md` §4, action 12). Les jobs 3 et 6 tournent aussi
+un matin sur trois sur `main` ; sur `main`, aucun run n'en annule un autre.
 
 | Job | Vérifie |
 |---|---|
@@ -168,7 +168,7 @@ matin sur `main` ; sur `main`, aucun run n'en annule un autre.
 | `3 bis · Carte HubSpot (eslint + tsc + prettier + vitest)` | lint, types, format et tests de la carte |
 | `4 · Frontend (oxlint + vitest + build)` | lint, tests et build de l'admin |
 | `5 · Migrations PostgreSQL (upgrade + downgrade)` | migrations sur PostgreSQL 18, schéma comparé aux modèles, droits du journal d'audit |
-| `6 · Images Docker (build + démarrage)` | construction des deux images, démarrage du backend contre PostgreSQL (migrations, seed) et du frontend, sondes `/health` et `/healthz` |
+| `6 · Images Docker (build + scan + démarrage)` | construction des deux images, scan Trivy (failles HIGH/CRITICAL corrigibles) et cycles de vie des images de base (aussi un matin sur trois), démarrage du backend contre PostgreSQL (migrations, seed) et du frontend, sondes `/health` et `/healthz` |
 
 ## Exploitation
 

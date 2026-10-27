@@ -32,7 +32,7 @@ qui change : le document se met à jour **dans le même commit** (`ARCHITECTURE.
 ## Dépôt frère : ETIC Members
 
 ETIC Members est la source des identités, des droits et de plusieurs objets de l'API que ce dépôt
-manipule aussi. Accessible en lecture sur le poste de Lino : `/home/linov/etic_members` (déclaré
+manipule aussi. Accessible en lecture sur le poste de Lino : `/home/linov/etic-members` (déclaré
 dans `.claude/settings.local.json`, non versionné ; ailleurs, s'en tenir aux contrats recopiés).
 
 **Y aller avant d'écrire du code qui touche à un objet partagé** — auth/SSO, RBAC, membres, rôles,

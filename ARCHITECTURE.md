@@ -1051,8 +1051,9 @@ carte ».
    contre ce fichier est celle du build du job 4 (`tsc -b`) ;
 3. **vulnérabilités**, une étape par arbre, chacune jouée même si une autre échoue — `npm audit
    --audit-level=high` du front et de la carte, `pip-audit --strict` de `backend/uv.lock` exporté
-   sans le paquet local (absent de PyPI) ; job joué aussi chaque matin sur `main` (`schedule`),
-   seul — toute exception documentée en commentaire avec sa justification d'atteignabilité ;
+   sans le paquet local (absent de PyPI) ; job joué aussi un matin sur trois sur `main` (`schedule`),
+   avec le job 6 — toute exception documentée en commentaire avec sa justification
+   d'atteignabilité ;
    3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check`, `vitest` ;
 4. **front admin** : `oxlint`, `vitest`, puis `npm run build` (`tsc -b` + `vite build`, la commande
    même du `Dockerfile`) ;
@@ -1066,11 +1067,16 @@ carte ».
    seed deux fois, `alembic downgrade base` (schéma vide exigé), puis `upgrade head` et contrôles
    rejoués (`.github/scripts/migrations_postgres.py`) ;
 6. **images Docker** : `docker build` de `backend/Dockerfile` et de `frontend/Dockerfile`, aux
-   contextes de `docker-compose.yml`, sans cache ni publication, puis démarrage des deux
-   conteneurs : le backend contre un service `postgres:18` provisionné comme au job 5 (son
-   entrypoint migre et seede, puis le lifespan contrôle la configuration) et sonde `/health`
-   (90 s au plus), le frontend et sonde `/healthz` (30 s au plus). Seul job qui exerce les
-   images : une montée d'image de base (PR `deps(docker)`) échappe aux autres.
+   contextes de `docker-compose.yml`, sans cache ni publication, **scan Trivy** des deux images
+   (failles HIGH et CRITICAL qui ont un correctif, système comme Python :
+   `.github/scripts/scanner-images.sh`, Trivy épinglé par digest dans `.github/trivy/Dockerfile`)
+   et **cycles de vie** des images de base (`.github/scripts/cycles-images.sh` ; pourquoi :
+   `EXPLOITATION.md` §5),
+   puis démarrage des deux conteneurs : le backend contre un service `postgres:18` provisionné
+   comme au job 5 (son entrypoint migre et seede, puis le lifespan contrôle la configuration) et
+   sonde `/health` (90 s au plus), le frontend et sonde `/healthz` (30 s au plus). Seul job qui
+   exerce les images : une montée d'image de base (PR `deps(docker)`) échappe aux autres. Joué
+   aussi un matin sur trois sur `main`, sur les images de base du jour.
 
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
 l'installation a réussi. Sur `main`, un groupe de concurrence par commit : aucun run n'en annule un
@@ -1081,7 +1087,9 @@ encore le déploiement (`EXPLOITATION.md` §4, action 12).
 
 `docker-compose.yml` : `api` et `frontend` (nginx) en permanence, plus `postgres` et `backup`
 **réservés au développement local** — les deux portent le profil Compose `dev` et ne démarrent pas
-sans lui. Déploiement en **projet Dokploy**, comme ETIC Members.
+sans lui. Déploiement en **projet Dokploy**, comme ETIC Members. `api` et `frontend` se
+construisent sans cache et sur les images de base du jour (`build.pull`, `build.no_cache`) :
+la production porte les mêmes versions que l'image scannée par le job 6 (`EXPLOITATION.md` §5).
 
 En production, la base `eticdocs` vit sur **ETIC Data**, l'instance PostgreSQL mutualisée du VPS
 (`docs/etic-data/README.md`, cahier §10.1) — hôte `etic-data-cb7s2d:5432`, rôles `eticdocs_owner`

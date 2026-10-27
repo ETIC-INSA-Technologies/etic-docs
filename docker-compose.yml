@@ -141,9 +141,12 @@ services:
   # Un échec de l'étape 2 ou 3 empêche le démarrage : l'API ne sert jamais sur un
   # schéma incertain.
   api:
+    # Sans cache, image de base du jour : la prod suit la CI (EXPLOITATION.md §5).
     build:
       context: ./backend
       dockerfile: Dockerfile
+      pull: true
+      no_cache: true
     image: eticdocs-api:local
     restart: unless-stopped
     # Toute la configuration applicative vient de `.env` : la liste des
@@ -186,9 +189,11 @@ services:
   # ci-dessous : la MÊME image sert dev, recette et production
   # (ARCHITECTURE.md §12).
   frontend:
-    build:
+    build:   # `pull` et `no_cache` : voir `api`
       context: ./frontend
       dockerfile: Dockerfile
+      pull: true
+      no_cache: true
     image: eticdocs-frontend:local
     restart: unless-stopped
     depends_on:

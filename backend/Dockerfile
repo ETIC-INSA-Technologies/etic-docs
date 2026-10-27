@@ -31,7 +31,15 @@ COPY pyproject.toml uv.lock ./
 RUN uv export --locked --no-emit-project --format requirements-txt --quiet --no-cache \
         --output-file /requirements.txt
 
-FROM python:3.12-slim AS runtime
+# Correctifs Debian publies depuis la derniere reconstruction de `python:3.12-slim` : sans eux, le
+# scan Trivy du job 6 reste rouge tant que l'amont n'a pas republie. Etage a part, pour qu'un
+# build local le rejoue seul (`--no-cache-filter systeme`, scripts/tester-images.sh).
+FROM python:3.12-slim AS systeme
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM systeme AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
