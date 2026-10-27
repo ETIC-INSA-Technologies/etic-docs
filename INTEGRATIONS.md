@@ -989,8 +989,9 @@ charges**, pas une évolution technique : elle passe par `CAHIER_DES_CHARGES.md`
 
 ## 6. Anthropic (Claude) — Lot 2
 
-**Livré** (2026-09-24) : `backend/app/integrations/ia/`. Dépendance `anthropic>=1.11,<2` et `httpx2`
-(`backend/pyproject.toml`). Le SDK embarque son propre client HTTP, **`httpx2`**, distinct du
+**Livré** (2026-09-24) : `backend/app/integrations/ia/`. Dépendance `anthropic>=2.3,<3` et `httpx2`
+(`backend/pyproject.toml`) ; le SDK 2.x parle la version d'API `2026-10-21` et envoie la clé en
+`Authorization: Bearer` (plus en `x-api-key`). Le SDK embarque son propre client HTTP, **`httpx2`**, distinct du
 `httpx` 0.28 des autres intégrations ; les deux paquets coexistent, aucun code n'est partagé — et
 le filet `respx` de la suite de tests, qui intercepte `httpx`, **ne voit pas** le trafic du SDK
 (la simulation se fait au niveau du client du SDK, `ARCHITECTURE.md` §6).
@@ -1177,3 +1178,4 @@ fournisseur (conservation, usage des contenus transmis), à vérifier et consign
 | 2026-10-20 | §2.4 : le scope `eticmembers.directory.contact` sert aussi l'e-mail et le téléphone du président (`GET /directory/officers` avec `email`, `phone`), lus à la génération seulement quand une balise les emploie |
 | 2026-10-21 | Audit des intégrations : §0 et §3.3 délais Google par sorte d'appel (`GOOGLE_TIMEOUT_COPIE_SECONDS`, `…_LOT_…`, `…_EXPORT_…`), `batchUpdate` et export jamais rejoués, copie incertaine retrouvée par sa marque `appProperties`, exécuteur réservé ; §3.1 service construit dans le thread qui l'exécute ; §2.4 coordonnées du président lues par `GET /directory/members/{id}`, plus par `officers` ; §7 : point 22 ajouté |
 | 2026-10-21 | §2.4 : annuaire v1.1.0 — coordonnées du président lues en un appel, `GET /directory/officers?seats=president` ; `GET /directory/members/{id}` (et `AnnuaireClient.membre()`) n'est plus appelé |
+| 2026-10-27 | §6 : SDK `anthropic` 2.x (`>=2.3,<3`) — version d'API `2026-10-21`, clé en `Authorization: Bearer` ; types employés par l'analyse et le catalogue inchangés |
