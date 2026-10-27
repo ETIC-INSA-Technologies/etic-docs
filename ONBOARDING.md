@@ -37,7 +37,6 @@ Avant d'aller plus loin, envoie un petit message au responsable SI pour obtenir 
 
 - l'accès au dépôt, et l'accès en lecture à `ETIC-INSA-Technologies/claude-outils` (le plugin
   Claude Code du projet) ;
-- les valeurs du `.env` de développement ;
 - les identifiants de test.hubspot@etic-insa.com créé exprès pour le **compte de test HubSpot** (52197696).
 - si tu veux, un accès en lecture au dépôt frère `etic_members` (voir l'étape 7).
 
@@ -65,8 +64,7 @@ sinon), puis il :
 
 - installe [uv](https://docs.astral.sh/uv/), qui installe à son tour le bon Python, puis crée
   le venv dans `backend/.venv` avec les versions exactes de `backend/uv.lock` ;
-- installe les dépendances de l'admin et de la carte HubSpot, ainsi que le CLI HubSpot (`hs`) ;
-- crée ton `.env` à partir de `.env.example` et le réseau Docker dont la stack a besoin.
+- installe les dépendances de l'admin et de la carte HubSpot, ainsi que le CLI HubSpot (`hs`).
 
 Compte une à deux minutes. Tu peux le relancer quand tu veux, par exemple après un `git pull` qui
 change les dépendances : il ne refait que ce qui est nécessaire.
@@ -76,16 +74,13 @@ change les dépendances : il ne refait que ce qui est nécessaire.
 Le script termine par une petite liste « Reste à faire à la main ». Ce sont les choses qu'il ne
 peut pas faire à ta place :
 
-- **remplir ton `.env`** en suivant `README.md`, section « Démarrage rapide » : les `CHANGEME_…`
-  avec les valeurs que le responsable SI t'a données, les lignes marquées « DEV », `APP_ENV=dev` et
-  `CORS_ORIGINS`. Ce fichier ne se commite jamais ;
 - **connecter le CLI HubSpot** au compte de test avec `hs account auth` (le détail est dans
   `hubspot-card/README.md`, section « Installation et déploiement », étape 2). Pour déployer la
   carte en production, connecte-le aussi au portail ETIC (8632125) avec un compte qui a les
   droits développeur.
 
-Pour lancer l'API et l'admin ensuite, tout est dans `README.md`, sections « Démarrage rapide » et
-« Développement ».
+Pas de `.env` à créer : les tests, `verifier.sh` et la démo locale s'en passent. Il ne sert qu'à
+faire tourner toute la stack avec Docker (`README.md`, section « Démarrage rapide »).
 
 ## 6. Installer le plugin Claude Code
 

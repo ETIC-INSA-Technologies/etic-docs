@@ -87,8 +87,8 @@ locale : en production, la base est sur ETIC Data et la commande est `docker com
 
 ## Développement
 
-Premier poste : `scripts/installer-poste.sh` vérifie les prérequis et installe venv, `node_modules`
-et `.env` aux emplacements attendus (`ONBOARDING.md`). Le détail, par partie :
+Premier poste : `scripts/installer-poste.sh` vérifie les prérequis et installe uv, le venv et les
+`node_modules` aux emplacements attendus (`ONBOARDING.md`). Le détail, par partie :
 
 Backend — une base est nécessaire pour l'exécuter, pas pour les tests :
 

@@ -139,7 +139,7 @@ etic-docs/
   docs/etic-members/         # contrats publiés par ETIC Members (recopiés, non modifiés)
   docs/etic-data/            # instance PostgreSQL mutualisée (recopiée, non modifiée)
   scripts/                   # outillage du poste — hors image, hors application
-    installer-poste.sh       # premier poste : prérequis, venv, node_modules, .env (ONBOARDING.md)
+    installer-poste.sh       # premier poste : prérequis, uv, venv, node_modules (ONBOARDING.md)
     verifier.sh              # rejoue les jobs de la CI, avec cache par étape
     preparer-worktree.sh     # relie venv et node_modules d'un worktree au checkout principal
     tester-migration.sh      # cycle upgrade / downgrade / upgrade sur PostgreSQL (Docker)

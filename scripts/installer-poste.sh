@@ -4,8 +4,9 @@
 # =============================================================================
 # Vérifie les outils du poste, puis installe les dépendances aux emplacements que lisent
 # `verifier.sh` et `preparer-worktree.sh` (table DEPENDANCES) : `backend/.venv`,
-# `frontend/node_modules`, `hubspot-card/src/app/cards/node_modules`. Crée aussi `.env` depuis
-# `.env.example`, le réseau Docker de la stack, uv et le CLI HubSpot s'ils manquent.
+# `frontend/node_modules`, `hubspot-card/src/app/cards/node_modules`, ainsi que uv et le CLI
+# HubSpot s'ils manquent. Pas de `.env` : ni les tests, ni verifier.sh, ni les démos n'en lisent ;
+# il ne sert qu'à la stack Docker complète (README.md, « Démarrage rapide »).
 #
 # Idempotent : à relancer sans risque, par exemple après un `git pull`. Le venv suit uv.lock
 # (`uv sync`, quasi instantané s'il est à jour, Python téléchargé par uv s'il manque) ; un
@@ -89,11 +90,10 @@ else
   ok "Node.js $(node --version)"
 fi
 
-DOCKER=0
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   compose="$(docker compose version --short 2>/dev/null)"
   if [[ -n "$compose" ]] && version_ge "${compose#v}" "$COMPOSE_MIN"; then
-    ok "Docker, Compose $compose"; DOCKER=1
+    ok "Docker, Compose $compose"
   else
     avertir "Docker Compose ${compose:-absent} : $COMPOSE_MIN+ attendu"
   fi
@@ -141,26 +141,7 @@ else
   avertir "CLI HubSpot non installé : npm install -g @hubspot/cli@latest (hubspot-card/README.md)"
 fi
 
-# ─── Configuration locale ────────────────────────────────────────────────────────────────────
-etape "Configuration locale"
-if [[ -f .env ]]; then
-  ok ".env présent"
-else
-  essayer ".env créé depuis .env.example" install -m 600 .env.example .env
-fi
-if grep -q 'CHANGEME_' .env 2>/dev/null; then
-  a_faire+=("compléter .env comme le dit README.md, « Démarrage rapide » : CHANGEME_…, lignes \
-« DEV », APP_ENV=dev, CORS_ORIGINS — valeurs à demander à Lino")
-fi
-
-if ((DOCKER)); then
-  if docker network inspect dokploy-network >/dev/null 2>&1; then
-    ok "réseau Docker dokploy-network"
-  else
-    essayer "réseau Docker dokploy-network créé" docker network create dokploy-network
-  fi
-fi
-
+# ─── Connexions ──────────────────────────────────────────────────────────────────────────────
 if command -v hs >/dev/null && ! hs account list 2>/dev/null | grep -q "$COMPTE_TEST_HUBSPOT"; then
   a_faire+=("hs account auth — compte de test $COMPTE_TEST_HUBSPOT \
 (hubspot-card/README.md, étape 2)")
