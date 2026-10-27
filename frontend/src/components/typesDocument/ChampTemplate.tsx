@@ -17,7 +17,6 @@ export function ChampTemplate({
   erreur,
   libelle,
   libelleVide,
-  indice,
 }: {
   valeur: string;
   onChanger: (valeur: string) => void;
@@ -26,8 +25,6 @@ export function ChampTemplate({
   libelle: string;
   /** Option « pas de template » : dit ce que ce choix donne. */
   libelleVide: string;
-  /** Explication du champ, cédée à un template disparu ou à un dossier vide. */
-  indice?: string;
 }) {
   const templates = useTemplatesDrive();
   const liste = templates.data;
@@ -43,7 +40,7 @@ export function ChampTemplate({
           ? "Ce template n'est plus dans le dossier Templates du Drive : choisissez-en un autre."
           : liste?.length === 0
             ? "Aucun template n'a été déposé dans le dossier Templates du Drive."
-            : indice
+            : undefined
       }
     >
       {(id) => (

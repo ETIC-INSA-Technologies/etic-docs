@@ -16,7 +16,6 @@ export function ChampsTemplates({
   templates,
   erreur,
   erreursContrat,
-  remplaceParContrat,
   onParContrat,
   onTemplate,
   onTemplateContrat,
@@ -26,8 +25,6 @@ export function ChampsTemplates({
   templates: Record<TypeContrat, string>;
   erreur: string | null;
   erreursContrat: Record<TypeContrat, string | null>;
-  /** Le type est enregistré par contrat, et la saisie revient à un template pour tous. */
-  remplaceParContrat: boolean;
   onParContrat: (parContrat: boolean) => void;
   onTemplate: (template: string) => void;
   onTemplateContrat: (contrat: TypeContrat, template: string) => void;
@@ -67,12 +64,6 @@ export function ChampsTemplates({
         <ChampTemplate
           libelle="Template pour tous les contrats"
           libelleVide="Aucun — type non proposé à la génération"
-          indice={
-            remplaceParContrat
-              ? "Enregistrer remplace les templates choisis contrat par contrat : celui-ci " +
-                "servira pour tous les contrats."
-              : undefined
-          }
           valeur={template}
           erreur={erreur}
           onChanger={onTemplate}

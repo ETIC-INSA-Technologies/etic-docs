@@ -188,7 +188,6 @@ export function OngletGeneral({
           templates={saisie.templates}
           erreur={refusTemplate}
           erreursContrat={refusContrat}
-          remplaceParContrat={initiale.parContrat && !saisie.parContrat}
           onParContrat={(parContrat) => setSaisie(basculer(saisie, parContrat))}
           onTemplate={(template) =>
             setSaisie({ ...saisie, template, templates: parTypeContrat(() => template) })

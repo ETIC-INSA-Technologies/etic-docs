@@ -367,8 +367,6 @@ describe("page d'un type de document", () => {
     fireEvent.click(screen.getByLabelText("Le template dépend du type de contrat"));
     const champ = screen.getByLabelText<HTMLSelectElement>("Template pour tous les contrats");
     await waitFor(() => expect(champ.value).toBe("DRIVE-DOC-BC"));
-    // Le type, proposé jusqu'ici pour les seuls BC, le sera pour tous : l'écran le dit.
-    expect(screen.getByText(/Enregistrer remplace les templates choisis/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
 
     await waitFor(() => expect(ecritures).toHaveLength(1));
