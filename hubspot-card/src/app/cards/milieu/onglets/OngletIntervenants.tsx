@@ -45,6 +45,12 @@ const SANS_INTERVENANT =
   'Aucun intervenant sur cette étude. Associez-les à la transaction dans ' +
   'HubSpot, puis rafraîchissez la synchro.';
 
+/**
+ * Largeur de la colonne des taux, en pixels : `min` réduit le champ à flèches à un chiffre et
+ * coupe `55` ou `100`. Elle loge trois chiffres et les flèches.
+ */
+const LARGEUR_TAUX = 120;
+
 interface ProprietesOngletIntervenants {
   intervenants: IntervenantCarte[];
   retribution: EtatRetribution;
@@ -126,7 +132,9 @@ export function OngletIntervenants({
           <TableRow>
             <TableHeader width="min">Intervenant</TableHeader>
             <TableHeader width="min">JEH</TableHeader>
-            {reglage ? <TableHeader width="min">Taux (%)</TableHeader> : null}
+            {reglage ? (
+              <TableHeader width={LARGEUR_TAUX}>Taux (%)</TableHeader>
+            ) : null}
             <TableHeader width="max">Documents</TableHeader>
             {types.length > 0 ? <TableHeader width="min"> </TableHeader> : null}
           </TableRow>
@@ -154,7 +162,7 @@ export function OngletIntervenants({
                   </Text>
                 </TableCell>
                 {reglage ? (
-                  <TableCell width="min">
+                  <TableCell width={LARGEUR_TAUX}>
                     <CelluleTaux
                       ligne={lignesTaux.get(id)}
                       retribution={retribution}
