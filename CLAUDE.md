@@ -55,7 +55,7 @@ depuis son dernier succès. `--corriger` applique d'abord ruff et prettier (en w
 `--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque
 chose reste à faire (étape non jouée faute de Docker, `openapi.gen.ts` régénéré à commiter, venv ou
 `node_modules` en retard — la commande de mise à niveau est donnée —, vulnérabilité trouvée par
-`npm audit`, que la CI refusera).
+`npm audit`, que la CI refusera, ou par `pip-audit` sur le venv).
 Un échec affiche la fin de son journal et le chemin du journal complet : le lire, ne pas relancer
 pour voir la sortie. Ne pas lancer de suite complète à la main.
 
@@ -76,7 +76,8 @@ de schéma exposé (`verifier.sh contrat` le fait).
 - **Toute tâche qui modifie du code se fait dans un worktree créé depuis `main`** : `EnterWorktree`
   (outil différé : `ToolSearch`), puis `scripts/preparer-worktree.sh` (relie venv et `node_modules`
   au checkout principal — ne jamais y lancer `pip install` ni `npm install`, qui écriraient dans
-  ceux de `main`). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
+  ceux de `main` ; un `package-lock.json` modifié reçoit du script des `node_modules` propres au
+  worktree). Ne pas créer un worktree depuis une branche non fusionnée (seuls les
   sous-agents partent de la branche de leur session). Lecture, diagnostic, audit sans
   correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
