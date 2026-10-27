@@ -33,10 +33,35 @@ from tests.aides import charger_module, evenements_audit
 
 LISTE = charger_liste()
 
+# Les cas limites de l'import portent sur une liste courte : un import de la liste complète coûte
+# environ 90 ms. Elle reste éprouvée entière par `test_adm03_import_sur_base_vide…`.
+PETITE_LISTE = [
+    BaliseReference(
+        cle="etude.titre", source="etude.titre", description="Titre", types=["CE", "PC"]
+    ),
+    BaliseReference(
+        cle="etude.numero", source="etude.numero", description="Numéro", types=["NDA", "RM"]
+    ),
+    BaliseReference(
+        cle="hubspot.entreprise.numero_de_siret",
+        source="hubspot.entreprise.numero_de_siret",
+        description="SIRET",
+        types=["CE", "NDA"],
+    ),
+    BaliseReference(
+        cle="intervenant.retribution_lettres",
+        source="intervenant.retribution",
+        format="montant_lettres",
+        description="Rétribution en lettres",
+        types=["RM"],
+    ),
+]
+
 
 @pytest.fixture
 def portail(definitions_hubspot) -> dict[str, respx.Route]:
-    """Le portail connaît chaque propriété que la liste désigne ; rend la route de chaque objet."""
+    """Le portail connaît chaque propriété que la liste désigne (la courte en est un
+    sous-ensemble) ; rend la route de chaque objet."""
     par_objet: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entree in LISTE:
         if (designee := resolution_balises.propriete_designee(entree.source)) is not None:
@@ -57,7 +82,7 @@ def _rattachements(db: Session) -> set[tuple[str, str]]:
     )
 
 
-def _attendus(liste: list[BaliseReference] = LISTE) -> set[tuple[str, str]]:
+def _attendus(liste: list[BaliseReference]) -> set[tuple[str, str]]:
     return {(code, entree.cle) for entree in liste for code in entree.types}
 
 
@@ -95,6 +120,13 @@ def test_adm03_la_liste_de_reference_est_valide():
                 assert nature.avenant_de, (entree.cle, code)
 
 
+def test_la_petite_liste_ne_designe_que_des_sources_de_la_liste_de_reference():
+    """Les cas limites portent sur `PETITE_LISTE` : ses sources (et formats) doivent rester ceux
+    de la vraie liste, sans quoi ils éprouveraient des balises que l'import ne voit jamais."""
+    reelles = {(entree.source, entree.format) for entree in LISTE}
+    assert {(entree.source, entree.format) for entree in PETITE_LISTE} <= reelles
+
+
 def test_adm03_la_liste_versionnee_est_deja_normalisee():
     """Le chargement normalise chaque entrée ; le fichier, lui, doit déjà l'être : une espace
     parasite dans une clé ou une source se corrige dans `balises_reference.json`, pas en silence
@@ -122,9 +154,9 @@ async def test_adm03_import_sur_base_vide_cree_et_rattache_tout(
     db.commit()
 
     assert sorted(bilan.creees) == sorted(entree.cle for entree in LISTE)
-    assert bilan.nb_rattachements == len(_attendus())
+    assert bilan.nb_rattachements == len(_attendus(LISTE))
     assert (bilan.ecarts, bilan.refus, bilan.types_absents) == ([], [], {})
-    assert _rattachements(db) == _attendus()
+    assert _rattachements(db) == _attendus(LISTE)
     cree = db.scalar(select(Balise).where(Balise.cle == "intervenant.retribution_lettres"))
     assert (cree.source, cree.format) == ("intervenant.retribution", "montant_lettres")
     # Une lecture des définitions par objet du portail, pour toute la liste.
@@ -139,7 +171,7 @@ async def test_nfr04_l_import_se_journalise_comme_l_admin_par_l_acteur_systeme(
     """Une `balise.creation` par balise créée, sur la balise ; une `type.modification` par type
     dont le choix des balises change, sur le type : le journal filtré par cible les montre, comme
     pour une écriture de l'admin (`details.origine = "import"`, comme le seed)."""
-    await importer(db, LISTE)
+    await importer(db, PETITE_LISTE)
     db.commit()
 
     evenements = evenements_audit(db)
@@ -147,7 +179,7 @@ async def test_nfr04_l_import_se_journalise_comme_l_admin_par_l_acteur_systeme(
     assert {e.acteur_id for e in evenements} == {None}
     assert {e.details["origine"] for e in evenements} == {"import"}
     creations = evenements_audit(db, action=audit.ACTION_BALISE_CREATION)
-    assert len(creations) == len(LISTE)
+    assert len(creations) == len(PETITE_LISTE)
     cree = db.scalar(select(Balise).where(Balise.cle == "etude.titre"))
     (creation,) = [e for e in creations if e.cible_id == str(cree.id)]
     assert creation.cible_type == audit.CIBLE_BALISE
@@ -158,27 +190,29 @@ async def test_nfr04_l_import_se_journalise_comme_l_admin_par_l_acteur_systeme(
         "origine": "import",
     }
     modifications = evenements_audit(db, action=audit.ACTION_TYPE_MODIFICATION)
-    assert len(modifications) == len({code for code, _ in _attendus()})
+    assert len(modifications) == len({code for code, _ in _attendus(PETITE_LISTE)})
     ce = types_reference["CE"]
     (du_ce,) = [e for e in modifications if e.cible_id == str(ce.id)]
     assert du_ce.cible_type == audit.CIBLE_TYPE_DOCUMENT
     assert du_ce.details["operation"] == "balises"
     assert du_ce.details["code"] == "CE"
-    assert du_ce.details["ajoutees"] == sorted(cle for code, cle in _attendus() if code == "CE")
+    assert du_ce.details["ajoutees"] == sorted(
+        cle for code, cle in _attendus(PETITE_LISTE) if code == "CE"
+    )
     assert (du_ce.details["retirees"], du_ce.details["remises"]) == ([], [])
     assert len(evenements) == len(creations) + len(modifications)
 
 
 async def test_adm03_un_second_import_n_ecrit_rien(db: Session, types_reference, portail):
-    await importer(db, LISTE)
+    await importer(db, PETITE_LISTE)
     db.commit()
     avant = (_nb_balises(db), _rattachements(db), len(evenements_audit(db)))
 
-    bilan = await importer(db, LISTE)
+    bilan = await importer(db, PETITE_LISTE)
     db.commit()
 
     assert (bilan.creees, bilan.rattachements, bilan.ecrit) == ([], {}, False)
-    assert len(bilan.deja_presentes) == len(LISTE)
+    assert len(bilan.deja_presentes) == len(PETITE_LISTE)
     assert (_nb_balises(db), _rattachements(db), len(evenements_audit(db))) == avant
 
 
@@ -190,7 +224,7 @@ async def test_adm03_une_balise_existante_n_est_jamais_modifiee_l_ecart_est_sign
     db.add(Balise(cle="etude.titre", source="etude.numero", format="texte", description="À moi"))
     db.commit()
 
-    bilan = await importer(db, LISTE)
+    bilan = await importer(db, PETITE_LISTE)
     db.commit()
 
     assert [(e.cle, e.champ, e.en_base, e.liste) for e in bilan.ecarts] == [
@@ -201,7 +235,7 @@ async def test_adm03_une_balise_existante_n_est_jamais_modifiee_l_ecart_est_sign
     db.expire_all()
     balise = db.scalar(select(Balise).where(Balise.cle == "etude.titre"))
     assert (balise.source, balise.description) == ("etude.numero", "À moi")
-    assert _rattachements(db) == _attendus()
+    assert _rattachements(db) == _attendus(PETITE_LISTE)
     # Rien n'est journalisé de la balise existante : elle n'est pas créée.
     creations = evenements_audit(db, action=audit.ACTION_BALISE_CREATION)
     assert "etude.titre" not in {e.details["cle"] for e in creations}
@@ -243,7 +277,7 @@ async def test_adm03_un_rattachement_retire_par_l_admin_est_remis_et_signale_a_p
     """L'import complète, il ne converge pas vers un état : une balise de la liste que l'admin a
     retirée d'un de ses types y revient — signalée à part des rattachements neufs, d'après le
     journal —, et rien d'autre ne bouge."""
-    await importer(db, LISTE)
+    await importer(db, PETITE_LISTE)
     db.commit()
     ce = db.scalar(select(TypeDocument).where(TypeDocument.code == "CE"))
     gardees = [balise.id for balise in ce.balises if balise.cle != "etude.titre"]
@@ -252,13 +286,13 @@ async def test_adm03_un_rattachement_retire_par_l_admin_est_remis_et_signale_a_p
     )
     db.commit()
 
-    bilan = await importer(db, LISTE)
+    bilan = await importer(db, PETITE_LISTE)
     db.commit()
 
     assert bilan.creees == []
     assert (bilan.rattachements, bilan.remises) == ({}, {"CE": ["etude.titre"]})
     assert bilan.nb_rattachements == 1
-    assert _rattachements(db) == _attendus()
+    assert _rattachements(db) == _attendus(PETITE_LISTE)
     derniere = evenements_audit(db, action=audit.ACTION_TYPE_MODIFICATION)[-1]
     assert (derniere.acteur_type, derniere.cible_id) == (audit.ACTEUR_SYSTEME, str(ce.id))
     assert (derniere.details["ajoutees"], derniere.details["remises"]) == (
@@ -275,7 +309,7 @@ async def test_adm03_un_rattachement_manquant_sans_retrait_au_journal_est_neuf(
     db.add(Balise(cle="etude.titre", source="etude.titre", format="texte", description="Titre"))
     db.commit()
 
-    bilan = await importer(db, LISTE)
+    bilan = await importer(db, PETITE_LISTE)
 
     assert bilan.remises == {}
     assert "etude.titre" in bilan.rattachements["CE"]
@@ -287,14 +321,14 @@ async def test_adm03_un_type_absent_est_signale_et_les_balises_creees_pour_les_a
     db.delete(types_reference["NDA"])
     db.commit()
 
-    bilan = await importer(db, LISTE)
+    bilan = await importer(db, PETITE_LISTE)
     db.commit()
 
-    attendus_nda = {cle for code, cle in _attendus() if code == "NDA"}
+    attendus = _attendus(PETITE_LISTE)
     assert set(bilan.types_absents) == {"NDA"}
-    assert set(bilan.types_absents["NDA"]) == attendus_nda
-    assert sorted(bilan.creees) == sorted(entree.cle for entree in LISTE)
-    assert _rattachements(db) == {(code, cle) for code, cle in _attendus() if code != "NDA"}
+    assert set(bilan.types_absents["NDA"]) == {cle for code, cle in attendus if code == "NDA"}
+    assert sorted(bilan.creees) == sorted(entree.cle for entree in PETITE_LISTE)
+    assert _rattachements(db) == {(code, cle) for code, cle in attendus if code != "NDA"}
 
 
 async def test_adm03_une_propriete_absente_du_portail_est_refusee_sans_arreter_l_import(
@@ -347,22 +381,24 @@ def _script():
 
 
 def test_adm03_la_simulation_n_ecrit_rien_et_rend_le_meme_rapport(
-    db: Session, types_reference, portail, capsys
+    db: Session, types_reference, portail, capsys, monkeypatch
 ):
     script = _script()
+    monkeypatch.setattr(script, "charger_liste", lambda: PETITE_LISTE)
+    nb = len(PETITE_LISTE)
 
     assert script.main(["--simulation"]) == 0
     simulation = capsys.readouterr().out
     assert (_nb_balises(db), _rattachements(db), evenements_audit(db)) == (0, set(), [])
     assert "SIMULATION" in simulation
-    assert f"Balises qui seraient créées ({len(LISTE)})" in simulation
+    assert f"Balises qui seraient créées ({nb})" in simulation
 
     assert script.main([]) == 0
     import_reel = capsys.readouterr().out
-    assert _nb_balises(db) == len(LISTE)
-    assert _rattachements(db) == _attendus()
-    assert f"Balises qui ont été créées ({len(LISTE)})" in import_reel
-    assert len(evenements_audit(db, action=audit.ACTION_BALISE_CREATION)) == len(LISTE)
+    assert _nb_balises(db) == nb
+    assert _rattachements(db) == _attendus(PETITE_LISTE)
+    assert f"Balises qui ont été créées ({nb})" in import_reel
+    assert len(evenements_audit(db, action=audit.ACTION_BALISE_CREATION)) == nb
 
 
 def test_adm03_le_rapport_signale_les_remises_a_part():

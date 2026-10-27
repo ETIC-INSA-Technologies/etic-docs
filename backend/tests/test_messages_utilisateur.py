@@ -121,42 +121,75 @@ def _argument_message(appel: ast.Call, *, validateur: bool) -> ast.AST | None:
     return argument
 
 
+_FONCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _defauts_de_message(fonction: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """Valeur par défaut d'un paramètre `message`, s'il en a une."""
+    parametres = fonction.args.args + fonction.args.kwonlyargs
+    defauts: list[ast.expr | None] = [None] * (
+        len(fonction.args.args) - len(fonction.args.defaults)
+    )
+    defauts += fonction.args.defaults + fonction.args.kw_defaults
+    return [
+        defaut
+        for parametre, defaut in zip(parametres, defauts, strict=True)
+        if parametre.arg == "message" and defaut is not None
+    ]
+
+
 def _messages(chemin: Path) -> list[tuple[int, str]]:
     """Messages destinés à l'utilisateur dans un module, avec leur ligne.
 
     Une variable se résout dans la fonction qui l'utilise, puis au niveau du module — jamais
     dans une autre fonction : un paramètre `message` n'est pas la variable homonyme d'à côté.
+    Une fonction imbriquée partage la portée de la fonction de premier niveau qui la contient
+    (ses affectations et ses paramètres à elle), décorateurs et défauts compris.
+
+    Une seule passe : chaque fonction de premier niveau est parcourue une fois (appels,
+    affectations, fonctions imbriquées), et le reste du module une fois.
     """
     arbre = arbre_ast(chemin)
     validateur = chemin.is_relative_to(RACINE_APP / "schemas")
     module = _affectations([n for n in arbre.body if isinstance(n, (ast.Assign, ast.AnnAssign))])
-    fonctions = [
-        n for n in ast.walk(arbre) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
-
     trouves: list[tuple[int, str]] = []
-    vus: set[int] = set()
-    for fonction in fonctions:
-        parametres = fonction.args.args + fonction.args.kwonlyargs
-        portee = {**module, **{p.arg: [] for p in parametres}, **_affectations(fonction.body)}
-        defauts: list[ast.expr | None] = [None] * (
-            len(fonction.args.args) - len(fonction.args.defaults)
-        )
-        defauts += fonction.args.defaults + fonction.args.kw_defaults
-        for parametre, defaut in zip(parametres, defauts, strict=True):
-            if parametre.arg == "message" and defaut is not None:
-                trouves += [(fonction.lineno, t) for t in _texte(defaut, module)]
+
+    def relever(appel: ast.Call, portee: Portee) -> None:
+        argument = _argument_message(appel, validateur=validateur)
+        if argument is not None:
+            trouves.extend((appel.lineno, t) for t in _texte(argument, portee))
+
+    def fonction_de_premier_niveau(fonction: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        appels: list[ast.Call] = []
+        # Une affectation est une instruction : il n'y en a que dans le corps, jamais dans un
+        # décorateur ni un défaut. Les relever sur toute la fonction revient au même.
+        affectations: list[ast.AST] = []
         for noeud in ast.walk(fonction):
-            if isinstance(noeud, ast.Call) and id(noeud) not in vus:
-                vus.add(id(noeud))
-                argument = _argument_message(noeud, validateur=validateur)
-                if argument is not None:
-                    trouves += [(noeud.lineno, t) for t in _texte(argument, portee)]
-    for noeud in ast.walk(arbre):
-        if isinstance(noeud, ast.Call) and id(noeud) not in vus:
-            argument = _argument_message(noeud, validateur=validateur)
-            if argument is not None:
-                trouves += [(noeud.lineno, t) for t in _texte(argument, module)]
+            if isinstance(noeud, ast.Call):
+                appels.append(noeud)
+            elif isinstance(noeud, (ast.Assign, ast.AnnAssign)):
+                affectations.append(noeud)
+            elif isinstance(noeud, _FONCTIONS):
+                trouves.extend(
+                    (noeud.lineno, t)
+                    for defaut in _defauts_de_message(noeud)
+                    for t in _texte(defaut, module)
+                )
+        parametres = fonction.args.args + fonction.args.kwonlyargs
+        portee = {**module, **{p.arg: [] for p in parametres}, **_affectations(affectations)}
+        for appel in appels:
+            relever(appel, portee)
+
+    def hors_fonction(noeud: ast.AST) -> None:
+        for enfant in ast.iter_child_nodes(noeud):
+            if isinstance(enfant, _FONCTIONS):
+                fonction_de_premier_niveau(enfant)
+                continue
+            if isinstance(enfant, ast.Call):
+                relever(enfant, module)
+            hors_fonction(enfant)
+
+    hors_fonction(arbre)
     return trouves
 
 

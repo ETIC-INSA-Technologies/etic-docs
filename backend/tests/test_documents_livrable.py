@@ -60,8 +60,9 @@ def _lire(client, entetes, etude_id: int) -> dict[str, Any]:
     return reponse.json()
 
 
-def _editer(client, entetes, etude_id: int, modifier) -> Any:
-    lu = _lire(client, entetes, etude_id)
+def _editer(client, entetes, etude_id: int, modifier, *, lu: dict[str, Any] | None = None) -> Any:
+    """`PUT` du JSON d'étude, `modifier` appliqué au payload `lu` (relu s'il n'est pas donné)."""
+    lu = lu or _lire(client, entetes, etude_id)
     return client.put(
         f"/api/v1/etudes/{etude_id}/json",
         json={
@@ -79,8 +80,13 @@ def etude(client, entetes_manage, make_etude):
     etude = make_etude(numero="0421", hubspot_deal_id=DEAL)
     reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
     assert reponse.status_code == 200, reponse.text
+    # La resynchronisation rend le JSON d'étude comme sa lecture : pas de `GET` de plus.
     reponse = _editer(
-        client, entetes_manage, etude.id, lambda p: {**p, "phases": PHASES, "livrables": LIVRABLES}
+        client,
+        entetes_manage,
+        etude.id,
+        lambda payload: {**payload, "phases": PHASES, "livrables": LIVRABLES},
+        lu=reponse.json(),
     )
     assert reponse.status_code == 200, reponse.text
     return etude
@@ -231,12 +237,13 @@ def _deja_documente(reponse) -> dict[str, Any]:
     return corps
 
 
-@pytest.mark.parametrize("statut", ["brouillon", "envoye", "signe"])
+@pytest.mark.parametrize("statut", ["brouillon", "signe"])
 def test_met20_un_second_pvfr_importe_sur_un_livrable_documente_est_refuse(
     client, entetes_manage, etude, type_pvfr, drive_simule, db: Session, statut
 ):
     """Un document vivant par livrable (décision du 2026-10-21) : L1 a son PVFR, quel qu'en soit
-    le statut ; un second importé pour L1 est refusé avant tout dépôt. L2, libre, l'accepte."""
+    le statut ; un second importé pour L1 est refusé avant tout dépôt. L2, libre, l'accepte.
+    Le contrôle ne filtre aucun statut : les deux extrêmes suffisent à détecter un filtre."""
     premier, second = _ids(client, entetes_manage, etude.id)
     existant = _importer(
         client, entetes_manage, etude, type_pvfr, livrable_id=premier, statut=statut
@@ -437,18 +444,40 @@ def pvfr_orphelin(client, entetes_manage, etude, type_pvfr, drive_simule, docs_s
     return pv, premier, second
 
 
-def test_met20_le_livrable_disparu_signale_le_pvfr_sous_son_nom(
-    client, entetes_manage, etude, pvfr_orphelin, db: Session
+def test_met20_le_pvfr_orphelin_signale_sous_son_nom_et_sans_numero_dans_l_admin_et_la_carte(
+    client, entetes_manage, requete_carte, liaison_carte, etude, pvfr_orphelin, db: Session
 ):
-    pv, _, _ = pvfr_orphelin
+    """Lectures seules de l'état de `pvfr_orphelin`, dans l'ordre : le signalement (incohérence
+    nommant le fichier), la liste de l'admin, l'aperçu de la barre latérale de la carte
+    (désignation sans numéro), puis le contexte de la carte (ligne sans numéro ni nom)."""
+    pv, _, second = pvfr_orphelin
 
-    assert _orphelins(db) == [{"document_id": pv["id"], "nom_fichier": pv["nom_fichier"]}]
+    assert _orphelins(db) == [{"document_id": pv["id"], "nom_fichier": pv["nom_fichier"]}], (
+        "signalement : l'orphelin est nommé dans l'incohérence"
+    )
     (signale,) = client.get(
         "/api/v1/incoherences", params={"ouvertes": True}, headers=entetes_manage
     ).json()["items"]
-    assert pv["nom_fichier"] in signale["message"]
+    assert pv["nom_fichier"] in signale["message"], "signalement : message de l'incohérence"
     ligne = client.get(DOCUMENTS, params={"etude": etude.id}, headers=entetes_manage).json()
-    assert ligne["items"][0]["livrable"]["numero"] is None
+    assert ligne["items"][0]["livrable"]["numero"] is None, "liste de l'admin : sans numéro"
+
+    resume = requete_carte(CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage)
+    assert resume.status_code == 200, f"aperçu de la carte : {resume.text}"
+    assert [document["designation"] for document in resume.json()["documents"]] == ["PVFR"], (
+        "aperçu de la carte : le PVFR orphelin désigné sans numéro"
+    )
+
+    carte = requete_carte(
+        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
+    ).json()
+    derniere = carte["livrables"][-1]
+    assert (derniere["id"], derniere["numero"], derniere["nom"]) == (second, None, None), (
+        "contexte de la carte : ligne de l'orphelin sans numéro ni nom"
+    )
+    assert [document["id"] for document in derniere["documents"]] == [pv["id"]], (
+        "contexte de la carte : le PVFR orphelin reste sur sa ligne"
+    )
 
 
 def test_met20_seule_la_regeneration_de_l_orphelin_est_refusee(
@@ -598,7 +627,7 @@ def test_met20_restaurer_le_livrable_avec_son_identifiant_leve_le_signalement(
 # --- Carte (MET-20, « Dans la carte ») ------------------------------------------------------
 
 
-def test_met20_la_carte_range_les_pvfr_sous_leur_livrable(
+def test_met20_la_carte_range_le_pvfr_sous_son_livrable_et_l_apercu_le_designe_par_son_numero(
     client,
     entetes_manage,
     requete_carte,
@@ -608,6 +637,9 @@ def test_met20_la_carte_range_les_pvfr_sous_leur_livrable(
     drive_simule,
     docs_slides_simule,
 ):
+    """Le PVFR de L2 généré, deux lectures : le contexte de la carte le range sous la ligne de
+    L2, et l'aperçu de la barre latérale le désigne comme son nom de fichier, `PVFR L2`. (Le
+    PVFR orphelin, sans numéro : `test_met20_le_pvfr_orphelin_signale_sous_son_nom_…`.)"""
     premier, second = _ids(client, entetes_manage, etude.id)
     pv = _generer(client, entetes_manage, etude, type_pvfr, livrable_id=second).json()
 
@@ -618,58 +650,19 @@ def test_met20_la_carte_range_les_pvfr_sous_leur_livrable(
     assert [(ligne["id"], ligne["numero"], ligne["nom"]) for ligne in carte["livrables"]] == [
         (premier, 1, "Maquettes"),
         (second, 2, "Site"),
-    ]
-    assert carte["livrables"][0]["documents"] == []
-    assert [document["id"] for document in carte["livrables"][1]["documents"]] == [pv["id"]]
-    assert carte["documents"]["contractuels"] == []
-    assert carte["documents"]["tronque"] is False
-
-
-def test_l_apercu_designe_le_pvfr_par_le_numero_de_son_livrable(
-    client,
-    entetes_manage,
-    requete_carte,
-    liaison_carte,
-    etude,
-    type_pvfr,
-    drive_simule,
-    docs_slides_simule,
-):
-    """L'aperçu de la barre latérale désigne le PVFR comme son nom de fichier : `PVFR L2`."""
-    (_, second) = _ids(client, entetes_manage, etude.id)
-    _generer(client, entetes_manage, etude, type_pvfr, livrable_id=second)
-
-    reponse = requete_carte(
-        CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
+    ], "contexte de la carte : une ligne par livrable, numérotée"
+    assert carte["livrables"][0]["documents"] == [], "contexte de la carte : L1 sans document"
+    assert [document["id"] for document in carte["livrables"][1]["documents"]] == [pv["id"]], (
+        "contexte de la carte : le PVFR rangé sous L2"
     )
+    assert carte["documents"]["contractuels"] == [], "contexte de la carte : hors contractuels"
+    assert carte["documents"]["tronque"] is False, "contexte de la carte : liste non tronquée"
 
-    assert reponse.status_code == 200, reponse.text
-    assert [document["designation"] for document in reponse.json()["documents"]] == ["PVFR L2"]
-
-
-def test_l_apercu_designe_le_pvfr_orphelin_sans_numero(
-    entetes_manage, requete_carte, liaison_carte, pvfr_orphelin
-):
-    reponse = requete_carte(
-        CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
+    resume = requete_carte(CHEMIN_CARTE_RESUME, hubspot_deal_id=DEAL, entetes_droits=entetes_manage)
+    assert resume.status_code == 200, f"aperçu de la carte : {resume.text}"
+    assert [document["designation"] for document in resume.json()["documents"]] == ["PVFR L2"], (
+        "aperçu de la carte : le PVFR désigné par le numéro de son livrable"
     )
-
-    assert reponse.status_code == 200, reponse.text
-    assert [document["designation"] for document in reponse.json()["documents"]] == ["PVFR"]
-
-
-def test_met20_la_carte_garde_le_pvfr_orphelin_sur_une_ligne_sans_numero(
-    entetes_manage, requete_carte, liaison_carte, pvfr_orphelin
-):
-    pv, _, second = pvfr_orphelin
-
-    carte = requete_carte(
-        CHEMIN_CARTE_CONTEXTE, hubspot_deal_id=DEAL, entetes_droits=entetes_manage
-    ).json()
-
-    derniere = carte["livrables"][-1]
-    assert (derniere["id"], derniere["numero"], derniere["nom"]) == (second, None, None)
-    assert [document["id"] for document in derniere["documents"]] == [pv["id"]]
 
 
 def test_met20_la_carte_genere_le_pvfr_du_livrable_de_la_ligne(

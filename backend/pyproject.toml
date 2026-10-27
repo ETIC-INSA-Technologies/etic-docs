@@ -50,7 +50,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.4,<10",
+  # 9 : `subtests` intégré (tests/test_documents.py).
+  "pytest>=9.0,<10",
   "pytest-asyncio>=1.0,<2",
   "pytest-xdist>=3.8,<4",
   # Mock du transport httpx : aucun test ne sort sur le reseau (ARCHITECTURE.md §11).

@@ -240,59 +240,50 @@ def _a_la_corbeille(drive_simule, file_id: str) -> bool:
     return bool(fichier.get("trashed"))
 
 
-def _dossiers_crees(drive_simule) -> list[str]:
-    return [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if appel["body"].get("mimeType", "").endswith("folder")
-    ]
-
-
 # --- GEN-03 — le chemin complet ---------------------------------------------------------
 
 
-def test_gen03_le_document_apparait_dans_le_dossier_de_l_etude_au_statut_brouillon(
+def test_gen03_le_document_apparait_en_brouillon_dans_son_dossier_et_se_journalise(
     client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
 ):
     """Le critère d'acceptation de GEN-03, mot pour mot : « un Google Doc aux balises remplies
-    apparaît dans le dossier de l'étude […] au statut `brouillon` »."""
+    apparaît dans le dossier de l'étude […] au statut `brouillon` ». Puis NFR-04, sur la même
+    génération : une entrée `document.generation` nommant le choix fait (ici, une création)."""
     reponse = _generer(client, entetes_manage, etude, type_ce)
 
-    assert reponse.status_code == 201, reponse.text
+    assert reponse.status_code == 201, f"document : {reponse.text}"
     corps = reponse.json()
-    assert corps["statut"] == "brouillon"
-    assert corps["origine"] == "genere"
-    assert corps["nom_fichier"] == "0421 - CE - Convention d'étude"
-    assert corps["type_code"] == "CE"
-    assert corps["etude_numero"] == "0421"
-    assert corps["lien_pdf"] is None
+    assert corps["statut"] == "brouillon", "document : statut"
+    assert corps["origine"] == "genere", "document : origine"
+    assert corps["nom_fichier"] == "0421 - CE - Convention d'étude", "document : nom"
+    assert corps["type_code"] == "CE", "document : type"
+    assert corps["etude_numero"] == "0421", "document : étude"
+    assert corps["lien_pdf"] is None, "document : sans PDF"
 
     # Dans le dossier de l'étude (INT-03), et nulle part ailleurs.
-    assert _dossiers_crees(drive_simule) == ["Etudes", "0421 - CE"]
+    assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE"], "dossier : créés"
     copie = drive_simule._fichier(corps["drive_file_id"])
     assert copie["parents"] == [
         drive_simule.dossier(drive_simule.dossier(RACINE_DRIVE, "Etudes"), "0421 - CE")
-    ]
+    ], "dossier : la copie dans celui de l'étude"
 
     # Balises réellement remplacées dans le document — pas seulement « l'appel a été fait ».
-    assert docs_slides_simule.texte(corps["drive_file_id"]) == "Convention de l'étude 0421."
+    assert docs_slides_simule.texte(corps["drive_file_id"]) == "Convention de l'étude 0421.", (
+        "document : balises remplies"
+    )
     # Le template, lui, reste intact : il appartient aux membres (ADM-03).
-    assert "{{numero}}" in drive_simule.textes[type_ce.template_drive_file_id]
+    assert "{{numero}}" in drive_simule.textes[type_ce.template_drive_file_id], "template : intact"
 
-
-def test_gen03_la_generation_est_journalisee(
-    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
-):
-    """NFR-04 : une entrée `document.generation` nommant le choix fait (ici, une création)."""
-    corps = _generer(client, entetes_manage, etude, type_ce).json()
-
+    # Journal (NFR-04).
     entrees = evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)
-    assert len(entrees) == 1
+    assert len(entrees) == 1, "journal : une seule entrée de génération"
     details = entrees[0].details
-    assert details["choix"] == "creation"
-    assert details["type_code"] == "CE"
-    assert details["drive_file_id"] == corps["drive_file_id"]
-    assert details["template_drive_file_id"] == type_ce.template_drive_file_id
+    assert details["choix"] == "creation", "journal : le choix fait"
+    assert details["type_code"] == "CE", "journal : le type"
+    assert details["drive_file_id"] == corps["drive_file_id"], "journal : le fichier produit"
+    assert details["template_drive_file_id"] == type_ce.template_drive_file_id, (
+        "journal : le template copié"
+    )
 
 
 def test_gen03_le_document_genere_apparait_dans_l_explorateur_et_dans_la_carte(
@@ -736,7 +727,7 @@ def test_met16_un_rm_est_depose_dans_le_dossier_de_son_intervenant(
     assert len(respx_router.calls) == 6
     corps = reponse.json()
     assert corps["hubspot_contact_id"] == INTERVENANT
-    assert _dossiers_crees(drive_simule) == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
+    assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
     assert (
         docs_slides_simule.texte(corps["drive_file_id"])
         == "Mission de Jeanne Martin — rétribution 55\u00a0%."
@@ -1563,72 +1554,60 @@ def test_gen06_un_brouillon_importe_n_est_jamais_remplace(
     assert liste["total"] == 2
 
 
-def test_gen06_regenerer_un_document_signe_exige_une_confirmation_suggerant_un_avenant(
+def test_gen06_ce_signee_apercu_et_refus_demandent_confirmation_et_avenant_puis_nouvelle_ce(
     client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule, db: Session
 ):
-    """« régénération d'un document signé → confirmation proposant l'avenant » (AV pour une CE),
-    lu dans les liens du référentiel (§15.14)."""
-    document = _generer(client, entetes_manage, etude, type_ce).json()
-    _passer_a(client, entetes_manage, document["id"], "envoye", "signe")
-    drive_simule.appels.clear()
+    """Le parcours de la fenêtre sur une CE signée, en trois temps :
 
-    reponse = _generer(client, entetes_manage, etude, type_ce)
-
-    details = _erreur(reponse, 422)["details"]
-    assert details["errors"][0]["type"] == "confirmation_requise"
-    assert details["avenant"] == {
+    1. l'aperçu pose la confirmation comme une demande (§5.7), avec l'avenant suggéré et son
+       document, sans retirer la possibilité de générer ;
+    2. « régénération d'un document signé → confirmation proposant l'avenant » (AV pour une CE),
+       lu dans les liens du référentiel (§15.14) : sans confirmation, refus, rien de copié ;
+    3. « après confirmation, deux documents, l'ancien intact » ; chaque cas est journalisé.
+    """
+    signe = _generer(client, entetes_manage, etude, type_ce).json()
+    _passer_a(client, entetes_manage, signe["id"], "envoye", "signe")
+    avenant_suggere = {
         "id": type_av.id,
         "code": "CEAV",
         "code_affiche": "CE AV",
         "libelle": type_av.libelle,
     }
-    assert "avenant" in details["errors"][0]["msg"].lower()
-    assert drive_simule.parametres("copy") == []
 
+    # 1. L'aperçu.
+    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
+    assert _sans_acompte(apercu["demandes"]) == [
+        {"sorte": "confirmation", "document_id": signe["id"], "avenant": avenant_suggere}
+    ], "aperçu : la confirmation demandée, avec l'avenant suggéré"
+    assert apercu["regeneration"]["issue"] == "confirmation", "aperçu : issue de la régénération"
+    assert "confirmation_requise" not in apercu["regeneration"], "aperçu : pas de refus"
+    # La confirmation se donne à la génération : elle ne retire pas la possibilité de générer.
+    assert apercu["generation_possible"] is True, "aperçu : génération possible"
 
-def test_gen06_apres_confirmation_l_ancien_est_conserve_et_un_nouveau_document_est_cree(
-    client, entetes_manage, etude, type_ce, drive_simule, docs_slides_simule, db: Session
-):
-    """« après confirmation, deux documents, l'ancien intact » ; chaque cas est journalisé."""
-    signe = _generer(client, entetes_manage, etude, type_ce).json()
-    _passer_a(client, entetes_manage, signe["id"], "envoye", "signe")
+    # 2. La génération sans confirmation.
+    drive_simule.appels.clear()
+    reponse = _generer(client, entetes_manage, etude, type_ce)
 
+    details = _erreur(reponse, 422)["details"]
+    assert details["errors"][0]["type"] == "confirmation_requise", "refus sans confirmation"
+    assert details["avenant"] == avenant_suggere, "refus sans confirmation : l'avenant suggéré"
+    assert "avenant" in details["errors"][0]["msg"].lower(), "refus sans confirmation : message"
+    assert drive_simule.parametres("copy") == [], "refus sans confirmation : rien de copié"
+
+    # 3. La génération confirmée.
     nouveau = _generer(client, entetes_manage, etude, type_ce, confirmation=True).json()
 
-    assert nouveau["id"] != signe["id"]
-    assert nouveau["statut"] == "brouillon"
+    assert nouveau["id"] != signe["id"], "après confirmation : un nouveau document"
+    assert nouveau["statut"] == "brouillon", "après confirmation : le nouveau en brouillon"
     ancien = db.get(Document, signe["id"])
-    assert ancien.statut == "signe"
-    assert ancien.drive_file_id == signe["drive_file_id"]
-    assert _a_la_corbeille(drive_simule, signe["drive_file_id"]) is False
+    assert ancien.statut == "signe", "après confirmation : l'ancien reste signé"
+    assert ancien.drive_file_id == signe["drive_file_id"], "après confirmation : ancien fichier"
+    assert _a_la_corbeille(drive_simule, signe["drive_file_id"]) is False, (
+        "après confirmation : l'ancien fichier hors de la corbeille"
+    )
     assert evenements_audit(db, action=audit.ACTION_DOCUMENT_GENERATION)[-1].details["choix"] == (
         "nouveau"
-    )
-
-
-def test_gen06_l_avenant_suggere_pour_un_rm_est_un_arm(
-    client,
-    entetes_manage,
-    etude,
-    type_rm,
-    type_arm,
-    drive_simule,
-    docs_slides_simule,
-    fixer_retribution,
-):
-    """« AV pour une CE ou un BC, RMAV pour un RM »."""
-    fixer_retribution(55)
-    rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
-    _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
-
-    apercu = _simuler(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
-
-    assert apercu["regeneration"]["issue"] == "confirmation"
-    # Après la désignation de l'intervenant, la confirmation, en dernier (§5.7).
-    assert [demande["sorte"] for demande in apercu["demandes"]] == ["intervenant", "confirmation"]
-    confirmation = apercu["demandes"][-1]
-    assert confirmation["avenant"]["code"] == "RMAV"
-    assert confirmation["document_id"] == rm["id"]
+    ), "après confirmation : journalisé comme un nouveau document"
 
 
 def test_gen06_un_document_seulement_envoye_ne_suggere_pas_d_avenant(
@@ -2339,7 +2318,7 @@ def test_avenant_un_avenant_ne_complete_pas_un_avenant(
     assert _erreur(reponse, 422)["details"]["errors"][0]["type"] == "document_parent_avenant"
 
 
-def test_avenant_un_arm_reprend_l_intervenant_de_son_rm(
+def test_gen06_rm_signe_suggere_l_arm_qui_reprend_son_intervenant_sans_le_laisser_changer(
     client,
     entetes_manage,
     etude,
@@ -2349,10 +2328,44 @@ def test_avenant_un_arm_reprend_l_intervenant_de_son_rm(
     docs_slides_simule,
     fixer_retribution,
 ):
+    """Un RM signé, en trois temps :
+
+    1. son aperçu suggère l'avenant d'un RM : « AV pour une CE ou un BC, RMAV pour un RM » ;
+    2. l'aperçu de l'ARM sert l'intervenant du RM, non modifiable (§5.7) ;
+    3. l'ARM généré reprend cet intervenant, et un autre est refusé
+       (`intervenant_different_du_parent`).
+    """
     fixer_retribution(55)
     rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
     _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
 
+    # 1. L'aperçu du RM signé.
+    apercu = _simuler(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
+    assert apercu["regeneration"]["issue"] == "confirmation", "aperçu du RM : confirmation due"
+    # Après la désignation de l'intervenant, la confirmation, en dernier (§5.7).
+    assert [demande["sorte"] for demande in apercu["demandes"]] == [
+        "intervenant",
+        "confirmation",
+    ], "aperçu du RM : l'intervenant, puis la confirmation"
+    confirmation = apercu["demandes"][-1]
+    assert confirmation["avenant"]["code"] == "RMAV", "aperçu du RM : avenant suggéré RMAV"
+    assert confirmation["document_id"] == rm["id"], "aperçu du RM : document à compléter"
+
+    # 2. L'aperçu de l'ARM, avant sa génération.
+    apercu_arm = _simuler(
+        client, entetes_manage, etude, type_arm, document_parent_id=rm["id"]
+    ).json()
+    assert apercu_arm["demandes"] == [
+        {
+            "sorte": "intervenant",
+            "hubspot_contact_id": INTERVENANT,
+            "modifiable": False,
+            "options": [INTERVENANT],
+        }
+    ], "aperçu de l'ARM : l'intervenant du RM, non modifiable"
+    assert apercu_arm["generation_possible"] is True, "aperçu de l'ARM : génération possible"
+
+    # 3. La génération de l'ARM.
     arm = _generer(client, entetes_manage, etude, type_arm, document_parent_id=rm["id"])
     autre = _generer(
         client,
@@ -2363,12 +2376,14 @@ def test_avenant_un_arm_reprend_l_intervenant_de_son_rm(
         hubspot_contact_id="C-AUTRE",
     )
 
-    assert arm.status_code == 201, arm.text
-    assert arm.json()["hubspot_contact_id"] == INTERVENANT
+    assert arm.status_code == 201, f"génération de l'ARM : {arm.text}"
+    assert arm.json()["hubspot_contact_id"] == INTERVENANT, "génération de l'ARM : intervenant"
     # Le RM est le premier de l'étude : son intervenant est le n° 1 (§15.29).
-    assert rm["nom_fichier"] == "0421 - RM1 - Récapitulatif de mission"
-    assert arm.json()["nom_fichier"] == "0421 - RM1 AV1 - Avenant RMAV"
-    assert _erreur(autre, 422)["details"]["errors"][0]["type"] == "intervenant_different_du_parent"
+    assert rm["nom_fichier"] == "0421 - RM1 - Récapitulatif de mission", "nom du RM"
+    assert arm.json()["nom_fichier"] == "0421 - RM1 AV1 - Avenant RMAV", "nom de l'ARM"
+    assert (
+        _erreur(autre, 422)["details"]["errors"][0]["type"] == "intervenant_different_du_parent"
+    ), "ARM pour un autre intervenant : refusé"
 
 
 def test_avenant_la_carte_propose_l_avenant_sur_le_document_signe_et_pas_au_menu(
@@ -2413,6 +2428,9 @@ def test_avenant_la_carte_propose_l_avenant_sur_le_document_signe_et_pas_au_menu
 
 
 # --- Demandes de la fenêtre (§5.7) : ce que la fenêtre demande, le serveur le décide ----------
+# Ailleurs, dans leur parcours : la confirmation d'une CE signée
+# (`test_gen06_ce_signee_apercu_…`), l'intervenant non modifiable d'un ARM
+# (`test_gen06_rm_signe_…`), le livrable d'un PVFR (`test_documents_livrable.py`).
 
 
 def _sans_acompte(demandes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2459,15 +2477,6 @@ def test_demandes_un_rm_sans_intervenant_le_demande_sans_rien_lire_d_autre(
     assert drive_simule.parametres("copy") == []
 
 
-def test_demandes_la_generation_d_un_rm_sans_intervenant_reste_refusee(
-    client, entetes_manage, etude, type_rm, drive_simule
-):
-    """Seul l'aperçu demande : la génération, elle, refuse toujours (MET-16)."""
-    corps = _erreur(_generer(client, entetes_manage, etude, type_rm), 422)
-
-    assert corps["details"]["errors"][0]["type"] == "intervenant_obligatoire"
-
-
 def test_demandes_un_rm_avec_intervenant_est_repondu_et_modifiable(
     client, entetes_manage, etude, type_rm, drive_simule, fixer_retribution
 ):
@@ -2493,95 +2502,6 @@ def test_demandes_un_intervenant_etranger_a_l_etude_reste_refuse(
     reponse = _simuler(client, entetes_manage, etude, type_rm, hubspot_contact_id="C-INCONNU")
 
     assert reponse.status_code == 422, reponse.text
-
-
-def test_demandes_un_arm_reprend_l_intervenant_de_son_rm_sans_le_laisser_changer(
-    client,
-    entetes_manage,
-    etude,
-    type_rm,
-    type_arm,
-    drive_simule,
-    docs_slides_simule,
-    fixer_retribution,
-):
-    fixer_retribution(55)
-    rm = _generer(client, entetes_manage, etude, type_rm, hubspot_contact_id=INTERVENANT).json()
-    _passer_a(client, entetes_manage, rm["id"], "envoye", "signe")
-
-    apercu = _simuler(client, entetes_manage, etude, type_arm, document_parent_id=rm["id"]).json()
-
-    assert apercu["demandes"] == [
-        {
-            "sorte": "intervenant",
-            "hubspot_contact_id": INTERVENANT,
-            "modifiable": False,
-            "options": [INTERVENANT],
-        }
-    ]
-    assert apercu["generation_possible"] is True
-
-
-def test_demandes_une_ce_signee_demande_la_confirmation_et_suggere_l_avenant(
-    client, entetes_manage, etude, type_ce, type_av, drive_simule, docs_slides_simule
-):
-    """GEN-06 : la confirmation est une demande, avec l'avenant suggéré et son document."""
-    ce = _generer(client, entetes_manage, etude, type_ce).json()
-    _passer_a(client, entetes_manage, ce["id"], "envoye", "signe")
-
-    apercu = _simuler(client, entetes_manage, etude, type_ce).json()
-
-    assert _sans_acompte(apercu["demandes"]) == [
-        {
-            "sorte": "confirmation",
-            "document_id": ce["id"],
-            "avenant": {
-                "id": type_av.id,
-                "code": "CEAV",
-                "code_affiche": "CE AV",
-                "libelle": "Avenant CEAV",
-            },
-        }
-    ]
-    assert apercu["regeneration"]["issue"] == "confirmation"
-    assert "confirmation_requise" not in apercu["regeneration"]
-    # La confirmation se donne à la génération : elle ne retire pas la possibilité de générer.
-    assert apercu["generation_possible"] is True
-
-
-def test_demandes_un_pvfr_demande_le_livrable_parmi_ceux_du_json(
-    client, entetes_manage, etude, type_reference, drive_simule
-):
-    """MET-20 : le livrable se choisit parmi ceux du JSON, désignés par leur identifiant."""
-    edition = client.put(
-        f"/api/v1/etudes/{etude.id}/json",
-        headers=entetes_manage,
-        json={
-            "payload": {"livrables": [{"nom": "Maquettes"}, {"nom": "Site"}]},
-            "confirmation": True,
-            "updated_at_lu": None,
-        },
-    )
-    assert edition.status_code == 200, edition.text
-    type_pvfr = type_reference(
-        "PVFR",
-        template_drive_file_id=drive_simule.deposer_template(
-            "Modèle PVFR", racine=RACINE_DRIVE, texte="Recette."
-        ),
-    )
-
-    apercu = _simuler(client, entetes_manage, etude, type_pvfr).json()
-
-    [demande] = apercu["demandes"]
-    assert demande["sorte"] == "livrable"
-    assert demande["livrable_id"] is None
-    assert [(option["numero"], option["nom"]) for option in demande["options"]] == [
-        ("L1", "Maquettes"),
-        ("L2", "Site"),
-    ]
-    assert all(option["id"] for option in demande["options"])
-    assert apercu["generation_possible"] is False
-    assert drive_simule.parametres("copy") == []
 
 
 def test_demandes_la_carte_recoit_les_memes_demandes(

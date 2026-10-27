@@ -4,9 +4,17 @@ Le limiteur passe **avant** toute authentification : la plupart des requêtes ci
 anonymes, et leur réponse « normale » est donc celle d'une requête non authentifiée (302 vers le
 SSO, 401). Exception : le global de la carte, décompté après la signature, s'éprouve avec des
 requêtes signées.
+
+Les plafonds sont ceux de `REGLES_DEBIT`, jamais une règle factice, mais les compteurs sont
+remplis par `_verifier` — la seule décision du middleware — plutôt que par des dizaines de
+requêtes HTTP : seules les dernières, celles qui franchissent le plafond, passent par l'API.
+Elles vérifient ce que `_verifier` seul ne couvre pas : la lecture de l'IP dans
+`scope["client"]` et la réponse `429`.
 """
 
 from __future__ import annotations
+
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,15 +32,23 @@ CHEMINS_LIMITES = [
     ("/api/v1/incoherences/verifier", "POST", 401),
 ]
 
+#: IP que le `TestClient` de Starlette place dans `scope["client"]` sans `client=` explicite.
+IP_CLIENT_DE_TEST = "testclient"
+
+
+def _remplir(chemin: str, ip: str, nombre: int) -> list[float | None]:
+    """Verdicts de `nombre` appels de `chemin` depuis `ip`, tels que le middleware les rend."""
+    return [limitation_debit._verifier(chemin, ip) for _ in range(nombre)]
+
 
 @pytest.mark.parametrize(("chemin", "methode", "statut_normal"), CHEMINS_LIMITES)
 def test_au_dela_du_plafond_429_rate_limited(client, chemin, methode, statut_normal) -> None:
     _, regle = regle_du_chemin(chemin)
+    assert _remplir(chemin, IP_CLIENT_DE_TEST, regle.par_ip - 1) == [None] * (regle.par_ip - 1)
 
-    for _ in range(regle.par_ip):
-        reponse = client.request(methode, chemin, follow_redirects=False)
-        assert reponse.status_code == statut_normal
-
+    # La dernière requête admise, puis la première refusée, passent par l'API : un middleware
+    # qui lirait une autre IP, ou décompterait deux fois, rendrait 429 dès la première.
+    assert client.request(methode, chemin, follow_redirects=False).status_code == statut_normal
     reponse = client.request(methode, chemin, follow_redirects=False)
 
     assert reponse.status_code == 429
@@ -46,18 +62,20 @@ def test_au_dela_du_plafond_429_rate_limited(client, chemin, methode, statut_nor
 
 
 def test_route_non_listee_jamais_limitee(client) -> None:
-    for _ in range(50):
-        assert client.get("/health").status_code == 200
+    assert regle_du_chemin("/health") is None
+    assert _remplir("/health", IP_CLIENT_DE_TEST, 1000) == [None] * 1000
+
+    assert client.get("/health").status_code == 200
 
 
 def test_routes_de_carte_partagent_un_compteur(client) -> None:
     """Une clé en `/` couvre le sous-arbre : alterner les routes ne double pas le plafond."""
-    _, regle = regle_du_chemin("/api/v1/carte/contexte")
-    for i in range(regle.par_ip):
-        chemin = "/api/v1/carte/contexte" if i % 2 else "/api/v1/carte/resynchroniser"
-        methode = "GET" if i % 2 else "POST"
-        assert client.request(methode, chemin).status_code != 429
+    cle, regle = regle_du_chemin("/api/v1/carte/contexte")
+    assert regle_du_chemin("/api/v1/carte/etudes")[0] == cle
+    _remplir("/api/v1/carte/contexte", IP_CLIENT_DE_TEST, regle.par_ip - 1)
 
+    # Trois routes du sous-arbre, un seul compteur : la 60e passe, la 61e est refusée.
+    assert client.post("/api/v1/carte/resynchroniser").status_code != 429
     assert client.post("/api/v1/carte/etudes").status_code == 429
 
 
@@ -90,17 +108,14 @@ def test_une_ip_au_dela_de_son_plafond_de_connexion_ne_bloque_pas_les_autres(
     """
     chemin = "/api/v1/auth/login"
     _, regle = regle_du_chemin(chemin)
+    verdicts = _remplir(chemin, "203.0.113.66", regle.par_chemin - 1)
+    assert verdicts.count(None) == regle.par_ip
+
     with (
         TestClient(application, client=("203.0.113.66", 4444)) as insistante,
         TestClient(application, client=("198.51.100.7", 5555)) as autre,
     ):
-        statuts = [
-            insistante.get(chemin, follow_redirects=False).status_code
-            for _ in range(regle.par_chemin)
-        ]
-        assert statuts.count(302) == regle.par_ip
-        assert statuts.count(429) == regle.par_chemin - regle.par_ip
-
+        assert insistante.get(chemin, follow_redirects=False).status_code == 429
         assert autre.get(chemin, follow_redirects=False).status_code == 302
 
 
@@ -118,16 +133,31 @@ def carte_ouvrable(transaction_hubspot, droits_carte, liaison_carte, make_etude)
 def test_carte_requetes_non_signees_ne_saturent_pas_le_global(
     application, requete_carte, carte_ouvrable
 ) -> None:
-    """Une IP envoie autant de requêtes non signées que le global en admet : la carte de tout
-    le monde, relayée par HubSpot depuis une autre IP, répond toujours."""
-    _, regle = regle_du_chemin(CHEMIN_CARTE_CONTEXTE)
-    with TestClient(application, client=("203.0.113.66", 4444)) as anonyme:
-        statuts = {
-            anonyme.get(f"{CHEMIN_CARTE_CONTEXTE}?hubspot_deal_id=X").status_code
-            for _ in range(regle.par_chemin)
-        }
-    assert statuts == {401, 429}
+    """Les requêtes non signées ne comptent pas dans le global : il reste aux requêtes signées.
 
+    Une seule IP ne peut pas l'éprouver (son plafond, 60, est sous le global, 120) : le trafic
+    anonyme est réparti sur assez d'IP pour que, décompté dans le global, il le remplisse.
+    Puis une requête non signée atteint la garde (401) : décomptée avant la vérification de
+    signature, elle prendrait la dernière place du global, et la requête signée qui suit, 429.
+    """
+    cle, regle = regle_du_chemin(CHEMIN_CARTE_CONTEXTE)
+    nb_ip = -(-regle.par_chemin // regle.par_ip)
+    for n in range(nb_ip):
+        ip = f"203.0.113.{n + 1}"
+        assert _remplir(CHEMIN_CARTE_CONTEXTE, ip, regle.par_ip) == [None] * regle.par_ip
+    with TestClient(application, client=("198.51.100.9", 4444)) as anonyme:
+        reponse = anonyme.get(f"{CHEMIN_CARTE_CONTEXTE}?hubspot_deal_id=X")
+    assert reponse.status_code == 401, reponse.text
+
+    # Le global, réel, admet encore toutes les requêtes signées : `par_chemin` - 1 déjà passées
+    # (décomptées par la primitive du limiteur, sans dépendre de `decompter_global`)…
+    cle_globale = (limitation_debit._GLOBAL, cle)
+    for _ in range(regle.par_chemin - 1):
+        attente = limitation_debit._consommer(
+            cle_globale, regle.par_chemin, regle.fenetre_secondes, time.monotonic()
+        )
+        assert attente is None
+    # …puis la dernière, relayée par HubSpot depuis une autre IP.
     reponse = requete_carte(CHEMIN_CARTE_CONTEXTE, hubspot_deal_id="DEAL-0421")
 
     assert reponse.status_code == 200, reponse.text

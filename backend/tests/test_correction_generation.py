@@ -14,6 +14,7 @@ signés sans frais : une phase qui change de JEH la contredit.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import pytest
@@ -72,6 +73,20 @@ LIVRABLES = [
     {"nom": "Maquettes", "phase": 1, "format": "Figma"},
     {"nom": "Site", "phase": 1, "format": "Web"},
 ]
+#: La phase que l'aperçu d'une PC sert à la fenêtre pour l'étude de la fixture `etude` —
+#: `test_gen17_l_apercu_d_une_pc_sert_les_phases_et_les_livrables_pre_remplis` la compare à
+#: l'aperçu réel. Les tests de correction la renvoient corrigée sans rouvrir l'aperçu.
+PHASE_SERVIE: dict[str, Any] = {
+    "numero": 1,
+    "titre": "Réalisation",
+    "description": "Développement du site.",
+    "offerte": False,
+    "optionnelle": False,
+    "nb_jeh": 30,
+    "semaine_debut": 1,
+    "semaine_fin": 6,
+    "intervenants": [{"hubspot_contact_id": INTERVENANT, "nb_jeh": 30}],
+}
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +144,8 @@ def etude(client, entetes_manage, make_etude):
     etude = make_etude(numero="0421", hubspot_deal_id=DEAL)
     reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
     assert reponse.status_code == 200, reponse.text
-    lu = client.get(f"/api/v1/etudes/{etude.id}/json", headers=entetes_manage).json()
+    # La resynchronisation rend le JSON d'étude comme sa lecture : pas de `GET` de plus.
+    lu = reponse.json()
     reponse = client.put(
         f"/api/v1/etudes/{etude.id}/json",
         json={
@@ -172,7 +188,10 @@ def _corriger(client, entetes, etude, type_document, **corps: Any):
 
 
 def _phase_corrigee(phase: dict[str, Any], **champs: Any) -> dict[str, Any]:
-    """Une phase de l'aperçu, renvoyée telle que l'éditeur la renvoie — corrigée de `champs`."""
+    """Une phase de l'aperçu, renvoyée telle que l'éditeur la renvoie — corrigée de `champs`.
+
+    Copie profonde : `PHASE_SERVIE` est partagée par tous les tests du module, et un test qui
+    retoucherait la phase rendue (ses intervenants) ne doit pas changer celle des suivants."""
     corrigee = {
         champ: phase[champ]
         for champ in (
@@ -186,7 +205,7 @@ def _phase_corrigee(phase: dict[str, Any], **champs: Any) -> dict[str, Any]:
             "intervenants",
         )
     }
-    return {**corrigee, **champs}
+    return copy.deepcopy({**corrigee, **champs})
 
 
 # --- Les listes que fixe la nature (§5.7) --------------------------------------------------
@@ -223,19 +242,7 @@ def test_gen17_l_apercu_d_une_pc_sert_les_phases_et_les_livrables_pre_remplis(
     ]
     phases = _demande(apercu, "phases")
     assert phases["intervenants"] == [INTERVENANT]
-    assert phases["phases"] == [
-        {
-            "numero": 1,
-            "titre": "Réalisation",
-            "description": "Développement du site.",
-            "offerte": False,
-            "optionnelle": False,
-            "nb_jeh": 30,
-            "semaine_debut": 1,
-            "semaine_fin": 6,
-            "intervenants": [{"hubspot_contact_id": INTERVENANT, "nb_jeh": 30}],
-        }
-    ]
+    assert phases["phases"] == [PHASE_SERVIE]
     livrables = _demande(apercu, "livrables")
     assert [(liv["nom"], liv["phase"], liv["format"]) for liv in livrables["livrables"]] == [
         ("Maquettes", 1, "Figma"),
@@ -361,7 +368,7 @@ def test_gen17_la_correction_ne_resynchronise_qu_une_fois(
     et ne rejoue que le contrôle d'incohérence : une lecture de la transaction, une des contacts
     associés, trois lectures du JSON d'étude — la resynchronisation, puis la ligne que la
     correction écrit et sa relecture sous verrou."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     transaction_avant = lectures_transaction(respx_router, DEAL)
     contacts_avant = lectures_associations_contacts(respx_router, DEAL)
 
@@ -381,7 +388,7 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
 ):
     """Enregistrer, puis bloquer (décision du 2026-10-19) : le JSON fait foi, et un JSON que la
     transaction contredit ne se génère pas, tant que l'un ou l'autre n'est pas corrigé."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
 
     reponse = _corriger(
         client,
@@ -443,7 +450,7 @@ def test_gen17_ca_une_pc_a_5_jeh_enregistre_la_correction_puis_refuse_la_generat
 
 def test_gen17_une_phase_offerte_change_les_totaux(client, entetes_manage, etude, type_pc):
     """GEN-16 : corrigée dans la fenêtre, une phase offerte sort du prix, pas des JEH."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
 
     reponse = _corriger(
         client,
@@ -466,7 +473,7 @@ def test_pha05_un_seul_intervenant_recoit_tous_les_jeh_d_une_phase_sans_repartit
 ):
     """L'éditeur ne saisit la répartition qu'à plusieurs : seul, l'intervenant de l'étude
     reçoit du serveur tous les JEH de la phase corrigée, comme à l'application d'une analyse."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
 
     reponse = _corriger(
         client,
@@ -489,7 +496,7 @@ def test_pha05_un_intervenant_a_zero_jeh_ne_s_ecrit_pas_dans_le_json(
     """L'éditeur envoie les intervenants à 0 JEH (décision du 2026-10-21) : le JSON ne les
     écrit pas, comme l'application d'une analyse — un contact qui n'est plus intervenant, remis
     à 0, n'ouvre pas d'incohérence « intervenant non associé »."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     realisee = {"hubspot_contact_id": INTERVENANT, "nb_jeh": phase["nb_jeh"]}
 
     reponse = _corriger(
@@ -532,7 +539,7 @@ def test_met17_une_repartition_fausse_garde_ses_zeros_et_reste_signalee(
 ):
     """Les intervenants à 0 ne quittent le JSON que d'une répartition juste : une répartition
     fausse s'écrit telle qu'envoyée, et le contrôle `repartition_jeh_phase` la signale."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     envoyes = intervenants(phase["nb_jeh"])
 
     reponse = _corriger(
@@ -564,8 +571,10 @@ def test_gen17_un_intervenant_ajoute_pendant_la_fenetre_et_omis_est_refuse_sans_
     """Décision du 2026-10-21 : Paul devient intervenant dans HubSpot pendant que la fenêtre est
     ouverte. La répartition renvoyée ne le cite pas : écrite, elle lui donnerait 0 JEH en
     silence. Refusée en 409 avant d'écrire — la raison de l'aperçu d'une analyse —, le JSON et
-    le journal restent tels quels."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    le journal restent tels quels. La phase renvoyée est celle que l'aperçu servait avant Paul
+    (`PHASE_SERVIE`) : le serveur ne garde rien de l'aperçu, c'est la resynchronisation de la
+    correction qui voit Paul."""
+    phase = PHASE_SERVIE
     contacts_hubspot(CONTACTS_AVEC_PAUL)
     avant = _lire(client, entetes_manage, etude.id)
 
@@ -591,7 +600,7 @@ def test_gen17_un_contact_hors_transaction_qui_realise_des_jeh_est_enregistre_pu
 ):
     """Seule l'omission d'un intervenant refuse avant d'écrire (décision du 2026-10-21) : des
     JEH donnés à un contact qui n'est plus intervenant suivent « enregistrer, puis bloquer »."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
 
     reponse = _corriger(
         client,
@@ -646,8 +655,9 @@ def test_gen17_une_somme_fausse_ne_masque_pas_un_intervenant_omis(
     client, entetes_manage, etude, type_pc, contacts_hubspot
 ):
     """Le verdict porte tous ses constats : une phase qui ne tombe pas juste reste enregistrée
-    puis bloquante, mais l'omission de Paul, elle, refuse avant d'écrire."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    puis bloquante, mais l'omission de Paul, elle, refuse avant d'écrire. La phase renvoyée est
+    celle servie avant l'arrivée de Paul (`PHASE_SERVIE`)."""
+    phase = PHASE_SERVIE
     contacts_hubspot(CONTACTS_AVEC_PAUL)
 
     reponse = _corriger(
@@ -667,7 +677,7 @@ def test_gen17_une_somme_fausse_ne_masque_pas_un_intervenant_omis(
 def test_met06_les_dates_suivent_les_semaines_corrigees(client, entetes_manage, etude, type_pc):
     """Les dates d'une phase planifiée en semaines se calculent depuis la signature : changées,
     les semaines les recalculent ; effacées, elles les effacent avec elles."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     avant = _lire(client, entetes_manage, etude.id)["phases"][0]
     assert avant["date_debut"] is not None
 
@@ -699,7 +709,7 @@ def test_gen17_une_correction_qui_retablit_la_concordance_rend_la_generation_pos
 ):
     """La fenêtre répare ce qu'elle a enregistré : sa correction lève l'incohérence, et l'aperçu
     qu'elle rend redevient générable, sans sortir de la fenêtre."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     a_cinq = _phase_corrigee(
         phase, nb_jeh=5, intervenants=[{"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}]
     )
@@ -735,14 +745,15 @@ def _ecrire_json(client, entetes, etude, **blocs: Any) -> None:
     assert reponse.status_code == 200, reponse.text
 
 
-@pytest.mark.parametrize("phase_de_l2", [None, 9], ids=["sans_phase", "phase_absente"])
 def test_gen16_un_livrable_sans_phase_refuse_toute_generation_puis_la_fenetre_le_repare(
-    client, entetes_manage, etude, type_pvf, drive_simule, db: Session, phase_de_l2
+    client, entetes_manage, etude, type_pvf, drive_simule, db: Session
 ):
     """Critère de GEN-16 amendé : le PVF, dont le tableau n'imprime pas la phase, est refusé
     comme tout document ; l'aperçu reste ouvert et le dit, la correction des livrables de la
-    fenêtre rattache L2, et la génération aboutit."""
-    site = {"nom": "Site", "format": "Web", "phase": phase_de_l2}
+    fenêtre rattache L2, et la génération aboutit. Un livrable qui cite une phase que l'étude
+    n'a pas passe par la même condition (`coherence_json._non_rattaches`), éprouvée en pur par
+    `test_phases_livrables.py`."""
+    site = {"nom": "Site", "format": "Web", "phase": None}
     _ecrire_json(client, entetes_manage, etude, livrables=[LIVRABLES[0], site])
 
     apercu = _simuler(client, entetes_manage, etude, type_pvf)
@@ -921,7 +932,7 @@ def test_met10_une_autre_incoherence_refuse_l_apercu_et_la_correction(
 def test_gen17_une_repartition_qui_ne_tombe_plus_juste_est_enregistree_puis_bloque(
     client, entetes_manage, etude, type_pc, db: Session
 ):
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
 
     reponse = _corriger(
         client,
@@ -1307,7 +1318,7 @@ def test_gen17_la_carte_garde_la_fenetre_de_generation_ouverte_sur_un_phasage_in
     """Même règle que l'admin : la carte ferme ses écritures (`actions_fermees`), mais pas la
     fenêtre de génération (ni aperçu, ni correction, ni acompte) — son aperçu, servi, dit la
     génération refusée, et sa correction peut lever l'incohérence."""
-    phase = _demande(_simuler(client, entetes_manage, etude, type_pc), "phases")["phases"][0]
+    phase = PHASE_SERVIE
     a_cinq = _phase_corrigee(
         phase, nb_jeh=5, intervenants=[{"hubspot_contact_id": INTERVENANT, "nb_jeh": 5}]
     )

@@ -34,7 +34,7 @@ import httpx
 import pytest
 import respx
 from fastapi import FastAPI
-from sqlalchemy import delete
+from sqlalchemy import Table, delete, insert, select
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
@@ -972,20 +972,53 @@ def make_type_document(db: Session) -> Callable[..., TypeDocument]:
     return _make
 
 
+#: Colonnes que la base horodate elle-même : laissées hors de l'instantané, elles prennent
+#: l'heure de chaque test, comme au semis.
+_HORODATAGES = frozenset({"created_at", "updated_at"})
+
+
+@pytest.fixture(scope="session")
+def _instantane_types_reference(_schema: None) -> list[tuple[Table, list[dict[str, Any]]]]:
+    """Les lignes que `semer_types_reference` écrit, relevées **une fois par session**.
+
+    Le seed est joué dans une transaction annulée aussitôt : la base n'en garde rien. Ne reste
+    que l'instantané, que `types_reference` réinsère en une instruction par table — re-semer
+    les seize types à chaque test (lectures, insertions une à une, journal) coûtait ~5 ms.
+    Les tables relevées sont celles que le seed a remplies (sauf son journal), dans l'ordre
+    des clés étrangères : une table que le seed se mettrait à écrire suit d'elle-même.
+    """
+    instantane = []
+    with engine.connect() as connexion, connexion.begin() as transaction:
+        semer_types_reference(connexion)
+        for table in Base.metadata.sorted_tables:
+            if table is EvenementAudit.__table__:
+                continue
+            colonnes = [colonne for colonne in table.c if colonne.name not in _HORODATAGES]
+            lignes = [dict(ligne) for ligne in connexion.execute(select(*colonnes)).mappings()]
+            if lignes:
+                instantane.append((table, lignes))
+        transaction.rollback()
+    return instantane
+
+
 @pytest.fixture
-def types_reference(db: Session) -> dict[str, TypeDocument]:
-    """Les seize types de référence et leurs liens d'avenant de départ, semés comme au
-    démarrage (`seeds/seed.py::semer_types_reference`), par code.
+def types_reference(
+    db: Session, _instantane_types_reference: list[tuple[Table, list[dict[str, Any]]]]
+) -> dict[str, TypeDocument]:
+    """Les seize types de référence et leurs liens d'avenant de départ, tels que le démarrage
+    les sème (`seeds/seed.py::semer_types_reference`), par code.
 
     Le schéma de test vient de `create_all`, vidé entre deux tests : sans cette fixture, la base
-    d'un test n'a aucun type. Validé aussitôt : la requête HTTP du test les voit.
+    d'un test n'a aucun type. Les lignes viennent de l'instantané du seed relevé une fois par
+    session (`_instantane_types_reference`), identifiants compris. Validé aussitôt : la requête
+    HTTP du test les voit.
 
-    Le journal que le seed écrit (une entrée par type créé) est vidé : le test part d'un
-    journal vide, comme s'il commençait après le démarrage. `tests/test_seed.py` éprouve ces
-    entrées, sans cette fixture.
+    Le journal que le seed écrit (une entrée par type créé) n'est pas reproduit : le test part
+    d'un journal vide, comme s'il commençait après le démarrage. `tests/test_seed.py` éprouve
+    ces entrées, sans cette fixture.
     """
-    semer_types_reference(db)
-    db.execute(delete(EvenementAudit))
+    for table, lignes in _instantane_types_reference:
+        db.execute(insert(table), lignes)
     db.commit()
     return {
         type_document.code: type_document

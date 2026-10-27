@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from app.core.errors import not_implemented
-from tests.aides import RACINE_APP, arbre_ast, source, sources_front
+from tests.aides import RACINE_APP, noeuds_ast, source, sources_front
 
 pytestmark = pytest.mark.croise
 
@@ -33,17 +33,19 @@ MODULES_STUB_DECLARES: frozenset[str] = frozenset()
 MARQUEUR_AVEC_EXIGENCE = re.compile(r"TODO\(Lot [23] — [^)]*\b[A-Z]{2,4}-\d{2}\b")
 
 
+@functools.cache
 def _modules_avec_stub() -> dict[str, list[int]]:
     """Inventaire des stubs **dérivé du code** : module → lignes appelant `not_implemented`.
 
     Analyse AST plutôt que `grep` : l'import, la docstring qui parle du helper et un nom de
-    variable homonyme ne sont pas des sites d'appel.
+    variable homonyme ne sont pas des sites d'appel. Calculé une fois pour les deux tests qui le
+    lisent (sans le modifier).
     """
     inventaire: dict[str, list[int]] = {}
     for chemin in sorted((RACINE_APP / "services").glob("*.py")):
         lignes = [
             noeud.lineno
-            for noeud in ast.walk(arbre_ast(chemin))
+            for noeud in noeuds_ast(chemin)
             if isinstance(noeud, ast.Call)
             and isinstance(noeud.func, ast.Name)
             and noeud.func.id == "not_implemented"

@@ -13,7 +13,6 @@ from collections.abc import Callable
 import httpx
 import pytest
 import respx
-from starlette.testclient import TestClient
 
 from app.core.config import get_settings
 from app.integrations import base
@@ -889,35 +888,25 @@ async def test_un_refus_de_configuration_de_l_annuaire_est_journalise_precisemen
 
 
 def test_nfr06_une_integration_error_non_traduite_sort_en_502(
-    client, entetes_read, caplog: pytest.LogCaptureFixture
+    client, entetes_manage, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Filet global : tout appel sortant ajouté plus tard est `502` par défaut, pas `500`.
 
     Sans handler, la traduction dépendait de chaque appelant — et un seul la faisait. Le
-    handler est vérifié ici sur une route réelle, en faisant échouer son appel externe. Le
+    handler est vérifié ici sur une route réelle, en faisant échouer son appel externe : la
+    liste des templates, dont ni la route ni le service ne traduisent l'erreur du Drive. Le
     message de l'erreur, tu à l'utilisateur, reste lisible dans le journal.
     """
-    from app.integrations.base import SERVICE_HUBSPOT
-    from app.main import create_app
+    from app.integrations.base import SERVICE_DRIVE
+    from app.services import types_document
 
-    application = create_app()
+    async def panne() -> None:
+        raise IntegrationError(SERVICE_DRIVE, "http_500", "panne simulée")
 
-    @application.get("/essai-integration")
-    async def _essai() -> None:  # pragma: no cover - invoquée par le client de test
-        raise IntegrationError(SERVICE_HUBSPOT, "http_500", "panne simulée")
+    monkeypatch.setattr(types_document, "lister_templates", panne)
 
-    # `create_app()` reconfigure la journalisation et retire de la racine le handler de `caplog` :
-    # il est rebranché sur le logger du handler, le temps du test.
-    journal = logging.getLogger("app.main")
-    journal.addHandler(caplog.handler)
-    try:
-        with (
-            caplog.at_level(logging.ERROR, logger="app.main"),
-            TestClient(application, raise_server_exceptions=False) as testeur,
-        ):
-            reponse = testeur.get("/essai-integration")
-    finally:
-        journal.removeHandler(caplog.handler)
+    with caplog.at_level(logging.ERROR, logger="app.main"):
+        reponse = client.get("/api/v1/types-document/templates", headers=entetes_manage)
 
     assert reponse.status_code == 502, reponse.text
     (ligne,) = [r for r in caplog.records if r.getMessage() == "integration_error_non_traduite"]
@@ -925,8 +914,8 @@ def test_nfr06_une_integration_error_non_traduite_sort_en_502(
     corps = reponse.json()["error"]
     assert corps["code"] == "external_service_unavailable"
     assert corps["details"] == {
-        "service": "hubspot",
+        "service": "drive",
         "raison": "http_500",
-        "service_libelle": "HubSpot",
+        "service_libelle": "Google Drive",
     }
     assert "panne simulée" not in corps["message"]

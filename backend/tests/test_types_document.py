@@ -400,37 +400,46 @@ def test_adm03_le_template_est_verifie_a_la_creation(client, entetes_manage, dri
     assert [appel["fileId"] for appel in drive_simule.parametres("get")] == [template]
 
 
+#: Template inutilisable : (identifiant, préparé dans le Drive simulé ; raison du refus).
+_TEMPLATES_INUTILISABLES = {
+    "inconnu": (lambda drive: "IDENTIFIANT-INVENTE", "template_introuvable"),
+    "corbeille": (
+        lambda drive: drive.deposer_template("Ancien", racine=RACINE_DRIVE, corbeille=True),
+        "template_a_la_corbeille",
+    ),
+    "hors_templates": (
+        lambda drive: drive.ajouter_fichier(
+            "Hors Templates", parents=(drive.dossier(RACINE_DRIVE, "Etudes"),)
+        ),
+        "template_hors_dossier_templates",
+    ),
+    "dossier": (
+        lambda drive: drive.dossier(drive.dossier(RACINE_DRIVE, "Templates"), "Archives"),
+        "template_n_est_pas_un_fichier",
+    ),
+    "ni_docs_ni_slides": (
+        lambda drive: drive.deposer_template(
+            "Modèle scanné", racine=RACINE_DRIVE, mime_type="application/pdf"
+        ),
+        "template_non_remplissable",
+    ),
+}
+
+
+# Création et modification passent par le même `verifier_template` : toutes les raisons à la
+# création, et une à la modification pour le câblage.
 @pytest.mark.parametrize(
-    ("preparer", "raison"),
+    ("preparer", "raison", "operation"),
     [
-        pytest.param(lambda drive: "IDENTIFIANT-INVENTE", "template_introuvable", id="inconnu"),
+        pytest.param(preparer, raison, "creation", id=f"creation-{nom}")
+        for nom, (preparer, raison) in _TEMPLATES_INUTILISABLES.items()
+    ]
+    + [
         pytest.param(
-            lambda drive: drive.deposer_template("Ancien", racine=RACINE_DRIVE, corbeille=True),
-            "template_a_la_corbeille",
-            id="corbeille",
-        ),
-        pytest.param(
-            lambda drive: drive.ajouter_fichier(
-                "Hors Templates", parents=(drive.dossier(RACINE_DRIVE, "Etudes"),)
-            ),
-            "template_hors_dossier_templates",
-            id="hors_templates",
-        ),
-        pytest.param(
-            lambda drive: drive.dossier(drive.dossier(RACINE_DRIVE, "Templates"), "Archives"),
-            "template_n_est_pas_un_fichier",
-            id="dossier",
-        ),
-        pytest.param(
-            lambda drive: drive.deposer_template(
-                "Modèle scanné", racine=RACINE_DRIVE, mime_type="application/pdf"
-            ),
-            "template_non_remplissable",
-            id="ni_docs_ni_slides",
-        ),
+            *_TEMPLATES_INUTILISABLES["inconnu"], "modification", id="modification-inconnu"
+        )
     ],
 )
-@pytest.mark.parametrize("operation", ["creation", "modification"])
 def test_adm03_un_template_inutilisable_est_refuse_en_422(
     client,
     entetes_manage,

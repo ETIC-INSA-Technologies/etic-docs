@@ -13,7 +13,9 @@ import hashlib
 import json
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -318,11 +320,26 @@ async def test_requetes_concurrentes_un_seul_rafraichissement(
     )
     _echoir_jeton_acces()
 
-    async def reponse_lente(_requete):
-        await asyncio.sleep(0.05)
+    # Le jeton n'est rendu qu'une fois les deux requêtes arrivées au verrou de rafraîchissement :
+    # elles se chevauchent à coup sûr, sans attente fixe. Délai de garde si la seconde n'y vient
+    # jamais (verrou retiré) : l'appel échoue alors au lieu de bloquer le test.
+    arrivees: list[str] = []
+    deux_au_verrou = asyncio.Event()
+    verrou_origine = deps._verrou_rafraichissement
+
+    def verrou_compte(cle_hash: str) -> asyncio.Lock:
+        arrivees.append(cle_hash)
+        if len(arrivees) == 2:
+            deux_au_verrou.set()
+        return verrou_origine(cle_hash)
+
+    monkeypatch.setattr(deps, "_verrou_rafraichissement", verrou_compte)
+
+    async def reponse_retenue(_requete):
+        await asyncio.wait_for(deux_au_verrou.wait(), timeout=5)
         return httpx.Response(200, json=_reponse_jeton("jwt-2", "refresh-2"))
 
-    route_token.mock(side_effect=reponse_lente)
+    route_token.mock(side_effect=reponse_retenue)
     route_introspect.mock(return_value=httpx.Response(200, json=_introspection()))
 
     def nouvelle_requete() -> Request:
@@ -361,15 +378,29 @@ async def test_jeton_d_une_autre_application_traite_comme_inactif(route_introspe
 # --- Sobriété réseau --------------------------------------------------------------------
 
 
+async def _concurrents(appel: Callable[[], Awaitable[Any]], nombre: int, liberer: asyncio.Event):
+    """Lance `nombre` appels concurrents, ne rend la réponse amont qu'une fois tous partis.
+
+    `asyncio.sleep(0)` laisse chaque tâche aller jusqu'à sa première attente — l'appel partagé
+    est déjà en vol, retenu par `liberer` : tous les appelants le trouvent en cours.
+    """
+    taches = [asyncio.create_task(appel()) for _ in range(nombre)]
+    await asyncio.sleep(0)
+    liberer.set()
+    return await asyncio.gather(*taches, return_exceptions=True)
+
+
 async def test_introspections_concurrentes_partagent_un_appel(route_introspect) -> None:
-    async def reponse_lente(_requete):
-        await asyncio.sleep(0.05)
+    liberer = asyncio.Event()
+
+    async def reponse_retenue(_requete):
+        await liberer.wait()
         return httpx.Response(200, json=_introspection())
 
-    route_introspect.mock(side_effect=reponse_lente)
+    route_introspect.mock(side_effect=reponse_retenue)
     client = EticMembersClient()
 
-    resultats = await asyncio.gather(*(client.introspecter("meme-jeton") for _ in range(5)))
+    resultats = await _concurrents(lambda: client.introspecter("meme-jeton"), 5, liberer)
 
     assert all(r.active for r in resultats)
     assert route_introspect.call_count == 1
@@ -401,18 +432,18 @@ async def test_annulation_de_l_initiateur_n_echoue_pas_les_autres(route_introspe
 
 
 async def test_erreur_amont_rendue_a_tous_les_appelants(route_introspect) -> None:
-    async def panne_lente(_requete):
-        await asyncio.sleep(0.05)
+    liberer = asyncio.Event()
+
+    async def panne_retenue(_requete):
+        await liberer.wait()
         return httpx.Response(
             400, json={"error": {"code": "invalid_request", "message": "requête invalide"}}
         )
 
-    route_introspect.mock(side_effect=panne_lente)
+    route_introspect.mock(side_effect=panne_retenue)
     client = EticMembersClient()
 
-    resultats = await asyncio.gather(
-        *(client.introspecter("meme-jeton") for _ in range(3)), return_exceptions=True
-    )
+    resultats = await _concurrents(lambda: client.introspecter("meme-jeton"), 3, liberer)
 
     assert all(isinstance(r, AppError) for r in resultats)
     assert route_introspect.call_count == 1

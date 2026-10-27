@@ -7,7 +7,8 @@ Décisions vérifiées ici :
 - elle se **lève d'elle-même** quand la cause disparaît — renommage corrigé dans HubSpot ;
 - ETIC Docs **ne renumérote jamais d'office** : l'étude, son JSON et son dossier Drive ne
   bougent pas (l'alignement explicite est couvert par `tests/test_alignement_hubspot.py`) ;
-- tant qu'elle persiste, la resynchronisation est **refusée**, mais l'import continue ;
+- tant qu'elle persiste, la resynchronisation et l'import sont **refusés**, le constat consigné
+  (`test_resynchronisation.py`, `test_import_document.py`) ;
 - une vérification qui n'aboutit pas (HubSpot indisponible) **ne lève rien**.
 """
 
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Etude, Incoherence
 from app.services import incoherences, synchronisation_action
-from tests.aides import erreur, evenements_audit
+from tests.aides import evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
 
 
@@ -167,7 +168,7 @@ def test_hubspot_lent_ne_retarde_pas_la_carte(
         raise AssertionError("la lecture aurait dû être abandonnée")
 
     monkeypatch.setattr(etudes, "lire_transaction", _lecture_interminable)
-    monkeypatch.setattr(etudes, "DELAI_VERIFICATION_CARTE_SECONDES", 0.05)
+    monkeypatch.setattr(etudes, "DELAI_VERIFICATION_CARTE_SECONDES", 0.01)
     depart = time.monotonic()
     reponse = carte("DEAL-0421")
 
@@ -220,19 +221,8 @@ def test_doublon_signale_puis_leve_a_l_ouverture_de_la_carte(
 # --- Écritures bloquées, import compris --------------------------------------------------
 
 
-def test_la_resynchronisation_est_refusee_et_l_incoherence_consignee(
-    client, entetes_manage, sources_externes, make_etude, db: Session
-):
-    """Décision : écritures bloquées tant que l'écart persiste — mais le constat survit au 409."""
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    sources_externes("0999 - Transaction renommée")
-
-    reponse = client.post(f"/api/v1/etudes/{etude.id}/resynchroniser", headers=entetes_manage)
-
-    assert reponse.status_code == 409
-    assert erreur(reponse)["code"] == "study_number_mismatch"
-    assert [ligne.nature for ligne in _lignes(db)] == ["numero_divergent"]
-    assert evenements_audit(db, action="json.resynchronisation") == []
+# Le refus lui-même, constat consigné malgré le 409 : `test_resynchronisation.py::test_met15…`
+# et `test_import_document.py::test_une_etude_incoherente_refuse_l_import`.
 
 
 def test_la_resynchronisation_leve_une_incoherence_corrigee(
@@ -248,41 +238,6 @@ def test_la_resynchronisation_leve_une_incoherence_corrigee(
 
     assert reponse.status_code == 200, reponse.text
     assert _lignes(db)[0].levee_at is not None
-
-
-def test_l_import_est_refuse_par_une_incoherence(
-    client,
-    entetes_manage,
-    sources_externes,
-    make_etude,
-    make_type_document,
-    drive_simule,
-    db: Session,
-):
-    """Décision du 2026-09-24 (cahier §5.1.1) : l'import suit MET-10 comme toute autre action.
-
-    Il était auparavant maintenu, la resynchronisation sautée, parce que le dossier Drive était
-    désigné par l'identifiant **en base** (`0421 - CE`). Les documents intervenants, dont le
-    dossier est nommé depuis HubSpot (MET-18), ont périmé ce motif : une seule règle, et
-    l'incohérence reste consignée pour être corrigée.
-    """
-    etude = make_etude(numero="0421", hubspot_deal_id="DEAL-0421")
-    type_document = make_type_document(code="CX")
-    sources_externes("0999 - Transaction renommée")
-
-    reponse = client.post(
-        "/api/v1/documents",
-        headers=entetes_manage,
-        files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-        data={"etude_id": etude.id, "type_document_id": type_document.id, "statut": "brouillon"},
-    )
-
-    assert reponse.status_code == 409, reponse.text
-    assert erreur(reponse)["code"] == "study_number_mismatch"
-    assert drive_simule.fichiers == []
-    assert evenements_audit(db, action="json.resynchronisation") == []
-    assert evenements_audit(db, action="document.import") == []
-    assert [ligne.nature for ligne in _lignes(db)] == ["numero_divergent"]
 
 
 # --- Écran d'administration --------------------------------------------------------------

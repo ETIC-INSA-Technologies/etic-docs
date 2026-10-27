@@ -136,11 +136,24 @@ def test_adm04_un_seuil_de_fraicheur_positif_est_accepte(client, entetes_manage,
 # 2026-10-04. Le JSON d'étude porte, lui, des montants en euros, calculés depuis ce réglage.
 
 
-@pytest.mark.parametrize("cle", [_CLE_FRAIS, _CLE_ECO])
+_POURCENTAGES_REFUSES = {
+    "negatif": -0.01,
+    "cent": 100,
+    "au_dela": 150,
+    "texte": "15",
+    "bool": True,
+    "null": None,
+    "nan": float("nan"),
+    "infini": float("inf"),
+}
+
+
+# Les deux clés partagent un validateur (`services/parametres.py::_VALIDATEURS`) : toutes les
+# valeurs sur l'une, et une sur l'autre pour le câblage.
 @pytest.mark.parametrize(
-    "valeur",
-    [-0.01, 100, 150, "15", True, None, float("nan"), float("inf")],
-    ids=["negatif", "cent", "au_dela", "texte", "bool", "null", "nan", "infini"],
+    ("cle", "valeur"),
+    [pytest.param(_CLE_FRAIS, v, id=f"frais-{nom}") for nom, v in _POURCENTAGES_REFUSES.items()]
+    + [pytest.param(_CLE_ECO, 100, id="eco-cent")],
 )
 def test_adm04_un_pourcentage_hors_bornes_est_refuse(
     client, entetes_manage, db: Session, cle: str, valeur

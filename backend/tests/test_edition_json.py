@@ -167,41 +167,28 @@ def test_met17_un_refus_de_confirmation_n_appelle_pas_hubspot(
 
 
 @pytest.mark.usefixtures("_transaction_vide")
-@pytest.mark.parametrize(
-    ("cas", "payload"),
-    [
-        ("phase-sans-titre", {"phases": [{"numero": 1, "nb_jeh": 1}]}),
-        ("cle-inconnue", {"cle_inventee": 1}),
-        (
-            "intervenant-de-phase-sans-jeh",
-            {
-                "phases": [
-                    {
-                        "numero": 1,
-                        "titre": "P",
-                        "nb_jeh": 1,
-                        "intervenants": [{"hubspot_contact_id": "C"}],
-                    }
-                ]
-            },
-        ),
-    ],
-)
 def test_met17_une_edition_invalide_est_rejetee_avant_et_apres_confirmation(
-    client, entetes_manage, make_etude, cas: str, payload: dict[str, Any]
+    client, entetes_manage, make_etude
 ) -> None:
     """CA : « une édition invalide est rejetée avec un message explicite ».
 
     Le même rejet, au même code, que la simulation soit appelée ou non : une saisie invalide est
-    refusée **avant** la confirmation, jamais après.
+    refusée **avant** la confirmation, jamais après. La règle violée importe peu ici : chaque
+    règle du schéma a son cas dans `test_etude_json.py::test_met07_json_invalide…` ; celle-ci,
+    un intervenant de phase sans JEH, n'y figure pas.
     """
     etude = make_etude()
+    payload = {
+        "phases": [
+            {"numero": 1, "titre": "P", "nb_jeh": 1, "intervenants": [{"hubspot_contact_id": "C"}]}
+        ]
+    }
 
     simulation = _simuler(client, entetes_manage, etude.id, payload)
     ecriture = _editer(client, entetes_manage, etude.id, payload)
 
-    assert simulation.status_code == 422, f"{cas} : {simulation.text}"
-    assert ecriture.status_code == 422, f"{cas} : {ecriture.text}"
+    assert simulation.status_code == 422, simulation.text
+    assert ecriture.status_code == 422, ecriture.text
     assert erreur(simulation)["code"] == "json_schema_invalid"
     assert erreur(simulation)["details"]["erreurs"]
     assert erreur(ecriture)["code"] == "json_schema_invalid"

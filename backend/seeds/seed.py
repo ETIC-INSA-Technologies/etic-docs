@@ -138,9 +138,9 @@ def semer_types_reference(db: Connection | Session) -> dict[str, list[str]]:
     (§15.15) — la règle de `services/avenants.py::configurer_avenants`, qu'un type adopté peut
     ne pas suivre.
 
-    Accepte une connexion (démarrage du conteneur) comme une session ORM (fixture de test
-    `types_reference`) : seules des instructions SQLAlchemy Core y passent. La transaction est
-    portée par l'appelant.
+    Accepte une connexion (démarrage du conteneur, instantané de la fixture de test
+    `types_reference`) comme une session ORM : seules des instructions SQLAlchemy Core y
+    passent. La transaction est portée par l'appelant.
     """
     existants = {
         ligne.code: ligne

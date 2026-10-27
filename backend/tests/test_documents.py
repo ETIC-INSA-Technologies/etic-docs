@@ -76,82 +76,78 @@ def test_adm01_sans_filtre_tout_est_liste(client, entetes_manage, catalogue) -> 
     assert len(reponse.json()["items"]) == 6
 
 
-@pytest.mark.parametrize(
-    ("filtres", "attendus"),
-    [
-        ({"etude": "{etude_a}"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
-        ({"etude_numero": "0421"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
-        ({"etude_numero": "0422"}, {"b_ce_brouillon"}),
-        ({"type": "CE"}, {"a_ce_brouillon", "a_ce_envoye", "b_ce_brouillon"}),
-        ({"type": "FA"}, {"a_fa_brouillon"}),
-        (
-            {"statut": "brouillon"},
-            {"a_ce_brouillon", "a_fa_brouillon", "b_ce_brouillon", "c_rm_jeanne"},
-        ),
-        ({"statut": "envoye"}, {"a_ce_envoye", "c_rm_paul"}),
-        ({"etude_numero": "0421", "type": "CE"}, {"a_ce_brouillon", "a_ce_envoye"}),
-        ({"etude_numero": "0421", "statut": "brouillon"}, {"a_ce_brouillon", "a_fa_brouillon"}),
-        ({"type": "CE", "statut": "brouillon"}, {"a_ce_brouillon", "b_ce_brouillon"}),
-        ({"etude": "{etude_a}", "type": "CE", "statut": "brouillon"}, {"a_ce_brouillon"}),
-        ({"etude_numero": "0421", "type": "CE", "statut": "signe"}, set()),
-        ({"etude": "{etude_b}", "etude_numero": "0421"}, set()),
-        ({"intervenant": CONTACT_JEANNE}, {"c_rm_jeanne"}),
-        ({"intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
-        ({"intervenant": "CONTACT-INCONNU"}, set()),
-        ({"etude_numero": "0423", "intervenant": CONTACT_JEANNE}, {"c_rm_jeanne"}),
-        ({"etude_numero": "0421", "intervenant": CONTACT_JEANNE}, set()),
-        ({"type": "RM", "intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
-        ({"intervenant": CONTACT_PAUL, "statut": "brouillon"}, set()),
-        (
-            {"etude": "{etude_c}", "type": "RM", "statut": "envoye", "intervenant": CONTACT_PAUL},
-            {"c_rm_paul"},
-        ),
-        ({"type": "CE", "intervenant": CONTACT_JEANNE}, set()),
-    ],
-    ids=[
-        "etude",
-        "etude_numero",
-        "etude_numero-autre",
-        "type-CE",
-        "type-FA",
+#: Cas d'ADM-01 : (nom, filtres, documents attendus du `catalogue`).
+CAS_FILTRES: list[tuple[str, dict[str, str], set[str]]] = [
+    ("etude", {"etude": "{etude_a}"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
+    ("etude_numero", {"etude_numero": "0421"}, {"a_ce_brouillon", "a_ce_envoye", "a_fa_brouillon"}),
+    ("etude_numero-autre", {"etude_numero": "0422"}, {"b_ce_brouillon"}),
+    ("type-CE", {"type": "CE"}, {"a_ce_brouillon", "a_ce_envoye", "b_ce_brouillon"}),
+    ("type-FA", {"type": "FA"}, {"a_fa_brouillon"}),
+    (
         "statut-brouillon",
-        "statut-envoye",
-        "etude+type",
+        {"statut": "brouillon"},
+        {"a_ce_brouillon", "a_fa_brouillon", "b_ce_brouillon", "c_rm_jeanne"},
+    ),
+    ("statut-envoye", {"statut": "envoye"}, {"a_ce_envoye", "c_rm_paul"}),
+    ("etude+type", {"etude_numero": "0421", "type": "CE"}, {"a_ce_brouillon", "a_ce_envoye"}),
+    (
         "etude+statut",
-        "type+statut",
+        {"etude_numero": "0421", "statut": "brouillon"},
+        {"a_ce_brouillon", "a_fa_brouillon"},
+    ),
+    ("type+statut", {"type": "CE", "statut": "brouillon"}, {"a_ce_brouillon", "b_ce_brouillon"}),
+    (
         "etude+type+statut",
-        "combinaison-vide",
-        "cles-contradictoires",
-        "intervenant-jeanne",
-        "intervenant-paul",
-        "intervenant-inconnu",
+        {"etude": "{etude_a}", "type": "CE", "statut": "brouillon"},
+        {"a_ce_brouillon"},
+    ),
+    ("combinaison-vide", {"etude_numero": "0421", "type": "CE", "statut": "signe"}, set()),
+    ("cles-contradictoires", {"etude": "{etude_b}", "etude_numero": "0421"}, set()),
+    ("intervenant-jeanne", {"intervenant": CONTACT_JEANNE}, {"c_rm_jeanne"}),
+    ("intervenant-paul", {"intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
+    ("intervenant-inconnu", {"intervenant": "CONTACT-INCONNU"}, set()),
+    (
         "etude+intervenant",
+        {"etude_numero": "0423", "intervenant": CONTACT_JEANNE},
+        {"c_rm_jeanne"},
+    ),
+    (
         "etude+intervenant-sans-croisement",
-        "type+intervenant",
-        "intervenant+statut",
+        {"etude_numero": "0421", "intervenant": CONTACT_JEANNE},
+        set(),
+    ),
+    ("type+intervenant", {"type": "RM", "intervenant": CONTACT_PAUL}, {"c_rm_paul"}),
+    ("intervenant+statut", {"intervenant": CONTACT_PAUL, "statut": "brouillon"}, set()),
+    (
         "etude+type+statut+intervenant",
+        {"etude": "{etude_c}", "type": "RM", "statut": "envoye", "intervenant": CONTACT_PAUL},
+        {"c_rm_paul"},
+    ),
+    (
         "intervenant-sur-famille-sans-intervenant",
-    ],
-)
-def test_adm01_filtres_combinables(
-    client, entetes_manage, catalogue, filtres: dict[str, str], attendus: set[str]
-) -> None:
+        {"type": "CE", "intervenant": CONTACT_JEANNE},
+        set(),
+    ),
+]
+
+
+def test_adm01_filtres_combinables(client, entetes_manage, catalogue, subtests) -> None:
     """ADM-01 : `etude` / `etude_numero` / `type` / `statut` / `intervenant` se cumulent et
-    s'intersectent."""
-    params = {
-        cle: valeur.format(
-            etude_a=catalogue["etude_a"].id,  # type: ignore[attr-defined]
-            etude_b=catalogue["etude_b"].id,  # type: ignore[attr-defined]
-            etude_c=catalogue["etude_c"].id,  # type: ignore[attr-defined]
-        )
-        for cle, valeur in filtres.items()
+    s'intersectent. Un seul `catalogue` pour tous les cas : sous-tests, chacun rapporté à part."""
+    etudes = {
+        nom: catalogue[nom].id  # type: ignore[attr-defined]
+        for nom in ("etude_a", "etude_b", "etude_c")
     }
+    for cas, filtres, attendus in CAS_FILTRES:
+        with subtests.test(cas=cas):
+            params = {cle: valeur.format(**etudes) for cle, valeur in filtres.items()}
 
-    reponse = client.get("/api/v1/documents", params=params, headers=entetes_manage)
+            reponse = client.get("/api/v1/documents", params=params, headers=entetes_manage)
 
-    assert reponse.status_code == 200, reponse.text
-    assert _ids(reponse) == {catalogue[cle].id for cle in attendus}  # type: ignore[attr-defined]
-    assert reponse.json()["total"] == len(attendus)
+            assert reponse.status_code == 200, (cas, reponse.text)
+            ids_attendus = {catalogue[cle].id for cle in attendus}  # type: ignore[attr-defined]
+            assert _ids(reponse) == ids_attendus, cas
+            assert reponse.json()["total"] == len(attendus), cas
 
 
 def test_adm01_document_porte_type_code_et_etude_numero(client, entetes_manage, catalogue) -> None:
@@ -190,7 +186,7 @@ def test_int04_lien_drive_deduit_et_aucun_contenu_binaire(
     assert "contenu" not in document
 
 
-def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_manage, catalogue):
+def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_manage):
     """ADM-01 : une faute de frappe dans un filtre doit se voir, pas produire un vide trompeur."""
     reponse = client.get("/api/v1/documents", params={"statut": "brouilon"}, headers=entetes_manage)
 
@@ -198,7 +194,7 @@ def test_adm01_statut_inconnu_signale_au_lieu_de_liste_vide(client, entetes_mana
     assert erreur(reponse)["code"] == "validation_error"
 
 
-def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_manage, catalogue) -> None:
+def test_adm01_numero_d_etude_mal_forme_refuse(client, entetes_manage) -> None:
     """ADM-01/MET-13 : `etude_numero` est un numéro à 4 chiffres, pas un texte libre."""
     reponse = client.get("/api/v1/documents", params={"etude_numero": "42"}, headers=entetes_manage)
 

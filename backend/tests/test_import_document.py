@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import Document
+from app.models import Document, Incoherence
 from app.services import statuts_document
 from tests.aides import base_contient, erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_CONTEXTE
@@ -61,24 +61,6 @@ def _importer(
 
 
 # --- Chemin complet (ADM-02, INT-03, INT-04) --------------------------------------------
-
-
-def test_adm02_le_fichier_est_depose_dans_le_dossier_de_l_etude(
-    client, entetes_manage, etude_et_type, drive_simule
-):
-    """INT-03 / §5.1.1 : `ETIC Docs/Etudes/0421 - CE`, dossier créé s'il n'existe pas."""
-    etude, type_document = etude_et_type
-
-    reponse = _importer(client, entetes_manage, etude, type_document)
-
-    assert reponse.status_code == 201, reponse.text
-    noms_dossiers = [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if appel["body"].get("mimeType", "").endswith("folder")
-    ]
-    assert noms_dossiers == ["Etudes", "0421 - CE"]
-    assert drive_simule.fichiers[-1]["name"] == "convention.pdf"
 
 
 def test_int04_la_base_ne_stocke_que_la_reference(
@@ -333,7 +315,8 @@ def test_int03_le_client_drive_est_partage_d_un_import_a_l_autre(
     """Un client Drive par processus : le second import retrouve le dossier **en cache**.
 
     Un client neuf à chaque import rendait le cache de dossiers et le verrou de création
-    inopérants — deux imports simultanés pouvaient créer deux `0421 - CE`.
+    inopérants — deux imports simultanés pouvaient créer deux `0421 - CE`. Le premier import
+    crée `ETIC Docs/Etudes/0421 - CE` et y dépose le fichier (ADM-02, INT-03, §5.1.1).
     """
     etude, type_document = etude_et_type
     assert _importer(client, entetes_manage, etude, type_document).status_code == 201
@@ -343,12 +326,11 @@ def test_int03_le_client_drive_est_partage_d_un_import_a_l_autre(
 
     assert reponse.status_code == 201, reponse.text
     assert len(drive_simule.parametres("list")) == recherches_apres_premier
-    dossiers_crees = [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if appel["body"].get("mimeType", "").endswith("folder")
+    assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE"]
+    assert [fichier["name"] for fichier in drive_simule.fichiers] == [
+        "convention.pdf",
+        "annexe.pdf",
     ]
-    assert dossiers_crees == ["Etudes", "0421 - CE"]
 
 
 # --- Refus de l'import faute de synchronisation (MET-10, cahier §5.1.1) -----------------
@@ -401,8 +383,9 @@ def test_une_etude_incoherente_refuse_l_import(
     """Transaction renommée : la resynchronisation refuse (MET-15), donc l'import aussi.
 
     Même verdict que MET-10 sur toute autre action (`test_synchronisation_action.py`) : une
-    règle unique, plus d'exception à faire tenir avec elle. L'incohérence, elle, est consignée
-    et l'incident journalisé — un refus muet laisserait l'utilisateur sans rien à corriger.
+    règle unique, plus d'exception à faire tenir avec elle (décision du 2026-09-24, cahier
+    §5.1.1). L'incohérence, elle, est consignée et l'incident journalisé — un refus muet
+    laisserait l'utilisateur sans rien à corriger.
     """
     etude, type_document = etude_et_type
     transaction_hubspot("9999 - Transaction renommée dans HubSpot")
@@ -420,6 +403,8 @@ def test_une_etude_incoherente_refuse_l_import(
     assert [e.details["nature"] for e in evenements_audit(db, action="incoherence.detection")] == [
         "numero_divergent"
     ]
+    # Le constat survit au 409 : l'incohérence est en base.
+    assert [ligne.nature for ligne in db.query(Incoherence)] == ["numero_divergent"]
     (refus,) = [
         r
         for r in caplog.records
@@ -538,12 +523,7 @@ def test_met16_un_rm_atterrit_dans_le_dossier_de_son_intervenant(
     )
 
     assert reponse.status_code == 201, reponse.text
-    noms_dossiers = [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if appel["body"].get("mimeType", "").endswith("folder")
-    ]
-    assert noms_dossiers == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
+    assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE", "Intervenants", "Jeanne Martin"]
     assert reponse.json()["hubspot_contact_id"] == CONTACT_JEANNE
 
 
@@ -563,16 +543,20 @@ def test_met16_le_rm_apparait_sous_son_intervenant_dans_l_explorateur(
 
 
 def test_met18_ni_le_prenom_ni_le_nom_de_l_intervenant_n_entrent_en_base(
-    client, entetes_manage, etude_avec_intervenant, drive_simule
+    client, entetes_manage, etude_avec_intervenant, drive_simule, db: Session
 ):
     """MET-18 / NFR-05 : le nom sert à nommer un dossier Drive, puis disparaît — ni colonne,
-    ni payload JSON, ni entrée d'audit ne le portent."""
+    ni payload JSON, ni entrée d'audit ne le portent. NFR-04 : l'entrée d'audit de l'import
+    porte l'identifiant de contact, jamais le nom."""
     etude, recapitulatif = etude_avec_intervenant
     _importer(client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE)
 
     assert not base_contient("Jeanne")
     assert not base_contient("Martin")
     assert base_contient(CONTACT_JEANNE)
+    entree = evenements_audit(db, action="document.import")[-1]
+    assert entree.details["hubspot_contact_id"] == CONTACT_JEANNE, "NFR-04 : audit de l'import"
+    assert "Jeanne" not in str(entree.details), "NFR-04 : audit de l'import"
 
 
 def test_met16_un_rm_sans_intervenant_est_refuse_sans_rien_deposer(
@@ -681,12 +665,7 @@ def test_met16_un_document_d_une_autre_famille_reste_a_la_racine_de_l_etude(
 
     assert reponse.status_code == 201, reponse.text
     assert reponse.json()["hubspot_contact_id"] is None
-    noms_dossiers = [
-        appel["body"]["name"]
-        for appel in drive_simule.parametres("create")
-        if appel["body"].get("mimeType", "").endswith("folder")
-    ]
-    assert noms_dossiers == ["Etudes", "0421 - CE"]
+    assert drive_simule.dossiers_crees() == ["Etudes", "0421 - CE"]
 
 
 def test_met16_un_intervenant_sans_nom_dans_hubspot_est_refuse(
@@ -742,18 +721,6 @@ def test_met16_un_rm_sur_une_etude_sans_intervenant_est_refuse(
     assert reponse.status_code == 422, reponse.text
     assert erreur(reponse)["details"]["errors"][0]["type"] == "intervenant_hors_etude"
     assert drive_simule.fichiers == []
-
-
-def test_nfr04_l_import_d_un_rm_journalise_l_identifiant_et_pas_le_nom(
-    client, entetes_manage, etude_avec_intervenant, drive_simule, db: Session
-):
-    """NFR-04 / MET-18 : l'entrée d'audit porte l'identifiant de contact, jamais le nom."""
-    etude, recapitulatif = etude_avec_intervenant
-    _importer(client, entetes_manage, etude, recapitulatif, hubspot_contact_id=CONTACT_JEANNE)
-
-    entree = evenements_audit(db, action="document.import")[-1]
-    assert entree.details["hubspot_contact_id"] == CONTACT_JEANNE
-    assert "Jeanne" not in str(entree.details)
 
 
 def test_nfr06_hubspot_indisponible_bloque_un_import_intervenant(

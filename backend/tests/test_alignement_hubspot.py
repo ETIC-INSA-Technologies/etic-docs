@@ -188,7 +188,7 @@ def test_une_etude_creee_sous_un_mauvais_numero_se_renumerote(
     assert carte("DEAL-4117")["incoherences"] == []
 
 
-def test_le_dossier_drive_suit_l_etude_et_sert_aux_imports_suivants(
+def test_le_dossier_drive_suit_l_etude_et_l_ancien_nom_ne_le_designe_plus(
     client,
     corriger,
     carte,
@@ -199,54 +199,10 @@ def test_le_dossier_drive_suit_l_etude_et_sert_aux_imports_suivants(
     drive_simule,
     db: Session,
 ):
-    """Dossier désigné par son nom : sans renommage, l'import suivant en créerait un second."""
-    etude = make_etude(numero="4117", hubspot_deal_id="DEAL-4117", type_contrat="CE")
-    type_document = make_type_document(code="CX")
-    route = transaction_hubspot("4117 - EDF", type_contrat="CE")
+    """Dossier désigné par son nom : sans renommage, l'import suivant de l'étude en créerait un
+    second.
 
-    def _importer():
-        return client.post(
-            "/api/v1/documents",
-            headers=entetes_manage,
-            files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-            data={
-                "etude_id": etude.id,
-                "type_document_id": type_document.id,
-                "statut": "brouillon",
-            },
-        )
-
-    assert _importer().status_code == 201
-    route.side_effect = None
-    transaction_hubspot("4118 - EDF", type_contrat="CC")
-    carte("DEAL-4117")
-
-    assert corriger("DEAL-4117").status_code == 200
-    assert _importer().status_code == 201
-
-    dossiers = {nom for (_, nom) in drive_simule.dossiers}
-    assert "4118 - CC" in dossiers
-    assert "4117 - CE" not in dossiers
-    crees = [
-        a["body"]["name"] for a in drive_simule.parametres("create") if "mimeType" in a["body"]
-    ]
-    assert crees.count("4117 - CE") == 1
-    assert "4118 - CC" not in crees
-    (entree,) = evenements_audit(db, action="etude.alignement_hubspot")
-    assert entree.details["dossier_drive_renomme"]
-
-
-def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
-    client,
-    corriger,
-    carte,
-    entetes_manage,
-    transaction_hubspot,
-    make_etude,
-    make_type_document,
-    drive_simule,
-):
-    """Le renommage passe par le client Drive **partagé** : c'est lui qui garde en cache les
+    Le renommage passe par le client Drive **partagé** : c'est lui qui garde en cache les
     dossiers déjà résolus. Renommé par un client à part, le dossier resterait connu du cache
     sous son ancien nom, et une nouvelle étude reprenant cet identifiant verserait ses
     documents dans le dossier d'une autre."""
@@ -275,6 +231,17 @@ def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
         identifiant for (_, nom), identifiant in drive_simule.dossiers.items() if nom == "4118 - CC"
     )
 
+    # L'étude renommée importe dans son dossier renommé, sans en créer un second.
+    assert _importer(etude.id).status_code == 201
+    dossiers = {nom for (_, nom) in drive_simule.dossiers}
+    assert "4118 - CC" in dossiers, "étude renommée"
+    assert "4117 - CE" not in dossiers, "étude renommée"
+    crees = drive_simule.dossiers_crees()
+    assert crees.count("4117 - CE") == 1, "étude renommée"
+    assert "4118 - CC" not in crees, "étude renommée"
+    (entree,) = evenements_audit(db, action="etude.alignement_hubspot")
+    assert entree.details["dossier_drive_renomme"], "étude renommée"
+
     # La transaction du successeur revendique `4117` : sans elle, la resynchronisation qui
     # ouvre l'import (MET-10) refuserait une étude incohérente, et rien ne serait déposé.
     successeur = make_etude(numero="4117", hubspot_deal_id="DEAL-4117-BIS", type_contrat="CE")
@@ -286,10 +253,7 @@ def test_l_ancien_nom_du_dossier_ne_designe_plus_le_dossier_renomme(
     )
     assert _importer(successeur.id).status_code == 201
 
-    crees = [
-        a["body"]["name"] for a in drive_simule.parametres("create") if "mimeType" in a["body"]
-    ]
-    assert crees.count("4117 - CE") == 2
+    assert drive_simule.dossiers_crees().count("4117 - CE") == 2, "successeur"
     dernier_fichier = drive_simule.fichiers[-1]
     assert dossier_renomme not in dernier_fichier["parents"]
 

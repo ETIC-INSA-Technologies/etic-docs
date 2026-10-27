@@ -856,8 +856,8 @@ dépôt, empreintes de la carte —, sauf `parametres` ; les fichiers du Drive n
 Un seul `TRUNCATE … RESTART IDENTITY`, **sans `CASCADE`** (une table hors liste qui en
 référencerait une ferait échouer plutôt que vider en silence), sous le rôle propriétaire : vider le
 journal est l'exception unique à NFR-04, faite par la migration, et le rôle applicatif garde son
-absence de droit de suppression (§9). Liste des tables recopiée, contrôlée par
-`tests/test_natures.py`. Le job « Migrations PostgreSQL » la joue sur des données (études, JSON,
+absence de droit de suppression (§9). Liste des tables recopiée (son contrôle par
+`tests/test_natures.py` est parti avec la fusion de `0001` à `0026`). Le job « Migrations PostgreSQL » la joue sur des données (études, JSON,
 une entrée d'audit, un paramètre) : tout disparaît sauf le paramètre. `downgrade` : sans
 restauration, ne fait rien.
 

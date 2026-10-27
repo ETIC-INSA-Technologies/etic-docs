@@ -386,7 +386,6 @@ def test_gen13_une_etude_trop_longue_pour_la_zone_refuse_avant_toute_copie(
     assert db.query(Document).count() == 0
 
 
-@pytest.mark.parametrize("lot_en_panne", [1, 2], ids=["composition", "remplacement"])
 def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
     client,
     entetes_manage,
@@ -396,8 +395,11 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
     drive_simule,
     docs_slides_simule,
     db: Session,
-    lot_en_panne: int,
 ):
+    """Une panne du lot de composition met la copie à la corbeille, sans rien référencer
+    (GEN-09, NFR-06). Celle du lot de remplacement qui suit est compensée par le même `try`
+    (`ecriture.generer`), quelle que soit l'étape :
+    `test_generation.py::test_nfr06_un_echec_du_remplissage_des_balises_…`."""
     type_document = type_pc()
     elements({"phases": _phases(3), "elements_client": []})
     presentations_reelles = docs_slides_simule.presentations
@@ -409,7 +411,7 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
 
         def batchUpdate(self, **kw: Any):  # noqa: N802 - nom imposé par l'API Google
             lots.append(1)
-            if len(lots) == lot_en_panne:
+            if len(lots) == 1:
                 drive_simule.appels.append(("batchUpdate.presentationId", kw))
                 return requete_en_panne(drive_simule, 500)
             return presentations_reelles().batchUpdate(**kw)
@@ -421,7 +423,7 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
         docs_slides_simule.presentations = presentations_reelles  # type: ignore[method-assign]
 
     _erreur(reponse, 502)
-    assert len(lots) == lot_en_panne
+    assert len(lots) == 1
     assert _a_la_corbeille(drive_simule, _copie(drive_simule)) is True
     assert db.query(Document).count() == 0
 

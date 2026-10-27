@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import inspect
 import textwrap
+from collections.abc import Callable
 from typing import Annotated, Any
 
 import httpx
@@ -17,12 +18,16 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
+from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from app.api.v1.carte import _exiger
 from app.auth.deps import Principal, get_principal_carte, mode_mock_actif
 from app.core.config import get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
+from app.models.etude import Etude
+from app.models.etude_json import EtudeJson
+from app.schemas.etude_json import SCHEMA_VERSION_COURANTE
 from tests.aides import erreur
 
 #: Toutes les routes de données de l'admin (`ARCHITECTURE.md` §7), hors `/auth` (ouvert à
@@ -39,8 +44,8 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
     ("GET", "/api/v1/documents", {}),
     ("GET", "/api/v1/types-document", {}),
     ("GET", "/api/v1/types-document/templates", {}),
-    ("GET", "/api/v1/types-document/1", {}),
-    ("GET", "/api/v1/types-document/1/balises", {}),
+    ("GET", "/api/v1/types-document/{type}", {}),
+    ("GET", "/api/v1/types-document/{type}/balises", {}),
     ("GET", "/api/v1/parametres", {}),
     ("POST", "/api/v1/etudes", {"json": {"hubspot_deal_id": "DEAL-NEW"}}),
     ("PUT", "/api/v1/etudes/{etude}/json", {"json": {"payload": {}, "confirmation": True}}),
@@ -61,25 +66,35 @@ ROUTES_ADMIN: list[tuple[str, str, dict[str, Any]]] = [
             }
         },
     ),
-    ("PATCH", "/api/v1/types-document/1", {"json": {"archive": True}}),
-    ("DELETE", "/api/v1/types-document/1", {}),
-    ("PUT", "/api/v1/types-document/1/balises", {"json": {"balises": []}}),
+    ("PATCH", "/api/v1/types-document/{type}", {"json": {"archive": True}}),
+    ("DELETE", "/api/v1/types-document/{type}", {}),
+    ("PUT", "/api/v1/types-document/{type}/balises", {"json": {"balises": []}}),
     ("PUT", "/api/v1/parametres/essai.reglage", {"json": {"valeur": 0.05}}),
     ("GET", "/api/v1/audit", {}),
 ]
 
 
+#: Identifiants qui ne désignent rien : un refus de droits précède toute recherche d'objet, et un
+#: 404 rendu avant lui serait vu comme tel (avec des objets réels, il serait masqué).
+IDENTIFIANTS_FICTIFS: dict[str, int] = {"etude": 987654, "document": 987654, "type": 987654}
+
+
 @pytest.fixture
 def contexte_routes(make_document, sources_externes) -> dict[str, int]:
-    """Une étude et un document réels : un 403 doit précéder tout 404, jamais l'inverse.
+    """Une étude et un document réels, pour les tests où le handler s'exécute (droits admis).
 
-    Les sources externes sont déclarées parce que le contexte agrégé (GEN-01) les lit : ces
-    tests portent sur les **droits**, ils ne doivent échouer ni sur un appel non mocké ni sur
-    ce que HubSpot répond.
+    Les refus (401, 403) s'éprouvent, eux, sur `IDENTIFIANTS_FICTIFS` : la garde doit répondre
+    sans qu'aucun objet existe. Les sources externes sont déclarées parce que le contexte agrégé
+    (GEN-01) les lit : ces tests portent sur les **droits**, ils ne doivent échouer ni sur un
+    appel non mocké ni sur ce que HubSpot répond.
     """
     sources_externes()
     document = make_document()
-    return {"etude": document.etude_id, "document": document.id}
+    return {
+        "etude": document.etude_id,
+        "document": document.id,
+        "type": document.type_document_id,
+    }
 
 
 def _appeler(
@@ -94,22 +109,40 @@ def _appeler(
     return client.request(methode, chemin, headers=entetes or {}, **options)
 
 
+def _exiger_partout(
+    client: TestClient,
+    routes: list[tuple[str, str, dict[str, Any]]],
+    contexte: dict[str, int],
+    entetes: dict[str, str] | None,
+    controle: Callable[[httpx.Response], bool],
+) -> None:
+    """Échoue en nommant chaque route dont la réponse ne passe pas le `controle`.
+
+    Toutes les routes sont appelées, même après un premier écart : l'échec les liste toutes,
+    chacune avec son statut et le début de son corps.
+    """
+    fautes = []
+    for methode, gabarit, options in routes:
+        try:
+            reponse = _appeler(client, methode, gabarit, options, contexte, entetes)
+        except Exception as exc:  # garde régressée : le handler atteint un appel non mocké
+            fautes.append(f"{methode} {gabarit} : {exc!r}")
+            continue
+        if not controle(reponse):
+            fautes.append(f"{methode} {gabarit} : {reponse.status_code} {reponse.text[:200]}")
+    assert not fautes, "\n".join(fautes)
+
+
 # --- AUTH-01 : sans session, rien ---------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("methode", "gabarit", "options"),
-    ROUTES_ADMIN,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
-)
-def test_auth01_401_sans_session(
-    client, contexte_routes, methode: str, gabarit: str, options: dict[str, Any]
-) -> None:
+def test_auth01_401_sans_session(client) -> None:
     """AUTH-01 : aucune session → `401 unauthenticated`, sur toutes les routes gardées."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, None)
 
-    assert reponse.status_code == 401, f"{methode} {gabarit} : {reponse.text}"
-    assert erreur(reponse)["code"] == "unauthenticated"
+    def refus(reponse: httpx.Response) -> bool:
+        return reponse.status_code == 401 and erreur(reponse)["code"] == "unauthenticated"
+
+    _exiger_partout(client, ROUTES_ADMIN, IDENTIFIANTS_FICTIFS, None, refus)
 
 
 def test_auth01_me_expose_la_session_courante(client, entetes_manage) -> None:
@@ -377,31 +410,24 @@ def test_auth08_le_controle_structurel_de_la_carte_voit_une_ecriture_sans_garde(
 
 
 @pytest.mark.parametrize("identite", ["entetes_read", "entetes_write"])
-@pytest.mark.parametrize(
-    ("methode", "gabarit", "options"),
-    ROUTES_ADMIN,
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN],
-)
 def test_auth08_read_et_write_refuses_sur_toute_route_admin(
-    request: pytest.FixtureRequest,
-    client,
-    contexte_routes,
-    identite: str,
-    methode: str,
-    gabarit: str,
-    options: dict[str, Any],
+    request: pytest.FixtureRequest, client, identite: str
 ) -> None:
     """AUTH-08 : un `read` comme un `write` reçoit `403` partout dans l'admin, consultations
     comprises — `write` n'ouvre que les écritures de la carte. Le 403 **dit** quelle permission
     manque."""
-    reponse = _appeler(
-        client, methode, gabarit, options, contexte_routes, request.getfixturevalue(identite)
-    )
 
-    assert reponse.status_code == 403, f"{methode} {gabarit} : {reponse.text}"
-    corps = erreur(reponse)
-    assert corps["code"] == "forbidden"
-    assert corps["details"]["required_permission"] == PERMISSION_MANAGE
+    def refus(reponse: httpx.Response) -> bool:
+        if reponse.status_code != 403:
+            return False
+        corps = erreur(reponse)
+        return (
+            corps["code"] == "forbidden"
+            and corps["details"]["required_permission"] == PERMISSION_MANAGE
+        )
+
+    entetes = request.getfixturevalue(identite)
+    _exiger_partout(client, ROUTES_ADMIN, IDENTIFIANTS_FICTIFS, entetes, refus)
 
 
 def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entetes_read) -> None:
@@ -410,25 +436,42 @@ def test_auth02_read_refuse_sur_import_multipart(client, contexte_routes, entete
         "/api/v1/documents",
         headers=entetes_read,
         files={"fichier": ("convention.pdf", b"%PDF-1.7", "application/pdf")},
-        data={"etude_id": contexte_routes["etude"], "type_document_id": 1},
+        data={"etude_id": contexte_routes["etude"], "type_document_id": contexte_routes["type"]},
     )
 
     assert reponse.status_code == 403, reponse.text
     assert erreur(reponse)["details"]["required_permission"] == PERMISSION_MANAGE
 
 
-@pytest.mark.parametrize(
-    ("methode", "gabarit", "options"),
-    [route for route in ROUTES_ADMIN if route[0] == "GET"],
-    ids=[f"{m}-{g}" for m, g, _ in ROUTES_ADMIN if m == "GET"],
-)
 def test_auth08_manage_passe_sur_les_consultations(
-    client, contexte_routes, entetes_manage, methode: str, gabarit: str, options: dict[str, Any]
+    client, contexte_routes, entetes_manage, drive_simule, db: Session
 ) -> None:
-    """AUTH-08 : un `manage` passe la garde sur toutes les consultations — ni 401 ni 403."""
-    reponse = _appeler(client, methode, gabarit, options, contexte_routes, entetes_manage)
+    """AUTH-08 : un `manage` passe la garde sur toutes les consultations, jusqu'au `200`.
 
-    assert reponse.status_code not in (401, 403), f"{methode} {gabarit} : {reponse.text}"
+    L'étude reçoit un JSON (sans lui, `/json` rend 404) et le Drive est simulé (la liste des
+    templates le lit) : toute réponse autre que `200` vient alors de la garde ou d'une régression.
+    """
+    etude = db.get(Etude, contexte_routes["etude"])
+    bloc_etude = {
+        "numero": etude.numero,
+        "hubspot_deal_id": etude.hubspot_deal_id,
+        "type_contrat": etude.type_contrat,
+        "titre": None,
+    }
+    db.add(
+        EtudeJson(
+            etude_id=etude.id,
+            payload={"schema_version": SCHEMA_VERSION_COURANTE, "etude": bloc_etude},
+            schema_version=SCHEMA_VERSION_COURANTE,
+        )
+    )
+    db.commit()
+    consultations = [route for route in ROUTES_ADMIN if route[0] == "GET"]
+
+    def admis(reponse: httpx.Response) -> bool:
+        return reponse.status_code == 200
+
+    _exiger_partout(client, consultations, contexte_routes, entetes_manage, admis)
 
 
 def test_auth08_un_read_garde_son_profil_et_sa_deconnexion(client, entetes_read) -> None:

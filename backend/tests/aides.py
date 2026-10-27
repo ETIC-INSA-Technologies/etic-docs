@@ -199,10 +199,20 @@ def arbre_ast(chemin: Path) -> ast.Module:
     return ast.parse(source(chemin), filename=str(chemin))
 
 
-def _identifiants_docstrings(arbre: ast.AST) -> set[int]:
+@functools.cache
+def noeuds_ast(chemin: Path) -> tuple[ast.AST, ...]:
+    """Tous les nœuds de `arbre_ast(chemin)`, dans l'ordre d'`ast.walk`, parcourus une fois.
+
+    Les balayages d'`app/` (MET-03, MET-13, stubs…) parcourent les mêmes arbres : chacun refaisait
+    son `ast.walk`, le plus coûteux de leurs travaux une fois l'analyse en cache.
+    """
+    return tuple(ast.walk(arbre_ast(chemin)))
+
+
+def _identifiants_docstrings(chemin: Path) -> set[int]:
     porteurs = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     identifiants: set[int] = set()
-    for noeud in ast.walk(arbre):
+    for noeud in noeuds_ast(chemin):
         if not isinstance(noeud, porteurs):
             continue
         corps = noeud.body
@@ -223,11 +233,10 @@ def litteraux_operants(chemin: Path) -> list[str]:
     *manipule* hors du module de mapping est un bug MET-03. L'analyse AST est ce qui permet
     de distinguer les deux, là où un `grep` confondrait tout.
     """
-    arbre = arbre_ast(chemin)
-    docstrings = _identifiants_docstrings(arbre)
+    docstrings = _identifiants_docstrings(chemin)
     return [
         noeud.value
-        for noeud in ast.walk(arbre)
+        for noeud in noeuds_ast(chemin)
         if isinstance(noeud, ast.Constant)
         and isinstance(noeud.value, str)
         and id(noeud) not in docstrings

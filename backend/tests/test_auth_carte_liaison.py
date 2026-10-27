@@ -714,16 +714,17 @@ def test_auth05_liage_inscrit_hubspot_id_chez_etic_members(
     assert json.loads(requete.content) == {"hubspot_id": "83871199"}
 
 
+#: Un refus par branche du service, qui ne distingue que le statut : `hubspot_id_already_set`
+#: suit le même chemin que `hubspot_id_taken` (409), et `forbidden` (scope absent) que
+#: `member_disabled` (403).
 @pytest.mark.parametrize(
     ("statut", "corps"),
     [
-        (409, {"error": {"code": "conflict", "details": {"reason": "hubspot_id_already_set"}}}),
         (409, {"error": {"code": "conflict", "details": {"reason": "hubspot_id_taken"}}}),
-        (403, {"error": {"code": "forbidden", "message": "Permission insuffisante."}}),
         (403, {"error": {"code": "member_disabled", "message": "Compte désactivé."}}),
         (401, {"error": {"code": "unauthenticated", "message": "Jeton applicatif invalide."}}),
     ],
-    ids=["deja-renseigne", "pris", "scope-absent", "membre-desactive", "jeton-revoque"],
+    ids=["pris", "membre-desactive", "jeton-revoque"],
 )
 def test_auth05_refus_amont_n_empeche_pas_le_liage_local(
     client, demarrer_liage, route_token, route_me, db: Session, caplog, statut, corps

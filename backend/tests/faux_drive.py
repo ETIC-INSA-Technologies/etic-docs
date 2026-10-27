@@ -112,6 +112,14 @@ class FauxServiceDrive:
         """Paramètres de chaque appel d'une méthode, dans l'ordre."""
         return [parametres for nom, parametres in self.appels if nom == methode]
 
+    def dossiers_crees(self) -> list[str]:
+        """Noms des dossiers créés (`files().create` d'un type dossier), dans l'ordre."""
+        return [
+            appel["body"]["name"]
+            for appel in self.parametres("create")
+            if appel["body"].get("mimeType", "").endswith("folder")
+        ]
+
     def _identifiant(self, prefixe: str) -> str:
         return f"{prefixe}-{next(self._sequence)}"
 

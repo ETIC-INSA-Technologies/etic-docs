@@ -22,6 +22,7 @@ from starlette.testclient import TestClient
 from app.auth.deps import Principal
 from app.core.errors import AppError
 from app.integrations.base import IntegrationError
+from app.models import Incoherence
 from app.services import etudes_json
 from tests.aides import erreur, evenements_audit
 from tests.conftest import CHEMIN_CARTE_RESYNC
@@ -318,8 +319,10 @@ def test_met15_un_renommage_signale_l_ecart_sans_renumeroter(
     }
     db.expire_all()
     assert db.get(type(etude), etude.id).numero == "0421"
-    # Aucune écriture, donc aucune trace : le refus précède le travail.
+    # Aucune écriture, donc aucune trace : le refus précède le travail. Le constat, lui, est
+    # consigné malgré le 409 (cahier §5.1.1).
     assert list(evenements_audit(db, action="json.resynchronisation")) == []
+    assert "numero_divergent" in {ligne.nature for ligne in db.query(Incoherence)}
 
 
 def test_met14_un_nom_de_transaction_non_conforme_bloque_la_synchronisation(

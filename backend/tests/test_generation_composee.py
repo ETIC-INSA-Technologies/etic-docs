@@ -438,7 +438,6 @@ def test_gen14_une_balise_ordinaire_du_seul_bloc_retire_ne_refuse_pas(
     ]
 
 
-@pytest.mark.parametrize("lot_en_panne", [1, 2], ids=["composition", "remplacement"])
 def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
     client,
     entetes_manage,
@@ -448,11 +447,11 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
     drive_simule,
     docs_slides_simule,
     db: Session,
-    lot_en_panne: int,
 ):
     """La composition passe par plusieurs requêtes : le lot des rendus, puis celui des balises.
-    Une panne de l'un ou de l'autre — le second laisse une copie à moitié composée — met la copie
-    à la corbeille, et rien n'est référencé (GEN-09, NFR-06)."""
+    Une panne du premier met la copie à la corbeille, et rien n'est référencé (GEN-09, NFR-06).
+    Celle du second est compensée par le même `try` (`ecriture.generer`), quelle que soit
+    l'étape : `test_generation.py::test_nfr06_un_echec_du_remplissage_des_balises_…`."""
     type_document = type_pvf()
     elements({"livrables": _livrables(2)})
     documents_reels = docs_slides_simule.documents
@@ -464,7 +463,7 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
 
         def batchUpdate(self, **kw: Any):  # noqa: N802 - nom imposé par l'API Google
             lots.append(1)
-            if len(lots) == lot_en_panne:
+            if len(lots) == 1:
                 drive_simule.appels.append(("batchUpdate.documentId", kw))
                 return requete_en_panne(drive_simule, 500)
             return documents_reels().batchUpdate(**kw)
@@ -476,7 +475,7 @@ def test_nfr06_un_echec_a_mi_composition_met_la_copie_a_la_corbeille(
         docs_slides_simule.documents = documents_reels  # type: ignore[method-assign]
 
     _erreur(reponse, 502)
-    assert len(lots) == lot_en_panne
+    assert len(lots) == 1
     assert _a_la_corbeille(drive_simule, _copie(drive_simule)) is True
     assert db.query(Document).count() == 0
 

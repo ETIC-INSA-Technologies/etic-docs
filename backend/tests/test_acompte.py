@@ -112,15 +112,30 @@ def test_gen18_sans_total_signe_la_base_part_du_prix_des_phases() -> None:
 
 
 @pytest.mark.parametrize("actif", [True, False])
-@pytest.mark.parametrize("pourcentage", [0, 0.5, 99.5, 100, 30.123])
+@pytest.mark.parametrize(
+    ("pourcentage", "motif"),
+    [
+        (-1, "pourcentage_hors_plage"),
+        (0, "pourcentage_hors_plage"),
+        (1e-300, "pourcentage_hors_plage"),
+        (0.5, "pourcentage_hors_plage"),
+        (99.5, "pourcentage_hors_plage"),
+        (100, "pourcentage_hors_plage"),
+        (30.123, "pourcentage_au_centieme"),
+    ],
+)
 def test_gen18_le_json_refuse_un_acompte_hors_plage_actif_ou_non(
-    actif: bool, pourcentage: float
+    actif: bool, pourcentage: float, motif: str
 ) -> None:
     """La plage de la fenêtre tient aussi pour une édition du JSON, que l'acompte soit actif ou
-    non (décision du 2026-10-21)."""
+    non (décision du 2026-10-21). Le bloc `acompte` et les entrées de la fenêtre (admin, carte)
+    ont le même type, `PourcentageAcompte` : les bornes se balaient ici, la route n'en rejoue
+    que deux."""
     with pytest.raises(AppError) as refus:
         valider_payload(_payload(acompte={"actif": actif, "pourcentage": pourcentage}))
-    assert "De 1 % à 99 %, au centième." in str(refus.value.details)
+    (erreur_json,) = refus.value.details["erreurs"]
+    assert (erreur_json["champ"], erreur_json["type"]) == ("acompte.pourcentage", motif)
+    assert erreur_json["message"] == "De 1 % à 99 %, au centième."
 
 
 @pytest.mark.parametrize("actif", [True, False])
@@ -579,25 +594,20 @@ def test_gen18_sans_acompte_enregistre_la_generation_est_refusee(
     assert {m["origine"] for m in manquantes} == {ORIGINE_DONNEE_ACOMPTE}
 
 
-@pytest.mark.parametrize("actif", [True, False])
 @pytest.mark.parametrize(
-    ("pourcentage", "motif"),
-    [
-        (-1, "pourcentage_hors_plage"),
-        (0, "pourcentage_hors_plage"),
-        (1e-300, "pourcentage_hors_plage"),
-        (0.5, "pourcentage_hors_plage"),
-        (99.5, "pourcentage_hors_plage"),
-        (100, "pourcentage_hors_plage"),
-        (30.123, "pourcentage_au_centieme"),
-    ],
+    ("actif", "pourcentage", "motif"),
+    [(False, 0.5, "pourcentage_hors_plage"), (True, 30.123, "pourcentage_au_centieme")],
 )
 def test_gen18_un_pourcentage_hors_plage_est_refuse_actif_ou_non(
     client, entetes_manage, etude, type_ce, db: Session, actif, pourcentage, motif
 ):
     """Une seule plage, de 1 % à 99 % au centième, que l'acompte soit actif ou non (décision du
     2026-10-21) : sous 1 %, une CE « 2 factures » imprimerait un acompte à 0,00 €. Rien n'est
-    écrit."""
+    écrit. Les bornes, actif ou non, se balaient sur le type partagé
+    (`test_gen18_le_json_refuse_un_acompte_hors_plage_actif_ou_non`) ; ici, une raison de
+    chaque sorte, pour le branchement de la route. Les bornes admises (1, 99, 30,25) le sont
+    sur le type partagé, et un pourcentage admis s'enregistre par la route, actif ou non, dans
+    les tests de pré-remplissage plus haut."""
     reponse = _enregistrer(
         client, entetes_manage, etude, type_ce, actif=actif, pourcentage=pourcentage
     )
@@ -606,18 +616,6 @@ def test_gen18_un_pourcentage_hors_plage_est_refuse_actif_ou_non(
     (refus,) = erreur(reponse)["details"]["errors"]
     assert (refus["loc"], refus["type"]) == (["body", "pourcentage"], motif)
     assert evenements_audit(db, action=audit.ACTION_ACOMPTE_CONFIRMATION) == []
-
-
-@pytest.mark.parametrize("actif", [True, False])
-@pytest.mark.parametrize("pourcentage", [1, 30.25, 99])
-def test_gen18_un_pourcentage_dans_la_plage_s_enregistre(
-    client, entetes_manage, etude, type_ce, actif, pourcentage
-):
-    reponse = _enregistrer(
-        client, entetes_manage, etude, type_ce, actif=actif, pourcentage=pourcentage
-    )
-
-    assert reponse.status_code == 200, reponse.text
 
 
 def test_gen18_la_carte_refuse_un_acompte_actif_infime(
@@ -666,29 +664,23 @@ def test_gen18_un_type_sans_acompte_est_refuse(client, entetes_manage, etude, ty
     assert evenements_audit(db, action=audit.ACTION_JSON_RESYNCHRONISATION) == []
 
 
-@pytest.mark.parametrize(
-    ("designation", "type_erreur"),
-    [
-        ({"livrable_id": "L-inconnu"}, "livrable_non_attendu"),
-        ({"hubspot_contact_id": "C-1"}, "intervenant_non_attendu"),
-    ],
-    ids=["livrable", "intervenant"],
-)
 def test_gen18_une_designation_que_le_type_n_attend_pas_est_refusee_avant_l_ecriture(
-    client, entetes_manage, etude, type_ce, respx_router, db: Session, designation, type_erreur
+    client, entetes_manage, etude, type_ce, respx_router, db: Session
 ):
     """Une CE ne désigne ni livrable ni intervenant : le refus de l'aperçu est opposé **avant**
     la resynchronisation et l'écriture (`fenetre.enregistrer_fenetre`), pas après — rien n'est
-    lu dans HubSpot, le bloc `acompte` n'est pas écrit."""
+    lu dans HubSpot, le bloc `acompte` n'est pas écrit. Livrable et intervenant passent par le
+    même contrôle (`fenetre._verifier_cible`) : l'intervenant suffit à en éprouver la place ;
+    `livrable_non_attendu` l'est par `test_documents_livrable.py`."""
     _enregistrer(client, entetes_manage, etude, type_ce, actif=True, pourcentage=30)
     lectures = lectures_transaction(respx_router, "DEAL-0421")
 
     reponse = _enregistrer(
-        client, entetes_manage, etude, type_ce, actif=True, pourcentage=40, **designation
+        client, entetes_manage, etude, type_ce, actif=True, pourcentage=40, hubspot_contact_id="C-1"
     )
 
     assert reponse.status_code == 422, reponse.text
-    assert erreur(reponse)["details"]["errors"][0]["type"] == type_erreur
+    assert erreur(reponse)["details"]["errors"][0]["type"] == "intervenant_non_attendu"
     assert lectures_transaction(respx_router, "DEAL-0421") == lectures
     db.expire_all()
     assert db.get(EtudeJson, etude.id).payload["acompte"] == {"actif": True, "pourcentage": 30.0}

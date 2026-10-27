@@ -48,11 +48,16 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-import psycopg
 import sqlalchemy as sa
-from psycopg import errors, sql
+
+# `psycopg` est importé par les fonctions qui se connectent, pas ici : la suite du backend
+# charge ce module pour ses comparaisons pures (`test_migrations_postgres.py`), sans base, et
+# l'import de psycopg y coûtait 0,1 à 0,3 s. Le job 5 l'importe au premier appel, au même effet.
+if TYPE_CHECKING:
+    import psycopg
 
 #: Le `backend/` de **ce** checkout, avant toute installation éditable : dans un worktree, le
 #: paquet installé est celui du checkout principal, et comparer la base à ses modèles ne
@@ -90,6 +95,9 @@ def _mot_de_passe(url: str) -> str:
 
 def provisionner() -> None:
     """Base et rôles comme sur ETIC Data (`docs/etic-data/README.md`, « Administration »)."""
+    import psycopg
+    from psycopg import sql
+
     url_proprietaire = _url("DATABASE_URL_OWNER")
     url_applicatif = _url("DATABASE_URL")
     base = urlsplit(url_proprietaire).path.lstrip("/")
@@ -138,6 +146,8 @@ def provisionner() -> None:
 
 def _refuse(connexion: psycopg.Connection, requete: str) -> bool:
     """Vrai si PostgreSQL refuse `requete` pour défaut de privilège — et rien d'autre."""
+    from psycopg import errors
+
     try:
         connexion.execute(requete)
     except errors.InsufficientPrivilege:
@@ -350,6 +360,8 @@ def _ecrire_dans_les_tables_du_lot2(applicatif: psycopg.Connection, echecs: list
     créée pour l'occasion porte les clés étrangères ; l'index partiel est éprouvé au passage —
     une seconde analyse **ouverte** sur la même étude est refusée, une analyse close acceptée.
     """
+    from psycopg import errors
+
     with applicatif.transaction(force_rollback=True):
         (etude_id,) = applicatif.execute(
             "INSERT INTO etudes (numero, type_contrat, hubspot_deal_id) "
@@ -397,6 +409,8 @@ def _supprimer_des_avenants(applicatif: psycopg.Connection, echecs: list[str]) -
 
     Transaction annulée, comme `_ecrire_dans_les_tables_du_lot2`.
     """
+    from psycopg import errors
+
     with applicatif.transaction(force_rollback=True):
         (etude_id,) = applicatif.execute(
             "INSERT INTO etudes (numero, type_contrat, hubspot_deal_id) "
@@ -438,6 +452,8 @@ def _retirer_une_balise(applicatif: psycopg.Connection, echecs: list[str]) -> No
 
     Transaction annulée, comme `_ecrire_dans_les_tables_du_lot2`.
     """
+    from psycopg import errors
+
     with applicatif.transaction(force_rollback=True):
         (type_id,) = applicatif.execute(
             "INSERT INTO types_document (code, libelle, famille, role_destinataire) "
@@ -478,6 +494,8 @@ def _retirer_une_balise(applicatif: psycopg.Connection, echecs: list[str]) -> No
 
 
 def verifier_tete() -> None:
+    import psycopg
+
     echecs: list[str] = []
 
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
@@ -562,6 +580,8 @@ def verifier_tete() -> None:
 
 
 def verifier_vide() -> None:
+    import psycopg
+
     with psycopg.connect(_url("DATABASE_URL_OWNER"), autocommit=True) as proprietaire:
         tables = [
             nom
