@@ -3,7 +3,7 @@
  * la saisie ; un bloc à corriger, ou ajouté, s'ouvre de lui-même.
  */
 
-import { Accordion, Button } from '@hubspot/ui-extensions';
+import { Accordion, Button, MultiSelect } from '@hubspot/ui-extensions';
 import { createRenderer } from '@hubspot/ui-extensions/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -69,6 +69,24 @@ describe('blocs repliables de l’éditeur de corrections', () => {
       { titre: 'L1 · Application · Code source · phase 1', ouvert: false },
       { titre: 'L2 · sans nom · Code source · à corriger', ouvert: true },
     ]);
+  });
+
+  it('rattache un élément aux phases choisies dans le menu', async () => {
+    const rendu = rendre();
+    rendu
+      .find(Button, (noeud) => noeud.text === 'Ajouter un élément')
+      .trigger('onClick');
+    await rendu.waitFor(() => rendu.find(MultiSelect, { label: 'Phases' }));
+    const menu = rendu.find(MultiSelect, { label: 'Phases' });
+    expect(menu.props.options).toEqual([
+      { label: '1. Réalisation', value: '1' },
+    ]);
+    menu.trigger('onChange', ['1'] as never);
+    await rendu.waitFor(() =>
+      expect(titres(rendu).at(-1)?.titre).toBe(
+        'Élément 1 · sans nom · phase 1 · à corriger',
+      ),
+    );
   });
 
   it('ouvre l’élément ajouté', async () => {

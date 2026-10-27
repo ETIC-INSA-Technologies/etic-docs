@@ -13,7 +13,7 @@
  *   « Monter », « Descendre », « Retirer », « Ajouter un livrable » (le SDK n'a pas de glisser-
  *   déposer). L'identifiant d'un livrable n'est jamais affiché : il repart tel quel.
  * - **Éléments à fournir par le client** : mêmes champs texte, et les phases où chacun est
- *   nécessaire (cases à cocher, au moins une, GEN-16) ; mêmes boutons que les livrables.
+ *   nécessaire (un menu à choix multiple, au moins une, GEN-16) ; mêmes boutons que les livrables.
  *
  * Chaque phase, livrable ou élément est un bloc encadré et replié (2026-10-27) : son titre en
  * résume la saisie (nom, phase, JEH…) et signale « à corriger » ; un clic l'ouvre sur ses champs.
@@ -31,13 +31,13 @@ import {
   Flex,
   Input,
   LoadingButton,
+  MultiSelect,
   NumberInput,
   Select,
   StepperInput,
   Text,
   TextArea,
   Tile,
-  ToggleGroup,
 } from '@hubspot/ui-extensions';
 import { useState, type ReactNode } from 'react';
 
@@ -455,7 +455,8 @@ function PhaseEditee({
         label="Description"
         name={`${nom}-description`}
         value={phase.description}
-        rows={2}
+        // Le gros de la phase tient dans sa description : la place de le lire sans défiler.
+        rows={6}
         readOnly={occupe}
         onInput={(valeur) => {
           onModifier({ description: valeur });
@@ -630,7 +631,9 @@ function LivrableEdite({
         label="Fonctionnalités"
         name={`${nom}-fonctionnalites`}
         value={livrable.fonctionnalites}
-        rows={2}
+        // Le gros du livrable tient dans ses fonctionnalités, comme celui d'une phase dans sa
+        // description.
+        rows={6}
         readOnly={occupe}
         onInput={(valeur) => {
           onModifier({ fonctionnalites: valeur });
@@ -747,15 +750,14 @@ function ElementClientEdite({
           onModifier({ format: valeur });
         }}
       />
-      <ToggleGroup
-        toggleType="checkboxList"
+      <MultiSelect
         name={`${nom}-phases`}
         label="Phases"
-        inline
+        placeholder="Choisir les phases"
+        readOnly={occupe}
         options={phases.map((phase) => ({
           label: `${phase.numero}. ${phase.titre}`,
           value: String(phase.numero),
-          readOnly: occupe,
         }))}
         value={element.phases.map(String)}
         error={element.phases.length === 0}
@@ -765,7 +767,7 @@ function ElementClientEdite({
             : undefined
         }
         onChange={(valeurs) => {
-          onModifier({ phases: phasesCochees(valeurs, ordre) });
+          onModifier({ phases: phasesCochees(valeurs.map(String), ordre) });
         }}
       />
       <TextArea
