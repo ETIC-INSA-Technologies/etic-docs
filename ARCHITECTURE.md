@@ -999,9 +999,13 @@ elle (journal d'audit, journaux, dumps) : `DATABASE.md` §10.
 **Backend** — `pytest`, `TestClient`, **SQLite en mémoire** + `AUTH_MODE=mock` : aucun Postgres
 nécessaire, suite complète en quelques secondes. `tests/__init__.py` pose l'environnement **avant**
 tout import de `app.*` (moteur et singleton de settings capturés à l'import ; un paquet s'initialise
-avant ses modules, ce que ruff ne peut pas réordonner). `conftest.py` construit l'app **une
-fois par session**, vide les tables entre chaque test et purge les états globaux (cache de
-settings, caches d'introspection et de droits, compteurs de la limitation de débit). Des
+avant ses modules, ce que ruff ne peut pas réordonner). `conftest.py` construit l'app et ouvre
+son `TestClient` (donc son `lifespan`) **une fois par session** ; la fixture `client` rejoue
+`check_startup_configuration` à chaque test, vide les cookies et ferme le pool HTTP partagé.
+Entre chaque test, il vide les tables et purge les états globaux (cache de settings, caches
+d'introspection et de droits, compteurs de la limitation de débit). Les tests qui lisent les
+sources du front ou de la carte portent le marqueur `croise` (`tests/test_marqueur_croise.py`) :
+`scripts/verifier.sh` ne rejoue qu'eux quand seuls le front ou la carte changent. Des
 **fabriques** en fixtures (`make_etude`, `make_document`, `make_type_document` — types libres
 seulement, dont `accepte_avenants` —, `type_reference` — un type de référence semé, modifié par
 attribut, liens d'avenant de départ compris —, `principal_manage`, `principal_write`, `principal_read`, `entetes_carte`) :

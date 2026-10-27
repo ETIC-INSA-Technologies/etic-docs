@@ -7,7 +7,8 @@ Ce module fournit :
 
 - l'application FastAPI construite **une fois par session** — compiler les schémas Pydantic
   de chaque route coûte plusieurs secondes, et rien dans l'app n'est mutable entre deux
-  tests ;
+  tests ; de même le `TestClient` et son `lifespan`, la fixture `client` le remettant à neuf
+  pour chaque test ;
 - l'isolation entre tests : tables vidées et **états globaux purgés** (cache de settings,
   cache d'introspection SSO, cache des dirigeants, client Drive partagé, correspondance
   HubSpot en vigueur, fournisseur de signature factice) ;
@@ -45,13 +46,14 @@ from app.auth.etic_members import (
     vider_cache_introspection,
 )
 from app.auth.hubspot_signature import EN_TETE_HORODATAGE, EN_TETE_SIGNATURE_V3
-from app.core.config import get_settings
+from app.core.config import check_startup_configuration, get_settings
 from app.core.constants import PERMISSION_MANAGE, PERMISSION_READ, PERMISSION_WRITE
 from app.core.db import SessionLocal, engine
 from app.core.limitation_debit import reinitialiser_limitation_debit
 from app.core.logging import set_correlation_id
 from app.core.natures import NATURES
 from app.integrations.annuaire import vider_cache_officiers
+from app.integrations.base import fermer_clients_partages
 from app.integrations.docs_slides import DocsSlidesClient, reinitialiser_client_docs_slides
 from app.integrations.drive import DriveClient, reinitialiser_client_drive
 from app.integrations.hubspot import (
@@ -157,15 +159,32 @@ def application() -> FastAPI:
     return create_app()
 
 
-@pytest.fixture
-def client(application: FastAPI) -> Iterator[TestClient]:
-    """Client HTTP avec `lifespan` actif.
+@pytest.fixture(scope="session")
+def _client_session(application: FastAPI) -> Iterator[TestClient]:
+    """Client ouvert **une fois par session** : le `lifespan` ne tourne qu'une fois.
 
-    Le `with` déclenche le cycle de vie, donc `check_startup_configuration` (NFR-02) : chaque
-    test vérifie au passage que la configuration de la suite est une configuration valide.
+    Ouvrir un `TestClient` démarre un thread (portail anyio) et le `lifespan` complet, soit
+    3 ms environ ; à 1 300 tests, c'était le premier coût de la suite. Les tests du démarrage
+    appellent eux-mêmes ce que le `lifespan` enchaîne, ou ouvrent leur propre `TestClient`.
     """
     with TestClient(application) as testeur:
         yield testeur
+
+
+@pytest.fixture
+def client(_client_session: TestClient) -> Iterator[TestClient]:
+    """Client HTTP de la session, remis à neuf pour le test.
+
+    `check_startup_configuration` (NFR-02) est rejoué ici : chaque test vérifie au passage que
+    la configuration de la suite — environnement modifié par le test compris — est valide,
+    comme le faisait le `lifespan` d'un client par test. Les cookies (session de l'admin,
+    liaison de la carte) ne passent pas d'un test à l'autre, et le pool HTTP partagé
+    (`fermer_clients_partages`) est fermé à la fin du test, comme à l'arrêt de l'application.
+    """
+    check_startup_configuration(get_settings())
+    yield _client_session
+    _client_session.cookies.clear()
+    _client_session.portal.call(fermer_clients_partages)
 
 
 @pytest.fixture

@@ -82,7 +82,8 @@ def test_nfr01_mode_mock_actif_leve_en_production(monkeypatch: pytest.MonkeyPatc
 
 
 def test_nfr02_configuration_de_la_suite_valide(client: TestClient) -> None:
-    """NFR-02 : le `lifespan` du client a déjà validé la configuration — il a servi la requête."""
+    """NFR-02 : le `lifespan` du client de session et la fixture `client` ont validé la
+    configuration — l'application a servi la requête."""
     assert client.get("/health").status_code == 200
 
 

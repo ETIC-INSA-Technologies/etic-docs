@@ -53,12 +53,12 @@ set -uo pipefail
 # une étape non jouée. Seuls échappent au poste : un avis de sécurité publié entre ce passage et
 # le push, et ce qui ne s'exerce que sur GitHub (résolution des actions, cache, concurrence).
 #
-# `admin` et `carte` sans `backend` rejouent aussi les tests pytest qui lisent leurs sources
-# (marqueur `croise` : contrat de la carte, libellés de l'admin, marqueurs) : ils sont du job 1,
-# mais c'est une modification du front ou de la carte qui les fait échouer ; un pytest complet
-# déjà vert sur le même contenu en tient lieu. Sans Docker, `migrations` et `images` sont
-# sautées ; demandées explicitement, elles font alors sortir en code 3. Les audits du job 3
-# sont des contrôles (réseau), joués à chaque exécution.
+# Le pytest du job 1 est joué en deux étapes : les tests qui lisent les sources du front ou de
+# la carte (marqueur `croise` : contrat de la carte, libellés de l'admin, marqueurs) à part,
+# aussi pour `admin` et `carte` — c'est une modification du front ou de la carte qui les fait
+# échouer —, et tous les autres, que seule une modification du backend relance. Sans Docker,
+# `migrations` et `images` sont sautées ; demandées explicitement, elles font alors sortir en
+# code 3. Les audits du job 3 sont des contrôles (réseau), joués à chaque exécution.
 CIBLES=(
   "backend     uv.lock à jour, ruff, pytest -n <workers>               (job 1)"
   "contrat     gen:api — régénère openapi.gen.ts s'il est périmé       (job 2)"
@@ -243,11 +243,14 @@ controles_projet() {
   fi
 }
 
-# Ce que pytest lit hors de `backend/` : le miroir de la carte et `app-hsmeta.json`
-# (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les marqueurs des deux
-# (`test_stubs.py`), le contrôle des listes du job 5 (`test_migrations_postgres.py`).
-lus_par_pytest=(backend .github/scripts frontend/src hubspot-card/src @venv)
-pytest_complet="cd backend && python -m pytest -n $workers --disable-warnings"
+# pytest en deux étapes, pour qu'une modification du front ou de la carte ne relance pas toute la
+# suite : seuls les tests `croise` lisent leurs sources — le miroir de la carte et
+# `app-hsmeta.json` (`test_contrat_carte.py`), les libellés de l'admin (`test_libelles.py`), les
+# marqueurs des deux (`test_stubs.py`). Hors de `backend/`, les autres ne lisent que le contrôle
+# des listes du job 5 (`test_migrations_postgres.py`). Un test qui lirait le front sans le
+# marqueur échapperait à l'empreinte ici, pas à la CI, qui joue toute la suite d'un coup.
+lus_par_pytest=(backend .github/scripts @venv)
+lus_par_croises=("${lus_par_pytest[@]}" frontend/src hubspot-card/src)
 
 etapes_projet() {
   if veut backend; then
@@ -259,12 +262,16 @@ etapes_projet() {
       "ruff check $python_lu && ruff format --check $python_lu" \
       -- backend .github/scripts 'scripts/*.py' scripts/ruff.toml @venv
     etape --lourd backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
-      "$pytest_complet" -- "${lus_par_pytest[@]}"
-  elif veut admin || veut carte; then
-    etape --couverte-par backend-tests "$pytest_complet" \
-      backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
-      "cd backend && python -m pytest --disable-warnings -m croise" \
+      "cd backend && python -m pytest -n $workers --disable-warnings -m 'not croise'" \
       -- "${lus_par_pytest[@]}"
+  fi
+  if veut backend || veut admin || veut carte; then
+    # Collecte bornée aux fichiers qui citent le marqueur : collecter toute la suite pour en
+    # garder 50 coûtait 3 s de plus que les tests eux-mêmes.
+    etape backend-croises "backend : tests croisés" '[0-9]+ (passed|failed|error)' \
+      "cd backend && python -m pytest --disable-warnings -m croise \
+\$(grep -l 'mark\.croise' tests/test_*.py)" \
+      -- "${lus_par_croises[@]}"
   fi
 
   if veut contrat; then
