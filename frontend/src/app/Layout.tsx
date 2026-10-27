@@ -3,6 +3,7 @@ import { useAuth } from "../auth/context";
 import { emailDistinct, nomAffichage } from "../auth/nomAffichage";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
+import { LogoEticDocs } from "../components/Logo";
 import { PageBoundary } from "./PageBoundary";
 
 interface EntreeNavigation {
@@ -35,7 +36,7 @@ export function Layout() {
           bas — même disposition que l'administration ETIC Members. */}
       <aside className="flex flex-col border-b border-line bg-surface lg:sticky lg:top-0 lg:h-screen lg:border-r lg:border-b-0">
         <div className="flex items-center gap-2 px-5 py-4">
-          <span className="size-2.5 rounded-full bg-accent" aria-hidden="true" />
+          <LogoEticDocs className="size-6" />
           <span className="text-sm font-semibold text-ink">ETIC Docs</span>
         </div>
 

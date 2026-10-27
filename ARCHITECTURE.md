@@ -902,7 +902,23 @@ en **data router** (`createBrowserRouter`).
   vide, jamais de spinner infini.
 - **Charte (CHA-01)** : thème clair, moderne, sobre. Accent orange HubSpot `#FF7A59` défini en
   **un point unique** — le thème Tailwind (`--color-accent`) ; aucune valeur `#FF7A59` en dur
-  ailleurs dans le code.
+  ailleurs dans le code. Les **logos** (`src/assets/*.svg`) font exception : l'orange appartient à
+  leur dessin, pas au thème.
+- **Marques** : `components/Logo.tsx` est le point unique d'emploi des logos. `LogoEtic` (le logo
+  de l'association) n'apparaît que sur l'écran de connexion — on y arrive sans session, avant
+  d'entrer dans l'outil ; `LogoEticDocs` partout où c'est l'application qui parle (colonne de
+  navigation, `ProfilPage`). L'onglet du navigateur porte la variante **sombre** :
+  `public/favicon.svg` est une copie à l'identique d'`assets/etic-docs-sombre.svg` — un second
+  fichier est inévitable, `index.html` le référençant en dur avant le bundle, hors de portée d'un
+  import. Retoucher le logo, c'est donc toucher aux **deux** fichiers.
+- **Cadrage : aucune marge dans le fichier.** Un `viewBox` épouse son dessin, la taille se règle
+  en CSS. Les trois ETIC Docs partagent `56 64 400 400` : collé en haut et en bas, plus 40 unités
+  de part et d'autre — non pas une marge, mais la **mise au carré** d'un dessin de 320 × 400, dont
+  l'onglet, les favoris et les tuiles d'écran d'accueil ont besoin. Le logo ETIC, en paysage, est
+  cadré au plus près (`26.16 73 200.84 107`). Les dimensions intrinsèques passées à `<img>` dans
+  `Logo.tsx` suivent ces `viewBox` : changer l'un sans l'autre déforme le logo.
+  La variante `etic-docs-sombre.svg` ne sert **que** de favicon — l'interface est en thème clair
+  (CHA-01) et n'a pas d'emploi pour elle.
 
 ## 9. Carte HubSpot (`hubspot-card/`)
 

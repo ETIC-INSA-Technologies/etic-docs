@@ -24,6 +24,7 @@ npm run build      # tsc -b && vite build
 | Session, permissions, gardes | `src/auth/` |
 | Arborescence de routes (Root → public → ProtectedRoute → Layout → PageBoundary) | `src/router.tsx` |
 | Composants maison (aucune bibliothèque UI) | `src/components/` |
+| Logos (ETIC, ETIC Docs) et leur emploi | `src/assets/*.svg`, `src/components/Logo.tsx` |
 | Configuration à l'exécution (`window.__ENV__`) | `src/env.ts`, `public/env.js`, `docker-entrypoint.sh` |
 
 **L'admin est réservée à `eticdocs.manage`.** `src/app/AccesAdmin.tsx` rend la page de profil
@@ -38,11 +39,14 @@ Thème clair, sobre. L'orange HubSpot est défini **en un seul point**, le thèm
 `src/index.css` (`--color-accent`). Critère d'acceptation vérifiable :
 
 ```bash
-grep -rin 'ff7a59' src public   # doit renvoyer EXACTEMENT une ligne : src/index.css
+grep -rin --include='*.ts' --include='*.tsx' --include='*.css' 'ff7a59' src public
+# doit renvoyer EXACTEMENT une ligne : src/index.css
 ```
 
 (La commande est volontairement limitée à `src`/`public` : le présent fichier contient le motif
-recherché et fausserait un décompte à l'échelle du dossier.)
+recherché et fausserait un décompte à l'échelle du dossier. Elle ignore les **images** —
+`src/assets/*.svg` et `public/favicon.svg` : l'orange y appartient au DESSIN des logos, que la
+charte ne pilote pas. Un logo ne suit pas `--color-accent` ; le changer, c'est changer le fichier.)
 
 Toute nuance dérivée passe par un utilitaire Tailwind (`hover:brightness-95`, `bg-accent/10`),
 jamais par une seconde valeur hexadécimale.

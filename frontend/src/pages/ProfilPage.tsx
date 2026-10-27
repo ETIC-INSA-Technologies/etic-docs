@@ -9,6 +9,7 @@ import {
 } from "../auth/permissions";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
+import { LogoEticDocs } from "../components/Logo";
 
 /** Préfixe des droits d'ETIC Docs : les autres codes éventuels ne concernent pas cette application. */
 const PREFIXE_DROITS = "eticdocs.";
@@ -32,7 +33,7 @@ export function ProfilPage() {
     <div className="flex min-h-screen items-center justify-center p-6">
       <div className="w-full max-w-md rounded-lg border border-line bg-surface p-8">
         <div className="flex items-center gap-2">
-          <span className="size-3 rounded-full bg-accent" aria-hidden="true" />
+          <LogoEticDocs className="size-6" />
           <h1 className="text-lg font-semibold text-ink">ETIC Docs</h1>
         </div>
 

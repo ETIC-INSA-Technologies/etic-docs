@@ -3,6 +3,7 @@ import { demarrerSso } from "../api/auth";
 import { useAuth } from "../auth/context";
 import { Button } from "../components/Button";
 import { ErrorState } from "../components/ErrorState";
+import { LogoEtic } from "../components/Logo";
 import { Skeleton } from "../components/Skeleton";
 
 /**
@@ -31,8 +32,11 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center p-6">
       <div className="w-full max-w-md rounded-lg border border-line bg-surface p-8">
-        <div className="flex items-center gap-2">
-          <span className="size-3 rounded-full bg-accent" aria-hidden="true" />
+        {/* Seul écran où c'est l'ASSOCIATION qui accueille, pas l'outil : on arrive ici
+            sans session, souvent depuis un lien, et le logo d'ETIC situe la maison avant
+            l'application. Ailleurs, c'est le logo d'ETIC Docs qui parle. */}
+        <div className="flex flex-col items-center gap-4 text-center">
+          <LogoEtic className="h-12 w-auto" />
           <h1 className="text-lg font-semibold text-ink">ETIC Docs — Administration</h1>
         </div>
 
