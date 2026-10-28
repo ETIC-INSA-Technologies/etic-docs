@@ -23,7 +23,9 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
   fonctionnalité soit juste — c'est le but du contrôle. Chaque recontrôle est **ciblé** sur ce
   qui a été corrigé (et ce que la correction a pu déplacer), pas un passage complet. Si le défaut
   peut s'écrire en test vitest, ajouter ce test d'abord : il le gardera corrigé sans navigateur.
-  Laisser la carte locale tourner pendant ces allers-retours (la carte se recharge à chaud).
+  La carte locale est **arrêtée après chaque passage** et relancée pour le suivant : il n'y en a
+  qu'une sur le poste, et une autre session attend peut-être son tour (~1 min de plus par
+  recontrôle, plutôt qu'une carte gardée pendant toute la correction).
 - Pas pour : l'admin (`/demo-locale`), un changement backend sans effet visible sur la carte, un
   changement de texte que vitest couvre déjà.
 
@@ -36,8 +38,11 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
    - `.env.carte-test.local` absent ou incomplet → `hubspot-card/README.md` § 4 (action de Lino).
    - « HubSpot réclame un upload » (nouveau composant, `*-hsmeta.json` modifié) →
      `/deployer-carte dev`, puis relancer `start`.
-   - Ports pris par un autre checkout → `scripts/carte-locale.sh stop` d'abord (une seule carte
-     locale à la fois sur le poste).
+   - Carte locale prise par un autre checkout (une seule à la fois sur le poste) : `start`
+     **attend** qu'elle s'arrête, 4 min au plus (`CARTE_ATTENTE`, en secondes) — lancer la
+     commande avec `timeout: 600000`. Ne jamais l'arrêter par `stop` : une autre session s'en
+     sert. Toujours prise à l'échéance → `scripts/carte-locale.sh status`, et demander à Lino
+     plutôt que forcer.
    - La carte affiche « Session non reconnue » et le relais ne reçoit rien (`relais.log`) :
      HubSpot sert la carte déployée. La version locale n'est servie qu'à l'utilisateur HubSpot
      propriétaire de la clé `hs` du compte 52197696 (constaté le 2026-10-22) : cette clé doit
@@ -58,13 +63,14 @@ Playwright est lent (~30 s et ~55 k jetons par passage d'agent, plus chaque capt
    - « vérifier le badge « Developing locally » sous le titre de la carte » : sans lui, c'est la
      carte déployée qui s'affiche (prérequis de l'étape 1) ;
    - « relever les erreurs de la console » ; « ne rien créer hors de la carte ».
-4. **Lire** les captures rendues (`Read`), puis supprimer `.playwright-mcp/` et lancer
+4. **Arrêter dès le rapport de l'agent**, avant de lire ou de corriger quoi que ce soit :
+   `scripts/carte-locale.sh stop` (arrête aussi `hs project dev`, retire `local.json`). Puis
+   **lire** les captures rendues (`Read`), supprimer `.playwright-mcp/` et lancer
    `bash ~/.claude/scripts/nettoyer-playwright.sh` : il arrête tout serveur MCP ou Chromium
    resté orphelin (agent mort sans fermer son navigateur), même si l'agent l'a déjà lancé.
-5. **Défauts** : corriger, `scripts/verifier.sh`, puis recontrôle ciblé (étape 3, consigne
-   réduite à ce qui a changé) ; recommencer jusqu'à ce qu'il n'en reste plus.
-6. **Arrêter**, une fois la carte juste : `scripts/carte-locale.sh stop` (arrête aussi `hs project dev`, retire
-   `local.json`). Ne pas laisser tourner entre deux tâches.
+5. **Défauts** : corriger, `scripts/verifier.sh`, puis `start` (étape 1) et recontrôle ciblé
+   (étape 3, consigne réduite à ce qui a changé), et de nouveau l'étape 4 ; recommencer jusqu'à
+   ce qu'il n'en reste plus.
 
 ## Bon à savoir
 

@@ -3,7 +3,9 @@
 # (hubspot-card/README.md § 4 ; le pourquoi du relais : backend/scripts/carte_locale.py).
 #
 #   scripts/carte-locale.sh start [--reinit]  # API + relais, local.json, puis `hs project dev`
-#                                             # sur le compte de test ; base gardée sauf --reinit
+#                                             # sur le compte de test ; base gardée sauf --reinit.
+#                                             # Prise par un autre checkout : attend son arrêt
+#                                             # (CARTE_ATTENTE s, 240 par défaut)
 #   scripts/carte-locale.sh stop              # arrête les trois, retire local.json
 #
 # Oublié sans `stop`, tout s'arrête seul à la fin de la session Claude (ou du terminal) qui a
@@ -62,16 +64,7 @@ start() {
     exit 1
   fi
   mkdir -p "$ETAT"
-  if ecoute "$PORT_API" || ecoute "$PORT_RELAIS"; then
-    local autre
-    autre="$(cat "$ETAT/racine" 2>/dev/null || echo '?')"
-    if [[ "$autre" != "$RACINE" ]]; then
-      echo "Un port de la carte locale (:$PORT_API/:$PORT_RELAIS) est déjà pris (lancée" \
-        "depuis : $autre). Faire d'abord : $0 stop" >&2
-      exit 1
-    fi
-  fi
-  echo "$RACINE" >"$ETAT/racine"
+  reserver
   # Dès maintenant : un échec plus loin (hs qui réclame un upload) ne laisse rien sans gardien.
   lancer_gardien
   # Lu ligne à ligne plutôt que `source` : une valeur n'est jamais interprétée par le shell.
@@ -117,13 +110,47 @@ start() {
   echo "Journaux : $ETAT"
 }
 
+occupee() { ecoute "$PORT_API" || ecoute "$PORT_RELAIS" || hs_actif; }
+
+# Une seule carte locale sur le poste (ports fixes, une session `hs project dev` par compte de
+# test). Lancée depuis un autre checkout : attendre qu'elle s'arrête, jusqu'à $CARTE_ATTENTE s
+# (avec le démarrage qui suit, jusqu'à ~4 min, sous les 10 min d'une commande Bash de Claude),
+# plutôt que refuser. Le verrou rend la
+# vérification et la réservation atomiques : deux sessions en attente ne démarrent pas ensemble.
+reserver() {
+  local delai=${CARTE_ATTENTE:-240} debut=$SECONDS autre annonce=
+  exec 9>"$ETAT/verrou"
+  while :; do
+    flock 9
+    autre="$(cat "$ETAT/racine" 2>/dev/null || echo '?')"
+    if [[ "$autre" == "$RACINE" ]] || ! occupee; then
+      echo "$RACINE" >"$ETAT/racine"
+      flock -u 9
+      return 0
+    fi
+    flock -u 9
+    if ((SECONDS - debut >= delai)); then
+      echo "Carte locale toujours prise après ${delai}s (lancée depuis : $autre). Ne pas" \
+        "l'arrêter si une autre session s'en sert ; sinon : $0 stop" >&2
+      exit 1
+    fi
+    if [[ -z "$annonce" ]]; then
+      echo "  carte locale prise (lancée depuis : $autre) : attente de son arrêt," \
+        "${delai}s au plus"
+      annonce=1
+    fi
+    sleep 5
+  done
+}
+
 # Qui a lancé `start` : la session Claude la plus proche parmi les ancêtres (chaque commande
 # Bash d'une session est un shell éphémère), sinon le shell du terminal.
 proprietaire() {
   local p=$PPID cmd
   while [[ -n "$p" && "$p" -gt 1 ]]; do
     cmd="$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null)"
-    if [[ "$cmd" == *native-binary/claude* || "$cmd" == claude\ * || "$cmd" == */bin/claude\ * ]]; then
+    if [[ "$cmd" == *native-binary/claude* || "$cmd" == claude\ * ||
+      "$cmd" == */bin/claude\ * ]]; then
       echo "$p"
       return
     fi

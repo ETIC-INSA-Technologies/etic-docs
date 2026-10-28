@@ -56,6 +56,9 @@ scripts/carte-locale.sh start          # depuis la racine : backend local, local
 scripts/carte-locale.sh stop           # à la fin : arrête les trois, retire local.json
 ```
 
+Une seule carte locale sur le poste (ports fixes, une session `hs project dev`) : lancée depuis
+un autre checkout, `start` attend son arrêt (`CARTE_ATTENTE` secondes, 240 par défaut).
+
 `start` lance `hs project dev --project-account <compte> --testing-account <compte>` détaché
 (`--account` n'existe pas pour cette commande), journal dans `$TMPDIR/etic-docs-carte/hs.log`.
 Sans `stop`, tout s'arrête seul quand la session Claude (ou le terminal) qui a lancé `start` se
