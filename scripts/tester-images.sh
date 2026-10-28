@@ -11,7 +11,8 @@
 #
 # Différence voulue avec la CI : un réseau Docker jetable et des ports publiés au hasard sur la
 # boucle locale, plutôt que `--network host` et des ports fixes — un uvicorn ou un front lancé
-# sur le poste ne gêne pas. Conteneurs, réseau et images sont supprimés à la sortie.
+# sur le poste ne gêne pas. Conteneurs (volume de postgres compris), réseau et images sont
+# supprimés à la sortie.
 #
 # Usage : scripts/tester-images.sh
 set -euo pipefail
@@ -25,7 +26,8 @@ command -v docker > /dev/null || { echo "✘ Docker est introuvable" >&2; exit 2
 suffixe="eticdocs-images-$$"
 api="$suffixe-api" front="$suffixe-front" base="$suffixe-pg"
 nettoyer() {
-  docker rm --force "$api" "$front" "$base" > /dev/null 2>&1 || true
+  # `--volumes` : l'image postgres déclare un VOLUME, dont le volume anonyme resterait sinon.
+  docker rm --force --volumes "$api" "$front" "$base" > /dev/null 2>&1 || true
   docker network rm "$suffixe" > /dev/null 2>&1 || true
   docker image rm "$api" "$front" > /dev/null 2>&1 || true
 }

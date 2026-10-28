@@ -5,7 +5,7 @@
 # Même séquence que `.github/workflows/ci.yml` (job `migrations`), sur un PostgreSQL 18
 # jetable lancé par Docker : provisionnement comme ETIC Data, une seule tête, upgrade,
 # contrôles du catalogue, seed idempotent, downgrade base, schéma vide, upgrade rejoué.
-# Le conteneur est supprimé à la sortie, succès ou échec.
+# Le conteneur est supprimé à la sortie, succès ou échec, avec son volume de données.
 #
 # Usage : scripts/tester-migration.sh
 set -euo pipefail
@@ -18,7 +18,8 @@ alembic="$racine/backend/.venv/bin/alembic"
 command -v docker > /dev/null || { echo "✘ Docker est introuvable" >&2; exit 2; }
 
 conteneur="eticdocs-migrations-$$"
-nettoyer() { docker rm --force "$conteneur" > /dev/null 2>&1 || true; }
+# `--volumes` : l'image postgres déclare un VOLUME, dont le volume anonyme resterait sinon.
+nettoyer() { docker rm --force --volumes "$conteneur" > /dev/null 2>&1 || true; }
 trap nettoyer EXIT
 
 etape() { echo "── $*"; }
