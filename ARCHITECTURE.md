@@ -1051,7 +1051,7 @@ carte ».
    contre ce fichier est celle du build du job 4 (`tsc -b`) ;
 3. **vulnérabilités**, une étape par arbre, chacune jouée même si une autre échoue — `npm audit
    --audit-level=high` du front et de la carte, `pip-audit --strict` de `backend/uv.lock` exporté
-   sans le paquet local (absent de PyPI) ; job joué aussi un matin sur trois sur `main` (`schedule`),
+   sans le paquet local (absent de PyPI) ; job joué aussi un matin sur deux sur `main` (`schedule`),
    avec le job 6 — toute exception documentée en commentaire avec sa justification
    d'atteignabilité ;
    3 bis. **carte HubSpot** : `npm ci`, `lint`, `typecheck`, `format:check`, `vitest` ;
@@ -1076,7 +1076,7 @@ carte ».
    comme au job 5 (son entrypoint migre et seede, puis le lifespan contrôle la configuration) et
    sonde `/health` (90 s au plus), le frontend et sonde `/healthz` (30 s au plus). Seul job qui
    exerce les images : une montée d'image de base (PR `deps(docker)`) échappe aux autres. Joué
-   aussi un matin sur trois sur `main`, sur les images de base du jour.
+   aussi un matin sur deux sur `main`, sur les images de base du jour.
 
 Chaque job a un `timeout-minutes` ; dans un job à plusieurs contrôles, chacun tourne dès que
 l'installation a réussi. Sur `main`, un groupe de concurrence par commit : aucun run n'en annule un

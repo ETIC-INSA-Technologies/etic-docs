@@ -345,8 +345,7 @@ etapes_projet() {
       -- backend/Dockerfile backend/.dockerignore backend/pyproject.toml backend/uv.lock \
       backend/.python-version backend/app backend/alembic backend/alembic.ini backend/seeds \
       backend/scripts backend/docker-entrypoint.py frontend .github/scripts/migrations_postgres.py \
-      .github/scripts/python-image.sh .github/scripts/scanner-images.sh \
-      .github/scripts/cycles-images.sh .github/trivy \
+      .github/scripts/python-image.sh .github/scripts/scanner-images.sh .github/trivy \
       scripts/tester-images.sh @venv
   fi
 }

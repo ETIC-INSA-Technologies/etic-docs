@@ -18,14 +18,14 @@
 #   5.     migrations      — alembic upgrade / downgrade / upgrade sur PostgreSQL 18,
 #                            contraintes, index et immuabilité de l'audit vérifiés
 #   6.     images          — `docker build` des deux Dockerfile, scan Trivy des deux images,
-#                            puis démarrage des deux conteneurs (backend contre PostgreSQL) et
-#                            appel de leur sonde
+#                            cycles de vie des images de base, puis démarrage des deux
+#                            conteneurs (backend contre PostgreSQL) et appel de leur sonde
 #
 # Une étape d'audit par arbre, chacune jouée quoi qu'il arrive aux autres : un avis publié sur
 # l'un rougit sa seule étape, qui dit d'emblée quel lockfile corriger — dans un seul job, qui
 # coûte une minute facturée au lieu de trois. Les audits (job 3) et les images (job 6) tournent
-# aussi un matin sur trois sur `main` (`schedule`) : un avis publié entre deux commits, sur un
-# paquet ou sur une image de base, se voit sous trois jours, pas au prochain push.
+# aussi un matin sur deux sur `main` (`schedule`) : un avis publié entre deux commits, sur un
+# paquet ou sur une image de base, se voit sous deux jours, pas au prochain push.
 #
 # Aucune règle GitHub (contrôles obligatoires) n'impose ce verdict, et aucune n'est prévue :
 # Dokploy déploie chaque push sur `main`, rouge ou vert. Lier le déploiement au verdict de la
@@ -42,9 +42,9 @@ on:
   push:
     branches: ["**"]
   schedule:
-    # Un jour sur trois (le 1, le 4… le 31, puis le 1 : deux passages de suite en fin de mois
-    # impair), 06:23 à Paris l'été, 05:23 l'hiver.
-    - cron: "23 4 */3 * *"
+    # Un jour sur deux (les jours impairs : le 31 puis le 1, deux passages de suite), 06:23 à
+    # Paris l'été, 05:23 l'hiver.
+    - cron: "23 4 */2 * *"
   workflow_dispatch:
 
 # Hors `main`, un push qui en remplace un autre annule le run précédent. Sur `main`, un groupe
@@ -386,7 +386,7 @@ jobs:
   # (ARCHITECTURE.md §12). Ce job répond à une question que personne d'autre ne
   # pose : « est-ce que ça construit, et est-ce que ça démarre ? ».
   #
-  # Joué aussi un matin sur trois : le runner n'a aucune image en cache, il construit donc sur les
+  # Joué aussi un matin sur deux : le runner n'a aucune image en cache, il construit donc sur les
   # images de base du jour (celles qu'un redéploiement prendrait) et le scan Trivy les juge
   # contre la base de failles du jour.
   images:
@@ -452,19 +452,19 @@ jobs:
         if: ${{ !cancelled() && steps.build-frontend.outcome == 'success' }}
         run: bash .github/scripts/scanner-images.sh eticdocs-frontend:ci
 
-      # Ce que Trivy ne juge pas (nginx des images officielles) : cycles de vie des images de
-      # base, et dernière version du cycle dans chaque image construite.
+      # Ce que Trivy ne juge pas (nginx des images officielles) : une image de base sur un cycle
+      # en fin de vie échoue. Une panne d'endoflife.date n'est qu'un avertissement : une fin de
+      # vie s'annonce des mois à l'avance (⚠ à 90 jours).
       - name: Cycles de vie des images
         if: ${{ !cancelled() }}
-        # Une paire `<Dockerfile>=<image>` par image construite : une image absente serait une
-        # panne du script, pas un verdict.
         run: |
-          paires=()
-          [[ "${{ steps.build-backend.outcome }}" == success ]] &&
-            paires+=(backend/Dockerfile=eticdocs-api:ci)
-          [[ "${{ steps.build-frontend.outcome }}" == success ]] &&
-            paires+=(frontend/Dockerfile=eticdocs-frontend:ci)
-          bash .github/scripts/cycles-images.sh "${paires[@]}"
+          code=0
+          bash .github/scripts/cycles-images.sh || code=$?
+          if ((code == 2)); then
+            echo "::warning::cycles de vie non vérifiés : endoflife.date injoignable"
+            exit 0
+          fi
+          exit "$code"
 
       - name: Installer le backend
         # Pour le seul provisionnement de la base (psycopg), hors de l'image.

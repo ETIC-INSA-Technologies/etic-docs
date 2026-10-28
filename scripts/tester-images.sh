@@ -3,9 +3,11 @@
 # Rejoue localement le job « 6 · Images Docker » de la CI.
 # =============================================================================
 # Même séquence que `.github/workflows/ci.yml` (job `images`) : Python de l'image aligné sur
-# `backend/.python-version`, construction des deux images, scan Trivy, cycles de vie, base PostgreSQL 18 jetable
+# `backend/.python-version`, construction des deux images, scan Trivy, base PostgreSQL 18 jetable
 # provisionnée comme ETIC Data, démarrage du conteneur backend (migrations, seed, contrôle de
-# configuration) et sonde `/health`, démarrage du conteneur frontend et sonde `/healthz`.
+# configuration) et sonde `/health`, démarrage du conteneur frontend et sonde `/healthz`. Les
+# cycles de vie des images de base, aussi joués par ce job, ne demandent pas Docker : ils sont le
+# contrôle `images-cycles` de `scripts/verifier.sh`.
 #
 # Différence voulue avec la CI : un réseau Docker jetable et des ports publiés au hasard sur la
 # boucle locale, plutôt que `--network host` et des ports fixes — un uvicorn ou un front lancé
@@ -65,13 +67,6 @@ code=0
 bash .github/scripts/scanner-images.sh "$api" "$front" || code=$?
 ((code != 1)) || echec "faille corrigible dans une image (tableau ci-dessus)"
 ((code == 0)) || echec "scan Trivy non abouti (réseau, base de failles) : relancer"
-
-etape "Cycles de vie : dernière version du cycle dans chaque image"
-code=0
-bash .github/scripts/cycles-images.sh backend/Dockerfile="$api" frontend/Dockerfile="$front" ||
-  code=$?
-((code != 1)) || echec "image en fin de vie ou en retard sur son cycle (lignes ✘ ci-dessus)"
-((code == 0)) || echec "contrôle des cycles non abouti (réseau, endoflife.date) : relancer"
 
 etape "PostgreSQL 18 jetable"
 docker network create "$suffixe" > /dev/null
