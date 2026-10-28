@@ -12,7 +12,7 @@
 # Différence voulue avec la CI : un réseau Docker jetable et des ports publiés au hasard sur la
 # boucle locale, plutôt que `--network host` et des ports fixes — un uvicorn ou un front lancé
 # sur le poste ne gêne pas. Conteneurs (volume de postgres compris), réseau et images sont
-# supprimés à la sortie.
+# supprimés à la sortie, avec les images Trivy plus anciennes que l'épinglée.
 #
 # Usage : scripts/tester-images.sh
 set -euo pipefail
@@ -30,6 +30,34 @@ nettoyer() {
   docker rm --force --volumes "$api" "$front" "$base" > /dev/null 2>&1 || true
   docker network rm "$suffixe" > /dev/null 2>&1 || true
   docker image rm "$api" "$front" > /dev/null 2>&1 || true
+  retirer_anciennes_trivy || true
+}
+
+# Retire les images aquasec/trivy plus anciennes que celle épinglée (laissées par les montées
+# Dependabot). Par référence (`@digest`, `:tag`), jamais par identifiant ; une plus récente,
+# épinglée par un autre dépôt, est gardée.
+retirer_anciennes_trivy() {
+  local epinglee reference_s ligne etiquette digest refs ref cree
+  epinglee=$(sed -n 's|^FROM aquasec/trivy:[^@ ]*@\(sha256:[0-9a-f]*\)$|\1|p' \
+    "$racine/.github/trivy/Dockerfile")
+  [[ -n "$epinglee" ]] || return 0
+  cree=$(docker image inspect --format '{{.Created}}' "aquasec/trivy@$epinglee" 2> /dev/null) ||
+    return 0
+  # En secondes : `Created` peut venir en `Z` ou en heure locale.
+  reference_s=$(date -d "$cree" +%s)
+  while read -r ligne; do
+    read -r etiquette digest <<< "$ligne"
+    [[ "$digest" != "$epinglee" ]] || continue
+    refs=()
+    [[ "$digest" == "<none>" ]] || refs+=("aquasec/trivy@$digest")
+    [[ "$etiquette" == "<none>" ]] || refs+=("aquasec/trivy:$etiquette")
+    ((${#refs[@]})) || continue
+    cree=$(docker image inspect --format '{{.Created}}' "${refs[0]}" 2> /dev/null) || continue
+    (($(date -d "$cree" +%s) < reference_s)) || continue
+    for ref in "${refs[@]}"; do
+      docker image rm "$ref" > /dev/null 2>&1 || true
+    done
+  done < <(docker images aquasec/trivy --digests --format '{{.Tag}} {{.Digest}}')
 }
 trap nettoyer EXIT
 

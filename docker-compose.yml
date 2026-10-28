@@ -264,6 +264,9 @@ services:
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
     volumes:
       - ${BACKUP_DIR:-./backups}:/dumps
+      # VOLUME de l'image postgres, inutile à ce client : sinon un volume anonyme par création.
+      - type: tmpfs
+        target: /var/lib/postgresql
     entrypoint: ["/bin/sh", "-eu", "-c"]
     command:
       - |
