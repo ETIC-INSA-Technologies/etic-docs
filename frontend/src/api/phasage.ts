@@ -55,7 +55,8 @@ export function deposerAvecJeton(formulaire: FormData) {
 
 /**
  * `POST /api/v1/phasage` — dépôt depuis l'admin (ADM-06), multipart
- * `fichier` + `etude_id` + `reprise`.
+ * `fichier` + `etude_id` + `reprise`, et `contexte` facultatif (PHA-01) que la
+ * première analyse reçoit — comme sur la page de dépôt.
  *
  * `reprise: true` est la « reprise de zéro » de PHA-05 : sans elle, un dépôt sur
  * une étude qui a déjà une analyse ouverte revient en 409 `analyse_deja_ouverte`.

@@ -84,11 +84,13 @@ def _jeton_de(url: str) -> str:
     return url.rsplit("#jeton=", 1)[-1]
 
 
-def _deposer(client, jeton: str, *, contenu: bytes = PDF_PHASAGE, nom: str = "phasage.pdf"):
+def _deposer(
+    client, jeton: str, *, contenu: bytes = PDF_PHASAGE, nom: str = "phasage.pdf", **champs
+):
     return client.post(
         CHEMIN_DEPOT,
         files={"fichier": (nom, contenu, "application/pdf")},
-        data={"jeton": jeton},
+        data={"jeton": jeton, **champs},
     )
 
 
@@ -196,6 +198,38 @@ def test_auth09_un_lien_deja_utilise_est_refuse(
     assert reponse.status_code == 401
     assert erreur(reponse)["details"]["raison"] == "jeton_depot_deja_utilise"
     assert db.query(AnalysePhasage).count() == 1
+
+
+def test_pha01_le_contexte_du_depot_par_le_lien_part_avec_la_premiere_analyse(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Décision de Lino du 2026-10-28 : le contexte part dans la même requête que le fichier."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    reponse = _deposer(client, jeton, contexte="Les livrables sont remis en phase 3.")
+
+    assert reponse.status_code == 200, reponse.text
+    assert ia_factice.appels[0].contextes == ("Les livrables sont remis en phase 3.",)
+    (contexte,) = db.query(AnalysePhasage).one().contextes
+    assert contexte["membre_id"] == "M-1"
+
+
+def test_pha01_un_contexte_trop_long_ne_consomme_pas_le_lien(
+    client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Refusé avant le jeton : l'utilisateur raccourcit son texte et redépose avec le même lien."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
+
+    refus = _deposer(client, jeton, contexte="a" * 1001)
+
+    assert refus.status_code == 422
+    assert erreur(refus)["details"]["errors"][0]["loc"] == ["body", "contexte"]
+    assert drive_simule.fichiers == []
+    assert _deposer(client, jeton, contexte="a" * 1000).status_code == 200
 
 
 def test_auth09_un_droit_retire_apres_l_emission_refuse_le_depot(
@@ -308,14 +342,15 @@ def test_auth09_un_lien_expire_est_refuse(
 def test_auth09_le_jeton_fixe_l_etude_la_route_n_en_recoit_aucune(application) -> None:
     """CA d'AUTH-09 : le lien est rattaché à **une** étude — il n'en ouvre aucune autre.
 
-    Tenu par construction : la route de dépôt ne reçoit que le jeton et le fichier, aucun
-    champ d'étude. Il n'existe donc pas de jeton « présenté pour une autre étude ».
+    Tenu par construction : la route de dépôt ne reçoit que le jeton, le fichier et un
+    contexte facultatif en texte libre, aucun champ d'étude. Il n'existe donc pas de jeton
+    « présenté pour une autre étude ».
     """
     schema = application.openapi()["paths"][CHEMIN_DEPOT]["post"]
     assert not schema.get("parameters")
     reference = schema["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
     corps = application.openapi()["components"]["schemas"][reference.rsplit("/", 1)[-1]]
-    assert set(corps["properties"]) == {"jeton", "fichier"}
+    assert set(corps["properties"]) == {"jeton", "fichier", "contexte"}
 
 
 def test_auth09_un_jeton_de_forme_inattendue_est_refuse(client, drive_simule) -> None:

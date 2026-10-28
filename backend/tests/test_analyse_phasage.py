@@ -859,6 +859,105 @@ def test_pha05_un_second_completer_transmet_aussi_le_premier_contexte(
     assert _analyse(db, etude).etat == "prete"
 
 
+# --- PHA-01 : contexte au dépôt (décision de Lino du 2026-10-28) ---------------------------
+
+
+def test_pha01_le_contexte_du_depot_est_range_et_transmis_a_la_premiere_analyse(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Le contexte du dépôt part avec le premier appel, sans résultat précédent à corriger."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    reponse = _deposer(
+        client, entetes_manage, etude, contexte="  La phase 2 est offerte au client.  "
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    demande = ia_factice.appels[0]
+    assert demande.contextes == ("La phase 2 est offerte au client.",)
+    assert demande.resultat_precedent is None
+    (contexte,) = _analyse(db, etude).contextes
+    assert contexte["texte"] == "La phase 2 est offerte au client."
+    assert contexte["membre_id"] == "membre-gestionnaire"
+    assert contexte["ajoute_le"]
+    corps = client.get(f"{RACINE}/{etude.id}", headers=entetes_manage).json()["analyse"]
+    assert [c["texte"] for c in corps["contextes"]] == ["La phase 2 est offerte au client."]
+    # Journalisé comme un « compléter » : la longueur, jamais le texte (NFR-04).
+    evenement = evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE)[0]
+    assert evenement.details["longueur_contexte"] == len("La phase 2 est offerte au client.")
+    assert evenement.details["au_depot"] is True
+    assert "offerte" not in str(evenement.details)
+
+
+def test_pha01_le_contexte_du_depot_est_rejoue_par_un_completer(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """PHA-05 : un « compléter » transmet aussi le contexte donné au dépôt, en premier."""
+    hubspot()
+    ia_factice.programmer(
+        ExtractionPhasage.model_validate(extraction_lacunaire()),
+        ExtractionPhasage.model_validate(extraction_complete()),
+    )
+    _deposer(client, entetes_manage, etude, contexte="Contexte du dépôt.")
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer",
+        headers=entetes_manage,
+        json={"contexte": "Jeanne fait 5 JEH."},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert ia_factice.appels[-1].contextes == ("Contexte du dépôt.", "Jeanne fait 5 JEH.")
+    assert ia_factice.appels[-1].resultat_precedent is not None
+
+
+@pytest.mark.parametrize("contexte", ["", "   \n  "])
+def test_pha01_un_contexte_de_depot_vide_est_ignore(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session, contexte
+):
+    """Champ facultatif : vide ou blanc, le dépôt est celui d'avant — ni 422, ni contexte."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+
+    reponse = _deposer(client, entetes_manage, etude, contexte=contexte)
+
+    assert reponse.status_code == 200, reponse.text
+    assert ia_factice.appels[0].contextes == ()
+    assert _analyse(db, etude).contextes == []
+    assert evenements_audit(db, action=audit.ACTION_PHASAGE_CONTEXTE) == []
+
+
+def test_pha01_les_fins_de_ligne_du_formulaire_ne_comptent_qu_une_fois(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Un formulaire multipart envoie les sauts de ligne en CRLF : 999 caractères saisis,
+    dont 99 sauts de ligne, en font 1099 sur le fil, et restent admis — rangés en LF."""
+    hubspot()
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    saisi = "\n".join(["123456789"] * 100)
+    assert len(saisi) == 999
+
+    reponse = _deposer(client, entetes_manage, etude, contexte=saisi.replace("\n", "\r\n"))
+
+    assert reponse.status_code == 200, reponse.text
+    assert _analyse(db, etude).contextes[0]["texte"] == saisi
+
+
+def test_pha01_un_contexte_de_depot_trop_long_est_refuse_avant_tout_depot(
+    client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
+):
+    """Même borne que « compléter » : 422 sur `contexte`, rien sur le Drive, aucun appel."""
+    hubspot()
+
+    reponse = _deposer(client, entetes_manage, etude, contexte="a" * 1001)
+
+    assert reponse.status_code == 422
+    assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "contexte"]
+    assert drive_simule.fichiers == []
+    assert ia_factice.appels == ()
+    assert db.query(AnalysePhasage).count() == 0
+
+
 def test_pha03_une_analyse_abandonnee_pendant_l_appel_n_est_pas_rouverte(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, principal_manage, db: Session
 ):

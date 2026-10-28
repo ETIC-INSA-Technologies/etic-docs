@@ -4,8 +4,11 @@ import { ApiError, CODE_RESEAU } from "../api/client";
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../api/phasage";
 import { Button } from "../components/Button";
 import { ChampFichier } from "../components/ChampFichier";
+import { ChampContexte } from "../components/phasage/ChampContexte";
 import { useFichierPhasage } from "../hooks/useFichierPhasage";
 import { useDeposerAvecJeton } from "../hooks/usePhasage";
+import { refusChamp } from "../lib/erreurs";
+import { EXEMPLE_CONTEXTE_DEPOT } from "../lib/phasage";
 
 /**
  * AUTH-09 — page de dépôt du phasage technique.
@@ -111,6 +114,8 @@ function Formulaire({ jeton }: { jeton: string }) {
     const formulaire = new FormData();
     formulaire.append("jeton", jeton);
     formulaire.append("fichier", fichier);
+    // Dans la même requête que le fichier : le lien est consommé dès qu'il est présenté.
+    pdf.joindreContexte(formulaire);
     depot.mutate(formulaire);
   }
 
@@ -127,6 +132,13 @@ function Formulaire({ jeton }: { jeton: string }) {
         accept={ACCEPT_PHASAGE}
         desactive={depot.isPending}
         onChoisir={pdf.choisir}
+      />
+      <ChampContexte
+        libelle="Contexte (facultatif)"
+        valeur={pdf.contexte}
+        onChange={pdf.setContexte}
+        exemple={EXEMPLE_CONTEXTE_DEPOT}
+        desactive={depot.isPending}
       />
 
       {/* Le lien à usage unique est la seule chose que l'utilisateur risque de
@@ -244,6 +256,14 @@ function conduite(erreur: unknown): { titre: string; conduite: string; consomme:
       titre: "Serveur injoignable",
       conduite:
         "La connexion a échoué. Vérifiez votre réseau : si le dépôt a atteint le serveur, le lien a été consommé et il faut en demander un nouveau depuis la carte.",
+      consomme: false,
+    };
+  }
+  // Le contexte est contrôlé AVANT le jeton : son refus laisse le lien intact.
+  if (refusChamp(erreur, "contexte") !== null) {
+    return {
+      titre: "Contexte trop long",
+      conduite: "Raccourcissez le contexte, puis redéposez : ce lien est toujours valable.",
       consomme: false,
     };
   }

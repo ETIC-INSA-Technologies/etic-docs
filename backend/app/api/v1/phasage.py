@@ -47,6 +47,13 @@ router = APIRouter(prefix="/phasage", tags=["phasage"])
 
 IdEtude = Annotated[int, Path(ge=1, description="Identifiant de l'étude.")]
 
+#: Champ `contexte` des deux dépôts. Sans borne déclarée au formulaire : vide ou blanc, il est
+#: ignoré, et sa longueur se juge sans les blancs — `analyse_phasage.contexte_de_depot`.
+DESCRIPTION_CONTEXTE = (
+    "Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. "
+    "Vide ou blanc, il est ignoré."
+)
+
 
 @router.post("/depot", summary="Dépose un phasage depuis la page de dépôt (PHA-01, AUTH-09)")
 async def deposer_depuis_lien(
@@ -55,6 +62,7 @@ async def deposer_depuis_lien(
     taches: BackgroundTasks,
     jeton: Annotated[str, Form(description="Jeton du lien de dépôt, à usage unique.")],
     fichier: Annotated[UploadFile, File(description="Phasage technique, au format PDF.")],
+    contexte: Annotated[str | None, Form(description=DESCRIPTION_CONTEXTE)] = None,
 ) -> AnalyseOut:
     """Dépose le PDF du phasage et lance son analyse, au nom du membre du lien (AUTH-09).
 
@@ -80,7 +88,14 @@ async def deposer_depuis_lien(
     non enregistrée), plus ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est
     rangé dans le dossier Drive de l'étude, sans devenir un document d'étude : l'analyse le
     désigne (`lien_drive`).
+
+    **Le contexte facultatif est contrôlé avant le jeton** (décision de Lino du 2026-10-28) :
+    trop long, `422` sur `contexte` et le lien n'est pas consommé — l'utilisateur raccourcit
+    son texte et redépose avec le même lien. Ce contrôle ne lit rien de l'étude ni du membre :
+    le jeton reste la première chose qui ouvre l'accès à une donnée.
     """
+    # Garde seule : le service, qui reçoit le texte brut comme depuis l'admin, le normalise.
+    analyse_phasage.contexte_de_depot(contexte)
     autorisation = await run_in_threadpool(depot_phasage.consommer_jeton, jeton)
     permissions, is_superadmin = await resoudre_droits_carte(autorisation.membre_id)
     principal = replace(
@@ -95,6 +110,7 @@ async def deposer_depuis_lien(
         etude_id=autorisation.etude_id,
         fichier=fichier,
         principal=principal,
+        contexte=contexte,
     )
 
 
@@ -110,6 +126,7 @@ async def deposer_depuis_admin(
         bool,
         Form(description="Abandonne l'analyse ouverte et en commence une nouvelle (PHA-05)."),
     ] = False,
+    contexte: Annotated[str | None, Form(description=DESCRIPTION_CONTEXTE)] = None,
 ) -> AnalyseOut:
     """Même dépôt que depuis la page, pour un `eticdocs.manage` qui agit depuis l'admin.
 
@@ -125,6 +142,7 @@ async def deposer_depuis_admin(
         fichier=fichier,
         principal=principal,
         reprise=reprise,
+        contexte=contexte,
     )
 
 
@@ -137,6 +155,7 @@ async def _deposer(
     fichier: UploadFile,
     principal: Principal,
     reprise: bool = False,
+    contexte: str | None = None,
 ) -> AnalyseOut:
     """Dépôt commun aux deux surfaces : lire le fichier, déposer, lancer l'analyse.
 
@@ -153,6 +172,7 @@ async def _deposer(
         contenu=contenu,
         principal=principal,
         reprise=reprise,
+        contexte=contexte,
         request=request,
     )
     await run_in_threadpool(db.commit)

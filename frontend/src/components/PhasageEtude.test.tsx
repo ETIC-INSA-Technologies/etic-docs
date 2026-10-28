@@ -214,6 +214,26 @@ describe("phasage d'une étude", () => {
     expect((corps.get("fichier") as File).name).toBe("phasage.pdf");
     // Un premier dépôt n'est pas une reprise : l'envoyer en ferait une.
     expect(corps.get("reprise")).toBeNull();
+    // Sans contexte saisi, le champ facultatif ne part pas.
+    expect(corps.has("contexte")).toBe(false);
+  });
+
+  it("joint au dépôt le contexte saisi, sans ses blancs de bord", async () => {
+    const { actions } = simulerPhasage([etat()]);
+    rendre();
+
+    await screen.findByText(/Aucune analyse n'a encore eu lieu/);
+    fireEvent.change(screen.getByLabelText(/Phasage technique/), { target: { files: [pdf()] } });
+    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+      target: { value: "  La phase 3 est offerte au client.\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Déposer et lancer l'analyse" }));
+
+    await waitFor(() => {
+      expect(actions).toHaveLength(1);
+    });
+    const corps = actions[0]?.corps as FormData;
+    expect(corps.get("contexte")).toBe("La phase 3 est offerte au client.");
   });
 
   it("n'attend pas de phasage pour une convention cadre", async () => {

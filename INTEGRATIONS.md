@@ -1001,7 +1001,8 @@ L'analyse du phasage technique (cahier §5.6) : extraction structurée d'un PDF,
 schéma imposé, avec **déclaration des manques plutôt qu'inférence** (PHA-02).
 
 Le backend ne connaît que l'interface neutre de `integrations/ia/base.py` — entrée : PDF, schéma
-attendu, contexte complémentaire et résultat précédent éventuels ; sortie : résultat conforme au
+attendu, contextes complémentaires éventuels — dès le premier appel quand le dépôt en porte
+(PHA-01, 2026-10-28) — et résultat précédent éventuel ; sortie : résultat conforme au
 schéma et liste des manques. Deux implémentations : `claude.py` (réelle) et `factice.py` (double
 des tests, sans réseau). La prise en charge d'OpenAI relève du Lot 3 : elle s'écrira comme une
 troisième classe, sans toucher à l'appelant.
@@ -1109,7 +1110,8 @@ un appel réel — les trois premiers sur une étude de test, le dernier sur la 
 
 ### 6.4 Données transmises (NFR-05)
 
-Le PDF du phasage, le contexte complémentaire, le résultat précédent, le prompt système et la
+Le PDF du phasage, les contextes complémentaires (du dépôt et de « compléter »), le résultat
+précédent, le prompt système et la
 consigne d'analyse — **et rien d'autre**. Aucune donnée issue de HubSpot ni de l'annuaire. La
 lecture du catalogue des modèles (§6.2) n'envoie que la clé : une requête `GET` sans corps.
 

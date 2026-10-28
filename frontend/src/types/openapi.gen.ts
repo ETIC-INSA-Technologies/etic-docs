@@ -1599,6 +1599,11 @@ export interface paths {
          *     non enregistrée), plus ceux de MET-10 (`502` HubSpot, `409 etude_incoherente`). Le PDF est
          *     rangé dans le dossier Drive de l'étude, sans devenir un document d'étude : l'analyse le
          *     désigne (`lien_drive`).
+         *
+         *     **Le contexte facultatif est contrôlé avant le jeton** (décision de Lino du 2026-10-28) :
+         *     trop long, `422` sur `contexte` et le lien n'est pas consommé — l'utilisateur raccourcit
+         *     son texte et redépose avec le même lien. Ce contrôle ne lit rien de l'étude ni du membre :
+         *     le jeton reste la première chose qui ouvre l'accès à une donnée.
          */
         post: operations["deposer_depuis_lien_api_v1_phasage_depot_post"];
         delete?: never;
@@ -2421,6 +2426,11 @@ export interface components {
         /** Body_deposer_depuis_admin_api_v1_phasage_post */
         Body_deposer_depuis_admin_api_v1_phasage_post: {
             /**
+             * Contexte
+             * @description Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. Vide ou blanc, il est ignoré.
+             */
+            contexte?: string | null;
+            /**
              * Etude Id
              * @description Étude qui reçoit le phasage.
              */
@@ -2439,6 +2449,11 @@ export interface components {
         };
         /** Body_deposer_depuis_lien_api_v1_phasage_depot_post */
         Body_deposer_depuis_lien_api_v1_phasage_depot_post: {
+            /**
+             * Contexte
+             * @description Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. Vide ou blanc, il est ignoré.
+             */
+            contexte?: string | null;
             /**
              * Fichier
              * @description Phasage technique, au format PDF.

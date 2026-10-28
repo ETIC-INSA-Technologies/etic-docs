@@ -448,6 +448,7 @@ def _ouvrir_analyse(
     nom_fichier: str,
     membre_id: str,
     reprise: bool,
+    contextes: list[dict[str, str]],
     request: Any,
 ) -> AnalysePhasage:
     """Crée la ligne d'analyse, en abandonnant l'ouverte si c'est une reprise de zéro (PHA-05).
@@ -476,7 +477,7 @@ def _ouvrir_analyse(
         drive_file_id=drive_file_id,
         etat=ETAT_ANALYSE_EN_COURS,
         ecarts=[],
-        contextes=[],
+        contextes=contextes,
         nom_fichier=nom_fichier,
         membre_id=membre_id,
     )
@@ -504,6 +505,7 @@ async def deposer(
     contenu: bytes,
     principal: Principal,
     reprise: bool = False,
+    contexte: str | None = None,
     drive: DriveClient | None = None,
     hubspot: HubSpotClient | None = None,
     request: Any = None,
@@ -512,17 +514,22 @@ async def deposer(
 
     Ordre des opérations, et ce qu'il garantit (NFR-06) :
 
-    1. l'étude est éligible, le fichier est un PDF de taille acceptable, et la **clé du
-       fournisseur d'IA est lisible** — tout ce qui peut refuser le dépôt est vérifié avant que
-       quoi que ce soit ne soit déposé ou écrit ;
+    1. le contexte éventuel est admissible, l'étude est éligible, le fichier est un PDF de
+       taille acceptable, et la **clé du fournisseur d'IA est lisible** — tout ce qui peut
+       refuser le dépôt est vérifié avant que quoi que ce soit ne soit déposé ou écrit ;
     2. une analyse déjà ouverte refuse le dépôt (`409`), sauf reprise de zéro (PHA-05) ;
     3. **MET-10** : le JSON d'étude est resynchronisé, et le dépôt refusé si HubSpot est
        indisponible ou l'étude incohérente. Au titre d'une action de **phasage** : déposer un
        phasage, c'est reprendre le phasage, et un `phasage_incoherent` seul ne le refuse pas ;
     4. le PDF est déposé dans le dossier Drive de l'étude (INT-03) — sans ligne `documents`,
        le phasage n'étant pas un document d'étude (§15.11) ;
-    5. la ligne d'analyse naît `en_cours`, avec l'identifiant Drive du fichier ; l'appelant
-       lance la tâche de fond sur son identifiant, une fois la transaction validée.
+    5. la ligne d'analyse naît `en_cours`, avec l'identifiant Drive du fichier et, s'il y en
+       a un, le contexte du dépôt, rangé comme ceux de « compléter » ; l'appelant lance la
+       tâche de fond sur son identifiant, une fois la transaction validée.
+
+    `contexte` est facultatif (PHA-01, décision de Lino du 2026-10-28) : vide ou blanc, il
+    est ignoré et le dépôt est celui d'avant ; au-delà de 1000 caractères, `422` sur le champ
+    (`contexte_de_depot`). La première analyse le reçoit, sans résultat précédent à corriger.
 
     Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
     bornée par PHA-01, et le contrôler avant le dépôt suppose de l'avoir lu. Nom et signature
@@ -536,6 +543,7 @@ async def deposer(
     debut = perf_counter()
     etapes: dict[str, float] = {}
     with chronometrage.mesurer_dans(etapes, "verifications"):
+        texte_contexte = contexte_de_depot(contexte)
         etude = await run_in_threadpool(_verifier_etude, db, etude_id)
         verifier_fichier(nom_fichier, contenu)
         nom = documents.nom_fichier_sur(nom_fichier)
@@ -578,6 +586,7 @@ async def deposer(
             nom_fichier=fichier.nom or nom,
             principal=principal,
             reprise=reprise,
+            contexte=texte_contexte,
             request=request,
         )
     ligne.analyse_lancee_le = lancee_le
@@ -587,6 +596,7 @@ async def deposer(
             "analyse_id": ligne.id,
             "etude_id": etude.id,
             "taille_octets": len(contenu),
+            "longueur_contexte": len(texte_contexte or ""),
             "etapes_ms": etapes,
             "duree_ms": chronometrage.duree_ms(debut),
         },
@@ -602,9 +612,14 @@ def _referencer_depot(
     nom_fichier: str,
     principal: Principal,
     reprise: bool,
+    contexte: str | None,
     request: Any,
 ) -> AnalysePhasage:
-    """Ouvre l'analyse et journalise le dépôt (PHA-07) — synchrone, dans la transaction."""
+    """Ouvre l'analyse et journalise le dépôt (PHA-07) — synchrone, dans la transaction.
+
+    Un contexte de dépôt laisse en outre sa propre entrée `phasage.contexte`, comme un
+    « compléter » : l'audit d'une analyse dit de même tout contexte qu'elle a reçu.
+    """
     ligne = _ouvrir_analyse(
         db,
         etude=etude,
@@ -612,6 +627,7 @@ def _referencer_depot(
         nom_fichier=nom_fichier,
         membre_id=principal.membre_id,
         reprise=reprise,
+        contextes=[] if contexte is None else [_entree_contexte(contexte, principal)],
         request=request,
     )
     audit.enregistrer_membre(
@@ -629,6 +645,16 @@ def _referencer_depot(
         },
         request=request,
     )
+    if contexte is not None:
+        _journaliser_action(
+            db,
+            ligne,
+            principal=principal,
+            action=audit.ACTION_PHASAGE_CONTEXTE,
+            # Comme pour « compléter » : la longueur, pas le texte (NFR-04, §11.3).
+            details={"longueur_contexte": len(contexte), "au_depot": True},
+            request=request,
+        )
     return ligne
 
 
@@ -651,9 +677,10 @@ async def traiter(analyse_id: int, *, document: bytes | None = None) -> None:
     Ne lève jamais — une tâche de fond qui échoue n'a personne à qui répondre, et son échec doit
     se lire dans l'état de l'analyse, pas dans une trace que nul ne relit (NFR-06).
 
-    Les contextes complémentaires de PHA-05 sont relus sur la ligne, **tous** : une analyse qui
-    en porte est une reprise, et le résultat conservé est joint à la demande pour que le
-    fournisseur le reprenne au lieu de repartir de zéro.
+    Les contextes de la ligne sont relus, **tous**, et joints à la demande — celui du dépôt
+    (PHA-01) comme ceux de « compléter » (PHA-05). Quand un résultat est conservé, c'est une
+    reprise : il est joint aussi, pour que le fournisseur le reprenne au lieu de repartir de
+    zéro. Au premier appel, il n'y en a pas : le contexte du dépôt accompagne le document.
 
     `document` est le contenu que le dépôt vient de téléverser : il est analysé tel quel, sans
     le relire sur le Drive. Sans lui (« compléter »), le document est relu sur le Drive.
@@ -1646,8 +1673,11 @@ def _consigner_correction(
 
 
 def verifier_contexte(contexte: str) -> str:
-    """Contexte complémentaire admissible (PHA-05), ou `422` sur le champ — 1000 caractères."""
-    texte = (contexte or "").strip()
+    """Contexte complémentaire admissible (PHA-05), ou `422` sur le champ — 1000 caractères.
+
+    Les fins de ligne sont ramenées à LF avant de compter : un formulaire multipart (le dépôt)
+    les envoie en CRLF, et chacune compterait double contre le compteur de la saisie."""
+    texte = (contexte or "").replace("\r\n", "\n").strip()
     if not texte:
         raise champ_refuse(
             "contexte", "Écrivez ce qui manque avant de relancer l'analyse.", type_="value_error"
@@ -1662,6 +1692,26 @@ def verifier_contexte(contexte: str) -> str:
     return texte
 
 
+def contexte_de_depot(contexte: str | None) -> str | None:
+    """Contexte facultatif d'un dépôt (PHA-01) : `None` s'il est absent, vide ou blanc.
+
+    Présent, il passe par `verifier_contexte` — même borne, même refus `422` sur le champ
+    `contexte` que pour « compléter ».
+    """
+    if contexte is None or not contexte.strip():
+        return None
+    return verifier_contexte(contexte)
+
+
+def _entree_contexte(texte: str, principal: Principal) -> dict[str, str]:
+    """Un contexte tel que la ligne d'analyse le range (`contextes`), au dépôt comme après."""
+    return {
+        "texte": texte,
+        "membre_id": principal.membre_id,
+        "ajoute_le": maintenant().isoformat(),
+    }
+
+
 def _consigner_contexte(
     db: Session, ligne: AnalysePhasage, *, texte: str, principal: Principal, request: Any
 ) -> AnalysePhasage:
@@ -1672,14 +1722,7 @@ def _consigner_contexte(
     — un seul appel au fournisseur — et le contexte du premier n'est pas écrasé.
     """
     ligne = _relire_reprenable(db, ligne.id)
-    ligne.contextes = [
-        *(ligne.contextes or []),
-        {
-            "texte": texte,
-            "membre_id": principal.membre_id,
-            "ajoute_le": datetime.now(UTC).isoformat(),
-        },
-    ]
+    ligne.contextes = [*(ligne.contextes or []), _entree_contexte(texte, principal)]
     _poser(ligne, etat=ETAT_ANALYSE_EN_COURS)
     _journaliser_action(
         db,

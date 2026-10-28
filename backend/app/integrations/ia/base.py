@@ -99,8 +99,9 @@ class DemandeAnalyse[ResultatT: ResultatExtraction]:
     `schema` est le type Pydantic attendu en sortie : c'est lui qui est imposé au fournisseur
     par sa sortie structurée, **et** lui qui vérifie la réponse côté backend (PHA-02).
 
-    `contextes` sont les textes rédigés par les utilisateurs pour lever un manque (PHA-05),
-    **tous**, du plus ancien au plus récent : un second « compléter » ne doit pas faire perdre
+    `contextes` sont les textes rédigés par les utilisateurs, au dépôt (PHA-01) ou pour lever un
+    manque (PHA-05), **tous**, du plus ancien au plus récent ; au premier appel, ils viennent
+    sans `resultat_precedent` : un second « compléter » ne doit pas faire perdre
     ce que le premier avait apporté. `resultat_precedent` est le résultat conservé que le
     fournisseur doit reprendre et corriger à la lumière de ces contextes — pas une source
     d'information sur l'étude : le document et les contextes restent les seules autorités.

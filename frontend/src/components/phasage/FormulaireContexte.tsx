@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { TAILLE_MAX_CONTEXTE } from "../../api/phasage";
 import { useCompleterPhasage } from "../../hooks/usePhasage";
 import { MOTIF_SAISIE_EN_COURS, useSaisieSignalee } from "../../hooks/useSaisies";
 import { Button } from "../Button";
 import { ErrorState } from "../ErrorState";
-import { Field, Textarea } from "../Field";
+import { ChampContexte } from "./ChampContexte";
 
 /**
  * PHA-05 — un contexte rédigé en langage naturel, avec lequel l'analyse est relancée : le
@@ -31,22 +30,13 @@ export function FormulaireContexte({
 
   return (
     <div className="space-y-2">
-      <Field
+      <ChampContexte
         libelle="Contexte complémentaire"
-        indice={`${contexte.length} / ${TAILLE_MAX_CONTEXTE} caractères`}
-      >
-        {(id) => (
-          <Textarea
-            id={id}
-            rows={4}
-            value={texte}
-            maxLength={TAILLE_MAX_CONTEXTE}
-            disabled={complement.isPending}
-            placeholder={exemple}
-            onChange={(e) => setTexte(e.target.value)}
-          />
-        )}
-      </Field>
+        valeur={texte}
+        onChange={setTexte}
+        exemple={exemple}
+        desactive={complement.isPending}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variante={principale ? "primaire" : "secondaire"}

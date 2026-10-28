@@ -100,10 +100,14 @@ cite aucun code interne.
 """
 
 #: Consigne qui accompagne le document dans la requête. Volontairement courte : la règle est
-#: dans le prompt système, ce bloc ne fait que désigner la tâche et le document joint.
+#: dans le prompt système, ce bloc ne fait que désigner la tâche et le document joint. Elle
+#: nomme les contextes qui peuvent suivre : dès le dépôt (2026-10-28), un premier appel en
+#: porte sans fiche précédente pour dire qu'ils font autorité, et « ce seul document » les
+#: aurait contredits.
 CONSIGNE_ANALYSE: Final[str] = (
     "Voici le phasage technique de l'étude, en pièce jointe. Remplis la fiche structurée "
-    "à partir de ce seul document, et déclare tout ce qu'il ne précise pas."
+    "à partir de ce document et des contextes complémentaires qui suivent, s'il y en a, et "
+    "déclare tout ce qu'ils ne précisent pas."
 )
 
 _MARQUEUR_CONTEXTE: Final[str] = "CONTEXTE COMPLÉMENTAIRE"

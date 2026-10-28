@@ -1,12 +1,15 @@
 import { ACCEPT_PHASAGE, TAILLE_MAX_PHASAGE_LIBELLE } from "../../api/phasage";
 import { useFichierPhasage } from "../../hooks/useFichierPhasage";
 import { useDeposerPhasage } from "../../hooks/usePhasage";
+import { EXEMPLE_CONTEXTE_DEPOT } from "../../lib/phasage";
 import { Button } from "../Button";
 import { ChampFichier } from "../ChampFichier";
 import { ErrorState } from "../ErrorState";
+import { ChampContexte } from "./ChampContexte";
 
 /**
- * Dépôt d'un PDF, avec ou sans reprise de zéro.
+ * Dépôt d'un PDF, avec ou sans reprise de zéro, et un contexte facultatif que la première
+ * analyse reçoit avec le document (PHA-01).
  *
  * Les contrôles de forme sont faits AVANT l'envoi — un fichier qui n'est pas un
  * PDF ou qui dépasse la taille admise ne part pas. Ici, aucun lien n'est en jeu ;
@@ -31,6 +34,7 @@ export function FormulaireDepot({
     formulaire.append("fichier", fichier);
     formulaire.append("etude_id", etudeId);
     if (reprise) formulaire.append("reprise", "true");
+    pdf.joindreContexte(formulaire);
     depot.mutate(formulaire, { onSuccess: pdf.vider });
   }
 
@@ -41,6 +45,13 @@ export function FormulaireDepot({
         accept={ACCEPT_PHASAGE}
         desactive={depot.isPending}
         onChoisir={pdf.choisir}
+      />
+      <ChampContexte
+        libelle="Contexte (facultatif)"
+        valeur={pdf.contexte}
+        onChange={pdf.setContexte}
+        exemple={EXEMPLE_CONTEXTE_DEPOT}
+        desactive={depot.isPending}
       />
 
       {pdf.refus && (

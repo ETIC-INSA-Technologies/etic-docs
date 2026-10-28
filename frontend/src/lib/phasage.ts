@@ -75,6 +75,11 @@ export function analyseFermee(etat: EtatAnalyse): boolean {
   return etat === "appliquee" || etat === "abandonnee" || etat === "echouee";
 }
 
+/** Exemple du contexte facultatif d'un dépôt (PHA-01) : ce que le document ne dit pas, ou
+ *  dit mal, et que l'analyse doit savoir dès son premier passage. */
+export const EXEMPLE_CONTEXTE_DEPOT =
+  "La phase 3 est offerte au client ; les semaines sont comptées depuis la signature.";
+
 /* -- Contrôle d'un fichier avant l'envoi ---------------------------------- */
 
 /**

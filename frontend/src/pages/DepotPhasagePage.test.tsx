@@ -75,6 +75,8 @@ describe("page de dépôt du phasage", () => {
     const envoye = corps[0] as FormData;
     expect(envoye.get("jeton")).toBe(JETON);
     expect((envoye.get("fichier") as File).name).toBe("phasage.pdf");
+    // Sans contexte saisi, le champ facultatif ne part pas : le dépôt est celui d'avant.
+    expect(envoye.has("contexte")).toBe(false);
 
     // Le nom du document déposé est rendu ; l'identifiant de l'étude, jamais.
     expect(screen.getByText("phasage-technique.pdf")).toBeTruthy();
@@ -85,6 +87,42 @@ describe("page de dépôt du phasage", () => {
     const apresDepot = appels.length;
     await new Promise((resoudre) => setTimeout(resoudre, 20));
     expect(appels.length).toBe(apresDepot);
+  });
+
+  it("envoie le contexte facultatif dans la même requête que le fichier", async () => {
+    const { corps } = simulerDepot(() => reponseJson(ANALYSE));
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    choisirFichier(pdf());
+    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+      target: { value: "  La phase 3 est offerte.  " },
+    });
+    // Le compteur suit la longueur que le champ borne, blancs compris.
+    expect(screen.getByText("27 / 1000 caractères")).toBeTruthy();
+    deposer();
+
+    await screen.findByText("Phasage déposé, analyse lancée");
+    expect(corps).toHaveLength(1);
+    expect((corps[0] as FormData).get("contexte")).toBe("La phase 3 est offerte.");
+  });
+
+  it("dit qu'un contexte refusé laisse le lien valable", async () => {
+    simulerDepot(() =>
+      reponseErreur("validation_error", 422, {
+        errors: [{ loc: ["body", "contexte"], type: "too_long", msg: "Trop long." }],
+      }),
+    );
+    rendrePageNue(<DepotPhasagePage />, CHEMIN, "/phasage/depot");
+
+    choisirFichier(pdf());
+    fireEvent.change(screen.getByLabelText("Contexte (facultatif)"), {
+      target: { value: "Contexte." },
+    });
+    deposer();
+
+    await screen.findByText("Contexte trop long");
+    expect(screen.queryByText(/consommé par cette tentative/)).toBeNull();
+    expect(screen.getByText(/ce lien est toujours valable/)).toBeTruthy();
   });
 
   it("n'envoie rien pour un fichier qui n'est pas un PDF, et garde le lien valable", async () => {
