@@ -7,7 +7,7 @@
  * onglet.
  */
 
-import { Divider, Flex, Heading, Tag, Text } from '@hubspot/ui-extensions';
+import { Divider, Flex, Tag, Text } from '@hubspot/ui-extensions';
 
 import {
   CIBLE_ETUDE,
@@ -17,6 +17,7 @@ import {
 } from '../../api/types.ts';
 import { AvisDocumentsTronques } from '../../components/AvisDocumentsTronques.tsx';
 import { EtatVide } from '../../components/EtatVide.tsx';
+import { ESPACE_ENTRE_SECTIONS, Section } from '../../components/Section.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import { titreLivrable } from '../../livrables.ts';
 import { AlerteExport, LienAdmin } from '../Communs.tsx';
@@ -78,7 +79,7 @@ export function OngletDocuments({
   const typesEtude = typesPour(CIBLE_ETUDE);
 
   return (
-    <Flex direction="column" gap="medium">
+    <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       {/* Emplacement d'actions de l'onglet (§7.1).
           TODO(Lot 3 — §7.4) : envoi en signature au contact de rôle « Signataire »
           (`signataire_decideur`, INT-06, après synchronisation MET-10). */}
@@ -107,21 +108,23 @@ export function OngletDocuments({
         />
       ) : null}
 
-      <TableauDocuments
-        documents={documents}
-        testId="documents-etude"
-        vide={
-          <EtatVide
-            image="electronicSignature"
-            message="Aucun document d’étude pour le moment."
-          />
-        }
-      />
+      {/* Deux sections de même rang, chacune sous son titre : les documents, les livrables. */}
+      <Section titre="Documents de l’étude">
+        <TableauDocuments
+          documents={documents}
+          testId="documents-etude"
+          vide={
+            <EtatVide
+              image="electronicSignature"
+              message="Aucun document d’étude pour le moment."
+            />
+          }
+        />
+      </Section>
 
-      <Divider />
+      <Divider distance="flush" />
 
-      <Flex direction="column" gap="small">
-        <Heading>Livrables</Heading>
+      <Section titre="Livrables">
         {livrables.length === 0 ? (
           <EtatVide image="task" message="Aucun livrable sur cette étude." />
         ) : (
@@ -132,7 +135,7 @@ export function OngletDocuments({
             </Flex>
           ))
         )}
-      </Flex>
+      </Section>
     </Flex>
   );
 }

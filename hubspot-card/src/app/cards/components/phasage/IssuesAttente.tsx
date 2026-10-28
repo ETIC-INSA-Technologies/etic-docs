@@ -24,7 +24,7 @@
  * pour qu'on sache ce qui a déjà été demandé (PHA-07).
  */
 
-import { Divider, Flex, LoadingButton, Text } from '@hubspot/ui-extensions';
+import { Flex, LoadingButton } from '@hubspot/ui-extensions';
 
 import type {
   ContextePhasage,
@@ -33,6 +33,7 @@ import type {
   RepartitionPhasage,
 } from '../../api/types.ts';
 import type { ActionPhasage } from '../../hooks/usePhasage.ts';
+import { Section } from '../Section.tsx';
 import { BoutonReprise } from './BoutonReprise.tsx';
 import { ContexteAnalyse } from './ContexteAnalyse.tsx';
 import { RepartitionJeh } from './RepartitionJeh.tsx';
@@ -74,48 +75,53 @@ export function IssuesAttente({
   const principale = issues[0];
 
   return (
-    <Flex direction="column" gap="small">
-      <Divider size="extra-small" />
+    // Une section, une issue par bloc, nettement séparées : chacune est un choix distinct.
+    <Section
+      titre="Débloquer l’analyse"
+      description="Plusieurs issues sont possibles : celle qui lève le blocage est mise en avant."
+    >
+      <Flex direction="column" gap="medium">
+        {repartition ? (
+          <RepartitionJeh
+            key={versionAnalyse}
+            repartition={repartition}
+            nomsIntervenants={nomsIntervenants}
+            actionEnCours={actionEnCours}
+            onRepartir={onRepartir}
+            principale={principale === 'repartir'}
+          />
+        ) : null}
 
-      <Text format={{ fontWeight: 'demibold' }}>
-        Comment débloquer l’analyse
-      </Text>
+        <Flex direction="row">
+          <LoadingButton
+            variant={principale === 'reverifier' ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={occupe}
+            loading={actionEnCours === 'reverification'}
+            onClick={onReverifier}
+          >
+            Revérifier après correction dans HubSpot
+          </LoadingButton>
+        </Flex>
 
-      {repartition ? (
-        <RepartitionJeh
-          key={versionAnalyse}
-          repartition={repartition}
-          nomsIntervenants={nomsIntervenants}
+        <ContexteAnalyse
+          contextes={contextes}
           actionEnCours={actionEnCours}
-          onRepartir={onRepartir}
-          principale={principale === 'repartir'}
+          principale={principale === 'completer'}
+          replie={
+            contexteOuvert
+              ? undefined
+              : 'Corriger ce que l’analyse a lu du document'
+          }
+          placeholder="Ce que le document ne dit pas, ou ce qu’il faut corriger dans ce qui en a été lu."
+          onCompleter={onCompleter}
         />
-      ) : null}
 
-      <LoadingButton
-        variant={principale === 'reverifier' ? 'primary' : 'secondary'}
-        size="sm"
-        disabled={occupe}
-        loading={actionEnCours === 'reverification'}
-        onClick={onReverifier}
-      >
-        Revérifier après correction dans HubSpot
-      </LoadingButton>
-
-      <ContexteAnalyse
-        contextes={contextes}
-        actionEnCours={actionEnCours}
-        principale={principale === 'completer'}
-        replie={
-          contexteOuvert
-            ? undefined
-            : 'Corriger ce que l’analyse a lu du document'
-        }
-        placeholder="Ce que le document ne dit pas, ou ce qu’il faut corriger dans ce qui en a été lu."
-        onCompleter={onCompleter}
-      />
-
-      <BoutonReprise actionEnCours={actionEnCours} onReprendre={onReprendre} />
-    </Flex>
+        <BoutonReprise
+          actionEnCours={actionEnCours}
+          onReprendre={onReprendre}
+        />
+      </Flex>
+    </Section>
   );
 }

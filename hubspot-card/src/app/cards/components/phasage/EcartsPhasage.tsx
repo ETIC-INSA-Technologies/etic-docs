@@ -19,6 +19,7 @@ import {
   type EcartPhasage,
   type ErreurAnalyse,
 } from '../../api/types.ts';
+import { Section } from '../Section.tsx';
 import { TableauEcart } from '../TableauEcart.tsx';
 
 interface ProprietesEcartsPhasage {
@@ -48,23 +49,25 @@ export function EcartsPhasage({ ecarts, erreur }: ProprietesEcartsPhasage) {
   }
 
   return (
-    <Flex direction="column" gap="small">
-      <Text format={{ fontWeight: 'demibold' }}>
-        À régler avant d’appliquer le phasage
-      </Text>
-      {/* Titre, valeurs et consigne rédigés par le serveur : aucune table de libellés ici. */}
-      {ecarts.map((ecart) => (
-        <Flex key={ecart.ecart} direction="column" gap="extra-small">
-          <Text format={{ fontWeight: 'demibold' }}>{ecart.ecart_libelle}</Text>
-          {/* Le titre nomme déjà la donnée : pas de colonne pour `libelle`. */}
-          <TableauEcart
-            lignes={ecart.comparaison}
-            colonneDonnee={false}
-            entetes={['Phasage déposé', 'Transaction HubSpot']}
-          />
-          <Text>{ecart.consigne}</Text>
-        </Flex>
-      ))}
-    </Flex>
+    <Section titre="À régler avant d’appliquer le phasage">
+      {/* Titre, valeurs et consigne rédigés par le serveur : aucune table de libellés ici. Un
+          écart par bloc, intitulé en gras, les blocs espacés entre eux plus que leurs lignes. */}
+      <Flex direction="column" gap="medium">
+        {ecarts.map((ecart) => (
+          <Flex key={ecart.ecart} direction="column" gap="extra-small">
+            <Text format={{ fontWeight: 'demibold' }}>
+              {ecart.ecart_libelle}
+            </Text>
+            {/* Le titre nomme déjà la donnée : pas de colonne pour `libelle`. */}
+            <TableauEcart
+              lignes={ecart.comparaison}
+              colonneDonnee={false}
+              entetes={['Phasage déposé', 'Transaction HubSpot']}
+            />
+            <Text>{ecart.consigne}</Text>
+          </Flex>
+        ))}
+      </Flex>
+    </Section>
   );
 }

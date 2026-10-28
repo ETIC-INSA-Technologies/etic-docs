@@ -127,15 +127,18 @@ export function RepartitionJeh({
         );
       })}
 
-      <LoadingButton
-        variant={principale ? 'primary' : 'secondary'}
-        size="sm"
-        disabled={occupe || !juste}
-        loading={actionEnCours === 'repartition'}
-        onClick={envoyer}
-      >
-        Enregistrer la répartition
-      </LoadingButton>
+      {/* En ligne : seul dans la colonne, le bouton en prendrait toute la largeur. */}
+      <Flex direction="row">
+        <LoadingButton
+          variant={principale ? 'primary' : 'secondary'}
+          size="sm"
+          disabled={occupe || !juste}
+          loading={actionEnCours === 'repartition'}
+          onClick={envoyer}
+        >
+          Enregistrer la répartition
+        </LoadingButton>
+      </Flex>
     </Flex>
   );
 }

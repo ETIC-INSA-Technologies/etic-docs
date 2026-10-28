@@ -66,6 +66,7 @@ import {
 } from '../../corrections.ts';
 import type { CorrectionsEnvoyees } from '../../api/client.ts';
 import { nomIntervenant } from '../../format.ts';
+import { ESPACE_ENTRE_SECTIONS } from '../Section.tsx';
 
 interface ProprietesEditeur {
   /** `null` : la liste n'est pas corrigée par cet écran. */
@@ -190,8 +191,11 @@ export function EditeurCorrections({
     );
   };
 
+  // Les listes sont espacées entre elles plus que leurs blocs : l'espace les sépare, sans trait
+  // collé au titre suivant ; un seul séparateur annonce l'enregistrement. Les sous-titres en
+  // gras restent au deuxième niveau, sous le titre de section de l'écran qui ouvre l'éditeur.
   return (
-    <Flex direction="column" gap="small">
+    <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       {saisiePhases !== null ? (
         <Flex direction="column" gap="small">
           <Text format={{ fontWeight: 'demibold' }}>
@@ -219,27 +223,32 @@ export function EditeurCorrections({
             />
           ))}
           {phasesModulables ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={occupe}
-              onClick={() => {
-                setSaisiePhases((avant) =>
-                  avant === null
-                    ? avant
-                    : [...avant, nouvellePhase(avant.length + 1, intervenants)],
-                );
-              }}
-            >
-              Ajouter une phase
-            </Button>
+            // En ligne : seul dans la colonne, le bouton en prendrait toute la largeur.
+            <Flex direction="row">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={occupe}
+                onClick={() => {
+                  setSaisiePhases((avant) =>
+                    avant === null
+                      ? avant
+                      : [
+                          ...avant,
+                          nouvellePhase(avant.length + 1, intervenants),
+                        ],
+                  );
+                }}
+              >
+                Ajouter une phase
+              </Button>
+            </Flex>
           ) : null}
         </Flex>
       ) : null}
 
       {saisieLivrables !== null ? (
         <Flex direction="column" gap="small">
-          {saisiePhases !== null ? <Divider /> : null}
           <Text format={{ fontWeight: 'demibold' }}>
             {`Livrables (${saisieLivrables.length})`}
           </Text>
@@ -270,26 +279,25 @@ export function EditeurCorrections({
               }}
             />
           ))}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={occupe}
-            onClick={() => {
-              setSaisieLivrables((avant) =>
-                avant === null ? avant : [...avant, nouveauLivrable()],
-              );
-            }}
-          >
-            Ajouter un livrable
-          </Button>
+          <Flex direction="row">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={occupe}
+              onClick={() => {
+                setSaisieLivrables((avant) =>
+                  avant === null ? avant : [...avant, nouveauLivrable()],
+                );
+              }}
+            >
+              Ajouter un livrable
+            </Button>
+          </Flex>
         </Flex>
       ) : null}
 
       {saisieElements !== null ? (
         <Flex direction="column" gap="small">
-          {saisiePhases !== null || saisieLivrables !== null ? (
-            <Divider />
-          ) : null}
           <Text format={{ fontWeight: 'demibold' }}>
             {`Éléments à fournir par le client (${saisieElements.length})`}
           </Text>
@@ -320,50 +328,54 @@ export function EditeurCorrections({
               }}
             />
           ))}
+          <Flex direction="row">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={occupe}
+              onClick={() => {
+                setSaisieElements((avant) =>
+                  avant === null ? avant : [...avant, nouvelElementClient()],
+                );
+              }}
+            >
+              Ajouter un élément
+            </Button>
+          </Flex>
+        </Flex>
+      ) : null}
+
+      <Divider distance="flush" />
+      <Flex direction="column" gap="small">
+        <Text variant="microcopy">{avertissement}</Text>
+        <Flex direction="row" gap="small" wrap="wrap">
+          <LoadingButton
+            variant="primary"
+            size="sm"
+            disabled={occupe || invalide}
+            loading={enregistrement}
+            onClick={() => {
+              onEnregistrer(
+                corrections(
+                  saisiePhases,
+                  saisieLivrables,
+                  intervenants,
+                  saisieElements,
+                ),
+              );
+            }}
+          >
+            {libelleEnregistrer}
+          </LoadingButton>
           <Button
             variant="secondary"
             size="sm"
             disabled={occupe}
-            onClick={() => {
-              setSaisieElements((avant) =>
-                avant === null ? avant : [...avant, nouvelElementClient()],
-              );
-            }}
+            onClick={onAnnuler}
           >
-            Ajouter un élément
+            Annuler
           </Button>
         </Flex>
-      ) : null}
-
-      <Divider />
-      <Text variant="microcopy">{avertissement}</Text>
-      <Flex direction="row" gap="small" wrap="wrap">
-        <LoadingButton
-          variant="primary"
-          size="sm"
-          disabled={occupe || invalide}
-          loading={enregistrement}
-          onClick={() => {
-            onEnregistrer(
-              corrections(
-                saisiePhases,
-                saisieLivrables,
-                intervenants,
-                saisieElements,
-              ),
-            );
-          }}
-        >
-          {libelleEnregistrer}
-        </LoadingButton>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={occupe}
-          onClick={onAnnuler}
-        >
-          Annuler
-        </Button>
       </Flex>
     </Flex>
   );

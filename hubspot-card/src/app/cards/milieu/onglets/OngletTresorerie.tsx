@@ -26,6 +26,7 @@ import {
 import type { ModeFrais } from '../../api/client.ts';
 import type { DocumentCarte } from '../../api/types.ts';
 import { AlerteErreur } from '../../components/erreurs.tsx';
+import { ESPACE_ENTRE_SECTIONS } from '../../components/Section.tsx';
 import { useEtude } from '../../contexte/ContexteEtude.tsx';
 import { formaterMontant, formaterPourcentage } from '../../format.ts';
 import {
@@ -193,7 +194,7 @@ export function OngletTresorerie({
 }) {
   const { ecritureOuverte } = useEtude();
   return (
-    <Flex direction="column" gap="medium">
+    <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       <AlerteExport onglet="tresorerie" />
       {/* Emplacement d'actions de l'onglet (§7.1), sans action de génération (§6.5, INT-07).
           TODO(Lot 3 — §7.4) : formulaire de demande liée à la trésorerie, adossé aux **devis
@@ -201,7 +202,7 @@ export function OngletTresorerie({
       {ecritureOuverte ? (
         <>
           <FraisEtude frais={frais} onRelire={onRelire} />
-          <Divider />
+          <Divider distance="flush" />
         </>
       ) : null}
 

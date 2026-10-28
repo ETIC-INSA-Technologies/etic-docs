@@ -435,14 +435,16 @@ function DemandeConfirmation({
         <DocumentExistant regeneration={regeneration} />
         {avenant ? (
           <Flex direction="column" gap="flush">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={occupe}
-              onClick={() => onChoisirAvenant(avenant)}
-            >
-              {`Générer plutôt un ${avenant.libelle.toLocaleLowerCase('fr-FR')} (${avenant.code_affiche})`}
-            </Button>
+            <Flex direction="row">
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={occupe}
+                onClick={() => onChoisirAvenant(avenant)}
+              >
+                {`Générer plutôt un ${avenant.libelle.toLocaleLowerCase('fr-FR')} (${avenant.code_affiche})`}
+              </Button>
+            </Flex>
             <Text variant="microcopy">
               L’avenant s’ajoute au document existant sans le remplacer.
             </Text>

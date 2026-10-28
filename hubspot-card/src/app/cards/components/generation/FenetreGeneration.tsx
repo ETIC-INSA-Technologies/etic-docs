@@ -146,7 +146,9 @@ export function FenetreGeneration({
   return (
     <Modal {...proprietesFenetre}>
       <ModalBody>
-        <Flex direction="column" gap="small">
+        {/* Les blocs de la fenêtre (type, demandes, incohérences, manques) espacés entre eux plus
+            que leurs propres lignes. */}
+        <Flex direction="column" gap="medium">
           {typeImpose === undefined ? (
             <Select
               label="Type de document"
@@ -177,7 +179,7 @@ export function FenetreGeneration({
           ) : null}
 
           {apercu ? (
-            <Flex direction="column" gap="small">
+            <Flex direction="column" gap="medium">
               {/* Le type n'est redit que si la liste déroulante ne le montre pas : avenant
                   imposé, ou avenant choisi par « Générer plutôt un … », absent de la liste. Le nom
                   du fichier, lui, n'est dit nulle part ailleurs. */}
@@ -216,15 +218,18 @@ export function FenetreGeneration({
               />
 
               {manquantes.length > 0 || incoherences.length > 0 ? (
-                <LoadingButton
-                  variant="secondary"
-                  size="sm"
-                  disabled={occupe}
-                  loading={actionEnCours === 'simulation'}
-                  onClick={generation.resimuler}
-                >
-                  Revérifier après correction
-                </LoadingButton>
+                // En ligne : seul dans la colonne, le bouton en prendrait toute la largeur.
+                <Flex direction="row">
+                  <LoadingButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={occupe}
+                    loading={actionEnCours === 'simulation'}
+                    onClick={generation.resimuler}
+                  >
+                    Revérifier après correction
+                  </LoadingButton>
+                </Flex>
               ) : null}
 
               {/* GEN-06 — un brouillon généré cède sa place sans rien demander, mais c'est un
@@ -252,15 +257,17 @@ export function FenetreGeneration({
           {generation.erreur &&
           apercu === null &&
           generation.typeChoisiId !== null ? (
-            <LoadingButton
-              variant="secondary"
-              size="sm"
-              disabled={occupe}
-              loading={actionEnCours === 'simulation'}
-              onClick={generation.resimuler}
-            >
-              Réessayer
-            </LoadingButton>
+            <Flex direction="row">
+              <LoadingButton
+                variant="secondary"
+                size="sm"
+                disabled={occupe}
+                loading={actionEnCours === 'simulation'}
+                onClick={generation.resimuler}
+              >
+                Réessayer
+              </LoadingButton>
+            </Flex>
           ) : null}
 
           {saisies.enCours ? (

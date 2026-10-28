@@ -51,6 +51,7 @@ import {
 } from '../../hooks/useSaisies.ts';
 import { varianteEtatAnalyse } from '../../phasage.ts';
 import { EtatVide } from '../../components/EtatVide.tsx';
+import { ESPACE_ENTRE_SECTIONS, Section } from '../../components/Section.tsx';
 
 const ETAPES = ['Dépôt', 'Analyse', 'À vérifier', 'Appliqué'];
 
@@ -93,7 +94,7 @@ function DetailAnalyse({
     analyse.etat === ETAT_ANALYSE_EN_ATTENTE;
 
   return (
-    <Flex direction="column" gap="medium">
+    <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
       {erreurAnalyse && !erreurDejaDite ? (
         <Alert
           title={
@@ -159,57 +160,69 @@ function DetailAnalyse({
 
       {phasageOuvert && analyse.etat === ETAT_ANALYSE_PRETE ? (
         // Dans l'ordre du parcours : revoir l'aperçu (au-dessus), le corriger à la main ou le
-        // faire reprendre par Claude, puis appliquer — l'action finale, en dernier.
-        <Flex direction="column" gap="small">
-          <Divider size="extra-small" />
+        // faire reprendre par Claude, puis appliquer — l'action finale, en dernier. Une section
+        // par étape, chacune sous son titre (`Section`), nettement espacées.
+        <Flex direction="column" gap={ESPACE_ENTRE_SECTIONS}>
+          <Divider distance="flush" />
           <SaisiesContext.Provider value={saisies.signaler}>
             {analyse.apercu ? (
-              <CorrectionApercu
-                key={`correction-${versionAnalyse}`}
-                analyse={analyse}
-                apercu={analyse.apercu}
-                nomsIntervenants={nomsIntervenants}
-                actionEnCours={phasage.actionEnCours}
-                onCorriger={phasage.corriger}
-              />
+              <Section
+                titre="Corriger le résultat"
+                description="Modifiez vous-même les phases, les livrables et les éléments client avant d’appliquer."
+              >
+                <CorrectionApercu
+                  key={`correction-${versionAnalyse}`}
+                  analyse={analyse}
+                  apercu={analyse.apercu}
+                  nomsIntervenants={nomsIntervenants}
+                  actionEnCours={phasage.actionEnCours}
+                  onCorriger={phasage.corriger}
+                />
+              </Section>
             ) : null}
             {/* PHA-05 sur une analyse prête : dire à Claude ce qui est à changer, plutôt que
                 de tout reprendre champ par champ ; il repart du résultat affiché. */}
-            <Text format={{ fontWeight: 'demibold' }}>Préciser à Claude</Text>
-            <ContexteAnalyse
-              key={`contexte-${versionAnalyse}`}
-              contextes={analyse.contextes}
-              actionEnCours={phasage.actionEnCours}
-              principale={false}
-              retenu={saisies.cles.has('correction')}
-              placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
-              onCompleter={phasage.completer}
-            />
-          </SaisiesContext.Provider>
-          <Divider size="extra-small" />
-          <Text variant="microcopy">
-            Remplace la synthèse, les phases, les livrables et les éléments
-            client de l’étude.
-          </Text>
-          <Flex direction="row" gap="small" wrap="wrap">
-            <LoadingButton
-              variant="primary"
-              size="sm"
-              testId="appliquer-phasage"
-              disabled={
-                phasage.actionEnCours !== null ||
-                !analyse.apercu ||
-                saisies.enCours
-              }
-              loading={phasage.actionEnCours === 'application'}
-              onClick={phasage.appliquer}
+            <Section
+              titre="Préciser à Claude"
+              description="Dites en quelques phrases ce qui est à changer : l’analyse est relancée à partir du résultat affiché."
             >
-              Appliquer le phasage
-            </LoadingButton>
-          </Flex>
-          {saisies.enCours ? (
-            <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
-          ) : null}
+              <ContexteAnalyse
+                key={`contexte-${versionAnalyse}`}
+                contextes={analyse.contextes}
+                actionEnCours={phasage.actionEnCours}
+                principale={false}
+                retenu={saisies.cles.has('correction')}
+                placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+                onCompleter={phasage.completer}
+              />
+            </Section>
+          </SaisiesContext.Provider>
+          <Section
+            titre="Appliquer le phasage"
+            description="Remplace la synthèse, les phases, les livrables et les éléments client de l’étude."
+          >
+            <Flex direction="row" gap="small" wrap="wrap">
+              <LoadingButton
+                variant="primary"
+                size="sm"
+                testId="appliquer-phasage"
+                disabled={
+                  phasage.actionEnCours !== null ||
+                  !analyse.apercu ||
+                  saisies.enCours
+                }
+                loading={phasage.actionEnCours === 'application'}
+                onClick={phasage.appliquer}
+              >
+                Appliquer le phasage
+              </LoadingButton>
+            </Flex>
+            {saisies.enCours ? (
+              <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
+            ) : null}
+          </Section>
+          {/* À part, après un séparateur : ce n'est pas une étape du parcours mais son abandon. */}
+          <Divider distance="flush" />
           <BoutonReprise
             key={versionAnalyse}
             actionEnCours={phasage.actionEnCours}
