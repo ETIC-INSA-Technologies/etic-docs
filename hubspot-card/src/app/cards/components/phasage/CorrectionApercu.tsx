@@ -13,7 +13,7 @@
  * sur l'aperçu recalculé, un refus le laisse ouvert avec la saisie.
  */
 
-import { Button } from '@hubspot/ui-extensions';
+import { Button, Flex } from '@hubspot/ui-extensions';
 import { useState } from 'react';
 
 import type { AnalysePhasage, ApercuPhasage } from '../../api/types.ts';
@@ -45,17 +45,20 @@ export function CorrectionApercu({
   const intervenants = analyse.repartition?.intervenants ?? [];
 
   if (!ouverte) {
+    // Dans une ligne : seul dans la colonne de l'onglet, le bouton en prendrait toute la largeur.
     return (
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={actionEnCours !== null}
-        onClick={() => {
-          setOuverte(true);
-        }}
-      >
-        Corriger les phases, les livrables et les éléments client
-      </Button>
+      <Flex direction="row">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={actionEnCours !== null}
+          onClick={() => {
+            setOuverte(true);
+          }}
+        >
+          Corriger les phases, les livrables et les éléments client
+        </Button>
+      </Flex>
     );
   }
 

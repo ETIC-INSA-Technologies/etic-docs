@@ -158,7 +158,34 @@ function DetailAnalyse({
       ) : null}
 
       {phasageOuvert && analyse.etat === ETAT_ANALYSE_PRETE ? (
+        // Dans l'ordre du parcours : revoir l'aperçu (au-dessus), le corriger à la main ou le
+        // faire reprendre par Claude, puis appliquer — l'action finale, en dernier.
         <Flex direction="column" gap="small">
+          <Divider size="extra-small" />
+          <SaisiesContext.Provider value={saisies.signaler}>
+            {analyse.apercu ? (
+              <CorrectionApercu
+                key={`correction-${versionAnalyse}`}
+                analyse={analyse}
+                apercu={analyse.apercu}
+                nomsIntervenants={nomsIntervenants}
+                actionEnCours={phasage.actionEnCours}
+                onCorriger={phasage.corriger}
+              />
+            ) : null}
+            {/* PHA-05 sur une analyse prête : dire à Claude ce qui est à changer, plutôt que
+                de tout reprendre champ par champ ; il repart du résultat affiché. */}
+            <Text format={{ fontWeight: 'demibold' }}>Préciser à Claude</Text>
+            <ContexteAnalyse
+              key={`contexte-${versionAnalyse}`}
+              contextes={analyse.contextes}
+              actionEnCours={phasage.actionEnCours}
+              principale={false}
+              retenu={saisies.cles.has('correction')}
+              placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
+              onCompleter={phasage.completer}
+            />
+          </SaisiesContext.Provider>
           <Divider size="extra-small" />
           <Text variant="microcopy">
             Remplace la synthèse, les phases, les livrables et les éléments
@@ -183,32 +210,6 @@ function DetailAnalyse({
           {saisies.enCours ? (
             <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text>
           ) : null}
-          {analyse.apercu ? (
-            <SaisiesContext.Provider value={saisies.signaler}>
-              <CorrectionApercu
-                key={versionAnalyse}
-                analyse={analyse}
-                apercu={analyse.apercu}
-                nomsIntervenants={nomsIntervenants}
-                actionEnCours={phasage.actionEnCours}
-                onCorriger={phasage.corriger}
-              />
-            </SaisiesContext.Provider>
-          ) : null}
-          {/* PHA-05 sur une analyse prête : dire à Claude ce qui est à changer, plutôt que de
-              tout reprendre champ par champ ; il repart du résultat affiché. */}
-          <Text format={{ fontWeight: 'demibold' }}>Préciser à Claude</Text>
-          <SaisiesContext.Provider value={saisies.signaler}>
-            <ContexteAnalyse
-              key={versionAnalyse}
-              contextes={analyse.contextes}
-              actionEnCours={phasage.actionEnCours}
-              principale={false}
-              retenu={saisies.cles.has('correction')}
-              placeholder="Scinde la phase 2 en deux : développement (semaines 5 à 8) puis recette (semaines 9 à 11)."
-              onCompleter={phasage.completer}
-            />
-          </SaisiesContext.Provider>
           <BoutonReprise
             key={versionAnalyse}
             actionEnCours={phasage.actionEnCours}

@@ -59,17 +59,21 @@ export function ContexteAnalyse({
   const occupe = actionEnCours !== null;
 
   if (replie !== undefined && !deplie) {
+    // Les boutons de ce bloc sont mis en ligne : seuls dans une colonne, ils en prendraient
+    // toute la largeur.
     return (
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={occupe}
-        onClick={() => {
-          setDeplie(true);
-        }}
-      >
-        {replie}
-      </Button>
+      <Flex direction="row">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={occupe}
+          onClick={() => {
+            setDeplie(true);
+          }}
+        >
+          {replie}
+        </Button>
+      </Flex>
     );
   }
 
@@ -110,17 +114,19 @@ export function ContexteAnalyse({
         onInput={setTexte}
         onChange={setTexte}
       />
-      <LoadingButton
-        variant={principale ? 'primary' : 'secondary'}
-        size="sm"
-        disabled={occupe || !envoyable || retenu}
-        loading={actionEnCours === 'completion'}
-        onClick={() => {
-          onCompleter(contexte);
-        }}
-      >
-        Relancer l’analyse avec ce contexte
-      </LoadingButton>
+      <Flex direction="row">
+        <LoadingButton
+          variant={principale ? 'primary' : 'secondary'}
+          size="sm"
+          disabled={occupe || !envoyable || retenu}
+          loading={actionEnCours === 'completion'}
+          onClick={() => {
+            onCompleter(contexte);
+          }}
+        >
+          Relancer l’analyse avec ce contexte
+        </LoadingButton>
+      </Flex>
       {retenu ? <Text variant="microcopy">{MOTIF_SAISIE_EN_COURS}</Text> : null}
     </Flex>
   );
