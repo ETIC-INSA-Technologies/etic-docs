@@ -50,7 +50,7 @@ IdEtude = Annotated[int, Path(ge=1, description="Identifiant de l'étude.")]
 #: Champ `contexte` des deux dépôts. Sans borne déclarée au formulaire : vide ou blanc, il est
 #: ignoré, et sa longueur se juge sans les blancs — `analyse_phasage.contexte_de_depot`.
 DESCRIPTION_CONTEXTE = (
-    "Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. "
+    "Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. "
     "Vide ou blanc, il est ignoré."
 )
 
@@ -269,7 +269,7 @@ async def completer(
 ) -> AnalyseOut:
     """Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
 
-    Le contexte est limité à 1000 caractères : au-delà, `422` sur le champ `contexte`, avant
+    Le contexte est limité à 4000 caractères : au-delà, `422` sur le champ `contexte`, avant
     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
     """
     ligne = await analyse_phasage.completer(

@@ -337,7 +337,8 @@ function ContextesDeja({ contextes }: { contextes: ContextePhasage[] }) {
       <ul className="mt-1 space-y-1">
         {contextes.map((contexte, index) => (
           <li key={index} className="text-sm text-ink">
-            <span className="text-pretty">{contexte.texte}</span>
+            {/* Quelques paragraphes possibles : les sauts de ligne saisis restent lisibles. */}
+            <span className="whitespace-pre-line text-pretty">{contexte.texte}</span>
             <span className="ml-2 text-xs text-muted">{formaterDateHeure(contexte.ajoute_le)}</span>
           </li>
         ))}

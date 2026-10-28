@@ -247,7 +247,7 @@ class LienDepotOut(BaseModel):
 
 
 class ContexteIn(BaseModel):
-    """Contexte complémentaire de PHA-05 — 1000 caractères au plus.
+    """Contexte complémentaire de PHA-05 — 4000 caractères au plus.
 
     Borné ici **et** par le service : le schéma refuse la saisie au bord (`422`), le service
     refuse la chaîne vide après nettoyage, et l'abstraction du fournisseur borne une dernière

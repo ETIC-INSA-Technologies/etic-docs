@@ -12,7 +12,7 @@ import { refusPhasageLocal } from "../lib/phasage";
  *
  * `joindreContexte` ajoute le champ `contexte` au formulaire **seulement** s'il reste du texte
  * une fois les blancs retirés : un dépôt sans contexte part exactement comme avant. La borne
- * de 1000 caractères est tenue par la saisie (`ChampContexte`) ; le serveur la recontrôle.
+ * de 4000 caractères est tenue par la saisie (`ChampContexte`) ; le serveur la recontrôle.
  */
 export function useFichierPhasage() {
   const [fichier, setFichier] = useState<File | null>(null);

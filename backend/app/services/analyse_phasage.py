@@ -528,7 +528,7 @@ async def deposer(
        tâche de fond sur son identifiant, une fois la transaction validée.
 
     `contexte` est facultatif (PHA-01, décision de Lino du 2026-10-28) : vide ou blanc, il
-    est ignoré et le dépôt est celui d'avant ; au-delà de 1000 caractères, `422` sur le champ
+    est ignoré et le dépôt est celui d'avant ; au-delà de 4000 caractères, `422` sur le champ
     (`contexte_de_depot`). La première analyse le reçoit, sans résultat précédent à corriger.
 
     Le contenu est reçu **en mémoire** et non en flux, contrairement à l'import : sa taille est
@@ -1347,7 +1347,7 @@ async def completer(
 ) -> AnalysePhasage:
     """Repart du résultat conservé, à la lumière d'un contexte complémentaire (PHA-05).
 
-    Le contexte est validé **au bord** : vide ou de plus de 1000 caractères, la requête est
+    Le contexte est validé **au bord** : vide ou de plus de 4000 caractères, la requête est
     refusée en `422` avant tout traitement. L'abstraction le borne aussi, mais elle le fait en
     `ValueError` — une erreur de programmation, pas une saisie d'utilisateur à rapporter.
 
@@ -1673,7 +1673,7 @@ def _consigner_correction(
 
 
 def verifier_contexte(contexte: str) -> str:
-    """Contexte complémentaire admissible (PHA-05), ou `422` sur le champ — 1000 caractères.
+    """Contexte complémentaire admissible (PHA-05), ou `422` sur le champ — 4000 caractères.
 
     Les fins de ligne sont ramenées à LF avant de compter : un formulaire multipart (le dépôt)
     les envoie en CRLF, et chacune compterait double contre le compteur de la saisie."""

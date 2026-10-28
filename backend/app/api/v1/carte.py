@@ -842,7 +842,7 @@ async def phasage_completer(
 ) -> AnalyseCarteOut:
     """Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
 
-    1000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
+    4000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
     traitement et sans le moindre appel sortant.
     """
     _exiger(principal, PERMISSION_WRITE)

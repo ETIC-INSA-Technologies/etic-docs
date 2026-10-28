@@ -5,7 +5,7 @@
  * 1. **revérifier** — la transaction a été corrigée dans HubSpot (prix du JEH, contacts
  *    « Intervenant.e ») ; la cohérence est recontrôlée sur le résultat conservé, sans le moindre
  *    appel au fournisseur d'IA ;
- * 2. **compléter** — l'utilisateur écrit ce que le document ne dit pas, en 1000 caractères au
+ * 2. **compléter** — l'utilisateur écrit ce que le document ne dit pas, en 4000 caractères au
  *    plus ; le fournisseur reprend le résultat et le document à la lumière de ce texte ;
  * 3. **reprendre de zéro** — un nouveau PDF ; l'analyse en cours est abandonnée ;
  * 4. **répartir** — seulement quand la transaction a plusieurs intervenants : l'utilisateur

@@ -98,7 +98,7 @@ describe("page de dépôt du phasage", () => {
       target: { value: "  La phase 3 est offerte.  " },
     });
     // Le compteur suit la longueur que le champ borne, blancs compris.
-    expect(screen.getByText("27 / 1000 caractères")).toBeTruthy();
+    expect(screen.getByText("27 / 4000 caractères")).toBeTruthy();
     deposer();
 
     await screen.findByText("Phasage déposé, analyse lancée");

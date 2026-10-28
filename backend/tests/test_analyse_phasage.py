@@ -789,21 +789,28 @@ def test_pha05_completer_reprend_le_resultat_conserve_et_le_document(
     assert len(drive_simule.parametres("get_media")) == 1
 
 
-def test_pha05_un_contexte_de_1001_caracteres_est_refuse(
+def test_pha05_un_contexte_de_4001_caracteres_est_refuse(
     client, entetes_manage, etude, hubspot, drive_simule, ia_factice, db: Session
 ):
-    """CA de PHA-05 : la borne est de 1000 caractères, et le refus est au bord (422)."""
+    """CA de PHA-05 : la borne est de 4000 caractères, et le refus est au bord (422)."""
     hubspot()
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_lacunaire()))
     _deposer(client, entetes_manage, etude)
     appels_avant = len(ia_factice.appels)
 
     reponse = client.post(
-        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "a" * 1001}
+        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "a" * 4001}
     )
 
     assert reponse.status_code == 422
     assert len(ia_factice.appels) == appels_avant
+
+    # La borne elle-même passe : un schéma resté sur une ancienne limite le refuserait.
+    ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
+    reponse = client.post(
+        f"{RACINE}/{etude.id}/completer", headers=entetes_manage, json={"contexte": "a" * 4000}
+    )
+    assert reponse.status_code == 200, reponse.text
 
 
 def test_pha05_le_contexte_complementaire_est_conserve_et_servi(
@@ -949,7 +956,7 @@ def test_pha01_un_contexte_de_depot_trop_long_est_refuse_avant_tout_depot(
     """Même borne que « compléter » : 422 sur `contexte`, rien sur le Drive, aucun appel."""
     hubspot()
 
-    reponse = _deposer(client, entetes_manage, etude, contexte="a" * 1001)
+    reponse = _deposer(client, entetes_manage, etude, contexte="a" * 4001)
 
     assert reponse.status_code == 422
     assert erreur(reponse)["details"]["errors"][0]["loc"] == ["body", "contexte"]

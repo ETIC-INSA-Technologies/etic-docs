@@ -680,7 +680,7 @@ export interface paths {
          * Relance l'analyse avec un contexte (PHA-05)
          * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
          *
-         *     1000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
+         *     4000 caractères au plus (PHA-05) : au-delà, `422` sur le champ `contexte`, avant tout
          *     traitement et sans le moindre appel sortant.
          */
         post: operations["phasage_completer_api_v1_carte_phasage_completer_post"];
@@ -1695,7 +1695,7 @@ export interface paths {
          * Relance l'analyse avec un contexte (PHA-05)
          * @description Renvoie au fournisseur le résultat conservé et le document, éclairés par un contexte.
          *
-         *     Le contexte est limité à 1000 caractères : au-delà, `422` sur le champ `contexte`, avant
+         *     Le contexte est limité à 4000 caractères : au-delà, `422` sur le champ `contexte`, avant
          *     tout traitement. L'analyse repasse `en_cours` et la tâche de fond reprend.
          */
         post: operations["completer_api_v1_phasage__etude_id__completer_post"];
@@ -2427,7 +2427,7 @@ export interface components {
         Body_deposer_depuis_admin_api_v1_phasage_post: {
             /**
              * Contexte
-             * @description Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. Vide ou blanc, il est ignoré.
+             * @description Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. Vide ou blanc, il est ignoré.
              */
             contexte?: string | null;
             /**
@@ -2451,7 +2451,7 @@ export interface components {
         Body_deposer_depuis_lien_api_v1_phasage_depot_post: {
             /**
              * Contexte
-             * @description Contexte facultatif transmis à la première analyse (PHA-01), 1000 caractères au plus. Vide ou blanc, il est ignoré.
+             * @description Contexte facultatif transmis à la première analyse (PHA-01), 4000 caractères au plus. Vide ou blanc, il est ignoré.
              */
             contexte?: string | null;
             /**
@@ -2649,7 +2649,7 @@ export interface components {
         };
         /**
          * ContexteIn
-         * @description Contexte complémentaire de PHA-05 — 1000 caractères au plus.
+         * @description Contexte complémentaire de PHA-05 — 4000 caractères au plus.
          *
          *     Borné ici **et** par le service : le schéma refuse la saisie au bord (`422`), le service
          *     refuse la chaîne vide après nettoyage, et l'abstraction du fournisseur borne une dernière

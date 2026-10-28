@@ -84,14 +84,17 @@ export function ContexteAnalyse({
           <Text variant="microcopy" format={{ fontWeight: 'demibold' }}>
             Déjà transmis à l’analyse
           </Text>
-          {contextes.map((contexte, rang) => (
-            <Text
-              key={`${rang}-${contexte.texte.slice(0, 16)}`}
-              variant="microcopy"
-            >
-              {`${formaterHorodatage(contexte.ajoute_le)} — ${contexte.texte}`}
-            </Text>
-          ))}
+          {/* Un contexte peut compter quelques paragraphes : `Text` ne rend pas les sauts de
+              ligne, d'où un `Text` par paragraphe, la date sur le premier. */}
+          {contextes.flatMap((contexte, rang) =>
+            contexte.texte.split(/\n\s*\n/).map((paragraphe, numero) => (
+              <Text key={`${rang}-${numero}`} variant="microcopy">
+                {numero === 0
+                  ? `${formaterHorodatage(contexte.ajoute_le)} — ${paragraphe}`
+                  : paragraphe}
+              </Text>
+            )),
+          )}
         </Flex>
       ) : null}
 

@@ -224,12 +224,12 @@ def test_pha01_un_contexte_trop_long_ne_consomme_pas_le_lien(
     ia_factice.programmer(ExtractionPhasage.model_validate(extraction_complete()))
     jeton = _jeton_de(_demander_lien(requete_carte, entetes_write, etude).json()["url"])
 
-    refus = _deposer(client, jeton, contexte="a" * 1001)
+    refus = _deposer(client, jeton, contexte="a" * 4001)
 
     assert refus.status_code == 422
     assert erreur(refus)["details"]["errors"][0]["loc"] == ["body", "contexte"]
     assert drive_simule.fichiers == []
-    assert _deposer(client, jeton, contexte="a" * 1000).status_code == 200
+    assert _deposer(client, jeton, contexte="a" * 4000).status_code == 200
 
 
 def test_auth09_un_droit_retire_apres_l_emission_refuse_le_depot(
@@ -548,7 +548,7 @@ def test_hub07_un_read_voit_l_etat_sans_aucune_action(
         assert refus.status_code == 403, chemin
 
 
-def test_pha05_la_carte_refuse_un_contexte_de_plus_de_1000_caracteres(
+def test_pha05_la_carte_refuse_un_contexte_de_plus_de_4000_caracteres(
     client, requete_carte, entetes_write, etude, hubspot, drive_simule, ia_factice
 ):
     """PHA-05 : la borne est la même sur la carte que dans l'admin, et refusée au bord."""
@@ -560,7 +560,7 @@ def test_pha05_la_carte_refuse_un_contexte_de_plus_de_1000_caracteres(
 
     reponse = requete_carte(
         f"{CHEMIN_CARTE_PHASAGE}/completer",
-        corps={"hubspot_deal_id": etude.hubspot_deal_id, "contexte": "a" * 1001},
+        corps={"hubspot_deal_id": etude.hubspot_deal_id, "contexte": "a" * 4001},
         entetes_droits=entetes_write,
     )
 

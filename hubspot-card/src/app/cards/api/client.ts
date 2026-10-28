@@ -492,7 +492,7 @@ export function corrigerPhasage(
 
 /**
  * Deuxième issue de l'attente (PHA-05) : rendre au fournisseur le résultat conservé et le
- * document, éclairés par un contexte complémentaire de 1000 caractères au plus. L'analyse
+ * document, éclairés par un contexte complémentaire de 4000 caractères au plus. L'analyse
  * repasse `en_cours` ; un texte plus long est refusé par le serveur (422) avant tout appel.
  *
  * Le paramètre ne s'appelle pas `contexte` pour que la clé du corps soit écrite en toutes

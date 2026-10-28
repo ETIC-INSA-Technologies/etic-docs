@@ -865,7 +865,7 @@ export const ETATS_ANALYSE_OUVERTS: readonly EtatAnalyse[] = [
 export const ERREUR_ANALYSE_HUBSPOT_INDISPONIBLE = 'hubspot_indisponible';
 
 /** Longueur maximale du contexte complémentaire (PHA-05) ; au-delà, le serveur refuse (422). */
-export const TAILLE_MAX_CONTEXTE = 1000;
+export const TAILLE_MAX_CONTEXTE = 4000;
 
 /**
  * Un champ que le document ne dit pas (`ManqueOut`, PHA-02). `champ` est un **chemin pointé**

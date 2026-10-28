@@ -37,10 +37,12 @@ from typing import Protocol, runtime_checkable
 from app.integrations.base import IntegrationError
 from app.schemas.extraction_phasage import Manque, ResultatExtraction
 
-#: Longueur maximale du contexte complémentaire rédigé par l'utilisateur (PHA-05). Bornée ici
-#: **aussi** : l'API la refuse en `422` au bord, et l'abstraction garantit qu'aucun chemin
-#: — reprise, rejeu, test — ne peut envoyer davantage au fournisseur.
-TAILLE_MAX_CONTEXTE: int = 1000
+#: Longueur maximale **de chaque** contexte complémentaire rédigé par l'utilisateur (PHA-01,
+#: PHA-05) : quelques paragraphes (relevée de 1000 le 2026-10-28), pas de quoi redéfinir tout le
+#: phasage. Bornée ici **aussi** : l'API la refuse en `422` au bord, et l'abstraction garantit
+#: qu'aucun chemin — reprise, rejeu, test — n'envoie un contexte plus long au fournisseur. Le
+#: nombre de contextes d'une analyse, et donc leur total, n'est pas borné.
+TAILLE_MAX_CONTEXTE: int = 4000
 
 #: Échéance d'un appel d'analyse entier, rejeux compris : au-delà, le fournisseur lève
 #: `IntegrationError(code="timeout")`. Déclarée ici, au contrat de `FournisseurIA.analyser`, et

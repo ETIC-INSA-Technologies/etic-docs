@@ -414,9 +414,9 @@ describe("phasage d'une étude", () => {
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.url).toContain("/phasage/42/reverifier");
 
-    // 2 — compléter : le contexte part tel quel, borné à 1000 caractères.
+    // 2 — compléter : le contexte part tel quel, borné à 4000 caractères.
     const zone = screen.getByLabelText(/Contexte complémentaire/);
-    expect(zone.getAttribute("maxlength")).toBe("1000");
+    expect(zone.getAttribute("maxlength")).toBe("4000");
     const relance = screen.getByRole("button", { name: "Relancer avec ce contexte" });
     expect(relance.hasAttribute("disabled")).toBe(true);
     fireEvent.change(zone, { target: { value: "La phase 2 court du 3 au 28 mars." } });

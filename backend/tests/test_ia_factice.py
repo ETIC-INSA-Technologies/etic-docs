@@ -197,8 +197,8 @@ def test_pha01_un_fichier_qui_n_est_pas_un_pdf_est_refuse() -> None:
         DocumentAAnalyser(nom="phasage.docx", contenu=b"PK\x03\x04")
 
 
-def test_pha05_un_contexte_de_1001_caracteres_est_refuse() -> None:
-    """PHA-05 : chaque contexte complémentaire est borné à 1000 caractères."""
+def test_pha05_un_contexte_de_4001_caracteres_est_refuse() -> None:
+    """PHA-05 : chaque contexte complémentaire est borné à 4000 caractères."""
     DemandeAnalyse(
         document=_document(),
         schema=ExtractionPhasage,

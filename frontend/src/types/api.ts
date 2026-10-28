@@ -187,7 +187,7 @@ export type ManquePhasage = S["ManqueOut"];
 export type EcartPhasage = S["EcartOut"];
 /** Contexte complémentaire déjà pris en compte, tel qu'il a été écrit. */
 export type ContextePhasage = S["ContexteOut"];
-/** Corps de « compléter » : le contexte seul, 1 à 1000 caractères (PHA-05). */
+/** Corps de « compléter » : le contexte seul, 1 à 4000 caractères (PHA-05). */
 export type ContexteEcriture = S["ContexteIn"];
 /** L'aperçu d'une analyse prête : le payload que l'application écrirait. Les intervenants
  *  n'y sont que des identifiants de contact, nommés depuis HubSpot à l'affichage. */

@@ -36,7 +36,7 @@ export const ACCEPT_PHASAGE = ".pdf,application/pdf";
 
 /** Longueur maximale d'un contexte complémentaire (PHA-05) : au-delà, le serveur
  *  refuse le corps en 422, avant tout appel au fournisseur d'IA. */
-export const TAILLE_MAX_CONTEXTE = 1000;
+export const TAILLE_MAX_CONTEXTE = 4000;
 
 /**
  * `POST /api/v1/phasage/depot` — dépôt depuis la page ouverte par le lien (AUTH-09).
