@@ -92,8 +92,10 @@ services:
       ETICDOCS_APP_DB_PASSWORD: ${ETICDOCS_APP_DB_PASSWORD:?ETICDOCS_APP_DB_PASSWORD est requis - voir .env.example}
     # Aucun `ports:` — la base n'est joignable que depuis le réseau `data`,
     # qui est `internal`. Elle n'est publiée ni sur l'hôte ni sur l'internet.
+    # Montage sur `/var/lib/postgresql`, le VOLUME de l'image depuis la 18 (données sous
+    # `18/docker`) : sur l'ancien `…/data`, l'image refuse de démarrer.
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     configs:
       - source: init_roles
         # Les scripts de /docker-entrypoint-initdb.d ne sont joués qu'à la
